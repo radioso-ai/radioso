@@ -2,6 +2,7 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 
 import { adminSessionHeaders, createTestApp, issueTestSession } from "../support/testApp.js";
+import { UNNAMED_AGENT_LABEL } from "../../src/shared/domain/skillTargetUses.js";
 
 const extractState = (authorizationUrl: string): string => {
   const parsed = new URL(authorizationUrl);
@@ -148,7 +149,7 @@ describe("Slack skills contract", () => {
     expect(refused.status).toBe(409);
     expect(refused.body.error).toMatchObject({
       code: "slack_installation_in_use",
-      message: `Slack installation is in use. Used by skill "post_to_slack" on agent "${agent.name}". Delete or retarget that skill first.`,
+      message: `Slack installation is in use. Used by skill "post_to_slack" on agent "${agent.name.trim() || UNNAMED_AGENT_LABEL}". Delete or retarget that skill first.`,
     });
 
     await request(app).delete(`/api/v1/agents/${agent.id}/slack-skills/${skill.body.skill.id}`).set(headers).expect(204);

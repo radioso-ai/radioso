@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T12:49:03.942Z",
+  "generatedAt": "2026-11-29T13:28:11.464Z",
   "passThreshold": 1,
   "cases": {
     "directive-refund-empathy": {
@@ -468,8 +468,8 @@
       "samples": 3
     },
     "refinement-swaps-place-de": {
-      "status": "fail",
-      "passRate": 0.6666666666666666,
+      "status": "pass",
+      "passRate": 1,
       "samples": 3
     },
     "refinement-swaps-plan-en": {

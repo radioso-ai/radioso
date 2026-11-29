@@ -33,6 +33,7 @@ const arrival = (overrides: Partial<StoredVoiceArrival> = {}): StoredVoiceArriva
   inFlightElsewhere: false,
   lastBridge: null,
   lastExchange: null,
+  skewedAheadMs: null,
   ...overrides,
 });
 
@@ -206,6 +207,24 @@ describe("VoiceSessionMemory shared through a store", () => {
     await sharing.idle();
     expect(store.bridgeSpoken).not.toHaveBeenCalled();
     expect(store.settle).not.toHaveBeenCalled();
+  });
+
+  it("runs a request another instance's running request was stamped too far after to refuse, and warns and counts the clock skew", async () => {
+    const store = stubStore({ arrive: vi.fn(async () => arrival({ skewedAheadMs: 5_000 })) });
+    const { memory, sharing, logger, metrics } = memoryOver(store);
+
+    const claim = memory.arrive(sessionKey, 1_000, session);
+    await memory.shared(claim);
+    memory.settle(sessionKey, claim, 1_200, exchange());
+    await sharing.idle();
+
+    expect(claim.supersededAt).toBeNull();
+    expect(store.settle).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { event: "voice.session_memory_clock_skew", agentId: session.agentId, vendor: "elevenlabs", aheadMs: 5_000, windowMs: 3_000 },
+      "Voice session memory found another instance's running request stamped further ahead than a late arrival can be; their clocks disagree, so this request overtakes it",
+    );
+    expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_session_memory_clock_skew_total", expect.any(Object));
   });
 
   it("still settles a request whose view could not be taken in, and stops listening once nothing is in flight", async () => {

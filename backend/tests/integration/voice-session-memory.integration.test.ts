@@ -86,7 +86,12 @@ const delayArrivals = (inner: VoiceSessionMemoryStore, gate: Promise<void>): Voi
 
 const startInstance = (
   name: string,
-  options: { reconnectDelayMs?: number; store?: (inner: VoiceSessionMemoryStore) => VoiceSessionMemoryStore } = {},
+  options: {
+    reconnectDelayMs?: number;
+    store?: (inner: VoiceSessionMemoryStore) => VoiceSessionMemoryStore;
+    /** The instance's clock, which may run ahead of the others'. */
+    now?: () => number;
+  } = {},
 ): TestInstance => {
   const instanceId = `${name}-${randomUUID()}`;
   const listenerApplicationName = `radioso-voice-listener-${instanceId}`.slice(0, 63);
@@ -106,6 +111,7 @@ const startInstance = (
     notices,
     logger,
     instanceId,
+    ...(options.now ? { now: options.now } : {}),
   });
   return {
     name,
@@ -397,6 +403,42 @@ describeIntegration("voice session memory shared across instances on Postgres", 
     expect(Object.keys(row?.requests ?? {})).toEqual(["1"]);
   });
 
+  it("runs a request stamped before another instance's overtaken request once the session's newest request settled", async () => {
+    const now = Date.now();
+    const overtaken = b.memory.arrive(sessionKey, now + 2_000, session);
+    await b.memory.shared(overtaken);
+    const newest = b.memory.arrive(sessionKey, now + 2_100, session);
+    await b.memory.shared(newest);
+    b.memory.settle(sessionKey, newest, now + 2_200, undefined);
+    await b.sharing.idle();
+
+    const next = a.memory.arrive(sessionKey, now + 1_000, session);
+    await a.memory.shared(next);
+    await a.sharing.idle();
+
+    expect(next.supersededAt).toBeNull();
+    expect(a.memory.logFieldsOf(next, "completed")).toEqual({});
+    expect((await memoryRow())?.arrivals).toBe("3");
+  });
+
+  it("overtakes another instance's running request stamped more than three seconds after it, and warns that the clocks disagree", async () => {
+    const now = Date.now();
+    const ahead = b.memory.arrive(sessionKey, now + 5_000, session);
+    await b.memory.shared(ahead);
+
+    const behind = a.memory.arrive(sessionKey, now, session);
+    await a.memory.shared(behind);
+    await vi.waitFor(() => expect(ahead.supersededAt).not.toBeNull());
+
+    expect(behind.supersededAt).toBeNull();
+    expect(b.notices.superseded).toBe(1);
+    expect((await memoryRow())?.arrivals).toBe("2");
+    expect(a.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "voice.session_memory_clock_skew", aheadMs: 5_000 }),
+      expect.any(String),
+    );
+  });
+
   it("writes a reply's interruption note on its own instance once a newer exchange took the reply's place", async () => {
     const conversationId = await insertConversation();
     const now = Date.now();
@@ -528,8 +570,14 @@ describeIntegration("voice session memory shared across instances on Postgres", 
       };
     };
 
-    const turnService = (instance: TestInstance, chat: ReturnType<typeof chatOn>, agents?: { findVoiceProfile: () => Promise<unknown> }) =>
+    const turnService = (
+      instance: TestInstance,
+      chat: ReturnType<typeof chatOn>,
+      agents?: { findVoiceProfile: () => Promise<unknown> },
+      now?: () => number,
+    ) =>
       new VoiceTurnService({
+        ...(now ? { now } : {}),
         sessions: new VoiceSessionRepository(instance.database.kysely),
         chat,
         agents: (agents ?? { findVoiceProfile: async () => ({ voice: defaultAgentVoiceSettings(), defaultLocale: null }) }) as never,
@@ -605,6 +653,27 @@ describeIntegration("voice session memory shared across instances on Postgres", 
         expect.objectContaining({ result: "superseded", supersededAt: "before_speech", supersededBy: "another_instance" }),
         "Voice turn finished",
       );
+    });
+
+    it("answers the caller's next request on an instance whose clock runs behind, once another instance answered the one before", async () => {
+      const conversationId = await insertConversation();
+      await new VoiceSessionRepository(admin.kysely).bind(session, conversationId);
+      await b.close();
+      const clockAhead = () => Date.now() + 2_000;
+      b = startInstance("b", { now: clockAhead });
+      const chatA = chatOn(conversationId);
+      const chatB = chatOn(conversationId);
+
+      const first = await collect(turnService(b, chatB, undefined, clockAhead).runTurn(turnInput(), new AbortController().signal));
+      await b.sharing.idle();
+      expect((await memoryRow())?.requests).toEqual({});
+      const next = await collect(turnService(a, chatA).runTurn(turnInput({ utterance: "And on Sundays?" }), new AbortController().signal));
+
+      expect(first.filter((event) => event.type === "speech")).toEqual([{ type: "speech", text: answer, last: true }]);
+      expect(next.filter((event) => event.type === "speech")).toEqual([{ type: "speech", text: answer, last: true }]);
+      expect(chatA.requests.map((request) => request.message)).toEqual(["And on Sundays?"]);
+      expect(a.logger.info).toHaveBeenCalledWith(expect.objectContaining({ result: "completed" }), "Voice turn finished");
+      expect(a.logger.warn).not.toHaveBeenCalled();
     });
   });
 });

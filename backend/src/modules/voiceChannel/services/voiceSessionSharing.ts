@@ -13,6 +13,7 @@ import type {
 } from "./voiceSessionMemory.js";
 import {
   recordVoiceSessionMemoryArrival,
+  recordVoiceSessionMemoryClockSkew,
   recordVoiceSessionMemoryPaused,
   recordVoiceSessionMemoryUnshared,
   type VoiceSessionMemoryOperation,
@@ -33,12 +34,18 @@ export interface StoredVoiceArrival extends StoredVoiceRequest {
   /** The session's last bridge line, when another instance spoke it; `cutOff` is null while its request is in flight. */
   lastBridge: { atMs: number; cutOff: boolean | null } | null;
   lastExchange: { sequence: string; exchange: VoiceExchange; note: "none" | "pending" | "recorded" } | null;
+  /**
+   * How far after this request the request it overtook was stamped, when that is another instance's,
+   * still running, and stamped further ahead than `lateArrivalWindowMs`: the instances' clocks
+   * disagree, so the store did not refuse this request on that stamp. Null otherwise.
+   */
+  skewedAheadMs: number | null;
 }
 
 /**
- * An arrival the store refused: another instance had already registered a request of the session
- * that arrived after this one, by the instances' clocks, so that one stays the newest. The store
- * keeps nothing of this request and tells no one.
+ * An arrival the store refused: the session's newest request is another instance's, still running,
+ * and arrived after this one by the instances' clocks, within `lateArrivalWindowMs`. That request
+ * stays the newest and answers; the store keeps nothing of this one and tells no one.
  */
 export interface OvertakenVoiceArrival {
   overtaken: true;
@@ -70,10 +77,18 @@ export interface VoiceSessionMemoryStore {
   /**
    * Registers a request with the session's next arrival number, forgets an idle session's exchange
    * first, and tells the instance running the request this one overtook, when it is another one.
-   * Refuses a request that arrived, by `now`, before a request of the session another instance
-   * already registered: a statement that reached the database late never overtakes a newer request.
+   * Refuses a request that arrived, by `now`, before the session's newest request while that one is
+   * another instance's and still running, unless it was stamped more than `lateArrivalWindowMs`
+   * after `now`: a statement that reached the database late never overtakes a newer request, and a
+   * refused request always leaves a running one to answer.
    */
-  arrive(input: { session: VoiceSessionRef; instanceId: string; now: number; retention: VoiceSessionRetention }): Promise<StoredVoiceArrival | OvertakenVoiceArrival>;
+  arrive(input: {
+    session: VoiceSessionRef;
+    instanceId: string;
+    now: number;
+    retention: VoiceSessionRetention;
+    lateArrivalWindowMs: number;
+  }): Promise<StoredVoiceArrival | OvertakenVoiceArrival>;
   /** Records the request's bridge line, unless a newer request's is recorded. */
   bridgeSpoken(input: { request: StoredVoiceRequest; instanceId: string; at: number }): Promise<void>;
   /**
@@ -120,6 +135,13 @@ export interface VoiceSessionNotices {
 const ARRIVAL_WAIT_MS = 250;
 /** Far past the turn limit and the post-disconnect ceiling (two minutes): no live turn runs this long. */
 export const VOICE_REQUEST_LIFETIME_MS = 5 * 60_000;
+/**
+ * How far after a request another instance's running request may be stamped and still be taken as
+ * the newer one: far past a healthy arrival and the 250 ms wait, so a statement held up in a busy
+ * pool is still refused. A stamp further ahead says the instances' clocks disagree, and is not
+ * trusted to keep a request from running.
+ */
+const LATE_ARRIVAL_WINDOW_MS = 3_000;
 /** A note is written within five seconds or reported as not recorded; a claim this old was abandoned. */
 const NOTE_CLAIM_LIFETIME_MS = 60_000;
 /**
@@ -345,12 +367,21 @@ export class CrossInstanceVoiceSessionSharing implements VoiceSessionSharing {
     const epochAtIssue = this.noticeEpoch;
     const issuedAt = this.now();
     const startedAt = performance.now();
-    const arrival = await this.deps.store.arrive({ session: input.session, instanceId: this.instanceId, now: input.now, retention });
+    const arrival = await this.deps.store.arrive({
+      session: input.session,
+      instanceId: this.instanceId,
+      now: input.now,
+      retention,
+      lateArrivalWindowMs: LATE_ARRIVAL_WINDOW_MS,
+    });
     recordVoiceSessionMemoryArrival(this.deps.metrics, performance.now() - startedAt);
     if (arrival.overtaken) {
-      // Another instance's request of the session arrived after this one and is the newest.
+      // Another instance's running request of the session arrived after this one and answers.
       events.superseded(this.now());
       return null;
+    }
+    if (arrival.skewedAheadMs !== null) {
+      this.warnClockSkew(input.session, arrival.skewedAheadMs);
     }
     const request = { sessionId: arrival.sessionId, sequence: arrival.sequence };
     const unsettled = { request, superseded: (at: number) => events.superseded(at) };
@@ -385,6 +416,14 @@ export class CrossInstanceVoiceSessionSharing implements VoiceSessionSharing {
     this.deps.logger.warn(
       { event: "voice.session_memory_paused", pauseMs: PAUSE_MS },
       "Voice session memory paused after arrivals the store did not answer in time; turns run on this instance's memory",
+    );
+  }
+
+  private warnClockSkew(session: VoiceSessionRef, aheadMs: number): void {
+    recordVoiceSessionMemoryClockSkew(this.deps.metrics);
+    this.deps.logger.warn(
+      { event: "voice.session_memory_clock_skew", agentId: session.agentId, vendor: session.vendor, aheadMs, windowMs: LATE_ARRIVAL_WINDOW_MS },
+      "Voice session memory found another instance's running request stamped further ahead than a late arrival can be; their clocks disagree, so this request overtakes it",
     );
   }
 

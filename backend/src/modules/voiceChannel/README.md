@@ -264,9 +264,12 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   `radioso_voice_sessions` the overtaken request's number when another
   instance runs it; notices arrive on the process's one
   `PostgresNotificationListener`. It refuses a request that arrived, by its
-  instance's clock, before another instance's newest one: the statement
-  reached the database late, the row stays as it was, and the request is
-  overtaken (`OvertakenVoiceArrival`). A note claim reads the locked row and
+  instance's clock, before the session's newest request while that one is
+  another instance's, still running, and stamped at most
+  `lateArrivalWindowMs` (three seconds) later: the statement reached the
+  database late, the row stays as it was, and the request is overtaken
+  (`OvertakenVoiceArrival`). A newest request stamped further ahead refuses
+  nothing; the arrival reports how far ahead it was (`skewedAheadMs`). A note claim reads the locked row and
   answers `claimed`, `taken` or `not_stored` (a newer exchange took the
   reply's place). A settle is one statement that also deletes up to 20 rows
   of sessions idle past the window, and `VoiceSessionMemoryRetention`, a rule
@@ -1003,11 +1006,14 @@ helpers and the shared chat message limit from `app/http`
   its own exchange in process, and the row adds what the other instances did.
   Postgres numbers the session's requests (`arrivals`) in the order the
   database takes them, whichever instance runs each, with one exception: a
-  request that arrived, by its instance's clock, before a request another
-  instance already registered is refused rather than numbered. Its statement
-  reached the database late (a saturated pool, a slow lock), and it never
-  overtakes the newer request: it ends as overtaken (`supersededBy:
-  "another_instance"`) and the newer one hears no notice. A request makes one
+  request that arrived, by its instance's clock, before the session's newest
+  request is refused rather than numbered while that request is another
+  instance's, still running, and stamped no more than three seconds later.
+  Its statement reached the database late (a saturated pool, a slow lock),
+  and it never overtakes the newer request: it ends as overtaken
+  (`supersededBy: "another_instance"`), and the newer one hears no notice and
+  answers. A refused request always leaves that running request to answer.
+  A request makes one
   round trip before its turn can speak (`arrive`, which the turn awaits right
   before its first speech decision); every other write (the bridge, the
   settle, a cut-off mark, the note claim) leaves off the response's path. The
@@ -1035,8 +1041,19 @@ helpers and the shared chat message limit from `app/http`
   instances, the overtaken turn's heard report stays on its own instance, a
   language switch's held follow-up stays on the instance that held it, a
   bridge spoken within milliseconds of a newer arrival elsewhere can still be
-  heard before that arrival sees it, and the order of two requests that
-  arrive within the instances' clock skew of each other follows those clocks.
+  heard before that arrival sees it, and the instances' clocks order two
+  requests that arrive within their skew of each other. When one instance's
+  clock runs up to three seconds ahead, a request on another instance that
+  arrives within that skew after the ahead instance's request, while that
+  request still runs, is refused, and the caller hears the answer to the
+  earlier transcript. Once that request settled, the next request runs
+  whatever the clocks say. A running request stamped more than three seconds
+  ahead refuses nothing: the new request is numbered and overtakes it, that
+  request hears the notice and stops, and the instance warns
+  (`voice.session_memory_clock_skew`) and counts
+  `voice_session_memory_clock_skew_total`. An arrival that reached the
+  database more than three seconds late reads the same way, with the
+  `timeout` warn on its line.
 - **Bursts.** A transcriber that flaps sends several requests in a second or
   two. `VoiceSessionMemory.arrive` marks the previous request of the session
   superseded; when another instance runs that request, the arrival's
@@ -1213,7 +1230,14 @@ run on this instance's memory` logs once at warn with `event:
 "voice.session_memory_paused"` and `pauseMs`, and
 `voice_session_memory_paused_total` counts the pause; the arrivals during
 it count in `voice_session_memory_unshared_total` (`arrive`) with no warn
-each. A notice that does not parse logs `Voice session memory notice could
+each. A request that overtook another instance's running request stamped
+more than three seconds after it logs `Voice session memory found another
+instance's running request stamped further ahead than a late arrival can be;
+their clocks disagree, so this request overtakes it` at warn with `event:
+"voice.session_memory_clock_skew"`, `agentId`, `vendor`, `aheadMs` and
+`windowMs`, and counts `voice_session_memory_clock_skew_total`; when the same
+request also logged the arrival `timeout` warn, its statement reached the
+database late rather than across skewed clocks. A notice that does not parse logs `Voice session memory notice could
 not be read` at warn with `event: "voice.session_memory_notice_unreadable"`,
 and a stored exchange that does not parse logs `Voice session memory
 exchange could not be read; the arrival goes on without it` at warn with
@@ -1381,19 +1405,23 @@ secret id or a URL.
   (the shared memory over a scripted store: arrival order, a remote replay
   and bridge, a notice heard before or after the arrival and one that lapsed
   while the arrival was slow, catch-up after a reconnect, a refused arrival,
-  a view that cannot be taken in, the note claim and a newer exchange in the
+  one that overtook a request stamped past the late-arrival window and warned
+  of the skew, a view that cannot be taken in, the note claim and a newer exchange in the
   reply's place, the store failing or answering past 250 ms, and the
   five-second pause after three unanswered arrivals)
 - `cd backend && pnpm exec vitest run tests/integration/voice-session-memory.integration.test.ts --no-file-parallelism`
   (needs the disposable integration database: two instances over one
   database, each with its own pool and listener, for a replay, a supersession
   and its stopped bridge, arrival order under concurrency, a late arrival
-  that must not overtake the newer request, idle forgetting and pruning, the
+  that must not overtake the newer request, an earlier-stamped request that
+  runs once the session's newest settled, one that overtakes a request
+  stamped more than three seconds ahead, idle forgetting and pruning, the
   retention rule, a notice missed while the listener was down, one note
   across instances and a note written locally after a newer exchange, an
   unreadable stored exchange, the conversation cascade and erasure with the
-  call's voice session, and two `VoiceTurnService`s answering a re-request
-  and splitting a burst)
+  call's voice session, and two `VoiceTurnService`s answering a re-request,
+  splitting a burst, and answering the next request on an instance whose
+  clock runs behind)
 - `cd backend && pnpm exec vitest run tests/unit/eval-suite/voice-behaviour.test.ts`
   (the conversation-quality suite's voice cases: bridge timing, the turn limit and the
   outcome derivation, driven through a real `VoiceTurnService` — the searching and

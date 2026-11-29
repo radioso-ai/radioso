@@ -10,8 +10,9 @@
 -- Every write locks the session's row, so arrivals, settles and bridge records of one session are
 -- ordered here, and `arrivals` (the session's own counter, drawn under that lock) numbers its
 -- requests in arrival order across instances. An arrival whose statement reached the database
--- after another instance registered a request that arrived later is refused, so a slow statement
--- never overtakes a newer request. A row recreated after it was deleted gets a new `id`, which
+-- while the session's newest request is another instance's, still running, and arrived later by
+-- the instances' clocks, within three seconds, is refused: a slow statement never overtakes a newer
+-- request, and the request it leaves running answers. A row recreated after it was deleted gets a new `id`, which
 -- notices carry, so a restarted count never names another incarnation's request.
 --
 -- Retention. Times are the writing instance's epoch milliseconds (`touched_at` the same instant as a
@@ -42,12 +43,8 @@ CREATE TABLE voice_session_memories (
   -- How many requests of the session have arrived; the newest request's number.
   arrivals BIGINT NOT NULL CHECK (arrivals > 0),
   touched_at TIMESTAMPTZ NOT NULL,
-  -- When the session's newest request arrived, by the clock of the instance running it, and which
-  -- instance that is. A request of another instance that arrived earlier by its own clock is
-  -- refused rather than numbered: its statement reached the database late, after a newer request.
-  last_arrival_at_ms BIGINT NOT NULL,
-  last_arrival_instance TEXT NOT NULL CHECK (length(last_arrival_instance) BETWEEN 1 AND 128),
-  -- The session's requests in flight, by number: the instance running each and when it arrived.
+  -- The session's requests in flight, by number: the instance running each and when it arrived,
+  -- by that instance's clock.
   -- Every request below `arrivals` was overtaken by a newer one. A request leaves when it settles.
   requests JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(requests) = 'object'),
   -- The last bridge line spoken in the session: whose request spoke it, on which instance, when,

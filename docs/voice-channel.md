@@ -1856,7 +1856,19 @@ phone number, records no notice.
   transcript instead of the last one, because the slow request's chat turn
   starts after the newer one's and replaces it. The database's late answer
   never makes the slow request the newest, and it still ends that request
-  unanswered when it comes before the request's chat turn starts. After three
+  unanswered when it comes before the request's chat turn starts. Each
+  instance stamps its requests with its own clock, so clocks that disagree
+  order requests that arrive within that disagreement of each other by those
+  clocks: when one instance's clock runs up to three seconds ahead, a request
+  that reaches another instance within that gap after the ahead instance's
+  request, while that request still runs, ends unanswered, and the caller
+  hears the answer to the earlier transcript. Once that request finished, the
+  next one runs whatever the clocks say, so a call always has a request
+  answering. A running request stamped more than three seconds ahead orders
+  nothing: the newer request takes over, and the instance logs
+  `voice.session_memory_clock_skew` at warn and counts
+  `voice_session_memory_clock_skew_total`. Instances kept in sync by NTP
+  disagree by milliseconds, so their requests keep the order they arrived in. After three
   arrivals in a row that the database did not answer in time, an instance
   runs its turns on its own memory for five seconds without asking
   (`voice_session_memory_paused_total`). A re-request that arrives while

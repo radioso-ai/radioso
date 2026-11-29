@@ -116,6 +116,13 @@ export const recordVoiceSessionMemoryPaused = (metrics: VoiceTurnMetricsSink | n
   });
 };
 
+/** A request overtook another instance's running request stamped too far after it to refuse: the instances' clocks disagree. */
+export const recordVoiceSessionMemoryClockSkew = (metrics: VoiceTurnMetricsSink | null | undefined): void => {
+  metrics?.incrementCounter("voice_session_memory_clock_skew_total", {
+    help: "Voice requests that found another instance's running request of their session stamped more than three seconds after them, so the instances' clocks disagree",
+  });
+};
+
 const SESSION_MEMORY_ARRIVAL_BUCKETS_MS = [1, 2, 5, 10, 25, 50, 100, 250, 1_000];
 
 /** The round trip a voice request makes to the shared store as it arrives, before its turn goes on. */

@@ -56,6 +56,7 @@ interface ArrivalRow {
   exchange_conversation_id: string | null;
   exchange: unknown;
   note: string;
+  skewed_ahead_ms: string | null;
 }
 
 const storedExchangeOf = (exchange: VoiceExchange): z.infer<typeof storedExchangeSchema> => ({
@@ -72,9 +73,11 @@ const storedExchangeOf = (exchange: VoiceExchange): z.infer<typeof storedExchang
  * statement: it draws the session's next arrival number under the lock, drops requests past their
  * lifetime, forgets an idle session's exchange and bridge, registers the request, announces the
  * request it overtook when another instance runs that one, and reads back what the request needs.
- * It refuses a request that arrived before another instance's newest one, by the instances' clocks:
- * that statement reached the database late, and the newer request stays the newest. Settling is one
- * statement too, and deletes forgotten sessions as it goes.
+ * It refuses a request that arrived, by the instances' clocks, before the session's newest request
+ * while that one is another instance's and still running, within the late-arrival window: that
+ * statement reached the database late, and the newer request stays the newest and answers. A newest
+ * request stamped further ahead says the clocks disagree; the arrival goes on and reports how far.
+ * Settling is one statement too, and deletes forgotten sessions as it goes.
  */
 export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore {
   constructor(
@@ -84,23 +87,22 @@ export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore 
 
   async arrive(input: Parameters<VoiceSessionMemoryStore["arrive"]>[0]): Promise<StoredVoiceArrival | OvertakenVoiceArrival> {
     const { session, instanceId, now, retention } = input;
+    const lateUntil = now + input.lateArrivalWindowMs;
     const entry = sql`jsonb_build_object('instance', ${instanceId}::text, 'arrivedAt', ${now}::bigint)`;
     const forgotten = (column: string, otherwise: RawBuilder<unknown> = sql`NULL`) =>
       sql`CASE WHEN idle.forgotten THEN ${otherwise} ELSE ${sql.ref(`m.${column}`)} END`;
     const { rows } = await sql<ArrivalRow>`
       WITH arrived AS (
-        INSERT INTO voice_session_memories AS m (workspace_id, agent_id, vendor, session_key, arrivals, touched_at,
-          last_arrival_at_ms, last_arrival_instance, requests)
+        INSERT INTO voice_session_memories AS m (workspace_id, agent_id, vendor, session_key, arrivals, touched_at, requests)
         VALUES (${session.workspaceId}::uuid, ${session.agentId}::uuid, ${session.vendor}::text, ${session.sessionKey}::text,
-          1, ${instant(now)}, ${now}::bigint, ${instanceId}::text, jsonb_build_object('1', ${entry}))
+          1, ${instant(now)}, jsonb_build_object('1', ${entry}))
         ON CONFLICT (agent_id, vendor, session_key) DO UPDATE SET
           -- Evaluated on the locked row: the count, the requests and what the row remembers are current.
-          (arrivals, touched_at, last_arrival_at_ms, last_arrival_instance, requests,
+          (arrivals, touched_at, requests,
             last_bridge_sequence, last_bridge_instance, last_bridge_at_ms, last_bridge_cut_off,
             last_exchange_sequence, last_exchange_conversation_id, last_exchange,
             last_exchange_note, last_exchange_note_claim, last_exchange_note_claimed_at) = (
             SELECT m.arrivals + 1, GREATEST(m.touched_at, ${instant(now)}),
-              GREATEST(m.last_arrival_at_ms, ${now}::bigint), ${instanceId}::text,
               live.requests || jsonb_build_object((m.arrivals + 1)::text, ${entry}),
               ${forgotten("last_bridge_sequence")}, ${forgotten("last_bridge_instance")},
               ${forgotten("last_bridge_at_ms")}, ${forgotten("last_bridge_cut_off")},
@@ -117,9 +119,15 @@ export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore 
               SELECT m.touched_at < ${instant(now - retention.forgetAfterMs)} AND live.requests = '{}'::jsonb AS forgotten
             ) idle
           )
-          -- A request that arrived before another instance's newest one reached the database late:
-          -- the row stays as it is, returns nothing, and tells no one.
-          WHERE NOT (m.last_arrival_instance <> ${instanceId}::text AND m.last_arrival_at_ms > ${now}::bigint)
+          -- The session's newest request is another instance's, still running, and arrived after this
+          -- one: this statement reached the database late. The row stays as it is, returns nothing,
+          -- and tells no one; the newest request answers.
+          WHERE NOT EXISTS (
+            SELECT 1 FROM (SELECT m.requests -> m.arrivals::text AS entry) newest
+            WHERE newest.entry ->> 'instance' <> ${instanceId}::text
+              AND (newest.entry ->> 'arrivedAt')::bigint > ${now}::bigint
+              AND (newest.entry ->> 'arrivedAt')::bigint <= ${lateUntil}::bigint
+          )
         RETURNING m.id, m.arrivals, m.requests, m.last_bridge_instance, m.last_bridge_at_ms, m.last_bridge_cut_off,
           m.last_exchange_sequence, m.last_exchange_conversation_id, m.last_exchange,
           m.last_exchange_note, m.last_exchange_note_claimed_at
@@ -140,6 +148,12 @@ export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore 
         -- A claim its holder never released lapses, so the note may be written again.
         CASE WHEN a.last_exchange_note = 'pending' AND a.last_exchange_note_claimed_at < ${instant(now - retention.noteClaimLifetimeMs)}
           THEN 'none' ELSE a.last_exchange_note END AS note,
+        -- The request this one overtook was another instance's, still running, and stamped past the
+        -- late-arrival window: the instances' clocks disagree by at least this much.
+        (SELECT ((o.entry ->> 'arrivedAt')::bigint - ${now}::bigint)::text
+          FROM (SELECT a.requests -> (a.arrivals - 1)::text AS entry) o
+          WHERE o.entry ->> 'instance' <> ${instanceId}::text AND (o.entry ->> 'arrivedAt')::bigint > ${lateUntil}::bigint
+        ) AS skewed_ahead_ms,
         (SELECT count(*) FROM announced) AS announced
       FROM arrived a
     `.execute(this.db);
@@ -154,6 +168,7 @@ export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore 
       inFlightElsewhere: row.in_flight_elsewhere,
       lastBridge: row.bridge_at_ms === null ? null : { atMs: Number(row.bridge_at_ms), cutOff: row.bridge_cut_off },
       lastExchange: this.lastExchangeOf(row),
+      skewedAheadMs: row.skewed_ahead_ms === null ? null : Number(row.skewed_ahead_ms),
     };
   }
 

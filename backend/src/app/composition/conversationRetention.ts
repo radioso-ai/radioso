@@ -11,6 +11,7 @@ import { A2aMessageReceiptRetention, A2aTaskRetention } from "../../modules/a2a/
 import { EmailRawMimeRetention } from "../../modules/emailChannel/public.js";
 import { UnboundToolImageRetention } from "../../modules/toolImages/composition.js";
 import { UnboundVisitorImageRetention } from "../../modules/visitorImages/composition.js";
+import { VoiceSessionMemoryRetention } from "../../modules/voiceChannel/public.js";
 import {
   ConversationRetentionSweep,
   type ConversationRetentionBudget,
@@ -46,6 +47,8 @@ const defaultConversationDataRetentionRules = (
   (db) => new UnboundVisitorImageRetention(db, (trx) => new BackgroundJobRepository(trx)),
   // Pictures a skill's cards showed that no message carries, a day after they were written.
   (db) => new UnboundToolImageRetention(db, (trx) => new BackgroundJobRepository(trx)),
+  // A voice call's shared memory (a copy of the agent's reply), five minutes after the call last touched it.
+  (db) => new VoiceSessionMemoryRetention(db),
   // The workspace event log's 30 days, across every workspace; an event goes sooner with its conversation.
   (db) => new WorkspaceEventLogRetention(db),
   (db) => new AuditEventRetention(db, audit),

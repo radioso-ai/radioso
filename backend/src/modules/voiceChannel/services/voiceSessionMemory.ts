@@ -30,7 +30,7 @@ export interface VoiceStoredReply {
 
 /** The newest exchange whose user message the session's conversation keeps. */
 export interface VoiceExchange {
-  /** The caller's words as their digest (`utteranceDigest`): the memory never keeps the words. */
+  /** The caller's words as their digest (`utteranceDigest`), which re-requests are compared by. */
   utteranceDigest: string;
   conversationId: string;
   /** The stored answer; null when the conversation keeps the user message without one. */

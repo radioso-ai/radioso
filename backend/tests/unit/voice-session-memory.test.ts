@@ -27,6 +27,7 @@ const exchange = (overrides: Partial<VoiceExchange> = {}): VoiceExchange => ({
 });
 
 const arrival = (overrides: Partial<StoredVoiceArrival> = {}): StoredVoiceArrival => ({
+  overtaken: false,
   sessionId: "77777777-7777-4777-8777-777777777777",
   sequence: "1",
   inFlightElsewhere: false,
@@ -41,7 +42,7 @@ const stubStore = (overrides: Partial<VoiceSessionMemoryStore> = {}): VoiceSessi
   bridgeSpoken: vi.fn(async () => undefined),
   settle: vi.fn(async () => undefined),
   markUnheard: vi.fn(async () => undefined),
-  claimNote: vi.fn(async () => true),
+  claimNote: vi.fn(async () => "claimed" as const),
   releaseNote: vi.fn(async () => undefined),
   supersededAmong: vi.fn(async () => []),
   ...overrides,
@@ -75,7 +76,7 @@ const memoryOver = (store: VoiceSessionMemoryStore, options: { now?: () => numbe
   const metrics = fakeMetrics();
   const notices = stubNotices();
   const sharing = new CrossInstanceVoiceSessionSharing({ store, notices, logger, metrics, instanceId: "instance-a", now: options.now ?? (() => 1_000) });
-  return { memory: new VoiceSessionMemory(windows, sharing), logger, metrics, notices };
+  return { memory: new VoiceSessionMemory(windows, sharing), sharing, logger, metrics, notices };
 };
 
 describe("VoiceSessionMemory shared through a store", () => {
@@ -191,6 +192,65 @@ describe("VoiceSessionMemory shared through a store", () => {
     expect(store.supersededAmong).toHaveBeenCalledWith([{ sessionId: arrival().sessionId, sequence: "5" }]);
   });
 
+  it("ends a request whose arrival reached the store after another instance's later request, and writes nothing for it", async () => {
+    const store = stubStore({ arrive: vi.fn(async () => ({ overtaken: true as const })) });
+    const { memory, sharing } = memoryOver(store);
+
+    const claim = memory.arrive(sessionKey, 1_000, session);
+    await memory.shared(claim);
+
+    expect(claim.supersededAt).toBe(1_000);
+    expect(memory.logFieldsOf(claim, "superseded")).toEqual({ supersededBy: "another_instance" });
+    memory.bridgeSpoken(sessionKey, claim, 1_100);
+    memory.settle(sessionKey, claim, 1_200, exchange());
+    await sharing.idle();
+    expect(store.bridgeSpoken).not.toHaveBeenCalled();
+    expect(store.settle).not.toHaveBeenCalled();
+  });
+
+  it("still settles a request whose view could not be taken in, and stops listening once nothing is in flight", async () => {
+    const store = stubStore();
+    const notices = stubNotices();
+    const logger = fakeLogger();
+    const sharing = new CrossInstanceVoiceSessionSharing({ store, notices, logger, instanceId: "instance-a", now: () => 1_000 });
+
+    const request = sharing.arrive(
+      { session, now: 1_000, forgetAfterMs: 30_000 },
+      { arrived: () => { throw new TypeError("unexpected view"); }, superseded: () => undefined },
+    );
+    await request.ready;
+    request.settle({ now: 1_200, cutOff: false, exchange: null });
+    await sharing.idle();
+
+    expect(request.unshared).toBe(true);
+    expect(store.settle).toHaveBeenCalledWith(expect.objectContaining({ request: { sessionId: arrival().sessionId, sequence: "1" } }));
+    expect(notices.send).toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ operation: "arrive", errorClass: "TypeError" }), expect.any(String));
+  });
+
+  it("lets a supersession heard before the arrival came back lapse after a second, and reads an arrival that slow back from the store", async () => {
+    let clock = 1_000;
+    let answer!: (value: StoredVoiceArrival) => void;
+    let readBack!: (value: Array<{ sessionId: string; sequence: string }>) => void;
+    const store = stubStore({
+      arrive: vi.fn(() => new Promise<StoredVoiceArrival>((resolve) => { answer = resolve; })),
+      supersededAmong: vi.fn(() => new Promise<Array<{ sessionId: string; sequence: string }>>((resolve) => { readBack = resolve; })),
+    });
+    const { memory, notices } = memoryOver(store, { now: () => clock });
+
+    const claim = memory.arrive(sessionKey, 1_000, session);
+    await vi.waitFor(() => expect(store.arrive).toHaveBeenCalled());
+    notices.send?.superseded({ sessionId: arrival().sessionId, sequence: "9" });
+    clock += 1_500;
+    answer(arrival({ sequence: "9" }));
+    await memory.shared(claim);
+
+    expect(claim.supersededAt).toBeNull();
+    await vi.waitFor(() => expect(store.supersededAmong).toHaveBeenCalledWith([{ sessionId: arrival().sessionId, sequence: "9" }]));
+    readBack([{ sessionId: arrival().sessionId, sequence: "9" }]);
+    await vi.waitFor(() => expect(claim.supersededAt).toBe(2_500));
+  });
+
   describe("when the store cannot be reached", () => {
     it("runs the turn on this instance's memory, warns with the failure's class only, and counts it", async () => {
       const store = stubStore({ arrive: vi.fn(async () => { throw new Error("connect ECONNREFUSED 10.0.0.1:5432"); }) });
@@ -249,6 +309,39 @@ describe("VoiceSessionMemory shared through a store", () => {
         const next = memory.arrive(sessionKey, 1_500, session);
         expect(memory.replayFor(sessionKey, next, "When do you open?", 1_500)).toMatchObject({ conversationId });
       });
+
+      it("stops asking the store for five seconds after three arrivals in a row did not come back in time, then asks again", async () => {
+        let clock = 1_000;
+        const store = stubStore({ arrive: vi.fn(() => new Promise<never>(() => undefined)) });
+        const { memory, logger, metrics } = memoryOver(store, { now: () => clock });
+        const sessionNamed = (key: string) => ({ ...session, sessionKey: key });
+
+        for (const key of ["conv_1", "conv_2", "conv_3"]) {
+          const claim = memory.arrive(key, clock, sessionNamed(key));
+          const ready = memory.shared(claim);
+          await vi.advanceTimersByTimeAsync(250);
+          await ready;
+        }
+        expect(store.arrive).toHaveBeenCalledTimes(3);
+
+        const paused = memory.arrive("conv_4", clock, sessionNamed("conv_4"));
+        await memory.shared(paused);
+        expect(store.arrive).toHaveBeenCalledTimes(3);
+        expect(memory.logFieldsOf(paused, "completed")).toEqual({ sessionMemory: "unshared" });
+        expect(logger.warn).toHaveBeenCalledWith(
+          { event: "voice.session_memory_paused", pauseMs: 5_000 },
+          "Voice session memory paused after arrivals the store did not answer in time; turns run on this instance's memory",
+        );
+        expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_session_memory_paused_total", expect.any(Object));
+        expect(logger.warn.mock.calls.filter(([fields]) => (fields as { event: string }).event === "voice.session_memory_paused")).toHaveLength(1);
+
+        clock += 5_000;
+        store.arrive.mockResolvedValue(arrival());
+        const trial = memory.arrive("conv_5", clock, sessionNamed("conv_5"));
+        await memory.shared(trial);
+        expect(store.arrive).toHaveBeenCalledTimes(4);
+        expect(memory.logFieldsOf(trial, "completed")).toEqual({});
+      });
     });
 
     it("logs a settle the store refused, and the turn is not affected", async () => {
@@ -287,7 +380,7 @@ describe("VoiceSessionMemory shared through a store", () => {
     });
 
     it("is not written when another instance holds or recorded it", async () => {
-      const store = stubStore({ claimNote: vi.fn(async () => false) });
+      const store = stubStore({ claimNote: vi.fn(async () => "taken" as const) });
       const { memory } = memoryOver(store);
 
       const claim = memory.arrive(sessionKey, 1_000, session);
@@ -295,6 +388,21 @@ describe("VoiceSessionMemory shared through a store", () => {
       memory.settle(sessionKey, claim, 1_200, spokenTwice);
 
       await expect(memory.reserveInterruption(sessionKey, heardUntil)?.confirmed).resolves.toBe(false);
+    });
+
+    it("is written on this instance when the store keeps a newer exchange than the reply's", async () => {
+      const store = stubStore({ claimNote: vi.fn(async () => "not_stored" as const) });
+      const { memory, sharing } = memoryOver(store);
+
+      const claim = memory.arrive(sessionKey, 1_000, session);
+      await memory.shared(claim);
+      memory.settle(sessionKey, claim, 1_200, spokenTwice);
+      const reservation = memory.reserveInterruption(sessionKey, heardUntil);
+
+      await expect(reservation?.confirmed).resolves.toBe(true);
+      reservation?.recorded();
+      await sharing.idle();
+      expect(store.releaseNote).not.toHaveBeenCalled();
     });
 
     it("is written on this instance when the store cannot hold it", async () => {

@@ -210,7 +210,7 @@ const createSharedVoiceSessionMemory = (deps: {
   logger: AppLogger;
 }): CrossInstanceVoiceSessionSharing =>
   new CrossInstanceVoiceSessionSharing({
-    store: new PostgresVoiceSessionMemoryStore(deps.db),
+    store: new PostgresVoiceSessionMemoryStore(deps.db, deps.logger),
     notices: new PostgresVoiceSessionNotices(deps.notifications, deps.logger),
     logger: deps.logger,
     metrics: deps.metricsRegistry,

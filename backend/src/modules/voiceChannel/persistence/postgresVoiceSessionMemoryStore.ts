@@ -1,16 +1,20 @@
 import { sql, type RawBuilder } from "kysely";
 import { z } from "zod";
 
+import type { ConversationDataRetentionRule } from "../../../shared/domain/conversationDataRetention.js";
 import type { NotificationHandlers } from "../../../shared/infra/postgresNotificationListener.js";
 import { anyOf } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { VoiceExchange } from "../services/voiceSessionMemory.js";
-import type {
-  StoredVoiceArrival,
-  StoredVoiceRequest,
-  VoiceSessionMemoryStore,
-  VoiceSessionNotices,
+import {
+  VOICE_REQUEST_LIFETIME_MS,
+  type OvertakenVoiceArrival,
+  type StoredVoiceArrival,
+  type StoredVoiceRequest,
+  type VoiceNoteClaim,
+  type VoiceSessionMemoryStore,
+  type VoiceSessionNotices,
 } from "../services/voiceSessionSharing.js";
 
 /** The channel every process listens on; a notice carries a session row's id and an arrival number, nothing else. */
@@ -36,6 +40,12 @@ const noteSchema = z.enum(["none", "pending", "recorded"]);
 /** An instant in epoch milliseconds, as the timestamp `touched_at` and the note claim hold. */
 const instant = (ms: number): RawBuilder<Date> => sql<Date>`to_timestamp(${ms}::double precision / 1000)`;
 
+/** No request the row `alias` lists is still in flight at `nowMs`: each is past its lifetime. */
+const nothingInFlight = (alias: string, nowMs: number, requestLifetimeMs: number): RawBuilder<boolean> => sql<boolean>`NOT EXISTS (
+  SELECT 1 FROM jsonb_each(${sql.ref(`${alias}.requests`)}) e
+  WHERE (e.value ->> 'arrivedAt')::bigint > ${nowMs - requestLifetimeMs}::bigint
+)`;
+
 interface ArrivalRow {
   session_id: string;
   sequence: string;
@@ -47,18 +57,6 @@ interface ArrivalRow {
   exchange: unknown;
   note: string;
 }
-
-const lastExchangeOf = (row: ArrivalRow): StoredVoiceArrival["lastExchange"] => {
-  if (row.exchange_sequence === null || row.exchange_conversation_id === null) {
-    return null;
-  }
-  const stored = storedExchangeSchema.safeParse(row.exchange);
-  const note = noteSchema.safeParse(row.note);
-  if (!stored.success || !note.success) {
-    return null;
-  }
-  return { sequence: row.exchange_sequence, exchange: { ...stored.data, conversationId: row.exchange_conversation_id }, note: note.data };
-};
 
 const storedExchangeOf = (exchange: VoiceExchange): z.infer<typeof storedExchangeSchema> => ({
   utteranceDigest: exchange.utteranceDigest,
@@ -74,28 +72,35 @@ const storedExchangeOf = (exchange: VoiceExchange): z.infer<typeof storedExchang
  * statement: it draws the session's next arrival number under the lock, drops requests past their
  * lifetime, forgets an idle session's exchange and bridge, registers the request, announces the
  * request it overtook when another instance runs that one, and reads back what the request needs.
- * Settling is one statement too, and deletes forgotten sessions as it goes.
+ * It refuses a request that arrived before another instance's newest one, by the instances' clocks:
+ * that statement reached the database late, and the newer request stays the newest. Settling is one
+ * statement too, and deletes forgotten sessions as it goes.
  */
 export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly logger?: Pick<AppLogger, "warn">,
+  ) {}
 
-  async arrive(input: Parameters<VoiceSessionMemoryStore["arrive"]>[0]): Promise<StoredVoiceArrival> {
+  async arrive(input: Parameters<VoiceSessionMemoryStore["arrive"]>[0]): Promise<StoredVoiceArrival | OvertakenVoiceArrival> {
     const { session, instanceId, now, retention } = input;
     const entry = sql`jsonb_build_object('instance', ${instanceId}::text, 'arrivedAt', ${now}::bigint)`;
     const forgotten = (column: string, otherwise: RawBuilder<unknown> = sql`NULL`) =>
       sql`CASE WHEN idle.forgotten THEN ${otherwise} ELSE ${sql.ref(`m.${column}`)} END`;
     const { rows } = await sql<ArrivalRow>`
       WITH arrived AS (
-        INSERT INTO voice_session_memories AS m (workspace_id, agent_id, vendor, session_key, arrivals, touched_at, requests)
+        INSERT INTO voice_session_memories AS m (workspace_id, agent_id, vendor, session_key, arrivals, touched_at,
+          last_arrival_at_ms, last_arrival_instance, requests)
         VALUES (${session.workspaceId}::uuid, ${session.agentId}::uuid, ${session.vendor}::text, ${session.sessionKey}::text,
-          1, ${instant(now)}, jsonb_build_object('1', ${entry}))
+          1, ${instant(now)}, ${now}::bigint, ${instanceId}::text, jsonb_build_object('1', ${entry}))
         ON CONFLICT (agent_id, vendor, session_key) DO UPDATE SET
           -- Evaluated on the locked row: the count, the requests and what the row remembers are current.
-          (arrivals, touched_at, requests,
+          (arrivals, touched_at, last_arrival_at_ms, last_arrival_instance, requests,
             last_bridge_sequence, last_bridge_instance, last_bridge_at_ms, last_bridge_cut_off,
             last_exchange_sequence, last_exchange_conversation_id, last_exchange,
             last_exchange_note, last_exchange_note_claim, last_exchange_note_claimed_at) = (
             SELECT m.arrivals + 1, GREATEST(m.touched_at, ${instant(now)}),
+              GREATEST(m.last_arrival_at_ms, ${now}::bigint), ${instanceId}::text,
               live.requests || jsonb_build_object((m.arrivals + 1)::text, ${entry}),
               ${forgotten("last_bridge_sequence")}, ${forgotten("last_bridge_instance")},
               ${forgotten("last_bridge_at_ms")}, ${forgotten("last_bridge_cut_off")},
@@ -112,6 +117,9 @@ export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore 
               SELECT m.touched_at < ${instant(now - retention.forgetAfterMs)} AND live.requests = '{}'::jsonb AS forgotten
             ) idle
           )
+          -- A request that arrived before another instance's newest one reached the database late:
+          -- the row stays as it is, returns nothing, and tells no one.
+          WHERE NOT (m.last_arrival_instance <> ${instanceId}::text AND m.last_arrival_at_ms > ${now}::bigint)
         RETURNING m.id, m.arrivals, m.requests, m.last_bridge_instance, m.last_bridge_at_ms, m.last_bridge_cut_off,
           m.last_exchange_sequence, m.last_exchange_conversation_id, m.last_exchange,
           m.last_exchange_note, m.last_exchange_note_claimed_at
@@ -137,15 +145,30 @@ export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore 
     `.execute(this.db);
     const row = rows[0];
     if (!row) {
-      throw new Error("Expected the voice session request to be recorded");
+      return { overtaken: true };
     }
     return {
+      overtaken: false,
       sessionId: row.session_id,
       sequence: row.sequence,
       inFlightElsewhere: row.in_flight_elsewhere,
       lastBridge: row.bridge_at_ms === null ? null : { atMs: Number(row.bridge_at_ms), cutOff: row.bridge_cut_off },
-      lastExchange: lastExchangeOf(row),
+      lastExchange: this.lastExchangeOf(row),
     };
+  }
+
+  /** The session's last exchange as the row keeps it; none, with a warn, when it cannot be read. */
+  private lastExchangeOf(row: ArrivalRow): StoredVoiceArrival["lastExchange"] {
+    if (row.exchange_sequence === null || row.exchange_conversation_id === null) {
+      return null;
+    }
+    const stored = storedExchangeSchema.safeParse(row.exchange);
+    const note = noteSchema.safeParse(row.note);
+    if (!stored.success || !note.success) {
+      this.logger?.warn({ event: "voice.session_memory_exchange_unreadable" }, "Voice session memory exchange could not be read; the arrival goes on without it");
+      return null;
+    }
+    return { sequence: row.exchange_sequence, exchange: { ...stored.data, conversationId: row.exchange_conversation_id }, note: note.data };
   }
 
   async bridgeSpoken(input: Parameters<VoiceSessionMemoryStore["bridgeSpoken"]>[0]): Promise<void> {
@@ -192,10 +215,7 @@ export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore 
           SELECT idle.id FROM voice_session_memories idle
           WHERE idle.touched_at < ${instant(now - retention.forgetAfterMs)}
             AND idle.id <> ${request.sessionId}::uuid
-            AND NOT EXISTS (
-              SELECT 1 FROM jsonb_each(idle.requests) e
-              WHERE (e.value ->> 'arrivedAt')::bigint > ${now - retention.requestLifetimeMs}::bigint
-            )
+            AND ${nothingInFlight("idle", now, retention.requestLifetimeMs)}
           ORDER BY idle.touched_at
           LIMIT ${PRUNE_BATCH}
           FOR UPDATE SKIP LOCKED
@@ -217,20 +237,32 @@ export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore 
     `.execute(this.db);
   }
 
-  async claimNote(input: Parameters<VoiceSessionMemoryStore["claimNote"]>[0]): Promise<boolean> {
+  async claimNote(input: Parameters<VoiceSessionMemoryStore["claimNote"]>[0]): Promise<VoiceNoteClaim> {
     const { request, claim, now, claimLifetimeMs } = input;
-    const claimed = await this.db
-      .updateTable("voice_session_memories")
-      .set({ last_exchange_note: "pending", last_exchange_note_claim: claim, last_exchange_note_claimed_at: instant(now) })
-      .where("id", "=", request.sessionId)
-      .where("last_exchange_sequence", "=", request.sequence)
-      .where((eb) => eb.or([
-        eb("last_exchange_note", "=", "none"),
-        eb.and([eb("last_exchange_note", "=", "pending"), eb("last_exchange_note_claimed_at", "<", instant(now - claimLifetimeMs))]),
-      ]))
-      .returning("id")
-      .executeTakeFirst();
-    return claimed !== undefined;
+    const { rows } = await sql<{ stored: boolean; claimed: boolean }>`
+      WITH current AS (
+        -- The row as it stands, locked, so the exchange it keeps cannot change under the claim.
+        SELECT m.id,
+          coalesce(m.last_exchange_sequence = ${request.sequence}::bigint, false) AS stored,
+          (m.last_exchange_note = 'none'
+            OR (m.last_exchange_note = 'pending' AND m.last_exchange_note_claimed_at < ${instant(now - claimLifetimeMs)})) AS free
+        FROM voice_session_memories m
+        WHERE m.id = ${request.sessionId}::uuid
+        FOR UPDATE
+      ), claimed AS (
+        UPDATE voice_session_memories m
+        SET last_exchange_note = 'pending', last_exchange_note_claim = ${claim}::uuid, last_exchange_note_claimed_at = ${instant(now)}
+        FROM current c
+        WHERE m.id = c.id AND c.stored AND c.free
+        RETURNING m.id
+      )
+      SELECT c.stored, EXISTS (SELECT 1 FROM claimed) AS claimed FROM current c
+    `.execute(this.db);
+    const row = rows[0];
+    if (!row?.stored) {
+      return "not_stored";
+    }
+    return row.claimed ? "claimed" : "taken";
   }
 
   async releaseNote(input: Parameters<VoiceSessionMemoryStore["releaseNote"]>[0]): Promise<void> {
@@ -258,6 +290,35 @@ export class PostgresVoiceSessionMemoryStore implements VoiceSessionMemoryStore 
       const count = arrivals.get(request.sessionId);
       return count !== undefined && BigInt(request.sequence) < count;
     });
+  }
+}
+
+/**
+ * Deletes the memory of sessions untouched for longer than a request lives, with nothing in flight,
+ * on the conversation retention sweep's schedule. Settles delete forgotten sessions sooner while
+ * calls come in; this rule covers a deployment where none do, so a reply's copy never outlives the
+ * call by more than the sweep's interval.
+ */
+export class VoiceSessionMemoryRetention implements ConversationDataRetentionRule {
+  readonly table = "voice_session_memories";
+
+  constructor(private readonly db: Db) {}
+
+  async enforce(input: { now: Date; limit: number }): Promise<number> {
+    const nowMs = input.now.getTime();
+    const deleted = await this.db
+      .deleteFrom("voice_session_memories")
+      .where("id", "in", (eb) => eb
+        .selectFrom("voice_session_memories as idle")
+        .select("idle.id")
+        .where("idle.touched_at", "<", instant(nowMs - VOICE_REQUEST_LIFETIME_MS))
+        .where(nothingInFlight("idle", nowMs, VOICE_REQUEST_LIFETIME_MS))
+        .orderBy("idle.touched_at")
+        .limit(input.limit)
+        .forUpdate()
+        .skipLocked())
+      .executeTakeFirst();
+    return Number(deleted.numDeletedRows);
   }
 }
 

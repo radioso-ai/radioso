@@ -13,6 +13,7 @@ import type {
 } from "./voiceSessionMemory.js";
 import {
   recordVoiceSessionMemoryArrival,
+  recordVoiceSessionMemoryPaused,
   recordVoiceSessionMemoryUnshared,
   type VoiceSessionMemoryOperation,
   type VoiceTurnMetricsSink,
@@ -26,12 +27,29 @@ export interface StoredVoiceRequest {
 
 /** What the store held for the session when a request arrived, and the request's place in it. */
 export interface StoredVoiceArrival extends StoredVoiceRequest {
+  overtaken: false;
   /** A request of the session that another instance runs is in flight. */
   inFlightElsewhere: boolean;
   /** The session's last bridge line, when another instance spoke it; `cutOff` is null while its request is in flight. */
   lastBridge: { atMs: number; cutOff: boolean | null } | null;
   lastExchange: { sequence: string; exchange: VoiceExchange; note: "none" | "pending" | "recorded" } | null;
 }
+
+/**
+ * An arrival the store refused: another instance had already registered a request of the session
+ * that arrived after this one, by the instances' clocks, so that one stays the newest. The store
+ * keeps nothing of this request and tells no one.
+ */
+export interface OvertakenVoiceArrival {
+  overtaken: true;
+}
+
+/**
+ * What claiming a stored exchange's interruption note found: this instance holds it now
+ * (`claimed`), another instance holds or recorded it (`taken`), or the session's row keeps another
+ * exchange, or none (`not_stored`).
+ */
+export type VoiceNoteClaim = "claimed" | "taken" | "not_stored";
 
 /** How long a session's shared memory lasts, as the store applies it. */
 export interface VoiceSessionRetention {
@@ -52,8 +70,10 @@ export interface VoiceSessionMemoryStore {
   /**
    * Registers a request with the session's next arrival number, forgets an idle session's exchange
    * first, and tells the instance running the request this one overtook, when it is another one.
+   * Refuses a request that arrived, by `now`, before a request of the session another instance
+   * already registered: a statement that reached the database late never overtakes a newer request.
    */
-  arrive(input: { session: VoiceSessionRef; instanceId: string; now: number; retention: VoiceSessionRetention }): Promise<StoredVoiceArrival>;
+  arrive(input: { session: VoiceSessionRef; instanceId: string; now: number; retention: VoiceSessionRetention }): Promise<StoredVoiceArrival | OvertakenVoiceArrival>;
   /** Records the request's bridge line, unless a newer request's is recorded. */
   bridgeSpoken(input: { request: StoredVoiceRequest; instanceId: string; at: number }): Promise<void>;
   /**
@@ -70,10 +90,10 @@ export interface VoiceSessionMemoryStore {
   /** Marks the request's exchange cut off at `at`, while it is still the session's newest and not cut off. */
   markUnheard(input: { request: StoredVoiceRequest; at: number }): Promise<void>;
   /**
-   * Holds the interruption note of the exchange `request` stored; false while another claim younger
-   * than `claimLifetimeMs` holds it, or once it is recorded.
+   * Holds the interruption note of the exchange `request` stored; `taken` while another claim
+   * younger than `claimLifetimeMs` holds it, or once it is recorded.
    */
-  claimNote(input: { request: StoredVoiceRequest; claim: string; now: number; claimLifetimeMs: number }): Promise<boolean>;
+  claimNote(input: { request: StoredVoiceRequest; claim: string; now: number; claimLifetimeMs: number }): Promise<VoiceNoteClaim>;
   /** Marks `claim`'s note recorded, or hands it back so a later report writes it. */
   releaseNote(input: { request: StoredVoiceRequest; claim: string; recorded: boolean }): Promise<void>;
   /** The ones among these requests a newer request of their session has overtaken. */
@@ -99,12 +119,33 @@ export interface VoiceSessionNotices {
  */
 const ARRIVAL_WAIT_MS = 250;
 /** Far past the turn limit and the post-disconnect ceiling (two minutes): no live turn runs this long. */
-const REQUEST_LIFETIME_MS = 5 * 60_000;
+export const VOICE_REQUEST_LIFETIME_MS = 5 * 60_000;
 /** A note is written within five seconds or reported as not recorded; a claim this old was abandoned. */
 const NOTE_CLAIM_LIFETIME_MS = 60_000;
+/**
+ * How long a supersession heard before its request's arrival came back still applies to it. An
+ * arrival that took longer reads its supersession back from the store instead.
+ */
+const HELD_NOTICE_MS = 1_000;
+/**
+ * After this many arrivals in a row that the store failed or did not answer within the wait, the
+ * instance stops asking it for `PAUSE_MS`, so a database already struggling is not handed a statement
+ * per voice request whose answer would come too late to matter.
+ */
+const PAUSE_AFTER_UNANSWERED_ARRIVALS = 3;
+const PAUSE_MS = 5_000;
 
 /** The note is this instance's to write, with nothing in the store to release. */
 const UNHELD_NOTE = { release: (): void => undefined };
+
+/** A request run on this instance's memory while the store is paused: nothing to wait for or write. */
+const UNSHARED_REQUEST: SharedVoiceRequest = {
+  ready: Promise.resolve(),
+  unshared: true,
+  bridgeSpoken: () => undefined,
+  settle: () => null,
+  markUnheard: () => undefined,
+};
 
 const requestKeyOf = (request: StoredVoiceRequest): string => `${request.sessionId}:${request.sequence}`;
 
@@ -133,9 +174,13 @@ export class CrossInstanceVoiceSessionSharing implements VoiceSessionSharing {
   private readonly unsettled = new Map<string, UnsettledRequest>();
   /** Per session, this process's latest arrival, so the store numbers its arrivals here in call order. */
   private readonly arrivals = new Map<string, Promise<unknown>>();
-  /** Supersessions heard while an arrival here had no number yet, by store key. */
-  private readonly heldNotices = new Set<string>();
+  /** Supersessions heard while an arrival here had no number yet, by store key, with when each came. */
+  private readonly heldNotices = new Map<string, number>();
   private registering = 0;
+  /** Arrivals in a row the store failed or did not answer in time. */
+  private unansweredArrivals = 0;
+  /** Until when arrivals skip the store, after too many it did not answer in time. */
+  private pausedUntil = 0;
   /** Every store call in flight, for `idle`. */
   private readonly pending = new Set<Promise<unknown>>();
   private unsubscribe: (() => void) | null = null;
@@ -160,21 +205,43 @@ export class CrossInstanceVoiceSessionSharing implements VoiceSessionSharing {
     input: { session: VoiceSessionRef; now: number; forgetAfterMs: number },
     events: { arrived(view: SharedVoiceArrival): void; superseded(at: number): void },
   ): SharedVoiceRequest {
+    if (this.now() < this.pausedUntil) {
+      recordVoiceSessionMemoryUnshared(this.deps.metrics, "arrive");
+      return UNSHARED_REQUEST;
+    }
     this.subscribe();
     const { session } = input;
     const retention: VoiceSessionRetention = {
       forgetAfterMs: input.forgetAfterMs,
-      requestLifetimeMs: REQUEST_LIFETIME_MS,
+      requestLifetimeMs: VOICE_REQUEST_LIFETIME_MS,
       noteClaimLifetimeMs: NOTE_CLAIM_LIFETIME_MS,
     };
     const sessionKey = sessionKeyOf(session);
     let settled = false;
     let unshared = false;
+    let judged = false;
+    const judge = (answeredInTime: boolean): void => {
+      if (!judged) {
+        judged = true;
+        this.judgeArrival(answeredInTime);
+      }
+    };
+    // A view this instance cannot take in leaves the turn on its own memory, but the request stays
+    // registered, so it still settles and leaves the store.
+    const arrived = (view: SharedVoiceArrival): void => {
+      try {
+        events.arrived(view);
+      } catch (error) {
+        unshared = true;
+        this.warn("arrive", session, { errorClass: errorClassOf(error) });
+      }
+    };
     this.registering += 1;
-    const stored = this.track(this.register(sessionKey, input, retention, events, () => settled).then(
+    const stored = this.track(this.register(sessionKey, input, retention, { arrived, superseded: (at: number) => events.superseded(at) }, () => settled).then(
       (request) => request,
       (error: unknown) => {
         unshared = true;
+        judge(false);
         this.warn("arrive", session, { errorClass: errorClassOf(error) });
         return null;
       },
@@ -191,8 +258,9 @@ export class CrossInstanceVoiceSessionSharing implements VoiceSessionSharing {
         this.arrivals.delete(sessionKey);
       }
     });
-    const ready = this.waitForArrival(stored).then((arrived) => {
-      if (!arrived) {
+    const ready = this.waitForArrival(stored).then((answeredInTime) => {
+      judge(answeredInTime);
+      if (!answeredInTime) {
         unshared = true;
         this.warn("arrive", session, { reason: "timeout" });
       }
@@ -242,7 +310,8 @@ export class CrossInstanceVoiceSessionSharing implements VoiceSessionSharing {
         if (!exchange) {
           return null;
         }
-        // The note is held in the store once the exchange is there; one the store never took is this instance's alone.
+        // The note is held in the store once the exchange is there; one the store never took, or
+        // keeps a newer exchange in place of, is this instance's alone.
         return {
           claimNote: async () => {
             const request = await landed;
@@ -270,26 +339,53 @@ export class CrossInstanceVoiceSessionSharing implements VoiceSessionSharing {
     retention: VoiceSessionRetention,
     events: { arrived(view: SharedVoiceArrival): void; superseded(at: number): void },
     isSettled: () => boolean,
-  ): Promise<StoredVoiceRequest> {
+  ): Promise<StoredVoiceRequest | null> {
     await this.arrivals.get(sessionKey);
     const heardFromIssue = this.listening;
     const epochAtIssue = this.noticeEpoch;
+    const issuedAt = this.now();
     const startedAt = performance.now();
     const arrival = await this.deps.store.arrive({ session: input.session, instanceId: this.instanceId, now: input.now, retention });
     recordVoiceSessionMemoryArrival(this.deps.metrics, performance.now() - startedAt);
+    if (arrival.overtaken) {
+      // Another instance's request of the session arrived after this one and is the newest.
+      events.superseded(this.now());
+      return null;
+    }
     const request = { sessionId: arrival.sessionId, sequence: arrival.sequence };
     const unsettled = { request, superseded: (at: number) => events.superseded(at) };
     if (!isSettled()) {
       this.unsettled.set(requestKeyOf(request), unsettled);
     }
     events.arrived(this.viewOf(arrival));
-    if (this.heldNotices.has(requestKeyOf(request))) {
+    const missedNotices = !heardFromIssue || epochAtIssue !== this.noticeEpoch || this.now() - issuedAt >= HELD_NOTICE_MS;
+    if (this.heldNoticeFor(requestKeyOf(request))) {
       events.superseded(this.now());
-    } else if (!isSettled() && (!heardFromIssue || epochAtIssue !== this.noticeEpoch)) {
-      // A notice for it may have come while nothing listened.
+    } else if (!isSettled() && missedNotices) {
+      // A notice for it may have come while nothing listened, or lapsed while the arrival was slow.
       this.catchUp([unsettled]);
     }
     return request;
+  }
+
+  /** Counts the arrivals the store did not answer in time, and pauses asking it after too many in a row. */
+  private judgeArrival(answeredInTime: boolean): void {
+    if (answeredInTime) {
+      this.unansweredArrivals = 0;
+      return;
+    }
+    this.unansweredArrivals += 1;
+    if (this.unansweredArrivals < PAUSE_AFTER_UNANSWERED_ARRIVALS || this.now() < this.pausedUntil) {
+      return;
+    }
+    this.pausedUntil = this.now() + PAUSE_MS;
+    // The first arrival after the pause is a trial: one more it does not answer in time pauses again.
+    this.unansweredArrivals = PAUSE_AFTER_UNANSWERED_ARRIVALS - 1;
+    recordVoiceSessionMemoryPaused(this.deps.metrics);
+    this.deps.logger.warn(
+      { event: "voice.session_memory_paused", pauseMs: PAUSE_MS },
+      "Voice session memory paused after arrivals the store did not answer in time; turns run on this instance's memory",
+    );
   }
 
   private viewOf(arrival: StoredVoiceArrival): SharedVoiceArrival {
@@ -316,15 +412,19 @@ export class CrossInstanceVoiceSessionSharing implements VoiceSessionSharing {
   }
 
   /**
-   * Holds the note of the exchange `request` stored. When the store cannot be asked, the note is
-   * this instance's to write: a note recorded twice beats one never recorded.
+   * Holds the note of the exchange `request` stored. When the store cannot be asked, or keeps a
+   * newer exchange in its place, the note is this instance's to write: a note recorded twice beats
+   * one never recorded.
    */
   private async claimNote(request: StoredVoiceRequest): Promise<{ release(recorded: boolean): void } | null> {
     const claim = randomUUID();
     try {
-      const held = await this.track(this.deps.store.claimNote({ request, claim, now: this.now(), claimLifetimeMs: NOTE_CLAIM_LIFETIME_MS }));
-      if (!held) {
+      const outcome = await this.track(this.deps.store.claimNote({ request, claim, now: this.now(), claimLifetimeMs: NOTE_CLAIM_LIFETIME_MS }));
+      if (outcome === "taken") {
         return null;
+      }
+      if (outcome === "not_stored") {
+        return UNHELD_NOTE;
       }
     } catch (error) {
       this.warn("note_claim", null, { errorClass: errorClassOf(error) });
@@ -357,8 +457,24 @@ export class CrossInstanceVoiceSessionSharing implements VoiceSessionSharing {
     if (unsettled) {
       unsettled.superseded(this.now());
     } else if (this.registering > 0) {
-      this.heldNotices.add(key);
+      this.holdNotice(key);
     }
+  }
+
+  /** Holds a supersession for an arrival still coming back, and lets the ones held too long go. */
+  private holdNotice(key: string): void {
+    const now = this.now();
+    for (const [held, heardAt] of this.heldNotices) {
+      if (now - heardAt > HELD_NOTICE_MS) {
+        this.heldNotices.delete(held);
+      }
+    }
+    this.heldNotices.set(key, now);
+  }
+
+  private heldNoticeFor(key: string): boolean {
+    const heardAt = this.heldNotices.get(key);
+    return heardAt !== undefined && this.now() - heardAt <= HELD_NOTICE_MS;
   }
 
   private subscribe(): void {

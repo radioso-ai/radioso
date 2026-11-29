@@ -109,6 +109,13 @@ export const recordVoiceSessionMemoryUnshared = (metrics: VoiceTurnMetricsSink |
   });
 };
 
+/** The instance stopped asking the shared store for a while after arrivals it did not answer in time. */
+export const recordVoiceSessionMemoryPaused = (metrics: VoiceTurnMetricsSink | null | undefined): void => {
+  metrics?.incrementCounter("voice_session_memory_paused_total", {
+    help: "Times an instance stopped asking the store the voice instances share for five seconds, after arrivals it failed or answered too late",
+  });
+};
+
 const SESSION_MEMORY_ARRIVAL_BUCKETS_MS = [1, 2, 5, 10, 25, 50, 100, 250, 1_000];
 
 /** The round trip a voice request makes to the shared store as it arrives, before its turn goes on. */

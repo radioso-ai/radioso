@@ -8,7 +8,9 @@ import type { VoiceSessionRef, VoiceTurnEvent, VoiceTurnInput } from "../../src/
 import {
   PostgresVoiceSessionMemoryStore,
   PostgresVoiceSessionNotices,
+  VoiceSessionMemoryRetention,
 } from "../../src/modules/voiceChannel/persistence/postgresVoiceSessionMemoryStore.js";
+import { VoiceSessionEraser } from "../../src/modules/voiceChannel/persistence/voiceSessionEraser.js";
 import { VoiceSessionRepository } from "../../src/modules/voiceChannel/persistence/voiceSessionRepository.js";
 import {
   utteranceDigest,
@@ -17,6 +19,7 @@ import {
 } from "../../src/modules/voiceChannel/services/voiceSessionMemory.js";
 import {
   CrossInstanceVoiceSessionSharing,
+  type VoiceSessionMemoryStore,
   type VoiceSessionNotices,
 } from "../../src/modules/voiceChannel/services/voiceSessionSharing.js";
 import { VoiceTurnService, type VoiceChatTurnRequest } from "../../src/modules/voiceChannel/services/voiceTurnService.js";
@@ -67,7 +70,24 @@ interface TestInstance {
 
 const fakeLogger = () => ({ info: vi.fn<(...args: unknown[]) => void>(), warn: vi.fn<(...args: unknown[]) => void>() });
 
-const startInstance = (name: string, options: { reconnectDelayMs?: number } = {}): TestInstance => {
+/** The store with its arrivals held until `gate` opens, as a saturated pool holds them. */
+const delayArrivals = (inner: VoiceSessionMemoryStore, gate: Promise<void>): VoiceSessionMemoryStore => ({
+  arrive: async (input) => {
+    await gate;
+    return inner.arrive(input);
+  },
+  bridgeSpoken: (input) => inner.bridgeSpoken(input),
+  settle: (input) => inner.settle(input),
+  markUnheard: (input) => inner.markUnheard(input),
+  claimNote: (input) => inner.claimNote(input),
+  releaseNote: (input) => inner.releaseNote(input),
+  supersededAmong: (requests) => inner.supersededAmong(requests),
+});
+
+const startInstance = (
+  name: string,
+  options: { reconnectDelayMs?: number; store?: (inner: VoiceSessionMemoryStore) => VoiceSessionMemoryStore } = {},
+): TestInstance => {
   const instanceId = `${name}-${randomUUID()}`;
   const listenerApplicationName = `radioso-voice-listener-${instanceId}`.slice(0, 63);
   const database = new Database(integrationDatabaseUrl, { applicationName: `radioso-voice-test-${name}` });
@@ -80,8 +100,9 @@ const startInstance = (name: string, options: { reconnectDelayMs?: number } = {}
     logger,
   });
   const notices = new RecordingNotices(new PostgresVoiceSessionNotices(listener, logger));
+  const store = new PostgresVoiceSessionMemoryStore(database.kysely, logger);
   const sharing = new CrossInstanceVoiceSessionSharing({
-    store: new PostgresVoiceSessionMemoryStore(database.kysely),
+    store: options.store ? options.store(store) : store,
     notices,
     logger,
     instanceId,
@@ -348,6 +369,134 @@ describeIntegration("voice session memory shared across instances on Postgres", 
     await admin.query("DELETE FROM conversations WHERE id = $1", [conversationId]);
 
     expect(await memoryRow()).toBeUndefined();
+  });
+
+  it("lets no arrival that reached the database after its wait overtake the newer request another instance registered", async () => {
+    await a.close();
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    a = startInstance("a", { store: (inner) => delayArrivals(inner, gate) });
+    const now = Date.now();
+    const older = a.memory.arrive(sessionKey, now, session);
+    await a.memory.shared(older);
+    expect(a.memory.logFieldsOf(older, "completed")).toEqual({ sessionMemory: "unshared" });
+
+    const newer = b.memory.arrive(sessionKey, now + 300, session);
+    await b.memory.shared(newer);
+    openGate();
+    await vi.waitFor(() => expect(older.supersededAt).not.toBeNull());
+    await a.sharing.idle();
+    // A notice the late arrival sent would reach B within milliseconds.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(a.memory.logFieldsOf(older, "superseded")).toEqual({ sessionMemory: "unshared", supersededBy: "another_instance" });
+    expect(newer.supersededAt).toBeNull();
+    expect(b.notices.superseded).toBe(0);
+    const row = await memoryRow();
+    expect(row?.arrivals).toBe("1");
+    expect(Object.keys(row?.requests ?? {})).toEqual(["1"]);
+  });
+
+  it("writes a reply's interruption note on its own instance once a newer exchange took the reply's place", async () => {
+    const conversationId = await insertConversation();
+    const now = Date.now();
+    const first = a.memory.arrive(sessionKey, now, session);
+    await a.memory.shared(first);
+    a.memory.settle(sessionKey, first, now + 200, exchangeIn(conversationId));
+    await a.sharing.idle();
+    const second = b.memory.arrive(sessionKey, now + 400, session);
+    await b.memory.shared(second);
+    b.memory.settle(sessionKey, second, now + 600, exchangeIn(conversationId, {
+      reply: { messageId: randomUUID(), text: "We close at six. Bye!" },
+      spoken: { operatorReplies: [], bridge: null, answer: ["We close at six. ", "Bye!"] },
+    }));
+    await b.sharing.idle();
+
+    const reservation = a.memory.reserveInterruption(sessionKey, "We open at nine. See");
+
+    await expect(reservation?.confirmed).resolves.toBe(true);
+  });
+
+  it("warns and reads no exchange when the stored one cannot be read", async () => {
+    const conversationId = await insertConversation();
+    const now = Date.now();
+    const first = a.memory.arrive(sessionKey, now, session);
+    await a.memory.shared(first);
+    first.hungUpAt = now + 100;
+    a.memory.settle(sessionKey, first, now + 200, exchangeIn(conversationId, { cutOffAt: now + 100 }));
+    await a.sharing.idle();
+    await admin.query(
+      "UPDATE voice_session_memories SET last_exchange = '{\"utteranceDigest\": 5}'::jsonb WHERE agent_id = $1 AND session_key = $2",
+      [agentId, session.sessionKey],
+    );
+
+    const again = b.memory.arrive(sessionKey, now + 400, session);
+    await b.memory.shared(again);
+
+    expect(b.memory.replayFor(sessionKey, again, "When do you open?", now + 400)).toBeNull();
+    expect(b.logger.warn).toHaveBeenCalledWith(
+      { event: "voice.session_memory_exchange_unreadable" },
+      "Voice session memory exchange could not be read; the arrival goes on without it",
+    );
+  });
+
+  it("is deleted by the retention sweep five minutes after its session was last touched, while a session in use stays", async () => {
+    const conversationId = await insertConversation();
+    const now = Date.now();
+    const claim = a.memory.arrive(sessionKey, now, session);
+    await a.memory.shared(claim);
+    a.memory.settle(sessionKey, claim, now + 100, exchangeIn(conversationId));
+    const inUse = { ...session, sessionKey: `conv_${randomUUID()}` };
+    const inUseKey = JSON.stringify([inUse.workspaceId, inUse.agentId, inUse.vendor, inUse.sessionKey]);
+    const later = now + 6 * 60_000;
+    const live = b.memory.arrive(inUseKey, later, inUse);
+    await b.memory.shared(live);
+    await Promise.all([a.sharing.idle(), b.sharing.idle()]);
+    const retention = new VoiceSessionMemoryRetention(admin.kysely);
+
+    expect(await retention.enforce({ now: new Date(now + 60_000), limit: 1_000 })).toBe(0);
+    expect(await memoryRow()).toBeDefined();
+    expect(await retention.enforce({ now: new Date(later), limit: 1_000 })).toBeGreaterThanOrEqual(1);
+
+    expect(await memoryRow()).toBeUndefined();
+    const kept = await admin.query("SELECT 1 FROM voice_session_memories WHERE agent_id = $1 AND session_key = $2", [agentId, inUse.sessionKey]);
+    expect(kept).toHaveLength(1);
+  });
+
+  describe("erased with its call", () => {
+    const remembered = async () => {
+      const claim = a.memory.arrive(sessionKey, Date.now(), session);
+      await a.memory.shared(claim);
+      a.memory.settle(sessionKey, claim, Date.now(), undefined);
+      await a.sharing.idle();
+      expect(await memoryRow()).toMatchObject({ last_exchange: null });
+    };
+
+    it("goes with the voice session of an erased conversation, though no exchange links the conversation", async () => {
+      const conversationId = await insertConversation();
+      await admin.query(
+        "INSERT INTO voice_sessions (workspace_id, agent_id, vendor, session_key, conversation_id) VALUES ($1, $2, $3, $4, $5)",
+        [workspaceId, agentId, session.vendor, session.sessionKey, conversationId],
+      );
+      await remembered();
+
+      await new VoiceSessionEraser(admin.kysely).erase({ kind: "conversations", workspaceId, conversationIds: [conversationId] });
+
+      expect(await memoryRow()).toBeUndefined();
+    });
+
+    it("goes with a call an erased visitor started", async () => {
+      const visitorKey = `visitor_${randomUUID()}`;
+      await admin.query(
+        "INSERT INTO voice_sessions (workspace_id, agent_id, vendor, session_key, started_visitor_key) VALUES ($1, $2, $3, $4, $5)",
+        [workspaceId, agentId, session.vendor, session.sessionKey, visitorKey],
+      );
+      await remembered();
+
+      await new VoiceSessionEraser(admin.kysely).eraseVisitorKey({ workspaceId, visitorKey });
+
+      expect(await memoryRow()).toBeUndefined();
+    });
   });
 
   describe("voice turns on two instances", () => {

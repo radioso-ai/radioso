@@ -2219,6 +2219,8 @@ export interface VoiceSessionMemories {
   agent_id: string;
   arrivals: Int8;
   id: Generated<string>;
+  last_arrival_at_ms: Int8;
+  last_arrival_instance: string;
   last_bridge_at_ms: Int8 | null;
   last_bridge_cut_off: boolean | null;
   last_bridge_instance: string | null;

@@ -1850,11 +1850,18 @@ phone number, records no notice.
   at most 250 ms for it. `voice_session_memory_arrival_ms` shows what that
   round trip costs on your deployment. When the database fails or answers
   later, the turn runs on its own instance's memory and its log line carries
-  `sessionMemory: "unshared"`: for that turn, a burst of revised transcripts
-  split across two instances can store two caller messages, and a re-request
-  that lands on another instance runs as a new turn. A re-request that
-  arrives while another instance still runs a request of the same call runs
-  as a new turn too. A language switch's
+  `sessionMemory: "unshared"`. For that turn, a re-request that lands on
+  another instance runs as a new turn. In a burst of revised transcripts
+  split across two instances, the agent can answer an earlier, partial
+  transcript instead of the last one, because the slow request's chat turn
+  starts after the newer one's and replaces it. The database's late answer
+  never makes the slow request the newest, and it still ends that request
+  unanswered when it comes before the request's chat turn starts. After three
+  arrivals in a row that the database did not answer in time, an instance
+  runs its turns on its own memory for five seconds without asking
+  (`voice_session_memory_paused_total`). A re-request that arrives while
+  another instance still runs a request of the same call runs as a new turn
+  too. A language switch's
   follow-up that lands on another instance reads the stored answer instead of
   the switching turn's stream, so the caller hears it whole once it is
   stored, after a bridge line, rather than sentence by sentence.

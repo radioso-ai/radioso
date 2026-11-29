@@ -4628,6 +4628,8 @@ CREATE TABLE public.voice_session_memories (
     session_key text NOT NULL,
     arrivals bigint NOT NULL,
     touched_at timestamp with time zone NOT NULL,
+    last_arrival_at_ms bigint NOT NULL,
+    last_arrival_instance text NOT NULL,
     requests jsonb DEFAULT '{}'::jsonb NOT NULL,
     last_bridge_sequence bigint,
     last_bridge_instance text,
@@ -4642,6 +4644,7 @@ CREATE TABLE public.voice_session_memories (
     CONSTRAINT voice_session_memories_arrivals_check CHECK ((arrivals > 0)),
     CONSTRAINT voice_session_memories_bridge_whole CHECK ((((last_bridge_sequence IS NULL) = (last_bridge_at_ms IS NULL)) AND ((last_bridge_sequence IS NULL) = (last_bridge_instance IS NULL)))),
     CONSTRAINT voice_session_memories_exchange_whole CHECK ((((last_exchange_sequence IS NULL) = (last_exchange IS NULL)) AND ((last_exchange_sequence IS NULL) = (last_exchange_conversation_id IS NULL)))),
+    CONSTRAINT voice_session_memories_last_arrival_instance_check CHECK (((length(last_arrival_instance) >= 1) AND (length(last_arrival_instance) <= 128))),
     CONSTRAINT voice_session_memories_last_bridge_instance_check CHECK (((length(last_bridge_instance) >= 1) AND (length(last_bridge_instance) <= 128))),
     CONSTRAINT voice_session_memories_last_exchange_note_check CHECK ((last_exchange_note = ANY (ARRAY['none'::text, 'pending'::text, 'recorded'::text]))),
     CONSTRAINT voice_session_memories_note_claim_whole CHECK ((((last_exchange_note = 'pending'::text) = (last_exchange_note_claim IS NOT NULL)) AND ((last_exchange_note_claim IS NULL) = (last_exchange_note_claimed_at IS NULL)))),
@@ -10253,6 +10256,13 @@ CREATE INDEX voice_session_memories_last_exchange_conversation_id_idx ON public.
 --
 
 CREATE INDEX voice_session_memories_touched_at_idx ON public.voice_session_memories USING btree (touched_at);
+
+
+--
+-- Name: voice_session_memories_workspace_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX voice_session_memories_workspace_id_idx ON public.voice_session_memories USING btree (workspace_id);
 
 
 --

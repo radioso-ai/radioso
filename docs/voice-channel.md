@@ -1,7 +1,7 @@
 ---
 title: "Voice Channel"
 description: "Let a voice runtime such as ElevenLabs Agents speak for a Radioso agent through an OpenAI-compatible chat-completions endpoint, with sessions Radioso starts on your vendor key, one conversation per voice session, authored lines that cover the wait in the language of each turn, a call that switches language with its caller, a teammate's Inbox replies spoken to the caller, the call's recording in the Inbox, the period's call numbers on the Quality page, and calls from Test Chat that run on the draft under test."
-last_updated: 2026-11-16
+last_updated: 2026-11-29
 ---
 
 # Voice Channel
@@ -897,14 +897,16 @@ What the conversation keeps depends on how far the cancelled turn got:
 
 An unclear word can make the transcriber flap, and ElevenLabs then sends
 several requests within a second or two with alternating transcripts. Each
-one replaces the one before, so the conversation stores the last transcript
-and one answer to it. A request that arrives while the previous one is still
-being set up replaces it before its turn starts.
+one replaces the one before, whichever Radioso instance each lands on, so the
+conversation stores the last transcript and one answer to it. A request that
+arrives while the previous one is still being set up replaces it before its
+turn starts.
 
 When the runtime loses a reply, because it hung up on the stream before the
 reply finished or a newer request overtook it, it can send the same utterance
-again a few seconds later. If that happens within 30 seconds and the reply
-was stored, the caller hears the stored reply again: no new message in the
+again a few seconds later, to the same Radioso instance or another. If that
+happens within 30 seconds and the reply was stored, the caller hears the
+stored reply again: no new message in the
 conversation, no bridge line, no model call. A reply stored as far as it was
 heard is not repeated: the same utterance runs a new turn, which sees that
 part in its history and finishes the answer. The audit trail records
@@ -1842,10 +1844,36 @@ phone number, records no notice.
   credential at the same time, so five concurrent calls share 30 turns a
   minute. Past it, the runtime gets `429`.
 - The newest-utterance rule, the 30-second replay and the bridge rule hold
-  within one Radioso instance. Requests of one session that land on different
-  instances do not see each other there: a burst of revised transcripts split
-  across two instances can store two caller messages, and a re-request that
-  lands on another instance runs as a new turn. A language switch's
+  across Radioso instances: the instances keep each call's memory in the
+  database they share (`voice_session_memories`), so every voice request
+  makes one database round trip before its turn can speak, and the turn waits
+  at most 250 ms for it. `voice_session_memory_arrival_ms` shows what that
+  round trip costs on your deployment. When the database fails or answers
+  later, the turn runs on its own instance's memory and its log line carries
+  `sessionMemory: "unshared"`. For that turn, a re-request that lands on
+  another instance runs as a new turn. In a burst of revised transcripts
+  split across two instances, the agent can answer an earlier, partial
+  transcript instead of the last one, because the slow request's chat turn
+  starts after the newer one's and replaces it. The database's late answer
+  never makes the slow request the newest, and it still ends that request
+  unanswered when it comes before the request's chat turn starts. Each
+  instance stamps its requests with its own clock, so clocks that disagree
+  order requests that arrive within that disagreement of each other by those
+  clocks: when one instance's clock runs up to three seconds ahead, a request
+  that reaches another instance within that gap after the ahead instance's
+  request, while that request still runs, ends unanswered, and the caller
+  hears the answer to the earlier transcript. Once that request finished, the
+  next one runs whatever the clocks say, so a call always has a request
+  answering. A running request stamped more than three seconds ahead orders
+  nothing: the newer request takes over, and the instance logs
+  `voice.session_memory_clock_skew` at warn and counts
+  `voice_session_memory_clock_skew_total`. Instances kept in sync by NTP
+  disagree by milliseconds, so their requests keep the order they arrived in. After three
+  arrivals in a row that the database did not answer in time, an instance
+  runs its turns on its own memory for five seconds without asking
+  (`voice_session_memory_paused_total`). A re-request that arrives while
+  another instance still runs a request of the same call runs as a new turn
+  too. A language switch's
   follow-up that lands on another instance reads the stored answer instead of
   the switching turn's stream, so the caller hears it whole once it is
   stored, after a bridge line, rather than sentence by sentence.

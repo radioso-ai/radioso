@@ -2215,6 +2215,27 @@ export interface VoiceRecordingErasures {
   workspace_id: string;
 }
 
+export interface VoiceSessionMemories {
+  agent_id: string;
+  arrivals: Int8;
+  id: Generated<string>;
+  last_bridge_at_ms: Int8 | null;
+  last_bridge_cut_off: boolean | null;
+  last_bridge_instance: string | null;
+  last_bridge_sequence: Int8 | null;
+  last_exchange: Json | null;
+  last_exchange_conversation_id: string | null;
+  last_exchange_note: Generated<string>;
+  last_exchange_note_claim: string | null;
+  last_exchange_note_claimed_at: Timestamp | null;
+  last_exchange_sequence: Int8 | null;
+  requests: Generated<Json>;
+  session_key: string;
+  touched_at: Timestamp;
+  vendor: string;
+  workspace_id: string;
+}
+
 export interface VoiceSessions {
   agent_id: string | null;
   conversation_id: string | null;
@@ -2566,6 +2587,7 @@ export interface DB {
   visitors: Visitors;
   voice_recording_erasure_items: VoiceRecordingErasureItems;
   voice_recording_erasures: VoiceRecordingErasures;
+  voice_session_memories: VoiceSessionMemories;
   voice_sessions: VoiceSessions;
   website_crawl_jobs: WebsiteCrawlJobs;
   website_source_missing_pages: WebsiteSourceMissingPages;

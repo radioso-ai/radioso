@@ -9,7 +9,10 @@ import type {
   VoiceTurnFactsRecorder,
 } from "../../modules/chat/contracts/index.js";
 import {
+  CrossInstanceVoiceSessionSharing,
   PostgresVoiceRuntimeConnectionLock,
+  PostgresVoiceSessionMemoryStore,
+  PostgresVoiceSessionNotices,
   TestChatVoiceTurnService,
   VoiceRecordingErasureDrain,
   VoiceRecordingErasureRepository,
@@ -63,6 +66,7 @@ import { isHumanOwned, type ConversationOwnershipReader } from "../../modules/ha
 import type { AppLogger } from "../../shared/observability/logger.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import type { PinnableDatabase } from "../../shared/infra/database.js";
+import type { PostgresNotificationListener } from "../../shared/infra/postgresNotificationListener.js";
 import type { MetricsRegistry } from "../../shared/observability/metrics/metricsRegistry.js";
 import { isHumanAuthoredMessageSource } from "../../shared/domain/messageAuthorship.js";
 import { isVoiceVendor, type VoiceVendor } from "../../shared/domain/voiceVendor.js";
@@ -196,6 +200,23 @@ export const createTestChatVoiceTurns = (executions: Pick<TestExecutionService, 
 });
 
 /**
+ * Each voice session's memory shared by every instance that serves it: kept in Postgres and woken
+ * through the process's notification listener, since a voice runtime's requests carry no affinity.
+ */
+const createSharedVoiceSessionMemory = (deps: {
+  db: Db;
+  notifications: Pick<PostgresNotificationListener, "subscribe">;
+  metricsRegistry: MetricsRegistry | null;
+  logger: AppLogger;
+}): CrossInstanceVoiceSessionSharing =>
+  new CrossInstanceVoiceSessionSharing({
+    store: new PostgresVoiceSessionMemoryStore(deps.db, deps.logger),
+    notices: new PostgresVoiceSessionNotices(deps.notifications, deps.logger),
+    logger: deps.logger,
+    metrics: deps.metricsRegistry,
+  });
+
+/**
  * The voice turn port the vendor adapters call: a router over the conversation path (`VoiceTurnService`
  * over `AssistantChatService.streamAnswer`, the agent's published release) and the Test Chat path
  * (`TestChatVoiceTurnService` over the test-execution module), chosen by what the session was started for.
@@ -214,6 +235,11 @@ export const createVoiceChannelComposition = (deps: {
   auditService: Pick<AuditPort, "record">;
   metricsRegistry: MetricsRegistry | null;
   logger: AppLogger;
+  /**
+   * Where the instances of the deployment share each session's memory; null keeps it in this process
+   * alone, which only a single-process deployment (the in-memory test app) can afford.
+   */
+  sessionMemory: { db: Db; notifications: Pick<PostgresNotificationListener, "subscribe"> } | null;
   /** Overrides `VOICE_BEHAVIOR`'s turn timing; tests only. */
   timing?: ConstructorParameters<typeof VoiceTurnService>[0]["timing"];
 }): VoiceTurnPort =>
@@ -230,6 +256,9 @@ export const createVoiceChannelComposition = (deps: {
       operatorReplies: { claims: deps.replies, newClaimTurnId: randomUUID },
       storedReplies: createVoiceStoredReplyReader(deps.replies),
       notes: createVoiceTurnNotes({ replies: deps.replies, auditService: deps.auditService, logger: deps.logger }),
+      ...(deps.sessionMemory
+        ? { sharing: createSharedVoiceSessionMemory({ ...deps.sessionMemory, metricsRegistry: deps.metricsRegistry, logger: deps.logger }) }
+        : {}),
       metrics: deps.metricsRegistry,
       logger: deps.logger,
       ...(deps.timing ? { timing: deps.timing } : {}),

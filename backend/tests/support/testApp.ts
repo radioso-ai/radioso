@@ -3516,6 +3516,8 @@ export const createTestDependencies = (overrides: {
       auditService,
       metricsRegistry,
       logger,
+      // One process with an in-memory store: each session's memory is this process's alone.
+      sessionMemory: null,
       timing: overrides.voiceTurnTiming,
     }),
     voiceSessionStarts,

@@ -4617,6 +4617,41 @@ CREATE TABLE public.voice_recording_erasures (
 
 
 --
+-- Name: voice_session_memories; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.voice_session_memories (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    vendor text NOT NULL,
+    session_key text NOT NULL,
+    arrivals bigint NOT NULL,
+    touched_at timestamp with time zone NOT NULL,
+    requests jsonb DEFAULT '{}'::jsonb NOT NULL,
+    last_bridge_sequence bigint,
+    last_bridge_instance text,
+    last_bridge_at_ms bigint,
+    last_bridge_cut_off boolean,
+    last_exchange_sequence bigint,
+    last_exchange_conversation_id uuid,
+    last_exchange jsonb,
+    last_exchange_note text DEFAULT 'none'::text NOT NULL,
+    last_exchange_note_claim uuid,
+    last_exchange_note_claimed_at timestamp with time zone,
+    CONSTRAINT voice_session_memories_arrivals_check CHECK ((arrivals > 0)),
+    CONSTRAINT voice_session_memories_bridge_whole CHECK ((((last_bridge_sequence IS NULL) = (last_bridge_at_ms IS NULL)) AND ((last_bridge_sequence IS NULL) = (last_bridge_instance IS NULL)))),
+    CONSTRAINT voice_session_memories_exchange_whole CHECK ((((last_exchange_sequence IS NULL) = (last_exchange IS NULL)) AND ((last_exchange_sequence IS NULL) = (last_exchange_conversation_id IS NULL)))),
+    CONSTRAINT voice_session_memories_last_bridge_instance_check CHECK (((length(last_bridge_instance) >= 1) AND (length(last_bridge_instance) <= 128))),
+    CONSTRAINT voice_session_memories_last_exchange_note_check CHECK ((last_exchange_note = ANY (ARRAY['none'::text, 'pending'::text, 'recorded'::text]))),
+    CONSTRAINT voice_session_memories_note_claim_whole CHECK ((((last_exchange_note = 'pending'::text) = (last_exchange_note_claim IS NOT NULL)) AND ((last_exchange_note_claim IS NULL) = (last_exchange_note_claimed_at IS NULL)))),
+    CONSTRAINT voice_session_memories_requests_check CHECK ((jsonb_typeof(requests) = 'object'::text)),
+    CONSTRAINT voice_session_memories_session_key_check CHECK (((length(session_key) >= 1) AND (length(session_key) <= 256))),
+    CONSTRAINT voice_session_memories_vendor_check CHECK (((length(vendor) >= 1) AND (length(vendor) <= 64)))
+);
+
+
+--
 -- Name: voice_sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -7196,6 +7231,22 @@ ALTER TABLE ONLY public.voice_recording_erasure_items
 
 ALTER TABLE ONLY public.voice_recording_erasures
     ADD CONSTRAINT voice_recording_erasures_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: voice_session_memories voice_session_memories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_session_memories
+    ADD CONSTRAINT voice_session_memories_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: voice_session_memories voice_session_memories_session_uniq; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_session_memories
+    ADD CONSTRAINT voice_session_memories_session_uniq UNIQUE (agent_id, vendor, session_key);
 
 
 --
@@ -10188,6 +10239,27 @@ CREATE INDEX voice_recording_erasure_items_pending_recording_idx ON public.voice
 --
 
 CREATE INDEX voice_recording_erasures_account_idx ON public.voice_recording_erasures USING btree (account_id);
+
+
+--
+-- Name: voice_session_memories_last_exchange_conversation_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX voice_session_memories_last_exchange_conversation_id_idx ON public.voice_session_memories USING btree (last_exchange_conversation_id);
+
+
+--
+-- Name: voice_session_memories_touched_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX voice_session_memories_touched_at_idx ON public.voice_session_memories USING btree (touched_at);
+
+
+--
+-- Name: voice_session_memories_workspace_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX voice_session_memories_workspace_id_idx ON public.voice_session_memories USING btree (workspace_id);
 
 
 --
@@ -13917,6 +13989,30 @@ ALTER TABLE ONLY public.visitors
 
 ALTER TABLE ONLY public.voice_recording_erasure_items
     ADD CONSTRAINT voice_recording_erasure_items_erasure_id_fkey FOREIGN KEY (erasure_id) REFERENCES public.voice_recording_erasures(id) ON DELETE CASCADE;
+
+
+--
+-- Name: voice_session_memories voice_session_memories_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_session_memories
+    ADD CONSTRAINT voice_session_memories_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: voice_session_memories voice_session_memories_last_exchange_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_session_memories
+    ADD CONSTRAINT voice_session_memories_last_exchange_conversation_id_fkey FOREIGN KEY (last_exchange_conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: voice_session_memories voice_session_memories_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_session_memories
+    ADD CONSTRAINT voice_session_memories_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

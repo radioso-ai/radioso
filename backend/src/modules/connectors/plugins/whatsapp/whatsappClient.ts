@@ -42,12 +42,12 @@ export class WhatsAppClient {
   /**
    * Downloads the photo of an inbound image message. A photo that cannot be had comes back as
    * `unavailable`; a transient failure throws a retryable `WhatsAppClientError`. The media URL is
-   * a bearer-protected link, so no line here carries it, the token or the bytes: the message id
-   * names the attempt.
+   * a bearer-protected link, so no line here carries it, the token or the bytes, or the
+   * message id, which encodes the sender's number.
    */
   async downloadImage(
     config: { accessToken: string },
-    input: { mediaId: string; wamid: string },
+    input: { mediaId: string },
   ): Promise<WhatsAppMediaDownload> {
     try {
       const result = await downloadWhatsAppMedia(
@@ -61,12 +61,12 @@ export class WhatsAppClient {
       );
       const outcome = result.kind === "downloaded" ? "downloaded" : result.reason;
       this.recordMediaOutcome(outcome);
-      this.options.logger.info({ wamid: input.wamid, outcome }, "WhatsApp media download finished");
+      this.options.logger.info({ outcome }, "WhatsApp media download finished");
       return result;
     } catch (error) {
       this.recordMediaOutcome("failed");
       this.options.logger.warn(
-        { wamid: input.wamid, outcome: "failed", statusCode: error instanceof WhatsAppClientError ? error.statusCode : undefined },
+        { outcome: "failed", statusCode: error instanceof WhatsAppClientError ? error.statusCode : undefined },
         "WhatsApp media download failed",
       );
       throw error;
@@ -145,7 +145,7 @@ export class WhatsAppClient {
         }
 
         this.options.logger.info(
-          { phoneNumberId: config.phoneNumberId, outboundWamid: input.outboundWamid, wamid, messageType: body.type },
+          { phoneNumberId: config.phoneNumberId, outboundWamid: input.outboundWamid, messageType: body.type },
           "WhatsApp reply sent",
         );
         return { wamid };

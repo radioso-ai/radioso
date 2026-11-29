@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-28T15:18:34.325Z",
+  "generatedAt": "2026-11-28T15:31:31.620Z",
   "passThreshold": 1,
   "cases": {
     "directive-refund-empathy": {
@@ -413,6 +413,41 @@
       "samples": 3
     },
     "retrieval-sectioned-page-ambiguous-item": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "capability-question-about-the-product-retrieves": {
+      "status": "fail",
+      "passRate": 0,
+      "samples": 3
+    },
+    "capability-question-names-what-the-agent-does": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "capability-question-names-what-the-agent-does-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "capability-question-request-starts-routine": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routing-name-direct-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "capability-question-pronoun-for-the-product-retrieves": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routing-name-after-product-direct": {
       "status": "pass",
       "passRate": 1,
       "samples": 3

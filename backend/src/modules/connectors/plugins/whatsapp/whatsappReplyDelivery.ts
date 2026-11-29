@@ -170,7 +170,7 @@ export class WhatsAppReplyDelivery {
     }
     const rendering = rendered({ outboundWamid: replyWamid, text }, cards);
     const messageType = rendering.kind === "cards" ? rendering.messageType : "none";
-    const fields = { workspaceId: input.workspaceId, outboundWamid: replyWamid, providerWamid: input.wamid, errorCode: input.errorCode, messageType };
+    const fields = { workspaceId: input.workspaceId, outboundWamid: replyWamid, errorCode: input.errorCode, messageType };
     const late = await this.lateFor(input.workspaceId, replyLog.waId, replyWamid);
     if (late) {
       this.count(messageType, "failed");

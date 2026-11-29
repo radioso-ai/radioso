@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 
-import type { ConnectorContext } from "@radioso/connector-api";
+import type { ConnectorChatPort, ConnectorContext } from "@radioso/connector-api";
 import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace-base";
 import express from "express";
 import request from "supertest";
@@ -23,6 +23,8 @@ const { describeIntegration, integrationDatabaseUrl } = await resolveIntegration
 
 // Obviously fake numbers in the reserved 555-01xx range, in the form Meta reports `wa_id`.
 const NUMBER = "15550100101";
+/** A 1x1 PNG, the photo a sender sends. */
+const PHOTO = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
 /** A sender id that is no number the host can read: the turn runs without a person. */
 const UNREADABLE_NUMBER = "015550100102";
 /** Senders with no conversation yet: one whose first turn is answered, one whose first turn fails. */
@@ -112,9 +114,16 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
       refusal = null;
       return Response.json(body, { status });
     }
-    const message = JSON.parse(init?.body as string) as { to?: string; text?: { body?: string } };
+    // Graph's media endpoints are bodyless GETs: the media id resolves to a link, and the link serves the photo.
+    if (!init?.body) {
+      return String(_url).includes("media-example-1")
+        ? Response.json({ url: "https://media.example/photo-1", file_size: PHOTO.byteLength })
+        : new Response(PHOTO, { status: 200, headers: { "content-type": "image/png" } });
+    }
+    const message = JSON.parse(init.body as string) as { to?: string; text?: { body?: string } };
     sent.push({ to: message.to ?? "", text: message.text?.body ?? "" });
-    return Response.json({ messages: [{ id: `wamid.out-${randomUUID()}` }] });
+    // Meta's id for the sent message encodes the recipient's number as well.
+    return Response.json({ messages: [{ id: encodedWamid(message.to ?? NUMBER) }] });
   });
   const plugin = new WhatsAppPlugin({
     fetch: graph as unknown as typeof fetch,
@@ -127,6 +136,12 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
   let chatService: unknown;
   /** The conversation timeout the connector is configured with, in hours; a test sets a few seconds' worth. */
   let timeoutHours: string | undefined;
+  /** A message id in the shape Meta issues: the number, base64-encoded. Every one made is kept, so none may reach an output. */
+  const encodedWamid = (number: string) => {
+    const wamid = `wamid.${Buffer.from(`\u0018\u000b${number}\u0015\u0002\u0000\u0012\u0018\u0014${randomUUID()}`).toString("base64").replace(/=+$/u, "")}`;
+    deliveredWamids.push(wamid);
+    return wamid;
+  };
   /** Every message id a test delivered: Meta's encode the sender's number, so none may reach an output. */
   const deliveredWamids: string[] = [];
 
@@ -163,15 +178,25 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
     await startPlugin(plugin, app);
   });
 
+  /**
+   * An agent that takes one photo, with the photo store left out of this harness: the connector
+   * downloads each photo for real, and the host answers the caption as the turn's text.
+   */
+  const withPhotoTurnsAsText = (port: ConnectorChatPort): ConnectorChatPort => ({
+    ...port,
+    imageAllowance: async () => ({ maxImages: 1 }),
+    answer: (input) => port.answer({ ...input, images: [] }),
+  });
+
   /** Brings a connector up on `target`, as the host does on a boot. */
   const startPlugin = async (instance: WhatsAppPlugin, target: express.Express) => {
     await instance.initialize({
       db: database,
       logger,
-      chat: composeConnectorChatPort(
+      chat: withPhotoTurnsAsText(composeConnectorChatPort(
         { chatService, metricsRegistry: harness.metrics } as unknown as Parameters<typeof composeConnectorChatPort>[0],
         instance.id,
-      ),
+      )),
       state: { getConfig: async () => ({ enabled: true, config: { phone_number_id: PHONE_NUMBER_ID, access_token: "access-token-example", app_secret: APP_SECRET, ...(timeoutHours ? { conversation_timeout_hours: timeoutHours } : {}) } }) },
       http: { mount: (path: string, router: express.Router) => void target.use(path, router) },
       publicHttp: { fetch: graph },
@@ -215,11 +240,7 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
   ))[0]?.status;
 
   /** A message id shaped like Meta's, which carries the sender's number base64-encoded. */
-  const wamidFor = (from: string) => {
-    const wamid = `wamid.${Buffer.from(`\u0018\u000b${from}\u0015\u0002\u0000\u0012\u0018\u0014${randomUUID()}`).toString("base64").replace(/=+$/u, "")}`;
-    deliveredWamids.push(wamid);
-    return wamid;
-  };
+  const wamidFor = (from: string) => encodedWamid(from);
 
   const inboundBody = (from: string, wamid: string, text: string) => ({
     contacts: [{ wa_id: from, profile: { name: "Ada Example" } }],
@@ -390,8 +411,12 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
     await message(NUMBER, "Where do I park?", "failed");
     await message(NUMBER, "What is on my bill?", "failed");
     // Meta's own reports: a delivery that failed, and the sender's change of number.
-    await deliver({ statuses: [{ id: "wamid.out-1", status: "failed", recipient_id: NUMBER, errors: [{ code: 131026, title: `Undeliverable to ${NUMBER}` }] }] });
-    await deliver({ messages: [{ id: `wamid.${randomUUID()}`, from: NUMBER, timestamp: "1763632800", type: "system", system: { type: "user_changed_number", wa_id: "15550100109", body: `Ada changed from ${NUMBER}` } }] });
+    // A photo whose download Graph cannot resolve, a tap on a card the log does not hold, and a webhook for another phone number id.
+    await deliver({ messages: [{ id: encodedWamid(NUMBER), from: NUMBER, timestamp: "1763632800", type: "image", image: { id: "media-example-1", caption: "My receipt" } }] });
+    await deliver({ messages: [{ id: encodedWamid(NUMBER), from: NUMBER, timestamp: "1763632800", type: "interactive", interactive: { type: "button_reply", button_reply: { id: `rb:local-${randomUUID()}:0:0`, title: "Pick" } } }] });
+    await deliver({ metadata: { phone_number_id: "other-number-id" }, messages: [{ id: encodedWamid(NUMBER), from: NUMBER, timestamp: "1763632800", type: "text", text: { body: "Hello" } }] });
+    await deliver({ statuses: [{ id: encodedWamid(NUMBER), status: "failed", recipient_id: NUMBER, errors: [{ code: 131026, title: `Undeliverable to ${NUMBER}` }] }] });
+    await deliver({ messages: [{ id: encodedWamid(NUMBER), from: NUMBER, timestamp: "1763632800", type: "system", system: { type: "user_changed_number", wa_id: "15550100109", body: `Ada changed from ${NUMBER}` } }] });
     await vi.waitFor(async () => expect(await personValues()).toEqual([]), { timeout: 15_000, interval: 25 });
 
     const observed = {
@@ -405,6 +430,13 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
     // Each channel saw the turns it is read for, so an empty one cannot pass.
     expect(sent.map((reply) => reply.to)).toContain(NUMBER);
     expect(observed.logs).toContain("request completed");
+    // Each path that once logged a message id ran.
+    for (const line of [
+      "WhatsApp media download finished",
+      "WhatsApp card tap answered as text: it names no card",
+      "WhatsApp webhook phone number id mismatch",
+      "WhatsApp outbound delivery completed",
+    ]) expect(observed.logs, `the path that logs "${line}" ran`).toContain(line);
     expect(observed.metrics).toMatch(/connector_person_keys_unused_total\{[^}]*reason="unreadable"[^}]*\} 1/u);
     expect(observed.metrics).toMatch(/context_value_writes_total\{[^}]*outcome="written"[^}]*\} 1/u);
     expect(observed.metrics).toMatch(/whatsapp_number_changes_total\{[^}]*outcome="forgotten"[^}]*\} 1/u);

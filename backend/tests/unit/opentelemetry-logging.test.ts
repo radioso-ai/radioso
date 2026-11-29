@@ -146,7 +146,7 @@ describe("OpenTelemetry log bridge", () => {
       code: "57P01",
       sqlState: "23505",
       method: "POST",
-      wamid: "wamid.HBgLMTU1NTEyMzQ1NjcVAgASGBQzQUY0QkU1Q0Y2MDE5RTlGNzgA",
+      outboundWamid: "local-4f0c2a1e-8d3b-4c5a-9e6f-1a2b3c4d5e6f",
       eventId: "evt_1Q2w3E4r5T6y7U8i",
       teamId: "T0123ABCD",
     }, "named keys");
@@ -154,7 +154,9 @@ describe("OpenTelemetry log bridge", () => {
       errorType: visitorWords,
       code: "CONTACT JANE",
       method: "post me",
-      wamid: "15551234567",
+      outboundWamid: "15551234567",
+      wamid: "wamid.HBgLMTU1NTEyMzQ1NjcVAgASGBQzQUY0QkU1Q0Y2MDE5RTlGNzgA",
+      providerWamid: "wamid.HBgLMTU1NTEyMzQ1NjcVAgASGBQzQUY0QkU1Q0Y2MDE5RTlGNzgA",
       eventId: "jane@example.com",
       teamId: `T ${visitorWords}`,
     }, "named keys holding something else");
@@ -167,12 +169,12 @@ describe("OpenTelemetry log bridge", () => {
       code: "57P01",
       sqlState: "23505",
       method: "POST",
-      wamid: "wamid.HBgLMTU1NTEyMzQ1NjcVAgASGBQzQUY0QkU1Q0Y2MDE5RTlGNzgA",
+      outboundWamid: "local-4f0c2a1e-8d3b-4c5a-9e6f-1a2b3c4d5e6f",
       eventId: "evt_1Q2w3E4r5T6y7U8i",
       teamId: "T0123ABCD",
     });
     const dropped = exporter.records[1]?.attributes ?? {};
-    for (const key of ["errorType", "code", "method", "wamid", "eventId", "teamId"]) {
+    for (const key of ["errorType", "code", "method", "outboundWamid", "wamid", "providerWamid", "eventId", "teamId"]) {
       expect(dropped).not.toHaveProperty(key);
     }
   });

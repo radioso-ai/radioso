@@ -132,6 +132,8 @@ direct turn marked `isIdentityQuestion`. A question about the product or company
 the agent represents is a retrieval turn even when the agent is named after it,
 and so is a request phrased as whether the agent can do something; routine
 ranking is independent of the route, so such a request still starts its routine.
+A pronoun such as "it" means the product only when the message or an earlier turn
+names it; otherwise a question about what "it" can do is about the agent.
 The direct reply to an identity question reads what the agent can do through
 `PreparedSession.agentCapabilities` (`chat/services/agentCapabilities.ts`), a handle
 the turn assembly sets where it selects the turn's skills and that reads nothing

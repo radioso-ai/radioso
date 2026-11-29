@@ -202,8 +202,9 @@ A directive resolves against the others two ways, one soft and one hard.
   (`backend/src/modules/directives/defaultAnswerDirectives.ts`). The agent
   editor's Priority field shows this scale so an author can rank a new
   directive above, between, or below them. `represent-organization` sets only
-  the answer's voice, so a directive that withholds part of an answer holds at
-  any priority below it.
+  the answer's voice, so it does not compete with a directive that withholds
+  part of an answer, whatever that directive's priority. Whether the answer
+  keeps the withholding is still the model's best-effort judgment.
 - **Replaces (hard).** `excludes` deterministically removes the named directives
   from the matched set before rendering. In the agent editor this is surfaced as
   **Replaces** — "when this directive applies, cancel these and run instead" —

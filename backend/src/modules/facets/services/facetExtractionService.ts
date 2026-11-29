@@ -47,6 +47,11 @@ const embeddingCallContextFor = (job: FacetExtractionJob): ModelCallUsageContext
   attemptKey: `facet-embedding:${job.id}:${job.attemptCount}`,
 });
 
+/** Named for the same reason as `FacetExtractionValidationError`: a report carries only the class. */
+class FacetEmbeddingMissingError extends Error {
+  override readonly name = "FacetEmbeddingMissingError";
+}
+
 /**
  * Turns one queued message into a stored, embedded facet.
  *
@@ -56,11 +61,6 @@ const embeddingCallContextFor = (job: FacetExtractionJob): ModelCallUsageContext
  * version and skips straight to re-embedding, so a transient embedding outage never
  * pays for the model call twice.
  */
-/** Named for the same reason as `FacetExtractionValidationError`: a report carries only the class. */
-class FacetEmbeddingMissingError extends Error {
-  override readonly name = "FacetEmbeddingMissingError";
-}
-
 export class FacetExtractionService implements FacetExtractionPort {
   constructor(private readonly deps: FacetExtractionServiceDependencies) {}
 

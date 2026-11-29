@@ -78,12 +78,21 @@ export const anchorRetrievalToSubject = (input: {
   };
 };
 
-/** The lexical query with the subject's words beside the model's own, unless it already names every one. */
+/** Whether the query names any word of the subject. */
+const mentionsSubject = (query: string, subject: string): boolean => {
+  const queryTokens = new Set(tokensOf(query));
+  return tokensOf(subject).some((token) => queryTokens.has(token));
+};
+
+const joinSubjectToSemanticQuery = (semanticQuery: string, subject: string): string =>
+  mentionsSubject(semanticQuery, subject) ? semanticQuery : `${subject}: ${semanticQuery}`;
+
+/** The lexical query with the subject's words beside the model's own, unless it names any of them. */
 const joinSubjectToLexicalQuery = (lexicalQuery: string, subject: string): string =>
-  namesSubject(lexicalQuery, subject) ? lexicalQuery : `${lexicalQuery} ${subject}`;
+  mentionsSubject(lexicalQuery, subject) ? lexicalQuery : `${lexicalQuery} ${subject}`;
 
 const joinSubjectToBranch = (branch: RetrievalSubquery, subject: string): RetrievalSubquery => {
-  const semanticQuery = anchorSemanticQuery(branch.semanticQuery, subject);
+  const semanticQuery = joinSubjectToSemanticQuery(branch.semanticQuery, subject);
   const lexicalQuery = joinSubjectToLexicalQuery(branch.lexicalQuery, subject);
   if (lexicalQuery === branch.lexicalQuery) {
     return { ...branch, semanticQuery };
@@ -96,17 +105,18 @@ const joinSubjectToBranch = (branch: RetrievalSubquery, subject: string): Retrie
 /**
  * Keeps the earlier subject in a narrowing follow-up's searches. The turn asks the earlier
  * question again with something added ("I mean in the routine" after a question about
- * sensitive data), so its answer is where the subject meets the addition. A query that lacks
- * any word of the subject gets the whole subject joined: the semantic query names it, and the
+ * sensitive data), so its answer is where the subject meets the addition. A query that names
+ * none of the subject's words gets the subject joined: the semantic query names it, and the
  * lexical query holds it beside the model's own terms, where lexical search ranks a chunk
- * holding both first. A query that names every word is left as the model wrote it.
+ * holding both first. A query that names any of its words is left as the model wrote it.
  *
- * Joining on any missing word restores a subject the model half dropped ("sensitive data" written
- * as "data"), and a function word the query shares with the subject cannot switch the join off.
- * The price is a follow-up that swaps part of the question: joined to the earlier subject whole,
- * it would search the part the user replaced. The interpreter prevents that by the subject it
- * proposes, not by this check: a swap of the subject is a recenter, which anchors nothing, and a
- * swap of a place or option keeps only the part both questions share as the subject.
+ * Joining only when no word is named leaves a subject the model half dropped ("sensitive data"
+ * written as "data") as the model wrote it, and a function word the query shares with the subject
+ * switches the join off. In return, a follow-up that swaps part of the question and keeps any word
+ * of it ("And the Pro plan?" after the Starter plan, read as a narrowing of the Starter plan) is
+ * never joined back to the part the user replaced. Joining on any missing word was tried and
+ * ranked the narrowed page lower in the live narrowing cases: a query that already names part of
+ * the subject gains a joined search and the model's own search beside it, and the two compete.
  *
  * The subject never runs as a search of its own: that search is the earlier question's, and it
  * finds the earlier answer again. When a join changes a search, the model's own top-level query
@@ -130,7 +140,7 @@ export const anchorNarrowingToSubject = (input: {
     responseLanguagePolicy: input.responseLanguagePolicy,
   }];
   const joinedBranches = modelBranches.map((branch) => joinSubjectToBranch(branch, input.subject));
-  const semanticQuery = anchorSemanticQuery(input.semanticQuery, input.subject);
+  const semanticQuery = joinSubjectToSemanticQuery(input.semanticQuery, input.subject);
   const lexicalQuery = joinSubjectToLexicalQuery(input.lexicalQuery, input.subject);
   const anchored = semanticQuery !== input.semanticQuery
     || lexicalQuery !== input.lexicalQuery

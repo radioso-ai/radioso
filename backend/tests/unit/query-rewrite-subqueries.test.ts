@@ -704,19 +704,16 @@ describe("query rewrite referential subject", () => {
       expect(result.structuredResult?.anchoredSubject).toBe("sensitive data");
     });
 
-    it("joins the whole subject to a search that kept only part of it", async () => {
-      // "sensitive data" came back as "data": the half the model dropped is half the question.
+    it("leaves a search that names part of the earlier subject as the model wrote it", async () => {
       const result = await rewriteNarrowing({
         semanticQuery: "How data is handled in the routine",
         lexicalQuery: "routine data",
       });
 
-      expect(result.semanticQuery).toBe("sensitive data: How data is handled in the routine");
-      expect(result.lexicalQuery).toBe("routine data sensitive data");
-      expect(result.retrievalSubqueries).toContainEqual(
-        expect.objectContaining({ semanticQuery: "How data is handled in the routine", lexicalQuery: "routine data", reason: "model_query" }),
-      );
-      expect(result.structuredResult?.anchoredSubject).toBe("sensitive data");
+      expect(result.semanticQuery).toBe("How data is handled in the routine");
+      expect(result.lexicalQuery).toBe("routine data");
+      expect(result.retrievalSubqueries).toBeUndefined();
+      expect(result.structuredResult?.anchoredSubject).toBeUndefined();
     });
 
     it("anchors nothing when the follow-up names another subject in place of the earlier one", async () => {
@@ -752,8 +749,8 @@ describe("query rewrite referential subject", () => {
       expect(result.structuredResult?.anchoredSubject).toBeUndefined();
     });
 
-    it("still searches the model's own query when a swap is labelled a narrowing of the old subject", async () => {
-      // The label is wrong, so the join brings Starter back; the model's own query stays clean.
+    it("keeps the swapped option out of every search when a swap is labelled a narrowing of the old subject", async () => {
+      // The label is wrong, but the query names "plan", part of the old subject, so nothing is joined.
       const result = await rewriteReferential({
         turnKind: "narrowing_followup",
         subject: "Starter plan",
@@ -763,9 +760,10 @@ describe("query rewrite referential subject", () => {
         history: [message("How much is the Starter plan?"), message("The Starter plan is free.", "assistant")],
       });
 
-      expect(result.retrievalSubqueries).toContainEqual(
-        expect.objectContaining({ semanticQuery: "Pro plan price", lexicalQuery: "Pro plan price", reason: "model_query" }),
-      );
+      expect(searchedText(result)).not.toMatch(/starter/iu);
+      expect(result.semanticQuery).toBe("Pro plan price");
+      expect(result.lexicalQuery).toBe("Pro plan price");
+      expect(result.structuredResult?.anchoredSubject).toBeUndefined();
     });
 
     it("still searches what the model wrote when a fresh subject is labelled a narrowing", async () => {

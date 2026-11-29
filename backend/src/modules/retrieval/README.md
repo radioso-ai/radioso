@@ -118,8 +118,8 @@ imports from `services/` or `infra/`.
   `domain/referentialSubjectAnchor.ts` (adds a
   referential turn's resolved subject to the retrieval queries, and joins a
   narrowing follow-up's earlier subject to each query, or each `OR`
-  alternative, that names none of its words, a relaxation following its
-  sibling). Turn routing is supplied to the conversation
+  alternative, that names none of its words; a relaxation keeps its own words
+  and follows its joined sibling's terms). Turn routing is supplied to the conversation
   engine by chat's interpretation adapter; retrieval rewrite should only reshape
   retrieval queries. Trigger analysis is a separate retrieval-only stage so it can
   run alongside candidate retrieval after interpretation.

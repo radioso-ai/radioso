@@ -89,35 +89,36 @@ const markRelaxations = (options: LexicalSearchOption[]): LexicalSearchOption[] 
 const termsKey = (terms: readonly string[]): string => [...new Set(terms)].sort().join(" ");
 
 /**
- * Adds `words` to each alternative `accepts`, keeping every relaxation a strict part of its sibling.
- * A relaxation gains the words only when its sibling does: its terms are the sibling's minus some
- * words, so beside a sibling that gains them it stays a strict part, and beside one that does not,
- * the words would carry it outside its sibling. Its sibling terms follow the sibling either way.
- * Siblings are found among `options` by their terms; larger alternatives are settled first, so a
- * relaxation of a relaxation follows a settled sibling. Returns the alternatives in input order.
+ * Adds `words` to each alternative `accepts` that is not a relaxation. A relaxation keeps its own
+ * words, so a heading that names the item (`### Planet` for `Planet`) still names it, and its
+ * sibling terms follow a sibling that gains the words: a strict part of the sibling stays a strict
+ * part of the sibling with more words, and its hits outside such a heading stay part matches.
+ * Siblings are found among `options` by their terms. Returns the alternatives in input order.
  */
 export const addWordsToLexicalAlternatives = (
   options: readonly LexicalSearchOption[],
   words: string,
   accepts: (option: LexicalSearchOption) => boolean,
 ): LexicalSearchOption[] => {
-  const wordTerms = lexicalTermsOf(words);
-  const byTerms = new Map(options.map((option) => [termsKey(lexicalOptionTerms(option)), option]));
-  const settled = new Map<LexicalSearchOption, { option: LexicalSearchOption; gained: boolean }>();
-  const largestFirst = [...options].sort((left, right) => lexicalOptionTerms(right).length - lexicalOptionTerms(left).length);
-  for (const option of largestFirst) {
-    const siblingOption = option.relaxationOf ? byTerms.get(termsKey(option.relaxationOf)) : undefined;
-    const sibling = siblingOption ? settled.get(siblingOption) : undefined;
-    const gains = accepts(option) && (!option.relaxationOf || (sibling?.gained ?? true));
-    const [extended] = gains ? deriveLexicalOptions(`${option.lexicalQuery} ${words}`, { maxAlternatives: 1 }) : [];
-    if (!option.relaxationOf || (!extended && !sibling?.gained)) {
-      settled.set(option, { option: extended ?? option, gained: Boolean(extended) });
+  const extended = new Map<LexicalSearchOption, LexicalSearchOption>();
+  for (const option of options) {
+    if (option.relaxationOf || !accepts(option)) {
       continue;
     }
-    const relaxationOf = sibling ? lexicalOptionTerms(sibling.option) : [...new Set([...option.relaxationOf, ...wordTerms])];
-    settled.set(option, { option: { ...(extended ?? option), relaxationOf }, gained: Boolean(extended) });
+    const [joined] = deriveLexicalOptions(`${option.lexicalQuery} ${words}`, { maxAlternatives: 1 });
+    if (joined) {
+      extended.set(option, joined);
+    }
   }
-  return options.map((option) => settled.get(option)?.option ?? option);
+  const byTerms = new Map(options.map((option) => [termsKey(lexicalOptionTerms(option)), option]));
+  return options.map((option) => {
+    if (!option.relaxationOf) {
+      return extended.get(option) ?? option;
+    }
+    const sibling = byTerms.get(termsKey(option.relaxationOf));
+    const extendedSibling = sibling ? extended.get(sibling) : undefined;
+    return extendedSibling ? { ...option, relaxationOf: lexicalOptionTerms(extendedSibling) } : option;
+  });
 };
 
 /** Whether a subquery searches a relaxation of a sibling subquery's alternative alone. */

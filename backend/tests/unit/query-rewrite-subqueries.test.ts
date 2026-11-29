@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import { weighRelaxedLexicalHits } from "../../src/modules/retrieval/domain/lexicalRelaxation.js";
 import { QueryRewriteService } from "../../src/modules/retrieval/services/queryRewriteService.js";
 
 const message = (content: string, role: MessageRecord["role"] = "user"): MessageRecord => ({
@@ -890,15 +891,15 @@ describe("query rewrite referential subject", () => {
       expect(new Set(result.retrievalSubqueries?.map((subquery) => subquery.id)).size).toBe(3);
     });
 
-    it("joins the earlier subject to each OR alternative, keeping the bare name a part of its phrase", async () => {
+    it("joins the earlier subject to each OR alternative but the bare name, which stays a part of its joined phrase", async () => {
       const result = await rewriteNarrowing({
         query: "I mean on the Planet plan",
         semanticQuery: "Safeguards on the Planet plan",
         lexicalQuery: "Planet plan OR Planet",
       });
 
-      expect(result.lexicalQuery).toBe("Planet plan sensitive data OR Planet sensitive data");
-      expect(lexicalQueriesOf(result)).toEqual(["Planet plan sensitive data", "Planet sensitive data", "Planet plan OR Planet"]);
+      expect(result.lexicalQuery).toBe("Planet plan sensitive data OR Planet");
+      expect(lexicalQueriesOf(result)).toEqual(["Planet plan sensitive data", "Planet", "Planet plan OR Planet"]);
       const [phrase, bareName, modelQuery] = result.retrievalSubqueries ?? [];
       expect(phrase?.lexicalPlan?.options[0]?.relaxationOf).toBeUndefined();
       expect([...(bareName?.lexicalPlan?.options[0]?.relaxationOf ?? [])].sort()).toEqual(["data", "plan", "planet", "sensitive"]);
@@ -906,6 +907,40 @@ describe("query rewrite referential subject", () => {
       expect(modelQuery).toMatchObject({ reason: "model_query", semanticQuery: "Safeguards on the Planet plan" });
       expect(modelQuery?.lexicalPlan?.options.map((option) => option.lexicalQuery)).toEqual(["Planet plan"]);
       expect(result.structuredResult?.anchoredSubject).toBe("sensitive data");
+    });
+
+    it("still takes the item's own section as a full match through its heading on a narrowing turn", async () => {
+      // "What do the Lumenfold plans include?" then "I mean the Planet plan": `### Planet` says "Planet costs €579", never "plan".
+      const result = await rewriteReferential({
+        turnKind: "narrowing_followup",
+        subject: "Lumenfold plans",
+        query: "I mean the Planet plan",
+        semanticQuery: "What the Planet plan includes",
+        lexicalQuery: "Planet plan OR Planet",
+        history: [message("What do the Lumenfold plans include?"), message("Lumenfold has three plans.", "assistant")],
+      });
+      const bareName = result.retrievalSubqueries?.find((subquery) => subquery.lexicalPlan?.options[0]?.relaxationOf);
+      const option = bareName?.lexicalPlan?.options[0];
+      if (!option) {
+        throw new Error("the narrowing turn lost its bare-name search");
+      }
+
+      const [section] = weighRelaxedLexicalHits({
+        option,
+        hits: [{
+          chunkId: "planet-section",
+          documentId: "pricing",
+          title: "Pricing",
+          content: "Planet costs €579 a month.",
+          similarity: 0.4,
+          lexicalRankScore: 0.3,
+          lexicalTermCoverage: "all_terms",
+        }],
+        headingsOf: () => ["Plans", "Planet"],
+      });
+
+      expect(option.lexicalQuery).toBe("Planet");
+      expect(section?.lexicalTermCoverage).toBe("all_terms");
     });
 
     it("leaves a bare name as written beside a phrase that names part of the earlier subject", async () => {

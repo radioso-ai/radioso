@@ -90,7 +90,7 @@ const mentionsSubject = (query: string, subject: string): boolean => {
 const joinSubjectToSemanticQuery = (semanticQuery: string, subject: string): string =>
   mentionsSubject(semanticQuery, subject) ? semanticQuery : `${subject}: ${semanticQuery}`;
 
-/** Joins the subject to each alternative that names none of its words, relaxations following their siblings. */
+/** Joins the subject to each alternative that names none of its words; a relaxation keeps its own words. */
 const joinSubjectToAlternatives = (options: readonly LexicalSearchOption[], subject: string): LexicalSearchOption[] => {
   const subjectTokens = new Set(tokensOf(subject));
   return addWordsToLexicalAlternatives(
@@ -172,10 +172,10 @@ const modelQueryPlan = (lexicalQuery: string): Pick<RetrievalSubquery, "lexicalP
  * finds the earlier answer again.
  *
  * A lexical query of `A OR B` alternatives is joined per alternative, each judged by its own words.
- * A relaxation (`Planet` beside `Planet plan`) is joined only beside a sibling that is, so it stays
- * a strict part of its sibling and its hits stay part matches of it: joined alone, it would search
- * words its sibling does not. It is kept rather than dropped, because it may be the only search for
- * an item the follow-up names by its bare name.
+ * A relaxation (`Planet` beside `Planet plan`) is never joined: with the subject's words it could not
+ * be named by its own section's heading (`### Planet`), and that section often answers the turn
+ * without the phrase's other words. Its sibling terms follow its joined sibling, so it stays a
+ * strict part of it and its other hits stay part matches.
  *
  * When a join changes a search, the model's own top-level query runs as one more search, so a
  * mislabelled turn (a swap, or a subject of its own such as "What about pricing?") keeps one search

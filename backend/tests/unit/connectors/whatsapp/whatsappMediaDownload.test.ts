@@ -8,7 +8,7 @@ import { createLogger } from "../../../../src/shared/observability/logger.js";
 const MEDIA_URL = "https://lookaside.example/whatsapp_business/attachments/?mid=media-1&token=signed-secret";
 const PHOTO = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 const CONFIG = { accessToken: "wa-access-token" };
-const INPUT = { mediaId: "media-1", wamid: "wamid-in-1" };
+const INPUT = { mediaId: "media-1" };
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -280,7 +280,7 @@ describe("WhatsAppClient.downloadImage", () => {
     });
   });
 
-  it("logs the outcome by message id only, never the media URL, the token or the bytes", async () => {
+  it("logs the outcome only, never the media URL, the token, the bytes or the message id", async () => {
     const { logger, raw } = capturedLogger();
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(metadata());
     const mediaFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(bytesResponse(PHOTO));
@@ -289,7 +289,7 @@ describe("WhatsAppClient.downloadImage", () => {
     await client.downloadImage(CONFIG, INPUT);
 
     const logged = raw();
-    expect(logged).toContain("wamid-in-1");
+    expect(logged).toContain("downloaded");
     expect(logged).not.toContain("lookaside");
     expect(logged).not.toContain("signed-secret");
     expect(logged).not.toContain("wa-access-token");

@@ -247,7 +247,6 @@ export const createWhatsAppWebhookRouter = ({
           logger.warn(
             {
               workspaceId,
-              wamid: message.wamid,
               receivedPhoneNumberId: message.phoneNumberId,
               configuredPhoneNumberId: config.config.phone_number_id,
             },
@@ -275,7 +274,6 @@ export const createWhatsAppWebhookRouter = ({
             logger.error(
               {
                 workspaceId: message.workspaceId,
-                wamid: message.wamid,
                 err: error,
               },
               "WhatsApp inbound message processing failed",
@@ -301,7 +299,7 @@ export const createWhatsAppWebhookRouter = ({
         }
         queueMicrotask(() => {
           void messageHandler.handleFailedStatus({ workspaceId, wamid: failed.wamid, errorCode: failed.errorCode }).catch((error) => {
-            logger.error({ workspaceId, wamid: failed.wamid, errorClass: errorClassOf(error) }, "WhatsApp failed delivery status processing failed");
+            logger.error({ workspaceId, errorClass: errorClassOf(error) }, "WhatsApp failed delivery status processing failed");
           });
         });
       }

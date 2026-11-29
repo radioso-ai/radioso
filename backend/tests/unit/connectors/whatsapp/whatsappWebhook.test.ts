@@ -335,7 +335,7 @@ describe("createWhatsAppWebhookRouter", () => {
     expect(JSON.stringify(logger.info.mock.calls)).not.toContain(visitorPhone);
   });
 
-  it("names a failed inbound message by its message id, never the visitor's phone number", async () => {
+  it("logs a failed inbound message without its message id or the visitor's phone number", async () => {
     const handler = { handleInboundMessage: vi.fn(async () => { throw new Error("handler failed"); }) };
     const { app, logger } = setupApp({ handler });
     const payload = JSON.stringify({
@@ -352,10 +352,11 @@ describe("createWhatsAppWebhookRouter", () => {
 
     await vi.waitFor(() => expect(logger.error).toHaveBeenCalled());
     expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ wamid: "wamid-failed", err: expect.any(Error) }),
+      expect.objectContaining({ err: expect.any(Error) }),
       "WhatsApp inbound message processing failed",
     );
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain(visitorPhone);
+    expect(JSON.stringify(logger.error.mock.calls)).not.toContain("wamid-failed");
   });
 
   it("forgets a sender's old number when Meta reports they changed it, naming no number in its logs", async () => {

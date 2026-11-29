@@ -114,7 +114,8 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
     }
     const message = JSON.parse(init?.body as string) as { to?: string; text?: { body?: string } };
     sent.push({ to: message.to ?? "", text: message.text?.body ?? "" });
-    return Response.json({ messages: [{ id: `wamid.out-${randomUUID()}` }] });
+    // Meta's id for the sent message encodes the recipient's number as well.
+    return Response.json({ messages: [{ id: encodedWamid(message.to ?? NUMBER) }] });
   });
   const plugin = new WhatsAppPlugin({
     fetch: graph as unknown as typeof fetch,
@@ -127,6 +128,12 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
   let chatService: unknown;
   /** The conversation timeout the connector is configured with, in hours; a test sets a few seconds' worth. */
   let timeoutHours: string | undefined;
+  /** A message id in the shape Meta issues: the number, base64-encoded. Every one made is kept, so none may reach an output. */
+  const encodedWamid = (number: string) => {
+    const wamid = `wamid.${Buffer.from(`\u0018\u000b${number}\u0015\u0002\u0000\u0012\u0018\u0014${randomUUID()}`).toString("base64").replace(/=+$/u, "")}`;
+    deliveredWamids.push(wamid);
+    return wamid;
+  };
   /** Every message id a test delivered: Meta's encode the sender's number, so none may reach an output. */
   const deliveredWamids: string[] = [];
 
@@ -215,11 +222,7 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
   ))[0]?.status;
 
   /** A message id shaped like Meta's, which carries the sender's number base64-encoded. */
-  const wamidFor = (from: string) => {
-    const wamid = `wamid.${Buffer.from(`\u0018\u000b${from}\u0015\u0002\u0000\u0012\u0018\u0014${randomUUID()}`).toString("base64").replace(/=+$/u, "")}`;
-    deliveredWamids.push(wamid);
-    return wamid;
-  };
+  const wamidFor = (from: string) => encodedWamid(from);
 
   const inboundBody = (from: string, wamid: string, text: string) => ({
     contacts: [{ wa_id: from, profile: { name: "Ada Example" } }],
@@ -390,8 +393,12 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
     await message(NUMBER, "Where do I park?", "failed");
     await message(NUMBER, "What is on my bill?", "failed");
     // Meta's own reports: a delivery that failed, and the sender's change of number.
-    await deliver({ statuses: [{ id: "wamid.out-1", status: "failed", recipient_id: NUMBER, errors: [{ code: 131026, title: `Undeliverable to ${NUMBER}` }] }] });
-    await deliver({ messages: [{ id: `wamid.${randomUUID()}`, from: NUMBER, timestamp: "1763632800", type: "system", system: { type: "user_changed_number", wa_id: "15550100109", body: `Ada changed from ${NUMBER}` } }] });
+    // A photo whose download Graph cannot resolve, a tap on a card the log does not hold, and a webhook for another phone number id.
+    await deliver({ messages: [{ id: encodedWamid(NUMBER), from: NUMBER, timestamp: "1763632800", type: "image", image: { id: "media-example-1", caption: "My receipt" } }] });
+    await deliver({ messages: [{ id: encodedWamid(NUMBER), from: NUMBER, timestamp: "1763632800", type: "interactive", interactive: { type: "button_reply", button_reply: { id: `rb:local-${randomUUID()}:0:0`, title: "Pick" } } }] });
+    await deliver({ metadata: { phone_number_id: "other-number-id" }, messages: [{ id: encodedWamid(NUMBER), from: NUMBER, timestamp: "1763632800", type: "text", text: { body: "Hello" } }] });
+    await deliver({ statuses: [{ id: encodedWamid(NUMBER), status: "failed", recipient_id: NUMBER, errors: [{ code: 131026, title: `Undeliverable to ${NUMBER}` }] }] });
+    await deliver({ messages: [{ id: encodedWamid(NUMBER), from: NUMBER, timestamp: "1763632800", type: "system", system: { type: "user_changed_number", wa_id: "15550100109", body: `Ada changed from ${NUMBER}` } }] });
     await vi.waitFor(async () => expect(await personValues()).toEqual([]), { timeout: 15_000, interval: 25 });
 
     const observed = {

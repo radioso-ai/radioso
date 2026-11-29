@@ -723,7 +723,7 @@ describe("WhatsAppMessageHandler", () => {
 
       await send(persistence, handler, [photoMessage(1, { textBody: "Something like this, near the coast" })]);
 
-      expect(downloadImage).toHaveBeenCalledWith({ accessToken: "wa-access-token" }, { mediaId: "media-1", wamid: "wamid-photo-1" });
+      expect(downloadImage).toHaveBeenCalledWith({ accessToken: "wa-access-token" }, { mediaId: "media-1" });
       expect(chat.answer).toHaveBeenCalledTimes(1);
       expect(chat.answer).toHaveBeenCalledWith({
         workspaceId: "workspace-1",
@@ -1131,7 +1131,7 @@ describe("WhatsAppMessageHandler", () => {
         await send(persistence, handler, [photoMessage(1), photoMessage(2)]);
 
         expect(downloadImage).toHaveBeenCalledTimes(1);
-        expect(downloadImage).toHaveBeenCalledWith(expect.anything(), { mediaId: "media-2", wamid: "wamid-photo-2" });
+        expect(downloadImage).toHaveBeenCalledWith(expect.anything(), { mediaId: "media-2" });
         expect(chat.answer).toHaveBeenCalledWith(expect.objectContaining({
           images: [{ key: "wamid-photo-1", receipt: "receipt-1" }, { key: "wamid-photo-2", bytes: PHOTO }],
         }));

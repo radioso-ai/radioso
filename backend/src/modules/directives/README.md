@@ -103,9 +103,12 @@ directives as subordinate guidance, as the routine step renderer does (#1351).
   and steering tells the model the earlier rule wins a genuine conflict, so a
   built-in that asks for content outranks an authored directive that withholds
   it (#1743). `concise-readable-formatting` and `represent-organization` ask only
-  for how the answer reads. `inline-supported-links` (90) is the exception: it
-  asks the answer to include a supported link when it points the visitor to a
-  resource, so it can outrank an authored "never link X" directive below 90.
+  for how the answer reads; `represent-organization` has the answer speak in
+  the organization's own voice, never attributing what it says to a page or
+  document, and asks for no particular fact. `inline-supported-links` (90) is
+  the exception: it asks the answer to include a supported link when it points
+  the visitor to a resource, so it can outrank an authored "never link X"
+  directive below 90.
   Keep any new built-in's action to how the answer reads.
 - `../chat/services/routeScopedDirectiveSteering.ts`: host-side route enactment
   for composition-registered answer directives; it exposes the candidate catalog

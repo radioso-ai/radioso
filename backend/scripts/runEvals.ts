@@ -357,6 +357,9 @@ const ROUTINE_SKILL_DESTINATION = {
  * Gives the agent the routine skills as webhook skills while `run` runs, then removes them. With
  * them gone, a live case that reaches a skill step finds no such skill, exactly as it does in a
  * run without review cases, so live outcomes do not depend on which cases a run selects.
+ *
+ * The destination stays. A release published inside `run` keeps the skills, so the workspace
+ * refuses to delete a destination they target; a later run finds it by name and reuses it.
  */
 const withRoutineSkills = async <T>(deps: Deps, flags: Flags, run: () => Promise<T>): Promise<T> => {
   const actor = { accountId: null };
@@ -381,7 +384,6 @@ const withRoutineSkills = async <T>(deps: Deps, flags: Flags, run: () => Promise
     for (const skill of skills) {
       await deps.webhookSkillDefinitionService.remove(flags.workspaceId, flags.agentId, skill.id);
     }
-    await deps.webhookDestinations.delete(flags.workspaceId, destination.id, actor);
   }
 };
 

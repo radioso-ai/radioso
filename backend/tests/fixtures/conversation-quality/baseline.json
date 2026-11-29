@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T11:45:37.617Z",
+  "generatedAt": "2026-11-29T12:49:03.942Z",
   "passThreshold": 1,
   "cases": {
     "directive-refund-empathy": {
@@ -423,9 +423,9 @@
       "samples": 3
     },
     "refinement-narrows-previous-question-it": {
-      "status": "pass",
-      "passRate": 1,
-      "samples": 5
+      "status": "fail",
+      "passRate": 0.6666666666666666,
+      "samples": 3
     },
     "refinement-fresh-subject-after-sensitive-data-en": {
       "status": "pass",
@@ -433,8 +433,8 @@
       "samples": 3
     },
     "refinement-swaps-place-de": {
-      "status": "pass",
-      "passRate": 1,
+      "status": "fail",
+      "passRate": 0.6666666666666666,
       "samples": 3
     },
     "refinement-swaps-plan-en": {

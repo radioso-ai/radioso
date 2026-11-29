@@ -37,6 +37,18 @@ describe("describeSkillTargetUses", () => {
     );
   });
 
+  it("calls an agent with no name the way the dashboard labels it", () => {
+    const uses = [
+      use({ agentId: "agent-a", agentName: "", skillName: "check_stock", inDraft: false }),
+      use({ agentId: "agent-b", agentName: "  ", skillName: "reserve_item" }),
+    ];
+
+    expect(describeSkillTargetUses(uses)).toBe(
+      'Used by skill "reserve_item" on agent "Unnamed agent". Delete or retarget that skill, then publish agent "Unnamed agent". ' +
+        'The published version of agent "Unnamed agent" still uses skill "check_stock". Publish agent "Unnamed agent" first.',
+    );
+  });
+
   it("names a skill only the published version runs and says to publish first", () => {
     expect(describeSkillTargetUses([use({ inDraft: false })])).toBe(
       'The published version of agent "Support" still uses skill "lookup_order". Publish agent "Support" first.',

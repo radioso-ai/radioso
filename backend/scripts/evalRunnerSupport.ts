@@ -289,7 +289,7 @@ export const runThenClose = async <T>(
  * target, which never holds those pages. The pages carry `Source:` addresses, which the
  * invented-link checks assume no document has, and hiking books, which a mountain-course
  * question could otherwise retrieve. The sectioned page cases run in one of their own too: their
- * pages describe another product's plans, which every "which plans" question in the target would
+ * pages describe other products' plans, which every "which plans" question in the target would
  * otherwise read beside the target's own. So do the narrowing follow-up cases: each needs the broad
  * page, the narrowed page, and the constraint's page alone, and the target's security page and
  * seeded routines would answer their messages too.

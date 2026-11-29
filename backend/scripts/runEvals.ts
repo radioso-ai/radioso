@@ -359,6 +359,9 @@ const ROUTINE_SKILL_DESTINATION = {
  * Gives the agent the routine skills as webhook skills while `run` runs, then removes them. With
  * them gone, a live case that reaches a skill step finds no such skill, exactly as it does in a
  * run without review cases, so live outcomes do not depend on which cases a run selects.
+ *
+ * The destination stays. A release published inside `run` keeps the skills, so the workspace
+ * refuses to delete a destination they target; a later run finds it by name and reuses it.
  */
 const withRoutineSkills = async <T>(deps: Deps, flags: Flags, run: () => Promise<T>): Promise<T> => {
   const actor = { accountId: null };
@@ -383,7 +386,6 @@ const withRoutineSkills = async <T>(deps: Deps, flags: Flags, run: () => Promise
     for (const skill of skills) {
       await deps.webhookSkillDefinitionService.remove(flags.workspaceId, flags.agentId, skill.id);
     }
-    await deps.webhookDestinations.delete(flags.workspaceId, destination.id, actor);
   }
 };
 
@@ -492,6 +494,7 @@ const runSharedCases = async (
   const cases = remapIds(run.cases, documentIds, routineIds);
   const replayPort = createWorkbenchReplayRunnerPort(deps.workbenchReplayRunner, {
     workspaceId: flags.workspaceId,
+    passages: deps.chunkRepository,
     agentId: flags.agentId,
     baselineAgentConfig,
   });
@@ -560,6 +563,7 @@ const runReplyBlockCases = async (
   }
   const port = createWorkbenchReplayRunnerPort(deps.workbenchReplayRunner, {
     workspaceId: target.workspaceId,
+    passages: deps.chunkRepository,
     agentId: target.agentId,
     // The reply-block cases test the cards an agent shows when its "Show cards in replies"
     // switch is on, like the tool-card and routine-card runners below.
@@ -584,8 +588,8 @@ interface OwnCorpus {
 /**
  * Runs cases in their own workspace beside the target, seeded with their corpus alone, on that
  * workspace's agent, which carries the seed directives as the target's agent does: the sectioned
- * page cases on their pricing page and plan-change help page, the narrowing follow-up cases on
- * their broad, narrowed, and constraint pages.
+ * page cases on their pricing pages and plan-change help pages, in English and Italian, the
+ * narrowing follow-up cases on their broad, narrowed, and constraint pages.
  */
 const runOwnCorpusCases = async (
   deps: Deps,
@@ -610,6 +614,7 @@ const runOwnCorpusCases = async (
   }
   const port = createWorkbenchReplayRunnerPort(deps.workbenchReplayRunner, {
     workspaceId: target.workspaceId,
+    passages: deps.chunkRepository,
     agentId: target.agentId,
     baselineAgentConfig: projectInternalAgentConfig(agent),
   });
@@ -648,6 +653,7 @@ const runRoutineCardCases = async (
   }
   const port = createWorkbenchReplayRunnerPort(deps.workbenchReplayRunner, {
     workspaceId: target.workspaceId,
+    passages: deps.chunkRepository,
     agentId: target.agentId,
     baselineAgentConfig: { ...projectInternalAgentConfig(agent), replyCardsEnabled: true },
   });
@@ -678,6 +684,7 @@ const runToolCardCases = async (
   }
   const port = createWorkbenchReplayRunnerPort(deps.workbenchReplayRunner, {
     workspaceId: target.workspaceId,
+    passages: deps.chunkRepository,
     agentId: target.agentId,
     // On so the tool-card cases can show cards, as the reply-block agent's fixture is; a case whose
     // client declares no reply blocks is offered none.

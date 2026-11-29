@@ -1,7 +1,10 @@
-import type { ResponseLanguagePolicy, RetrievalSubquery } from "./retrievalPipelineTypes.js";
-
-/** Letters, marks, and digits in any script; everything else separates tokens. */
-const tokensOf = (value: string): string[] => value.toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+import {
+  addWordsToLexicalAlternatives,
+  deriveLexicalQueryPlan,
+  lexicalOptionTerms,
+  lexicalTermsOf as tokensOf,
+} from "./lexicalQueryPlan.js";
+import type { LexicalSearchOption, ResponseLanguagePolicy, RetrievalSubquery } from "./retrievalPipelineTypes.js";
 
 /** Whether every token of the subject appears as a whole token of the query. */
 const namesSubject = (query: string, subject: string): boolean => {
@@ -87,19 +90,66 @@ const mentionsSubject = (query: string, subject: string): boolean => {
 const joinSubjectToSemanticQuery = (semanticQuery: string, subject: string): string =>
   mentionsSubject(semanticQuery, subject) ? semanticQuery : `${subject}: ${semanticQuery}`;
 
-/** The lexical query with the subject's words beside the model's own, unless it names any of them. */
-const joinSubjectToLexicalQuery = (lexicalQuery: string, subject: string): string =>
-  mentionsSubject(lexicalQuery, subject) ? lexicalQuery : `${lexicalQuery} ${subject}`;
+/** Joins the subject to each alternative that names none of its words, relaxations following their siblings. */
+const joinSubjectToAlternatives = (options: readonly LexicalSearchOption[], subject: string): LexicalSearchOption[] => {
+  const subjectTokens = new Set(tokensOf(subject));
+  return addWordsToLexicalAlternatives(
+    options,
+    subject,
+    (option) => !lexicalOptionTerms(option).some((term) => subjectTokens.has(term)),
+  );
+};
 
-const joinSubjectToBranch = (branch: RetrievalSubquery, subject: string): RetrievalSubquery => {
-  const semanticQuery = joinSubjectToSemanticQuery(branch.semanticQuery, subject);
-  const lexicalQuery = joinSubjectToLexicalQuery(branch.lexicalQuery, subject);
-  if (lexicalQuery === branch.lexicalQuery) {
-    return { ...branch, semanticQuery };
+const searchOf = (options: readonly LexicalSearchOption[]): string => options.map((option) => option.lexicalQuery).join(" OR ");
+
+const sameSearches = (left: readonly LexicalSearchOption[], right: readonly LexicalSearchOption[]): boolean =>
+  left.every((option, index) => option.lexicalQuery === right[index]?.lexicalQuery);
+
+/**
+ * The lexical query with the subject's words beside the model's own, unless it names any of them.
+ * A query of `A OR B` alternatives gets the subject per alternative: words after the last one
+ * would belong to it alone.
+ */
+const joinSubjectToLexicalQuery = (lexicalQuery: string, subject: string): string => {
+  const { options } = deriveLexicalQueryPlan(lexicalQuery);
+  if (options.length <= 1) {
+    return mentionsSubject(lexicalQuery, subject) ? lexicalQuery : `${lexicalQuery} ${subject}`;
   }
-  // A derived lexical plan reads the query the model wrote; the joined query is searched as written.
-  const { lexicalPlan: _planOfTheModelQuery, ...unplanned } = branch;
-  return { ...unplanned, semanticQuery, lexicalQuery };
+  const joined = joinSubjectToAlternatives(options, subject);
+  return sameSearches(joined, options) ? lexicalQuery : searchOf(joined);
+};
+
+/**
+ * Joins the subject to each branch. The alternatives of every branch's lexical plan are joined
+ * together, so a relaxation split into a branch of its own still follows its sibling's branch.
+ */
+const joinSubjectToBranches = (branches: readonly RetrievalSubquery[], subject: string): RetrievalSubquery[] => {
+  const joined = joinSubjectToAlternatives(branches.flatMap((branch) => branch.lexicalPlan?.options ?? []), subject);
+  let offset = 0;
+  return branches.map((branch) => {
+    const semanticQuery = joinSubjectToSemanticQuery(branch.semanticQuery, subject);
+    const plan = branch.lexicalPlan?.options ?? [];
+    if (plan.length === 0) {
+      return { ...branch, semanticQuery, lexicalQuery: joinSubjectToLexicalQuery(branch.lexicalQuery, subject) };
+    }
+    const own = joined.slice(offset, offset + plan.length);
+    offset += plan.length;
+    if (own.every((option, index) => option === plan[index])) {
+      return { ...branch, semanticQuery };
+    }
+    const lexicalQuery = sameSearches(own, plan) ? branch.lexicalQuery : searchOf(own);
+    return { ...branch, semanticQuery, lexicalQuery, lexicalPlan: { options: own } };
+  });
+};
+
+/**
+ * The model's own query as one search. Its alternatives share the search, a chunk matching any of
+ * them; a relaxation stays out, because beside its phrase in one search its passing mentions would
+ * count as full matches.
+ */
+const modelQueryPlan = (lexicalQuery: string): Pick<RetrievalSubquery, "lexicalPlan"> => {
+  const { options } = deriveLexicalQueryPlan(lexicalQuery);
+  return options.length > 1 ? { lexicalPlan: { options: options.filter((option) => !option.relaxationOf) } } : {};
 };
 
 /**
@@ -119,10 +169,18 @@ const joinSubjectToBranch = (branch: RetrievalSubquery, subject: string): Retrie
  * the subject gains a joined search and the model's own search beside it, and the two compete.
  *
  * The subject never runs as a search of its own: that search is the earlier question's, and it
- * finds the earlier answer again. When a join changes a search, the model's own top-level query
- * runs as one more search, so a mislabelled turn (a swap, or a subject of its own such as "What
- * about pricing?") keeps one search for what it asks. When the model wrote two or more subqueries,
- * their semantic queries already fill the per-turn semantic cap, so that search is lexical only.
+ * finds the earlier answer again.
+ *
+ * A lexical query of `A OR B` alternatives is joined per alternative, each judged by its own words.
+ * A relaxation (`Planet` beside `Planet plan`) is joined only beside a sibling that is, so it stays
+ * a strict part of its sibling and its hits stay part matches of it: joined alone, it would search
+ * words its sibling does not. It is kept rather than dropped, because it may be the only search for
+ * an item the follow-up names by its bare name.
+ *
+ * When a join changes a search, the model's own top-level query runs as one more search, so a
+ * mislabelled turn (a swap, or a subject of its own such as "What about pricing?") keeps one search
+ * for what it asks. When the model's subqueries hold two or more semantic queries, they already
+ * fill the per-turn semantic cap, so that search is lexical only.
  */
 export const anchorNarrowingToSubject = (input: {
   subject: string;
@@ -139,7 +197,7 @@ export const anchorNarrowingToSubject = (input: {
     lexicalQuery: input.lexicalQuery,
     responseLanguagePolicy: input.responseLanguagePolicy,
   }];
-  const joinedBranches = modelBranches.map((branch) => joinSubjectToBranch(branch, input.subject));
+  const joinedBranches = joinSubjectToBranches(modelBranches, input.subject);
   const semanticQuery = joinSubjectToSemanticQuery(input.semanticQuery, input.subject);
   const lexicalQuery = joinSubjectToLexicalQuery(input.lexicalQuery, input.subject);
   const anchored = semanticQuery !== input.semanticQuery
@@ -161,6 +219,7 @@ export const anchorNarrowingToSubject = (input: {
         label: input.labelFor(input.lexicalQuery, joinedBranches.length + 1),
         semanticQuery: input.semanticQuery,
         lexicalQuery: input.lexicalQuery,
+        ...modelQueryPlan(input.lexicalQuery),
         reason: "model_query",
         responseLanguagePolicy: input.responseLanguagePolicy,
       },

@@ -1,5 +1,5 @@
 import { AppError, badRequest, conflict, notFound, serviceUnavailable } from "../../../shared/domain/errors.js";
-import { skillTargetInUseError, type SkillTargetUse, type SkillTargetUseReader } from "../../../shared/domain/skillTargetUses.js";
+import { skillTargetInUseError, UNNAMED_AGENT_LABEL, type SkillTargetUse, type SkillTargetUseReader } from "../../../shared/domain/skillTargetUses.js";
 import {
   encryptField,
   decryptField,
@@ -63,7 +63,7 @@ interface DiscoveredTool {
 const agentsUsing = (uses: readonly SkillTargetUse[]): McpConnectionSummary["usedByAgents"] => {
   const agents = new Map<string, string>();
   for (const use of uses) {
-    if (!agents.has(use.agentId)) agents.set(use.agentId, use.agentName || "Unnamed agent");
+    if (!agents.has(use.agentId)) agents.set(use.agentId, use.agentName.trim() || UNNAMED_AGENT_LABEL);
   }
   return [...agents].map(([id, name]) => ({ id, name }));
 };

@@ -1,7 +1,7 @@
 ---
 title: "Code Map"
 description: "Navigation map from product areas to public surfaces, owners, tests, and related docs for focused feature work."
-last_updated: 2026-11-21
+last_updated: 2026-11-28
 ---
 
 # Code Map
@@ -2252,8 +2252,13 @@ Primary internals:
   `chunk_embeddings` candidate search)
 - `backend/src/modules/retrieval/infra/chunkEmbeddingVectorIndex.ts` (per-width
   HNSW index rule, shared by the index DDL and the query's `ORDER BY`)
-- `backend/src/modules/retrieval/infra/lexicalSearch.ts` (all-terms search, then
-  the some-terms pass planned by `domain/lexicalSomeTermsMatch.ts`)
+- `backend/src/modules/retrieval/infra/lexicalSearch.ts` (all-terms search under
+  `lexicalAllTermsTimeoutMs`, then the some-terms pass planned by
+  `domain/lexicalSomeTermsMatch.ts`);
+  `domain/lexicalQueryPlan.ts` splits a lexical query's top-level `OR` into
+  alternatives and marks one whose terms are part of a sibling's as its
+  relaxation, and `domain/lexicalRelaxation.ts` counts a relaxation's hits as
+  part matches unless a heading of the chunk names the item
 - Chunking, run by the documents worker: `domain/chunking/` (the fixed-window
   strategy splits at sentence and word boundaries itself, in
   `textBoundaryWindows.ts`; recursive and semantic go through
@@ -2401,13 +2406,16 @@ Primary internals:
   (`tests/fixtures/conversation-quality/routineCardCases.ts`, run on an agent of its
   own), and the live `tests/live/routine-present-pick.verify.test.ts`
 - `backend/src/modules/chat/services/answerLinkGuard.ts` and
-  `streamedAnswerText.ts` (#1751: a grounded answer's link to an address its
-  model was not sent becomes its text, streamed and finished alike), over the
-  pure `backend/src/shared/text/markdownLinkGuard.ts` (Markdown link syntax and
-  the streaming holdback) and `shared/text/givenLinkTargets.ts` (URL forms
-  matched against the prompt text), which
-  `modules/retrieval/services/retrievalAnswerService.ts` applies to the
-  standalone retrieval answer too
+  `streamedAnswerText.ts` (#1751, #1761: a visitor answer's link or bare address
+  its model was not sent becomes its text or is removed, streamed and finished
+  alike), over the pure `backend/src/shared/text/markdownLinkGuard.ts` (Markdown
+  link syntax, bare addresses, autolinks, reference definitions, and the
+  streaming holdback), `shared/text/givenLinkTargets.ts` (URL forms matched
+  against the prompt text), and `shared/text/givenPhoneNumbers.ts` (phone
+  numbers). `modules/retrieval/services/retrievalAnswerService.ts` applies them to
+  the standalone retrieval answer, `assistantReplyComposer.ts` to direct and
+  skill-result replies, `services/linkGuardedChatGateway.ts` to every request marked
+  `writesVisitorText` (routine steps, clarifying questions, the greeting), and the operator eval runner to its generated answer
 - `backend/src/modules/answerCoverage/` (validated assessment producer,
   immutable assessment/reaction storage, and history/Pulse read ports)
 - `backend/src/modules/chat/services/groundedAnswerHeadReader.ts` (parses the
@@ -2474,7 +2482,7 @@ Focused checks:
 
 - `cd backend && pnpm test -- tests/unit/chat-service-streaming.test.ts tests/unit/chat-history-service.test.ts tests/unit/chat-presenter.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/grounded-answer-head-reader.test.ts tests/unit/retrieval-answer-coverage-verdict.test.ts tests/unit/chat/answerCoverageHeadRecorder.test.ts tests/unit/chat/answerCoverageShadowAssessor.test.ts`
-- `cd backend && pnpm exec vitest run tests/unit/shared/markdownLinkGuard.test.ts tests/unit/shared/givenLinkTargets.test.ts tests/unit/chat/answerLinkGuard.test.ts tests/unit/retrieval-answer-link-guard.test.ts tests/unit/retrieval/retrievalAnswerLinks.test.ts` (links to addresses the model was not given)
+- `cd backend && pnpm exec vitest run tests/unit/shared/markdownLinkGuard.test.ts tests/unit/shared/givenLinkTargets.test.ts tests/unit/chat/answerLinkGuard.test.ts tests/unit/chat/visitorAnswerLinkGuard.test.ts tests/unit/retrieval-answer-link-guard.test.ts tests/unit/retrieval/retrievalAnswerLinks.test.ts` (links to addresses the model was not given)
 - `cd backend && pnpm exec vitest run tests/unit/chat/agentReplyEnvelope.test.ts tests/unit/routines/routineTurnReporter.test.ts tests/contract/agent-reply-envelope.contract.test.ts tests/integration/agent-reply-envelope.integration.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/chat/agentTurnInput.test.ts tests/contract/mcp-converse.contract.test.ts tests/integration/routine-invocation.integration.test.ts` (tool catalog route and routine invocation turns on both doors)
 - `cd frontend && pnpm test -- tests/unit/chat-message-thread.test.tsx tests/unit/chat-citations.test.tsx`
@@ -3598,8 +3606,18 @@ Primary paths:
 
 - `backend/src/modules/eval/suite/` — case schema, trace assertions (including
   the voice-only `voice_bridge_emitted`, `voice_turn_limit_reached`,
-  `voice_turn_outcome`, and `reply_block` and `answer_excludes_image_url` in
-  `replyBlockAssertions.ts`), scoring, baseline diff, sampling reducer, report
+  `voice_turn_outcome`, `reply_block` and `answer_excludes_image_url` in
+  `replyBlockAssertions.ts`, and the passage assertions
+  `retrieval_lexical_top_k_includes_passage`,
+  `retrieval_lexical_full_matches_exclude_passage` and
+  `retrieval_answer_top_k_includes_passage` in `passageAssertions.ts`, which read
+  the retrieval trace's lexical stages, the answer's passages, and the passage
+  texts the live runner reads through the chunk store), scoring,
+  baseline diff, sampling reducer, report
+- `backend/tests/fixtures/conversation-quality/sectionedPageCases.ts` — the
+  `sectioned-page` cases (#1876, #1912) and their English and Italian pricing and
+  help pages; `tests/unit/eval-suite/sectioned-page-cases.test.ts` holds the pages
+  to the shape the cases test
 - `backend/tests/fixtures/conversation-quality/replyBlockCases.ts` — the
   `reply-blocks` cases and their product and guest house pages; the live runner
   seeds their `document_images` rows after the corpus is processed

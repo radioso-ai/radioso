@@ -300,6 +300,85 @@ describe("query rewrite subqueries", () => {
     expect(result.lexicalQuery).toBe("who are these teachers?");
   });
 
+  it.each([
+    { query: "How much does the Planet plan cost?", lexicalQuery: "Planet plan OR Planet", expected: ["Planet plan", "Planet"] },
+    { query: "Planet plan price?", lexicalQuery: "Planet plan OR Planet", expected: ["Planet plan", "Planet"] },
+    { query: "Planet plan?", lexicalQuery: "Planet plan OR Planet", expected: ["Planet plan", "Planet"] },
+    { query: "piano Maestrale?", lexicalQuery: "piano Maestrale OR Maestrale", expected: ["piano Maestrale", "Maestrale"] },
+    { query: "Сколько стоит тариф Планета?", lexicalQuery: "тариф Планета OR Планета", expected: ["тариф Планета", "Планета"] },
+    { query: "Πόσο κοστίζει το πακέτο Πλανήτης;", lexicalQuery: "πακέτο Πλανήτης OR Πλανήτης", expected: ["πακέτο Πλανήτης", "Πλανήτης"] },
+  ])("searches a named item's bare name beside its full phrase on a first turn: $query", async ({ query, lexicalQuery, expected }) => {
+    const service = new QueryRewriteService({
+      async rewrite() {
+        return {
+          rewrittenQuery: "Planet plan price",
+          semanticQuery: "Planet plan price",
+          lexicalQuery,
+          responseLanguagePolicy: "match_user_question",
+          queryShape: "definition_lookup",
+          turnKind: "fresh_subject",
+          proposedActiveSubject: "Planet plan",
+          relatedEntities: [],
+          unresolved: false,
+          confidence: 0.95,
+        };
+      },
+    });
+
+    const result = await service.rewrite({
+      query,
+      contextWindow: { selectedMessages: [], truncated: false, selectionReason: "no-history" },
+      enabled: true,
+      semanticRewriteInstructions: "",
+      lexicalRewriteInstructions: "",
+    });
+
+    expect(result.retrievalEligible).toBe(true);
+    expect(result.retrievalSubqueries?.map((subquery) => subquery.lexicalQuery)).toEqual(expected);
+  });
+
+  it("keeps the first-turn guard on a rewrite whose alternative searches words the question never used", async () => {
+    const service = new QueryRewriteService({
+      async rewrite() {
+        return {
+          rewrittenQuery: "Planet plan price",
+          semanticQuery: "Planet plan price",
+          lexicalQuery: "Planet plan OR Galaxy",
+          responseLanguagePolicy: "match_user_question",
+          turnKind: "fresh_subject",
+          relatedEntities: [],
+          unresolved: false,
+          confidence: 0.95,
+        };
+      },
+    });
+
+    const result = await service.rewrite({
+      query: "Planet plan?",
+      contextWindow: { selectedMessages: [], truncated: false, selectionReason: "no-history" },
+      enabled: true,
+      semanticRewriteInstructions: "",
+      lexicalRewriteInstructions: "",
+    });
+
+    expect(result.lexicalQuery).toBe("Planet plan?");
+    expect(result.retrievalSubqueries).toBeUndefined();
+  });
+
+  it("searches each top-level alternative of a model-written subquery on its own", async () => {
+    const result = await rewriteComparison([
+      { label: "Planet", semanticQuery: "Planet plan price", lexicalQuery: "Planet plan OR Planet" },
+      { label: "Satellite", semanticQuery: "Satellite plan price", lexicalQuery: "Satellite plan" },
+    ], "compare the Planet and Satellite plans");
+
+    expect(result.retrievalSubqueries?.map(({ semanticQuery, lexicalQuery }) => [semanticQuery, lexicalQuery])).toEqual([
+      ["Planet plan price", "Planet plan"],
+      ["Planet plan price", "Planet"],
+      ["Satellite plan price", "Satellite plan"],
+    ]);
+    expect(result.retrievalSubqueries?.[1]?.lexicalPlan?.options[0]?.relaxationOf).toEqual(["planet", "plan"]);
+  });
+
   it("does not split original user text containing OR when lexical rewrite falls back", async () => {
     const service = new QueryRewriteService({
       async rewrite() {
@@ -809,6 +888,38 @@ describe("query rewrite referential subject", () => {
       ]);
       expect(result.retrievalSubqueries?.some((subquery) => subquery.reason === "referential_subject")).toBe(false);
       expect(new Set(result.retrievalSubqueries?.map((subquery) => subquery.id)).size).toBe(3);
+    });
+
+    it("joins the earlier subject to each OR alternative, keeping the bare name a part of its phrase", async () => {
+      const result = await rewriteNarrowing({
+        query: "I mean on the Planet plan",
+        semanticQuery: "Safeguards on the Planet plan",
+        lexicalQuery: "Planet plan OR Planet",
+      });
+
+      expect(result.lexicalQuery).toBe("Planet plan sensitive data OR Planet sensitive data");
+      expect(lexicalQueriesOf(result)).toEqual(["Planet plan sensitive data", "Planet sensitive data", "Planet plan OR Planet"]);
+      const [phrase, bareName, modelQuery] = result.retrievalSubqueries ?? [];
+      expect(phrase?.lexicalPlan?.options[0]?.relaxationOf).toBeUndefined();
+      expect([...(bareName?.lexicalPlan?.options[0]?.relaxationOf ?? [])].sort()).toEqual(["data", "plan", "planet", "sensitive"]);
+      // The model's own query is one search of its alternatives, the bare name left out of it.
+      expect(modelQuery).toMatchObject({ reason: "model_query", semanticQuery: "Safeguards on the Planet plan" });
+      expect(modelQuery?.lexicalPlan?.options.map((option) => option.lexicalQuery)).toEqual(["Planet plan"]);
+      expect(result.structuredResult?.anchoredSubject).toBe("sensitive data");
+    });
+
+    it("leaves a bare name as written beside a phrase that names part of the earlier subject", async () => {
+      // Joined alone, "Planet sensitive data" would search "sensitive", a word its phrase does not hold.
+      const result = await rewriteNarrowing({
+        query: "I mean on the Planet plan",
+        semanticQuery: "Data safeguards on the Planet plan",
+        lexicalQuery: "data Planet plan OR Planet",
+      });
+
+      expect(result.lexicalQuery).toBe("data Planet plan OR Planet");
+      expect(lexicalQueriesOf(result)).toEqual(["data Planet plan", "Planet"]);
+      expect([...(result.retrievalSubqueries?.[1]?.lexicalPlan?.options[0]?.relaxationOf ?? [])].sort()).toEqual(["data", "plan", "planet"]);
+      expect(result.structuredResult?.anchoredSubject).toBeUndefined();
     });
 
     it("keeps the constraint in a one-fact lookup's lexical query", async () => {

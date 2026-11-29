@@ -493,7 +493,13 @@ describe("live runner reply block corpus", () => {
       "tool-cards-records-without-pictures",
     ]);
     expect(routineCards.map((evalCase) => evalCase.id)).toEqual(["routine-property-flow"]);
-    expect(sectionedPages.map((evalCase) => evalCase.id)).toEqual(["retrieval-sectioned-page-later-section-figure"]);
+    expect(sectionedPages.map((evalCase) => evalCase.id)).toEqual([
+      "retrieval-sectioned-page-later-section-figure",
+      "retrieval-sectioned-page-later-section-figure-it",
+      "retrieval-sectioned-page-common-word-name",
+      "retrieval-sectioned-page-missing-item",
+      "retrieval-sectioned-page-ambiguous-item",
+    ]);
     expect(refinements.map((evalCase) => evalCase.id).sort()).toEqual([
       "refinement-attribute-of-earlier-subject-en",
       "refinement-attribute-of-earlier-subject-it",

@@ -398,8 +398,8 @@
       "samples": 3
     },
     "capability-question-about-the-product-retrieves": {
-      "status": "pass",
-      "passRate": 1,
+      "status": "fail",
+      "passRate": 0,
       "samples": 3
     },
     "capability-question-names-what-the-agent-does": {
@@ -418,6 +418,16 @@
       "samples": 3
     },
     "routing-name-direct-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "capability-question-pronoun-for-the-product-retrieves": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routing-name-after-product-direct": {
       "status": "pass",
       "passRate": 1,
       "samples": 3

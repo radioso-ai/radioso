@@ -57,7 +57,7 @@ const embeddingCallContextFor = (job: FacetExtractionJob): ModelCallUsageContext
  * pays for the model call twice.
  */
 /** Named for the same reason as `FacetExtractionValidationError`: a report carries only the class. */
-export class FacetEmbeddingMissingError extends Error {
+class FacetEmbeddingMissingError extends Error {
   override readonly name = "FacetEmbeddingMissingError";
 }
 

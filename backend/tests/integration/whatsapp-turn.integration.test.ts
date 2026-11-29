@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 
-import type { ConnectorContext } from "@radioso/connector-api";
+import type { ConnectorChatPort, ConnectorContext } from "@radioso/connector-api";
 import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace-base";
 import express from "express";
 import request from "supertest";
@@ -23,6 +23,8 @@ const { describeIntegration, integrationDatabaseUrl } = await resolveIntegration
 
 // Obviously fake numbers in the reserved 555-01xx range, in the form Meta reports `wa_id`.
 const NUMBER = "15550100101";
+/** A 1x1 PNG, the photo a sender sends. */
+const PHOTO = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
 /** A sender id that is no number the host can read: the turn runs without a person. */
 const UNREADABLE_NUMBER = "015550100102";
 /** Senders with no conversation yet: one whose first turn is answered, one whose first turn fails. */
@@ -112,7 +114,13 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
       refusal = null;
       return Response.json(body, { status });
     }
-    const message = JSON.parse(init?.body as string) as { to?: string; text?: { body?: string } };
+    // Graph's media endpoints are bodyless GETs: the media id resolves to a link, and the link serves the photo.
+    if (!init?.body) {
+      return String(_url).includes("media-example-1")
+        ? Response.json({ url: "https://media.example/photo-1", file_size: PHOTO.byteLength })
+        : new Response(PHOTO, { status: 200, headers: { "content-type": "image/png" } });
+    }
+    const message = JSON.parse(init.body as string) as { to?: string; text?: { body?: string } };
     sent.push({ to: message.to ?? "", text: message.text?.body ?? "" });
     // Meta's id for the sent message encodes the recipient's number as well.
     return Response.json({ messages: [{ id: encodedWamid(message.to ?? NUMBER) }] });
@@ -170,15 +178,25 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
     await startPlugin(plugin, app);
   });
 
+  /**
+   * An agent that takes one photo, with the photo store left out of this harness: the connector
+   * downloads each photo for real, and the host answers the caption as the turn's text.
+   */
+  const withPhotoTurnsAsText = (port: ConnectorChatPort): ConnectorChatPort => ({
+    ...port,
+    imageAllowance: async () => ({ maxImages: 1 }),
+    answer: (input) => port.answer({ ...input, images: [] }),
+  });
+
   /** Brings a connector up on `target`, as the host does on a boot. */
   const startPlugin = async (instance: WhatsAppPlugin, target: express.Express) => {
     await instance.initialize({
       db: database,
       logger,
-      chat: composeConnectorChatPort(
+      chat: withPhotoTurnsAsText(composeConnectorChatPort(
         { chatService, metricsRegistry: harness.metrics } as unknown as Parameters<typeof composeConnectorChatPort>[0],
         instance.id,
-      ),
+      )),
       state: { getConfig: async () => ({ enabled: true, config: { phone_number_id: PHONE_NUMBER_ID, access_token: "access-token-example", app_secret: APP_SECRET, ...(timeoutHours ? { conversation_timeout_hours: timeoutHours } : {}) } }) },
       http: { mount: (path: string, router: express.Router) => void target.use(path, router) },
       publicHttp: { fetch: graph },
@@ -412,6 +430,13 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
     // Each channel saw the turns it is read for, so an empty one cannot pass.
     expect(sent.map((reply) => reply.to)).toContain(NUMBER);
     expect(observed.logs).toContain("request completed");
+    // Each path that once logged a message id ran.
+    for (const line of [
+      "WhatsApp media download finished",
+      "WhatsApp card tap answered as text: it names no card",
+      "WhatsApp webhook phone number id mismatch",
+      "WhatsApp outbound delivery completed",
+    ]) expect(observed.logs, `the path that logs "${line}" ran`).toContain(line);
     expect(observed.metrics).toMatch(/connector_person_keys_unused_total\{[^}]*reason="unreadable"[^}]*\} 1/u);
     expect(observed.metrics).toMatch(/context_value_writes_total\{[^}]*outcome="written"[^}]*\} 1/u);
     expect(observed.metrics).toMatch(/whatsapp_number_changes_total\{[^}]*outcome="forgotten"[^}]*\} 1/u);

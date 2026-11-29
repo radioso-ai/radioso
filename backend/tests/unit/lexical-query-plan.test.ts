@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addWordsToLexicalAlternatives,
   buildLexicalAlternativeSubqueries,
   deriveLexicalAlternatives,
   deriveLexicalQueryPlan,
@@ -154,5 +155,37 @@ describe("lexical alternatives of model-written subqueries", () => {
 
     expect(expanded.map((branch) => branch.lexicalQuery)).toEqual(["Kubernetes OR k8s", "Planet plan", "Helm chart", "Service mesh"]);
     expect(expanded.flatMap((branch) => branch.lexicalPlan?.options ?? []).some((option) => option.relaxationOf)).toBe(false);
+  });
+});
+
+describe("adding words to lexical alternatives", () => {
+  const termsOf = (option: { lexicalQuery: string } | undefined) => option?.lexicalQuery.toLowerCase().split(" ").sort();
+
+  it("never adds the words to a relaxation, and points it at its sibling's terms with the words added", () => {
+    const { options } = deriveLexicalQueryPlan("Planet plan OR Planet");
+    const extended = addWordsToLexicalAlternatives(options, "sensitive data", () => true);
+
+    expect(extended.map((option) => option.lexicalQuery)).toEqual(["Planet plan sensitive data", "Planet"]);
+    expect([...(extended[1]?.relaxationOf ?? [])].sort()).toEqual(termsOf(extended[0]));
+  });
+
+  it("keeps a relaxation of a relaxation pointed at its sibling, which keeps its own words too", () => {
+    // `cloud` is a relaxation of `cloud Planet`, itself a relaxation of `backup cloud Planet plan`.
+    const { options } = deriveLexicalQueryPlan("backup cloud Planet plan OR cloud Planet OR cloud");
+    const extended = addWordsToLexicalAlternatives(options, "sensitive data", () => true);
+
+    expect(extended.map((option) => option.lexicalQuery)).toEqual(["backup cloud Planet plan sensitive data", "cloud Planet", "cloud"]);
+    expect(extended.map((option) => [...(option.relaxationOf ?? [])].sort())).toEqual([
+      [],
+      ["backup", "cloud", "data", "plan", "planet", "sensitive"],
+      ["cloud", "planet"],
+    ]);
+  });
+
+  it("leaves a relaxation's sibling terms alone when its sibling does not gain the words", () => {
+    const { options } = deriveLexicalQueryPlan("data Planet plan OR Planet");
+    const extended = addWordsToLexicalAlternatives(options, "sensitive data", (option) => !option.lexicalQuery.includes("data"));
+
+    expect(extended).toEqual(options);
   });
 });

@@ -87,9 +87,14 @@ interface Holder extends AgentTargetUse {
   readonly name: string;
 }
 
+/** What the dashboard calls an agent that has neither an internal name nor a name. */
+export const UNNAMED_AGENT_LABEL = "Unnamed agent";
+
+const agentLabel = (agentName: string): string => agentName.trim() || UNNAMED_AGENT_LABEL;
+
 const holders = (skills: readonly SkillTargetUse[], routines: readonly RoutineExportUse[]): Holder[] => [
-  ...skills.map((use) => ({ ...use, kind: SKILL_KIND, name: use.skillName })),
-  ...routines.map((use) => ({ ...use, kind: ROUTINE_KIND, name: use.routineName })),
+  ...skills.map((use) => ({ ...use, agentName: agentLabel(use.agentName), kind: SKILL_KIND, name: use.skillName })),
+  ...routines.map((use) => ({ ...use, agentName: agentLabel(use.agentName), kind: ROUTINE_KIND, name: use.routineName })),
 ];
 
 const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -102,7 +107,7 @@ const describeDraftHolders = (inDraft: readonly Holder[]): string | null => {
     .map((kind) => ({ kind, count: inDraft.filter((use) => use.kind === kind).length }))
     .filter(({ count }) => count > 0)
     .map(({ kind, count }) => kind.draftRemedy(count));
-  const toPublish = [...new Set(inDraft.filter((use) => use.inPublishedRelease).map((use) => use.agentName))];
+  const toPublish = [...new Map(inDraft.filter((use) => use.inPublishedRelease).map((use) => [use.agentId, use.agentName])).values()];
   const thenPublish = toPublish.length === 0
     ? " first"
     : `, then publish ${toPublish.length === 1 ? "agent" : "agents"} ${quotedList(toPublish)}`;

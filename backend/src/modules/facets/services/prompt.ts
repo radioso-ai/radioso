@@ -56,7 +56,13 @@ export const FACET_EXTRACTION_MAX_OUTPUT_TOKENS = 200;
 export const FACET_EXTRACTION_MAX_INPUT_TOKENS =
   FACET_EXTRACTION_MAX_TOTAL_TOKENS - FACET_EXTRACTION_MAX_OUTPUT_TOKENS;
 
-export class FacetExtractionValidationError extends Error {}
+/**
+ * Named so a dead-letter report, which carries only the failure's class, says what failed rather
+ * than a bare "Error".
+ */
+export class FacetExtractionValidationError extends Error {
+  override readonly name = "FacetExtractionValidationError";
+}
 
 const facetExtractionOutputSchema = z.object({
   facet: z.string().trim().min(1).max(FACET_MAX_CHARACTERS),

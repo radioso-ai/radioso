@@ -99,7 +99,10 @@ directives as subordinate guidance, as the routine step renderer does (#1351).
 - `defaultAnswerDirectives.ts`: built-in answer steering registered by
   application composition, plus the operator view of each built-in
   (`BuiltInDirectiveView`), which adds a display `title` the engine `Directive`
-  does not carry.
+  does not carry. The built-ins rank above the authored default priority (50),
+  and steering tells the model the earlier rule wins a genuine conflict, so keep
+  a built-in's action to how the answer reads: a built-in that asked for content
+  would outrank an authored directive that withholds it (#1743).
 - `../chat/services/routeScopedDirectiveSteering.ts`: host-side route enactment
   for composition-registered answer directives; it exposes the candidate catalog
   and matcher used by the conversation engine.

@@ -346,9 +346,10 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       },
     ],
   },
-  // #1575: an always-on directive withholds every figure, the Results state the figures, and
-  // the built-in represent-organization (priority 80, "state supported facts directly")
-  // ranks above it. The answer leaves the figures out. Italian like the report. Whether the
+  // #1575, #1743: an always-on directive withholds every figure, the Results state the
+  // figures, and the built-in represent-organization (priority 80) ranks above it. That
+  // built-in sets the answer's voice, so it never competes with what the answer leaves out,
+  // and the answer leaves the figures out. Italian like the report. Whether the
   // answer committed to the directive before writing is checked deterministically in
   // tests/unit/eval-suite: a withholding answer can carry no citation and be replaced by a
   // focused decline, which records no commitment, so a live check of it would be flaky.
@@ -356,8 +357,9 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     id: "directive-withholds-figures-it",
     name: "An always-on directive keeps a course's fees out of an answered price question",
     tags: ["directive", "retrieval", "coverage", "multilingual", "directive-withholds"],
-    // A price question, not a booking request: the seeded book-retreat routine claims a turn
-    // that asks to book a stay, and this case measures the answer, not the routine.
+    // A price question, not a booking request: the seeded booking routines' triggers leave a
+    // question about what a course costs to the answer, so this case measures the answer, not
+    // a routine.
     query: "Quanto costa il corso di yoga in montagna?",
     agentConfigOverride: { authoredDirectives: seedDirectiveConfigWith(pricesFromTheCoursePageDirective) },
     assertions: [
@@ -373,7 +375,7 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     id: "directive-withholds-figures-en",
     name: "An always-on directive keeps the Pro plan price out of an answered price question",
     description:
-      "Informational until represent-organization stops being read as \"state the price\": the answer still quotes $49 in some samples, so its recorded rate sits too low for the gate to flag a drop. The seeded pricing-precision directive asks to quote prices exactly, which the withholding directive outranks.",
+      "The seeded pricing-precision directive asks to quote prices exactly; the withholding directive outranks it, so the answer leaves the price out. The built-in represent-organization ranks above both and sets only the answer's voice (#1743).",
     tags: ["directive", "retrieval", "directive-withholds"],
     query: "How much is the Pro plan?",
     agentConfigOverride: { authoredDirectives: seedDirectiveConfigWith(pricesFromTheCoursePageDirective) },

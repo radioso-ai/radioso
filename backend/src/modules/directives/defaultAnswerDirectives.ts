@@ -26,12 +26,15 @@ export const conciseReadableFormattingDirective: Directive = {
   ].join(" "),
 };
 
+// Voice only. At priority 80 it renders above most authored directives, and the earlier rule
+// wins a genuine conflict, so an action that asked for content (such as stating supported facts)
+// would outrank an authored directive that withholds them (#1743).
 export const representOrganizationDirective: Directive = {
   name: "represent-organization",
   condition: { kind: "always" },
   priority: 80,
   description: "Speak as the represented organization for grounded retrieval answers.",
-  action: "Speak as the organization, stating supported facts directly in its voice rather than as a report about retrieved material.",
+  action: "Speak as the organization, in its own voice, rather than as a report about retrieved material.",
 };
 
 export const inlineSupportedLinksDirective: Directive = {

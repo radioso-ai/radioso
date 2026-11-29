@@ -116,11 +116,13 @@ wrote a commitment to the directive before writing the answer, read from the com
 The live cases leave that check out, since a withholding answer can carry no citation and be
 replaced by a focused decline, which records no commitment.
 
-`directive-withholds-figures-en` is informational. It asks for the Pro plan price, which the
-seeded `pricing-precision` directive asks to quote exactly, and the answer still quotes it in
-some samples while the built-in `represent-organization` reads as "state the price". Its
-recorded rate is too low for the gate to flag a drop, so read its rate in the report rather
-than relying on the gate, until the `represent-organization` follow-up lands.
+`directive-withholds-figures-en` asks for the Pro plan price, which the seeded
+`pricing-precision` directive asks to quote exactly. The withholding directive ranks above it,
+so the answer leaves the price out. The built-in `represent-organization` ranks above both and
+sets only the answer's voice, so it never asks for the figure.
+
+Both cases ask what something costs, and the seeded booking routines' triggers leave such a
+question to the answer, so a price question is answered rather than starting a booking.
 
 Run only these cases with:
 

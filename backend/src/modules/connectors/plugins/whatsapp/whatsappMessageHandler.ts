@@ -562,7 +562,7 @@ export class WhatsAppMessageHandler {
       if (!message.tap || message.pick || !isCardTap(message.tap)) {
         return message;
       }
-      const resolved = await this.taps.resolve({ workspaceId: message.workspaceId, waId: message.waId, wamid: message.wamid, tap: message.tap });
+      const resolved = await this.taps.resolve({ workspaceId: message.workspaceId, waId: message.waId, tap: message.tap });
       return resolved ? { ...message, textBody: resolved.words, pick: resolved.selection } : message;
     }));
   }
@@ -805,7 +805,7 @@ export class WhatsAppMessageHandler {
     try {
       const download = await this.options.client.downloadImage(
         { accessToken: config.access_token },
-        { mediaId: message.image.mediaId, wamid: message.wamid },
+        { mediaId: message.image.mediaId },
       );
       return download.kind === "downloaded" ? { key: message.wamid, bytes: download.bytes } : null;
     } catch (error) {
@@ -921,7 +921,7 @@ export class WhatsAppMessageHandler {
   }): Promise<void> {
     const { outboundWamid } = input.prepared;
     try {
-      const outbound = await this.delivery.deliver({
+      await this.delivery.deliver({
         config: { phoneNumberId: input.config.phone_number_id, accessToken: input.config.access_token },
         workspaceId: input.workspaceId,
         waId: input.waId,
@@ -935,7 +935,7 @@ export class WhatsAppMessageHandler {
         inboundWamids: input.inboundWamids,
       });
       this.options.logger.info(
-        { workspaceId: input.workspaceId, localWamid: outboundWamid, providerWamid: outbound.wamid },
+        { workspaceId: input.workspaceId, localWamid: outboundWamid },
         "WhatsApp outbound delivery completed",
       );
     } catch (error) {

@@ -1346,7 +1346,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
       replies: repositories.messageRepository,
       auditService: infrastructure.auditService,
       metricsRegistry: infrastructure.metricsRegistry,
-      logger,
+      logger, sessionMemory: { db: infrastructure.database.kysely, notifications: infrastructure.notificationListener },
     }),
     voiceSessionStarts,
     voiceSessionAvailability: voiceSessionStarts,

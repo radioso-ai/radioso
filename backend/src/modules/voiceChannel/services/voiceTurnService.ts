@@ -72,9 +72,12 @@ import { heardSpeechOf, type HeardSpeech } from "./heardSpeech.js";
 import {
   cutOffAt,
   streamAbandoned,
+  utteranceDigest,
   VoiceSessionMemory,
   type ReplayableVoiceExchange,
   type VoiceExchange,
+  type VoiceSessionMemoryLogFields,
+  type VoiceSessionSharing,
   type VoiceTurnClaim,
 } from "./voiceSessionMemory.js";
 
@@ -202,6 +205,8 @@ interface VoiceTurnServiceDependencies {
   newLanguageSwitchId?: () => string;
   /** Read by a switch's follow-up that finds no switched turn here; without it, that follow-up waits for the turn limit. */
   storedReplies?: VoiceStoredReplyReader;
+  /** How each session's memory reaches the other instances serving it; without it, the memory is this instance's alone. */
+  sharing?: VoiceSessionSharing;
   /** Overrides `VOICE_BEHAVIOR`; tests only. */
   timing?: Partial<VoiceTurnTiming>;
   now?: () => number;
@@ -295,7 +300,7 @@ export class VoiceTurnService implements VoiceTurnPort {
   constructor(private readonly dependencies: VoiceTurnServiceDependencies) {
     this.now = dependencies.now ?? Date.now;
     this.timing = { ...VOICE_BEHAVIOR, ...dependencies.timing };
-    this.memory = new VoiceSessionMemory(this.timing);
+    this.memory = new VoiceSessionMemory(this.timing, dependencies.sharing);
     this.switching = new LanguageSwitchFollowUps({
       steps: {
         policyFor: (...step) => this.policyFor(...step),
@@ -334,7 +339,7 @@ export class VoiceTurnService implements VoiceTurnPort {
   async *runTurn(input: VoiceTurnInput, signal: AbortSignal, hungUp?: AbortSignal): AsyncGenerator<VoiceTurnEvent> {
     const startedAt = this.now();
     const sessionKey = sessionKeyOf(input.session);
-    const claim = this.memory.arrive(sessionKey, startedAt);
+    const claim = this.memory.arrive(sessionKey, startedAt, input.session);
     const onHangUp = (): void => {
       claim.hungUpAt ??= this.now();
       claim.lost.abort();
@@ -356,8 +361,10 @@ export class VoiceTurnService implements VoiceTurnPort {
       }
       // The caller said something new: a switched turn still waiting for its follow-up gets none.
       this.switching.drop(sessionKey);
+      // The one round trip before speech: what the session's requests on other instances left.
+      await this.memory.shared(claim);
       this.noteInterruptedReply(input, sessionKey, claim);
-      const replay = this.memory.replayFor(sessionKey, input.utterance, startedAt);
+      const replay = this.memory.replayFor(sessionKey, claim, input.utterance, startedAt);
       if (replay) {
         // The teammate's replies the caller has not heard come before the answer heard again.
         record.conversationId = replay.conversationId;
@@ -425,7 +432,8 @@ export class VoiceTurnService implements VoiceTurnPort {
         // The log names how many replies were recorded spoken, so it waits for the settling writes;
         // its duration is the turn's own. The facts are the same record's, written beside it.
         const report = (): void => {
-          this.logTurn(input, record, { startedAt, finishedAt, streamAbandoned: streamAbandoned(claim) }, failure);
+          const memory = this.memory.logFieldsOf(claim, record.result);
+          this.logTurn(input, record, { startedAt, finishedAt, streamAbandoned: streamAbandoned(claim), memory }, failure);
           this.noteTurnFacts(input, record);
         };
         if (repliesSettled) {
@@ -591,11 +599,16 @@ export class VoiceTurnService implements VoiceTurnPort {
     return heard;
   }
 
-  /** Writes a finished reply's interruption note off the turn's path, once the session reserved it. */
+  /** Writes a finished reply's interruption note off the turn's path, once the session reserved it to this request. */
   private writeInterruptionNote(input: VoiceTurnInput, reservation: ReturnType<VoiceSessionMemory["reserveInterruption"]>): void {
-    if (!reservation) {
-      return;
+    if (reservation) {
+      void reservation.confirmed.then((mine) => {
+        if (mine) this.recordInterruptionNote(input, reservation);
+      });
     }
+  }
+
+  private recordInterruptionNote(input: VoiceTurnInput, reservation: NonNullable<ReturnType<VoiceSessionMemory["reserveInterruption"]>>): void {
     const { interruption } = reservation;
     const recorded = (): void => {
       reservation.recorded();
@@ -665,7 +678,7 @@ export class VoiceTurnService implements VoiceTurnPort {
       return undefined;
     }
     return {
-      utterance: input.utterance,
+      utteranceDigest: utteranceDigest(input.utterance),
       conversationId: record.conversationId,
       reply: chatTurn.reply,
       spoken: record.spoken.fallback !== null
@@ -682,7 +695,7 @@ export class VoiceTurnService implements VoiceTurnPort {
   private logTurn(
     input: VoiceTurnInput,
     record: VoiceTurnRecord,
-    request: { startedAt: number; finishedAt: number; streamAbandoned: boolean },
+    request: { startedAt: number; finishedAt: number; streamAbandoned: boolean; memory: VoiceSessionMemoryLogFields },
     failure: unknown,
   ): void {
     const { metrics, logger } = this.dependencies;
@@ -723,6 +736,7 @@ export class VoiceTurnService implements VoiceTurnPort {
       durationMs: request.finishedAt - request.startedAt,
       // The runtime closed the request before the outcome reached it, whatever `result` says.
       streamAbandoned: request.streamAbandoned,
+      ...request.memory,
       speechPieceCount: record.speechPieceCount,
       ...(record.operatorReplyClaims.spokenCount > 0 ? { spokenOperatorReplies: record.operatorReplyClaims.spokenCount } : {}),
       ...(outcome ? { outcome: outcome.kind } : {}),

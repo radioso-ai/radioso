@@ -80,8 +80,14 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   through `chatTurnOf` and `speakerOf`; `voiceLines.ts` resolves the turn's language
   (`resolveVoiceLanguage`) and picks the turn's bridge and fallback lines by
   routine state and that language (tag structure only, never the lines' words);
-  `voiceSessionMemory.ts` is the in-process memory of each session between its
-  requests (the newest request, the last bridge, the last exchange);
+  `voiceSessionMemory.ts` is the memory of each session between its
+  requests (the newest request, the last bridge, the last exchange), exact for
+  this instance's own requests and joined with what the other instances
+  serving the session hold through the `VoiceSessionSharing` port;
+  `voiceSessionSharing.ts` is that port's implementation
+  (`CrossInstanceVoiceSessionSharing`) over two narrower ports, the
+  `VoiceSessionMemoryStore` the instances share and the `VoiceSessionNotices`
+  that tell an instance another one overtook its request;
   `voiceTurnMetrics.ts` names the turn's series;
   `voiceSessionTurnRouter.ts` is the `VoiceTurnPort` composition hands the
   adapters: a session whose key is not in Test Chat's reserved form
@@ -244,6 +250,20 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   connection while the work runs, so every instance sees it; a dropped
   connection releases it, and a connection whose unlock fails is closed rather
   than returned to the pool, which releases it too.
+  `postgresVoiceSessionMemoryStore.ts` is the `VoiceSessionMemoryStore` and
+  the `VoiceSessionNotices` on Postgres (`voice_session_memories`, migration
+  `284_voice_session_memories.sql`): one row per `(agent_id, vendor,
+  session_key)` holding the session's arrival counter (`arrivals`), its
+  requests in flight with the instance running each, the last bridge and the
+  last exchange with its interruption note's state. The exchange keeps the
+  stored reply, what of it was spoken and a digest of the caller's words
+  (`utteranceDigest`), never the words. An arrival is one statement that
+  counts the request, forgets an idle session's exchange and bridge, and
+  sends `radioso_voice_sessions` the overtaken request's number when another
+  instance runs it; notices arrive on the process's one
+  `PostgresNotificationListener`. A settle is one statement that also deletes
+  up to 20 rows of sessions idle past the window. A row goes with its
+  workspace, agent and last exchange's conversation.
 - `adapters/*` translate one wire to the domain port and back, and nothing
   else. `adapters/openaiCompletions/` is the OpenAI chat-completions wire;
   vendors that share it differ only by a dialect in `dialects.ts`, which is
@@ -326,7 +346,8 @@ helpers and the shared chat message limit from `app/http`
   `VoiceRuntimeConnectionPort`, `VoiceRuntimeConnectionService`,
   `VoiceRuntimeConnectionRepository`, `VoiceRuntimeConnectionError`,
   `VOICE_RUNTIME_CONNECTION_STATES`, `PostgresVoiceRuntimeConnectionLock` and
-  `createElevenLabsRuntimeProvisioner`.
+  `createElevenLabsRuntimeProvisioner`; `CrossInstanceVoiceSessionSharing`,
+  `PostgresVoiceSessionMemoryStore` and `PostgresVoiceSessionNotices`.
 - `backend/src/app/composition/voiceChannel.ts` — builds the port over a
   session store, `AssistantChatService.streamAnswer`, the agent repository (voice
   settings and default locale), the routine state store, the conversation
@@ -338,8 +359,12 @@ helpers and the shared chat message limit from `app/http`
   `voice.operator_reply_spoken` notes, built by `createVoiceTurnNotes`; a
   reply chat stored as its heard part carries its `voice.reply_interrupted`
   event in chat's store, so no note is written for it);
-  exposed as `AppDependencies.voiceTurns`. The test app builds its port
-  through the same function.
+  exposed as `AppDependencies.voiceTurns`. Its `sessionMemory` input is the
+  app's Kysely database and notification listener, over which it builds the
+  shared session memory (`CrossInstanceVoiceSessionSharing` with the app's
+  metrics and logger); the test app builds its port through the same
+  function with `sessionMemory: null`, which keeps each session's memory in
+  its process.
   `createVoiceSessionStartComposition` in the same file builds the session
   start over the agent repository, the ElevenLabs starter with `fetch`, the
   workspace credential store's `getApiKey` as the credential reader, the
@@ -960,33 +985,67 @@ helpers and the shared chat message limit from `app/http`
   (`VoiceStoredReply.partial`): the session counts it measured, so a later
   `heardUntil` for it is a no-op, and it is never replayed. The cut reply is
   not billed as an answer; its model tokens stay in the usage ledger.
+- **Shared session memory.** The runtime sends a session's requests to
+  whichever API instance its load balancer picks, so the instances share each
+  session's memory in `voice_session_memories`. Each instance stays exact for
+  its own requests: it marks its own overtaken request at once and settles
+  its own exchange in process, and the row adds what the other instances did.
+  Postgres numbers the session's requests (`arrivals`), so arrival order is
+  the order the database takes them, whichever instance runs each. A request
+  makes one round trip before its turn can speak (`arrive`, which the turn
+  awaits right before its first speech decision); every other write (the
+  bridge, the settle, a cut-off mark, the note claim) leaves off the
+  response's path. The turn waits at most 250 ms for that round trip: a store
+  that fails or answers later leaves the turn on this instance's memory
+  (`sessionMemory: "unshared"` on its line, a warn, and
+  `voice_session_memory_unshared_total`), and a late answer still joins in
+  for the rest of the turn. The turn degrades rather than fails because the
+  memory is bookkeeping: without it the caller still hears an answer, and at
+  worst a burst split across instances runs two turns or a re-request runs a
+  new turn in place of a replay, while a failed turn is silence on a live
+  call. A request still in the row 5 minutes after it arrived counts as gone,
+  so a crashed instance's requests hold off a replay no longer than that.
+  Across instances, the overtaken turn's heard report stays on its own
+  instance, a language switch's held follow-up stays on the instance that
+  held it, and a bridge spoken within milliseconds of a newer arrival
+  elsewhere can still be heard before that arrival sees it.
 - **Bursts.** A transcriber that flaps sends several requests in a second or
   two. `VoiceSessionMemory.arrive` marks the previous request of the session
-  superseded; one still setting up (session lookup, voice profile) ends with
-  `continue` before its chat turn starts, and one already in chat is cancelled
-  by the registry when the newer turn starts. `arrive` runs as the request
-  enters, before any read, so arrival order decides whichever request's reads
-  finish first. The conversation keeps the last
-  transcript and one answer. In-process only: a burst split across API
-  instances can store two user messages.
+  superseded; when another instance runs that request, the arrival's
+  statement sends it a `radioso_voice_sessions` notice and it marks its
+  request there. A notice the instance missed while its listener reconnected
+  is read back once the listener is back (`supersededAmong`: a request is
+  overtaken when its number is below the row's `arrivals`). One still setting
+  up (session lookup, voice profile) ends with `continue` before its chat turn
+  starts, and one already in chat is cancelled by the registry when the newer
+  turn starts. `arrive` runs as the request enters, before any read, so
+  arrival order decides whichever request's reads finish first. The
+  conversation keeps the last transcript and one answer.
 - **Bridges never stack.** The policy asks `mayBridge` when the bridge falls
-  due: no bridge once a newer request owns the session, and none while a bridge
-  from a turn that lost its caller is younger than `bridgeAfterMs`. A
-  suppressed bridge is not counted in `voice_bridge_emitted_total`.
+  due: no bridge once a newer request owns the session, none while a bridge
+  from a turn that lost its caller is younger than `bridgeAfterMs`, and none
+  while another instance's bridge younger than `bridgeAfterMs` is still in
+  flight or lost its caller, as the session's row held it when the request
+  arrived. A suppressed bridge is not counted in `voice_bridge_emitted_total`.
 - **Replay.** The route fires the port's `hungUp` signal when the runtime
   closes the request before the outcome was sent. A turn that was hung up on,
   or overtaken before its outcome, and that stored an answer, is replayable for
   `VOICE_BEHAVIOR.replayWindowMs` (30 s): an identical utterance (whitespace
-  aside) for the session, with no chat turn running, is answered with the
-  stored answer as speech, with no chat turn, no bridge and no user message.
+  aside, compared by digest) for the session, on whichever instance it
+  arrives, with no chat turn running there and no request of the session in
+  flight on another instance, is answered with the stored answer as speech,
+  with no chat turn, no bridge and no user message.
   A reply stored as its heard part is not replayed: the utterance runs a new
   turn, which sees the part in its history.
   The replayed turn writes its `voice.reply_replayed` note once its outcome
   has left, off the response's path: the response and the session's settling
   never wait for the audit write, and a note that fails or takes longer than
   5 s logs a warn.
-  While no answer is stored, the identical utterance runs as a new turn and
-  supersedes the running one. In-process only.
+  While no answer is stored, or another instance's request of the session is
+  still in flight, the identical utterance runs as a new turn and supersedes
+  the running one. A session's exchange and bridge are forgotten at its first
+  arrival after 30 s with nothing in flight (the longer of the replay window
+  and `bridgeAfterMs`), on every instance.
 - **Interrupted replies.** The `elevenlabs` dialect reads an assistant message
   right before the newest user message that ends in `...` as `heardUntil`.
   When it is a strict prefix of what the session's last stored turn spoke
@@ -1002,8 +1061,12 @@ helpers and the shared chat message limit from `app/http`
   resolves. The note is written off the turn's path, within the 5 s note
   limit, and the session counts it recorded only once both writes succeed (`VoiceSessionMemory.reserveInterruption`): a failed note is written
   again on the next report of the same reply, where the mark is idempotent,
-  and the log line and the metric follow the recorded note. The stored reply
-  keeps its full text. A reply stored as its heard part is born marked
+  and the log line and the metric follow the recorded note. Reports of the
+  same reply can reach several instances, so the instance that writes the
+  note first claims it in the session's row (`last_exchange_note`: a claim
+  lapses after 60 s, and a recorded note is never claimed again); an instance
+  whose store cannot take the claim writes the note from its own memory. The
+  stored reply keeps its full text. A reply stored as its heard part is born marked
   (`partial: true`), so no report of it is noted again.
 - **ElevenLabs session key.** ElevenLabs sends no conversation id; Radioso's
   session start or the page that starts the session mints `session_key`, and
@@ -1100,6 +1163,25 @@ shorter than the runtime speaks on its own` at warn with
 frame ends with one generic OpenAI error frame. Never the utterance, the reply
 or an internal error message. Chat-side spans, metrics and failure logs cover the
 turn itself.
+
+The shared session memory adds three fields to the turn line:
+`supersededBy: "another_instance"` on a `superseded` turn a request on
+another instance overtook, `replayedFrom: "shared_memory"` on a `replayed`
+turn whose answer another instance stored, and `sessionMemory: "unshared"`
+on a turn that ran on its instance's memory alone because its arrival failed
+or took longer than 250 ms. Each store call that fails logs `Voice session
+memory could not be shared; this instance's own memory stands` at warn with
+`event: "voice.session_memory_unshared"`, `operation` (`arrive`, `bridge`,
+`settle`, `unheard`, `note_claim`, `note_release`, `catch_up`), `agentId`
+and `vendor` where a session is known, and `errorClass`, or `reason:
+"timeout"` for an arrival past the wait, and counts
+`voice_session_memory_unshared_total` (`operation`). Every arrival the store
+answers, late ones included, records `voice_session_memory_arrival_ms`
+(histogram, buckets 1 to 1,000 ms), the round trip each turn makes before
+it speaks. A notice that does not parse logs `Voice session memory notice
+could not be read` at warn with `event:
+"voice.session_memory_notice_unreadable"`. Never the session key, the
+utterance, the reply or the error's message.
 
 A started session on a maintained vendor agent records
 `voice_session_greeting_total` (`vendor`; `surface`; `outcome`: `spoken`, `none`,
@@ -1258,6 +1340,17 @@ secret id or a URL.
   (the organization's list: owners and admins only, scoped to their organization)
 - `cd backend && pnpm exec vitest run tests/integration/voice-session-repository.integration.test.ts`
   (needs the disposable integration database; see the code map)
+- `cd backend && pnpm exec vitest run tests/unit/voice-session-memory.test.ts`
+  (the shared memory over a scripted store: arrival order, a remote replay
+  and bridge, a notice heard before or after the arrival, catch-up after a
+  reconnect, the note claim, and the store failing or answering past 250 ms)
+- `cd backend && pnpm exec vitest run tests/integration/voice-session-memory.integration.test.ts --no-file-parallelism`
+  (needs the disposable integration database: two instances over one
+  database, each with its own pool and listener, for a replay, a supersession
+  and its stopped bridge, arrival order under concurrency, idle forgetting
+  and pruning, a notice missed while the listener was down, one note across
+  instances, the conversation cascade, and two `VoiceTurnService`s answering
+  a re-request and splitting a burst)
 - `cd backend && pnpm exec vitest run tests/unit/eval-suite/voice-behaviour.test.ts`
   (the conversation-quality suite's voice cases: bridge timing, the turn limit and the
   outcome derivation, driven through a real `VoiceTurnService` — the searching and

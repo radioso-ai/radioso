@@ -98,6 +98,28 @@ export const recordVoiceTurnAbandoned = (metrics: VoiceTurnMetricsSink | null | 
   });
 };
 
+/** A call of the voice session memory to the store the instances serving a session share. */
+export type VoiceSessionMemoryOperation = "arrive" | "bridge" | "settle" | "unheard" | "note_claim" | "note_release" | "catch_up";
+
+/** The shared store failed or answered too late, so this instance's own memory stood for that call. */
+export const recordVoiceSessionMemoryUnshared = (metrics: VoiceTurnMetricsSink | null | undefined, operation: VoiceSessionMemoryOperation): void => {
+  metrics?.incrementCounter("voice_session_memory_unshared_total", {
+    help: "Voice session memory calls the store shared by the instances could not take, by operation; arrive means a turn ran on its instance's memory alone",
+    labels: { operation },
+  });
+};
+
+const SESSION_MEMORY_ARRIVAL_BUCKETS_MS = [1, 2, 5, 10, 25, 50, 100, 250, 1_000];
+
+/** The round trip a voice request makes to the shared store as it arrives, before its turn goes on. */
+export const recordVoiceSessionMemoryArrival = (metrics: VoiceTurnMetricsSink | null | undefined, elapsedMs: number): void => {
+  metrics?.observeHistogram("voice_session_memory_arrival_ms", {
+    help: "Time a voice request's arrival took in the store the instances serving its session share",
+    value: elapsedMs,
+    buckets: SESSION_MEMORY_ARRIVAL_BUCKETS_MS,
+  });
+};
+
 export const recordVoiceTurnReplayed = (metrics: VoiceTurnMetricsSink | null | undefined): void => {
   metrics?.incrementCounter("voice_turn_replayed_total", {
     help: "Identical voice re-requests answered with the stored reply of a turn that lost its caller, without a new turn",

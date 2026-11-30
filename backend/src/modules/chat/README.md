@@ -1182,7 +1182,10 @@ imports from `services/`.
   so live chat, Test Chat, and evals read the same name), and
   `prompts/chat/turn-planning-organization.md` names it beside the identity rule, in the
   reusable prefix, as a referent apart from the assistant. A question that names the
-  organization is then about the organization even when the agent is named after it. A failed
+  organization is then about the organization even when the agent is named after it. The
+  planner answers with no hidden reasoning in schema order, so `buildTurnPlanResponseFormat`
+  puts `intentTopic` and `isIdentityQuestion` before `route`: the plan names what the turn
+  asks about, and whether that is the assistant, before it commits the route. A failed
   read logs `chat.organization_name_unavailable` and the turn plans without the line, and a
   name holding an email address is left out (`outwardFacingName`), since a quick reply is
   written from the same prompt. The line tells the planner never to add the name where the

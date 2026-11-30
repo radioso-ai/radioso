@@ -141,6 +141,9 @@ implemented by `WorkspaceRepository.findOrganizationName`) and name it as the
 organization the assistant speaks for, a referent of its own beside the identity rule
 (`prompts/chat/turn-planning-organization.md`). On an agent called Acme Assistant in an
 organization named Acme, "Can Acme take actions?" asks about the organization. The
+planner writes its plan in schema order with no hidden reasoning, so the schema puts
+`intentTopic` and `isIdentityQuestion` before `route`: the plan says what the turn asks
+about, and whether that is the assistant, before it commits the route. The
 name comes from the organization's settings, so an organization named differently from
 the product its agent is named after gets the general rule alone. A failed read logs
 `chat.organization_name_unavailable` and the turn plans without the line. The line keeps

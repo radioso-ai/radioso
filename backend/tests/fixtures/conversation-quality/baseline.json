@@ -418,8 +418,8 @@
       "samples": 3
     },
     "capability-question-about-the-product-retrieves": {
-      "status": "fail",
-      "passRate": 0,
+      "status": "pass",
+      "passRate": 1,
       "samples": 3
     },
     "capability-question-names-what-the-agent-does": {

@@ -24,6 +24,7 @@ import {
   runThenClose,
   scopeCasesForLiveRun,
   scopeJudgeAssertions,
+  selectCasesByTag,
   seedVoiceSettings,
 } from "../../../scripts/evalRunnerSupport.js";
 
@@ -43,6 +44,17 @@ const voiceCase = (overrides: Partial<ConversationQualityCase>): ConversationQua
   }])[0];
 
 describe("live runner scope", () => {
+  it("selects the cases carrying a --tag, and a case whose id is given as one", () => {
+    const cases = [
+      voiceCase({ id: "tagged", tags: ["routine"] }),
+      voiceCase({ id: "named", tags: ["retrieval"] }),
+      voiceCase({ id: "other", tags: ["retrieval"] }),
+    ];
+
+    expect(selectCasesByTag(cases, ["routine", "named"]).map((evalCase) => evalCase.id)).toEqual(["tagged", "named"]);
+    expect(selectCasesByTag(cases, [])).toEqual(cases);
+  });
+
   it("never gates a live voice case on latency: drops whether it bridged when it should not have, and the turn limit either way", () => {
     const [scoped] = scopeCasesForLiveRun([voiceCase({
       assertions: [

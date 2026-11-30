@@ -313,6 +313,25 @@ they were trying to change in plain language.
 What they tried to change: {{slotKey}}
 The kind of value expected: {{slotType}}`;
 
+export const DEFAULT_ROUTINE_RANKED_ACTIVATION_PROMPT = `Rank whether the latest user message wants to start any registered routine.
+
+Use the full routine list. Return one confidence score for every routine that could plausibly match.
+Do not ask the user a question. Do not choose by priority yourself; priority is shown only as authored metadata for downstream arbitration.
+
+For each match:
+- \`routineId\`: exactly one listed routine id
+- \`asks\`: {{routine_ranking_asks}}
+- \`confidence\`: number from 0 to 1 for how likely the latest user message is asking to start that routine
+- \`variables\`: optional object containing only activation variables clearly extractable from the latest message. When a routine lists "Variable keys", use only those keys; never invent others
+
+Registered routines:
+{{routines}}
+
+Return only JSON:
+{"matches":[{"routineId":"<id>","asks":"routine|information","confidence":0.0,"variables":{}}]}`;
+
+export const DEFAULT_ROUTINE_RANKING_ASKS_PROMPT = `whether running that routine is how the user gets what their latest message asks for, decided before confidence, by meaning, in any language. "routine": the routine does what they ask to have done or finds out what they ask, such as a booking, an availability check, a status lookup, a quote, or a search; asking whether a table for four is free tonight is "routine" for a routine that books tables, and so is asking where an order is for one that looks orders up. "information": they ask for a fact about the routine's subject that running it would not give; asking what a course costs is "information" for a routine that books course places, since booking does not tell the price. A message asking for both is "routine".`;
+
 export const DEFAULT_ROUTINE_REENTRY_GATE_PROMPT = `A guided task already finished earlier in this conversation. Decide what the user's latest
 message means for that finished task.
 

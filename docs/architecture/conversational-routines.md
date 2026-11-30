@@ -1,7 +1,7 @@
 ---
 title: "Conversational Routines"
 description: "The engine-level design of multi-turn flows with slots, steps, guards, terminals, activation ranking, and runtime slot extraction mechanics."
-last_updated: 2026-11-18
+last_updated: 2026-11-30
 ---
 
 # Conversational Routines
@@ -1029,8 +1029,23 @@ ranked or re-started. The exception is a routine set to start every time it
 matches: that routine stays eligible after it completes. The default mode keeps
 the historical behavior of running once per conversation.
 
-The activation result is a per-routine confidence score and any activation
-variables that can already be extracted from the original message. Those
+The activation result is, per routine, what the message asks of it, a
+confidence score, and any activation variables that can already be extracted
+from the original message. The first is the `asks` verdict, which the ranker
+settles before it scores the match by asking whether running that routine is how
+the user gets what they ask for. It is `routine` when the routine does what they
+ask to have done or finds out what they ask: "can I book a place?", "is there a
+table for four tonight?" of a table-booking routine, "where is my order?" of an
+order-status routine. It is `information` when they ask for a fact about the
+routine's subject that running the routine would not give, such as what a course
+costs, asked of a routine that books places. A message that asks for both is
+`routine`. A broadly worded trigger ("the visitor wants to book a place on a
+course") is close in topic to a question about that course's price, and the
+verdict is what keeps that question with the answer. The fused turn planner, the
+ranked-activation prompt, and the `conversation-defaults` registry's default
+prompt read the same rule from `backend/prompts/chat/routine-ranking-asks.md`;
+the coverage-ranked prompt matches a routine's purpose to an unanswered question
+and returns none, and a ranking without a verdict is decided on its confidence. Those
 variables are filtered to the slots activation was offered before the
 decision is made: on a routine with a declared slot schema, a key that names no
 offered slot is dropped and counted as `undeclaredKeyCount` on the clarification
@@ -1039,7 +1054,15 @@ selector's (see "What a slot keeps" above) before they enter the started
 routine's state, so a value that does not fit its slot's type is dropped there.
 A routine with no slot schema keeps every key. The decision order is:
 
-1. Drop candidates below the confidence floor.
+1. Hold back every `information` ranking, whatever its confidence. While one
+   of them clears the confidence floor, another routine stays only when it
+   clears the margin over the strongest of them, so holding back a strong match
+   never makes a weak one the clear winner. Then drop candidates below the
+   floor. When nothing is left but a routine was held back above the floor, the
+   activator returns a `decline`: the turn goes to the answer, and its trace
+   records a `routine_activation` clarification stage with decision `none`,
+   reason `information_ask`, and the considered routines by id, label, and
+   confidence.
 2. If the top routine clears the margin over the runner-up, start it silently.
 3. If the top candidates are too close but one of them has a unique highest
    authored priority, start that routine silently.
@@ -1048,6 +1071,17 @@ A routine with no slot schema keeps every key. The decision order is:
 Priority is explicit operator arbitration. It breaks close calls only when one
 candidate has a unique highest priority. If comparable candidates also tie on
 priority, the assistant asks instead of guessing.
+
+The registry reports every ranked decision, the planner's and the staged
+ranker's alike, to its optional `onRankings` observer: the ranking count, how
+many came back `information` or without a verdict, and the ids of the routines
+it held back. `createRoutineTurnProvider` wires it to `routineRankingTelemetry`,
+which counts rankings in `radioso_routine_activation_rankings_total`, labelled
+`verdict` (`routine`, `information`, or `unjudged`), so the share of rankings a
+provider returns without a verdict is visible without reading traces. A decision
+that held a routine back or ranked without a verdict is also logged at debug
+level as `routine.activation.rankings`, with the counts, routine ids, agent, and
+workspace.
 
 When the visitor answers a routine clarification, the pending choice resolves
 before the next routine attempt. A chosen option starts the selected routine at

@@ -4,6 +4,7 @@ import type {
   ConversationRequestContext,
   ConversationTrace,
   RoutineState,
+  RoutineTurnDecline,
   RoutineTurnYield,
   StagedContext,
 } from "@radioso/conversation-contract";
@@ -160,9 +161,8 @@ export interface PreparedSession {
    */
   turnPlan?: ChatTurnPlanHandle;
   /**
-   * Operator-only workbench test override carried from {@link PrepareChatSessionInput}:
-   * routine definition ids (drafts included) to make eligible for this turn so an author
-   * can test-run an unpublished routine end-to-end. Empty/absent for every live turn.
+   * Operator-only workbench override from {@link PrepareChatSessionInput}: routine definition ids,
+   * drafts included, eligible this turn so an author can test-run one. Absent on every live turn.
    */
   previewRoutineIds?: string[];
   /**
@@ -183,21 +183,21 @@ export interface PreparedSession {
    */
   suspendedRoutine?: DescribedRoutineTurn;
   /**
-   * Set by the routine turn when the active routine yielded this turn to a normal answer
-   * and stays parked: the answer closes by pointing back to its pending step, and the
-   * engine records the yield on the turn's trace. Absent on every other turn.
+   * Set by the routine turn when it leaves this turn to an answer; the engine records either on the
+   * trace. `routineYield`: the active routine yielded and stays parked, so the answer points back to
+   * its pending step. `routineDecline`: activation held back a routine the message asked a fact of.
    */
   routineYield?: RoutineTurnYield;
+  routineDecline?: RoutineTurnDecline;
   /**
    * What became of the tool call this turn carried, set by the routine turn (or the bypass
    * report) and forwarded in the reply envelope. Absent on every message turn.
    */
   routineInvocationReport?: ChatRoutineInvocationReport;
   /**
-   * Rolling conversation summary text (issue #866), loaded once at prepare from the
-   * per-conversation summary store. Absent for new/short conversations. Injected
-   * alongside the recent-message window into turn interpretation and answer
-   * composition; renders nothing when absent.
+   * Rolling conversation summary text (issue #866), loaded once at prepare from the per-conversation
+   * summary store. Absent for new/short conversations. Injected alongside the recent-message window
+   * into turn interpretation and answer composition; renders nothing when absent.
    */
   conversationSummary?: string;
   /** Retrieval-sense alternatives to offer in the current grounded answer; labels only, never alternative chunks. */

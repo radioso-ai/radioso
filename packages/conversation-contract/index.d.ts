@@ -4,6 +4,7 @@ import type { RoutineRunTrace, RoutineSelectionTrace } from "./routineTrace.js";
 import type { ConversationRoutineSlotCorrection } from "./routineSlotCorrection.js";
 import type { RoutineConsentEvent, RoutineConsentSelectorInput } from "./routineConsent.js";
 import type { ConversationRoutineReentryGate } from "./routineReentry.js";
+import type { RoutineActivationDeclined, RoutineCandidateSummary, RoutineTurnDecline } from "./routineRanking.js";
 import type {
   DecisionOption,
   Routine,
@@ -1302,9 +1303,10 @@ export interface RoutineTurnYield {
   pendingStep?: RoutinePendingStep;
 }
 
-/** Told when `attemptRoutine` returns null because the active routine yielded the turn. */
+/** Told why `attemptRoutine` returned null: the active routine yielded the turn, or activation declined one. */
 export interface ConversationRoutineYieldSink {
   yielded(routineYield: RoutineTurnYield): void;
+  declined?(decline: RoutineTurnDecline): void;
 }
 
 export interface ConversationRoutineDecisionResult extends ConversationRoutineResumeResult {
@@ -1400,6 +1402,7 @@ export interface ConversationRoutineActivator {
         decisionMetadata?: RoutineActivationDecisionMetadata;
       }
     | { kind: "clarify"; candidates: ClarificationCandidate[] }
+    | RoutineActivationDeclined
     | null
   >;
 }
@@ -1467,6 +1470,8 @@ export interface ProcessTurnInput {
    * message again; otherwise it ignores it and attempts the routine as usual.
    */
   routineYield?: RoutineTurnYield;
+  /** Activation already declined a routine this turn; recorded on the trace when it names this turn. */
+  routineDecline?: RoutineTurnDecline;
 }
 
 export interface ConversationCoverageReactionRecorder {
@@ -1731,23 +1736,9 @@ export interface RoutineRegistration {
   };
 }
 
-/** One ranked routine verdict, as the ranked-activation model step produces it. */
-export interface RankedRoutineMatch {
-  routineId: string;
-  confidence: number;
-  variables?: Record<string, unknown>;
-}
+export type { RankedRoutineMatch, RoutineActivationDeclined, RoutineActivationDeclineReason, RoutineCandidateSummary, RoutineRankingAsk, RoutineTurnDecline } from "./routineRanking.js";
 
-/** One prepared candidate as a planner reads it: title, trigger, priority, and a "- key (type): description" line per slot activation may fill. */
-export interface RoutineCandidateSummary {
-  routineId: string;
-  title: string;
-  triggerSummary: string;
-  priority: number;
-  slotLines: readonly string[];
-}
-
-/** The activator's non-null outcome (activate or clarify). */
+/** The activator's non-null outcome (activate, clarify, or decline). */
 export type RoutineActivationResult = NonNullable<
   Awaited<ReturnType<ConversationRoutineActivator["activate"]>>
 >;

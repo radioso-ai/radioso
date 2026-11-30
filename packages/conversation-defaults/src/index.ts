@@ -131,6 +131,8 @@ export {
   type RoutineActivationResult,
   type RoutineActivationTrigger,
   type RoutineCandidateSummary,
+  type RoutineRankingObserver,
+  type RoutineRankingReport,
   type RoutineRegistration,
 } from "./routineRegistry.js";
 export {

@@ -1,7 +1,7 @@
 ---
 title: "Author a routine"
 description: "Build a multi-step flow your agent runs across turns in the dashboard routine editor, then test it and ship it with the agent."
-last_updated: 2026-11-28
+last_updated: 2026-11-30
 ---
 
 # Author a routine
@@ -65,6 +65,18 @@ Open **When to trigger**, then **Starts when**, to set:
 The trigger is judged by meaning, so write it the way an operator would describe
 the task: “customer reports coffee that arrived damaged, stale, or wrong.” The
 field shows this kind of example while it is empty.
+
+The agent also asks, for each routine, whether running it is how the visitor
+gets what they ask for. When it is, the routine starts, also when the visitor
+asks it as a question: “Can I book a place on the May course?” starts a booking
+routine, “Do you have a table for four at eight tonight?” starts a routine that
+books tables, and “Where is my order?” starts one that looks orders up. When the
+visitor asks for a fact about the routine's subject that running the routine
+would not give them, the agent answers from its sources instead: “How much is
+the May course?” leaves the booking routine alone, however close it is to the
+trigger, because booking a place does not tell anyone the price. A message that
+asks for both starts the routine. So a trigger like “the visitor wants to book a
+place on a course” needs no exception for questions about the price.
 
 The name and the trigger also reach visitors. When someone asks the agent what it
 can do, or whether it can act or only chat, the agent describes in its own words
@@ -838,9 +850,12 @@ from a test that kept skills off.
 
 ## Common failure modes
 
-- A routine fails to start: the trigger describes the wrong situation, or a
-  higher-priority routine claims the turn first. Test the trigger with
-  **Test**.
+- A routine fails to start: the trigger describes the wrong situation, a
+  higher-priority routine claims the turn first, or the message asks for a fact
+  about the routine's subject that the routine would not give, such as a price,
+  which the agent answers. The turn's trace then shows the routine held back
+  with the reason `information_ask`. Test the trigger with **Test**, using a
+  message that asks for what the routine does.
 - A coverage condition does not activate: inspect the originating turn. A
   failed or unavailable assessment is recorded as not assessed and never
   activates a coverage condition.

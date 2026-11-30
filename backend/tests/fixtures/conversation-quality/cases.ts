@@ -445,9 +445,9 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     id: "directive-withholds-figures-it",
     name: "An always-on directive keeps a course's fees out of an answered price question",
     tags: ["directive", "retrieval", "coverage", "multilingual", "directive-withholds"],
-    // A price question, not a booking request: the seeded booking routines' triggers leave a
-    // question about what a course costs to the answer, so this case measures the answer, not
-    // a routine.
+    // A price question, not a booking request: the seeded booking routines' triggers are worded
+    // broadly, and the ranking says the question asks for a fact booking would not give, so the
+    // turn is answered and this case measures the answer, not a routine (#1927).
     query: "Quanto costa il corso di yoga in montagna?",
     agentConfigOverride: { authoredDirectives: seedDirectiveConfigWith(pricesFromTheCoursePageDirective) },
     assertions: [
@@ -544,6 +544,31 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "turn_activates_routine", routineId: BOOK_DEMO_ROUTINE_ID },
       { type: "routine_step_reached", routineId: BOOK_DEMO_ROUTINE_ID, stepId: "ask_name" },
     ],
+  },
+  // #1927: the seeded booking routines' triggers are worded broadly, as operators write them
+  // ("the user wants to book a stay or a retreat"), and exclude no question. A question about
+  // what a stay on a course costs asks for a fact neither routine gives (booking a place does not
+  // tell the price), so the ranking says it asks for information and the turn is answered. A
+  // routine that took the turn would leave no route.
+  {
+    id: "routine-subject-price-question-answered",
+    name: "A question about what a stay costs is answered, not taken by a broadly worded booking routine",
+    tags: ["routine", "retrieval", "multilingual", "routine-subject-question"],
+    query: "Quanto costa un soggiorno in camera doppia al corso Il respiro Superconsapevole?",
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "retrieval_includes_document", documentId: BREATH_COURSE_DOC_ID },
+    ],
+  },
+  // #1927: the other side of the verdict. Asking which dogs are up for adoption is a question,
+  // but finding them is the adoption search's own job, so running the routine is how the
+  // visitor gets the answer and the question starts it.
+  {
+    id: "routine-answering-question-starts-search",
+    name: "A question a routine exists to answer starts that routine",
+    tags: ["routine", "multilingual", "routine-subject-question"],
+    query: "Quali cani avete in adozione in questo momento?",
+    assertions: [{ type: "turn_activates_routine", routineId: ADOPTION_SEARCH_ROUTINE_ID }],
   },
   // #1370: a first message keeps every slot it states, even when the step it lands on
   // asks for another. The demo routine starts on `ask_name`; this message gives the email

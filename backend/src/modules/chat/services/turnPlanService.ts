@@ -45,6 +45,7 @@ import {
   QUERY_SHAPE_VALUES,
   QUICK_REPLY_KIND_VALUES,
   ROUTE_VALUES,
+  ROUTINE_RANKING_ASK_VALUES,
   routineAlias,
   routineAliasIndex,
   TEMPORAL_QUERY_MODE_VALUES,
@@ -265,7 +266,9 @@ const turnPlanOutputShapeBlock = (input: {
     optionalFields.push('"pageRead":{"required":false,"operation":"metadata|lookup|summarize|transform|null","resolvedRequest":"string|null"}');
   }
   if (input.hasRoutineCandidates) {
-    optionalFields.push('"routineRankings":[{"routineId":"string","confidence":0.0,"variables":[{"field":"string","value":"string"}]}]');
+    optionalFields.push(
+      `"routineRankings":[{"routineId":"string","asks":"${ROUTINE_RANKING_ASK_VALUES.join("|")}","confidence":0.0,"variables":[{"field":"string","value":"string"}]}]`,
+    );
   }
   if (input.hasDirectiveCandidates) {
     optionalFields.push('"directiveClassifications":[{"name":"string","matched":false,"confidence":0.0}]');
@@ -457,6 +460,9 @@ const rawTurnPlanSchema = z.object({
   responseLanguageTag: z.unknown().optional(),
   routineRankings: z.array(z.object({
     routineId: z.string().min(1),
+    // Required in the provider schema; optional here for the schema-less fallback contract, where
+    // a ranking without it stands on its confidence alone.
+    asks: z.enum(ROUTINE_RANKING_ASK_VALUES).optional(),
     confidence: confidenceSchema,
     variables: z.array(variablePairSchema).optional(),
   }).strict()).optional(),
@@ -659,6 +665,7 @@ export const parseTurnPlan = (
     }
     routineRankings.push({
       routineId,
+      ...(entry.asks ? { asks: entry.asks } : {}),
       confidence: entry.confidence,
       ...(variables ? { variables } : {}),
     });

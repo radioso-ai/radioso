@@ -574,6 +574,7 @@ export const standingInstructions = (input: {
 const rankedMatchesFromPlan = (plan: TurnPlan): RankedRoutineMatch[] =>
   plan.routineRankings.map((ranking) => ({
     routineId: ranking.routineId,
+    ...(ranking.asks ? { asks: ranking.asks } : {}),
     confidence: ranking.confidence,
     ...(ranking.variables ? { variables: ranking.variables } : {}),
   }));

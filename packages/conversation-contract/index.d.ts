@@ -1731,9 +1731,22 @@ export interface RoutineRegistration {
   };
 }
 
+/**
+ * What the latest message asks of one ranked routine: `routine` when it asks for what the
+ * routine does (to have it done or started), `information` when it only asks to learn something
+ * about the routine's subject and asks for nothing the routine does.
+ */
+export type RoutineRankingAsk = "routine" | "information";
+
 /** One ranked routine verdict, as the ranked-activation model step produces it. */
 export interface RankedRoutineMatch {
   routineId: string;
+  /**
+   * The ranker's verdict on what the message asks of this routine. A ranking whose message only
+   * asks for `information` never starts the routine, whatever its confidence; an absent verdict
+   * leaves the decision to confidence alone.
+   */
+  asks?: RoutineRankingAsk;
   confidence: number;
   variables?: Record<string, unknown>;
 }

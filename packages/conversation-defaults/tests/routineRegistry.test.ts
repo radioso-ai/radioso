@@ -392,3 +392,83 @@ describe("RoutineRegistry ranked activation", () => {
     });
   });
 });
+
+// A ranking says what the message asks of the routine (#1927): to have what it does done, or
+// only to learn something about its subject. A price question about a course asks the second of
+// a booking routine, so it is answered, however closely the course matches the trigger.
+describe("RoutineRegistry — a message that only asks about a routine's subject", () => {
+  const priceQuestion: TurnContext = {
+    ...turn,
+    inputEvent: { ...turn.inputEvent, content: "How much is the mountain yoga course?" },
+  };
+
+  it("starts no routine the message only asks about, however high it ranks", async () => {
+    const gw = gateway(rankedJson([{ routineId: "book-course", asks: "information", confidence: 0.87 }]));
+
+    const result = await new RoutineRegistry([registration("book-course")], { policy })
+      .activator(gw)
+      .activate({ turn: priceQuestion });
+
+    expect(result).toBeNull();
+  });
+
+  it("starts the routine the message asks for", async () => {
+    const gw = gateway(rankedJson([{ routineId: "book-course", asks: "routine", confidence: 0.87 }]));
+
+    const result = await new RoutineRegistry([registration("book-course")], { policy })
+      .activator(gw)
+      .activate({ turn });
+
+    expect(result).toMatchObject({ kind: "activate", routineId: "book-course" });
+  });
+
+  it("decides among the routines the message asks for, leaving out one it only asks about", async () => {
+    const gw = gateway(rankedJson([
+      { routineId: "book-course", asks: "information", confidence: 0.9 },
+      { routineId: "contact-team", asks: "routine", confidence: 0.8 },
+    ]));
+
+    const result = await new RoutineRegistry([registration("book-course"), registration("contact-team")], { policy })
+      .activator(gw)
+      .activate({ turn });
+
+    expect(result).toMatchObject({
+      kind: "activate",
+      routineId: "contact-team",
+      decisionMetadata: { consideredCandidates: [expect.objectContaining({ id: "contact-team" })] },
+    });
+  });
+
+  it("applies the same verdict to a planner's precomputed rankings", async () => {
+    const registry = new RoutineRegistry([registration("book-course")], { policy });
+    const prepared = await registry.prepareCandidates(priceQuestion);
+    if (prepared.kind !== "rank") throw new Error("expected a rank preparation");
+
+    await expect(registry.applyRankedDecision(
+      prepared,
+      [{ routineId: "book-course", asks: "information", confidence: 0.87 }],
+      { turn: priceQuestion },
+    )).resolves.toBeNull();
+  });
+
+  it("ranks by confidence alone when the ranking gives no verdict, or one it does not know", async () => {
+    for (const asks of [undefined, "maybe"]) {
+      const gw = gateway(rankedJson([{ routineId: "book-course", confidence: 0.87, ...(asks ? { asks } : {}) }]));
+
+      const result = await new RoutineRegistry([registration("book-course")], { policy })
+        .activator(gw)
+        .activate({ turn });
+
+      expect(result).toMatchObject({ kind: "activate", routineId: "book-course" });
+    }
+  });
+
+  it("asks the ranking model for the verdict before the confidence", async () => {
+    const gw = gateway(rankedJson([]));
+
+    await new RoutineRegistry([registration("book-course")], { policy }).activator(gw).activate({ turn });
+
+    const prompt = vi.mocked(gw.complete).mock.calls[0][0].systemPrompt ?? "";
+    expect(prompt).toMatch(/"asks":"routine\|information","confidence"/);
+  });
+});

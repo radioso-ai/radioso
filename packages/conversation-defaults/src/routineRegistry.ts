@@ -10,6 +10,7 @@ import type {
   Routine,
   RoutineActivationPrefilter,
   RoutineActivationResult,
+  RoutineRankingAsk,
   RoutineRegistration,
   TurnContext,
 } from "@radioso/conversation-contract";
@@ -41,10 +42,12 @@ export type {
 
 const DEFAULT_ROUTINE_RANKED_ACTIVATION_PROMPT = `Rank whether the latest user message wants to start any registered routine.
 
+"asks" says what the message asks of that routine, decided before "confidence": "routine" when it asks for what the routine does, to have it done or started, also when it asks whether that can be done for the user; "information" when it only asks to learn something about the routine's subject and asks for nothing the routine does.
+
 When a routine lists "Variable keys", "variables" may use only those keys.
 
 Return only JSON:
-{"matches":[{"routineId":"<id>","confidence":0.0,"variables":{}}]}
+{"matches":[{"routineId":"<id>","asks":"routine|information","confidence":0.0,"variables":{}}]}
 
 Routines:
 {{routines}}`;
@@ -180,6 +183,19 @@ export const conversationRoutineActivatorFromCandidate = (
   };
 };
 
+// A verdict the ranker words some other way reads as absent: the ranking then stands on its
+// confidence, as one without a verdict does.
+const isRoutineRankingAsk = (value: unknown): value is RoutineRankingAsk =>
+  value === "routine" || value === "information";
+
+/**
+ * The rankings that may start their routine. A message that only asks to learn something about a
+ * routine's subject (what a course costs, when it runs) asks for nothing the routine does, so its
+ * ranking leaves the turn to the answer however closely the subject matches the trigger.
+ */
+const startableRankings = (rankings: readonly RankedRoutineMatch[]): RankedRoutineMatch[] =>
+  rankings.filter((ranking) => ranking.asks !== "information");
+
 const parseRankedMatches = (raw: string, knownIds: Set<string>): RankedRoutineMatch[] | null => {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -196,6 +212,7 @@ const parseRankedMatches = (raw: string, knownIds: Set<string>): RankedRoutineMa
       }
       matches.push({
         routineId: item.routineId,
+        ...(isRoutineRankingAsk(item.asks) ? { asks: item.asks } : {}),
         confidence: item.confidence,
         ...(isRecord(item.variables)
           ? { variables: item.variables }
@@ -326,7 +343,7 @@ export class RoutineRegistry {
   ): Promise<RoutineActivationResult | null> {
     const byId = new Map(prepared.registrations.map((registration) => [registration.routine.id, registration]));
     const undeclaredKeyCounts = new Map<string, number>();
-    const candidates: ClarificationCandidate[] = rankings.map((match) => {
+    const candidates: ClarificationCandidate[] = startableRankings(rankings).map((match) => {
       const registration = byId.get(match.routineId)!;
       const { variables, undeclaredKeyCount } = declaredActivationVariables(registration.routine, match.variables);
       undeclaredKeyCounts.set(registration.routine.id, undeclaredKeyCount);

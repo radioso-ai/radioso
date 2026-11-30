@@ -4,6 +4,8 @@
  * response schema itself. `turnPlanService.ts` renders the prompt, parses the plan
  * against these values, and calls the provider with `buildTurnPlanResponseFormat`.
  */
+import type { RoutineRankingAsk } from "@radioso/conversation-contract";
+
 import { CHAT_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import type { JsonSchemaResponseFormat } from "../../../shared/infra/llm/providerTypes.js";
 import { REWRITE_TURN_KINDS } from "../../retrieval/public.js";
@@ -54,6 +56,9 @@ export const QUERY_SHAPE_VALUES = [
 export const TEMPORAL_QUERY_MODE_VALUES = ["none", "listing", "topic_refinement"] as const;
 // Retrieval reads the turn kind (`queryRewriteService.ts`), so its value set is retrieval's own.
 export const TURN_KIND_VALUES = REWRITE_TURN_KINDS;
+// What the message asks of a ranked routine; the routine registry reads it, so the type is the
+// conversation contract's.
+export const ROUTINE_RANKING_ASK_VALUES = ["routine", "information"] as const satisfies readonly RoutineRankingAsk[];
 
 const confidenceJsonSchema = { type: "number", minimum: 0, maximum: 1 } as const;
 const quickReplyJsonSchema = {
@@ -216,9 +221,12 @@ export const buildTurnPlanResponseFormat = (candidates: {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["routineId", "confidence", "variables"],
+        // `asks` precedes `confidence`: the model settles what the message asks of the routine
+        // before it scores the match, so the score never stands on the topic alone.
+        required: ["routineId", "asks", "confidence", "variables"],
         properties: {
           routineId: { type: "string", enum: [...ROUTINE_ALIASES] },
+          asks: { type: "string", enum: [...ROUTINE_RANKING_ASK_VALUES] },
           confidence: confidenceJsonSchema,
           variables: {
             type: "array",

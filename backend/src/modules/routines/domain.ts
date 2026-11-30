@@ -7,6 +7,8 @@ export { resolveSkillArguments, resolveUntypedSkillArguments } from "@radioso/co
 // What the next-step selector reports for each completion it reads; the routine telemetry
 // observer is written against it.
 export type { RoutineSelectorCompletionObserver } from "@radioso/conversation-defaults";
+// What each ranked routine decision's rankings asked (#1927); the ranking telemetry is written against it.
+export type { RoutineRankingObserver } from "@radioso/conversation-defaults";
 // When a slot-collection step has nothing left to ask is the runner's rule; status
 // reporting reads it here so "waiting for input" and the runner's skip never disagree.
 export { collectedSlotsForStep, declaredSlotVariables, isSlotCollectionStepSatisfied, sensitiveSlotKeys } from "@radioso/conversation-engine";

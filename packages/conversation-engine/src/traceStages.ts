@@ -13,10 +13,13 @@ import type {
   AwaitingSkillInput,
   RoutineActionRequest,
   RoutineHostEffects,
+  RoutineTurnDecline,
   RoutineTurnYield,
   SelectionDecision,
   TurnOutcome,
 } from "@radioso/conversation-contract";
+
+import { clarificationStage } from "./clarification.js";
 
 export const reportProgress = (
   input: ProcessTurnInput | ProcessTurnStreamInput | AttemptRoutineInput,
@@ -151,6 +154,18 @@ export const routineYieldStage = (routineYield: RoutineTurnYield): ConversationT
         }
       : {}),
   },
+});
+
+/**
+ * Routine activation that started nothing although a ranking cleared the floor, recorded on the
+ * turn it left to the answer as the routine-activation decision: `none`, its reason, and the
+ * routines it held back by id, label, and confidence.
+ */
+export const routineDeclineStage = (decline: RoutineTurnDecline): ConversationTraceStage => clarificationStage({
+  surface: "routine_activation",
+  decision: decline.decisionMetadata.decision,
+  consideredCandidates: decline.decisionMetadata.consideredCandidates,
+  reason: decline.decisionMetadata.reason,
 });
 
 export const createProcessTurnResult = (input: {

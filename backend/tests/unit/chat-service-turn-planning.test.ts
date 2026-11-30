@@ -66,7 +66,12 @@ const planJson = (input: {
   route: "direct" | "retrieval";
   responseLanguage?: string;
   responseLanguageTag?: string;
-  routineRankings?: Array<{ routineId: string; confidence: number; variables?: Record<string, unknown> }>;
+  routineRankings?: Array<{
+    routineId: string;
+    asks?: "routine" | "information";
+    confidence: number;
+    variables?: Record<string, unknown>;
+  }>;
   directiveClassifications?: Array<{ name: string; matched: boolean; confidence: number }>;
   pageRead?: {
     required: boolean;
@@ -103,6 +108,7 @@ const planJson = (input: {
     // free-form object (strict provider schema). Convert the fixture's record here.
     routineRankings: (input.routineRankings ?? []).map((ranking) => ({
       routineId: ranking.routineId,
+      ...(ranking.asks ? { asks: ranking.asks } : {}),
       confidence: ranking.confidence,
       ...(ranking.variables
         ? {
@@ -1699,6 +1705,87 @@ describe("chat service fused turn planning", () => {
         variables: { company: "Acme", preferredDay: "tomorrow" },
       }),
     }));
+  });
+
+  // #1927: a broadly worded booking routine ranked high on a question about what its course
+  // costs. The planner says what the message asks of each routine; a question about a fact the
+  // routine would not give is answered, and the same routine starts on a booking request.
+  describe("a booking routine and a question about what its course costs", () => {
+    const bookingTurn = async (input: { query: string; asks: "routine" | "information" }) => {
+      const staged = countingStagedPorts();
+      const registry = new RoutineRegistry([{
+        routine: { id: "book.course", rootStepId: "ask_course", steps: [], transitions: [] },
+        trigger: { description: "the visitor wants to book a place on a course", priority: 10 },
+      }], { policy: { floor: 0.4, margin: 0.15, maxOptions: 4 } });
+      const rankedActivationGateway = { complete: vi.fn(async () => ({ text: "{\"matches\":[]}" })) };
+      const planner = plannerFactory({
+        completions: [planJson({
+          route: "retrieval",
+          routineRankings: [{ routineId: "r1", asks: input.asks, confidence: 0.87 }],
+        })],
+      });
+      const resume = vi.fn(async () => ({
+        response: { answer: "Which course would you like to book?" },
+        nextState: { sessionId: "s", routineId: "book.course", path: ["ask_course"], variables: {}, status: "active" as const },
+      }));
+      const captured: unknown[] = [];
+      const service = buildService({
+        planner,
+        pipeline: retrievalPipeline(captured),
+        chatGateway: pipelineChatGateway("The mountain yoga course costs 345 euros [[1]]."),
+        staged,
+        routine: {
+          routineStore: { loadActive: async () => null, save: async () => {}, clear: async () => {} },
+          routineProvider: {
+            describeStartable: async () => [],
+            forTurn: async ({ turnPlan }) => ({
+              activator: planAwareRoutineActivator({
+                handle: turnPlan,
+                registry,
+                fallback: registry.activator(rankedActivationGateway),
+              }),
+              runner: { resume },
+            }),
+          },
+        },
+      });
+
+      const response = await service.answer({ workspaceId: "workspace-1", query: input.query, stream: false });
+      return { response, resume, captured, planner, rankedActivationGateway };
+    };
+
+    it("answers the price question and starts no routine, from the one planner call", async () => {
+      const turn = await bookingTurn({ query: "Quanto costa il corso di yoga in montagna?", asks: "information" });
+
+      expect(turn.resume).not.toHaveBeenCalled();
+      expect(turn.captured).toHaveLength(1);
+      expect(turn.response.answer).not.toContain("Which course would you like to book?");
+      expect(turn.planner.completeCalls()).toBe(1);
+      expect(turn.rankedActivationGateway.complete).not.toHaveBeenCalled();
+    });
+
+    it("records on the answer's trace which routine it held back and why", async () => {
+      const turn = await bookingTurn({ query: "Quanto costa il corso di yoga in montagna?", asks: "information" });
+
+      const activation = turn.response.turnTrace?.spine.stages.find((stage) =>
+        stage.kind === "clarification" && stage.outputs?.surface === "routine_activation");
+      expect(activation).toMatchObject({
+        status: "skipped",
+        outputs: {
+          decision: "none",
+          reason: "information_ask",
+          candidates: [expect.objectContaining({ id: "book.course", confidence: 0.87 })],
+        },
+      });
+    });
+
+    it("starts the booking routine on a request to book the course", async () => {
+      const turn = await bookingTurn({ query: "Vorrei prenotare il corso di yoga in montagna", asks: "routine" });
+
+      expect(turn.resume).toHaveBeenCalledTimes(1);
+      expect(turn.response.answer).toContain("Which course would you like to book?");
+      expect(turn.captured).toHaveLength(0);
+    });
   });
 
   it("bypasses planning on a non-streamed completed-routine slot correction", async () => {

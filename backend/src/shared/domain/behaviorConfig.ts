@@ -174,7 +174,8 @@ export const CHAT_BEHAVIOR = {
     maxDirectiveCandidates: 40,
     // Estimated planner prompt token budget. Above this the turn bypasses to the
     // staged path rather than risk an over-long fused prompt degrading quality.
-    maxEstimatedPromptTokens: 6_000,
+    // 6,000 plus the ~233 the routine-ranking verdict rule adds (#1927), so no turn changes path.
+    maxEstimatedPromptTokens: 6_250,
     // Wall-clock timeout for the planner call. The fused structured response is
     // larger than a staged classifier response; allow its observed slow tail to
     // finish instead of multiplying calls through the staged fallback.

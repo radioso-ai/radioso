@@ -829,6 +829,24 @@ describe("createAttemptRoutineInput", () => {
     expect(createChatProcessTurnInput({ session, dispatcher, selector, composer }).routineYield).toEqual(routineYield);
   });
 
+  it("hands the answer the routine activation declined this turn, so its trace says which routine and why (#1927)", () => {
+    const session = preparedSession();
+    const routineDecline = {
+      sessionId: "conv_1",
+      inputEventId: "msg_1",
+      decisionMetadata: {
+        consideredCandidates: [{ id: "book-course", label: "Book a course", confidence: 0.87, payload: {} }],
+        decision: { kind: "none" as const },
+        reason: "information_ask" as const,
+      },
+    };
+
+    expect(createChatProcessTurnInput({ session, dispatcher, selector, composer })).not.toHaveProperty("routineDecline");
+    createAttemptRoutineInput({ session }).routineYieldSink?.declined?.(routineDecline);
+
+    expect(createChatProcessTurnInput({ session, dispatcher, selector, composer }).routineDecline).toEqual(routineDecline);
+  });
+
   it("hands the routine a pick of one of its step's cards as a structured fact, and no other pick (#1763)", () => {
     const session = preparedSession();
     session.itemSelection = {

@@ -157,6 +157,18 @@ export const scopeCasesForLiveRun = (
       return assertions.length === evalCase.assertions.length ? evalCase : { ...evalCase, assertions };
     });
 
+/**
+ * The cases a run's `--tag` flags select: those carrying any of the tags, and a case whose id is
+ * given as one, so a single case runs at its own sample count. No tag selects every case.
+ */
+export const selectCasesByTag = (
+  cases: readonly ConversationQualityCase[],
+  tags: readonly string[],
+): ConversationQualityCase[] =>
+  tags.length === 0
+    ? [...cases]
+    : cases.filter((evalCase) => tags.includes(evalCase.id) || (evalCase.tags ?? []).some((tag) => tags.includes(tag)));
+
 /** Only a review case runs the published revision, so only a run that selects one publishes the agent. */
 export const needsPublishedAgent = (cases: readonly ConversationQualityCase[]): boolean =>
   cases.some((evalCase) => evalCase.executionMode === "review");

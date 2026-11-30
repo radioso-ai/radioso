@@ -14,6 +14,7 @@ import {
 import { buildTurnPlanResponseFormat } from "../../src/modules/chat/services/turnPlanWireFormat.js";
 import type { PageReadCapability } from "../../src/modules/chat/services/pageRead/pageReadDecision.js";
 import { CHAT_BEHAVIOR } from "../../src/shared/domain/behaviorConfig.js";
+import { loadPromptTemplate } from "../../src/shared/infra/prompts/promptLoader.js";
 
 // The fixed alias enum `buildTurnPlanResponseFormat` emits for `routineId`,
 // independent of this turn's actual candidate ids or count: it is bounded by
@@ -259,6 +260,22 @@ describe("parseTurnPlan", () => {
   it("rejects an out-of-range confidence", () => {
     expect(
       parseTurnPlan(validPlanJson({ routineRankings: [{ routineId: "r1", confidence: 1.5 }] }), candidates),
+    ).toBeNull();
+  });
+
+  it("carries each ranking's verdict on what the message asks of the routine", () => {
+    for (const asks of ["routine", "information"] as const) {
+      const plan = parseTurnPlan(
+        validPlanJson({ routineRankings: [{ routineId: "r1", asks, confidence: 0.87, variables: [] }] }),
+        candidates,
+      );
+      expect(plan?.routineRankings).toEqual([{ routineId: "book-call", asks, confidence: 0.87 }]);
+    }
+  });
+
+  it("rejects a verdict outside the enum (whole-plan failure)", () => {
+    expect(
+      parseTurnPlan(validPlanJson({ routineRankings: [{ routineId: "r1", asks: "maybe", confidence: 0.5 }] }), candidates),
     ).toBeNull();
   });
 
@@ -591,7 +608,15 @@ describe("buildTurnPlanResponseFormat", () => {
     expect(variables.type).toBe("array");
     const pairItem = variables.items as Record<string, unknown>;
     expect(pairItem.required).toEqual(["field", "value"]);
-    expect(rankingItems.required).toEqual(["routineId", "confidence", "variables"]);
+    expect(rankingItems.required).toEqual(["routineId", "asks", "confidence", "variables"]);
+  });
+
+  it("asks what the message asks of each routine as a closed verdict, written before its confidence", () => {
+    const format = buildTurnPlanResponseFormat({ routineIds: ["book-call"], directiveNames: [] });
+    const rankingItems = (schemaProperty(format, "routineRankings")?.items ?? {}) as Record<string, unknown>;
+    const properties = rankingItems.properties as Record<string, Record<string, unknown>>;
+    expect(properties.asks).toEqual({ type: "string", enum: ["routine", "information"] });
+    expect(Object.keys(properties)).toEqual(["routineId", "asks", "confidence", "variables"]);
   });
 
   it("omits ranking/classification properties (and required entries) when a list is empty", () => {
@@ -911,6 +936,27 @@ describe("buildTurnPlanningPrompt", () => {
     }
   });
 
+  // #1927: the rewrite guidance reduces a question to the item it names, which is right for a
+  // search and wrong for a ranking, so the rankings read the user's own words, and each says
+  // whether running the routine is how the user gets what they ask for.
+  it("ranks routines on what the message asks, kept apart from the rewrite guidance", () => {
+    const prompt = buildTurnPlanningPrompt(promptInput({
+      lexicalRewriteInstructions: "Named item: the lexical query is the item's name.",
+      routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] }],
+    }));
+    const suffix = prompt.reusableInputBoundary?.dynamicSystemSuffix ?? "";
+    const independence = suffix.slice(suffix.indexOf("Decision Independence"), suffix.indexOf("Routine Ranking Rules"));
+    const rankingRules = suffix.slice(suffix.indexOf("Routine Ranking Rules"), suffix.indexOf("Output Shape Rules"));
+
+    expect(independence).toMatch(/rewrite guidance/i);
+    expect(independence).toContain("routineRankings");
+    // The staged ranker and the package default read the same verdict rule (#1927).
+    expect(rankingRules).toContain(`\nasks: ${loadPromptTemplate("chat/routine-ranking-asks.md")}\n`);
+    expect(rankingRules).toContain('"routine"');
+    expect(rankingRules).toContain('"information"');
+    expect(rankingRules.indexOf("asks: ")).toBeLessThan(rankingRules.indexOf("confidence: "));
+  });
+
   it("lists a candidate's declared slot keys, and omits the line for one that declares none", () => {
     const text = rendered(promptInput({
       routineCandidates: [
@@ -1008,7 +1054,7 @@ describe("buildTurnPlanningPrompt", () => {
     }));
     expect(prompt).toContain("Output Shape Rules");
     expect(prompt).toContain("Do not wrap in markdown fences");
-    expect(prompt).toContain('"routineRankings":[{"routineId":"string","confidence":0.0,"variables":[{"field":"string","value":"string"}]}]');
+    expect(prompt).toContain('"routineRankings":[{"routineId":"string","asks":"routine|information","confidence":0.0,"variables":[{"field":"string","value":"string"}]}]');
     expect(prompt).toContain('"directiveClassifications":[{"name":"string","matched":false,"confidence":0.0}]');
     expect(prompt).toContain("field/value pairs");
   });

@@ -132,6 +132,14 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_SLOT_CORRECTION_INVALID_PROMPT",
   },
   {
+    source: "routine-ranked-activation.md",
+    exportName: "DEFAULT_ROUTINE_RANKED_ACTIVATION_PROMPT",
+  },
+  {
+    source: "routine-ranking-asks.md",
+    exportName: "DEFAULT_ROUTINE_RANKING_ASKS_PROMPT",
+  },
+  {
     source: "routine-reentry-gate.md",
     exportName: "DEFAULT_ROUTINE_REENTRY_GATE_PROMPT",
   },

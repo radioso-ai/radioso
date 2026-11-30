@@ -337,6 +337,7 @@ export const createChatProcessTurnInput = (options: ChatProcessTurnInputOptions)
     ...(options.loopGuardCandidateIds ? { loopGuardCandidateIds: options.loopGuardCandidateIds } : {}),
     ...(options.suppressNewClarification ? { suppressNewClarification: options.suppressNewClarification } : {}),
     ...(readSession().routineYield ? { routineYield: readSession().routineYield } : {}),
+    ...(readSession().routineDecline ? { routineDecline: readSession().routineDecline } : {}),
   };
 };
 
@@ -405,6 +406,9 @@ export const createAttemptRoutineInput = (options: AttemptRoutineInputOptions): 
     routineYieldSink: {
       yielded(routineYield) {
         options.session.routineYield = routineYield;
+      },
+      declined(routineDecline) {
+        options.session.routineDecline = routineDecline;
       },
     },
   };

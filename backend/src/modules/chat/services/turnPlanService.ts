@@ -29,7 +29,7 @@ import {
   type LlmProviderFailureClassification,
 } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
 import { withTimeout } from "./turnPlanTimeout.js";
-import { renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
+import { loadPromptTemplate, renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
 import { formatConversationContext, parseStructuredRewrite, type StructuredRewriteResult } from "../../retrieval/public.js";
 import {
   PAGE_READ_INTENTS,
@@ -368,6 +368,8 @@ export const buildTurnPlanningPrompt = (input: TurnPlanningPromptInput & { today
       ? optionalSection(
           renderPromptTemplate("chat/turn-planning-routines.md", {
             routine_candidates_section: routineCandidatesBlock(input.routineCandidates),
+            // The verdict rule the staged ranker and the package default read too (#1927).
+            routine_ranking_asks: loadPromptTemplate("chat/routine-ranking-asks.md"),
           }),
         )
       : "",

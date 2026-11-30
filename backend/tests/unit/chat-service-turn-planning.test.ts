@@ -1708,8 +1708,8 @@ describe("chat service fused turn planning", () => {
   });
 
   // #1927: a broadly worded booking routine ranked high on a question about what its course
-  // costs. The planner now says what the message asks of each routine; a question that only asks
-  // about the routine's subject is answered, and the same routine starts on a booking request.
+  // costs. The planner says what the message asks of each routine; a question about a fact the
+  // routine would not give is answered, and the same routine starts on a booking request.
   describe("a booking routine and a question about what its course costs", () => {
     const bookingTurn = async (input: { query: string; asks: "routine" | "information" }) => {
       const staged = countingStagedPorts();
@@ -1762,6 +1762,21 @@ describe("chat service fused turn planning", () => {
       expect(turn.response.answer).not.toContain("Which course would you like to book?");
       expect(turn.planner.completeCalls()).toBe(1);
       expect(turn.rankedActivationGateway.complete).not.toHaveBeenCalled();
+    });
+
+    it("records on the answer's trace which routine it held back and why", async () => {
+      const turn = await bookingTurn({ query: "Quanto costa il corso di yoga in montagna?", asks: "information" });
+
+      const activation = turn.response.turnTrace?.spine.stages.find((stage) =>
+        stage.kind === "clarification" && stage.outputs?.surface === "routine_activation");
+      expect(activation).toMatchObject({
+        status: "skipped",
+        outputs: {
+          decision: "none",
+          reason: "information_ask",
+          candidates: [expect.objectContaining({ id: "book.course", confidence: 0.87 })],
+        },
+      });
     });
 
     it("starts the booking routine on a request to book the course", async () => {

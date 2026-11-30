@@ -126,6 +126,10 @@ stores the message under one (Test Chat does), and a fresh id otherwise.
   `processTurn`, which records the `routine_yield` stage without asking the routine
   again when the yield's session and input event match the turn;
   `conversationEngineChatTurn.ts` drops it from the session once `processTurn` answers.
+  When activation starts nothing because the message only asked about a routine's
+  subject, the same sink records the decline on `PreparedSession.routineDecline`, and
+  `processTurn` records it as the `routine_activation` clarification stage (`none`,
+  `information_ask`) on the answer's trace.
   The grounded, grounded-miss, direct, and skill-result composers end their prompt with
   `appendRoutineLeadBack` (`shared/infra/prompts/steeringPromptRenderer.ts`) so the reply
   closes by asking for what the pending step still needs. On an agent that hands
@@ -1166,8 +1170,10 @@ imports from `services/`.
   Policy stays with the owning modules: the routine
   activator applies plan rankings through `RoutineRegistry.prepareCandidates` /
   `applyRankedDecision` (including extracted activation variables, and each
-  ranking's `asks` verdict, written before its confidence: a ranking whose message
-  only asks for `information` about the routine's subject never starts it), completed-
+  ranking's `asks` verdict, written before its confidence from the rule in
+  `chat/routine-ranking-asks.md` the staged ranker shares: an `information` ranking,
+  a fact the routine would not give, never starts it, and the registry's decline
+  reaches the answer's trace through `PreparedSession.routineDecline`), completed-
   routine correction/reentry adapters pin the plan as bypassed when they claim
   the turn, retrieval rewrite guidance/rolling summary resolve through the same
   interpretation-context seam as the staged path, and the directive matcher resolves precomputed

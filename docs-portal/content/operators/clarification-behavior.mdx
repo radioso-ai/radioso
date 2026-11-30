@@ -20,8 +20,10 @@ The assistant can clarify on conversational chat surfaces in two cases:
 
 - **Routine overlap** — two or more eligible routines have triggers that match the
   visitor's message closely, and they do not have a clear priority winner. Only
-  routines the message asks for count: a question that only asks about their
-  subject, such as what a course costs, is answered without a choice.
+  routines that are how the visitor gets what they ask for count: a question
+  about a fact a routine would not give, such as what a course costs, asked of a
+  booking routine, is answered without a choice, and another routine starts only
+  when it outranks that booking routine by a clear margin.
 - **Ambiguous corpus term** — conversational retrieval finds distinct document
   groups for the same query, such as two different senses of a term.
 
@@ -160,7 +162,10 @@ The detail panel shows:
   `not_clarified`
 - `reason` — why the turn resolved the way it did, such as `clear_margin`,
   `priority`, `suppressed`, `all_senses_kept`, `loop_guard`, `label_fallback`,
-  `phrasing_fallback`, `compatible_facets`, or `redundant_sources`
+  `phrasing_fallback`, `compatible_facets`, `redundant_sources`, or
+  `information_ask`. A `routine_activation` node with `none` and
+  `information_ask` sits on an answered turn: the listed routines matched the
+  message, and the visitor asked for a fact the routines would not give
 - `candidates` — candidate ids, labels, and confidence values; the chosen winner
   and offered alternatives are labels only
 - `offerOutcome` — whether an inline offer was accepted as an alternative or

@@ -3,7 +3,7 @@
  *
  *   pnpm run evals                     # deterministic layer, diff against baseline
  *   pnpm run evals -- --update-baseline # re-record baseline.json
- *   pnpm run evals -- --tag routine     # only cases carrying a tag (repeatable)
+ *   pnpm run evals -- --tag routine     # only cases carrying a tag, or with that id (repeatable)
  *   pnpm run evals -- --tag quick-reply --judge-tag quick-reply
  *                                       # also grade llm_judge assertions on cases with that tag
  *
@@ -85,6 +85,7 @@ import {
   registerDisposableAgent,
   runThenClose,
   scopeCasesForLiveRun,
+  selectCasesByTag,
   seededRoutineSkillNames,
   seedReplyBlockImages,
   seedVoiceSettings,
@@ -175,8 +176,6 @@ const createSuiteJudge = (env: Env, judgeModel: string | undefined): { judge: Ch
   return { judge: new ChatGatewayLlmJudge(registry.createChatGateway()), model };
 };
 
-const filterByTags = (cases: ConversationQualityCase[], tags: string[]): ConversationQualityCase[] =>
-  tags.length === 0 ? cases : cases.filter((evalCase) => (evalCase.tags ?? []).some((tag) => tags.includes(tag)));
 
 /**
  * Remap the fixture's stable document/routine ids to the ids the live stack assigned when
@@ -806,7 +805,7 @@ const main = async (): Promise<void> => {
   // --judge-tag opted in, a voice case is never gated on latency, and a deterministic-only one
   // does not run live.
   const baseline = readRunBaseline(BASELINE_PATH, flags, (message) => console.warn(message));
-  const cases = scopeCasesForLiveRun(filterByTags(dataset, flags.tags), flags.judgeTags);
+  const cases = scopeCasesForLiveRun(selectCasesByTag(dataset, flags.tags), flags.judgeTags);
   const runsVoiceCases = needsVoiceSettings(cases);
   const env = getEnv();
   if (flags.migrate) {

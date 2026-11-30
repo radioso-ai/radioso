@@ -21,6 +21,7 @@ import type {
   ResumeAwaitingDecisionInput,
   ConversationRoutineDecisionResult,
   ConversationRoutineTurnClaim,
+  RoutineTurnDecline,
   RoutineTurnYield,
   SelectionDecision,
   SkillDefinition,
@@ -42,6 +43,7 @@ import {
   createTrace,
   historyGatherStage,
   reportProgress,
+  routineDeclineStage,
   routineYieldStage,
   skillInputResolutionStage,
   stage,
@@ -135,37 +137,53 @@ const coverageVerdictSinkDeps = (
   composeStartedAt,
 });
 
+/** What the routine pass left for the answer: the active routine's yield, or an activation decline. */
+interface RoutinePassReport {
+  routineYield?: RoutineTurnYield;
+  routineDecline?: RoutineTurnDecline;
+}
+
 type OpenedTurn =
   | { claimed: ProcessTurnResult }
-  | { claimed: null; routineYield?: RoutineTurnYield };
+  | ({ claimed: null } & RoutinePassReport);
 
-/** A handed-back yield counts only for the turn it was taken on. */
-const isYieldForTurn = (routineYield: RoutineTurnYield, input: ProcessTurnInput | ProcessTurnStreamInput): boolean =>
-  routineYield.sessionId === input.sessionId
-  && routineYield.inputEventId !== undefined
-  && routineYield.inputEventId === input.inputEvent.id;
+/** A handed-back yield or decline counts only for the turn it was taken on. */
+const isForTurn = (
+  report: RoutineTurnYield | RoutineTurnDecline,
+  input: ProcessTurnInput | ProcessTurnStreamInput,
+): boolean =>
+  report.sessionId === input.sessionId
+  && report.inputEventId !== undefined
+  && report.inputEventId === input.inputEvent.id;
 
 export class DefaultConversationEngine implements ConversationEngine {
   /**
    * The routine pass that opens a turn. A host that ran it before preparing the turn
-   * passes the yield in, so the routine is not asked about the same message twice; a
-   * yield taken on any other turn is ignored and the routine is asked as usual.
+   * passes the yield in, so the routine is not asked about the same message twice, and
+   * any decline its activation reported; one taken on any other turn is ignored and the
+   * routine is asked as usual.
    */
   private async openTurn(input: ProcessTurnInput | ProcessTurnStreamInput): Promise<OpenedTurn> {
-    if (input.routineYield && isYieldForTurn(input.routineYield, input)) {
-      return { claimed: null, routineYield: input.routineYield };
+    const handedBack: RoutinePassReport = input.routineDecline && isForTurn(input.routineDecline, input)
+      ? { routineDecline: input.routineDecline }
+      : {};
+    if (input.routineYield && isForTurn(input.routineYield, input)) {
+      return { claimed: null, routineYield: input.routineYield, ...handedBack };
     }
-    const observed: { routineYield?: RoutineTurnYield } = {};
+    const observed: RoutinePassReport = {};
     const claimed = await this.attemptRoutine({
       ...input,
-      routineYieldSink: { yielded: (routineYield) => { observed.routineYield = routineYield; } },
+      routineYieldSink: {
+        yielded: (routineYield) => { observed.routineYield = routineYield; },
+        declined: (routineDecline) => { observed.routineDecline = routineDecline; },
+      },
     });
-    return claimed ? { claimed } : { claimed: null, ...observed };
+    return claimed ? { claimed } : { claimed: null, ...handedBack, ...observed };
   }
 
   private async prepareTurn(
     input: ProcessTurnInput | ProcessTurnStreamInput,
-    routineYield?: RoutineTurnYield,
+    { routineYield, routineDecline }: RoutinePassReport = {},
   ): Promise<PreparedTurnRun> {
     const stages: ConversationTraceStage[] = [];
     const events: ConversationEvent[] = [];
@@ -203,6 +221,9 @@ export class DefaultConversationEngine implements ConversationEngine {
     stages.push(historyGatherStage(history));
     if (routineYield) {
       stages.push(routineYieldStage(routineYield));
+    }
+    if (routineDecline) {
+      stages.push(routineDeclineStage(routineDecline));
     }
 
     const interpretationStartedAt = Date.now();
@@ -511,7 +532,7 @@ export class DefaultConversationEngine implements ConversationEngine {
     if (opened.claimed) {
       return opened.claimed;
     }
-    const prepared = await this.prepareTurn(input, opened.routineYield);
+    const prepared = await this.prepareTurn(input, opened);
     const composeStartedAt = Date.now();
     const coverageVerdict = createCoverageVerdictSink(coverageVerdictSinkDeps(input, prepared, composeStartedAt));
     const response = await input.composer.compose({
@@ -573,7 +594,7 @@ export class DefaultConversationEngine implements ConversationEngine {
       yield { type: "final", result: resumed };
       return;
     }
-    const prepared = await this.prepareTurn(input, opened.routineYield);
+    const prepared = await this.prepareTurn(input, opened);
     let response: RenderableTurn | null = null;
     let finalMetadata: Record<string, unknown> | undefined;
     const composeStartedAt = Date.now();

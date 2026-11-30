@@ -14,6 +14,7 @@ import {
 import { buildTurnPlanResponseFormat } from "../../src/modules/chat/services/turnPlanWireFormat.js";
 import type { PageReadCapability } from "../../src/modules/chat/services/pageRead/pageReadDecision.js";
 import { CHAT_BEHAVIOR } from "../../src/shared/domain/behaviorConfig.js";
+import { loadPromptTemplate } from "../../src/shared/infra/prompts/promptLoader.js";
 
 // The fixed alias enum `buildTurnPlanResponseFormat` emits for `routineId`,
 // independent of this turn's actual candidate ids or count: it is bounded by
@@ -883,7 +884,7 @@ describe("buildTurnPlanningPrompt", () => {
 
   // #1927: the rewrite guidance reduces a question to the item it names, which is right for a
   // search and wrong for a ranking, so the rankings read the user's own words, and each says
-  // whether the message asks for what the routine does or only asks about its subject.
+  // whether running the routine is how the user gets what they ask for.
   it("ranks routines on what the message asks, kept apart from the rewrite guidance", () => {
     const prompt = buildTurnPlanningPrompt(promptInput({
       lexicalRewriteInstructions: "Named item: the lexical query is the item's name.",
@@ -895,7 +896,8 @@ describe("buildTurnPlanningPrompt", () => {
 
     expect(independence).toMatch(/rewrite guidance/i);
     expect(independence).toContain("routineRankings");
-    expect(rankingRules).toMatch(/^asks: /m);
+    // The staged ranker and the package default read the same verdict rule (#1927).
+    expect(rankingRules).toContain(`\nasks: ${loadPromptTemplate("chat/routine-ranking-asks.md")}\n`);
     expect(rankingRules).toContain('"routine"');
     expect(rankingRules).toContain('"information"');
     expect(rankingRules.indexOf("asks: ")).toBeLessThan(rankingRules.indexOf("confidence: "));

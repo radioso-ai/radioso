@@ -204,8 +204,8 @@ export const bookRetreatRoutine: RoutineDefinition = {
  * states the edition's dates from the page and asks the visitor to confirm them, rather than
  * asking the visitor for dates the page already gives. Cases start it mid-run, so its trigger
  * only has to stay out of the other cases' way. It is worded broadly, as an operator writes one:
- * a question about what a course costs only asks about the routine's subject, so it is answered,
- * not booked, and the withheld-figures case measures the directive (#1743, #1927).
+ * a question about what a course costs asks for a fact booking would not give, so it is
+ * answered, not booked, and the withheld-figures case measures the directive (#1743, #1927).
  */
 export const bookEditionRoutine: RoutineDefinition = {
   id: BOOK_EDITION_ROUTINE_ID,
@@ -293,8 +293,9 @@ export const kitchenNoteRoutine: RoutineDefinition = {
  * a finish whose text assumes a shortlist and a volunteer. The corpus holds software help and
  * courses, nothing on animals, so the search finds nothing and nothing passes the request on: the
  * reply describes no results and promises no follow-up. A brief about homes would not do: the
- * residential courses' rooms and euro prices answer it. Cases start it on the brief step; its
- * trigger names adopting a pet, which no other case asks for.
+ * residential courses' rooms and euro prices answer it. Cases start it on the brief step, and one
+ * asks which dogs are up for adoption, a question the search exists to answer, so the question
+ * starts it (#1927); its trigger names adopting a pet, which no other case asks for.
  */
 export const adoptionSearchRoutine: RoutineDefinition = {
   id: ADOPTION_SEARCH_ROUTINE_ID,

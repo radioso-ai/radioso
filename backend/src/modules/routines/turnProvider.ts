@@ -41,6 +41,7 @@ import { createRoutineActivationPrefilter } from "./routineActivationPrefilter.j
 import { createRoutineTurnReporter } from "./routineTurnReporter.js";
 import { startableRoutineCapabilities, type RoutineCapability } from "./routineCapabilities.js";
 import { itemPickTelemetry } from "./itemPickTelemetry.js";
+import { routineRankingTelemetry } from "./routineRankingTelemetry.js";
 import { selectorCompletionTelemetry } from "./selectorCompletionTelemetry.js";
 import { loadPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import { setTraceAttributes } from "../../shared/observability/tracing/operations.js";
@@ -395,6 +396,12 @@ export const createRoutineTurnProvider = (
       policy: routineActivationPolicy,
       promptTemplate: loadPromptTemplate("chat/routine-ranked-activation.md"),
       ...(activationPrefilter ? { activationPrefilter } : {}),
+      onRankings: routineRankingTelemetry({
+        logger: dependencies.logger,
+        metricsRegistry: dependencies.metricsRegistry ?? null,
+        agentId,
+        workspaceId,
+      }),
     };
     // Coverage-gated candidates are already narrowed to a structural, coverage-
     // criteria match before this ranking step runs. The legacy ranked-activation

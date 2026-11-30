@@ -404,15 +404,17 @@ describe("grounded answer prompt contract", () => {
   });
 
   // #1575: an always-on directive that withholds part of an answered request (prices) was
-  // ignored because the coverage guidance said "answer directly" and a built-in directive said
-  // "state supported facts directly". The guidance says withholding is allowed and is no conflict.
+  // ignored because the coverage guidance said "answer directly". The guidance says withholding
+  // is allowed, and steering says a rule on what the answer says and one on how it says it do
+  // not conflict. A rule that asks for the withheld detail does conflict, and priority settles
+  // it (#1743), so the guidance does not rank withholding above such a rule.
   it("lets a directive withhold part of an answered request without a stated limitation", () => {
     const guidance = loadPromptTemplate("chat/answer-coverage-response-guidance.md");
     const steering = loadPromptTemplate("chat/steering.md");
 
-    expect(guidance).toMatch(/directive may withhold part of an `answered` request/i);
-    expect(guidance).toMatch(/breaks no directive asking you to state supported facts directly/i);
+    expect(guidance).toMatch(/directive may withhold part of an `answered` request\.\s*$/i);
     expect(steering).toMatch(/one limits what the answer says and another how it says it/i);
+    expect(steering).toMatch(/if two of them genuinely conflict, follow the one listed earlier/i);
   });
 
   // A turn's text carries one block per photo the visitor attached. The rules for answering

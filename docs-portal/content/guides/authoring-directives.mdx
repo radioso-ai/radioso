@@ -122,11 +122,17 @@ and to reception for current prices.” keeps the figures out, while the agent
 still answers the rest of the question from your documents: the dates, what the
 course includes, how to book.
 
-The built-in rule for representing the organization (priority 80) asks the agent
-to state supported facts directly. The two work together: your rule decides what
-the answer leaves out, and the built-in decides how the agent states what it does
-say. If a withheld detail still reaches a reply, give your directive a priority
-above 80.
+The built-in **Speak as the organization** rule (priority 80) has the agent
+speak in the organization's own voice, never crediting what it says to a page or
+document. It asks for no particular fact, so it works alongside yours at
+any priority: your rule decides what the answer leaves out, and the built-in
+decides how the agent says the rest.
+A rule that asks for the detail you withhold, such as one that asks for exact
+prices, does compete with yours, and the higher priority wins. Rank your rule
+above it, or choose that rule in **Replaces** when the two should never apply
+together. Two rules at the same priority are listed in an order you can't see
+or set, so when they compete at equal priority, raise one of them or use
+**Replaces**.
 
 ## Check that a reply followed it
 
@@ -256,8 +262,9 @@ with.
   raise its **Priority** relative to the other contextual rules.
 - A rule that keeps something out of the answer was broken anyway: open the
   reply's **Flow** and read the rule's commitment and grade. When the commitment
-  was right and the answer still broke it, raise the rule's **Priority** above
-  the built-in rules it competes with (80 for representing the organization).
+  was right and the answer still broke it, find the matched rule whose
+  commitment asks for what yours withholds, then raise your rule's **Priority**
+  above it or choose it in **Replaces**.
 - A rule asks the agent to link a page, and the reply shows the page's name as
   plain text: an answer from your documents links only to an address the agent
   was given in that turn, such as a document's source URL, the page the visitor

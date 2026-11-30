@@ -265,7 +265,7 @@ export const buildChatServices = (input: {
         input.metricsRegistry,
       ),
     ),
-    input.logger, input.metricsRegistry, { quickReplyLaneEnabled, organizationNames: input.workspaceRepository },
+    input.logger, input.metricsRegistry, { quickReplyLaneEnabled },
   );
   const answerPresentationService = new AnswerPresentationService(input.metricsRegistry);
   const answerPresentation = {
@@ -644,10 +644,11 @@ export const buildChatServices = (input: {
     ),
   });
   const chatAnswerSupport = new ChatAnswerSupport();
-  // The router is a lightweight classifier: run it on the cheap rewrite-tier inference at
-  // minimal effort (CHAT_BEHAVIOR.intentRouting), not the heavier chat answer model/effort.
-  // Shared by live turns and workbench replay so a replayed turn takes the same route.
-  // (ChatGatewayTurnRouterGateway remains available as a workspace-model-aware alternative seam.)
+  // The router is a lightweight classifier: run it on the cheap rewrite-tier
+  // inference at minimal effort (CHAT_BEHAVIOR.intentRouting), not the heavier
+  // chat answer model/effort. Shared by live turns and workbench replay so a
+  // replayed turn takes the same route. (ChatGatewayTurnRouterGateway remains
+  // available as a workspace-model-aware alternative seam.)
   const turnRouter = new LlmTurnRouter(
     new ModelTurnRouterGateway(input.llmRegistry.createRewriteInferencePipeline(input.usageEventRecorder)),
   );
@@ -655,7 +656,6 @@ export const buildChatServices = (input: {
     new ModelTurnInterpretationGateway(input.llmRegistry.createRewriteInferencePipeline(input.usageEventRecorder)),
     input.retrievalDefaultsProvider,
     input.skillSettingsResolver,
-    { organizationNames: input.workspaceRepository, logger: input.logger },
   );
   const responseLanguageDetector = new LlmResponseLanguageDetector(
     input.llmRegistry.createRewriteInferencePipeline(input.usageEventRecorder),

@@ -9,13 +9,6 @@ import { websiteEmbedFixture } from "../../support/websiteEmbedFixture.js";
 export const CQ_WORKSPACE_ID = "cq-workspace";
 
 /**
- * The organization a live run's disposable account is registered under, which the agents of its
- * workspaces speak for and the planner reads by name. The corpus describes its product, and the
- * product-named cases ask an agent named after it about it (#1922).
- */
-export const CQ_ORGANIZATION_NAME = "Radioso";
-
-/**
  * The single seed agent every case runs against: retrieval enabled over the whole
  * corpus, carrying the four seed directives. Its persona is deliberately plain so that
  * observed tone/precision comes from the directives (and grounding from the corpus),

@@ -735,7 +735,7 @@ export function WorkspaceAssistantChannelsTab({
             <SettingsCard
               icon={<Building2 className="h-5 w-5 text-primary" />}
               title="Organization name"
-              description="Who your agents speak for. Also shown in the organization picker and invites."
+              description="Label shown in the organization picker and invite flows."
             >
               <div className="space-y-2">
                 <Input

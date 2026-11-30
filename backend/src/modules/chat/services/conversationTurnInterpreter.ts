@@ -11,7 +11,6 @@ import type {
   ModelCallUsageContext,
 } from "../../../shared/domain/modelCallUsageContext.js";
 import type { ModelInferencePipeline } from "../../../shared/infra/llm/modelInferencePipeline.js";
-import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";
 import {
   parseStructuredRewrite,
@@ -25,11 +24,6 @@ import {
   type PageReadCapability,
   type PageReadDecision,
 } from "./pageRead/pageReadDecision.js";
-import {
-  readRepresentedOrganization,
-  representedOrganizationLine,
-  type WorkspaceOrganizationNameReader,
-} from "./representedOrganization.js";
 import { renderConversationSummarySection } from "./summary/conversationSummarySection.js";
 import { normalizeTurnRouting, type TurnRouterGatewayResult, type TurnRouting } from "./turnRouter.js";
 
@@ -113,8 +107,6 @@ export interface TurnInterpretationGatewayInput {
   usageContext: ModelCallUsageContext;
   /** The zone the turn reads today's date in; UTC when absent. */
   timeZone?: string;
-  /** The organization the agent speaks for, read apart from the assistant; absent when unknown. */
-  organizationName?: string;
 }
 
 export interface TurnInterpretationGatewayResult extends TurnRouterGatewayResult {
@@ -144,13 +136,11 @@ export const buildTurnInterpretationPrompt = (input: {
   query: string;
   /** Today's date line from `formatPromptDate`, in the turn's zone, so the rewrite can resolve a period the question names. */
   today: string;
-  organizationName?: string;
 }): string => {
   const pageReadCapability = input.pageReadCapability ?? null;
   return renderPromptTemplate("chat/turn-interpretation.md", {
     context_section: input.context || "No prior context",
     conversation_summary_section: renderConversationSummarySection(input.conversationSummary),
-    organization_line: representedOrganizationLine(input.organizationName),
     semantic_rewrite_instructions:
       input.semanticRewriteInstructions ?? "Use the system default semantic rewrite behavior.",
     lexical_rewrite_instructions:
@@ -216,7 +206,6 @@ export class ModelTurnInterpretationGateway implements TurnInterpretationGateway
         pageReadCapability: input.pageReadCapability,
         query: input.query,
         today: formatPromptDate(this.clock(), input.timeZone),
-        organizationName: input.organizationName,
       }),
       reasoningEffort: RETRIEVAL_BEHAVIOR.queryInterpretation.reasoningEffort,
       maxOutputTokens: CHAT_BEHAVIOR.intentRouting.maxOutputTokens + 768,
@@ -231,11 +220,6 @@ export class LlmConversationTurnInterpreter implements ChatConversationTurnInter
     private readonly gateway: TurnInterpretationGateway,
     private readonly retrievalDefaultsProvider?: RetrievalDefaultsProvider,
     private readonly skillSettingsResolver?: SkillSettingsResolver,
-    /** The same organization reader the fused planner reads, so both route a question naming it alike. */
-    private readonly organization: {
-      organizationNames?: WorkspaceOrganizationNameReader;
-      logger?: Pick<AppLogger, "warn">;
-    } = {},
   ) {}
 
   async interpretChatTurn(input: ConversationTurnInterpreterInput): Promise<ConversationTurnInterpretationResult> {
@@ -245,18 +229,12 @@ export class LlmConversationTurnInterpreter implements ChatConversationTurnInter
           ...(this.skillSettingsResolver ? { skillSettingsResolver: this.skillSettingsResolver } : {}),
         }
       : undefined);
-    const organizationName = await readRepresentedOrganization(
-      this.organization.organizationNames,
-      input.workspaceId,
-      this.organization.logger,
-    );
     try {
       const result = await this.gateway.interpret({
         query: input.query,
         contextMessages: input.history,
         pageReadCapability: input.pageReadCapability,
         timeZone: input.timeZone,
-        ...(organizationName ? { organizationName } : {}),
         ...context,
         usageContext: {
           accountId: input.accountId,

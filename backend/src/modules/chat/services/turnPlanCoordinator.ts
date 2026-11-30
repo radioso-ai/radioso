@@ -26,7 +26,6 @@ import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import { setTraceAttributes } from "../../../shared/observability/tracing/operations.js";
 import type { PageReadCapability } from "./pageRead/pageReadDecision.js";
-import { readRepresentedOrganization, type WorkspaceOrganizationNameReader } from "./representedOrganization.js";
 import { traceTurnResponseLanguage } from "./turnResponseLanguage.js";
 import {
   estimateTurnPlanningPromptTokens,
@@ -220,25 +219,21 @@ export interface TurnPlanInputs {
  * NOT own the pre-engine bypass signals (active routine, pending clarification,
  * suspended routine) — {@link startTurnPlan} checks those from state the host
  * already has and simply never creates a handle. No new DB or model work exists
- * for bypass detection. A turn it plans reads the name of the organization the agent
- * speaks for (`organizationNames`), so live chat and replays plan with the same one.
+ * for bypass detection.
  */
 export class TurnPlanCoordinator {
   private readonly bounds = CHAT_BEHAVIOR.turnPlanning;
 
   private readonly quickReplyLaneEnabled: boolean;
 
-  private readonly organizationNames?: WorkspaceOrganizationNameReader;
-
   constructor(
     private readonly service: TurnPlanService,
     private readonly logger?: AppLogger,
     private readonly metrics?: Pick<MetricsRegistry, "incrementCounter" | "observeHistogram"> | null,
     /** `quickReplyLaneEnabled: false` (composition's kill switch) plans every turn without the lane. */
-    options: { quickReplyLaneEnabled?: boolean; organizationNames?: WorkspaceOrganizationNameReader } = {},
+    options: { quickReplyLaneEnabled?: boolean } = {},
   ) {
     this.quickReplyLaneEnabled = options.quickReplyLaneEnabled ?? true;
-    this.organizationNames = options.organizationNames;
   }
 
   /**
@@ -278,14 +273,7 @@ export class TurnPlanCoordinator {
     if (input.directiveCandidates.length > this.bounds.maxDirectiveCandidates) {
       return { status: "bypassed", reason: "directive_candidates_over_bound" };
     }
-    // Read before the budget, which counts the line that names the organization.
-    const organizationName = await readRepresentedOrganization(
-      this.organizationNames,
-      input.workspaceContext.workspaceId,
-      this.logger,
-    );
     const withoutQuickReplyLane = {
-      ...(organizationName ? { organizationName } : {}),
       query: input.query,
       history: input.history.slice(-this.bounds.historyTailMessages),
       semanticRewriteInstructions: input.semanticRewriteInstructions,

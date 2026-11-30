@@ -45,7 +45,7 @@
       "title": "Accounts and users",
       "description": "List accounts, invite users, accept invitations, manage organization roles, switch account context, and list voice recordings deletions left at the vendor.",
       "section": "API reference",
-      "lastUpdated": "2026-11-30",
+      "lastUpdated": "2026-10-27",
       "intro": "These routes manage who can access an account, which account the current session is operating on, and account-level usage visibility for signed-in members. They use the same session cookie as [Auth and sessions](https://docs.radioso.ai/api/auth-and-sessions) — call them against whichever host you signed in on.",
       "sections": [
         {
@@ -101,7 +101,7 @@
         {
           "id": "rename-or-delete-the-organization",
           "heading": "Rename or delete the organization",
-          "body": "Owners and admins rename the organization with the account session:\n\n```bash\ncurl -sS -b cookies.txt -X PATCH \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"organizationName\":\"Acme Support\"}' \\\n  https://api.radioso.ai/api/v1/account\n```\n\nThe response carries the account id and the new `organizationName`.\n\nEvery agent in the organization's workspaces reads this name as the organization it speaks for. A visitor question that names it, such as \"Can Acme take returns?\", is answered as a question about the organization, even on an agent called Acme Support. The next turn reads the new name.\n\nOnly the owner can delete the organization:\n\n```text\nDELETE /api/v1/account\n```\n\nDeleting removes every workspace the organization owns and everything derived from them — documents, conversations, and credentials — and ends the caller's session. There is no undo. A non-owner gets `403`; an organization that cannot be fully cleaned up gets `409`."
+          "body": "Owners and admins rename the organization with the account session:\n\n```bash\ncurl -sS -b cookies.txt -X PATCH \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"organizationName\":\"Acme Support\"}' \\\n  https://api.radioso.ai/api/v1/account\n```\n\nThe response carries the account id and the new `organizationName`.\n\nOnly the owner can delete the organization:\n\n```text\nDELETE /api/v1/account\n```\n\nDeleting removes every workspace the organization owns and everything derived from them — documents, conversations, and credentials — and ends the caller's session. There is no undo. A non-owner gets `403`; an organization that cannot be fully cleaned up gets `409`."
         },
         {
           "id": "remove-account-access",
@@ -3660,7 +3660,7 @@
       "title": "Create your first agent",
       "description": "Create a dashboard agent, give it a clear identity and purpose, test the draft, and publish its first revision.",
       "section": "Quickstarts",
-      "lastUpdated": "2026-11-30",
+      "lastUpdated": "2026-11-16",
       "intro": "Create a separate agent when one audience needs its own purpose, tone, or action rules. This guide creates **Acme Support**, an agent that answers questions about the refund policy you added in the previous quickstart.",
       "sections": [
         {
@@ -3671,7 +3671,7 @@
         {
           "id": "give-it-a-job",
           "heading": "Give it a job",
-          "body": "In **Profile**, set **Assistant name** to `Acme Support`. Under **Instructions for the assistant**, enter:\n\n> Help customers understand Acme's refund policy. Answer from the available documents. Keep each answer practical and concise.\n\nChoose **Save draft** after the save indicator stops showing a pending change. The draft is private, so it gives you space to test the wording before visitors use it.\n\nAn agent named after its organization still tells a question about the organization from a question about itself, because it reads the organization's name from **Settings → Workspace → Organization name**. With that set to `Acme`, \"Can Acme take returns?\" is answered from your documents, and \"What can you do?\" gets the agent describing itself. When the organization carries another name, such as a company's legal name, the agent judges a question that names the product by its wording alone."
+          "body": "In **Profile**, set **Assistant name** to `Acme Support`. Under **Instructions for the assistant**, enter:\n\n> Help customers understand Acme's refund policy. Answer from the available documents. Keep each answer practical and concise.\n\nChoose **Save draft** after the save indicator stops showing a pending change. The draft is private, so it gives you space to test the wording before visitors use it."
         },
         {
           "id": "test-and-publish",

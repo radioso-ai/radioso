@@ -37,7 +37,6 @@ import {
   type PageReadCapability,
   type PageReadDecision,
 } from "./pageRead/pageReadDecision.js";
-import { representedOrganizationLine } from "./representedOrganization.js";
 import { renderConversationSummarySection } from "./summary/conversationSummarySection.js";
 import { normalizeTurnRouting, type TurnRouting } from "./turnRouter.js";
 import {
@@ -169,8 +168,6 @@ export interface TurnPlanRequest {
    */
   visitorContext?: Record<string, unknown>;
   quickReplyLane?: TurnPlanQuickReplyLane;
-  /** The organization the agent speaks for, which the planner reads apart from the assistant; absent when unknown. */
-  organizationName?: string;
   /** The zone the planner reads today's date in, so a named period resolves in it; UTC when absent. */
   timeZone?: string;
   workspaceContext: LlmCapabilityResolveInput;
@@ -250,7 +247,6 @@ type TurnPlanningPromptInput = Pick<
   | "directiveCandidates"
   | "visitorContext"
   | "quickReplyLane"
-  | "organizationName"
 >;
 
 // Optional sub-sections render only when their candidate list has entries. Each
@@ -300,8 +296,8 @@ const turnPlanOutputShapeBlock = (input: {
 
 /**
  * The planner request in three parts. Standing rules and this agent's configuration
- * (the organization it speaks for, rewrite guidance, page-read capability, directive conditions,
- * and the standing instructions a quick reply must follow) form a system prefix
+ * (rewrite guidance, page-read capability, directive conditions, and the standing
+ * instructions a quick reply must follow) form a system prefix
  * that reads the same on every turn, so providers can reuse it. Rules that depend on
  * this turn's routine candidates follow in the system suffix. Visitor-supplied data
  * (visitor context, conversation, latest question) is the user request.
@@ -328,7 +324,6 @@ export const buildTurnPlanningPrompt = (input: TurnPlanningPromptInput & { today
       input.semanticRewriteInstructions ?? "Use the system default semantic rewrite behavior.",
     lexical_rewrite_instructions:
       input.lexicalRewriteInstructions ?? "Use the system default lexical rewrite behavior.",
-    organization_line: representedOrganizationLine(input.organizationName),
     page_read_section: pageReadCapability
       ? optionalSection(
           renderPromptTemplate("chat/turn-planning-page-read.md", {

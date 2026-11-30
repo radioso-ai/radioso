@@ -18,7 +18,6 @@ import {
   type ConversationQualityCase,
 } from "../src/modules/eval/suite/index.js";
 import { isMissingFile } from "../src/shared/infra/fileErrors.js";
-import { CQ_ORGANIZATION_NAME } from "../tests/fixtures/conversation-quality/agent.js";
 import { CREATE_RETURN_TICKET_SKILL } from "../tests/fixtures/conversation-quality/routines.js";
 import { refinementCases } from "../tests/fixtures/conversation-quality/refinementCases.js";
 import { replyBlockCases, replyBlockImages } from "../tests/fixtures/conversation-quality/replyBlockCases.js";
@@ -33,22 +32,19 @@ import { VOICE_EVAL_LOCALE, voiceEvalVoiceLines } from "../tests/fixtures/voice-
 
 /** The account and agent calls `registerDisposableAgent` makes, narrowed so a test composition can serve them. */
 interface DisposableAgentPorts {
-  authService: {
-    register(input: { email: string; password: string; organizationName: string }): Promise<{ workspaceId: string }>;
-  };
+  authService: { register(input: { email: string; password: string }): Promise<{ workspaceId: string }> };
   agentService: { resolve(workspaceId: string): Promise<{ id: string }> };
 }
 
 /**
- * Registers a throwaway account, named as the suite's organization, and materializes its
- * workspace's default agent: the agent a run seeds when no `--workspace`/`--agent` names one, and
- * the one the deterministic voice harness runs a scripted brain's case on.
+ * Registers a throwaway account and materializes its workspace's default agent: the agent a run
+ * seeds when no `--workspace`/`--agent` names one, and the one the deterministic voice harness
+ * runs a scripted brain's case on.
  */
 export const registerDisposableAgent = async (deps: DisposableAgentPorts): Promise<{ workspaceId: string; agentId: string }> => {
   const registration = await deps.authService.register({
     email: `eval-suite+${randomUUID()}@example.invalid`,
     password: `Ev@l-${randomUUID()}`,
-    organizationName: CQ_ORGANIZATION_NAME,
   });
   const agent = await deps.agentService.resolve(registration.workspaceId);
   return { workspaceId: registration.workspaceId, agentId: agent.id };

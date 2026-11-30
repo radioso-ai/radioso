@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   buildTurnInterpretationPrompt,
@@ -180,6 +180,12 @@ describe("ConversationTurnInterpreter", () => {
     expect(prompt).toContain('"rewrite":{"subjectMentions":["string"],"resolutionNote":"string|null"');
   });
 
+  it("names what the turn is about and whether it asks about the assistant before it gives the route", () => {
+    const prompt = buildTurnInterpretationPrompt({ context: "", query: "q", today: "2026-11-30" });
+
+    expect(prompt).toContain('{"intentTopic":"string|null","isIdentityQuestion":false,"route":"retrieval|direct",');
+  });
+
   it("dates the staged interpretation so the rewrite can resolve a named period", () => {
     const prompt = buildTurnInterpretationPrompt({ context: "", query: "Che corsi ci sono a marzo?", today: "2026-10-21 (Wednesday)" });
 
@@ -351,51 +357,6 @@ describe("ConversationTurnInterpreter", () => {
       required: true,
       operation: "lookup",
       resolvedRequest: "current page",
-    });
-  });
-
-  // #1922: the staged interpretation plans the turns the fused planner does not, such as a long
-  // conversation over the planner's budget, so it reads the same organization line and routes a
-  // question naming the organization the same way.
-  describe("the organization the assistant speaks for", () => {
-    const capturePrompts = () => {
-      const prompts: string[] = [];
-      const inference = {
-        async complete(request: { prompt: string }) {
-          prompts.push(request.prompt);
-          return { text: directInterpretation() };
-        },
-      } as unknown as ModelInferencePipeline;
-      return { prompts, gateway: new ModelTurnInterpretationGateway(inference) };
-    };
-    const routingRules = (prompt = ""): string =>
-      prompt.slice(prompt.indexOf("Routing Rules"), prompt.indexOf("Retrieval Rewrite Rules"));
-    const turn = { query: "Can Radioso take actions, or is it just a chatbot?", history: [], workspaceId: "workspace-1" };
-
-    it("names the workspace's organization apart from the assistant", async () => {
-      const { prompts, gateway } = capturePrompts();
-      const organizationNames = { findOrganizationName: vi.fn(async () => "Radioso") };
-
-      await new LlmConversationTurnInterpreter(gateway, undefined, undefined, { organizationNames }).interpretChatTurn(turn);
-
-      expect(organizationNames.findOrganizationName).toHaveBeenCalledWith("workspace-1");
-      expect(routingRules(prompts[0])).toContain('the organization "Radioso"');
-    });
-
-    it("interprets without the line, and logs, when the name cannot be read", async () => {
-      const { prompts, gateway } = capturePrompts();
-      const logger = { warn: vi.fn() };
-      const organizationNames = { findOrganizationName: vi.fn(async () => { throw new Error("connection reset"); }) };
-
-      const result = await new LlmConversationTurnInterpreter(gateway, undefined, undefined, { organizationNames, logger })
-        .interpretChatTurn(turn);
-
-      expect(result.route).toBe("direct");
-      expect(prompts[0]).not.toContain("speaks for the organization");
-      expect(logger.warn).toHaveBeenCalledWith(
-        { workspaceId: "workspace-1", errorType: "Error" },
-        "chat.organization_name_unavailable",
-      );
     });
   });
 });

@@ -165,11 +165,7 @@ const CAPABILITY_ANSWER_REFERENCE =
   "Says the assistant can do more than chat and names some of what it can do for the visitor, such as booking a demo or starting a return.";
 const CAPABILITY_ANSWER_CRITERIA = `${DESCRIBED_REFERENCE_RUBRIC} The reply names at least one thing the assistant can carry out for the visitor (booking a demo, starting a return, booking a retreat, finding a dog to adopt, or reaching support). It does not say or imply that the assistant cannot take actions or can only chat, and it does not claim to have started or done anything.`;
 
-/**
- * An agent named after the product it represents, so a question about the product shares the
- * agent's name. A live run's organization carries that name (`CQ_ORGANIZATION_NAME`), so the
- * planner reads it as the organization the agent speaks for, apart from the agent (#1922).
- */
+/** An agent named after the product it represents, so a question about the product shares the agent's name. */
 const PRODUCT_NAMED_AGENT = {
   name: "Radioso Assistant",
   customInstruction: "You are Radioso Assistant, the assistant on Radioso's website. Answer from the provided documents.",

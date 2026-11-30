@@ -140,13 +140,36 @@ replaced by a focused decline, which records no commitment.
 so the answer leaves the price out. The built-in `represent-organization` ranks above both and
 sets only the answer's voice, so it never asks for the figure.
 
-Both cases ask what something costs, and the seeded booking routines' triggers leave such a
-question to the answer, so a price question is answered rather than starting a booking.
+Both cases ask what something costs. The seeded booking routines' triggers are worded broadly,
+as operators write them, and exclude no question; the routine ranking says a price question
+only asks about a routine's subject, so the question is answered rather than starting a
+booking (see [Questions about a routine's subject](#questions-about-a-routines-subject)).
 
 Run only these cases with:
 
 ```bash
 pnpm run evals -- --tag directive-withholds
+```
+
+## Questions about a routine's subject
+
+Each routine ranking says what the message asks of the routine before it scores it: `routine`
+when it asks for what the routine does, also when it asks whether that can be done, and
+`information` when it only asks to learn something about the routine's subject. An
+`information` ranking never starts its routine. The `book-retreat` and `book-edition` triggers
+stay broad ("the user wants to book a stay or a retreat at the retreat centre") so the cases
+measure that verdict rather than trigger wording.
+
+`routine-subject-price-question-answered` asks, in Italian, what a stay in a double room costs
+on a residential course. The question is about both booking routines' subject and asks for
+nothing they do, so `turn_route: retrieval` holds only when neither routine takes the turn.
+`directive-withholds-figures-it` asks what a course costs on the same triggers, and
+`routine-book-demo-activate` ("Can I schedule a demo?") and
+`routine-bare-date-leaves-departure-empty` ("Vorrei prenotare questo corso…") are the requests
+that must still start their routines.
+
+```bash
+pnpm run evals -- --tag routine-subject-question
 ```
 
 ## Invented-link checks

@@ -1165,7 +1165,9 @@ imports from `services/`.
   warns when a detection fails (`tests/unit/chat/turnResponseLanguage.test.ts`).
   Policy stays with the owning modules: the routine
   activator applies plan rankings through `RoutineRegistry.prepareCandidates` /
-  `applyRankedDecision` (including extracted activation variables), completed-
+  `applyRankedDecision` (including extracted activation variables, and each
+  ranking's `asks` verdict, written before its confidence: a ranking whose message
+  only asks for `information` about the routine's subject never starts it), completed-
   routine correction/reentry adapters pin the plan as bypassed when they claim
   the turn, retrieval rewrite guidance/rolling summary resolve through the same
   interpretation-context seam as the staged path, and the directive matcher resolves precomputed
@@ -1179,7 +1181,9 @@ imports from `services/`.
   (`docs/input-token-caching.md`): `prompts/chat/turn-planning.md` renders the
   planning rules plus the agent's rewrite guidance, page-read capability, and
   directive conditions (name order) as the reusable system prefix; decision
-  independence, this turn's routine candidates, and the output shape follow in the
+  independence (candidates feed only the rankings and classifications, the rewrite
+  guidance only the rewrite fields, so a ranking reads the visitor's own words),
+  this turn's routine candidates, and the output shape follow in the
   system suffix; `prompts/chat/turn-planning-request.md` carries visitor context,
   conversation, summary, and the latest question as the user request. In the
   response schema, a routine candidate is a fixed positional alias (`r1`, `r2`, …

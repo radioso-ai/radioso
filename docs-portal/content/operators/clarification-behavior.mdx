@@ -19,7 +19,9 @@ routine. Clarification chooses among options that already matched.
 The assistant can clarify on conversational chat surfaces in two cases:
 
 - **Routine overlap** — two or more eligible routines have triggers that match the
-  visitor's message closely, and they do not have a clear priority winner.
+  visitor's message closely, and they do not have a clear priority winner. Only
+  routines the message asks for count: a question that only asks about their
+  subject, such as what a course costs, is answered without a choice.
 - **Ambiguous corpus term** — conversational retrieval finds distinct document
   groups for the same query, such as two different senses of a term.
 

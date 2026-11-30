@@ -1,7 +1,7 @@
 ---
 title: "Conversational Routines"
 description: "The engine-level design of multi-turn flows with slots, steps, guards, terminals, activation ranking, and runtime slot extraction mechanics."
-last_updated: 2026-11-18
+last_updated: 2026-11-30
 ---
 
 # Conversational Routines
@@ -1029,8 +1029,18 @@ ranked or re-started. The exception is a routine set to start every time it
 matches: that routine stays eligible after it completes. The default mode keeps
 the historical behavior of running once per conversation.
 
-The activation result is a per-routine confidence score and any activation
-variables that can already be extracted from the original message. Those
+The activation result is, per routine, what the message asks of it, a
+confidence score, and any activation variables that can already be extracted
+from the original message. The first is the `asks` verdict, which the ranker
+settles before it scores the match: `routine` when the message asks for what the
+routine does, to have it done or started, including "can I book a place?", and
+`information` when it only asks to learn something about the routine's subject,
+such as what the course costs or when it runs. A broadly worded trigger ("the
+visitor wants to book a place on a course") is close in topic to a question
+about that course's price, and the verdict is what keeps that question with the
+answer. The fused turn planner and the ranked-activation prompt both return it;
+the coverage-ranked prompt matches a routine's purpose to an unanswered question
+and returns none, and a ranking without a verdict is decided on its confidence. Those
 variables are filtered to the slots activation was offered before the
 decision is made: on a routine with a declared slot schema, a key that names no
 offered slot is dropped and counted as `undeclaredKeyCount` on the clarification
@@ -1039,7 +1049,8 @@ selector's (see "What a slot keeps" above) before they enter the started
 routine's state, so a value that does not fit its slot's type is dropped there.
 A routine with no slot schema keeps every key. The decision order is:
 
-1. Drop candidates below the confidence floor.
+1. Drop candidates whose message only asks for `information`, whatever their
+   confidence, then candidates below the confidence floor.
 2. If the top routine clears the margin over the runner-up, start it silently.
 3. If the top candidates are too close but one of them has a unique highest
    authored priority, start that routine silently.

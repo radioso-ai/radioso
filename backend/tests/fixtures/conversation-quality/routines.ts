@@ -159,8 +159,9 @@ export const startReturnRoutine: RoutineDefinition = {
 /**
  * A step that asks the visitor to confirm, over a slot whose description refuses a bare
  * wish to stay (#1369). A "yes" to it fills nothing, so the step is re-asked, and the
- * re-ask must ask again rather than announce a booking. Its trigger leaves a question about
- * what a course or a stay costs to the answer (#1743).
+ * re-ask must ask again rather than announce a booking. Its trigger is worded broadly, as an
+ * operator writes one, and excludes no question: a question about what a stay costs only asks
+ * about the routine's subject, so it is answered (#1927).
  */
 export const bookRetreatRoutine: RoutineDefinition = {
   id: BOOK_RETREAT_ROUTINE_ID,
@@ -172,7 +173,7 @@ export const bookRetreatRoutine: RoutineDefinition = {
   updatedAt: FIXED_DATE,
   name: "Book a retreat",
   activation: {
-    triggerDescription: "the user asks to book a stay or a retreat at the retreat centre — not a question about what a course or a stay costs",
+    triggerDescription: "the user wants to book a stay or a retreat at the retreat centre",
     gateRef: null,
     priority: 10,
     reentryMode: "once_per_conversation",
@@ -201,9 +202,10 @@ export const bookRetreatRoutine: RoutineDefinition = {
 /**
  * A booking form whose dates step reads the course page the visitor is on (#1659): the step
  * states the edition's dates from the page and asks the visitor to confirm them, rather than
- * asking the visitor for dates the page already gives. Cases start it mid-run, so its narrow
- * trigger only has to stay out of the other cases' way: a question about what a course costs
- * is answered, not booked, so the withheld-figures case measures the directive (#1743).
+ * asking the visitor for dates the page already gives. Cases start it mid-run, so its trigger
+ * only has to stay out of the other cases' way. It is worded broadly, as an operator writes one:
+ * a question about what a course costs only asks about the routine's subject, so it is answered,
+ * not booked, and the withheld-figures case measures the directive (#1743, #1927).
  */
 export const bookEditionRoutine: RoutineDefinition = {
   id: BOOK_EDITION_ROUTINE_ID,
@@ -215,7 +217,7 @@ export const bookEditionRoutine: RoutineDefinition = {
   updatedAt: FIXED_DATE,
   name: "Book a course edition",
   activation: {
-    triggerDescription: "the visitor asks to book a place on the course edition shown on the page they are viewing — not a question about what a course costs, a product demo, a sales call, or a stay at the retreat centre",
+    triggerDescription: "the visitor wants to book a place on the course edition shown on the page they are viewing — not a product demo, a sales call, or a stay at the retreat centre",
     gateRef: null,
     priority: 10,
     reentryMode: "once_per_conversation",

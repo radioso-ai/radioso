@@ -294,6 +294,22 @@ describe("TurnPlanCoordinator.plan", () => {
     );
   });
 
+  // A ranking that only asks for information leaves its routine out like a below-floor one, which
+  // records nothing on the turn; the count tells support the planner judged it that way.
+  it("counts the rankings that only ask about a routine's subject on the outcome log", async () => {
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const planned = plan({
+      routineRankings: [
+        { routineId: "r1", asks: "information", confidence: 0.87 },
+        { routineId: "r2", asks: "routine", confidence: 0.3 },
+      ],
+    });
+    await new TurnPlanCoordinator(serviceReturning(planned), logger as unknown as AppLogger).plan(inputs());
+
+    const call = logger.info.mock.calls.find((args) => args[1] === "chat.turn_planning.outcome");
+    expect(call?.[0]).toMatchObject({ outcome: "fastpath", routineInformationRankingCount: 1 });
+  });
+
   it("logs no failure fields for a clean miss (malformed output, never thrown)", async () => {
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const outcome = await new TurnPlanCoordinator(serviceReturning(null), logger as unknown as AppLogger).plan(inputs());

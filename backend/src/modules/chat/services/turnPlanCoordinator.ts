@@ -398,6 +398,11 @@ export class TurnPlanCoordinator {
     const quickReply = outcome.status === "planned"
       ? { quickReplyKind: outcome.plan.quickReply.kind, quickReplyDiscarded: outcome.plan.quickReplyDiscarded === true }
       : {};
+    // The routine registry leaves these rankings out like below-floor ones, which the turn trace
+    // does not record; the count is what tells a routine that never started from one ranked low.
+    const informationRankings = outcome.status === "planned"
+      ? { routineInformationRankingCount: outcome.plan.routineRankings.filter((ranking) => ranking.asks === "information").length }
+      : {};
     if (outcome.status === "planned") {
       setTraceAttributes({
         "chat.turn_planning.quick_reply_kind": outcome.plan.quickReply.kind,
@@ -418,6 +423,7 @@ export class TurnPlanCoordinator {
         failureSource: outcome.status === "failed" ? outcome.failureSource : undefined,
         latencyMs,
         routineCandidateCount,
+        ...informationRankings,
         directiveCandidateCount: input?.directiveCandidates.length ?? 0,
         ...failureFields,
         ...quickReply,

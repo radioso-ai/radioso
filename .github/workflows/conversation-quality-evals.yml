@@ -35,7 +35,8 @@ jobs:
     # scheduled run never waits on an approval.
     environment: staging
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The five-sample suite runs past 30 minutes; the limit only stops a hung run.
+    timeout-minutes: 90
     services:
       postgres:
         image: pgvector/pgvector:0.8.5-pg16

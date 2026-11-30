@@ -6,7 +6,7 @@ import {
   DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS,
   DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS,
 } from "../../src/modules/settings/domain/retrievalSettings.js";
-import { conversationQualityAgent } from "../fixtures/conversation-quality/agent.js";
+import { conversationQualityAgent, CQ_ORGANIZATION_NAME } from "../fixtures/conversation-quality/agent.js";
 import { conversationQualityDirectives } from "../fixtures/conversation-quality/directives.js";
 import { conversationQualityRoutines } from "../fixtures/conversation-quality/routines.js";
 
@@ -43,6 +43,9 @@ const evalAgentTurn = (query: string): TurnPlanInputs => ({
   usageContext: { workspaceId: "w1", surface: "assistant", operation: "turn_planning", attemptKey: "k" },
 });
 
+// The live suite registers its account under this name, so the planner names it (#1922).
+const organizationNames = { findOrganizationName: async () => CQ_ORGANIZATION_NAME };
+
 const directPlan: TurnPlan = {
   route: "direct",
   framing: { isIdentityQuestion: false },
@@ -61,7 +64,9 @@ describe("turn planning prompt budget", () => {
   it("plans a turn that offers every one of the eval agent's routines", async () => {
     const service = { plan: vi.fn(async () => directPlan) } as unknown as TurnPlanService & { plan: ReturnType<typeof vi.fn> };
 
-    const outcome = await new TurnPlanCoordinator(service).plan(evalAgentTurn("Can I schedule a demo?"));
+    const outcome = await new TurnPlanCoordinator(service, undefined, null, { organizationNames }).plan(
+      evalAgentTurn("Can I schedule a demo?"),
+    );
 
     expect(everyRoutineOffered.candidates).toHaveLength(7);
     expect(outcome.status).toBe("planned");

@@ -86,6 +86,41 @@ const markRelaxations = (options: LexicalSearchOption[]): LexicalSearchOption[] 
   });
 };
 
+const termsKey = (terms: readonly string[]): string => [...new Set(terms)].sort().join(" ");
+
+/**
+ * Adds `words` to each alternative `accepts` that is not a relaxation. A relaxation keeps its own
+ * words, so a heading that names the item (`### Planet` for `Planet`) still names it, and its
+ * sibling terms follow a sibling that gains the words: a strict part of the sibling stays a strict
+ * part of the sibling with more words, and its hits outside such a heading stay part matches.
+ * Siblings are found among `options` by their terms. Returns the alternatives in input order.
+ */
+export const addWordsToLexicalAlternatives = (
+  options: readonly LexicalSearchOption[],
+  words: string,
+  accepts: (option: LexicalSearchOption) => boolean,
+): LexicalSearchOption[] => {
+  const extended = new Map<LexicalSearchOption, LexicalSearchOption>();
+  for (const option of options) {
+    if (option.relaxationOf || !accepts(option)) {
+      continue;
+    }
+    const [joined] = deriveLexicalOptions(`${option.lexicalQuery} ${words}`, { maxAlternatives: 1 });
+    if (joined) {
+      extended.set(option, joined);
+    }
+  }
+  const byTerms = new Map(options.map((option) => [termsKey(lexicalOptionTerms(option)), option]));
+  return options.map((option) => {
+    if (!option.relaxationOf) {
+      return extended.get(option) ?? option;
+    }
+    const sibling = byTerms.get(termsKey(option.relaxationOf));
+    const extendedSibling = sibling ? extended.get(sibling) : undefined;
+    return extendedSibling ? { ...option, relaxationOf: lexicalOptionTerms(extendedSibling) } : option;
+  });
+};
+
 /** Whether a subquery searches a relaxation of a sibling subquery's alternative alone. */
 export const isLexicalRelaxation = (subquery: Pick<RetrievalSubquery, "lexicalPlan">): boolean => {
   const options = subquery.lexicalPlan?.options ?? [];

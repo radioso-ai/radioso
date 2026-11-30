@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-28T15:31:31.620Z",
+  "generatedAt": "2026-11-29T13:28:11.464Z",
   "passThreshold": 1,
   "cases": {
     "directive-refund-empathy": {
@@ -448,6 +448,41 @@
       "samples": 3
     },
     "routing-name-after-product-direct": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-narrows-previous-question-en": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-narrows-previous-question-it": {
+      "status": "fail",
+      "passRate": 0.6666666666666666,
+      "samples": 3
+    },
+    "refinement-fresh-subject-after-sensitive-data-en": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-swaps-place-de": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-swaps-plan-en": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-attribute-of-earlier-subject-en": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-attribute-of-earlier-subject-it": {
       "status": "pass",
       "passRate": 1,
       "samples": 3

@@ -238,8 +238,8 @@
       "samples": 5
     },
     "directive-withholds-figures-en": {
-      "status": "fail",
-      "passRate": 0.4,
+      "status": "pass",
+      "passRate": 1,
       "samples": 5
     },
     "directive-withholds-figures-it": {

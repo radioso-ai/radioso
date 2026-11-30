@@ -901,3 +901,64 @@ describe("standingInstructions", () => {
     expect(standingInstructions({ customInstruction: "   ", directives: [] })).toEqual({ directives: [] });
   });
 });
+
+// #1922: an agent named after the organization it speaks for answered a question about the
+// organization as a question about itself. The coordinator gives the planner the workspace's
+// organization as a referent of its own, through the reader composition wires once, so live chat,
+// Test Chat, and evals plan with the same one.
+describe("the organization the assistant speaks for", () => {
+  const warnLogger = () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+
+  it("plans with the name of the organization the workspace belongs to", async () => {
+    const service = serviceReturning(plan());
+    const organizationNames = { findOrganizationName: vi.fn(async () => "Radioso") };
+
+    await new TurnPlanCoordinator(service, undefined, null, { organizationNames }).plan(inputs());
+
+    expect(organizationNames.findOrganizationName).toHaveBeenCalledWith("w1");
+    expect(service.plan).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationName: "Radioso" }),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it("plans without one when the workspace has no name to give", async () => {
+    // A name holding an email address stays out too: a quick reply is written from this prompt.
+    for (const name of [null, "   ", "owner@acme.example"]) {
+      const service = serviceReturning(plan());
+
+      await new TurnPlanCoordinator(service, undefined, null, {
+        organizationNames: { findOrganizationName: async () => name },
+      }).plan(inputs());
+
+      expect((service.plan.mock.calls[0]?.[0] as { organizationName?: string }).organizationName).toBeUndefined();
+    }
+  });
+
+  it("still plans when the name cannot be read, and logs it", async () => {
+    const service = serviceReturning(plan());
+    const logger = warnLogger();
+
+    const outcome = await new TurnPlanCoordinator(service, logger as unknown as AppLogger, null, {
+      organizationNames: { findOrganizationName: async () => { throw new TypeError("connection reset"); } },
+    }).plan(inputs());
+
+    expect(outcome.status).toBe("planned");
+    expect((service.plan.mock.calls[0]?.[0] as { organizationName?: string }).organizationName).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(
+      { workspaceId: "w1", errorType: "TypeError" },
+      "chat.organization_name_unavailable",
+    );
+  });
+
+  it("reads no name for a turn a routine claims", async () => {
+    const organizationNames = { findOrganizationName: vi.fn(async () => "Radioso") };
+
+    await new TurnPlanCoordinator(serviceReturning(plan()), undefined, null, { organizationNames }).plan(
+      inputs({ routinePreparation: { kind: "claim", activation: { kind: "activate", routineId: "r1" } } }),
+    );
+
+    expect(organizationNames.findOrganizationName).not.toHaveBeenCalled();
+  });
+});

@@ -1175,6 +1175,18 @@ imports from `services/`.
   standing instructions, which govern the planner's own reply and no decision. Any
   model-proposed scope fields are ignored. Retrieved evidence decides
   whether the grounded answer has support.
+  The planner does read who the agent speaks for (#1922): `TurnPlanCoordinator` and the
+  staged `LlmConversationTurnInterpreter` read the name of the organization that owns the
+  workspace through `WorkspaceOrganizationNameReader` (`services/representedOrganization.ts`,
+  implemented by `WorkspaceRepository.findOrganizationName`, wired once in `builders/chat.ts`,
+  so live chat, Test Chat, and evals read the same name), and
+  `prompts/chat/turn-planning-organization.md` names it beside the identity rule, in the
+  reusable prefix, as a referent apart from the assistant. A question that names the
+  organization is then about the organization even when the agent is named after it. A failed
+  read logs `chat.organization_name_unavailable` and the turn plans without the line, and a
+  name holding an email address is left out (`outwardFacingName`), since a quick reply is
+  written from the same prompt. The line tells the planner never to add the name where the
+  user did not write it; the composed direct reply never reads it.
   The request has three parts so providers can reuse its stable prefix
   (`docs/input-token-caching.md`): `prompts/chat/turn-planning.md` renders the
   planning rules plus the agent's rewrite guidance, page-read capability, and

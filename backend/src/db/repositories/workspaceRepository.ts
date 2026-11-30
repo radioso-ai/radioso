@@ -188,6 +188,18 @@ export class WorkspaceRepository implements WorkspaceRepositoryPort {
     return row ? mapWorkspace(row) : null;
   }
 
+  /** The name of the organization that owns the workspace; null for a workspace that does not exist. */
+  async findOrganizationName(workspaceId: string): Promise<string | null> {
+    const row = await this.db
+      .selectFrom("workspaces")
+      .innerJoin("accounts", "accounts.id", "workspaces.account_id")
+      .select("accounts.name")
+      .where("workspaces.id", "=", workspaceId)
+      .executeTakeFirst();
+
+    return row?.name ?? null;
+  }
+
   async findByIdAndAccountId(workspaceId: string, accountId: string): Promise<WorkspaceRecord | null> {
     const row = await this.db
       .selectFrom("workspaces")

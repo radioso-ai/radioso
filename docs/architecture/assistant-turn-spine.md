@@ -1,7 +1,7 @@
 ---
 title: "Assistant Turn Spine"
 description: "Core structure of the assistant conversation loop covering phases of gathering, selecting, dispatching skills, composing replies, routing, and the live, safe-test, and review execution modes."
-last_updated: 2026-11-28
+last_updated: 2026-11-30
 ---
 
 # Assistant Turn Spine
@@ -134,6 +134,18 @@ and so is a request phrased as whether the agent can do something; routine
 ranking is independent of the route, so such a request still starts its routine.
 A pronoun such as "it" means the product only when the message or an earlier turn
 names it; otherwise a question about what "it" can do is about the agent.
+To tell the two apart when they share a name, the fused planner and the staged
+interpreter read the name of the organization that owns the workspace
+(`WorkspaceOrganizationNameReader` in `chat/services/representedOrganization.ts`,
+implemented by `WorkspaceRepository.findOrganizationName`) and name it as the
+organization the assistant speaks for, a referent of its own beside the identity rule
+(`prompts/chat/turn-planning-organization.md`). On an agent called Acme Assistant in an
+organization named Acme, "Can Acme take actions?" asks about the organization. The
+name comes from the organization's settings, so an organization named differently from
+the product its agent is named after gets the general rule alone. A failed read logs
+`chat.organization_name_unavailable` and the turn plans without the line. The line keeps
+the name out of any rewrite or quick reply where the user did not write it, and the
+composed direct reply never reads it.
 The direct reply to an identity question reads what the agent can do through
 `PreparedSession.agentCapabilities` (`chat/services/agentCapabilities.ts`), a handle
 the turn assembly sets where it selects the turn's skills and that reads nothing

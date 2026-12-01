@@ -5,7 +5,7 @@ import type { MessageRecord } from "../../src/db/repositories/messageRepository.
 import {
   TurnPlanService,
   buildTurnPlanningPrompt,
-  estimateTurnPlanningPromptTokens,
+  estimateTurnPlanningContentTokens,
   parseTurnPlan,
   turnPlanDirectiveClassifications,
   type TurnPlanGatewayFactory,
@@ -873,12 +873,61 @@ describe("buildTurnPlanningPrompt", () => {
     expect(forward.systemPrompt.indexOf('"alpha"')).toBeLessThan(forward.systemPrompt.indexOf('"zeta"'));
   });
 
-  it("budgets the whole request, standing rules and visitor request together", () => {
-    const input = promptInput();
-    const prompt = buildTurnPlanningPrompt(input);
+  describe("what the turn brings to the planner prompt", () => {
+    // Every section the planner's rules can render, with none of an agent's or a visitor's words.
+    const instructionsOnly = {
+      query: "",
+      history: [] as MessageRecord[],
+      pageReadCapability,
+      routineCandidates: [{ routineId: "", title: "", triggerSummary: "", priority: 0, slotLines: [] }],
+      directiveCandidates: [{ name: "", condition: "" }],
+      quickReplyLane: { standingInstructions: { directives: [] } },
+    };
+    const routine = { routineId: "r", title: "t", triggerSummary: "s", priority: 0, slotLines: ["- k (text)"] };
+    // The same, with one character of every kind of content, so each block that frames
+    // a kind of content already renders.
+    const standing = { customInstruction: "i", directives: [{ name: "a", action: "a" }] };
+    const everyKindOfContent = {
+      ...instructionsOnly,
+      query: "q",
+      history: [{ role: "user", content: "h" } as MessageRecord],
+      routineCandidates: [routine],
+      directiveCandidates: [{ name: "d", condition: "c" }],
+      conversationSummary: "s",
+      semanticRewriteInstructions: "s",
+      lexicalRewriteInstructions: "l",
+      visitorContext: { note: "v" },
+      quickReplyLane: { standingInstructions: standing },
+    };
+    const words = "w".repeat(4_000);
 
-    expect(estimateTurnPlanningPromptTokens(input))
-      .toBeGreaterThanOrEqual(Math.ceil((prompt.systemPrompt.length + prompt.prompt.length) / 4));
+    it("counts none of the planner's own instructions, whichever sections render", () => {
+      expect(estimateTurnPlanningContentTokens(instructionsOnly)).toBe(0);
+      expect(estimateTurnPlanningContentTokens({ ...instructionsOnly, routineCandidates: [], directiveCandidates: [], quickReplyLane: undefined }))
+        .toBe(0);
+    });
+
+    const contentKinds: Array<[string, Partial<Parameters<typeof estimateTurnPlanningContentTokens>[0]>]> = [
+      ["the latest question", { query: words }],
+      ["the conversation", { history: [{ role: "user", content: words } as MessageRecord] }],
+      ["the rolling summary", { conversationSummary: words }],
+      ["the semantic rewrite guidance", { semanticRewriteInstructions: words }],
+      ["the lexical rewrite guidance", { lexicalRewriteInstructions: words }],
+      ["a routine trigger", { routineCandidates: [{ ...routine, triggerSummary: words }] }],
+      ["a routine variable", { routineCandidates: [{ ...routine, slotLines: [`- k (text): ${words}`] }] }],
+      ["a directive condition", { directiveCandidates: [{ name: "d", condition: words }] }],
+      ["the visitor context", { visitorContext: { note: words } }],
+      ["the custom instruction", { quickReplyLane: { standingInstructions: { ...standing, customInstruction: words } } }],
+      ["a standing directive", { quickReplyLane: { standingInstructions: { ...standing, directives: [{ name: "a", action: words }] } } }],
+    ];
+
+    it.each(contentKinds)("counts %s against the budget", (_name, overrides) => {
+      const added = estimateTurnPlanningContentTokens({ ...everyKindOfContent, ...overrides })
+        - estimateTurnPlanningContentTokens(everyKindOfContent);
+
+      expect(added).toBeGreaterThanOrEqual(words.length / 4 - 2);
+      expect(added).toBeLessThanOrEqual(words.length / 4 + 2);
+    });
   });
 
   it("renders routine, directive, and decision-independence sections only with candidates", () => {

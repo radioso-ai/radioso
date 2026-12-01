@@ -28,7 +28,7 @@ import { setTraceAttributes } from "../../../shared/observability/tracing/operat
 import type { PageReadCapability } from "./pageRead/pageReadDecision.js";
 import { traceTurnResponseLanguage } from "./turnResponseLanguage.js";
 import {
-  estimateTurnPlanningPromptTokens,
+  estimateTurnPlanningContentTokens,
   TurnPlanService,
   type TurnPlanRequest,
   turnPlanDirectiveClassifications,
@@ -289,7 +289,7 @@ export class TurnPlanCoordinator {
       signal: input.signal,
     };
     if (!this.quickReplyLaneEnabled) {
-      if (estimateTurnPlanningPromptTokens(withoutQuickReplyLane) > this.bounds.maxEstimatedPromptTokens) {
+      if (this.overContentBudget(withoutQuickReplyLane)) {
         return { status: "bypassed", reason: "prompt_tokens_over_budget" };
       }
       return this.resolvePlan(withoutQuickReplyLane, input.signal, prepared);
@@ -300,27 +300,32 @@ export class TurnPlanCoordinator {
       ...withoutQuickReplyLane,
       quickReplyLane: { standingInstructions: standing },
     };
-    if (estimateTurnPlanningPromptTokens(request) > this.bounds.maxEstimatedPromptTokens) {
-      // The standing instructions are the one part of the prompt the planner needs only
-      // for its own reply. When they alone push the prompt over the budget, the turn
-      // still plans, without them and without the quick-reply lane.
-      if (
-        !hasStandingInstructions
-        || estimateTurnPlanningPromptTokens(withoutQuickReplyLane) > this.bounds.maxEstimatedPromptTokens
-      ) {
+    const contentTokens = estimateTurnPlanningContentTokens(request);
+    if (contentTokens > this.bounds.maxEstimatedContentTokens) {
+      // The standing instructions are the one part of the turn's content the planner needs
+      // only for its own reply. When they alone push it over the budget, the turn still
+      // plans, without them and without the quick-reply lane.
+      if (!hasStandingInstructions || this.overContentBudget(withoutQuickReplyLane)) {
         return { status: "bypassed", reason: "prompt_tokens_over_budget" };
       }
-      this.logger?.debug(
+      // Info, not debug: with the lane off every greeting and thanks costs a composed
+      // answer, and this line is the one record of it and of how far over the turn was.
+      this.logger?.info(
         {
           agentId: input.agentId,
           standingDirectiveCount: standing.directives.length,
           customInstructionPresent: Boolean(standing.customInstruction),
+          estimatedContentTokens: contentTokens,
         },
         "chat.turn_planning.quick_reply_lane_off",
       );
       request = withoutQuickReplyLane;
     }
     return this.resolvePlan(request, input.signal, prepared);
+  }
+
+  private overContentBudget(request: TurnPlanRequest): boolean {
+    return estimateTurnPlanningContentTokens(request) > this.bounds.maxEstimatedContentTokens;
   }
 
   private async resolvePlan(

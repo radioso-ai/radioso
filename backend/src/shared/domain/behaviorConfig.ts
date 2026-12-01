@@ -172,10 +172,23 @@ export const CHAT_BEHAVIOR = {
     // Mirrors the directive matcher's large-candidate warning threshold so the
     // fused call never scores a set the staged matcher itself would warn about.
     maxDirectiveCandidates: 40,
-    // Estimated planner prompt token budget. Above this the turn bypasses to the
-    // staged path rather than risk an over-long fused prompt degrading quality.
-    // 6,000 plus the ~233 the routine-ranking verdict rule adds (#1927), so no turn changes path.
-    maxEstimatedPromptTokens: 6_250,
+    // Estimated tokens the agent's configuration and the conversation may add to the
+    // planner prompt (`estimateTurnPlanningContentTokens`): the question, history tail,
+    // summary, rewrite guidance, candidates, visitor context, and the quick reply's
+    // standing instructions. When the turn's content with the standing instructions is
+    // over this, the turn plans without the quick-reply lane; when it is over without
+    // them, the turn bypasses to the staged path rather than risk an over-long fused
+    // prompt degrading quality. The planner's own instructions don't count. They were
+    // ~3,000 tokens when a 6,000-token total budget was set (#903) and still at v1.37.0;
+    // rule additions after it took them to ~4,100 (~5,900 with every section), and the
+    // eval agent (seven routines, three contextual directives, a one-line instruction,
+    // ~1,400 tokens of content) lost the lane on every turn. 3,000 is the room that total
+    // left beside them. Measured with default rewrite guidance and 700-character answers:
+    // an agent with a 1,200-character instruction, four routines, and six directive
+    // conditions keeps the lane across the whole history tail (~2,900); one at the
+    // 2,000-character limit with eight routines and twelve conditions keeps it for a
+    // turn or two (~2,800 on the first) and plans without it after that.
+    maxEstimatedContentTokens: 3_000,
     // Wall-clock timeout for the planner call. The fused structured response is
     // larger than a staged classifier response; allow its observed slow tail to
     // finish instead of multiplying calls through the staged fallback.

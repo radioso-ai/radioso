@@ -1152,7 +1152,11 @@ imports from `services/`.
   (the strict response schema, its shared enum values, and the positional routine
   aliases), and `turnPlanCoordinator.ts` (gate, eligibility bounds from
   `behaviorConfig.turnPlanning`, the lazy memoized `session.turnPlan` handle,
-  and the four plan-aware adapters). On eligible fresh turns the one plan
+  and the four plan-aware adapters). The token bound is a content budget:
+  `estimateTurnPlanningContentTokens` counts what the agent's configuration and the
+  conversation add to the prompt and leaves the planner's own rules out, and
+  `tests/unit/turn-plan-prompt-budget.test.ts` holds every quick-reply eval case of the
+  eval agent, with all its routines offered, on the quick-reply lane. On eligible fresh turns the one plan
   replaces the staged routine-activation, turn-interpretation,
   response-language, and directive-match calls; the plan's response language
   comes as a label for the composers and as `responseLanguageTag` (BCP 47,
@@ -1233,7 +1237,7 @@ imports from `services/`.
   `language` tag, reads as `none`, flagged `quickReplyDiscarded`). The planner follows the agent's custom instruction and the
   direct route's always-on answer directives itself (`standingInstructions` in
   `turnPlanCoordinator.ts`, rendered by `prompts/chat/turn-planning-standing-instructions.md`
-  in the stable prefix; when they alone overflow the prompt budget the lane is off for
+  in the stable prefix; when they alone overflow the content budget the lane is off for
   the turn), and `turnPlanQuickReply.ts` owns the host's eligibility rule: a resolved
   direct plan, no request and no open question (a question the assistant asked or a
   specific offer it made), no identity question, no routine yield,

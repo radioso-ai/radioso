@@ -399,10 +399,42 @@ export const buildTurnPlanningPrompt = (input: TurnPlanningPromptInput & { today
   };
 };
 
-export const estimateTurnPlanningPromptTokens = (input: TurnPlanningPromptInput): number => {
+const estimateTurnPlanningPromptTokens = (input: TurnPlanningPromptInput): number => {
   const prompt = buildTurnPlanningPrompt({ ...input, today: PROMPT_DATE_BUDGET_STAND_IN });
   return Math.ceil((prompt.systemPrompt.length + prompt.prompt.length) / 4);
 };
+
+/**
+ * The same request with none of the agent's or the visitor's words: every rule section it
+ * renders, each candidate's frame, and the page-read capability, which the planner's
+ * rules name rather than quote. What is left is the planner's own instructions. A block
+ * that renders only around one kind of content (the standing instructions, the visitor
+ * context, the summary) goes with that content.
+ */
+const plannerInstructionsOnly = (input: TurnPlanningPromptInput): TurnPlanningPromptInput => ({
+  query: "",
+  history: [],
+  pageReadCapability: input.pageReadCapability,
+  routineCandidates: input.routineCandidates.map(() => ({
+    routineId: "",
+    title: "",
+    triggerSummary: "",
+    priority: 0,
+    slotLines: [],
+  })),
+  directiveCandidates: input.directiveCandidates.map(() => ({ name: "", condition: "" })),
+  ...(input.quickReplyLane ? { quickReplyLane: { standingInstructions: { directives: [] } } } : {}),
+});
+
+/**
+ * What the agent's configuration and the conversation add to the planner prompt: the
+ * latest question, the history tail, the summary, the rewrite guidance, the routine and
+ * directive candidates, the visitor context, and the standing instructions. The planner's
+ * own instructions are left out, so a rule added to them never moves a turn off the fused
+ * path or the quick-reply lane; their size is the prompt author's to answer for in the evals.
+ */
+export const estimateTurnPlanningContentTokens = (input: TurnPlanningPromptInput): number =>
+  estimateTurnPlanningPromptTokens(input) - estimateTurnPlanningPromptTokens(plannerInstructionsOnly(input));
 
 const stripJsonFence = (raw: string): string =>
   raw.trim().replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();

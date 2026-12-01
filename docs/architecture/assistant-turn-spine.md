@@ -216,8 +216,17 @@ behavior. A turn bypasses planning entirely
 (no planner call) when a routine is active or parked, when a pending
 clarification or decision resolves this turn, when a routine
 explicitly claims the turn (including completed-routine correction or semantic
-reentry), or when candidate counts or the estimated prompt
-exceed the `turnPlanning` bounds in `behaviorConfig.ts`. A planner timeout,
+reentry), or when candidate counts or the turn's estimated content
+exceed the `turnPlanning` bounds in `behaviorConfig.ts`. The content budget,
+`maxEstimatedContentTokens` (3,000), counts what the agent's configuration and the
+conversation add to the planner prompt: the latest question, the history tail, the
+summary, the rewrite guidance, the routine and directive candidates, the visitor
+context, and the quick reply's standing instructions, each with the block that frames
+it (`estimateTurnPlanningContentTokens` in `turnPlanService.ts`). The planner's own
+rules, about 4,100 tokens and close to 6,000 with every section rendered, are left
+out: the room an agent and its conversation get stays the same as those rules change,
+and the conversation-quality evals are where a longer planner prompt answers for
+itself. A planner timeout,
 malformed output, or an unknown routine or directive id fails the whole plan,
 and every consumer falls back to its staged call — planner failure never drops a
 routine or directive behavior, and planner routing is never mixed with staged
@@ -271,9 +280,10 @@ and the block says they govern only the quickReply text, never the route, rewrit
 response language, routine rankings, or directive classifications. A standing
 instruction is operator-authored truth: when one names the languages the agent
 answers in, a quick reply may say so, and nothing beyond it. When the standing
-instructions alone would push the planner prompt over `maxEstimatedPromptTokens`,
-the turn plans without them and the lane is off for that turn; the coordinator logs
-`chat.turn_planning.quick_reply_lane_off` at debug with the agent id.
+instructions alone would push the turn's content over `maxEstimatedContentTokens`
+(below), the turn plans without them and the lane is off for that turn; the coordinator
+logs `chat.turn_planning.quick_reply_lane_off` at info with the agent id and the
+turn's estimated content tokens.
 
 `requestPresent`, `openQuestion`, and `quickReply` are the one part of the plan outside
 all-or-nothing parsing. A missing or non-boolean `requestPresent` or `openQuestion`,

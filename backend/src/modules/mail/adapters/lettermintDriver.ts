@@ -1,4 +1,5 @@
 import { EmailHeaderValueError, formatMailbox } from "../emailHeaderValues.js";
+import { SENDING_DEPLOYMENT_TAG } from "../sendingDeployment.js";
 import {
   EmailLookupError,
   EmailSendError,
@@ -97,8 +98,11 @@ const PRESERVE_MESSAGE_ID_HEADER = "X-LM-Preserve-Message-ID";
 export class LettermintEmailDriver implements EmailDriver {
   private readonly api: LettermintApiClient;
 
-  constructor(options: { api: LettermintApiClient }) {
+  private readonly sendingDeployment: string | null;
+
+  constructor(options: { api: LettermintApiClient; sendingDeployment?: string | null }) {
     this.api = options.api;
+    this.sendingDeployment = options.sendingDeployment ?? null;
   }
 
   async send(message: EmailMessage): Promise<EmailSendResult> {
@@ -109,7 +113,7 @@ export class LettermintEmailDriver implements EmailDriver {
       subject: message.subject,
       text: message.text,
       html: message.html,
-      tags: message.kind ? [{ name: "kind", value: message.kind }] : undefined,
+      tags: this.tagsOf(message),
       headers: messageHeaders(message),
     };
     // The supplied Message-ID is preserved, so the delivered id is known before Lettermint answers.
@@ -127,6 +131,15 @@ export class LettermintEmailDriver implements EmailDriver {
       throw error instanceof LettermintApiError ? new LettermintEmailDeliveryError(error) : error;
     }
     return { dispatched: true, driver: "lettermint", providerMessageId: messageIdOf(payload), deliveredMessageId };
+  }
+
+  /** `kind` for per-type rates; `deployment` so a webhook shared with other deployments can tell whose mail an event is about. */
+  private tagsOf(message: EmailMessage): { name: string; value: string }[] | undefined {
+    const tags = [
+      ...(message.kind ? [{ name: "kind", value: message.kind }] : []),
+      ...(this.sendingDeployment ? [{ name: SENDING_DEPLOYMENT_TAG, value: this.sendingDeployment }] : []),
+    ];
+    return tags.length > 0 ? tags : undefined;
   }
 
   async lookup(providerMessageId: string): Promise<SentEmailStatus | null> {

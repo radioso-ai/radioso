@@ -165,4 +165,51 @@ describe("notification recipient confirmation contract", () => {
       providerEventId: id,
     });
   });
+
+  describe("Lettermint project shared with another deployment", () => {
+    const secret = "whsec_notification-webhook-lettermint-test-0000";
+
+    const postBounce = async (sendingDeployment: string) => {
+      const { app, dependencies } = createTestApp({
+        envOverrides: {
+          EMAIL_CHANNEL_WEBHOOK_SECRET: secret,
+          LETTERMINT_PROJECT_TOKEN: "lm_test_project_token",
+          APP_BASE_URL: "https://app-eu.example",
+        },
+      });
+      const suppress = vi.spyOn(dependencies.notificationRecipientSuppressions, "suppress");
+      const timestamp = Math.floor(Date.now() / 1000);
+      const body = JSON.stringify({
+        id: "lm-evt-shared",
+        event: "message.spam_complaint",
+        timestamp: new Date(timestamp * 1000).toISOString(),
+        data: {
+          message_id: "lm-msg-shared",
+          recipient: "recipient@example.com",
+          tags: [{ name: "kind", value: "operator_notice" }, { name: "deployment", value: sendingDeployment }],
+        },
+      });
+      const signature = createHmac("sha256", Buffer.from(secret, "utf8")).update(`${timestamp}.${body}`).digest("hex");
+      const response = await request(app).post("/api/connectors/email/webhook")
+        .set("content-type", "application/json")
+        .set("X-Lettermint-Signature", `t=${timestamp},v1=${signature}`)
+        .set("X-Lettermint-Delivery", String(timestamp))
+        .send(body);
+      return { response, suppress };
+    };
+
+    it("suppresses a recipient who complained about this deployment's mail", async () => {
+      const { response, suppress } = await postBounce("app-eu-example");
+
+      expect(response.status).toBe(200);
+      expect(suppress).toHaveBeenCalledWith(expect.objectContaining({ email: "recipient@example.com", reason: "complaint" }));
+    });
+
+    it("acknowledges but ignores a complaint about another deployment's mail", async () => {
+      const { response, suppress } = await postBounce("staging-example");
+
+      expect(response.status).toBe(200);
+      expect(suppress).not.toHaveBeenCalled();
+    });
+  });
 });

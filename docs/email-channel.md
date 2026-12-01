@@ -728,6 +728,14 @@ uses, subscribed to `message.inbound`, `message.sent`, `message.delivered`,
 signing secret (`whsec_...`) goes in `EMAIL_CHANNEL_WEBHOOK_SECRET` as-is —
 Lettermint's secret isn't base64-encoded the way Resend's is.
 
+Deployments can share one Lettermint project. Radioso tags every message it
+sends with `deployment=<APP_BASE_URL host>` (dots become dashes), and a
+project-scoped webhook delivers every deployment's events to every URL it
+lists. A bounce or complaint suppresses a notification address only when its
+tag names the receiving deployment; events about another deployment's mail, or
+about untagged mail, are acknowledged and ignored. A deployment without
+`APP_BASE_URL` neither tags nor filters.
+
 Lettermint ends the old secret the moment it issues a new one and doesn't
 retry a delivery the backend rejected, so regenerating a webhook's secret in
 place drops every event until the new secret is deployed. Rotate it by

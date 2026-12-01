@@ -7,6 +7,7 @@ import type {
   InboundVerification,
   VerifiedInboundEvent,
 } from "../inboundEmailReceiver.js";
+import { SENDING_DEPLOYMENT_TAG } from "../sendingDeployment.js";
 import { isRecord } from "./lettermintApi.js";
 import type { WebhookSigningSecrets } from "./resendWebhook.js";
 
@@ -160,6 +161,7 @@ const parseLettermintEvent = (rawBody: Buffer): VerifiedInboundEvent | null => {
           status: { type: deliveryType, bounce: bounceOf(deliveryType, data) },
           recipients: recipientsOf(data),
           emailKind: tagValue(data.tags, KIND_TAG),
+          sendingDeployment: tagValue(data.tags, SENDING_DEPLOYMENT_TAG),
           rfcMessageId: rfcMessageIdOf(data),
         }
       : null;

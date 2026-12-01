@@ -8,7 +8,7 @@ import {
   COPILOT_PROBE_BUDGET_PER_TURN_DEFAULT,
 } from "../../modules/operatorCopilot/public.js";
 import { SLACK_INBOUND_EVENT_RETENTION_DAYS } from "../../modules/slack/public.js";
-import { resolveMailDriverName } from "../../modules/mail/public.js";
+import { resolveMailDriverName, sendingDeploymentOf } from "../../modules/mail/public.js";
 import { OPENAI_DATA_RESIDENCIES } from "../../shared/infra/llm/providerTypes.js";
 import { LLM_DEFAULTS } from "../../shared/domain/behaviorConfig.js";
 import {
@@ -109,6 +109,8 @@ type EmailChannelConfig = {
   /** Still accepted while the provider rotates its signing key. */
   previousWebhookSecret?: string;
   workersEnabled: boolean;
+  /** This deployment's tag on the mail it sends through a provider project other deployments may share; null when it has no public origin. */
+  sendingDeployment: string | null;
   /** Cloud Tasks queue for drain pushes; unset leaves draining to the interval worker. */
   taskQueueName?: string;
 };
@@ -133,6 +135,8 @@ const emailChannelEnvShape = {
   /** Transactional driver selector, read directly by `createMailService`; named here only so the
    * notification webhook route can read it from the parsed `Env` to pick its delivery verifier. */
   MAIL_DRIVER: emptyStringToUndefined(z.string().min(1)),
+  /** The deployment's public origin; names it on the mail it sends (`sendingDeploymentOf`). */
+  APP_BASE_URL: emptyStringToUndefined(z.string().url()),
 } as const;
 
 const emailChannelEnvSchema = z.object(emailChannelEnvShape);
@@ -216,6 +220,7 @@ const emailChannelOf = (
       webhookSecret,
       previousWebhookSecret: value.EMAIL_CHANNEL_WEBHOOK_SECRET_PREVIOUS,
       workersEnabled: value.EMAIL_CHANNEL_WORKERS_ENABLED,
+      sendingDeployment: sendingDeploymentOf(value),
       taskQueueName: value.EMAIL_CHANNEL_TASK_QUEUE_NAME,
     },
     gap: null,
@@ -487,7 +492,6 @@ const envSchema = z.object({
   // The quick-reply lane's rollback lever. "off" plans every turn without the lane, so
   // the planner prompt carries no quick-reply wording and every direct turn is composed.
   CHAT_QUICK_REPLY_LANE: emptyStringToDefault(z.enum(["on", "off"]), "on"),
-  APP_BASE_URL: emptyStringToUndefined(z.string().url()),
   GOOGLE_MAIL_OAUTH_CLIENT_ID: emptyStringToUndefined(z.string().min(1)),
   GOOGLE_MAIL_OAUTH_CLIENT_SECRET: emptyStringToUndefined(z.string().min(1)),
   MICROSOFT_GRAPH_MAIL_OAUTH_CLIENT_ID: emptyStringToUndefined(z.string().min(1)),

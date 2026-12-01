@@ -2,7 +2,7 @@ import type { Request } from "express";
 import { Router } from "express";
 
 import type { AppDependencies } from "../../server/types.js";
-import { deliveryWebhookVerifierFor } from "../../../modules/mail/public.js";
+import { deliveryWebhookVerifierFor, sendingDeploymentOf } from "../../../modules/mail/public.js";
 import { recordNotificationSuppression } from "../../../modules/operatorNotifications/public.js";
 
 type Dependencies = Pick<
@@ -62,6 +62,7 @@ export const createNotificationDeliveryWebhookRoutes = (dependencies: Dependenci
       await recordNotificationSuppression({
         event,
         provider: verifier.provider,
+        ownSendingDeployment: verifier.provider === "lettermint" ? sendingDeploymentOf(dependencies.env) : null,
         store: dependencies.notificationRecipientSuppressions,
         logger: dependencies.logger,
         metrics: dependencies.metricsRegistry,

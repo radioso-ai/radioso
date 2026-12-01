@@ -36,6 +36,7 @@ interface EmailChannelConnectorDependencies
   workersEnabled: boolean;
   sweep: Pick<EmailChannelSweep, "run" | "reconcileSends">;
   recipientSuppressions?: EmailWebhookRouterOptions["recipientSuppressions"];
+  ownSendingDeployment?: EmailWebhookRouterOptions["ownSendingDeployment"];
 }
 
 /**
@@ -53,6 +54,7 @@ export const createEmailChannelConnector = (
     metrics: deps.metrics,
     clock: deps.clock,
     recipientSuppressions: deps.recipientSuppressions,
+    ownSendingDeployment: deps.ownSendingDeployment,
   }),
   worker: new EmailChannelWorker({
     enabled: deps.workersEnabled,

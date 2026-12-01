@@ -5,7 +5,7 @@ import type { MessageRecord } from "../../src/db/repositories/messageRepository.
 import {
   TurnPlanService,
   buildTurnPlanningPrompt,
-  estimateTurnPlanningPromptTokens,
+  estimateTurnPlanningContentTokens,
   parseTurnPlan,
   turnPlanDirectiveClassifications,
   type TurnPlanGatewayFactory,
@@ -13,6 +13,10 @@ import {
 } from "../../src/modules/chat/services/turnPlanService.js";
 import { buildTurnPlanResponseFormat } from "../../src/modules/chat/services/turnPlanWireFormat.js";
 import type { PageReadCapability } from "../../src/modules/chat/services/pageRead/pageReadDecision.js";
+import {
+  DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS,
+  DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS,
+} from "../../src/modules/settings/domain/retrievalSettings.js";
 import { CHAT_BEHAVIOR } from "../../src/shared/domain/behaviorConfig.js";
 import { loadPromptTemplate } from "../../src/shared/infra/prompts/promptLoader.js";
 
@@ -873,12 +877,50 @@ describe("buildTurnPlanningPrompt", () => {
     expect(forward.systemPrompt.indexOf('"alpha"')).toBeLessThan(forward.systemPrompt.indexOf('"zeta"'));
   });
 
-  it("budgets the whole request, standing rules and visitor request together", () => {
-    const input = promptInput();
-    const prompt = buildTurnPlanningPrompt(input);
+  describe("what the turn brings to the planner prompt", () => {
+    const noContent = { query: "", history: [] as MessageRecord[], routineCandidates: [], directiveCandidates: [] };
+    const emptyRoutine = { routineId: "r", title: "", triggerSummary: "", priority: 0, slotLines: [] };
+    const words = "w".repeat(4_000);
 
-    expect(estimateTurnPlanningPromptTokens(input))
-      .toBeGreaterThanOrEqual(Math.ceil((prompt.systemPrompt.length + prompt.prompt.length) / 4));
+    const contentKinds: Array<[string, Partial<Parameters<typeof estimateTurnPlanningContentTokens>[0]>]> = [
+      ["the latest question", { query: words }],
+      ["the conversation", { history: [{ role: "user", content: words } as MessageRecord] }],
+      ["the rolling summary", { conversationSummary: words }],
+      ["authored semantic rewrite guidance", { semanticRewriteInstructions: words }],
+      ["authored lexical rewrite guidance", { lexicalRewriteInstructions: words }],
+      ["a routine trigger", { routineCandidates: [{ ...emptyRoutine, triggerSummary: words }] }],
+      ["a routine variable", { routineCandidates: [{ ...emptyRoutine, slotLines: [words] }] }],
+      ["a directive condition", { directiveCandidates: [{ name: "", condition: words }] }],
+      ["the custom instruction", { quickReplyLane: { standingInstructions: { customInstruction: words, directives: [] } } }],
+      ["a standing directive", { quickReplyLane: { standingInstructions: { directives: [{ name: "", action: words }] } } }],
+    ];
+
+    it.each(contentKinds)("counts %s at its own length and nothing around it", (_name, overrides) => {
+      expect(estimateTurnPlanningContentTokens({ ...noContent, pageReadCapability, ...overrides })).toBe(words.length / 4);
+    });
+
+    it("counts the visitor context only on a turn whose prompt renders it", () => {
+      const visitorContext = { note: words };
+      const withCondition = { ...noContent, directiveCandidates: [{ name: "", condition: "" }], visitorContext };
+
+      expect(estimateTurnPlanningContentTokens(withCondition)).toBe(Math.ceil(JSON.stringify(visitorContext).length / 4));
+      expect(estimateTurnPlanningContentTokens({ ...noContent, visitorContext })).toBe(0);
+    });
+
+    it("counts the system default rewrite guidance as none, as stored or as a saved form collapses it", () => {
+      const collapsed = (guidance: string) => guidance.trim().replace(/\s+/g, " ");
+
+      expect(estimateTurnPlanningContentTokens({
+        ...noContent,
+        semanticRewriteInstructions: DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS,
+        lexicalRewriteInstructions: DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS,
+      })).toBe(0);
+      expect(estimateTurnPlanningContentTokens({
+        ...noContent,
+        semanticRewriteInstructions: collapsed(DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS),
+        lexicalRewriteInstructions: collapsed(DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS),
+      })).toBe(0);
+    });
   });
 
   it("renders routine, directive, and decision-independence sections only with candidates", () => {

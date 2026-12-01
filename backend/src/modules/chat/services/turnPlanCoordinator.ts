@@ -28,7 +28,7 @@ import { setTraceAttributes } from "../../../shared/observability/tracing/operat
 import type { PageReadCapability } from "./pageRead/pageReadDecision.js";
 import { traceTurnResponseLanguage } from "./turnResponseLanguage.js";
 import {
-  estimateTurnPlanningPromptTokens,
+  estimateTurnPlanningContentTokens,
   TurnPlanService,
   type TurnPlanRequest,
   turnPlanDirectiveClassifications,
@@ -75,6 +75,23 @@ interface DegradedTurnPlan {
   reason: TurnPlanDegradeReason;
   error: unknown;
   failure?: LlmProviderFailureClassification;
+}
+
+/**
+ * Whether the planner could write a quick reply this turn: `on`; `off_content_budget` when the
+ * turn's content with the standing instructions was over `maxEstimatedContentTokens`; `disabled`
+ * by composition's kill switch. `budgetEstimate` is the content estimate the budget judged, in
+ * tokens. Neither key may hold "token" or "content": the telemetry redaction policy blanks those.
+ */
+interface QuickReplyLaneRecord {
+  state: "on" | "off_content_budget" | "disabled";
+  budgetEstimate: number;
+}
+
+/** One attempt's outcome, with the lane record once the turn reached the content budget. */
+interface PlanAttempt {
+  outcome: TurnPlanOutcome | DegradedTurnPlan;
+  lane?: QuickReplyLaneRecord;
 }
 
 const DEGRADE_REASON_BY_KIND: Partial<Record<LlmProviderFailureClassification["kind"], TurnPlanDegradeReason>> = {
@@ -243,8 +260,8 @@ export class TurnPlanCoordinator {
    */
   async plan(input: TurnPlanInputs): Promise<TurnPlanOutcome> {
     const startedAt = Date.now();
-    const outcome = await this.computePlan(input);
-    this.recordOutcome(input, outcome, Date.now() - startedAt);
+    const { outcome, lane } = await this.computePlan(input);
+    this.recordOutcome(input, outcome, Date.now() - startedAt, lane);
     if (outcome.status === "degraded") {
       throw outcome.error;
     }
@@ -256,11 +273,11 @@ export class TurnPlanCoordinator {
     this.recordOutcome(undefined, { status: "bypassed", reason }, 0);
   }
 
-  private async computePlan(input: TurnPlanInputs): Promise<TurnPlanOutcome | DegradedTurnPlan> {
+  private async computePlan(input: TurnPlanInputs): Promise<PlanAttempt> {
     // A routine explicitly claims the turn — activate directly, no planner (the
     // turn is owned by the routine, so route/language/directive planning is moot).
     if (input.routinePreparation && input.routinePreparation.kind === "claim") {
-      return { status: "bypassed", reason: "routine_claim" };
+      return { outcome: { status: "bypassed", reason: "routine_claim" } };
     }
     const prepared: RankableRoutineCandidates | null =
       input.routinePreparation && input.routinePreparation.kind === "rank"
@@ -268,10 +285,10 @@ export class TurnPlanCoordinator {
         : null;
 
     if (prepared && prepared.candidates.length > this.bounds.maxRoutineCandidates) {
-      return { status: "bypassed", reason: "routine_candidates_over_bound" };
+      return { outcome: { status: "bypassed", reason: "routine_candidates_over_bound" } };
     }
     if (input.directiveCandidates.length > this.bounds.maxDirectiveCandidates) {
-      return { status: "bypassed", reason: "directive_candidates_over_bound" };
+      return { outcome: { status: "bypassed", reason: "directive_candidates_over_bound" } };
     }
     const withoutQuickReplyLane = {
       query: input.query,
@@ -289,38 +306,52 @@ export class TurnPlanCoordinator {
       signal: input.signal,
     };
     if (!this.quickReplyLaneEnabled) {
-      if (estimateTurnPlanningPromptTokens(withoutQuickReplyLane) > this.bounds.maxEstimatedPromptTokens) {
-        return { status: "bypassed", reason: "prompt_tokens_over_budget" };
+      const lane: QuickReplyLaneRecord = {
+        state: "disabled",
+        budgetEstimate: estimateTurnPlanningContentTokens(withoutQuickReplyLane),
+      };
+      if (this.overContentBudget(lane.budgetEstimate)) {
+        return { outcome: { status: "bypassed", reason: "prompt_tokens_over_budget" }, lane };
       }
-      return this.resolvePlan(withoutQuickReplyLane, input.signal, prepared);
+      return { outcome: await this.resolvePlan(withoutQuickReplyLane, input.signal, prepared), lane };
     }
     const standing = input.standingInstructions ?? { directives: [] };
     const hasStandingInstructions = Boolean(standing.customInstruction) || standing.directives.length > 0;
-    let request: TurnPlanRequest = {
+    const withQuickReplyLane: TurnPlanRequest = {
       ...withoutQuickReplyLane,
       quickReplyLane: { standingInstructions: standing },
     };
-    if (estimateTurnPlanningPromptTokens(request) > this.bounds.maxEstimatedPromptTokens) {
-      // The standing instructions are the one part of the prompt the planner needs only
-      // for its own reply. When they alone push the prompt over the budget, the turn
-      // still plans, without them and without the quick-reply lane.
-      if (
-        !hasStandingInstructions
-        || estimateTurnPlanningPromptTokens(withoutQuickReplyLane) > this.bounds.maxEstimatedPromptTokens
-      ) {
-        return { status: "bypassed", reason: "prompt_tokens_over_budget" };
-      }
-      this.logger?.debug(
-        {
-          agentId: input.agentId,
-          standingDirectiveCount: standing.directives.length,
-          customInstructionPresent: Boolean(standing.customInstruction),
-        },
-        "chat.turn_planning.quick_reply_lane_off",
-      );
-      request = withoutQuickReplyLane;
+    const budgetEstimate = estimateTurnPlanningContentTokens(withQuickReplyLane);
+    if (!this.overContentBudget(budgetEstimate)) {
+      return {
+        outcome: await this.resolvePlan(withQuickReplyLane, input.signal, prepared),
+        lane: { state: "on", budgetEstimate },
+      };
     }
-    return this.resolvePlan(request, input.signal, prepared);
+    const lane: QuickReplyLaneRecord = { state: "off_content_budget", budgetEstimate };
+    // The standing instructions are the one part of the turn's content the planner needs
+    // only for its own reply. When they alone push it over the budget, the turn still
+    // plans, without them and without the quick-reply lane.
+    if (!hasStandingInstructions || this.overContentBudget(estimateTurnPlanningContentTokens(withoutQuickReplyLane))) {
+      return { outcome: { status: "bypassed", reason: "prompt_tokens_over_budget" }, lane };
+    }
+    // Info, not debug: with the lane off every greeting and thanks costs a composed
+    // answer, and this line is the one record of it and of how far over the turn was.
+    this.logger?.info(
+      {
+        agentId: input.agentId,
+        conversationId: input.usageContext.conversationId ?? undefined,
+        standingDirectiveCount: standing.directives.length,
+        customInstructionPresent: Boolean(standing.customInstruction),
+        budgetEstimate,
+      },
+      "chat.turn_planning.quick_reply_lane_off",
+    );
+    return { outcome: await this.resolvePlan(withoutQuickReplyLane, input.signal, prepared), lane };
+  }
+
+  private overContentBudget(budgetEstimate: number): boolean {
+    return budgetEstimate > this.bounds.maxEstimatedContentTokens;
   }
 
   private async resolvePlan(
@@ -369,6 +400,7 @@ export class TurnPlanCoordinator {
     input: TurnPlanInputs | undefined,
     outcome: TurnPlanOutcome | DegradedTurnPlan,
     latencyMs: number,
+    lane?: QuickReplyLaneRecord,
   ): void {
     const metricOutcome = outcome.status === "planned"
       ? "fastpath"
@@ -404,6 +436,12 @@ export class TurnPlanCoordinator {
         "chat.turn_planning.quick_reply_discarded": outcome.plan.quickReplyDiscarded === true,
       });
     }
+    if (lane) {
+      setTraceAttributes({
+        "chat.turn_planning.quick_reply_lane": lane.state,
+        "chat.turn_planning.budget_estimate": lane.budgetEstimate,
+      });
+    }
     // The classified failure kind/status/code, only when the planner call threw — a clean
     // miss (malformed output) stays indistinguishable from itself, but no longer from a
     // provider outage: the fields below are absent either way, unlike before this existed,
@@ -421,6 +459,7 @@ export class TurnPlanCoordinator {
         directiveCandidateCount: input?.directiveCandidates.length ?? 0,
         ...failureFields,
         ...quickReply,
+        ...(lane ? { quickReplyLane: lane.state, budgetEstimate: lane.budgetEstimate } : {}),
       },
       "chat.turn_planning.outcome",
     );

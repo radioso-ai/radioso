@@ -1152,7 +1152,15 @@ imports from `services/`.
   (the strict response schema, its shared enum values, and the positional routine
   aliases), and `turnPlanCoordinator.ts` (gate, eligibility bounds from
   `behaviorConfig.turnPlanning`, the lazy memoized `session.turnPlan` handle,
-  and the four plan-aware adapters). On eligible fresh turns the one plan
+  and the four plan-aware adapters). The token bound is a content budget:
+  `estimateTurnPlanningContentTokens` counts the operator's, the agent's, and the
+  conversation's own words in the prompt and leaves the planner's own rules, frames, and
+  default rewrite guidance out. `tests/unit/turn-plan-prompt-budget.test.ts` ratchets
+  those rules against a committed ceiling, checks that growing every planner template
+  leaves a turn's estimate unchanged, and holds every quick-reply eval case of the eval
+  agent, with all its routines offered, and a mid-size agent's first turn on the
+  quick-reply lane. The coordinator records the lane state (`on`, `off_content_budget`,
+  `disabled`) and the estimate on the outcome log line and the turn span. On eligible fresh turns the one plan
   replaces the staged routine-activation, turn-interpretation,
   response-language, and directive-match calls; the plan's response language
   comes as a label for the composers and as `responseLanguageTag` (BCP 47,
@@ -1233,7 +1241,7 @@ imports from `services/`.
   `language` tag, reads as `none`, flagged `quickReplyDiscarded`). The planner follows the agent's custom instruction and the
   direct route's always-on answer directives itself (`standingInstructions` in
   `turnPlanCoordinator.ts`, rendered by `prompts/chat/turn-planning-standing-instructions.md`
-  in the stable prefix; when they alone overflow the prompt budget the lane is off for
+  in the stable prefix; when they alone overflow the content budget the lane is off for
   the turn), and `turnPlanQuickReply.ts` owns the host's eligibility rule: a resolved
   direct plan, no request and no open question (a question the assistant asked or a
   specific offer it made), no identity question, no routine yield,

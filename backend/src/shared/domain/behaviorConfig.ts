@@ -172,10 +172,22 @@ export const CHAT_BEHAVIOR = {
     // Mirrors the directive matcher's large-candidate warning threshold so the
     // fused call never scores a set the staged matcher itself would warn about.
     maxDirectiveCandidates: 40,
-    // Estimated planner prompt token budget. Above this the turn bypasses to the
-    // staged path rather than risk an over-long fused prompt degrading quality.
-    // 6,000 plus the ~233 the routine-ranking verdict rule adds (#1927), so no turn changes path.
-    maxEstimatedPromptTokens: 6_250,
+    // Estimated tokens of the operator's, the agent's, and the conversation's own words
+    // in the planner prompt (`estimateTurnPlanningContentTokens`): the question, history
+    // tail, summary, authored rewrite guidance, candidates, visitor context, and the quick
+    // reply's standing instructions. The planner's own rules don't count; their size is
+    // ratcheted in `turn-plan-prompt-budget.test.ts`. This guards the fused planner's
+    // accuracy: one call at reasoning effort "none" makes every decision the staged path
+    // splits across four, and the evals only show it holding for as much content as they
+    // carry. Their largest turn is ~820 tokens; 2,000 is that plus margin. Over it with the
+    // standing instructions, the turn plans without the quick-reply lane; over it without
+    // them, the turn takes the staged path. With 700-character answers, an agent with a
+    // 1,200-character instruction, four routines, and six directive conditions keeps the
+    // lane for its first five turns and plans every turn; one at the 2,000-character limit
+    // with eight routines and twelve conditions plans without the lane from the first turn
+    // and goes staged from the fourth, as it did at v1.37.0. Raising this needs a
+    // large-agent eval run, fused against forced staged.
+    maxEstimatedContentTokens: 2_000,
     // Wall-clock timeout for the planner call. The fused structured response is
     // larger than a staged classifier response; allow its observed slow tail to
     // finish instead of multiplying calls through the staged fallback.

@@ -271,7 +271,6 @@ describe("Resend inbound receiver: event kinds", () => {
       status: { type: "bounced", bounce: { type: "Permanent", subType: "Suppressed", statusCode: null } },
       recipients: ["delivered@resend.dev"],
       emailKind: null,
-      sendingDeployment: null,
       rfcMessageId: null,
     });
     expect(JSON.stringify(event)).not.toContain("suppression list");

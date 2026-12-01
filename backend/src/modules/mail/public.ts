@@ -19,7 +19,6 @@ export {
   type HeaderSafeAddress,
   type RfcMessageId,
 } from "./emailHeaderValues.js";
-export { sendingDeploymentOf } from "./sendingDeployment.js";
 export {
   InboundFetchError,
   type DeliveryStatusFacts,

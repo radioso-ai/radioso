@@ -5,7 +5,6 @@ import { LettermintEmailDriver } from "./adapters/lettermintDriver.js";
 import { ResendApiClient } from "./adapters/resendApi.js";
 import { ResendEmailDriver } from "./adapters/resendDriver.js";
 import type { RfcMessageId } from "./emailHeaderValues.js";
-import { sendingDeploymentOf } from "./sendingDeployment.js";
 
 /**
  * What a message is, as opposed to what it says. Carried to the provider as a delivery tag so
@@ -209,7 +208,6 @@ interface MailEnv {
   MAIL_FROM_NAME?: string;
   RESEND_MAIL_API_KEY?: string;
   LETTERMINT_PROJECT_TOKEN?: string;
-  APP_BASE_URL?: string;
 }
 
 /**
@@ -250,10 +248,7 @@ export const createMailService = (source: MailEnv = process.env): EmailService =
     if (!projectToken) {
       throw new Error("LETTERMINT_PROJECT_TOKEN is required when MAIL_DRIVER is lettermint");
     }
-    const driver = new LettermintEmailDriver({
-      api: new LettermintApiClient({ projectToken }),
-      sendingDeployment: sendingDeploymentOf(source),
-    });
+    const driver = new LettermintEmailDriver({ api: new LettermintApiClient({ projectToken }) });
     return new EmailService(driver, { fromEmail, fromName });
   }
   if (driverName === "noop") {

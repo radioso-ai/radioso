@@ -1491,7 +1491,6 @@ describe("runtime configuration", () => {
         webhookSecret: "whsec_bG9jYWwtZGV2LXNlY3JldC0wMDAwMDAwMDAwMDA=",
         previousWebhookSecret: undefined,
         workersEnabled: false,
-        sendingDeployment: null,
         taskQueueName: undefined,
       });
 
@@ -1517,7 +1516,6 @@ describe("runtime configuration", () => {
         webhookSecret: "whsec_bG9jYWwtZGV2LXNlY3JldC0wMDAwMDAwMDAwMDA=",
         previousWebhookSecret: "whsec_cHJldmlvdXM=",
         workersEnabled: true,
-        sendingDeployment: null,
         taskQueueName: "email-channel",
       });
     });

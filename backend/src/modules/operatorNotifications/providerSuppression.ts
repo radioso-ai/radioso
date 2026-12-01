@@ -7,12 +7,25 @@ const SUPPRESSIBLE_EMAIL_KINDS = new Set([
 
 type SuppressionReason = "hard_bounce" | "complaint";
 
+/**
+ * The provider already refuses to send to an address it has suppressed, across every deployment
+ * sharing its scope, and reports each refused send as a `suppressed` event carrying the
+ * suppression's reason. Hard-bounce and spam-complaint suppressions are mirrored here so the
+ * recipient reads as unreachable; other reasons (manual, unsubscribe, unknown) are the provider's
+ * own business.
+ */
+const PROVIDER_SUPPRESSION_REASONS: ReadonlyMap<string, SuppressionReason> = new Map([
+  ["hard_bounce", "hard_bounce"],
+  ["spam_complaint", "complaint"],
+]);
+
 const notificationProviderSuppressionReason = (input: {
   emailKind: string | null;
   status: { type: string; bounce?: { type: string } | null };
 }): SuppressionReason | null => {
   if (!input.emailKind || !SUPPRESSIBLE_EMAIL_KINDS.has(input.emailKind)) return null;
   if (input.status.type === "complained") return "complaint";
+  if (input.status.type === "suppressed") return PROVIDER_SUPPRESSION_REASONS.get(input.status.bounce?.type ?? "") ?? null;
   return input.status.type === "bounced" && input.status.bounce?.type.toLowerCase() === "permanent"
     ? "hard_bounce"
     : null;
@@ -48,29 +61,14 @@ export const recordNotificationSuppression = async (input: {
     providerEventId: string;
     recipients: readonly string[];
     emailKind: string | null;
-    /** The deployment the provider says sent the message; see `ownSendingDeployment`. */
-    sendingDeployment?: string | null;
     status: { type: string; bounce?: { type: string } | null };
   };
   provider: string;
-  /**
-   * This deployment's name on the mail it sends, when the provider project is shared. Suppression
-   * is keyed by address alone, so an event about another deployment's mail, or about mail that
-   * names no deployment, must not suppress an address here. Null when no identity exists to compare.
-   */
-  ownSendingDeployment?: string | null;
   store: NotificationSuppressionStore;
 } & SuppressionObservability): Promise<void> => {
   const reason = notificationProviderSuppressionReason(input.event);
   const recipientCount = input.event.recipients.length;
   if (!reason || recipientCount === 0) return;
-  if (input.ownSendingDeployment && input.event.sendingDeployment !== input.ownSendingDeployment) {
-    input.metrics?.incrementCounter("notification_recipient_suppression_foreign_events_total", {
-      help: "Provider delivery events ignored because another deployment sent the message.",
-      labels: { reason },
-    });
-    return;
-  }
   try {
     await Promise.all(input.event.recipients.map((email) => input.store.suppress({
       email,

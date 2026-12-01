@@ -728,13 +728,15 @@ uses, subscribed to `message.inbound`, `message.sent`, `message.delivered`,
 signing secret (`whsec_...`) goes in `EMAIL_CHANNEL_WEBHOOK_SECRET` as-is —
 Lettermint's secret isn't base64-encoded the way Resend's is.
 
-Deployments can share one Lettermint project. Radioso tags every message it
-sends with `deployment=<APP_BASE_URL host>` (dots become dashes), and a
-project-scoped webhook delivers every deployment's events to every URL it
-lists. A bounce or complaint suppresses a notification address only when its
-tag names the receiving deployment; events about another deployment's mail, or
-about untagged mail, are acknowledged and ignored. A deployment without
-`APP_BASE_URL` neither tags nor filters.
+Suppression follows Lettermint's scope. Lettermint suppresses a hard-bounced
+address for the whole team and a complaining address on the route that sent
+the mail, so a bounce from any deployment in the same team, or a complaint on a
+shared route, blocks that address for every deployment. Lettermint reports each
+refused send as `message.suppressed`; Radioso records hard-bounce and complaint
+suppressions from it, as it does from `message.hard_bounced` and
+`message.spam_complaint`, so the operator sees the address as unreachable.
+Manual and unsubscribe suppressions stay with Lettermint. A separate Lettermint
+team per stack is the only way to keep two deployments' suppressions apart.
 
 Lettermint ends the old secret the moment it issues a new one and doesn't
 retry a delivery the backend rejected, so regenerating a webhook's secret in

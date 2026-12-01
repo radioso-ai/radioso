@@ -30,39 +30,23 @@ describe("recordNotificationSuppression", () => {
     expect(await record(null, { type: "complained" })).not.toHaveBeenCalled();
   });
 
-  describe("when the provider project is shared with other deployments", () => {
-    const recordFrom = async (sendingDeployment: string | null, own: string | null) => {
-      const suppress = vi.fn(async () => undefined);
-      await recordNotificationSuppression({
-        event: {
-          providerEventId: "evt-1",
-          recipients: ["owner@example.com"],
-          emailKind: "operator_notice",
-          sendingDeployment,
-          status: { type: "bounced", bounce: { type: "Permanent" } },
-        },
-        provider: "lettermint",
-        ownSendingDeployment: own,
-        store: { suppress },
-        logger: { info: vi.fn(), error: vi.fn() },
-      });
-      return suppress;
-    };
+  describe("a provider suppression the provider enforces", () => {
+    const suppressed = (reason: string) => record("operator_notice", { type: "suppressed", bounce: { type: reason } });
 
-    it("records a bounce about mail this deployment sent", async () => {
-      expect(await recordFrom("app-eu-example", "app-eu-example")).toHaveBeenCalled();
+    it("records a hard-bounce suppression as a hard bounce", async () => {
+      expect(await suppressed("hard_bounce")).toHaveBeenCalledWith(
+        expect.objectContaining({ email: "owner@example.com", reason: "hard_bounce" }),
+      );
     });
 
-    it("ignores a bounce about mail another deployment sent", async () => {
-      expect(await recordFrom("staging-example", "app-eu-example")).not.toHaveBeenCalled();
+    it("records a spam-complaint suppression as a complaint", async () => {
+      expect(await suppressed("spam_complaint")).toHaveBeenCalledWith(
+        expect.objectContaining({ email: "owner@example.com", reason: "complaint" }),
+      );
     });
 
-    it("ignores a bounce about mail that names no deployment", async () => {
-      expect(await recordFrom(null, "app-eu-example")).not.toHaveBeenCalled();
-    });
-
-    it("records every bounce when this deployment has no identity to compare", async () => {
-      expect(await recordFrom("staging-example", null)).toHaveBeenCalled();
+    it.each(["manual", "unsubscribe", "unknown"])("leaves a %s suppression alone", async (reason) => {
+      expect(await suppressed(reason)).not.toHaveBeenCalled();
     });
   });
 });

@@ -26,8 +26,6 @@ export interface EmailWebhookRouterOptions {
   logger: ConnectorLogger;
   clock?: () => Date;
   recipientSuppressions?: NotificationSuppressionStore;
-  /** See `recordNotificationSuppression`. */
-  ownSendingDeployment?: string | null;
 }
 
 type WebhookResult = "persisted" | "duplicate" | "bad_signature" | "stale_timestamp" | "malformed" | "db_unavailable" | "suppression_unavailable";
@@ -135,7 +133,6 @@ export const createEmailWebhookRouter = (options: EmailWebhookRouterOptions): Ro
         await recordNotificationSuppression({
           event,
           provider,
-          ownSendingDeployment: options.ownSendingDeployment,
           store: options.recipientSuppressions,
           logger: options.logger,
           metrics: options.metrics,

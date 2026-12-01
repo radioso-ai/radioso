@@ -253,7 +253,6 @@ export const createEmailChannelComposition = (input: EmailChannelCompositionInpu
       clock,
     }),
     recipientSuppressions: new NotificationRecipientStateRepository(db),
-    ownSendingDeployment: provider.kind === "lettermint" ? config.sendingDeployment : null,
   });
   // Sampled where `/metrics` is scraped (the API): the worker that sweeps exposes no metrics endpoint.
   metrics?.registerCollector(createEmailBacklogSampler({ reader: new EmailBacklogRepository(db), metrics, logger, clock }));

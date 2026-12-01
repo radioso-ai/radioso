@@ -243,7 +243,6 @@ describe("Lettermint webhook: event kinds", () => {
       status: { type: "delivered", bounce: null },
       recipients: ["ada@example.test"],
       emailKind: "channel_reply",
-      sendingDeployment: null,
       rfcMessageId: "<5b0e1f9e.k3x9@acme.test>",
     });
   });
@@ -279,7 +278,6 @@ describe("Lettermint webhook: event kinds", () => {
       status: { type: "bounced", bounce: { type: "Permanent", subType: null, statusCode: "5.1.1" } },
       recipients: ["alice@customer.test"],
       emailKind: "contact_notification",
-      sendingDeployment: null,
       rfcMessageId: null,
     });
     expect(JSON.stringify(event.kind === "delivery_status" ? event.status : null)).not.toContain("alice@customer.test");
@@ -346,14 +344,6 @@ describe("Lettermint webhook: event kinds", () => {
       providerObjectId: "f47ac10b-58cc-4372-a567-0e02b2c3d479",
       status: { type, bounce: null },
     });
-  });
-
-  it("reports the deployment that sent the message from its deployment tag", () => {
-    const event = verifiedEvent(webhookBody("message.hard_bounced.json", (payload) => {
-      dataOf(payload).tags = [{ name: "kind", value: "operator_notice" }, { name: "deployment", value: "app-eu-example" }];
-    }));
-
-    expect(event).toMatchObject({ emailKind: "operator_notice", sendingDeployment: "app-eu-example" });
   });
 
   it("reports no kind for a message sent without one", () => {

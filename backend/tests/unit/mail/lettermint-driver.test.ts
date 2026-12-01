@@ -147,22 +147,6 @@ describe("LettermintEmailDriver.send", () => {
     });
   });
 
-  it("tags the message with the deployment that sends it, beside its kind", async () => {
-    const fetch = vi.fn<LettermintFetch>(async () => json(202, sendResponse));
-    const driver = new LettermintEmailDriver({
-      api: new LettermintApiClient({ projectToken: PROJECT_TOKEN, teamToken: TEAM_TOKEN, fetch }),
-      sendingDeployment: "app-eu-example",
-    });
-
-    await driver.send(channelReply());
-
-    const body = JSON.parse((fetch.mock.calls[0]?.[1] as { body: string }).body) as Record<string, unknown>;
-    expect(body.tags).toEqual([
-      { name: "kind", value: "channel_reply" },
-      { name: "deployment", value: "app-eu-example" },
-    ]);
-  });
-
   it("omits the threading headers a message does not carry", async () => {
     const { driver, calls } = driverAnswering(() => json(202, sendResponse));
 

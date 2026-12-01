@@ -37,12 +37,6 @@ export type VerifiedInboundEvent =
       recipients: readonly string[];
       emailKind: string | null;
       /**
-       * The deployment that sent the message, from the tag it stamped on the send, for a provider
-       * project several deployments share. Null when the event carries none, as for any provider
-       * that does not echo tags this way.
-       */
-      sendingDeployment: string | null;
-      /**
        * The RFC `Message-ID` the provider preserved from the send, when it echoes it back on the
        * event (#1619): the fallback a provider id that never reached this deployment's own record
        * can still be matched by, after a provider 5xx whose outcome went unrecorded. Null for a

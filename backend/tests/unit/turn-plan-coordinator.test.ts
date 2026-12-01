@@ -146,9 +146,13 @@ describe("TurnPlanCoordinator.plan", () => {
   });
 
   it("counts custom rewrite guidance and the rolling summary in the prompt budget", async () => {
+    const query = "x".repeat(4_000);
+    expect(await new TurnPlanCoordinator(serviceReturning(plan())).plan(inputs({ query })))
+      .toMatchObject({ status: "planned" });
+
     const service = serviceReturning(plan());
     const outcome = await new TurnPlanCoordinator(service).plan(inputs({
-      query: "x".repeat(11_000),
+      query,
       semanticRewriteInstructions: "s".repeat(2_000),
       lexicalRewriteInstructions: "l".repeat(2_000),
       conversationSummary: "c".repeat(1_000),
@@ -838,6 +842,7 @@ describe("quick-reply lane", () => {
     const outcome = await new TurnPlanCoordinator(service, logger as unknown as AppLogger).plan(inputs({
       agentId: "agent-9",
       standingInstructions: { directives: [{ name: "manual", action: "a".repeat(40_000) }] },
+      usageContext: { ...inputs().usageContext, conversationId: "conversation-3" },
     }));
 
     expect(outcome.status).toBe("planned");
@@ -847,13 +852,59 @@ describe("quick-reply lane", () => {
     expect(laneOff).toEqual([[
       {
         agentId: "agent-9",
+        conversationId: "conversation-3",
         standingDirectiveCount: 1,
         customInstructionPresent: false,
-        estimatedContentTokens: expect.any(Number),
+        budgetEstimate: expect.any(Number),
       },
       "chat.turn_planning.quick_reply_lane_off",
     ]]);
-    expect(laneOff[0]?.[0].estimatedContentTokens).toBeGreaterThan(CHAT_BEHAVIOR.turnPlanning.maxEstimatedContentTokens);
+    expect(laneOff[0]?.[0].budgetEstimate).toBeGreaterThan(CHAT_BEHAVIOR.turnPlanning.maxEstimatedContentTokens);
+  });
+
+  it.each([
+    ["on", {}, {}],
+    ["off_content_budget", { standingInstructions: { directives: [{ name: "manual", action: "a".repeat(40_000) }] } }, {}],
+    ["disabled", {}, { quickReplyLaneEnabled: false }],
+  ] as const)("records the lane as %s on the outcome log and the turn span", async (state, overrides, options) => {
+    vi.mocked(setTraceAttributes).mockClear();
+    const logger = debugLogger();
+
+    await new TurnPlanCoordinator(serviceReturning(plan()), logger as unknown as AppLogger, null, options)
+      .plan(inputs(overrides));
+
+    const outcomeLines = logger.info.mock.calls.filter(([, message]) => message === "chat.turn_planning.outcome");
+    expect(outcomeLines).toEqual([[
+      expect.objectContaining({ outcome: "fastpath", quickReplyLane: state, budgetEstimate: expect.any(Number) }),
+      "chat.turn_planning.outcome",
+    ]]);
+    expect(setTraceAttributes).toHaveBeenCalledWith({
+      "chat.turn_planning.quick_reply_lane": state,
+      "chat.turn_planning.budget_estimate": outcomeLines[0]?.[0].budgetEstimate,
+    });
+  });
+
+  it("records the lane on a turn the content budget sends to the staged path", async () => {
+    const logger = debugLogger();
+
+    await new TurnPlanCoordinator(serviceReturning(plan()), logger as unknown as AppLogger)
+      .plan(inputs({ query: "x".repeat(25_000) }));
+
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "bypass", reason: "prompt_tokens_over_budget", quickReplyLane: "off_content_budget" }),
+      "chat.turn_planning.outcome",
+    );
+  });
+
+  it("records no lane on a turn bypassed before the content budget is read", async () => {
+    const logger = debugLogger();
+
+    await new TurnPlanCoordinator(serviceReturning(plan()), logger as unknown as AppLogger)
+      .plan(inputs({ routinePreparation: { kind: "claim", activation: { kind: "activate", routineId: "r1" } } }));
+
+    const [fields] = logger.info.mock.calls.find(([, message]) => message === "chat.turn_planning.outcome") ?? [];
+    expect(fields).toMatchObject({ outcome: "bypass", reason: "routine_claim" });
+    expect(fields).not.toHaveProperty("quickReplyLane");
   });
 
   it("still bypasses when the prompt is over budget without the standing directives", async () => {

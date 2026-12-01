@@ -1153,10 +1153,14 @@ imports from `services/`.
   aliases), and `turnPlanCoordinator.ts` (gate, eligibility bounds from
   `behaviorConfig.turnPlanning`, the lazy memoized `session.turnPlan` handle,
   and the four plan-aware adapters). The token bound is a content budget:
-  `estimateTurnPlanningContentTokens` counts what the agent's configuration and the
-  conversation add to the prompt and leaves the planner's own rules out, and
-  `tests/unit/turn-plan-prompt-budget.test.ts` holds every quick-reply eval case of the
-  eval agent, with all its routines offered, on the quick-reply lane. On eligible fresh turns the one plan
+  `estimateTurnPlanningContentTokens` counts the operator's, the agent's, and the
+  conversation's own words in the prompt and leaves the planner's own rules, frames, and
+  default rewrite guidance out. `tests/unit/turn-plan-prompt-budget.test.ts` ratchets
+  those rules against a committed ceiling, checks that growing every planner template
+  leaves a turn's estimate unchanged, and holds every quick-reply eval case of the eval
+  agent, with all its routines offered, and a mid-size agent's first turn on the
+  quick-reply lane. The coordinator records the lane state (`on`, `off_content_budget`,
+  `disabled`) and the estimate on the outcome log line and the turn span. On eligible fresh turns the one plan
   replaces the staged routine-activation, turn-interpretation,
   response-language, and directive-match calls; the plan's response language
   comes as a label for the composers and as `responseLanguageTag` (BCP 47,

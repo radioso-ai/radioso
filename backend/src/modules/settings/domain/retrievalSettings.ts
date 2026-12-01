@@ -192,6 +192,15 @@ const normalizeRewriteInstruction = (value: string, fallback: string): string =>
   return normalized.length > 0 ? normalized : fallback;
 };
 
+/**
+ * Whether rewrite guidance is the system default: as the prompt file holds it, which a
+ * workspace that sets none reads, or as a saved settings form collapses its whitespace.
+ */
+export const isDefaultRewriteInstructions = (kind: "semantic" | "lexical", value: string): boolean => {
+  const fallback = kind === "semantic" ? DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS : DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS;
+  return value === fallback || value === normalizeRewriteInstruction(fallback, fallback);
+};
+
 export const createDefaultMetadataRule = (): RetrievalMetadataRule => ({
   id: randomUUID(),
   field: "",

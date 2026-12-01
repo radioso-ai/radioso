@@ -8,12 +8,7 @@ import { z } from "zod";
 
 import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
 import { CHAT_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
-import {
-  type Clock,
-  formatPromptDate,
-  PROMPT_DATE_BUDGET_STAND_IN,
-  systemClock,
-} from "../../../shared/domain/clock.js";
+import { type Clock, formatPromptDate, systemClock } from "../../../shared/domain/clock.js";
 import { isLocaleTag, localeTagOf } from "../../../shared/domain/locale.js";
 import type { ModelCallUsageContext } from "../../../shared/domain/modelCallUsageContext.js";
 import { normalizeLlmClassifierLanguageLabel } from "../../../shared/domain/llmClassifierFields.js";
@@ -31,6 +26,7 @@ import {
 import { withTimeout } from "./turnPlanTimeout.js";
 import { loadPromptTemplate, renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
 import { formatConversationContext, parseStructuredRewrite, type StructuredRewriteResult } from "../../retrieval/public.js";
+import { isDefaultRewriteInstructions } from "../../settings/contracts/retrieval.js";
 import {
   PAGE_READ_INTENTS,
   parsePageReadDecision,
@@ -196,6 +192,11 @@ const routineCandidatesBlock = (candidates: readonly TurnPlanRoutineCandidate[])
     )
     .join("\n\n");
 
+// Directive conditions are the one planner decision that consumes visitor state; the
+// visitor context renders only alongside them.
+const rendersVisitorContext = (input: Pick<TurnPlanRequest, "directiveCandidates" | "visitorContext">): boolean =>
+  input.directiveCandidates.length > 0 && Object.keys(input.visitorContext ?? {}).length > 0;
+
 const visitorContextBlock = (visitorContext: Record<string, unknown>): string =>
   renderPromptTemplate("chat/turn-planning-visitor-context.md", {
     visitor_context_section_values: JSON.stringify(visitorContext, null, 2),
@@ -317,7 +318,6 @@ interface TurnPlanningPrompt {
 export const buildTurnPlanningPrompt = (input: TurnPlanningPromptInput & { today: string }): TurnPlanningPrompt => {
   const hasRoutineCandidates = input.routineCandidates.length > 0;
   const hasDirectiveCandidates = input.directiveCandidates.length > 0;
-  const hasVisitorContext = Object.keys(input.visitorContext ?? {}).length > 0;
   const pageReadCapability = input.pageReadCapability ?? null;
   const stableSystemPrefix = renderPromptTemplate("chat/turn-planning.md", {
     semantic_rewrite_instructions:
@@ -386,9 +386,7 @@ export const buildTurnPlanningPrompt = (input: TurnPlanningPromptInput & { today
     systemPrompt,
     ...(reusableInputBoundary ? { reusableInputBoundary } : {}),
     prompt: renderPromptTemplate("chat/turn-planning-request.md", {
-      // Directive conditions are the one planner decision that consumes visitor state;
-      // the block renders only alongside them.
-      visitor_context_section: hasDirectiveCandidates && hasVisitorContext
+      visitor_context_section: rendersVisitorContext(input)
         ? `${visitorContextBlock(input.visitorContext ?? {})}\n\n`
         : "",
       context_section: formatConversationContext(input.history) || "No prior context",
@@ -399,42 +397,38 @@ export const buildTurnPlanningPrompt = (input: TurnPlanningPromptInput & { today
   };
 };
 
-const estimateTurnPlanningPromptTokens = (input: TurnPlanningPromptInput): number => {
-  const prompt = buildTurnPlanningPrompt({ ...input, today: PROMPT_DATE_BUDGET_STAND_IN });
-  return Math.ceil((prompt.systemPrompt.length + prompt.prompt.length) / 4);
+/** Rewrite guidance the operator wrote; the system default is the planner's own and counts as none. */
+const authoredRewriteGuidance = (kind: "semantic" | "lexical", guidance: string | undefined): string =>
+  guidance === undefined || isDefaultRewriteInstructions(kind, guidance) ? "" : guidance;
+
+/**
+ * The operator's, the agent's, and the conversation's own words in the planner prompt: the
+ * latest question, each history message, the summary, authored rewrite guidance, the routine
+ * and directive candidates, the visitor context when it renders, and the standing
+ * instructions. Every rule, frame, label, and system default around them is the planner's
+ * own and left out, so a rule added to the planner never moves a turn off the fused path or
+ * the quick-reply lane. `turn-plan-prompt-budget.test.ts` ratchets the rules' size instead.
+ */
+export const estimateTurnPlanningContentTokens = (input: TurnPlanningPromptInput): number => {
+  const standing = input.quickReplyLane?.standingInstructions;
+  const content: string[] = [
+    input.query,
+    ...input.history.map((message) => message.content),
+    input.conversationSummary ?? "",
+    authoredRewriteGuidance("semantic", input.semanticRewriteInstructions),
+    authoredRewriteGuidance("lexical", input.lexicalRewriteInstructions),
+    ...input.routineCandidates.flatMap((candidate) => [
+      candidate.title,
+      candidate.triggerSummary,
+      ...candidate.slotLines,
+    ]),
+    ...input.directiveCandidates.flatMap((candidate) => [candidate.name, candidate.condition]),
+    rendersVisitorContext(input) ? JSON.stringify(input.visitorContext) : "",
+    standing?.customInstruction?.trim() ?? "",
+    ...(standing?.directives ?? []).flatMap((directive) => [directive.name, directive.action]),
+  ];
+  return Math.ceil(content.reduce((total, piece) => total + piece.length, 0) / 4);
 };
-
-/**
- * The same request with none of the agent's or the visitor's words: every rule section it
- * renders, each candidate's frame, and the page-read capability, which the planner's
- * rules name rather than quote. What is left is the planner's own instructions. A block
- * that renders only around one kind of content (the standing instructions, the visitor
- * context, the summary) goes with that content.
- */
-const plannerInstructionsOnly = (input: TurnPlanningPromptInput): TurnPlanningPromptInput => ({
-  query: "",
-  history: [],
-  pageReadCapability: input.pageReadCapability,
-  routineCandidates: input.routineCandidates.map(() => ({
-    routineId: "",
-    title: "",
-    triggerSummary: "",
-    priority: 0,
-    slotLines: [],
-  })),
-  directiveCandidates: input.directiveCandidates.map(() => ({ name: "", condition: "" })),
-  ...(input.quickReplyLane ? { quickReplyLane: { standingInstructions: { directives: [] } } } : {}),
-});
-
-/**
- * What the agent's configuration and the conversation add to the planner prompt: the
- * latest question, the history tail, the summary, the rewrite guidance, the routine and
- * directive candidates, the visitor context, and the standing instructions. The planner's
- * own instructions are left out, so a rule added to them never moves a turn off the fused
- * path or the quick-reply lane; their size is the prompt author's to answer for in the evals.
- */
-export const estimateTurnPlanningContentTokens = (input: TurnPlanningPromptInput): number =>
-  estimateTurnPlanningPromptTokens(input) - estimateTurnPlanningPromptTokens(plannerInstructionsOnly(input));
 
 const stripJsonFence = (raw: string): string =>
   raw.trim().replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();

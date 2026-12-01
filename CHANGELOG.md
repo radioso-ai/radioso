@@ -9,6 +9,30 @@ Cut a release with the **Cut Release** workflow. It reads the commits since the 
 tag, writes the entry above this line, tags the commit, and publishes a GitHub Release. A
 deploy then ships a release that already exists; it never mints one.
 
+## [1.37.1] - 2026-12-01
+
+### Fixed
+
+- **chat:** budget what the turn brings to the planner, not the planner's own rules ([#1933](https://github.com/radioso-ai/radioso/pull/1933))
+- **mail:** mirror Lettermint suppressions on live-eu recipients ([#1930](https://github.com/radioso-ai/radioso/pull/1930))
+- **chat:** route a question about the product an agent is named after to retrieval ([#1929](https://github.com/radioso-ai/radioso/pull/1929))
+- **routines:** answer a question about a routine's subject instead of starting the routine ([#1928](https://github.com/radioso-ai/radioso/pull/1928))
+- **directives:** stop the built-in organization voice from outranking a withholding directive ([#1923](https://github.com/radioso-ai/radioso/pull/1923))
+- **chat:** keep the earlier subject when a follow-up narrows the previous question ([#1916](https://github.com/radioso-ai/radioso/pull/1916))
+- **whatsapp:** keep message ids, which encode a phone number, out of connector logs ([#1921](https://github.com/radioso-ai/radioso/pull/1921))
+- **chat:** answer what the agent can do from its routines and skills, and route product questions to retrieval ([#1917](https://github.com/radioso-ai/radioso/pull/1917))
+- **facets:** name facet extraction failure classes so dead-letter reports are diagnosable ([#1920](https://github.com/radioso-ai/radioso/pull/1920))
+- **retrieval:** search a named item's bare name beside its full phrase ([#1915](https://github.com/radioso-ai/radioso/pull/1915))
+- **evals:** keep the routine-skill destination the published release still uses ([#1919](https://github.com/radioso-ai/radioso/pull/1919))
+- **chat:** guard bare addresses and every visitor answer path against invented links ([#1914](https://github.com/radioso-ai/radioso/pull/1914))
+- **whatsapp:** a retried first message continues its conversation and is stored once ([#1913](https://github.com/radioso-ai/radioso/pull/1913))
+
+### Internal
+
+- **evals:** give the nightly conversation-quality suite 90 minutes ([#1926](https://github.com/radioso-ai/radioso/pull/1926))
+
+[1.37.1]: https://github.com/radioso-ai/radioso/compare/v1.37.0...v1.37.1
+
 ## [1.37.0] - 2026-11-28
 
 ### Added

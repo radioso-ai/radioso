@@ -82,8 +82,8 @@ take actions or only chat, in English and Italian, the agent names something its
 routines carry out (a demo, a return, a retreat, an adoption) instead of answering from its
 identity alone; `answer_contains` checks that deterministically, and an `llm_judge` checks that
 the reply denies none of it and claims nothing done. A question that names the company the agent
-is named after expects retrieval; the baseline records that case as failing, since the planner
-reads the company name as the agent's own (#1922). "Can it take actions?" routes to retrieval
+is named after expects retrieval: the planner names what the turn is about before it commits the
+route, so the company's name is not read as the agent's own (#1922). "Can it take actions?" routes to retrieval
 when the turn before asked about that company, while "what's your name?" after that same turn stays a direct reply. Asking
 whether the agent can book a demo starts the book-demo routine. Their neighbours carry the `identity` tag, so one filter selects them all:
 

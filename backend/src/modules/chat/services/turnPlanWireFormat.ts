@@ -186,7 +186,10 @@ const rewriteJsonSchema = {
  * only when its candidate list is non-empty — strict mode plus
  * `additionalProperties: false` then forbids the model from emitting it at all.
  * `variables` is a field/value pair array because strict mode rejects free-form
- * objects.
+ * objects. The model writes properties in schema order with no hidden reasoning,
+ * so `intentTopic` and `isIdentityQuestion` come before `route`: the plan names what
+ * the turn asks about, and whether that is the assistant, before it commits the
+ * route (#1922, the same derivation-first order `rewrite` keeps).
  */
 export const buildTurnPlanResponseFormat = (candidates: {
   routineIds: readonly string[];
@@ -196,17 +199,17 @@ export const buildTurnPlanResponseFormat = (candidates: {
   quickReplyLaneEnabled?: boolean;
 }): JsonSchemaResponseFormat => {
   const properties: Record<string, unknown> = {
-    route: { type: "string", enum: [...ROUTE_VALUES] },
-    isIdentityQuestion: { type: "boolean" },
     intentTopic: nullableStringJsonSchema,
+    isIdentityQuestion: { type: "boolean" },
+    route: { type: "string", enum: [...ROUTE_VALUES] },
     rewrite: rewriteJsonSchema,
     responseLanguage: nullableStringJsonSchema,
     responseLanguageTag: nullableStringJsonSchema,
   };
   const required = [
-    "route",
-    "isIdentityQuestion",
     "intentTopic",
+    "isIdentityQuestion",
+    "route",
     "rewrite",
     "responseLanguage",
     "responseLanguageTag",

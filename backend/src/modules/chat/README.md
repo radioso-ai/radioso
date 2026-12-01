@@ -1183,6 +1183,13 @@ imports from `services/`.
   standing instructions, which govern the planner's own reply and no decision. Any
   model-proposed scope fields are ignored. Retrieved evidence decides
   whether the grounded answer has support.
+  The planner writes its plan in schema order with no hidden reasoning, so
+  `buildTurnPlanResponseFormat` (`services/turnPlanWireFormat.ts`) puts `intentTopic` and
+  `isIdentityQuestion` before `route`: the plan names what the turn is about, and whether
+  that is the assistant, before it commits the route (#1922). A question that names the
+  product an agent is named after then routes to retrieval instead of reading as identity.
+  The staged interpreter's output shape (`prompts/chat/turn-interpretation.md`) lists the
+  same order.
   The request has three parts so providers can reuse its stable prefix
   (`docs/input-token-caching.md`): `prompts/chat/turn-planning.md` renders the
   planning rules plus the agent's rewrite guidance, page-read capability, and

@@ -1,7 +1,7 @@
 ---
 title: "Assistant Turn Spine"
 description: "Core structure of the assistant conversation loop covering phases of gathering, selecting, dispatching skills, composing replies, routing, and the live, safe-test, and review execution modes."
-last_updated: 2026-11-28
+last_updated: 2026-11-30
 ---
 
 # Assistant Turn Spine
@@ -134,6 +134,10 @@ and so is a request phrased as whether the agent can do something; routine
 ranking is independent of the route, so such a request still starts its routine.
 A pronoun such as "it" means the product only when the message or an earlier turn
 names it; otherwise a question about what "it" can do is about the agent.
+The planner writes its plan in schema order with no hidden reasoning, so the schema
+puts `intentTopic` and `isIdentityQuestion` before `route`: the plan says what the turn
+is about, and whether that is the agent, before it commits the route. On an agent
+called Acme Assistant, "Can Acme take actions?" then routes to retrieval.
 The direct reply to an identity question reads what the agent can do through
 `PreparedSession.agentCapabilities` (`chat/services/agentCapabilities.ts`), a handle
 the turn assembly sets where it selects the turn's skills and that reads nothing

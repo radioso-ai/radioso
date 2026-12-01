@@ -641,6 +641,23 @@ describe("buildTurnPlanResponseFormat", () => {
     expect(format.schema.required).toContain("responseLanguageTag");
   });
 
+  it("names what the turn is about and whether it asks about the assistant before it commits the route", () => {
+    const format = buildTurnPlanResponseFormat({ routineIds: [], directiveNames: [] });
+    const decisionOrder = ["intentTopic", "isIdentityQuestion", "route"];
+
+    expect(Object.keys(format.schema.properties as Record<string, unknown>).slice(0, 3)).toEqual(decisionOrder);
+    expect((format.schema.required as string[]).slice(0, 3)).toEqual(decisionOrder);
+    const { systemPrompt } = buildTurnPlanningPrompt({
+      query: "q",
+      history: [],
+      routineCandidates: [],
+      directiveCandidates: [],
+      today: "2026-11-30 (Monday)",
+    });
+    expect(systemPrompt).toContain('{"intentTopic":"string|null","isIdentityQuestion":false,"route":"retrieval|direct","rewrite":');
+    expect(systemPrompt).toMatch(/^intentTopic /m);
+  });
+
   it("orders rewrite properties and required derivation-first, subjectMentions then resolutionNote before turnKind and proposedActiveSubject, before the resolved query fields", () => {
     const format = buildTurnPlanResponseFormat({ routineIds: [], directiveNames: [] });
     const rewrite = schemaProperty(format, "rewrite") as { properties: Record<string, unknown>; required: string[] };

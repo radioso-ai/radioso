@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
+
 import { parseDocument, type PdfPageRenderer } from "@radioso/document-parser";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { pageReadingInputKey } from "../../../src/modules/documents/domain/pageReading/pageReadingPlan.js";
 import type { StoredPageReading } from "../../../src/modules/documents/domain/pageReading/pageReadingStore.js";
 import { DocumentPageReadingStage, type DocumentPageReadingStageInput } from "../../../src/modules/documents/services/documentPageReadingStage.js";
 import type { DocumentPageReader, PageReadingBlock, PageReadingRequest } from "../../../src/shared/domain/documentPageReading.js";
@@ -77,11 +80,32 @@ class FakeReader implements DocumentPageReader {
   }
 }
 
+type RenderOptions = Parameters<PdfPageRenderer["render"]>[1];
+
 const fakeRenderer = async (): Promise<PdfPageRenderer> => ({
   pageCount: 3,
-  render: async (pageNumber) => ({ image: Buffer.from(`page-${pageNumber}`), mediaType: "image/png", width: 10, height: 10 }),
+  render: async (pageNumber, options?: RenderOptions) => ({
+    image: Buffer.from(options?.region ? `picture-${pageNumber}` : `page-${pageNumber}`),
+    mediaType: "image/png",
+    width: 10,
+    height: 10,
+  }),
   close: async () => undefined,
 });
+
+/** A renderer that records what it was asked to draw, and fails to draw any region when told to. */
+const recordingRenderer = (options: { regionsFail?: boolean } = {}) => {
+  const renders: Array<{ pageNumber: number; options: RenderOptions }> = [];
+  const open = async (): Promise<PdfPageRenderer> => ({
+    ...(await fakeRenderer()),
+    render: async (pageNumber, renderOptions?: RenderOptions) => {
+      renders.push({ pageNumber, options: renderOptions });
+      if (renderOptions?.region && options.regionsFail) throw new Error("Rendering the page took too long");
+      return (await fakeRenderer()).render(pageNumber, renderOptions);
+    },
+  });
+  return { renders, open };
+};
 
 const usageLimits = (allowed = Number.POSITIVE_INFINITY) => {
   const ledger = { reserved: 0, committed: 0, released: 0 };
@@ -157,6 +181,59 @@ describe("DocumentPageReadingStage", () => {
     expect(merged).toContain("<!-- page 2 -->\nA page of plain text.");
     expect(ledger).toEqual({ reserved: 2, committed: 2, released: 0 });
     expect([...store.rows.values()].map((row) => row.outcome)).toEqual(["read", "read"]);
+  });
+
+  it("sends each picture on a page drawn closer after the page, named by its box on the page", async () => {
+    const renderer = recordingRenderer();
+    const { stage, reader } = setup({ openRenderer: renderer.open });
+
+    await stage.run(input());
+
+    const pageOne = reader.calls.find((call) => call.usage.attemptKey.includes("page:1:"));
+    const pageThree = reader.calls.find((call) => call.usage.attemptKey.includes("page:3:"));
+    expect(pageOne?.pageImage.data.toString()).toBe("page-1");
+    expect(pageOne?.pictures.map((picture) => picture.image.data.toString())).toEqual(["picture-1"]);
+    // The screenshot covers x 72..392 and y 192..392 of the 612 x 792 page.
+    const box = pageOne?.pictures[0]?.box;
+    expect(box?.left).toBeCloseTo(72 / 612, 3);
+    expect(box?.top).toBeCloseTo(192 / 792, 3);
+    expect(box?.right).toBeCloseTo(392 / 612, 3);
+    expect(box?.bottom).toBeCloseTo(392 / 792, 3);
+    const drawn = renderer.renders.find((render) => render.options?.region);
+    expect(drawn?.pageNumber).toBe(1);
+    expect(drawn?.options?.region).toEqual({ left: 72, top: 192, right: 392, bottom: 392 });
+    expect(drawn?.options?.scale).toBeGreaterThan(3);
+    // A page read for its ruled table alone has no picture to send.
+    expect(pageThree?.pictures).toEqual([]);
+  });
+
+  it("reads a page without a picture that could not be drawn", async () => {
+    const renderer = recordingRenderer({ regionsFail: true });
+    const { stage, reader } = setup({ openRenderer: renderer.open });
+
+    const result = await stage.run(input());
+
+    expect(result.kind).toBe("merged");
+    expect(reader.calls.find((call) => call.usage.attemptKey.includes("page:1:"))?.pictures).toEqual([]);
+  });
+
+  it("reads a page again when its stored reading was drawn another way", async () => {
+    const store = new InMemoryPageReadings();
+    const fileSha256 = createHash("sha256").update(manual).digest("hex");
+    for (const pageNumber of [1, 3]) {
+      store.rows.set(pageNumber, {
+        pageNumber,
+        inputKey: pageReadingInputKey({ fileSha256, pageNumber, profile: "openai:gpt-5.4-mini:abc", method: "page@3x" }),
+        outcome: "read",
+        documentRevision: 3,
+        blocks: [figure],
+      });
+    }
+    const { stage, reader } = setup({ store });
+
+    await stage.run(input());
+
+    expect(reader.calls).toHaveLength(2);
   });
 
   it("reuses the pages it read for an unchanged file, at no new cost", async () => {

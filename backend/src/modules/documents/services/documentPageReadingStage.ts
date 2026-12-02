@@ -4,10 +4,16 @@ import {
   normalizeText,
   openPdfPageRenderer,
   readPdfPages,
+  type PdfPageLayout,
   type PdfPageRenderer,
 } from "@radioso/document-parser";
 
-import type { DocumentPageReader, PageReadingBlock, PageReadingRequest } from "../../../shared/domain/documentPageReading.js";
+import type {
+  DocumentPageReader,
+  PageReadingBlock,
+  PageReadingPicture,
+  PageReadingRequest,
+} from "../../../shared/domain/documentPageReading.js";
 import { isUsageLimitExceededError, type UsageLimitPolicy } from "../../../shared/domain/usageLimitPolicy.js";
 import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
@@ -62,6 +68,16 @@ const PAGE_READING_SURFACE = "document_page_reading";
 const PAGE_READ_OPERATION = "document_page_read";
 /** ~216 dpi: small print in a screenshot stays legible (the provider's own PDF input does not reach it). */
 const RENDER_SCALE = 3;
+/**
+ * Each of a page's pictures is also drawn on its own at about this many pixels, roughly what a
+ * vision model takes in from one image before scaling it down, since it scales the whole page down
+ * further than a poster's small print survives. The largest pictures go, up to the cap per page.
+ */
+const PICTURE_PIXELS = 1_600_000;
+const MAX_PICTURE_SCALE = 8;
+const MAX_PICTURES_PER_PAGE = 4;
+/** How pages are drawn for reading: part of every reading's key, so a change reads pages again. */
+const READING_METHOD = `page@${RENDER_SCALE}x;pictures:${MAX_PICTURES_PER_PAGE}@${PICTURE_PIXELS}px`;
 const ATTEMPTS = 2;
 
 type PageOutcome = "read" | "failed" | "over_quota" | "unfinished";
@@ -70,9 +86,28 @@ interface PendingPage {
   pageNumber: number;
   inputKey: string;
   textLayer: string;
+  /** The pictures to draw closer, in reading order, at the scale each is drawn. */
+  pictures: Array<{ box: PdfPageLayout["pictures"][number]["box"]; scale: number }>;
+  size: { width: number; height: number };
 }
 
 const sha256 = (buffer: Buffer): string => createHash("sha256").update(buffer).digest("hex");
+
+/**
+ * The page's largest pictures, up to the cap, in reading order, each with the scale that draws it
+ * at about `PICTURE_PIXELS`. A picture that scale would draw no closer than the page itself (one
+ * covering most of the page) is left to the page image.
+ */
+const picturesToDrawCloser = (page: Pick<PdfPageLayout, "pictures">): PendingPage["pictures"] => {
+  const area = ({ box }: { box: PdfPageLayout["pictures"][number]["box"] }) => (box.right - box.left) * (box.bottom - box.top);
+  return page.pictures
+    .filter((picture) => area(picture) > 0)
+    .map((picture) => ({ box: picture.box, scale: Math.min(MAX_PICTURE_SCALE, Math.sqrt(PICTURE_PIXELS / area(picture))) }))
+    .filter((picture) => picture.scale > RENDER_SCALE)
+    .sort((larger, smaller) => area(smaller) - area(larger))
+    .slice(0, MAX_PICTURES_PER_PAGE)
+    .sort((upper, lower) => upper.box.top - lower.box.top || upper.box.left - lower.box.left);
+};
 
 /**
  * Reads the tables and figures in a PDF's pages with the workspace's chat model, between parsing
@@ -135,11 +170,19 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     let failed = 0;
     for (const page of layout.pages) {
       if (!selected.has(page.pageNumber)) continue;
-      const inputKey = pageReadingInputKey({ fileSha256, pageNumber: page.pageNumber, profile });
+      const inputKey = pageReadingInputKey({ fileSha256, pageNumber: page.pageNumber, profile, method: READING_METHOD });
       const known = stored.get(page.pageNumber);
       if (known?.inputKey === inputKey && known.outcome === "read") readings.set(page.pageNumber, known.blocks);
       else if (known?.inputKey === inputKey && known.documentRevision === input.job.documentRevision) failed += 1;
-      else pending.push({ pageNumber: page.pageNumber, inputKey, textLayer: page.text });
+      else {
+        pending.push({
+          pageNumber: page.pageNumber,
+          inputKey,
+          textLayer: page.text,
+          pictures: picturesToDrawCloser(page),
+          size: { width: page.width, height: page.height },
+        });
+      }
     }
     const reused = readings.size;
     this.count("reused", reused);
@@ -255,12 +298,14 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     } catch (error) {
       this.deps.logger?.warn({ ...this.ids(input), pageNumber: page.pageNumber, errorClass: errorClassOf(error) }, "document_page_render_failed");
     }
+    const pictures = pageImage ? await this.drawPictures(input, renderer, page) : [];
     let blocks: PageReadingBlock[] | null = null;
     for (let attempt = 1; pageImage && !blocks && attempt <= ATTEMPTS; attempt += 1) {
       const started = this.now();
       try {
         blocks = await this.deps.reader.read({
           pageImage,
+          pictures,
           textLayer: page.textLayer,
           usage: {
             workspaceId: job.workspaceId,
@@ -300,6 +345,28 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     await this.save(input, { pageNumber: page.pageNumber, inputKey: page.inputKey, outcome: "failed", documentRevision: job.documentRevision, blocks: [] });
     this.count("failed", 1);
     return "failed";
+  }
+
+  /** Each picture drawn closer; one that cannot be drawn is left to the page image. */
+  private async drawPictures(input: DocumentPageReadingStageInput, renderer: PdfPageRenderer, page: PendingPage): Promise<PageReadingPicture[]> {
+    const drawn: PageReadingPicture[] = [];
+    for (const picture of page.pictures) {
+      try {
+        const rendered = await renderer.render(page.pageNumber, { scale: picture.scale, maxPixels: PICTURE_PIXELS, region: picture.box });
+        drawn.push({
+          image: { data: rendered.image, mediaType: rendered.mediaType },
+          box: {
+            left: picture.box.left / page.size.width,
+            top: picture.box.top / page.size.height,
+            right: picture.box.right / page.size.width,
+            bottom: picture.box.bottom / page.size.height,
+          },
+        });
+      } catch (error) {
+        this.deps.logger?.warn({ ...this.ids(input), pageNumber: page.pageNumber, errorClass: errorClassOf(error) }, "document_page_picture_render_failed");
+      }
+    }
+    return drawn;
   }
 
   /** A reading that could not be stored is still used by this run; only a later run reads the page again. */

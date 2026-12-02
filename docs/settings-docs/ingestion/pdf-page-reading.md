@@ -12,7 +12,9 @@ Let agents answer from the screenshots, diagrams, photos, and ruled tables insid
 ## Details
 ### Overview
 
-PDF page reading is on by default. When a PDF is processed, Radioso finds the pages that carry pictures or ruled tables and reads them with the workspace's chat model, when that model reads images. What the figures and tables show is added to the document's searchable text, so an agent can answer a question about a screenshot or a table cell.
+PDF page reading is on by default. When a PDF is processed, Radioso finds the pages that carry pictures or ruled tables and reads them with the workspace's chat model, when that model reads images. Each of a page's pictures is also drawn on its own, closer, so the small print in a screenshot or a poster stays legible. What the figures and tables show is added to the document's searchable text, so an agent can answer a question about a screenshot or a table cell.
+
+When a screenshot marks the option to set (a highlight box, a colour, a tick), the marked option is what the text records as the setting, with the value the screen shows next to it. A table keeps each value in its own row and column, and an empty cell stays empty.
 
 The PDF's own text is kept verbatim. Page reading adds to it.
 
@@ -26,4 +28,4 @@ With the setting off, only the PDF's text is indexed. Turn it off when your PDFs
 
 ### Existing Documents
 
-A document already processed changes only when it is reprocessed. Existing documents gain figure and table text when you reprocess them with the setting on.
+A document already processed changes only when it is reprocessed. Existing documents gain figure and table text when you reprocess them with the setting on. A reprocess reuses a page's earlier reading, at no cost, while the file, the chat model, and the way Radioso reads pages are unchanged; when any of them changes, the reprocess reads the page again.

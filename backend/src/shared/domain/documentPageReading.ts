@@ -24,9 +24,24 @@ export interface PageReadingBlock {
   markdown: string;
 }
 
+/** An image of a page, or of part of one: a PNG, or a JPEG for one too heavy as a PNG. */
+export interface PageReadingImage {
+  data: Buffer;
+  mediaType: "image/png" | "image/jpeg";
+}
+
+/** A picture on the page drawn again on its own, closer than the whole page shows it, so its small print stays legible. */
+export interface PageReadingPicture {
+  image: PageReadingImage;
+  /** Where the picture sits on the page. */
+  box: PageReadingBox;
+}
+
 export interface PageReadingRequest {
-  /** The page drawn as an image: a PNG, or a JPEG for a page too heavy as a PNG. */
-  pageImage: { data: Buffer; mediaType: "image/png" | "image/jpeg" };
+  /** The whole page drawn as an image. */
+  pageImage: PageReadingImage;
+  /** The page's own pictures, each drawn closer, in reading order; empty when the page has none. */
+  pictures: PageReadingPicture[];
   /** The page's text layer, which a reading never repeats. */
   textLayer: string;
   usage: ModelCallUsageContext;

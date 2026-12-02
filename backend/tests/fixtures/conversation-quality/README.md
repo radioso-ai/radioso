@@ -195,7 +195,7 @@ the course name to `#`.
 
 ## Reply block cases
 
-The six `reply-blocks` cases declare `clientContextCapabilities["reply.blocks"]`, as a client
+The seven `reply-blocks` cases declare `clientContextCapabilities["reply.blocks"]`, as a client
 that draws item lists does, and check the cards a grounded answer presents. `reply-blocks-hiking-books` asks
 which hiking books the shop has, over five product pages whose covers are their primary images,
 and expects a `carousel` of at least two items that link to, or are titled as, the retrieved
@@ -205,7 +205,10 @@ the full answer with the pictures that show its subject, unasked:
 `reply-blocks-guest-house-fact-shows-photos` asks how many bedrooms the guest house has and
 expects the number in the answer and a block from the page's photos, and
 `reply-blocks-book-fact-shows-cover` asks how many pages one book has and expects the page count
-and a block with its cover. `reply-blocks-returns-policy-no-pictures` asks how to return a book,
+and a block with its cover. `reply-blocks-undescribed-photo-shows` asks how many passengers the
+harbour ferry carries, over a page whose one photo has no alt text or caption, as a picture an
+uploaded file embeds often has, and expects the number and a block with that photo.
+`reply-blocks-returns-policy-no-pictures` asks how to return a book,
 over the returns page, whose picture is its primary image, and expects `no_reply_block`: a main
 picture goes only with an answer about the item or place itself, never with one about a policy.
 `reply-blocks-unanswered-no-pictures` asks who wrote one of the books, over its product page,

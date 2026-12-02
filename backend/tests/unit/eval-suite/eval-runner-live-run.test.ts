@@ -500,6 +500,7 @@ describe("live runner reply block corpus", () => {
       "reply-blocks-hiking-books",
       "reply-blocks-returns-policy-no-pictures",
       "reply-blocks-unanswered-no-pictures",
+      "reply-blocks-undescribed-photo-shows",
     ]);
     expect(toolCards.map((evalCase) => evalCase.id).sort()).toEqual([
       "tool-cards-listings-carousel",

@@ -111,6 +111,7 @@ describe("document source content service", () => {
     expect(content).toEqual({
       sourceContent: "uploaded body",
       markdownContent: "# report.txt\n\ntext/plain",
+      file: { buffer: Buffer.from("uploaded body"), fileType: "txt" },
     });
   });
 

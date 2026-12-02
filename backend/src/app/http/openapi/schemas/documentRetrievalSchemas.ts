@@ -206,6 +206,27 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
     }),
   );
 
+  const DocumentPageReadingSchema = registry.register(
+    "DocumentPageReading",
+    z.object({
+      outcome: z.enum(["read", "degraded", "skipped"]).openapi({
+        description:
+          "`read`: every page with a picture or a ruled table was read, and its figures and tables are in the document's text. `degraded`: some of those pages kept only their text, because reading them failed or the plan's usage ran out; reprocessing tries them again. `skipped`: no page was read; `reason` says why.",
+      }),
+      reason: z.enum(["model_cannot_read", "layout_unreadable"]).nullable().openapi({
+        description:
+          "Why no page was read: the workspace's chat model cannot read images, or the file's layout could not be read in time. Null unless `outcome` is `skipped`.",
+      }),
+      pagesSelected: z.number().int().min(0).openapi({ description: "Pages that carry a picture or a ruled table." }),
+      pagesRead: z.number().int().min(0),
+      pagesFailed: z.number().int().min(0).openapi({ description: "Pages whose reading failed twice and kept only their text." }),
+      pagesOverQuota: z.number().int().min(0).openapi({ description: "Pages left unread because the plan's usage ran out." }),
+    }).openapi({
+      description:
+        "What reading the PDF's pages did for the document's current revision. Null when the document has no page with a picture or a ruled table, is not a PDF, or the workspace turned PDF page reading off.",
+    }),
+  );
+
   const DocumentSummarySchema = registry.register(
     "DocumentSummary",
     z.object({
@@ -218,6 +239,7 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
       updatedAt: z.string().datetime(),
       metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).default({}),
       enrichment: z.union([DocumentEnrichmentSchema, z.null()]).optional(),
+      pageReading: z.union([DocumentPageReadingSchema, z.null()]).optional(),
       sourceId: documentSourceIdSchema.nullable().optional(),
       source: z.union([DocumentSourceSummarySchema, z.null()]).optional(),
       externalDocumentId: z.string().nullable().optional(),

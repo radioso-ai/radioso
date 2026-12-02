@@ -37,6 +37,8 @@ export {
   type EmbeddingCoverageReconciliationPort,
 } from "./services/documentIngestionService.js";
 export { DocumentProcessingService } from "./services/documentProcessingService.js";
+export { DocumentPageReadingStage, type DocumentPageReadingStagePort } from "./services/documentPageReadingStage.js";
+export { DocumentPageReadingRepository } from "./infra/documentPageReadingRepository.js";
 export {
   EmbeddingProfileJobService,
   type EmbeddingProfileTerminalFailurePort,

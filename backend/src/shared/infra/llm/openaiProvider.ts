@@ -111,7 +111,7 @@ type OpenAIUserContent =
   | string
   | Array<
       | { type: "text"; text: string }
-      | { type: "image_url"; image_url: { url: string; detail: "auto" } }
+      | { type: "image_url"; image_url: { url: string; detail: "auto" | "high" } }
     >;
 
 const buildUserContent = (prompt: string, images: readonly TextGenerationImage[] | undefined): OpenAIUserContent =>
@@ -120,7 +120,7 @@ const buildUserContent = (prompt: string, images: readonly TextGenerationImage[]
         { type: "text", text: prompt },
         ...images.map((image) => ({
           type: "image_url" as const,
-          image_url: { url: `data:${image.mediaType};base64,${image.base64Data}`, detail: "auto" as const },
+          image_url: { url: `data:${image.mediaType};base64,${image.base64Data}`, detail: image.detail ?? ("auto" as const) },
         })),
       ]
     : prompt;

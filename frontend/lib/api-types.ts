@@ -845,7 +845,7 @@ export interface AccountUsageSummary {
     /** How far a customer conversation may still push the account-wide balance negative. */
     grace: { limit: number; borrowed: number }
     level: PlanUsageLevel
-    byKind: Record<'conversation' | 'copilot' | 'test_run' | 'pulse_report', number>
+    byKind: Record<'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read', number>
   } | null
 }
 

@@ -118,6 +118,7 @@ export const updateIngestionSettingsSchema = z.object({
   // persisted active value.
   embeddingModel: z.string().optional(),
   documentEnrichmentEnabled: z.boolean().optional(),
+  pdfPageReadingEnabled: z.boolean().optional(),
   manualDocumentEnrichmentOverride: z.enum(manualDocumentEnrichmentOverrides).optional(),
 });
 

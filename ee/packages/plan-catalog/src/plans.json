@@ -10,7 +10,7 @@
   "selfServeCeilingPlanId": "planet",
   "repliesPerConversation": 10,
   "conversationGraceShare": 0.1,
-  "countsAs": { "conversation": 1, "copilot": 0.5, "test_run": 0.5, "pulse_report": 10, "other": 0 },
+  "countsAs": { "conversation": 1, "copilot": 0.5, "test_run": 0.5, "pulse_report": 10, "page_read": 0.3, "other": 0 },
   "topUp":   { "conversations": 300, "priceCents": 5000, "stripeLookupKey": "topup_300" },
   "autoTopUp": { "defaultMaxPacksPerMonth": 3, "maxPacksPerMonthLimit": 10 },
   "managedModels": {

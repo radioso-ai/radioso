@@ -168,6 +168,7 @@ describeIntegration("DocumentEnrichmentReplyRepository (Postgres)", () => {
       ...refOf(document),
       sourceContent: "Dates: July 17-19, 2026.",
       markdownContent: "Dates: July 17-19, 2026.",
+      pageReading: null,
     });
     expect(await replies.find(refOf(document))).toEqual(REPLY);
 
@@ -175,6 +176,7 @@ describeIntegration("DocumentEnrichmentReplyRepository (Postgres)", () => {
       ...refOf(document),
       sourceContent: "Dates: 17-19 July 2026.",
       markdownContent: "Dates: 17-19 July 2026.",
+      pageReading: null,
     });
     expect(await replies.find(refOf(document))).toBeNull();
   });

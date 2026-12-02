@@ -90,7 +90,7 @@ export interface PlanManagedModels {
   readonly default: ManagedModelSelection;
 }
 
-export type UsageCountKind = "conversation" | "copilot" | "test_run" | "pulse_report" | "other";
+export type UsageCountKind = "conversation" | "copilot" | "test_run" | "pulse_report" | "page_read" | "other";
 
 export type PlanUsageWeights = Readonly<Record<UsageCountKind, number>>;
 

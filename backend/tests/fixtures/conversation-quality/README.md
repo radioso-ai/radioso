@@ -16,6 +16,8 @@ repo-committed regression suite you run from the CLI.
 | `replyBlockCases.ts` | the `reply-blocks` cases and their own corpus: five bookshop product pages with covers, the bookshop's returns page with a picture, and a guest house page with photos in its text, and the images the runner seeds for them |
 | `sectionedPageCases.ts` | the sectioned page cases and their own corpus: invented products' markdown pricing pages with one heading per plan, in English and Italian, help pages that name the plans in passing, and the pages the counter-cases search past (see [Sectioned page cases](#sectioned-page-cases)) |
 | `refinementCases.ts` | the narrowing follow-up cases and their own corpus: an invented product's help centre in English, Italian, and German, with general pages about sensitive data, pages about building routines and their fields, two plan pages, two shipping pages, and two add-on pages per language (see [Narrowing follow-up cases](#narrowing-follow-up-cases)) |
+| `pdfFigureCases.ts` | the PDF figure case and its own corpus: one uploaded PDF, imported as a file (see [PDF figure case](#pdf-figure-case)); `lumenManualPdf.ts` builds its bytes |
+| `lumenManualPdf.ts` | builds the invented Lumen-7 serial setup manual as a PDF Buffer: a settings-dialog screenshot on page 1, plain text on page 2, a ruled table on page 3 |
 | `routines.ts` | 7 seed `RoutineDefinition`s: `contact-support`, whose ending notifies the team so its reply can promise follow-up (#1820), `book-demo`, `start-return`, `book-retreat`, `book-edition`, whose dates step references `{{context.page_context}}`, `kitchen-note`, whose confirm step reads a held note back, and `adoption-search`, whose finish after a retrieval step tells no one |
 | `directives.ts` | 4 seed `AuthoredDirective`s: pricing-precision, refund-empathy, security-precision, maximally-helpful; plus `contact-form-only`, which only the `routine-step-outranks-always-on-handoff-directive` case adds, `listed-languages`, which only the `quick-reply-unlisted-language-standing-directive` case adds, and `prices-from-the-course-page`, which only the two `directive-withholds-figures-*` cases add, all through `agentConfigOverride` |
 | `agent.ts` | the seed agent (retrieval on, directives attached) every case runs against, except the `reply-blocks` cases, which run on the agent of a workspace of their own that carries the same directives (see [Reply block cases](#reply-block-cases)) |
@@ -330,6 +332,28 @@ the other add-on's price absent.
 The pages describe an invented product, and the shared corpus's security page answers "sensitive
 data" too, so the cases run in a workspace beside the target named `Conversation-quality
 narrowing follow-ups`, seeded with these pages alone.
+
+## PDF figure case
+
+`pdf-figure-answer-only-in-screenshot` (#1935) asks which baud rate the Lumen-7 serial settings
+should use. The answer is in an uploaded PDF, the invented manual "Lumen-7 harbour light
+controller: serial setup", on page 1 only as a picture: a screenshot of the console's serial
+settings dialog with 38400 selected. No text layer of the PDF holds the value, so the case passes
+only when the document worker read the page's picture with the workspace's chat model and merged
+it into the document's text before chunking. Page 3 holds a ruled table of cable lengths, which
+page reading turns into markdown too. The case checks the answer quotes 38400 and cites the manual.
+
+`lumenManualPdf.ts` builds the PDF deterministically (an SVG dialog rendered with `sharp`, embedded
+with `buildPdf`). The runner imports it through `DocumentImportService.importDocument` as an
+operator's upload does, not as ingested text, in a workspace beside the target named
+`Conversation-quality PDF figures` (`partitionCasesByCorpus`, `runOwnCorpusCases`), so no other
+case grounds against it. A repeat run finds the earlier import by title and reuses it. The runner
+waits for it to reach `ready`, up to 5 minutes, since page reading calls the model for each page
+it selects. Until its entry is recorded (`--tag pdf-figure --update-baseline`), a gating run reports it as a new case.
+
+```bash
+pnpm run evals -- --tag pdf-figure --samples 2
+```
 
 ## Slot-filling cases
 

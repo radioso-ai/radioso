@@ -42,6 +42,7 @@ import { placeDocumentImages } from "../domain/documentImageCandidates.js";
 import { MANUALLY_ADDED_DOCUMENTS_SOURCE_ID } from "../domain/sourceConstants.js";
 import { resolveRetrievalEligibility } from "../domain/retrievalEligibility.js";
 import { isUnchangedPage } from "../domain/unchangedPage.js";
+import { deriveWebsiteSourceName, normalizeWebsiteSourceUrl } from "../domain/websiteSourceUrl.js";
 import {
   publishEnrichmentProvenance,
   relinquishGeneratedKeys,
@@ -870,6 +871,7 @@ export class DocumentIngestionService implements DocumentInventoryPort {
       contentSize: document.contentSize ?? document.contentSizeBytes ?? null,
       contentSizeBytes: document.contentSizeBytes ?? null,
       enrichment: publishEnrichmentProvenance(document.enrichment),
+      pageReading: document.pageReading ?? null,
       retrievalEnabled: document.retrievalEnabled,
       retrievalExpiresAt: document.retrievalExpiresAt,
     };
@@ -1038,34 +1040,6 @@ export class DocumentIngestionService implements DocumentInventoryPort {
     };
   }
 }
-
-const normalizeWebsiteSourceUrl = (value: string): string => {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw badRequest("source.url must be a valid URL");
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw badRequest("source.url must use http or https");
-  }
-  if (url.username || url.password) {
-    throw badRequest("source.url must not include credentials");
-  }
-  url.hash = "";
-  if (url.pathname === "/") {
-    url.pathname = "";
-  } else {
-    url.pathname = url.pathname.replace(/\/+$/, "");
-  }
-  return url.toString().replace(/\/$/, "");
-};
-
-const deriveWebsiteSourceName = (url: string): string => {
-  const parsed = new URL(url);
-  const path = parsed.pathname.replace(/^\/+/, "");
-  return path ? `${parsed.hostname}/${path}` : parsed.hostname;
-};
 
 // A fresh extraction is asked for one document at a time: only `reprocess`
 // adds it, so no source- or workspace-wide reprocess re-bills every document.

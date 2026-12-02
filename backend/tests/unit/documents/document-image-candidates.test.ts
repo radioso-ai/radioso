@@ -140,6 +140,29 @@ describe("placeDocumentImages", () => {
       expect(isEmbeddedImageSource("https://cdn.shop.example/ridge.jpg")).toBe(false);
     });
 
+    it("anchors a picture at the figure the stored text names it by, with that figure's description as its alt text", () => {
+      const stored = [
+        "# Alpine Flowers",
+        "",
+        "The guide walks through every meadow above the tree line.",
+        "",
+        `<!-- figure ${"ab".repeat(8)} -->`,
+        "> Gentians in flower on the ridge.",
+        ">",
+        "> Colour: blue",
+        "",
+        "Gentians on the ridge above the village",
+      ].join("\n");
+
+      const [image] = placeDocumentImages({
+        content: CONTENT, storedText: stored, embedded: true,
+        candidates: [{ sourceUrl: key, role: "inline", alt: "", textOffset: CONTENT.indexOf("Gentians on the ridge") }],
+      });
+
+      expect(image?.textOffset).toBe(stored.indexOf("> Gentians in flower"));
+      expect(image?.alt).toBe("Gentians in flower on the ridge.");
+    });
+
     it("keeps the offset as it is when the text read is the start of the stored text", () => {
       const start = CONTENT.slice(0, CONTENT.indexOf("Edelweiss") - 2);
       const [image] = placeDocumentImages({

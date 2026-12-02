@@ -202,6 +202,49 @@ Ingestion records the images a document's content names; the worker captures the
   span under `document.worker.job`. Logs carry ids only, never addresses, alt
   text or bytes.
 
+## PDF Page Reading
+
+A vectorize job for a PDF reads the pages that carry a non-decorative picture or
+a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
+
+- `services/documentPageReadingStage.ts` runs the stage: `readPdfPages` and
+  `openPdfPageRenderer` from `@radioso/document-parser` give the text layer, the
+  embedded pictures and the page's PNG; the `DocumentPageReader` port
+  (`shared/domain/documentPageReading.ts`, adapter
+  `shared/infra/llm/modelDocumentPageReader.ts`, prompt
+  `backend/prompts/ingestion/document-page-reading.md`) reads a page. A model
+  that cannot read images skips the stage (`model_cannot_read`).
+- `domain/pageReading/` is pure: page selection and the run plan (a picture
+  repeated on 3+ pages or under 200 px on the short side is decoration), the
+  merge into the document text (`<!-- page N -->` markers from page 2, figure
+  blocks at their picture's offset, tables after the text inside their grid,
+  vector figures in reading order), figure
+  markers, the store port, and the `pageReading` report.
+- `infra/documentPageReadingRepository.ts` stores `document_page_readings`, one
+  row per page, keyed by the file hash, page number and read profile. An
+  unchanged key is reused without a call; a `failed` row is retried on the next
+  revision. Composition: `app/composition/documentPageReading.ts`.
+- A page is tried twice, then keeps its text and the document is `degraded`;
+  the stage never fails the job. Each read is a `page_read` usage event
+  (`document_page_read` on surface `documents`), reserved before the call,
+  committed on a read, released on a failure; a page past the plan's usage is
+  `pagesOverQuota`.
+- A run has a budget inside the 300 s request (layout 45 s, reading 120 s,
+  merge-by 150 s, 4 pages at once). Pages left over end the run with the
+  `continued` outcome: `requeueToContinue` sets the job back to `queued` with
+  `attempt_count - 1` and dispatches it again with the same payload, so the
+  queue message is unchanged. The document stays `processing` until every page
+  is read or failed.
+- `DocumentSummary.pageReading` is `{ outcome, reason, pagesSelected,
+  pagesRead, pagesFailed, pagesOverQuota }`, null when the document has no such
+  page, is not a PDF, or the setting is off.
+- Observability: `document_page_reading_pages_total{outcome}` (`read`, `reused`,
+  `failed`, `over_quota`), `document_page_reading_page_duration_seconds`, the
+  `document.worker.page_reading_completed` (outcome `read`, `degraded`,
+  `skipped`, `continued`) and `document.worker.job_continued` telemetry events,
+  and the `document.processing.page_reading` span. Logs carry ids and counts,
+  never page content.
+
 ## Stored Files Of Deleted Workspaces
 
 Every object a storage adapter writes sits under `workspaces/<workspaceId>/`,
@@ -270,6 +313,8 @@ Focused starting points:
   for placing, recording, capturing and sweeping document images.
 - `cd backend && pnpm exec vitest run tests/integration/document-image-repository.integration.test.ts tests/integration/document-image-capture.integration.test.ts`
   for the image rows, and a crawled page through the worker to an answer's offer.
+- `cd backend && pnpm exec vitest run tests/unit/documents/document-page-reading-stage.test.ts tests/unit/documents/document-page-reading-merge.test.ts tests/unit/document-parser-pages.test.ts tests/unit/model-document-page-reader.test.ts tests/integration/document-page-reading.integration.test.ts`
+  for selecting, reading, merging, storing and resuming PDF page reading.
 - `cd backend && pnpm exec vitest run tests/integration/document-workspace-events.integration.test.ts`
   for `document.processed` and `document.failed`: once per revision across
   takeovers and restarts, the code without the message, and the push.

@@ -21,6 +21,7 @@ import { publicApiBaseUrl } from "../../composition/publicApiBase.js";
 import { createReplyImageUrls } from "../../http/routes/replyImageAddress.js";
 import {
   type DocumentJobDispatcherPort,
+  type DocumentPageReadingStagePort,
   DocumentDeletionService,
   DocumentEnrichmentService,
   DocumentImportService,
@@ -166,6 +167,8 @@ export const buildDocumentServices = (input: {
   metricsRegistry?: MetricsRegistry | null;
   /** Wakes event subscription delivery after the worker records a document event. */
   workspaceEventDelivery?: WorkspaceEventDeliveryWake;
+  /** Reads a PDF's tables and figures between parsing and chunking. */
+  pageReadingStage?: DocumentPageReadingStagePort;
 }) => {
   const {
     auditService,
@@ -215,6 +218,7 @@ export const buildDocumentServices = (input: {
     input.workspaceInvalidationPublisher,
     telemetryService,
     input.workspaceTimeZones,
+    input.pageReadingStage,
   );
   const embeddingProfileJobService = input.pinnedDocumentEmbeddings
     ? new EmbeddingProfileJobService(

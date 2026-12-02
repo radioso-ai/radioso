@@ -9,6 +9,9 @@ import { extractDocxImages } from "./parsers/docxImages.js";
 import { extractMarkdownImages } from "./parsers/markdownImages.js";
 import { extractPdfImages } from "./parsers/pdfImages.js";
 
+export { readPdfPages } from "./parsers/pdfPages.js";
+export { openPdfPageRenderer } from "./parsers/pdfRender.js";
+
 export const SUPPORTED_DOCUMENT_TYPES = ["pdf", "txt", "md", "docx", "xlsx"];
 
 const MIME_TYPE_MAP = new Map([
@@ -37,7 +40,7 @@ const PARSERS = {
   xlsx: parseXlsx,
 };
 
-export { DocumentParserError };
+export { DocumentParserError, normalizeText };
 
 const getExtension = (filename) => {
   const normalized = filename?.trim().toLowerCase();

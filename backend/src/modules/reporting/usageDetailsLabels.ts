@@ -2,6 +2,7 @@ import type { UsageOperation, UsageOperationAttribution } from "./contracts/inde
 
 const knownLabels = new Map<string, string>([
   ["documents:document_enrichment", "Metadata generation"],
+  ["documents:document_page_read", "PDF page reading"],
   ["agent_wizard:analyze_website", "Agent setup"],
   ["agents:draft_directive", "Draft directive"],
   ["agents:directive_coherence", "Directive coherence"],

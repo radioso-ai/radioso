@@ -104,6 +104,7 @@ export const settingsApi = {
         structuredMinChunkSize: data.structuredMinChunkSize,
         structuredMaxChunkSize: data.structuredMaxChunkSize,
         documentEnrichmentEnabled: data.documentEnrichmentEnabled,
+        pdfPageReadingEnabled: data.pdfPageReadingEnabled,
         manualDocumentEnrichmentOverride: data.manualDocumentEnrichmentOverride,
       }),
     }, { withSession: true })

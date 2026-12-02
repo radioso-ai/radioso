@@ -96,19 +96,19 @@ describe('isPlanUsageMetered', () => {
 describe('largestPlanUsageKind', () => {
   it('returns the kind with the highest count', () => {
     expect(
-      largestPlanUsageKind({ conversation: 40, copilot: 2, test_run: 0.5, pulse_report: 0 }),
+      largestPlanUsageKind({ conversation: 40, copilot: 2, test_run: 0.5, pulse_report: 0, page_read: 0 }),
     ).toBe('conversation')
   })
 
   it('picks the first max on a tie', () => {
     expect(
-      largestPlanUsageKind({ conversation: 5, copilot: 5, test_run: 0, pulse_report: 0 }),
+      largestPlanUsageKind({ conversation: 5, copilot: 5, test_run: 0, pulse_report: 0, page_read: 0 }),
     ).toBe('conversation')
   })
 
   it('returns null when every kind is at zero', () => {
     expect(
-      largestPlanUsageKind({ conversation: 0, copilot: 0, test_run: 0, pulse_report: 0 }),
+      largestPlanUsageKind({ conversation: 0, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 }),
     ).toBeNull()
   })
 })

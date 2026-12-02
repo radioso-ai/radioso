@@ -23,6 +23,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { DocumentDetails, DocumentSourceListItem, DocumentSummary } from '@/lib/api'
+import { pageReadingNote } from '@/lib/document-page-reading'
 import {
   endOfDayIsoFromDateInput,
   isRetrievable,
@@ -172,6 +173,7 @@ export function DocumentEditorPage({
   const sourceName = document.source?.name ?? null
   const sourceUrlRaw = document.metadata?.sourceUrl
   const sourceUrl = typeof sourceUrlRaw === 'string' && sourceUrlRaw.trim().length > 0 ? sourceUrlRaw : null
+  const pageReadingLine = pageReadingNote(document.pageReading)
   const enrichment = document.enrichment ?? null
   const enrichmentRows = enrichment
     ? [
@@ -276,6 +278,9 @@ export function DocumentEditorPage({
               </div>
               {isFailed && document.failureReason ? (
                 <p className="text-sm text-destructive">{document.failureReason}</p>
+              ) : null}
+              {pageReadingLine ? (
+                <p className="text-sm text-muted-foreground">{pageReadingLine}</p>
               ) : null}
               {retryError ? (
                 <p className="text-sm text-destructive">{retryError}</p>

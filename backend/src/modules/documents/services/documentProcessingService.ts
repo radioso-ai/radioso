@@ -61,6 +61,8 @@ import type {
 } from "./documentEnrichmentService.js";
 import { NoopDocumentJobDispatcher, type DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import type { MaterializedDocumentContent } from "./documentSourceContentService.js";
+import type { DocumentPageReadingStagePort } from "./documentPageReadingStage.js";
+import { sameDocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
 import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
 
 interface IngestionSettingsReaderPort {
@@ -72,7 +74,8 @@ interface ChunkingStrategyRegistryPort {
   get(strategyId: ChunkingStrategyId): ChunkingStrategy;
 }
 
-type DocumentProcessingOutcome = "completed" | "stale" | "deleted";
+// `continue`: the page-reading stage spent this run's time with pages left; the job runs again.
+type DocumentProcessingOutcome = "completed" | "stale" | "deleted" | "continue";
 
 // The processing service only needs to create the follow-up enrich job; it never
 // claims or fails jobs (the worker owns that lifecycle). ensureFollowUpJob is
@@ -172,7 +175,7 @@ const enrichmentTraceInput = (result: DocumentEnrichmentStageResult) => {
 export const buildDocumentProcessingTraceAttributes = (
   job: Pick<DocumentProcessingJobRecord, "id" | "workspaceId" | "documentId" | "documentRevision" | "attemptCount" | "status" | "kind">,
   input: {
-    stage?: "claim" | "materialize" | "chunking" | "enrichment" | "embedding" | "storage" | "audit" | "complete";
+    stage?: "claim" | "materialize" | "page_reading" | "chunking" | "enrichment" | "embedding" | "storage" | "audit" | "complete";
     outcome?: DocumentProcessingOutcome | "completed" | "published";
     chunkCount?: number;
     enrichmentStatus?: string;
@@ -231,9 +234,12 @@ export class DocumentProcessingService {
     private readonly telemetry?: Pick<TelemetryService, "emit">,
     // The zone relative dates in a document are read in. Absent means UTC.
     private readonly workspaceTimeZones?: WorkspaceTimeZoneReader,
+    // Reads the tables and figures in a PDF's pages; absent leaves every file's text as parsed.
+    private readonly pageReadingStage?: DocumentPageReadingStagePort,
   ) {}
 
   async process(job: DocumentProcessingJobRecord): Promise<DocumentProcessingOutcome> {
+    const runStartedAt = Date.now();
     return traceActiveSpan("document.processing.process", buildDocumentProcessingTraceAttributes(job), async () => {
       const markedProcessing = await traceActiveSpan("document.processing.claim", buildDocumentProcessingTraceAttributes(job, {
         stage: "claim",
@@ -256,9 +262,14 @@ export class DocumentProcessingService {
         buildDocumentProcessingTraceAttributes(job, { stage: "materialize" }),
         () => this.documentSourceContentService.materialize(markedProcessing),
       );
+      const settings = await this.ingestionSettingsService.getForWorkspace(job.workspaceId);
+      const pageReading = await this.readPages(job, materializedContent, settings, runStartedAt);
+      if (pageReading.kind === "continue") return "continue";
+      const markdownContent = pageReading.kind === "merged" ? pageReading.markdownContent : materializedContent.markdownContent;
       const documentWithContent =
         materializedContent.sourceContent !== markedProcessing.sourceContent ||
-        materializedContent.markdownContent !== markedProcessing.markdownContent
+        markdownContent !== markedProcessing.markdownContent ||
+        !sameDocumentPageReadingReport(pageReading.report, markedProcessing.pageReading)
           ? await traceActiveSpan("document.processing.materialize.store", buildDocumentProcessingTraceAttributes(job, {
               stage: "materialize",
             }), () => this.documentRepository.updateDerivedContentForRevision({
@@ -266,7 +277,8 @@ export class DocumentProcessingService {
               workspaceId: job.workspaceId,
               revision: job.documentRevision,
               sourceContent: materializedContent.sourceContent,
-              markdownContent: materializedContent.markdownContent,
+              markdownContent,
+              pageReading: pageReading.report,
             }))
           : markedProcessing;
 
@@ -279,7 +291,6 @@ export class DocumentProcessingService {
         title: documentWithContent.title,
         content: normalizeMarkdown(documentWithContent.sourceContent),
       });
-      const settings = await this.ingestionSettingsService.getForWorkspace(job.workspaceId);
       // Canonical publication always belongs to the active profile. A pending
       // profile is populated only by generation-pinned embedding_profile jobs.
       const embeddingModel = settings.embeddingModel;
@@ -645,6 +656,26 @@ export class DocumentProcessingService {
         outcome,
       }),
     );
+  }
+
+  /** The page-reading stage between parsing and chunking, traced; without one, the parsed text stands. */
+  private readPages(
+    job: DocumentProcessingJobRecord,
+    content: MaterializedDocumentContent,
+    settings: IngestionSettingsRecord,
+    runStartedAt: number,
+  ) {
+    const stage = this.pageReadingStage;
+    if (!stage) return Promise.resolve({ kind: "unchanged" as const, report: null });
+    return traceActiveSpan("document.processing.page_reading", buildDocumentProcessingTraceAttributes(job, {
+      stage: "page_reading",
+    }), () => stage.run({
+      job,
+      file: content.file ?? null,
+      textLayer: content.sourceContent,
+      enabled: settings.pdfPageReadingEnabled ?? true,
+      runStartedAt,
+    }), (result) => ({ "document.page_reading.result": result.kind }));
   }
 
   // Fetches the document's source row once per job. Its document tags and its

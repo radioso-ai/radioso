@@ -32,7 +32,8 @@ export type AnswerUsageKind =
   | "greeting" // widget greeting on open; free on the conversation meter
   | "copilot_turn" // Ray turn or Ray probe
   | "test_run" // dashboard test chat, workbench replay, eval replay, test execution
-  | "pulse_report"; // Audience Pulse report
+  | "pulse_report" // Audience Pulse report
+  | "page_read"; // a PDF page a model read during document processing
 
 export interface IndexedStorageReservationInput {
   accountId?: string | null;

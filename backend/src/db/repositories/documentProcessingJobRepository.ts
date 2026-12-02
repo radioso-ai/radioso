@@ -105,6 +105,9 @@ export interface DocumentProcessingJobRepositoryPort {
   // completion racing a recovery sweep) is left alone rather than
   // overwritten with "skipped".
   markSkipped(claim: DocumentProcessingJobClaim, reason: string): Promise<void>;
+  // Puts a run that spent its time budget with work left back in the queue, available now, without
+  // spending an attempt; fenced like the terminal writes. False when the claim was lost.
+  requeueToContinue(claim: DocumentProcessingJobClaim): Promise<boolean>;
   // Returns false when the row was no longer "processing" — the run this
   // was failing was not actually dead and already completed it first. The
   // caller must treat false as "leave it alone", not retry the write.
@@ -855,6 +858,10 @@ export class DocumentProcessingJobRepository implements DocumentProcessingJobRep
 
   markSkipped(claim: DocumentProcessingJobClaim, reason: string): Promise<void> {
     return this.outcomes.markSkipped(claim, reason);
+  }
+
+  requeueToContinue(claim: DocumentProcessingJobClaim): Promise<boolean> {
+    return this.outcomes.requeueToContinue(claim);
   }
 
   markFailed(claim: DocumentProcessingJobClaim, errorMessage: string, errorCode: string | null = null): Promise<boolean> {

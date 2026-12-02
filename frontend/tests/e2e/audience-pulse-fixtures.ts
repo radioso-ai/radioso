@@ -1,3 +1,4 @@
+import type { AudiencePulseShareSnapshot } from "@/lib/api-audience-pulse-shares";
 import type {
   AudiencePulseAnswerSummary,
   AudiencePulseContentGap,
@@ -383,6 +384,46 @@ export const quietReport: AudiencePulseHydratedReport = reportFor({
   ],
   dissolved: ["Summer timetable"],
 });
+
+/** What the public share endpoint returns for the busy report: the allow-listed fields, no evidence. */
+export const sharedSnapshot: AudiencePulseShareSnapshot = {
+  version: 1,
+  brand: { name: "Lotus Yoga Studio", hasLogo: true },
+  period: busyReport.period,
+  generatedAt: busyReport.generatedAt,
+  isFirstCensus: busyReport.isFirstCensus,
+  coverage: busyReport.coverage,
+  unclassifiedQuestionCount: busyReport.unclassifiedQuestionCount,
+  weeklyVolume: busyReport.weeklyVolume,
+  summary: busyReport.summary,
+  themes: busyReport.themes.map((theme) => ({
+    id: theme.id,
+    title: theme.title,
+    memberCount: theme.memberCount,
+    previousMemberCount: theme.previousMemberCount,
+    previousShare: theme.previousShare,
+    transition: theme.transition
+      ? { kind: theme.transition.kind, viaCentroidFallback: theme.transition.viaCentroidFallback }
+      : null,
+    share: theme.share,
+    distinctQuestionCount: theme.distinctQuestionCount,
+    weeklyPulse: theme.weeklyPulse,
+    grounding: theme.grounding,
+    answers: theme.answers,
+  })),
+  contentGaps: busyReport.contentGaps
+    .filter((gap) => !gap.dismissedAt)
+    .map(({ themeId, eligibleEvidenceCount, distinctConversationCount }) => ({
+      themeId,
+      eligibleEvidenceCount,
+      distinctConversationCount,
+    })),
+  totals: busyReport.totals,
+  dailyVolume: busyReport.dailyVolume,
+  previousPeriod: busyReport.previousPeriod,
+  channels: busyReport.channels,
+  previousGeneratedAt: busyReport.previousGeneratedAt,
+};
 
 const LIST_STATUSES: ExampleStatus[] = ["answered", "unanswered", "partial", "answered", "not_assessed"];
 

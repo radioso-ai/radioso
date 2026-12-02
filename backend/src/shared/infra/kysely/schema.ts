@@ -503,6 +503,23 @@ export interface AssistantAnswerTriageTransitions {
   workspace_id: string;
 }
 
+export interface AudiencePulseShares {
+  brand_agent_id: string | null;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: string | null;
+  expires_at: Timestamp;
+  id: string;
+  last_viewed_at: Timestamp | null;
+  report_generated_at: Timestamp;
+  revoked_at: Timestamp | null;
+  snapshot: Json;
+  summary_included: boolean;
+  token_hash: string;
+  token_hint: string;
+  view_count: Generated<number>;
+  workspace_id: string;
+}
+
 export interface AudiencePulseSnapshots {
   created_at: Generated<Timestamp>;
   generated_at: Timestamp;
@@ -2453,6 +2470,7 @@ export interface DB {
   assistant_answer_feedback: AssistantAnswerFeedback;
   assistant_answer_triage: AssistantAnswerTriage;
   assistant_answer_triage_transitions: AssistantAnswerTriageTransitions;
+  audience_pulse_shares: AudiencePulseShares;
   audience_pulse_snapshots: AudiencePulseSnapshots;
   audience_pulse_topic_dismissals: AudiencePulseTopicDismissals;
   audience_pulse_topic_drafts: AudiencePulseTopicDrafts;

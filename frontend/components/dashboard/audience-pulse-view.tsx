@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { RefreshCw, Play } from 'lucide-react'
+import { RefreshCw, Play, Share2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -12,6 +12,7 @@ import { ConversationDrawer } from '@/components/dashboard/conversation-drawer'
 import type { SelectedHistoryItem } from '@/components/dashboard/history/history-list'
 import { PulseReport } from '@/components/dashboard/audience-pulse/pulse-report'
 import { formatDay, formatDayMonthTime, formatPeriod } from '@/components/dashboard/audience-pulse/pulse-dates'
+import { ShareDialog } from '@/components/dashboard/audience-pulse/share-dialog'
 import { RefreshBanner, type RefreshState } from '@/components/dashboard/audience-pulse/refresh-banner'
 import {
   followDrawerSelection,
@@ -35,6 +36,7 @@ import {
   writeAudiencePulseDraftSeed,
   type AudiencePulseDraftSeed,
 } from '@/lib/audience-pulse-draft-seed'
+import { useWorkspaceCanManage } from '@/lib/use-workspace-can-manage'
 
 interface AudiencePulseViewProps {
   accountId: string
@@ -62,6 +64,8 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
   const [snapshot, setSnapshot] = useState<SnapshotState>({ kind: 'initial-loading' })
   const [refresh, setRefresh] = useState<RefreshState>({ kind: 'idle' })
   const [lastRefreshEndedAt, setLastRefreshEndedAt] = useState<string | null>(null)
+  const [shareOpen, setShareOpen] = useState(false)
+  const { canManage } = useWorkspaceCanManage()
   // The conversation open over the report. It opens in place, so closing it leaves the report as
   // it was, and its ids never reach a URL.
   const [drawerConversation, setDrawerConversation] = useState<PulseDrawerConversation | null>(null)
@@ -238,6 +242,12 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
           {formatPeriod(snapshot.report.period)} · Updated {formatDayMonthTime(snapshot.report.generatedAt)}
         </span>
       ) : null}
+      {hasSavedReport && canManage ? (
+        <Button type="button" size="sm" variant="outline" onClick={() => setShareOpen(true)}>
+          <Share2 className="mr-2 h-4 w-4" aria-hidden />
+          Share
+        </Button>
+      ) : null}
       <Button
         type="button"
         size="sm"
@@ -273,6 +283,11 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
           canStartDraft={Boolean(workspaceId)}
         />
       </div>
+      {canManage ? <ShareDialog
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+          reportHasSummary={snapshot.kind === 'ready' && Boolean(snapshot.report.summary)}
+        /> : null}
       <ConversationDrawer
         selectedItem={drawerSelectedItem}
         onSelectedItemChange={(next) => setDrawerConversation((current) => followDrawerSelection(current, next))}

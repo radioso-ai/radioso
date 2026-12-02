@@ -4758,6 +4758,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/quality/audience-pulse/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List live Audience Pulse share links
+         * @description Returns the workspace's links that are neither revoked nor expired, newest first. A link's secret is never returned again; each carries a four-character hint. Requires a browser dashboard session and workspace.quality.read.
+         */
+        get: operations["listAudiencePulseShares"];
+        put?: never;
+        /**
+         * Share the saved report by public link
+         * @description Publishes a sanitised snapshot of the latest saved report behind a secret link anyone can open until it expires or is revoked. It never starts a refresh. The snapshot holds counts and topic titles, never visitor text or evidence; the model-written summary is included only when an automated review clears it. The secret is returned once, here. Requires a browser dashboard session and workspace.quality.manage; bearer/API authentication is intentionally not accepted.
+         */
+        post: operations["createAudiencePulseShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quality/audience-pulse/shares/{shareId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an Audience Pulse share link
+         * @description Ends the link at once. A repeated call, or one for a link that already expired, also answers 204. Requires a browser dashboard session and workspace.quality.manage.
+         */
+        delete: operations["revokeAudiencePulseShare"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/audience-pulse-shares/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a shared Audience Pulse report
+         * @description Unauthenticated: the secret in the link alone selects the share. A malformed, unknown, expired or revoked secret answers the same 404. The response is never cached or indexed.
+         */
+        get: operations["getPublicAudiencePulseShare"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/audience-pulse-shares/{token}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a shared report's brand logo
+         * @description Unauthenticated. The logo of the agent that brands the shared page; 404 when the link is not live or the agent has no logo.
+         */
+        get: operations["getPublicAudiencePulseShareLogo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/copilot/availability": {
         parameters: {
             query?: never;
@@ -11756,6 +11840,166 @@ export interface components {
         };
         AudiencePulseRefreshStatusResponse: {
             pending: boolean;
+        };
+        /** @description A sanitised copy of one saved Audience Pulse report: counts, audited topic titles and at most one audited summary. It carries no visitor text, no evidence, no recommendations and no conversation identifiers. */
+        AudiencePulseShareSnapshot: {
+            /** @enum {number} */
+            version: 1;
+            brand: {
+                name: string;
+                hasLogo: boolean;
+            } | null;
+            period: {
+                /** Format: date-time */
+                start: string;
+                /** Format: date-time */
+                end: string;
+            };
+            /** Format: date-time */
+            generatedAt: string;
+            isFirstCensus: boolean;
+            coverage: {
+                populationSize: number;
+                sampleSize: number;
+                sampled: boolean;
+                facetReadyQuestionCount: number;
+            };
+            unclassifiedQuestionCount: number;
+            weeklyVolume: {
+                /** Format: date-time */
+                weekStart: string;
+                visitorQuestionCount: number;
+                conversationCount: number;
+            }[];
+            summary?: string;
+            themes: {
+                id: string;
+                title: string;
+                memberCount: number;
+                previousMemberCount: number | null;
+                previousShare: number | null;
+                transition: {
+                    /** @enum {string} */
+                    kind: "survived" | "split" | "merged" | "emerged" | "dissolved";
+                    viaCentroidFallback: boolean;
+                } | null;
+                share: number;
+                distinctQuestionCount: number;
+                weeklyPulse: {
+                    /** Format: date-time */
+                    weekStart: string;
+                    count: number;
+                }[];
+                grounding: {
+                    grounded: number;
+                    degraded: number;
+                    noSupport: number;
+                    unknown: number;
+                    contentGapEligible: number;
+                };
+                answers: {
+                    answered: number;
+                    partial: number;
+                    unanswered: number;
+                    unclear: number;
+                    outOfScope: number;
+                    notAssessed: number;
+                };
+            }[];
+            contentGaps: {
+                themeId: string;
+                eligibleEvidenceCount: number;
+                distinctConversationCount: number;
+            }[];
+            totals?: {
+                questionCount: number;
+                answers: {
+                    answered: number;
+                    partial: number;
+                    unanswered: number;
+                    unclear: number;
+                    outOfScope: number;
+                    notAssessed: number;
+                };
+                contentGapEligibleCount: number;
+                conversationCount: number;
+                unclassified: {
+                    questionCount: number;
+                    answers: {
+                        answered: number;
+                        partial: number;
+                        unanswered: number;
+                        unclear: number;
+                        outOfScope: number;
+                        notAssessed: number;
+                    };
+                    contentGapEligibleCount: number;
+                };
+            };
+            dailyVolume?: {
+                /** Format: date */
+                day: string;
+                questionCount: number;
+                conversationCount: number;
+                answeredCount: number;
+                contentGapEligibleCount: number;
+            }[];
+            previousPeriod?: {
+                period: {
+                    /** Format: date-time */
+                    start: string;
+                    /** Format: date-time */
+                    end: string;
+                };
+                questionCount: number;
+                conversationCount: number;
+                answeredCount: number;
+                contentGapEligibleCount: number;
+            } | null;
+            channels?: {
+                channel: string | null;
+                questionCount: number;
+                answeredCount: number;
+                contentGapEligibleCount: number;
+            }[];
+            previousGeneratedAt?: string | null;
+        };
+        AudiencePulseShareSummary: {
+            /** Format: uuid */
+            id: string;
+            tokenHint: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            viewCount: number;
+            lastViewedAt: string | null;
+            reportPeriod: {
+                /** Format: date-time */
+                start: string;
+                /** Format: date-time */
+                end: string;
+            };
+            /** Format: date-time */
+            reportGeneratedAt: string;
+            summaryIncluded: boolean;
+        };
+        AudiencePulseShareCreateRequest: {
+            expiresInDays?: 7 | 30 | 90;
+        };
+        AudiencePulseShareCreateResponse: {
+            token: string;
+            share: components["schemas"]["AudiencePulseShareSummary"];
+        };
+        AudiencePulseShareListResponse: {
+            shares: components["schemas"]["AudiencePulseShareSummary"][];
+        };
+        AudiencePulsePublicShareResponse: {
+            /** Format: date-time */
+            sharedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            report: components["schemas"]["AudiencePulseShareSnapshot"];
         };
         /** @enum {string} */
         WorkspaceInvalidationKind: "document.status_changed" | "crawl.status_changed" | "crawl.progress" | "conversation.created" | "conversation.turn_committed" | "conversation.contact_delivery_changed" | "conversation.ownership_changed" | "conversation.deleted" | "search.created" | "hitl.decision_created" | "hitl.decision_resolved" | "quality.feedback_changed" | "quality.triage_changed";
@@ -33737,6 +33981,266 @@ export interface operations {
             };
             /** @description The topic, or the document, is not in the selected workspace */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listAudiencePulseShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Live share links */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudiencePulseShareListResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.read */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    createAudiencePulseShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AudiencePulseShareCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The link's secret and its summary */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudiencePulseShareCreateResponse"];
+                };
+            };
+            /** @description Request validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.manage */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No saved report to share (AUDIENCE_PULSE_NOT_GENERATED) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description AUDIENCE_PULSE_SHARE_LIMIT_REACHED when the workspace holds 20 live links, or AUDIENCE_PULSE_SHARE_REPORT_OUTDATED when the saved report predates sharing */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Share creation rate exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    revokeAudiencePulseShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked; a repeated call also answers 204 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed share id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.manage */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The link is not in the selected workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPublicAudiencePulseShare: {
+        parameters: {
+            query?: {
+                /** @description `true` marks a read that is not a viewer opening the page, such as a link preview image; it does not count as a view. */
+                preview?: "true" | "false";
+            };
+            header?: never;
+            path: {
+                /** @description The secret from the share link. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shared snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudiencePulsePublicShareResponse"];
+                };
+            };
+            /** @description The link is malformed, unknown, expired or revoked */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Public read rate exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPublicAudiencePulseShareLogo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The secret from the share link. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Logo image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/jpeg": string;
+                    "image/webp": string;
+                    "image/gif": string;
+                };
+            };
+            /** @description The link is not live, or its agent has no logo */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Public read rate exceeded */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

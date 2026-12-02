@@ -227,6 +227,9 @@ const declarations: readonly PolicyDeclaration[] = [
   sessionOnly("DELETE", "/api/v1/quality/audience-pulse/topics/:topicId/dismissal", "workspace.quality.manage"),
   // The route also requires workspace.documents.manage for the document it names.
   sessionOnly("POST", "/api/v1/quality/audience-pulse/topics/:topicId/drafts", "workspace.quality.manage"),
+  sessionOnly("POST", "/api/v1/quality/audience-pulse/shares", "workspace.quality.manage"),
+  sessionOnly("GET", "/api/v1/quality/audience-pulse/shares", "workspace.quality.read"),
+  sessionOnly("DELETE", "/api/v1/quality/audience-pulse/shares/:shareId", "workspace.quality.manage"),
 
   ...["/snapshots", "/cases", "/cases/run", "/cases/:id/runs", "/runs"]
     .map((path) => allow("POST", `/api/v1/evals${path}`, "workspace.retrieval.query")),

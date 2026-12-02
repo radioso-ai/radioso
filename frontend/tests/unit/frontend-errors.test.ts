@@ -67,6 +67,7 @@ describe('frontend error reporting', () => {
     expect(sanitizeFrontendErrorPath('/invite/super-secret-token?token=secret')).toBe('/invite/[token]')
     expect(sanitizeFrontendErrorPath('https://app.example/embed-frame')).toBe('/embed-frame')
     expect(sanitizeFrontendErrorPath('https://app.example/embed/embed-token#secret')).toBe('/embed/[token]')
+    expect(sanitizeFrontendErrorPath('https://app.example/pulse/abc_DEF-123?x=1')).toBe('/pulse/[token]')
     expect(serializeFrontendThrowable('plain failure')).toEqual({
       errorClass: 'string',
       message: 'plain failure',

@@ -580,3 +580,29 @@
     transition: none;
   }
 }
+
+/* Printing is always light: a dark-mode viewer saving a report as PDF gets ink on paper, not a dark page. */
+@page {
+  margin: 14mm;
+}
+
+@media print {
+  .dark {
+    --background: #ffffff;
+    --foreground: #142317;
+    --card: #ffffff;
+    --card-foreground: #142317;
+    --muted: #e8eae8;
+    --muted-foreground: #5f6560;
+    --border: #d4d8d4;
+    --chart-4: #142317;
+    --chart-5: #f9f9f7;
+    color-scheme: light;
+  }
+
+  body {
+    background: #ffffff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

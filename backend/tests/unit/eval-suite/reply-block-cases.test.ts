@@ -9,6 +9,7 @@ import {
 import {
   conversationQualityCases,
   GUEST_HOUSE_DOC_ID,
+  HARBOUR_FERRY_DOC_ID,
   HIKING_BOOK_DOC_IDS,
   replyBlockImages,
   RETURNS_POLICY_DOC_ID,
@@ -140,6 +141,29 @@ describe("reply block cases on the deterministic harness", () => {
     const scored = await scoreObservedOutput(guestHouseCase.assertions, await harness.port.run(guestHouseCase), scoreContext(guestHouseCase.query));
 
     expect(scored.verdicts.map((verdict) => verdict.status)).toEqual(["pass", "pass"]);
+  });
+
+  it.each([
+    { id: "reply-blocks-guest-house-fact-shows-photos", documentId: GUEST_HOUSE_DOC_ID, answer: "The guest house has six bedrooms, each with a view over the valley[[1]]." },
+    { id: "reply-blocks-book-fact-shows-cover", documentId: HIKING_BOOK_DOC_IDS[1], answer: "Hut to Hut: Ten Classic Treks has 312 pages[[1]]." },
+    { id: "reply-blocks-undescribed-photo-shows", documentId: HARBOUR_FERRY_DOC_ID, answer: "The harbour ferry carries forty passengers[[1]]." },
+  ])("passes $id on the full answer with a picture from its page, and fails it on the answer alone", async ({ id, documentId, answer }) => {
+    const factCase = conversationQualityCases.find((evalCase) => evalCase.id === id)!;
+    const run = async (images: string[]) => {
+      const harness = conversationQualityChatHarness({
+        reply: canonicalAnswerEnvelope({
+          coverage: "answered_sufficient_evidence", requestFocus: "a fact", outcome: "answer", answer, claims: [[1]], grounding: "grounded",
+          present: { images, caption: "From the page" },
+        }),
+        retrievedDocumentIds: [documentId],
+        documentImages: imagesFor([documentId]),
+      });
+      const output = await harness.port.run(factCase);
+      return (await scoreObservedOutput(factCase.assertions, output, scoreContext(factCase.query))).verdicts.map((verdict) => verdict.status);
+    };
+
+    expect(await run(["m1"])).toEqual(["pass", "pass", "pass"]);
+    expect(await run([])).toEqual(["pass", "fail", "pass"]);
   });
 
   it("passes the returns policy case when the model shows no picture, and fails it when it shows the policy page's", async () => {

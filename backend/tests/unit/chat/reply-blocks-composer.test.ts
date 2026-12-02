@@ -172,7 +172,7 @@ describe("reply blocks on the grounded answer", () => {
     expect(presented.replyBlocks?.stored[0]).not.toHaveProperty("buttonLabels");
     const present = (inputs[0]?.generation?.responseFormat?.schema as { properties: Record<string, { properties: Record<string, unknown> }> })
       .properties.present;
-    expect(Object.keys(present?.properties ?? {})).toEqual(["images", "caption", "selection", "selectLabel", "openLabel"]);
+    expect(Object.keys(present?.properties ?? {})).toEqual(["subject", "images", "caption", "selection", "selectLabel", "openLabel"]);
     expect(inputs[0]?.prompt).toContain("Button labels");
   });
 
@@ -204,6 +204,14 @@ describe("reply blocks on the grounded answer", () => {
 
     expect(metricWrites).toContainEqual({ name: "reply_blocks_emitted_total", labels: { layout: "carousel", channel: "website_embed", source: "evidence" } });
     expect(metricWrites).toContainEqual({ name: "reply_block_items_dropped_total", labels: { reason: "unknown_handle" } });
+  });
+
+  it("shows only the pictures of Results the answer cites", async () => {
+    const { composer } = buildComposer(envelope({ answer: "We carry a guide to alpine flowers[[1]].", claims: [[1]] }));
+
+    const presented = await composer.composeAnswer(session(), "Do you have a guide to alpine flowers?", "en", undefined);
+
+    expect(presented.replyBlocks?.stored[0]?.items.map((item) => item.key)).toEqual(["cover-1"]);
   });
 
   it("returns no block when the model picks none", async () => {

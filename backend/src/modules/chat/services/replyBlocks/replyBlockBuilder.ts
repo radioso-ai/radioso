@@ -10,7 +10,7 @@ import type { PresentHead, PresentSelection } from "./presentHead.js";
 import type { LedgerEntry, TurnImageLedger } from "./turnImageLedger.js";
 
 /** Why a handle the model named did not become an item. */
-export type ReplyBlockDropReason = "unknown_handle" | "duplicate_handle" | "over_limit";
+export type ReplyBlockDropReason = "unknown_handle" | "uncited_result" | "main_picture_off_subject" | "duplicate_handle" | "over_limit";
 
 interface ReplyBlockBuild {
   block: StoredReplyBlock | null;
@@ -76,11 +76,16 @@ const layoutFor = (entries: readonly LedgerEntry[], declared: readonly ReplyBloc
 /**
  * Builds the reply block the model's `present` head asks for. Every item comes from this turn's
  * ledger, so a block can only show an image the turn's evidence carried: a handle the ledger does
- * not hold is dropped, and no model-written URL or title is ever used.
+ * not hold is dropped, and no model-written URL or title is ever used. A picture shows only beside
+ * an answer that cites its Result, so one from a Result the answer did not use is dropped too, and
+ * no main picture shows beside an answer the model said is about a policy or a procedure: a page's
+ * own picture shows the item or place it is about, never how a rule works.
  */
 export const buildReplyBlock = (input: {
   head: PresentHead;
   ledger: TurnImageLedger;
+  /** The Result numbers the answer's claims cite. */
+  citedResults: ReadonlySet<number>;
   layouts: readonly ReplyBlockLayout[];
 }): ReplyBlockBuild => {
   const picked: LedgerEntry[] = [];
@@ -90,6 +95,10 @@ export const buildReplyBlock = (input: {
     const entry = handle ? input.ledger.entry(handle) : undefined;
     if (!entry) {
       dropped.push("unknown_handle");
+    } else if (!input.citedResults.has(entry.resultNumber)) {
+      dropped.push("uncited_result");
+    } else if (entry.role === "primary" && input.head.subject === "policy_or_procedure") {
+      dropped.push("main_picture_off_subject");
     } else if (picked.includes(entry)) {
       dropped.push("duplicate_handle");
     } else if (picked.length >= REPLY_BLOCK_LIMITS.items) {

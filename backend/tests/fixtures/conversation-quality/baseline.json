@@ -328,18 +328,18 @@
       "samples": 5
     },
     "reply-blocks-guest-house-photos": {
-      "status": "fail",
-      "passRate": 0.4,
+      "status": "pass",
+      "passRate": 1,
       "samples": 5
     },
     "reply-blocks-hiking-books": {
-      "status": "fail",
-      "passRate": 0.6,
+      "status": "pass",
+      "passRate": 1,
       "samples": 5
     },
     "reply-blocks-returns-policy-no-pictures": {
-      "status": "fail",
-      "passRate": 0.8,
+      "status": "pass",
+      "passRate": 1,
       "samples": 5
     },
     "reply-blocks-unanswered-no-pictures": {
@@ -496,6 +496,21 @@
       "status": "pass",
       "passRate": 1,
       "samples": 1
+    },
+    "reply-blocks-book-fact-shows-cover": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "reply-blocks-guest-house-fact-shows-photos": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "reply-blocks-undescribed-photo-shows": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
     },
     "pdf-figure-answer-only-in-screenshot": {
       "status": "pass",

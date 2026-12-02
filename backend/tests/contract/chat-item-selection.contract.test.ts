@@ -35,6 +35,7 @@ const scriptedGateway = () => {
       ? envelope({ answer: "That guide covers the northern ridges[[1]]." })
       : envelope({
           answer: "We carry two hiking guides[[1]].",
+          claims: [[1, 2]],
           present: { images: ["m1", "m2"], caption: "Two hiking guides", selection: "single" },
         });
   };

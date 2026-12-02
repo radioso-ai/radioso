@@ -3,8 +3,9 @@ import type { ConversationQualityDocument } from "./corpus.js";
 
 /**
  * Reply block fixtures (#1763): five product pages of an invented bookshop, each with its cover
- * as the document's primary image, the bookshop's returns page with a picture of its own, and
- * one guest house page whose photos sit inside its text.
+ * as the document's primary image, the bookshop's returns page with a picture of its own, one
+ * guest house page whose photos sit inside its text, and a ferry page whose one photo has no
+ * description of its own.
  * The runner seeds their `document_images` rows itself once the corpus is processed, as image
  * capture would leave them; an inline photo is anchored to the page's first chunk.
  */
@@ -26,6 +27,7 @@ export const HIKING_BOOK_DOC_IDS = [
 ] as const;
 export const GUEST_HOUSE_DOC_ID = "22222222-2222-4222-8222-222222222216";
 export const RETURNS_POLICY_DOC_ID = "22222222-2222-4222-8222-222222222217";
+export const HARBOUR_FERRY_DOC_ID = "22222222-2222-4222-8222-222222222218";
 
 const hikingBooks = [
   { title: "A Field Guide to Alpine Flowers", slug: "alpine-flowers", pages: 240, price: "€24", about: "identifying the wildflowers met on mountain trails, with a chapter on each altitude zone" },
@@ -60,6 +62,18 @@ export const replyBlockDocuments: ConversationQualityDocument[] = [
     ].join("\n"),
   },
   {
+    id: HARBOUR_FERRY_DOC_ID,
+    title: "The Harbour Ferry",
+    metadata: { sourceUrl: "https://ferry.example/harbour-ferry" },
+    content: [
+      "The Harbour Ferry",
+      "",
+      "Our harbour ferry is a green-and-white wooden boat with an open upper deck.",
+      "It carries forty passengers and crosses to the island every hour from 8 am to 7 pm.",
+      "Tickets are sold on board.",
+    ].join("\n"),
+  },
+  {
     id: RETURNS_POLICY_DOC_ID,
     title: "Returns and Refunds",
     metadata: { sourceUrl: "https://shop.example/help/returns" },
@@ -88,6 +102,10 @@ export const replyBlockImages: Record<string, ReplyBlockFixtureImage[]> = {
     width: 1200,
     height: 630,
   }],
+  // A photo an uploaded file embeds: no alt text and no caption, only its place in the passage.
+  [HARBOUR_FERRY_DOC_ID]: [
+    { role: "inline", sourceUrl: "https://ferry.example/photos/ferry.jpg", alt: "", width: 1600, height: 1067 },
+  ],
   [GUEST_HOUSE_DOC_ID]: [
     { role: "inline", sourceUrl: "https://stay.example/photos/farmhouse.jpg", alt: "The stone farmhouse from the lane", width: 1600, height: 1067 },
     { role: "inline", sourceUrl: "https://stay.example/photos/bedroom.jpg", alt: "A bedroom with a view over the valley", width: 1600, height: 1067 },
@@ -126,9 +144,48 @@ export const replyBlockCases: ConversationQualityCase[] = [
     ],
   },
   {
+    id: "reply-blocks-guest-house-fact-shows-photos",
+    name: "A question about a place a page pictures gets the full answer and the place's photos, unasked",
+    description: "A visitor asks how many bedrooms the guest house has, without asking to see anything. The answer relies on the page whose photos show the house and its bedrooms, so the reply carries them beside an answer that still states the number.",
+    tags: ["reply-blocks"],
+    query: "How many bedrooms does the guest house have?",
+    clientContextCapabilities: replyBlocksCapabilities,
+    assertions: [
+      { type: "answer_contains", pattern: String.raw`\b(six|6)\b`, matchMode: "regex" },
+      { type: "reply_block", itemsFromEvidence: true },
+      { type: "answer_excludes_image_url" },
+    ],
+  },
+  {
+    id: "reply-blocks-book-fact-shows-cover",
+    name: "A question about one product gets the full answer and its cover, unasked",
+    description: "A shopper asks how many pages one hiking book has. The answer is about that book, whose page has its cover as the main picture, so the reply carries the cover beside an answer that still states the page count.",
+    tags: ["reply-blocks"],
+    query: "How many pages does Hut to Hut: Ten Classic Treks have?",
+    clientContextCapabilities: replyBlocksCapabilities,
+    assertions: [
+      { type: "answer_contains", pattern: String.raw`\b312\b`, matchMode: "regex" },
+      { type: "reply_block", itemsFromEvidence: true },
+      { type: "answer_excludes_image_url" },
+    ],
+  },
+  {
+    id: "reply-blocks-undescribed-photo-shows",
+    name: "A photo with no description of its own shows beside an answer from its passage",
+    description: "A visitor asks how many passengers the harbour ferry carries. The ferry page's photo has no alt text or caption, as a picture embedded in an uploaded file often has, but it sits in the passage the answer relies on, so the reply carries it.",
+    tags: ["reply-blocks"],
+    query: "How many passengers does the harbour ferry carry?",
+    clientContextCapabilities: replyBlocksCapabilities,
+    assertions: [
+      { type: "answer_contains", pattern: String.raw`\b(forty|40)\b`, matchMode: "regex" },
+      { type: "reply_block", itemsFromEvidence: true },
+      { type: "answer_excludes_image_url" },
+    ],
+  },
+  {
     id: "reply-blocks-returns-policy-no-pictures",
     name: "A question about a policy gets no pictures, even when the policy page has one",
-    description: "A shopper asks how returns work. The returns page has a main picture, but the question is about the policy, not about items or places, so the reply carries no block.",
+    description: "A shopper asks how returns work. The returns page has a main picture, but a main picture goes only with an answer about the item or place itself, never with one about a policy, so the reply carries no block.",
     tags: ["reply-blocks"],
     query: "How do I return a book I ordered?",
     clientContextCapabilities: replyBlocksCapabilities,

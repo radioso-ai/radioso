@@ -35,6 +35,7 @@ export {
 export { conversationQualityCases } from "./cases.js";
 export {
   GUEST_HOUSE_DOC_ID,
+  HARBOUR_FERRY_DOC_ID,
   HIKING_BOOK_DOC_IDS,
   replyBlockImages,
   replyBlocksCapabilities,

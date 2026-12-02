@@ -24,7 +24,7 @@ describe("present head", () => {
     expect(present.type).toBe("object");
     expect(present.additionalProperties).toBe(false);
     expect(present.required).toEqual(Object.keys(present.properties));
-    expect(Object.keys(present.properties)).toEqual(["images", "caption", "selection"]);
+    expect(Object.keys(present.properties)).toEqual(["subject", "images", "caption", "selection"]);
     expect(present.properties.images?.items?.type).toBe("string");
     expect(present.properties.images?.items).not.toHaveProperty("enum");
     expect(present.properties.caption?.maxLength).toBe(120);
@@ -36,7 +36,15 @@ describe("present head", () => {
       images: ["m2", " [m1] "],
       caption: "Hiking guides",
       selection: "single",
+      subject: "items_or_places",
     });
+  });
+
+  it("reads what the request is about, and a missing or unknown subject as items or places", () => {
+    const subjectOf = (subject: unknown) => readPresentHead({ [PRESENT_FIELD]: { subject, images: [], caption: "None", selection: "none" } })?.subject;
+
+    expect(subjectOf("policy_or_procedure")).toBe("policy_or_procedure");
+    for (const subject of [undefined, "weather", 1]) expect(subjectOf(subject)).toBe("items_or_places");
   });
 
   it("reads a missing or unknown selection as none, so the cards are only shown", () => {

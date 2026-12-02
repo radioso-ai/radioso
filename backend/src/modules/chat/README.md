@@ -203,11 +203,16 @@ stores the message under one (Test Chat does), and a fresh id otherwise.
   images under per-turn handles (`turnImageLedger.ts`), the Result images section
   of the prompt, and the `present` field (`presentHead.ts`), which the composer
   merges ahead of `answer` with `mergeAnswerSchemaExtensions`, so the model picks
-  the pictures before it writes a short lead around them. Without the setting,
+  the pictures before it writes the answer: a short lead when they show several
+  items it would otherwise list, the answer it would write anyway when they
+  illustrate it. It picks any picture that shows what the answer is about,
+  asked for or not. Without the setting,
   the capability, or a stored image, nothing is read and the prompt and schema
   are what they would be without reply blocks (`tests/fixtures/reply-blocks/`
   holds the golden). `replyBlockBuilder.ts` builds the block from the handles the
-  model picked and nothing else it wrote: an unknown handle is dropped, titles and
+  model picked and nothing else it wrote: an unknown handle, a picture from a
+  Result the envelope's `claims` do not cite, and a main picture when the head's
+  `subject` says the request is about a policy or a procedure, are dropped, titles and
   links come from the content, and the layout follows from the images' roles. The
   block is stored on the assistant message (`metadata.blocks`) with image ids;
   `ReplyImageUrls`, which composition builds on the public backend address, turns

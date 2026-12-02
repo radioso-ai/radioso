@@ -103,14 +103,16 @@ describe("share snapshot projection", () => {
     const snapshot = projectShareSnapshot({ report: sourceReport(), brand: BRAND, summaryCleared: true });
 
     expect(Object.keys(snapshot).sort()).toEqual([
-      "brand", "channels", "contentGaps", "coverage", "dailyVolume", "dissolvedTopics", "generatedAt",
+      "brand", "channels", "contentGaps", "coverage", "dailyVolume", "generatedAt",
       "isFirstCensus", "period", "previousGeneratedAt", "previousPeriod", "summary", "themes", "totals",
       "unclassifiedQuestionCount", "version", "weeklyVolume",
     ]);
     expect(Object.keys(snapshot.themes[0]).sort()).toEqual([
-      "answers", "description", "distinctQuestionCount", "grounding", "id", "memberCount", "previousMemberCount",
+      "answers", "distinctQuestionCount", "grounding", "id", "memberCount", "previousMemberCount",
       "previousShare", "share", "title", "transition", "weeklyPulse",
     ]);
+    expect(snapshot).not.toHaveProperty("dissolvedTopics");
+    expect(snapshot.themes[0]).not.toHaveProperty("description");
     expect(snapshot.themes[0].transition).toEqual({ kind: "survived", viaCentroidFallback: false });
     expect(snapshot.brand).toEqual(BRAND);
     expect(snapshot.version).toBe(1);
@@ -160,7 +162,7 @@ describe("share eligibility and expiry", () => {
   it("refuses a report whose topic ids are not UUIDs", () => {
     expect(isShareableReport(sourceReport())).toBe(true);
     expect(isShareableReport({ ...sourceReport(), themes: [{ ...sourceReport().themes[0], id: "theme-1" }] })).toBe(false);
-    expect(isShareableReport({ ...sourceReport(), dissolvedTopics: [{ id: "old", title: "x" }] })).toBe(false);
+    expect(isShareableReport({ ...sourceReport(), dissolvedTopics: [{ id: "old" }] })).toBe(false);
   });
 
   it("offers 7, 30 and 90 days, defaulting to 30, with a cap of 20 live links", () => {

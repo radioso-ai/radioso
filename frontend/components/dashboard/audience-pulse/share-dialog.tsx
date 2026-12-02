@@ -60,7 +60,15 @@ function ShareRow({ share, onRevoke }: { share: AudiencePulseShareSummary; onRev
 }
 
 /** Creates, lists and revokes the public links to the saved report. A new link's token is shown once. */
-export function ShareDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function ShareDialog({
+  open,
+  onOpenChange,
+  reportHasSummary,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  reportHasSummary: boolean
+}) {
   const [shares, setShares] = useState<AudiencePulseShareSummary[] | null>(null)
   const [expiresInDays, setExpiresInDays] = useState<AudiencePulseShareExpiryDays>(DEFAULT_SHARE_EXPIRY_DAYS)
   const [creating, setCreating] = useState(false)
@@ -158,9 +166,9 @@ export function ShareDialog({ open, onOpenChange }: { open: boolean; onOpenChang
             <div className="space-y-2" data-testid="audience-pulse-share-created">
               <CopyValueField value={created.url} ariaLabel="Copy link" />
               <p className="text-xs text-muted-foreground">Copy it now. The full link isn&apos;t shown again.</p>
-              {created.summaryIncluded ? null : (
+              {reportHasSummary && !created.summaryIncluded ? (
                 <p className="text-xs text-muted-foreground">The written summary was left out of this link.</p>
-              )}
+              ) : null}
             </div>
           ) : null}
 

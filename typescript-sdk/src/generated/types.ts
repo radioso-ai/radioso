@@ -11834,7 +11834,6 @@ export interface components {
             themes: {
                 id: string;
                 title: string;
-                description: string;
                 memberCount: number;
                 previousMemberCount: number | null;
                 previousShare: number | null;
@@ -11865,10 +11864,6 @@ export interface components {
                     outOfScope: number;
                     notAssessed: number;
                 };
-            }[];
-            dissolvedTopics: {
-                id: string;
-                title: string;
             }[];
             contentGaps: {
                 themeId: string;
@@ -11963,133 +11958,7 @@ export interface components {
             sharedAt: string;
             /** Format: date-time */
             expiresAt: string;
-            report: {
-                /** @enum {number} */
-                version: 1;
-                brand: {
-                    name: string;
-                    hasLogo: boolean;
-                } | null;
-                period: {
-                    /** Format: date-time */
-                    start: string;
-                    /** Format: date-time */
-                    end: string;
-                };
-                /** Format: date-time */
-                generatedAt: string;
-                isFirstCensus: boolean;
-                coverage: {
-                    populationSize: number;
-                    sampleSize: number;
-                    sampled: boolean;
-                    facetReadyQuestionCount: number;
-                };
-                unclassifiedQuestionCount: number;
-                weeklyVolume: {
-                    /** Format: date-time */
-                    weekStart: string;
-                    visitorQuestionCount: number;
-                    conversationCount: number;
-                }[];
-                summary?: string;
-                themes: {
-                    id: string;
-                    title: string;
-                    description: string;
-                    memberCount: number;
-                    previousMemberCount: number | null;
-                    previousShare: number | null;
-                    transition: {
-                        /** @enum {string} */
-                        kind: "survived" | "split" | "merged" | "emerged" | "dissolved";
-                        viaCentroidFallback: boolean;
-                    } | null;
-                    share: number;
-                    distinctQuestionCount: number;
-                    weeklyPulse: {
-                        /** Format: date-time */
-                        weekStart: string;
-                        count: number;
-                    }[];
-                    grounding: {
-                        grounded: number;
-                        degraded: number;
-                        noSupport: number;
-                        unknown: number;
-                        contentGapEligible: number;
-                    };
-                    answers: {
-                        answered: number;
-                        partial: number;
-                        unanswered: number;
-                        unclear: number;
-                        outOfScope: number;
-                        notAssessed: number;
-                    };
-                }[];
-                dissolvedTopics: {
-                    id: string;
-                    title: string;
-                }[];
-                contentGaps: {
-                    themeId: string;
-                    eligibleEvidenceCount: number;
-                    distinctConversationCount: number;
-                }[];
-                totals?: {
-                    questionCount: number;
-                    answers: {
-                        answered: number;
-                        partial: number;
-                        unanswered: number;
-                        unclear: number;
-                        outOfScope: number;
-                        notAssessed: number;
-                    };
-                    contentGapEligibleCount: number;
-                    conversationCount: number;
-                    unclassified: {
-                        questionCount: number;
-                        answers: {
-                            answered: number;
-                            partial: number;
-                            unanswered: number;
-                            unclear: number;
-                            outOfScope: number;
-                            notAssessed: number;
-                        };
-                        contentGapEligibleCount: number;
-                    };
-                };
-                dailyVolume?: {
-                    /** Format: date */
-                    day: string;
-                    questionCount: number;
-                    conversationCount: number;
-                    answeredCount: number;
-                    contentGapEligibleCount: number;
-                }[];
-                previousPeriod?: {
-                    period: {
-                        /** Format: date-time */
-                        start: string;
-                        /** Format: date-time */
-                        end: string;
-                    };
-                    questionCount: number;
-                    conversationCount: number;
-                    answeredCount: number;
-                    contentGapEligibleCount: number;
-                } | null;
-                channels?: {
-                    channel: string | null;
-                    questionCount: number;
-                    answeredCount: number;
-                    contentGapEligibleCount: number;
-                }[];
-                previousGeneratedAt?: string | null;
-            };
+            report: components["schemas"]["AudiencePulseShareSnapshot"];
         };
         /** @enum {string} */
         WorkspaceInvalidationKind: "document.status_changed" | "crawl.status_changed" | "crawl.progress" | "conversation.created" | "conversation.turn_committed" | "conversation.contact_delivery_changed" | "conversation.ownership_changed" | "conversation.deleted" | "search.created" | "hitl.decision_created" | "hitl.decision_resolved" | "quality.feedback_changed" | "quality.triage_changed";

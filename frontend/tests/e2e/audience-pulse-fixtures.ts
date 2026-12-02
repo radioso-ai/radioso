@@ -398,7 +398,6 @@ export const sharedSnapshot: AudiencePulseShareSnapshot = {
   themes: busyReport.themes.map((theme) => ({
     id: theme.id,
     title: theme.title,
-    description: theme.description,
     memberCount: theme.memberCount,
     previousMemberCount: theme.previousMemberCount,
     previousShare: theme.previousShare,
@@ -411,7 +410,6 @@ export const sharedSnapshot: AudiencePulseShareSnapshot = {
     grounding: theme.grounding,
     answers: theme.answers,
   })),
-  dissolvedTopics: busyReport.dissolvedTopics,
   contentGaps: busyReport.contentGaps
     .filter((gap) => !gap.dismissedAt)
     .map(({ themeId, eligibleEvidenceCount, distinctConversationCount }) => ({

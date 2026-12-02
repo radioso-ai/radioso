@@ -40,7 +40,6 @@ const periodTotals = {
 const shareTheme = z.object({
   id: z.string(),
   title: z.string(),
-  description: z.string(),
   memberCount: count,
   previousMemberCount: count.nullable(),
   previousShare: z.number().min(0).max(1).nullable(),
@@ -81,7 +80,6 @@ export const audiencePulseShareSnapshotSchema = z.object({
   }).strict()),
   summary: z.string().optional(),
   themes: z.array(shareTheme),
-  dissolvedTopics: z.array(z.object({ id: z.string(), title: z.string() }).strict()),
   contentGaps: z.array(z.object({
     themeId: z.string(),
     eligibleEvidenceCount: count,
@@ -118,10 +116,11 @@ type ShareSourceReport =
   & Pick<
     AudiencePulseShareSnapshot,
     | "period" | "generatedAt" | "isFirstCensus" | "coverage" | "weeklyVolume" | "unclassifiedQuestionCount"
-    | "dissolvedTopics" | "totals" | "dailyVolume" | "previousPeriod" | "channels" | "previousGeneratedAt"
+    | "totals" | "dailyVolume" | "previousPeriod" | "channels" | "previousGeneratedAt"
   >
   & {
     summary?: string;
+    dissolvedTopics: Array<{ id: string }>;
     themes: ShareSnapshotTheme[];
     contentGaps: Array<ShareSnapshotContentGap & { dismissedAt: string | null }>;
   };
@@ -166,7 +165,6 @@ export const projectShareSnapshot = (input: {
     themes: report.themes.map((theme) => ({
       id: theme.id,
       title: theme.title,
-      description: theme.description,
       memberCount: theme.memberCount,
       previousMemberCount: theme.previousMemberCount,
       previousShare: theme.previousShare,
@@ -179,7 +177,6 @@ export const projectShareSnapshot = (input: {
       grounding: pickGrounding(theme.grounding),
       answers: pickAnswers(theme.answers),
     })),
-    dissolvedTopics: report.dissolvedTopics.map((topic) => ({ id: topic.id, title: topic.title })),
     contentGaps: report.contentGaps
       .filter((gap) => gap.dismissedAt === null && themeIds.has(gap.themeId))
       .map((gap) => ({

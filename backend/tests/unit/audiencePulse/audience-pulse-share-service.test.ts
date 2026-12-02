@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type {
   AudiencePulseHydratedReport,
@@ -65,7 +65,8 @@ class FakeStore implements AudiencePulseShareStore {
       summaryIncluded: input.summaryIncluded,
     };
   }
-  async listLive() { return []; }
+  liveCount = 0;
+  async listLive() { return Array.from({ length: this.liveCount }, () => ({}) as AudiencePulseShareRecord); }
   async revoke() { return this.revokeResult; }
   async readLive(input: { tokenHash: string; countView: boolean }) {
     this.reads.push({ tokenHash: input.tokenHash, countView: input.countView });
@@ -76,7 +77,7 @@ class FakeStore implements AudiencePulseShareStore {
 
 const setup = (options: {
   read?: AudiencePulseReadResult;
-  audit?: (text: string) => Promise<{ flagged: boolean }>;
+  audit?: (text: string, signal?: AbortSignal) => Promise<{ flagged: boolean }>;
   rateLimit?: () => Promise<void>;
 } = {}) => {
   const store = new FakeStore();
@@ -96,9 +97,9 @@ const setup = (options: {
     pulse,
     store,
     summaryAudit: {
-      async review(input) {
+      async review(input, signal) {
         reviewed.push(input.text);
-        return options.audit ? options.audit(input.text) : { flagged: false };
+        return options.audit ? options.audit(input.text, signal) : { flagged: false };
       },
     },
     brandSource: { async read() { return { agentId: AGENT_ID, name: "Acme Helper", hasLogo: true }; } },
@@ -163,6 +164,46 @@ describe("Audience Pulse share service", () => {
     store.atLimit = true;
 
     expect(await service.create(input)).toEqual({ kind: "limit_reached" });
+  });
+
+  it("answers limit reached before calling the model when the live count is at the cap", async () => {
+    const { service, store, reviewed } = setup();
+    store.liveCount = 20;
+
+    expect(await service.create(input)).toEqual({ kind: "limit_reached" });
+    expect(reviewed).toHaveLength(0);
+    expect(store.created).toHaveLength(0);
+  });
+
+  it("inserts no link and records no audit when the request is abandoned during the review", async () => {
+    const controller = new AbortController();
+    const { service, store, audits } = setup({ audit: async () => { controller.abort(); return { flagged: false }; } });
+
+    await expect(service.create({ ...input, signal: controller.signal })).rejects.toThrow();
+    expect(store.created).toHaveLength(0);
+    expect(audits).toHaveLength(0);
+  });
+
+  it("omits the summary but still creates the link when the review times out", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      expect(ms).toBe(15_000);
+      return AbortSignal.abort(new DOMException("timed out", "TimeoutError"));
+    });
+    try {
+      const { service, store } = setup({
+        audit: async (_text, signal) => {
+          signal?.throwIfAborted();
+          return { flagged: false };
+        },
+      });
+      const result = await service.create(input);
+
+      expect(result.kind).toBe("created");
+      expect(store.created[0].summaryIncluded).toBe(false);
+      expect(store.created[0].snapshot.summary).toBeUndefined();
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it("spends the creation budget before reading or reviewing anything", async () => {

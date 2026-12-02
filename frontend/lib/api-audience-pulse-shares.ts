@@ -31,7 +31,7 @@ interface AudiencePulseShareCreated {
 }
 
 export type AudiencePulseSharedTheme =
-  Omit<AudiencePulseTheme, 'evidence' | 'coverage' | 'transition' | 'answers'>
+  Omit<AudiencePulseTheme, 'evidence' | 'coverage' | 'transition' | 'answers' | 'description'>
   & {
     transition: Pick<AudiencePulseTopicTransition, 'kind' | 'viaCentroidFallback'> | null
     answers: AudiencePulseAnswerSummary | null
@@ -48,7 +48,6 @@ export interface AudiencePulseShareSnapshot extends Pick<
   | 'coverage'
   | 'unclassifiedQuestionCount'
   | 'weeklyVolume'
-  | 'dissolvedTopics'
   | 'totals'
   | 'dailyVolume'
   | 'previousPeriod'

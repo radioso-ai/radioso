@@ -35,6 +35,8 @@ export interface AudiencePulseShareServiceDependencies {
 
 const TOKEN_BYTES = 32;
 const TOKEN_HINT_LENGTH = 4;
+/** A slow review fails closed (summary omitted) instead of holding the request open. */
+const SUMMARY_REVIEW_TIMEOUT_MS = 15_000;
 
 const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
@@ -59,6 +61,11 @@ export class AudiencePulseShareService implements AudiencePulseShareOperatorPort
     const { report } = saved;
     if (!isShareableReport(report)) return { kind: "report_outdated" };
 
+    // Cheap pre-check so a workspace at the cap never spends a model call; the locked count in
+    // createWithinLimit stays authoritative.
+    const live = await this.deps.store.listLive({ workspaceId: input.workspaceId, now: this.now() });
+    if (live.length >= AUDIENCE_PULSE_SHARE_ACTIVE_LIMIT) return { kind: "limit_reached" };
+
     const summaryCleared = report.summary !== undefined
       && await this.summaryIsCleared(input.workspaceId, report.summary, input.signal);
     const brand = await this.deps.brandSource.read(input.workspaceId);
@@ -67,6 +74,9 @@ export class AudiencePulseShareService implements AudiencePulseShareOperatorPort
       brand: brand ? { name: brand.name, hasLogo: brand.hasLogo } : null,
       summaryCleared,
     });
+
+    // An abandoned request must not leave behind a link nobody received.
+    input.signal?.throwIfAborted();
 
     const now = this.now();
     const expiresInDays = input.expiresInDays ?? AUDIENCE_PULSE_SHARE_DEFAULT_EXPIRY_DAYS;
@@ -144,7 +154,10 @@ export class AudiencePulseShareService implements AudiencePulseShareOperatorPort
   private async summaryIsCleared(workspaceId: string, text: string, signal?: AbortSignal): Promise<boolean> {
     let outcome: SummaryOutcome;
     try {
-      const verdict = await this.deps.summaryAudit.review({ workspaceId, text }, signal);
+      const reviewSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(SUMMARY_REVIEW_TIMEOUT_MS)])
+        : AbortSignal.timeout(SUMMARY_REVIEW_TIMEOUT_MS);
+      const verdict = await this.deps.summaryAudit.review({ workspaceId, text }, reviewSignal);
       outcome = verdict.flagged === false ? "cleared" : "flagged";
     } catch (error) {
       outcome = "failed";

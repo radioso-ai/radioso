@@ -20,7 +20,6 @@ const snapshot = {
   unclassifiedQuestionCount: 0,
   weeklyVolume: [],
   themes: [],
-  dissolvedTopics: [],
   contentGaps: [],
 };
 

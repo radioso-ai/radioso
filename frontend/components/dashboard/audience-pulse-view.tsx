@@ -280,7 +280,11 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
           canStartDraft={Boolean(workspaceId)}
         />
       </div>
-      {canManage ? <ShareDialog open={shareOpen} onOpenChange={setShareOpen} /> : null}
+      {canManage ? <ShareDialog
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+          reportHasSummary={snapshot.kind === 'ready' && Boolean(snapshot.report.summary)}
+        /> : null}
     </DashboardPage>
   )
 }

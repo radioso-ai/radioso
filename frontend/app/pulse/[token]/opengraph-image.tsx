@@ -1,10 +1,8 @@
 import { ImageResponse } from 'next/og'
-import { headers } from 'next/headers'
 
-import type { AudiencePulsePublicShare } from '@/lib/api-audience-pulse-shares'
 import { formatCount } from '@/lib/audience-pulse-figures'
 import { shareHeadlineFigures } from '@/lib/audience-pulse-share'
-import { buildEdgeFactsHeaders } from '@/lib/server/edge-facts'
+import { readSharePreview } from '@/lib/server/audience-pulse-share-preview'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -12,32 +10,9 @@ export const alt = 'Audience Pulse'
 export const size = { width: 1200, height: 630 }
 export const contentType = 'image/png'
 
-const BACKEND_BASE =
-  process.env.RADIOSO_API_INTERNAL_URL ??
-  process.env.BACKEND_INTERNAL_URL ??
-  'http://localhost:8080'
-
-const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u
-
 const periodFormat = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 const formatOgPeriod = (period: { start: string; end: string }) =>
   `${periodFormat.format(new Date(period.start))} – ${periodFormat.format(new Date(period.end))}`
-
-// A preview read: it never counts as a view, and a failure of any kind falls back to a generic card.
-async function readPreview(token: string): Promise<AudiencePulsePublicShare | null> {
-  if (!TOKEN_PATTERN.test(token)) return null
-  const path = `/api/v1/public/audience-pulse-shares/${token}`
-  try {
-    const response = await fetch(`${BACKEND_BASE}${path}?preview=true`, {
-      cache: 'no-store',
-      headers: buildEdgeFactsHeaders({ headers: await headers() }, { method: 'GET', path }),
-      signal: AbortSignal.timeout(5_000),
-    })
-    return response.ok ? (await response.json() as AudiencePulsePublicShare) : null
-  } catch {
-    return null
-  }
-}
 
 function Figure({ value, label }: { value: string; label: string }) {
   return (
@@ -50,7 +25,7 @@ function Figure({ value, label }: { value: string; label: string }) {
 
 export default async function Image({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
-  const share = await readPreview(token)
+  const share = await readSharePreview(token)
   const figures = share ? shareHeadlineFigures(share.report) : null
 
   return new ImageResponse(
@@ -90,6 +65,6 @@ export default async function Image({ params }: { params: Promise<{ token: strin
         </div>
       </div>
     ),
-    size,
+    { ...size, headers: { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow' } },
   )
 }

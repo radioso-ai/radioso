@@ -1,6 +1,8 @@
 import type { Metadata } from 'next'
 import { headers } from 'next/headers'
 
+import { readSharePreview } from '@/lib/server/audience-pulse-share-preview'
+
 // The origin comes from the request, so no deploy needs a new setting for it.
 async function requestOrigin(): Promise<URL | undefined> {
   const requestHeaders = await headers()
@@ -14,16 +16,19 @@ async function requestOrigin(): Promise<URL | undefined> {
   }
 }
 
-export async function generateMetadata(): Promise<Metadata> {
+export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
+  const { token } = await params
+  const brandName = (await readSharePreview(token))?.report.brand?.name
+  const title = brandName ? `${brandName} · Audience Pulse` : 'Audience Pulse'
   const description = 'What visitors asked an agent, and how well it answered.'
   return {
     metadataBase: await requestOrigin(),
-    title: 'Audience Pulse',
+    title,
     description,
     robots: { index: false, follow: false },
     referrer: 'no-referrer',
-    openGraph: { title: 'Audience Pulse', description, type: 'website' },
-    twitter: { card: 'summary_large_image', title: 'Audience Pulse', description },
+    openGraph: { title, description, type: 'website' },
+    twitter: { card: 'summary_large_image', title, description },
   }
 }
 

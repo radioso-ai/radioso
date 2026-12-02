@@ -94,7 +94,7 @@ describe("boundary-aware fixed-window chunking", () => {
     }
   });
 
-  it("repeats whole table rows, list items and code lines as overlap, never part of one", async () => {
+  it("repeats whole list items and code lines as overlap, never part of one, and carries a table forward by its header instead", async () => {
     const tableOf = (cell: string) => [
       "| Room | Floor | Light |",
       "| --- | --- | --- |",
@@ -108,7 +108,7 @@ describe("boundary-aware fixed-window chunking", () => {
     const longCell = "terracotta tiles laid in a herringbone pattern across the whole floor, worn smooth by a century of use";
 
     for (const [text, overlaps] of [
-      [tableOf("terracotta tiles"), true],
+      [tableOf("terracotta tiles"), false],
       [codeOf("terracotta"), true],
       [tableOf(longCell), false],
       [codeOf(longCell), false],

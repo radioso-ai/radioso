@@ -5,6 +5,7 @@ import {
   normalizeMarkdown,
 } from "./chunkingStrategy.js";
 import { normalizeProviderChunks } from "./providerChunkAdapter.js";
+import { keepTablesWhole } from "./tableAwareWindows.js";
 import { splitIntoBoundedWindows } from "./textBoundaryWindows.js";
 
 export class FixedWindowChunkingStrategy implements ChunkingStrategy {
@@ -22,9 +23,11 @@ export class FixedWindowChunkingStrategy implements ChunkingStrategy {
       overlapChars: request.config.fixedWindowChunkOverlap,
     });
 
-    return normalizeProviderChunks(
+    const chunks = normalizeProviderChunks(
       normalized,
       windows.map((window) => ({ ...window, content: normalized.slice(window.startOffset, window.endOffset) })),
     );
+
+    return keepTablesWhole(normalized, chunks, request.config.fixedWindowChunkSize);
   }
 }

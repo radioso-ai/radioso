@@ -228,6 +228,16 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     await expect(repository.hasImages(otherDocumentId)).resolves.toBe(false);
   });
 
+  it("releases nothing the list leaves out when the list is only what a cut-short read reached", async () => {
+    const place = (sourceUrl: string, position: number) => ({ sourceUrl, role: "inline" as const, alt: "", caption: null, position, textOffset: position * 40 });
+    await repository.recordCandidates({ workspaceId, documentId, images: [place("embedded:ridge", 0), place("embedded:ledge", 1)] });
+
+    await repository.recordCandidates({ workspaceId, documentId, images: [place("embedded:ridge", 0)], complete: false });
+
+    const rows = await repository.listForCapture({ workspaceId, documentId });
+    expect(rows.map((row) => row.sourceUrl)).toEqual(["embedded:ridge", "embedded:ledge"]);
+  });
+
   it("stores, re-anchors, skips and resets an image as capture decides", async () => {
     const id = await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 0, sourceUrl: "https://shop.example/ridge.jpg" });
 

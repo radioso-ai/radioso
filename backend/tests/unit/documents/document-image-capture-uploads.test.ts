@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 
-import { parseDocument } from "@radioso/document-parser";
+import { extractDocumentImages, parseDocument } from "@radioso/document-parser";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -95,6 +95,7 @@ const setup = async (options: {
   mimeType: string;
   cutAt?: string;
   responses?: Record<string, Buffer>;
+  readImages?: ConstructorParameters<typeof UploadedFileImages>[0]["readImages"];
 }) => {
   const rows = new InMemoryDocumentImageRows();
   const storage = new InMemoryDocumentStorage();
@@ -135,7 +136,7 @@ const setup = async (options: {
     storage,
     fetchImage,
     encodeImage: encodeDocumentImage,
-    uploadedFiles: new UploadedFileImages({ storage, images: rows }),
+    uploadedFiles: new UploadedFileImages({ storage, images: rows, readImages: options.readImages }),
     metrics,
   });
   const captured = (outcome: string, source: string) => {
@@ -239,6 +240,24 @@ describe("capturing the pictures an uploaded file carries", () => {
       ["https://cdn.example/gentians.png", "stored", "Gentians on the ridge"],
     ]);
     expect(captured("stored", "markdown")).toBe(true);
+  });
+
+  it("keeps the pictures it stored when a later read of the file is cut short before them", async () => {
+    let cutShort = false;
+    const { service, rows } = await setup({
+      file: guide({ "media/image1.png": ridge, "media/image2.jpeg": ledge }),
+      filename: "guide.docx", mimeType: DOCX,
+      readImages: async (input) => {
+        const read = await extractDocumentImages(input);
+        return cutShort ? { ...read, images: read.images.slice(0, 1), truncated: true } : read;
+      },
+    });
+    await service.capture(job);
+    cutShort = true;
+
+    await expect(service.capture(job)).resolves.toBe("completed");
+
+    expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["stored", "stored"]);
   });
 
   it("keeps a stored picture and leaves a new one pending when the file cannot be read", async () => {

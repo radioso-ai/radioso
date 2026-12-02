@@ -54,11 +54,11 @@ export class InMemoryDocumentImageRows implements DocumentImageCandidateWriter, 
     return [...this.rows.values()].find((row) => row.sourceUrl === sourceUrl);
   }
 
-  async recordCandidates(input: { workspaceId: string; documentId: string; images: readonly PlacedDocumentImage[] }) {
+  async recordCandidates(input: { workspaceId: string; documentId: string; images: readonly PlacedDocumentImage[]; complete?: boolean }) {
     const existing = this.forDocument(input.documentId);
     const named = new Set(input.images.map((image) => image.sourceUrl));
     for (const row of existing) {
-      if (!named.has(row.sourceUrl)) row.documentId = null;
+      if (input.complete !== false && !named.has(row.sourceUrl)) row.documentId = null;
     }
     let captureNeeded = hasPendingKeptImage(input.images.map((image) => ({
       position: image.position,

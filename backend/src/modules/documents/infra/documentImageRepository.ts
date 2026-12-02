@@ -142,6 +142,7 @@ export class DocumentImageRepository implements
     workspaceId: string;
     documentId: string;
     images: readonly PlacedDocumentImage[];
+    complete?: boolean;
   }): Promise<{ captureNeeded: boolean }> {
     return this.db.transaction().execute(async (trx) => {
       const existing = await trx
@@ -158,7 +159,7 @@ export class DocumentImageRepository implements
         return { position: image.position, status: status !== undefined && isStatus(status) ? status : "pending" as const };
       });
       const named = new Set(input.images.map((image) => image.sourceUrl));
-      const released = existing.filter((row) => !named.has(row.source_url)).map((row) => row.id);
+      const released = input.complete === false ? [] : existing.filter((row) => !named.has(row.source_url)).map((row) => row.id);
       if (released.length > 0) {
         await trx
           .updateTable("document_images")

@@ -29,6 +29,10 @@ export const createDocumentImageCapture = (input: {
   images: DocumentImageRepository;
   documents: {
     findByIdAndWorkspaceId(documentId: string, workspaceId: string): Promise<(UploadedDocumentFile & { revision: number; metadata?: Record<string, unknown> | null }) | null>;
+    listSummariesByIdsAndWorkspaceId(
+      workspaceId: string,
+      documentIds: string[],
+    ): Promise<Array<Pick<UploadedDocumentFile, "sourceKind" | "sourceFilename" | "sourceMimeType">>>;
   };
   chunks: Pick<ChunkRepositoryPort, "listSummariesForDocument">;
   jobs: Pick<DocumentProcessingJobRepositoryPort, "ensureFollowUpJob">;

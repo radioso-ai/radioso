@@ -122,7 +122,7 @@ describe("DocumentImageCaptureQueue", () => {
     const dispatcher = { dispatch: vi.fn().mockResolvedValue(undefined), dispatchMany: vi.fn().mockResolvedValue(undefined) };
     const queue = new DocumentImageCaptureQueue({
       images: rows, jobs, dispatcher,
-      documents: { findByIdAndWorkspaceId: async (documentId) => uploads[documentId] ?? null },
+      documents: { listSummariesByIdsAndWorkspaceId: async (_workspaceId, documentIds) => documentIds.flatMap((id) => uploads[id] ?? []) },
     });
 
     for (const documentId of Object.keys(uploads)) {

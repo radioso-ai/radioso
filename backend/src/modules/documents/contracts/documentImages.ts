@@ -106,6 +106,11 @@ export interface DocumentImageCandidateWriter {
     workspaceId: string;
     documentId: string;
     images: readonly PlacedDocumentImage[];
+    /**
+     * False when `images` are only the ones a read cut short reached: the document's other rows
+     * are kept as they are rather than released. Absent means the list is the whole content's.
+     */
+    complete?: boolean;
   }): Promise<{ captureNeeded: boolean }>;
 }
 

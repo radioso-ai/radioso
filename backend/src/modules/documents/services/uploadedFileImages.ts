@@ -52,7 +52,9 @@ const READ_LIMITS = {
 } as const;
 
 /** The kind of upload a document is, when its type carries pictures: null for any other document. */
-export const uploadedImageSource = (document: UploadedDocumentFile): UploadedImageSource | null => {
+export const uploadedImageSource = (
+  document: Pick<UploadedDocumentFile, "sourceKind" | "sourceFilename" | "sourceMimeType">,
+): UploadedImageSource | null => {
   if (document.sourceKind !== "uploaded_file") return null;
   try {
     return IMAGE_SOURCES[detectDocumentType({ filename: document.sourceFilename, mimeType: document.sourceMimeType })] ?? null;
@@ -81,7 +83,8 @@ const toCandidate = (image: ExtractedDocumentImages["images"][number], embedded:
  * file itself: the original bytes stay where the upload put them, and only the re-encoded copies
  * are ever written. Every capture records the file's pictures as the document's images, so a
  * re-processed file keeps the pictures it still carries (by the hash of their bytes, or the address
- * a markdown file links) and releases the rest, as a re-crawled page does.
+ * a markdown file links) and releases the rest, as a re-crawled page does. A read that a budget cut
+ * short releases none: the pictures past the cut keep what an earlier capture stored.
  */
 export class UploadedFileImages {
   constructor(private readonly deps: {
@@ -115,6 +118,8 @@ export class UploadedFileImages {
         workspaceId: input.workspaceId,
         documentId: input.documentId,
         images: placeDocumentImages({ candidates, content: read.text, storedText: document.markdownContent ?? "", embedded: true }),
+        // A read a budget cut short never saw the pictures past the cut, so it releases none of them.
+        complete: !read.truncated,
       });
       return { source, embedded };
     } catch (error) {

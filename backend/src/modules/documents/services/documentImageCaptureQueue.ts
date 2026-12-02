@@ -16,8 +16,13 @@ interface QueueDependencies {
   images: DocumentImageCandidateWriter & Pick<DocumentImageCaptureStore, "hasImages">;
   jobs: Pick<DocumentProcessingJobRepositoryPort, "ensureFollowUpJob">;
   dispatcher: DocumentJobDispatcherPort;
-  /** Absent, only documents whose images are already recorded are captured. */
-  documents?: { findByIdAndWorkspaceId(documentId: string, workspaceId: string): Promise<UploadedDocumentFile | null> };
+  /** Absent, only documents whose images are already recorded are captured. Reads no content. */
+  documents?: {
+    listSummariesByIdsAndWorkspaceId(
+      workspaceId: string,
+      documentIds: string[],
+    ): Promise<Array<Pick<UploadedDocumentFile, "sourceKind" | "sourceFilename" | "sourceMimeType">>>;
+  };
   logger?: Pick<AppLogger, "warn">;
 }
 
@@ -82,7 +87,7 @@ export class DocumentImageCaptureQueue implements DocumentImageCandidatesPort {
   }
 
   private async carriesPictures(job: Pick<DocumentProcessingJobRecord, "documentId" | "workspaceId">): Promise<boolean> {
-    const document = await this.deps.documents?.findByIdAndWorkspaceId(job.documentId, job.workspaceId);
+    const [document] = await this.deps.documents?.listSummariesByIdsAndWorkspaceId(job.workspaceId, [job.documentId]) ?? [];
     return document ? uploadedImageSource(document) !== null : false;
   }
 

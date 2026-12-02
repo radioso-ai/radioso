@@ -69,9 +69,9 @@ const renderPageText = (textContent, toDevice) => {
 };
 
 /**
- * The images a page paints, each once, with the share of the page it covers (the unit square under
- * the transform in force) and the transform of its largest paint, and whether the page draws
- * invisible text. Stencil masks and inline images (tiny by construction) are not images of the
+ * The images a page paints, each once, with the size its dictionary declares, the share of the
+ * page it covers (the unit square under the transform in force) and the transform of its largest
+ * paint, and whether the page draws invisible text. Stencil masks and inline images (tiny by construction) are not images of the
  * page's content and are not listed.
  */
 const readPagePaints = (operatorList, pageArea) => {
@@ -103,10 +103,10 @@ const readPagePaints = (operatorList, pageArea) => {
         invisibleText ||= args?.[0] === INVISIBLE_TEXT;
         break;
       case OPS.paintImageXObject: {
-        const [objId] = args;
+        const [objId, width, height] = args;
         const share = pageArea > 0 ? Math.abs(transform[0] * transform[3] - transform[1] * transform[2]) / pageArea : 0;
         const known = paints.get(objId);
-        if (!known || share > known.share) paints.set(objId, { share, transform });
+        if (!known || share > known.share) paints.set(objId, { share, transform, width, height });
         break;
       }
       default:
@@ -175,7 +175,9 @@ export const extractPdfImages = async ({ buffer, limits }) => {
         if (!operatorList) continue;
         const [left, bottom, right, top] = page.view;
         const { paints, invisibleText } = readPagePaints(operatorList, Math.abs((right - left) * (top - bottom)));
-        for (const [objId, { share, transform }] of paints) {
+        for (const [objId, { share, transform, width, height }] of paints) {
+          // An icon or a bullet is left out by the size its dictionary declares, before it costs a decode.
+          if (Math.min(width, height) < limits.minShortSidePx) continue;
           if (examined >= limits.maxImagesExamined) break;
           examined += 1;
           const image = await beforeDeadline(decodedImage(page, objId), deadline, now);
@@ -186,6 +188,8 @@ export const extractPdfImages = async ({ buffer, limits }) => {
           const digest = createHash("sha256").update(png).digest("hex");
           const known = found.get(digest);
           if (known) {
+            // A picture read on an earlier page (a letterhead, a logo) does not count against the budget again.
+            examined -= 1;
             known.pages += 1;
             continue;
           }
@@ -197,6 +201,7 @@ export const extractPdfImages = async ({ buffer, limits }) => {
           const placed = pictureOffsetInPage(paintedBox(transform, toDevice), pageText.runs);
           found.set(digest, { bytes: png, offset: pageStart + (placed ?? 0), pages: 1 });
         }
+        if (truncated) break;
       } finally {
         page.cleanup();
       }

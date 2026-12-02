@@ -147,7 +147,8 @@ Ingestion records the images a document's content names; the worker captures the
   job instead: `services/uploadedFileImages.ts` reads the stored upload through
   `@radioso/document-parser`'s `extractDocumentImages` (bounded: 24 pictures,
   48 PDF images decoded, 96 MB held, 45 seconds) and records them through the
-  same `DocumentImageCandidateWriter`. An embedded picture's source key is
+  same `DocumentImageCandidateWriter`; a read a budget cut short passes
+  `complete: false`, so it releases none of the rows past the cut. An embedded picture's source key is
   `embedded:<sha256 of its bytes>` (`embeddedImageSource`); only this reader may
   name one (`placeDocumentImages({ embedded: true })`), and capture takes its
   bytes from the file it read rather than a fetch. Markdown's linked images

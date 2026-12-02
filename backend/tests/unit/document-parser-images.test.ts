@@ -172,6 +172,39 @@ describe("extractDocumentImages: PDF", () => {
     expect(result.truncated).toBe(true);
   });
 
+  it("counts neither an icon nor a picture it already read against the count budget", async () => {
+    const logo = { width: 240, height: 240, filter: "FlateDecode" as const, data: flatRgb(240, 240, 30), place: [60, 0, 0, 60, 500, 700] as [number, number, number, number, number, number] };
+    const icon = { width: 16, height: 16, filter: "FlateDecode" as const, data: flatRgb(16, 16, 200), place: [16, 0, 0, 16, 40, 700] as [number, number, number, number, number, number] };
+    const pages: PdfPage[] = Array.from({ length: 5 }, (_, index) => ({ text: `Report page ${index + 1}`, images: [logo, icon] }));
+    pages.push({ text: "Report page 6", images: [logo, icon, { width: 400, height: 300, filter: "DCTDecode" as const, data: meadow, place: [400, 0, 0, 300, 72, 300] as [number, number, number, number, number, number] }] });
+
+    const result = await extractDocumentImages({
+      buffer: buildPdf(pages), filename: "report.pdf", mimeType: "application/pdf",
+      limits: { minShortSidePx: 200, maxImagesExamined: 3 },
+    });
+
+    expect(result.images).toHaveLength(1);
+    expect(await sharp(embedded(result.images[0]).bytes).metadata()).toMatchObject({ width: 400, height: 300 });
+    expect(result.truncated).toBe(false);
+  });
+
+  it("stops reading at the byte budget, keeping no later picture that would still fit", async () => {
+    const noise = await sharp(Buffer.from(Array.from({ length: 400 * 300 * 3 }, (_, index) => (index * 7919) % 251)), { raw: { width: 400, height: 300, channels: 3 } }).jpeg().toBuffer();
+    const pages = [
+      { text: "First page", images: [{ width: 220, height: 220, filter: "FlateDecode" as const, data: flatRgb(220, 220, 40) }] },
+      { text: "Second page", images: [{ width: 400, height: 300, filter: "DCTDecode" as const, data: noise }] },
+      { text: "Third page", images: [{ width: 230, height: 220, filter: "FlateDecode" as const, data: flatRgb(230, 220, 80) }] },
+    ];
+
+    const result = await extractDocumentImages({
+      buffer: buildPdf(pages), filename: "heavy.pdf", mimeType: "application/pdf",
+      limits: { minShortSidePx: 200, maxTotalBytes: 20_000 },
+    });
+
+    expect(result.images.map((image) => embedded(image).textOffset)).toEqual([result.text.indexOf("First page") + "First page".length]);
+    expect(result.truncated).toBe(true);
+  });
+
   it("stops reading when the time budget is spent, keeping what it read", async () => {
     const pages = Array.from({ length: 8 }, (_, index) => ({
       text: `Page ${index + 1}`,

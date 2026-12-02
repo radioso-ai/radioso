@@ -40,6 +40,7 @@ import { pricesFromTheCoursePageDirective } from "../../fixtures/conversation-qu
 import { refinementCases, refinementDocuments } from "../../fixtures/conversation-quality/refinementCases.js";
 import { propertyFlowRoutine } from "../../fixtures/conversation-quality/routineCardCases.js";
 import { replyBlockCases, replyBlockDocuments } from "../../fixtures/conversation-quality/replyBlockCases.js";
+import { pdfFigureCases, pdfFigureDocuments } from "../../fixtures/conversation-quality/pdfFigureCases.js";
 import { sectionedPageCases, sectionedPageDocuments } from "../../fixtures/conversation-quality/sectionedPageCases.js";
 import {
   canonicalAnswerEnvelope,
@@ -1434,6 +1435,7 @@ describe("seed fixtures", () => {
       [replyBlockCases, replyBlockDocuments],
       [sectionedPageCases, sectionedPageDocuments],
       [refinementCases, refinementDocuments],
+      [pdfFigureCases, pdfFigureDocuments],
     ] as const) {
       const documentIds = new Set(documents.map((doc) => doc.id));
       for (const evalCase of cases) ownCorpusFor.set(evalCase.id, documentIds);

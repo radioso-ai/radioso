@@ -46,7 +46,7 @@ describe("catalog invariants", () => {
     }
     expect(["exclusive", "inclusive"]).toContain(PLAN_CATALOG.taxBehavior);
     expect(Object.keys(PLAN_CATALOG.countsAs).sort()).toEqual(
-      ["conversation", "copilot", "other", "pulse_report", "test_run"],
+      ["conversation", "copilot", "other", "page_read", "pulse_report", "test_run"],
     );
   });
 

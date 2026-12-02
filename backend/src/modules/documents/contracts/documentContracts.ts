@@ -2,6 +2,7 @@ import type { EmbeddingSpaceRef } from "../../embeddingProfiles/contracts/embedd
 import type { RecrawlCadence } from "../../websiteCrawler/public.js";
 import type { DocumentImageSummary } from "./documentImages.js";
 import type { DocumentEnrichmentProvenance } from "../domain/enrichment/documentEnrichmentContract.js";
+import type { DocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
 import type {
   DocumentReviewedImportPlan,
   DocumentReviewedOperationPlan,
@@ -148,6 +149,8 @@ export interface DocumentRecord extends DocumentSourceRecord {
   updatedAt: Date;
   metadata: Record<string, unknown>;
   enrichment?: DocumentEnrichmentProvenance | null;
+  /** What reading the PDF's pages did for this revision; null when no page was worth reading or the stage is off. */
+  pageReading?: DocumentPageReadingReport | null;
   retrievalEnabled: boolean;
   retrievalExpiresAt: Date | null;
 }
@@ -196,6 +199,7 @@ export interface DocumentDerivedContentUpdateInput {
   revision: number;
   sourceContent: string;
   markdownContent: string;
+  pageReading: DocumentPageReadingReport | null;
 }
 
 /**
@@ -487,6 +491,7 @@ export interface DocumentSummary {
   contentSize?: number | null;
   contentSizeBytes?: number | null;
   enrichment?: DocumentEnrichmentProvenance | null;
+  pageReading?: DocumentPageReadingReport | null;
   retrievalEnabled: boolean;
   retrievalExpiresAt: Date | null;
 }
@@ -543,6 +548,7 @@ export interface DocumentSummaryRecord extends DocumentSourceRecord {
   contentSize?: number | null;
   contentSizeBytes?: number | null;
   enrichment?: DocumentEnrichmentProvenance | null;
+  pageReading?: DocumentPageReadingReport | null;
   retrievalEnabled: boolean;
   retrievalExpiresAt: Date | null;
 }

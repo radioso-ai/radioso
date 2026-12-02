@@ -1,0 +1,29 @@
+---
+title: "Read Figures and Tables in PDFs"
+description: "How Radioso reads the pages of an uploaded PDF that carry pictures or ruled tables and adds what they show to the document's searchable text."
+last_updated: 2026-12-02
+---
+
+# Read Figures and Tables in PDFs
+
+## Summary
+Let agents answer from the screenshots, diagrams, photos, and ruled tables inside your PDFs, not only from the text layer.
+
+## Details
+### Overview
+
+PDF page reading is on by default. When a PDF is processed, Radioso finds the pages that carry pictures or ruled tables and reads them with the workspace's chat model, when that model reads images. What the figures and tables show is added to the document's searchable text, so an agent can answer a question about a screenshot or a table cell.
+
+The PDF's own text is kept verbatim. Page reading adds to it.
+
+### Cost
+
+Each page read counts against the plan's usage: 0.3 of a conversation per page on Radioso Cloud plans. Pages without pictures or ruled tables are not read.
+
+### Turning It Off
+
+With the setting off, only the PDF's text is indexed. Turn it off when your PDFs are text-only, or when you would rather not spend usage on page reads.
+
+### Existing Documents
+
+A document already processed changes only when it is reprocessed. Existing documents gain figure and table text when you reprocess them with the setting on.

@@ -623,6 +623,7 @@ describeIfDatabase("persistence integration", () => {
       revision: document.revision,
       sourceContent: "Imported body",
       markdownContent: "Imported body",
+      pageReading: null,
     });
 
     expect(updated?.sourceContent).toBe("Imported body");

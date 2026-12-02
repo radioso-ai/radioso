@@ -50,6 +50,7 @@ const workspaceSettingsPort = () => ({
     embeddingModel: "text-embedding-3-small",
     pendingEmbeddingModel: "text-embedding-3-large",
     documentEnrichmentEnabled: true,
+    pdfPageReadingEnabled: false,
     apiKey: "sk-ingestion-secret",
   })),
   listLlmModels: vi.fn(async () => [

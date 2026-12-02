@@ -19,6 +19,7 @@ import {
 } from "../src/modules/eval/suite/index.js";
 import { isMissingFile } from "../src/shared/infra/fileErrors.js";
 import { CREATE_RETURN_TICKET_SKILL } from "../tests/fixtures/conversation-quality/routines.js";
+import { pdfFigureCases } from "../tests/fixtures/conversation-quality/pdfFigureCases.js";
 import { refinementCases } from "../tests/fixtures/conversation-quality/refinementCases.js";
 import { replyBlockCases, replyBlockImages } from "../tests/fixtures/conversation-quality/replyBlockCases.js";
 import { routineCardCases } from "../tests/fixtures/conversation-quality/routineCardCases.js";
@@ -315,6 +316,7 @@ export const partitionCasesByCorpus = (
   routineCards: ConversationQualityCase[];
   sectionedPages: ConversationQualityCase[];
   refinements: ConversationQualityCase[];
+  pdfFigures: ConversationQualityCase[];
 } => {
   const replyBlockIds = new Set(replyBlockCases.map((evalCase) => evalCase.id));
   // The tool-card cases bind every turn of their agent to a search, so they need an agent of their own.
@@ -323,12 +325,15 @@ export const partitionCasesByCorpus = (
   const routineCardIds = new Set(routineCardCases.map((evalCase) => evalCase.id));
   const sectionedPageIds = new Set(sectionedPageCases.map((evalCase) => evalCase.id));
   const refinementIds = new Set(refinementCases.map((evalCase) => evalCase.id));
+  // The PDF figure case needs its one uploaded PDF alone, so no other document answers its question.
+  const pdfFigureIds = new Set(pdfFigureCases.map((evalCase) => evalCase.id));
   const apart = (evalCase: ConversationQualityCase) =>
     replyBlockIds.has(evalCase.id)
     || toolCardIds.has(evalCase.id)
     || routineCardIds.has(evalCase.id)
     || sectionedPageIds.has(evalCase.id)
-    || refinementIds.has(evalCase.id);
+    || refinementIds.has(evalCase.id)
+    || pdfFigureIds.has(evalCase.id);
   return {
     shared: cases.filter((evalCase) => !apart(evalCase)),
     replyBlocks: cases.filter((evalCase) => replyBlockIds.has(evalCase.id)),
@@ -336,6 +341,7 @@ export const partitionCasesByCorpus = (
     routineCards: cases.filter((evalCase) => routineCardIds.has(evalCase.id)),
     sectionedPages: cases.filter((evalCase) => sectionedPageIds.has(evalCase.id)),
     refinements: cases.filter((evalCase) => refinementIds.has(evalCase.id)),
+    pdfFigures: cases.filter((evalCase) => pdfFigureIds.has(evalCase.id)),
   };
 };
 
@@ -353,6 +359,9 @@ export const SECTIONED_PAGE_EVAL_WORKSPACE_NAME = "Conversation-quality sectione
 
 /** The name of the workspace the narrowing follow-up cases run in. */
 export const REFINEMENT_EVAL_WORKSPACE_NAME = "Conversation-quality narrowing follow-ups";
+
+/** The name of the workspace the PDF figure case runs in. */
+export const PDF_FIGURE_EVAL_WORKSPACE_NAME = "Conversation-quality PDF figures";
 
 /** The workspace reads and writes `ensureReplyBlockTarget` makes, narrowed so a test can hand it fakes. */
 interface ReplyBlockTargetPorts {

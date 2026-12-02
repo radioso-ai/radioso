@@ -1,0 +1,39 @@
+/**
+ * How a read page's figures sit in a document's stored text, and how they are found again. The
+ * marker is an HTML comment, which Markdown hides and every language reads alike: a figure the
+ * page reader matched to an embedded picture names the picture by the first 16 hex digits of the
+ * SHA-256 its image row is keyed by, so the images job anchors that picture at its own description
+ * and takes the description as its alt text.
+ */
+
+const KEY_LENGTH = 16;
+
+export const pageMarker = (pageNumber: number): string => `<!-- page ${pageNumber} -->`;
+
+/** The marker opening a figure; `pictureSha256` names the embedded picture it describes, if any. */
+export const figureMarker = (pictureSha256: string | null): string =>
+  pictureSha256 ? `<!-- figure ${pictureSha256.slice(0, KEY_LENGTH)} -->` : "<!-- figure -->";
+
+const KEYED_FIGURE = /^<!-- figure ([0-9a-f]{16}) -->\n> ([^\n]*)/gm;
+
+interface FigureAnchor {
+  /** Where the figure's description starts in the stored text. */
+  textOffset: number;
+  description: string;
+}
+
+/** The keyed figures in a stored text, by the 16-digit key their marker names; the first of a key wins. */
+export const readFigureAnchors = (storedText: string): Map<string, FigureAnchor> => {
+  const anchors = new Map<string, FigureAnchor>();
+  for (const match of storedText.matchAll(KEYED_FIGURE)) {
+    const [whole, key, description] = match;
+    if (!key || anchors.has(key)) continue;
+    const descriptionStart = match.index + whole.length - (description ?? "").length;
+    anchors.set(key, { textOffset: descriptionStart - 2, description: (description ?? "").trim() });
+  }
+  return anchors;
+};
+
+/** The figure describing an embedded picture, by the SHA-256 its image row is keyed by. */
+export const figureAnchorFor = (anchors: ReadonlyMap<string, FigureAnchor>, pictureSha256: string): FigureAnchor | undefined =>
+  anchors.get(pictureSha256.slice(0, KEY_LENGTH));

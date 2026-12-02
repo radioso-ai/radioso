@@ -23,6 +23,7 @@ const validateLockedProposalSettings = (current: IngestionSettingsRecord, fixedW
   structuredMaxChunkSize: current.structuredMaxChunkSize,
   embeddingModel: "text-embedding-3-small",
   documentEnrichmentEnabled: current.documentEnrichmentEnabled,
+  pdfPageReadingEnabled: current.pdfPageReadingEnabled,
   manualDocumentEnrichmentOverride: current.manualDocumentEnrichmentOverride,
 });
 
@@ -99,6 +100,7 @@ describe("document and settings integration", () => {
 
     expect(initial.status).toBe(200);
     expect(initial.body.documentEnrichmentEnabled).toBe(false);
+    expect(initial.body.pdfPageReadingEnabled).toBe(true);
 
     const updated = await request(app)
       .put("/api/v1/settings/ingestion")

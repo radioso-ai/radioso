@@ -707,6 +707,7 @@ describeIntegration("DocumentRepository (Postgres)", () => {
       revision: created.revision,
       sourceContent: "derived source",
       markdownContent: "derived markdown",
+      pageReading: null,
     });
     expect(matched?.sourceContent).toBe("derived source");
     expect(matched?.markdownContent).toBe("derived markdown");
@@ -720,6 +721,7 @@ describeIntegration("DocumentRepository (Postgres)", () => {
       revision: created.revision + 99,
       sourceContent: "ignored",
       markdownContent: "ignored",
+      pageReading: null,
     });
     expect(mismatch).toBeNull();
   });

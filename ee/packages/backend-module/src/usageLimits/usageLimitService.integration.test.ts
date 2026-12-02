@@ -8,9 +8,9 @@ import { PLAN_CATALOG } from "@radioso/plan-catalog";
 import {
   EnterpriseUsageLimitService,
   TENTHS_PER_CONVERSATION,
-  type UsageKind,
   type UsageLimitProfile,
 } from "./usageLimitService.js";
+import type { UsageKind } from "./usageWeight.js";
 import { UsageLimitAccountNotFoundError, UsageLimitExceededError } from "./errors.js";
 import { usageLimitMigrator } from "./usageLimitMigrator.js";
 import { SUPERSEDED_PROFILE_SEEDS } from "./planCatalogSeed.js";
@@ -621,8 +621,24 @@ describeIfDatabase("EE usage limit service integration", () => {
 
     const usage = await service.getAccountUsage(accountId);
     expect(usage.monthlyConversations?.used).toBe(12);
-    expect(usage.monthlyConversations?.byKind).toEqual({ conversation: 0, copilot: 1, test_run: 1, pulse_report: 10 });
+    expect(usage.monthlyConversations?.byKind).toEqual({ conversation: 0, copilot: 1, test_run: 1, pulse_report: 10, page_read: 0 });
     await expect(service.reserveAnswer({ accountId, workspaceId, surface: "workbench_replay", usage: "test_run" }))
+      .rejects.toBeInstanceOf(UsageLimitExceededError);
+  });
+
+  it("counts a page read as 0.3 of a conversation and never borrows past the ceiling", async () => {
+    const { accountId, workspaceId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 1 });
+    const service = new EnterpriseUsageLimitService(database);
+
+    for (let i = 0; i < 3; i += 1) {
+      await service.reserveAnswer({ accountId, workspaceId, surface: "document_page_reading", usage: "page_read" });
+    }
+
+    const usage = await service.getAccountUsage(accountId);
+    expect(usage.monthlyConversations?.used).toBeCloseTo(0.9);
+    expect(usage.monthlyConversations?.byKind.page_read).toBeCloseTo(0.9);
+    await expect(service.reserveAnswer({ accountId, workspaceId, surface: "document_page_reading", usage: "page_read" }))
       .rejects.toBeInstanceOf(UsageLimitExceededError);
   });
 

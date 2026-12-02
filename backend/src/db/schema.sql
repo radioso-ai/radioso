@@ -2699,6 +2699,25 @@ CREATE TABLE public.document_images (
 
 
 --
+-- Name: document_page_readings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.document_page_readings (
+    document_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    page_number integer NOT NULL,
+    input_key text NOT NULL,
+    outcome text NOT NULL,
+    document_revision integer NOT NULL,
+    blocks jsonb DEFAULT '[]'::jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT document_page_readings_input_key_check CHECK ((char_length(input_key) = 64)),
+    CONSTRAINT document_page_readings_outcome_check CHECK ((outcome = ANY (ARRAY['read'::text, 'failed'::text]))),
+    CONSTRAINT document_page_readings_page_number_check CHECK ((page_number > 0))
+);
+
+
+--
 -- Name: document_processing_jobs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2794,6 +2813,7 @@ CREATE TABLE public.documents (
     retrieval_enabled boolean DEFAULT true NOT NULL,
     retrieval_expires_at timestamp with time zone,
     enrichment_reply jsonb,
+    page_reading jsonb,
     CONSTRAINT documents_content_size_bytes_check CHECK (((content_size_bytes IS NULL) OR (content_size_bytes >= 0)))
 );
 
@@ -3321,7 +3341,8 @@ CREATE TABLE public.ingestion_settings (
     pending_embedding_model text,
     document_enrichment_enabled boolean DEFAULT false NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
-    manual_document_enrichment_override text DEFAULT 'inherit'::text NOT NULL
+    manual_document_enrichment_override text DEFAULT 'inherit'::text NOT NULL,
+    pdf_page_reading_enabled boolean DEFAULT true NOT NULL
 );
 
 
@@ -6325,6 +6346,14 @@ ALTER TABLE ONLY public.document_images
 
 ALTER TABLE ONLY public.document_images
     ADD CONSTRAINT document_images_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: document_page_readings document_page_readings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.document_page_readings
+    ADD CONSTRAINT document_page_readings_pkey PRIMARY KEY (document_id, page_number);
 
 
 --
@@ -12595,6 +12624,14 @@ ALTER TABLE ONLY public.directive_states
 
 ALTER TABLE ONLY public.document_images
     ADD CONSTRAINT document_images_document_id_fkey FOREIGN KEY (document_id) REFERENCES public.documents(id) ON DELETE SET NULL;
+
+
+--
+-- Name: document_page_readings document_page_readings_document_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.document_page_readings
+    ADD CONSTRAINT document_page_readings_document_id_fkey FOREIGN KEY (document_id) REFERENCES public.documents(id) ON DELETE CASCADE;
 
 
 --

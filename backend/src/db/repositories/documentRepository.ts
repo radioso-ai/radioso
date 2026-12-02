@@ -28,6 +28,7 @@ import { anyOf, currentTimestamp, optionalTimestampMatch, toJsonb } from "../../
 import type { DB } from "../../shared/infra/kysely/schema.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import { enrichmentReplyAfterContentWrite, enrichmentReplyAfterUpsert } from "./documentEnrichmentReplySql.js";
+import { documentSelectColumns, documentSummarySelectColumns } from "./documentProjections.js";
 import {
   collectMetadataPaths,
   mapDocument,
@@ -43,88 +44,6 @@ interface QueuedDocumentRow {
   id: string;
   revision: number;
 }
-
-/**
- * Correlated `source` summary subquery shared by the full and summary projections: a single-row
- * `jsonb_build_object` from `document_sources` keyed on `documents.source_id`. Built as a
- * `sql` fragment because the column list is a fixed projection the Kysely builder can't
- * model more concisely than the SQL itself.
- */
-const sourceSummaryExpression = sql<DocumentRow["source"]>`(
-    SELECT jsonb_build_object(
-      'id', s.id,
-      'kind', s.kind,
-      'name', s.name,
-      'externalId', s.external_id
-    )
-    FROM document_sources s
-    WHERE s.id = documents.source_id
-  )`;
-
-/**
- * `COALESCE(content_size_bytes, source_size_bytes, OCTET_LENGTH(source_content))` — the
- * derived size used by the summary projection. Preserves the raw `content_size` fallback
- * chain and ordering.
- */
-const contentSizeExpression = sql<
-  number | string | null
->`COALESCE(content_size_bytes, source_size_bytes, OCTET_LENGTH(source_content))`;
-
-const documentSelectColumns = [
-  "id",
-  "workspace_id",
-  "title",
-  "source_content",
-  "markdown_content",
-  "source_id",
-  sourceSummaryExpression.as("source"),
-  "external_document_id",
-  "status",
-  "revision",
-  "failure_reason",
-  "created_at",
-  "updated_at",
-  "retrieval_enabled",
-  "retrieval_expires_at",
-  "metadata",
-  "enrichment",
-  "source_kind",
-  "source_filename",
-  "source_mime_type",
-  "source_storage_bucket",
-  "source_storage_object",
-  "source_storage_generation",
-  "source_size_bytes",
-  "content_size_bytes",
-  "content_hash",
-] as const;
-
-const documentSummarySelectColumns = [
-  "id",
-  "workspace_id",
-  "title",
-  "status",
-  "failure_reason",
-  "created_at",
-  "updated_at",
-  "retrieval_enabled",
-  "retrieval_expires_at",
-  "metadata",
-  "enrichment",
-  "source_id",
-  sourceSummaryExpression.as("source"),
-  "external_document_id",
-  "source_kind",
-  "source_filename",
-  "source_mime_type",
-  "source_storage_bucket",
-  "source_storage_object",
-  "source_storage_generation",
-  "source_size_bytes",
-  "content_size_bytes",
-  "content_hash",
-  contentSizeExpression.as("content_size"),
-] as const;
 
 const documentCursorCreatedAtExpression = sql<Date>`date_trunc('milliseconds', created_at)`;
 
@@ -275,6 +194,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
             // keys on the new revision.
             enrichment: null,
             enrichment_reply: enrichmentReplyAfterUpsert(),
+            page_reading: null,
             source_kind: eb.ref("excluded.source_kind"),
             source_filename: eb.ref("excluded.source_filename"),
             source_mime_type: eb.ref("excluded.source_mime_type"),
@@ -357,6 +277,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
               ? toJsonb(input.enrichment)
               : eb.ref("enrichment"),
           enrichment_reply: enrichmentReplyAfterContentWrite(input),
+          page_reading: null,
           external_document_id: eb.fn.coalesce(
             eb.val(input.externalDocumentId ?? null),
             "external_document_id",
@@ -643,6 +564,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
         source_content: input.sourceContent,
         markdown_content: input.markdownContent,
         enrichment_reply: enrichmentReplyAfterContentWrite({ markdownContent: input.markdownContent }),
+        page_reading: input.pageReading === null ? null : toJsonb(input.pageReading),
         updated_at: currentTimestamp(),
       })
       .where("id", "=", input.documentId)

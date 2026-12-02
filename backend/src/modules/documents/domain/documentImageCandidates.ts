@@ -4,6 +4,7 @@ import {
   type DocumentImageStatus,
   type PlacedDocumentImage,
 } from "../contracts/documentImages.js";
+import { figureAnchorFor, readFigureAnchors } from "./pageReading/figureMarkers.js";
 
 /** A document names one picture for itself; a few addresses leave room for one being a site banner. */
 const MAX_PRIMARY_IMAGES = 3;
@@ -102,7 +103,9 @@ const placeInStoredText = (content: string, offset: number, storedText: string):
  * metadata images first, both kinds capped, alt text and captions cleaned, and each inline image's
  * offset moved from the ingested content into the stored text the chunks are cut from. An embedded
  * picture's key is kept only when `embedded` says the candidates come from the document's own
- * file: a page or a connector can never name one.
+ * file: a page or a connector can never name one. An embedded picture a page reading described is
+ * anchored at its figure's description in the stored text, which becomes its alt text when the
+ * file gave it none.
  */
 export const placeDocumentImages = (input: {
   candidates: readonly DocumentImageCandidate[];
@@ -119,19 +122,26 @@ export const placeDocumentImages = (input: {
     seen.add(sourceUrl);
     return [{ ...candidate, sourceUrl }];
   });
+  const figures = input.embedded === true ? readFigureAnchors(input.storedText) : new Map();
   const primary = accepted.filter((candidate) => candidate.role === "primary").slice(0, MAX_PRIMARY_IMAGES);
   const inline = accepted.filter((candidate) => candidate.role === "inline").slice(0, MAX_INLINE_IMAGES);
   return [...primary, ...inline].map((candidate, position) => {
     const caption = cleanText(candidate.caption, MAX_CAPTION_LENGTH);
+    const alt = cleanText(candidate.alt, MAX_ALT_LENGTH);
+    const figure = candidate.role === "inline" && isEmbeddedImageSource(candidate.sourceUrl)
+      ? figureAnchorFor(figures, candidate.sourceUrl.slice(EMBEDDED_SOURCE_PREFIX.length))
+      : undefined;
     return {
       sourceUrl: candidate.sourceUrl,
       role: candidate.role,
-      alt: cleanText(candidate.alt, MAX_ALT_LENGTH),
+      alt: alt || cleanText(figure?.description, MAX_ALT_LENGTH),
       caption: caption || null,
       position,
-      textOffset: candidate.role === "inline" && typeof candidate.textOffset === "number"
-        ? placeInStoredText(input.content, candidate.textOffset, input.storedText)
-        : null,
+      textOffset: figure
+        ? figure.textOffset
+        : candidate.role === "inline" && typeof candidate.textOffset === "number"
+          ? placeInStoredText(input.content, candidate.textOffset, input.storedText)
+          : null,
     };
   });
 };

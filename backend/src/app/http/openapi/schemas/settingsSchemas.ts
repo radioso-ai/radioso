@@ -113,6 +113,10 @@ export const registerSettingsSchemas = (registry: OpenAPIRegistry, schemas: Open
       structuredMinChunkSize: z.number().int(),
       structuredMaxChunkSize: z.number().int(),
       documentEnrichmentEnabled: z.boolean(),
+      pdfPageReadingEnabled: z.boolean().openapi({
+        description:
+          "Read PDF pages that carry pictures or ruled tables with the workspace chat model and add what they show to the document's searchable text. Each page read counts against plan usage.",
+      }),
       manualDocumentEnrichmentOverride: z.enum(manualDocumentEnrichmentOverrides).openapi({
         description:
           "Metadata extraction override for documents added by hand, which have no source of their own. 'inherit' follows documentEnrichmentEnabled.",

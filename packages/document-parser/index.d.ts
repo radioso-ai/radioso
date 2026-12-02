@@ -27,6 +27,9 @@ export declare function detectDocumentType(input: DetectDocumentTypeInput): Supp
 
 export declare function parseDocument(input: ParseDocumentInput): Promise<ParsedDocument>;
 
+/** The text every parser's output is stored as: line feeds, no NUL, at most one blank line in a row, trimmed. */
+export declare function normalizeText(value: string): string;
+
 /** How far reading a file's pictures goes. */
 export interface DocumentImageExtractionLimits {
   /** Pictures returned, the first in document order. */
@@ -78,3 +81,72 @@ export interface ExtractDocumentImagesInput extends ParseDocumentInput {
 }
 
 export declare function extractDocumentImages(input: ExtractDocumentImagesInput): Promise<ExtractedDocumentImages>;
+
+/** A box on a PDF page in its device space at scale 1: points, y growing down the page. */
+export interface PdfPageBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** A run of a page's text: its `[start, end)` in the page text, the y of its baseline and its x span. */
+export interface PdfTextRun {
+  start: number;
+  end: number;
+  baseline: number;
+  left: number;
+  right: number;
+}
+
+/** A picture that is a page's own content. */
+export interface PdfPagePicture {
+  /** The SHA-256 of the picture as a PNG: the key `extractDocumentImages` stores it under. */
+  key: string;
+  box: PdfPageBox;
+  /** Where the picture sits in the page's text. */
+  textOffset: number;
+}
+
+export interface PdfPageLayout {
+  pageNumber: number;
+  /** The page's text layer exactly as `parseDocument` reads it: the pages joined by a blank line are the document's text. */
+  text: string;
+  width: number;
+  height: number;
+  runs: PdfTextRun[];
+  /** Pictures of the page's content: no letterhead repeated on three or more pages, no scan under OCR text, none under the size floor. */
+  pictures: PdfPagePicture[];
+  /** Each grid of ruled lines the page draws, by the box it covers. */
+  tables: PdfPageBox[];
+}
+
+export interface ReadPdfPagesInput {
+  buffer: Buffer;
+  limits?: Partial<{ minShortSidePx: number; timeBudgetMs: number; now: () => number }>;
+}
+
+export interface ReadPdfPages {
+  pages: PdfPageLayout[];
+  /** The time budget ran out before the last page. */
+  truncated: boolean;
+}
+
+export declare function readPdfPages(input: ReadPdfPagesInput): Promise<ReadPdfPages>;
+
+export interface RenderedPdfPage {
+  image: Buffer;
+  /** A PNG, or a JPEG when the PNG runs past the byte budget. */
+  mediaType: "image/png" | "image/jpeg";
+  width: number;
+  height: number;
+}
+
+export interface PdfPageRenderer {
+  pageCount: number;
+  /** The page drawn at `scale` (1 is 72 dpi; 3 by default), scaled down to fit `maxPixels`, as a PNG within `maxBytes` (3.5 MB by default) or else a JPEG. */
+  render(pageNumber: number, options?: { scale?: number; maxPixels?: number; maxBytes?: number }): Promise<RenderedPdfPage>;
+  close(): Promise<void>;
+}
+
+export declare function openPdfPageRenderer(input: { buffer: Buffer }): Promise<PdfPageRenderer>;

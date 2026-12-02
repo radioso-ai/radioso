@@ -65,6 +65,29 @@ export class DocumentProcessingJobOutcomes {
       .execute();
   }
 
+  /**
+   * Back to the queue, available now, with the attempt this run claimed given back: the run did not
+   * fail, it ran out of its request's time with work left, and the next claim counts the attempt
+   * again. Fenced on the claim, so a run that lost its lease requeues nothing.
+   */
+  async requeueToContinue(claim: DocumentProcessingJobClaim): Promise<boolean> {
+    const row = await this.db
+      .updateTable("document_processing_jobs")
+      .set((eb) => ({
+        status: "queued",
+        attempt_count: eb("attempt_count", "-", 1),
+        available_at: currentTimestamp(),
+        claimed_at: null,
+        updated_at: currentTimestamp(),
+      }))
+      .where("id", "=", claim.id)
+      .where("status", "=", "processing")
+      .where("attempt_count", "=", claim.attemptCount)
+      .returning("id")
+      .executeTakeFirst();
+    return Boolean(row);
+  }
+
   async markFailed(claim: DocumentProcessingJobClaim, errorMessage: string, errorCode: string | null = null): Promise<boolean> {
     const row = await this.db
       .updateTable("document_processing_jobs")

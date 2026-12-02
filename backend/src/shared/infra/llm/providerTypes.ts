@@ -55,6 +55,8 @@ export interface TextGenerationImage {
   mediaType: "image/jpeg" | "image/png" | "image/webp";
   /** Raw base64 with no `data:` prefix. Never log or trace this value. */
   base64Data: string;
+  /** `high` asks the provider to read the image at full resolution, for small print; a provider without the setting ignores it. */
+  detail?: "high";
 }
 
 /** Provider evidence only: omitted values are unknown, never inferred as zero. */

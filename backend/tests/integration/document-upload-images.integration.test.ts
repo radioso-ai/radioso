@@ -55,7 +55,7 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
       if (!document) return "deleted";
       const materialized = await sourceContent.materialize(document);
       await documents.updateDerivedContentForRevision({
-        documentId: document.id, workspaceId: job.workspaceId, revision: job.documentRevision, ...materialized,
+        documentId: document.id, workspaceId: job.workspaceId, revision: job.documentRevision, ...materialized, pageReading: null,
       });
       const text = materialized.markdownContent;
       const cut = text.indexOf(SECOND_PASSAGE);

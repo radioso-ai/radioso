@@ -2323,6 +2323,7 @@ export class InMemoryIngestionSettingsRepository implements IngestionSettingsRep
       embeddingModel: input.embeddingModel,
       pendingEmbeddingModel: input.pendingEmbeddingModel,
       documentEnrichmentEnabled: input.documentEnrichmentEnabled ?? false,
+      pdfPageReadingEnabled: input.pdfPageReadingEnabled ?? true,
       manualDocumentEnrichmentOverride: input.manualDocumentEnrichmentOverride ?? "inherit",
       fixedWindowChunkSize: input.fixedWindowChunkSize,
       fixedWindowChunkOverlap: input.fixedWindowChunkOverlap,
@@ -3490,6 +3491,7 @@ export class InMemoryDocumentRepository implements DocumentRepositoryPort {
       ...existing,
       sourceContent: input.sourceContent,
       markdownContent: input.markdownContent,
+      pageReading: input.pageReading,
       updatedAt: new Date(),
     };
     this.items.set(record.id, record);
@@ -4366,6 +4368,15 @@ export class InMemoryDocumentProcessingJobRepository implements DocumentProcessi
       status: "completed",
       completedAt: new Date(),
     });
+    return true;
+  }
+
+  async requeueToContinue(claim: { id: string; attemptCount: number }): Promise<boolean> {
+    const existing = this.claimed(claim);
+    if (!existing) {
+      return false;
+    }
+    this.update(claim.id, { status: "queued", attemptCount: existing.attemptCount - 1, availableAt: new Date(), claimedAt: null });
     return true;
   }
 

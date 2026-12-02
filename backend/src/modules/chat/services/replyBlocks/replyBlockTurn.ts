@@ -36,8 +36,12 @@ export interface ReplyBlockTurn {
    * The blocks the model's `present` field asks for, or undefined when it asks for none or the
    * envelope declines: cards belong to an answer, never to a `no_support` or `out_of_scope` reply.
    */
-  build(envelope: Pick<GroundedAnswerEnvelope, "outcome" | "extras">): PresentedReplyBlocks | undefined;
+  build(envelope: Pick<GroundedAnswerEnvelope, "outcome" | "extras" | "claims">): PresentedReplyBlocks | undefined;
 }
+
+/** The Result numbers an envelope's claims cite; anything that is not a Result number is ignored. */
+const citedResultNumbers = (claims: readonly unknown[][]): Set<number> =>
+  new Set(claims.flat().filter((value): value is number => Number.isInteger(value) && (value as number) > 0));
 
 interface ReplyBlockTurnFactoryDependencies {
   evidenceImages: Pick<EvidenceImageAttacher, "attach">;
@@ -77,12 +81,12 @@ export class ReplyBlockTurnFactory {
     return {
       schemaExtension: presentHeadSchemaExtension({ buttonLabels }),
       promptSection: buttonLabels ? `${imagesSection}\n\n${buttonLabelsPromptSection()}` : imagesSection,
-      build: ({ outcome, extras }) => {
+      build: ({ outcome, extras, claims }) => {
         const head = outcome === "answer" ? readPresentHead(extras) : null;
         if (!head) {
           return undefined;
         }
-        const { block, dropped } = buildReplyBlock({ head, ledger, layouts: itemList.layouts });
+        const { block, dropped } = buildReplyBlock({ head, ledger, citedResults: citedResultNumbers(claims), layouts: itemList.layouts });
         this.countDropped(dropped);
         if (!block) {
           return undefined;

@@ -29,6 +29,9 @@ const product = (resultNumber: number): EvidenceItemImages => ({
 
 const carouselAndGrid = ["carousel", "grid"] as const;
 
+/** The answer cites every Result these tests build, unless a test says otherwise. */
+const citedResults = new Set(Array.from({ length: 20 }, (_, index) => index + 1));
+
 const urls: ReplyImageUrls = {
   forImage: (imageId) => ({
     src: `https://app.example/images/${imageId}/640`,
@@ -43,6 +46,7 @@ describe("buildReplyBlock", () => {
     const { block, dropped } = buildReplyBlock({
       head: { images: ["m3", "m1", "m5"], caption: "Three hiking guides", selection: "none" },
       ledger,
+      citedResults,
       layouts: carouselAndGrid,
     });
 
@@ -66,7 +70,7 @@ describe("buildReplyBlock", () => {
   it("lets the visitor pick one when the model offers a single selection, and keeps each item's document", () => {
     const ledger = TurnImageLedger.fromEvidence([product(1), { ...product(2), sourceUrl: undefined }]);
 
-    const { block } = buildReplyBlock({ head: { images: ["m1", "m2"], caption: "Guides", selection: "single" }, ledger, layouts: carouselAndGrid });
+    const { block } = buildReplyBlock({ head: { images: ["m1", "m2"], caption: "Guides", selection: "single" }, ledger, citedResults, layouts: carouselAndGrid });
 
     expect(block?.selection).toBe("single");
     expect(block?.items.map((item) => item.actions)).toEqual([
@@ -82,6 +86,7 @@ describe("buildReplyBlock", () => {
     const { block, dropped } = buildReplyBlock({
       head: { images: ["m2", "m9", "https://evil.example/pixel.gif", "[m1]"], caption: "Guides", selection: "none" },
       ledger,
+      citedResults,
       layouts: carouselAndGrid,
     });
 
@@ -89,10 +94,24 @@ describe("buildReplyBlock", () => {
     expect(dropped).toEqual(["unknown_handle", "unknown_handle"]);
   });
 
+  it("drops a picture from a Result the answer does not cite", () => {
+    const ledger = TurnImageLedger.fromEvidence([1, 2, 3].map(product));
+
+    const { block, dropped } = buildReplyBlock({
+      head: { images: ["m1", "m2", "m3"], caption: "Guides", selection: "none" },
+      ledger,
+      citedResults: new Set([1, 3]),
+      layouts: carouselAndGrid,
+    });
+
+    expect(block?.items.map((item) => item.key)).toEqual(["cover-1", "cover-3"]);
+    expect(dropped).toEqual(["uncited_result"]);
+  });
+
   it("drops a repeated handle", () => {
     const ledger = TurnImageLedger.fromEvidence([product(1), product(2)]);
 
-    const { block, dropped } = buildReplyBlock({ head: { images: ["m1", "m2", "m1"], caption: "Guides", selection: "none" }, ledger, layouts: carouselAndGrid });
+    const { block, dropped } = buildReplyBlock({ head: { images: ["m1", "m2", "m1"], caption: "Guides", selection: "none" }, ledger, citedResults, layouts: carouselAndGrid });
 
     expect(block?.items).toHaveLength(2);
     expect(dropped).toEqual(["duplicate_handle"]);
@@ -101,8 +120,8 @@ describe("buildReplyBlock", () => {
   it("builds no block from an empty pick or a pick of unknown handles", () => {
     const ledger = TurnImageLedger.fromEvidence([product(1)]);
 
-    expect(buildReplyBlock({ head: { images: [], caption: "None", selection: "none" }, ledger, layouts: carouselAndGrid }).block).toBeNull();
-    expect(buildReplyBlock({ head: { images: ["m7"], caption: "None", selection: "none" }, ledger, layouts: carouselAndGrid })).toEqual({
+    expect(buildReplyBlock({ head: { images: [], caption: "None", selection: "none" }, ledger, citedResults, layouts: carouselAndGrid }).block).toBeNull();
+    expect(buildReplyBlock({ head: { images: ["m7"], caption: "None", selection: "none" }, ledger, citedResults, layouts: carouselAndGrid })).toEqual({
       block: null,
       dropped: ["unknown_handle"],
     });
@@ -114,6 +133,7 @@ describe("buildReplyBlock", () => {
     const { block, dropped } = buildReplyBlock({
       head: { images: Array.from({ length: 12 }, (_, index) => `m${index + 1}`), caption: "Guides", selection: "none" },
       ledger,
+      citedResults,
       layouts: carouselAndGrid,
     });
 
@@ -134,7 +154,7 @@ describe("buildReplyBlock", () => {
       ],
     }]);
 
-    const { block } = buildReplyBlock({ head: { images: ["m1", "m2", "m3"], caption: "The guest house", selection: "none" }, ledger, layouts: carouselAndGrid });
+    const { block } = buildReplyBlock({ head: { images: ["m1", "m2", "m3"], caption: "The guest house", selection: "none" }, ledger, citedResults, layouts: carouselAndGrid });
 
     expect(block?.layout).toBe("grid");
     expect(block?.items.map((item) => item.title)).toEqual(["The garden", "Room with a view", "The Guest House"]);
@@ -146,7 +166,7 @@ describe("buildReplyBlock", () => {
       { ...product(2), images: [image("inline-2", { role: "inline", alt: "Inside" })] },
     ]);
 
-    const { block } = buildReplyBlock({ head: { images: ["m1", "m2"], caption: "Both", selection: "none" }, ledger, layouts: carouselAndGrid });
+    const { block } = buildReplyBlock({ head: { images: ["m1", "m2"], caption: "Both", selection: "none" }, ledger, citedResults, layouts: carouselAndGrid });
 
     expect(block?.layout).toBe("grid");
   });
@@ -154,8 +174,8 @@ describe("buildReplyBlock", () => {
   it("falls back to list for a layout the client did not declare", () => {
     const ledger = TurnImageLedger.fromEvidence([product(1), product(2)]);
 
-    expect(buildReplyBlock({ head: { images: ["m1", "m2"], caption: "Guides", selection: "none" }, ledger, layouts: ["grid"] }).block?.layout).toBe("list");
-    expect(buildReplyBlock({ head: { images: ["m1", "m2"], caption: "Guides", selection: "none" }, ledger, layouts: [] }).block?.layout).toBe("list");
+    expect(buildReplyBlock({ head: { images: ["m1", "m2"], caption: "Guides", selection: "none" }, ledger, citedResults, layouts: ["grid"] }).block?.layout).toBe("list");
+    expect(buildReplyBlock({ head: { images: ["m1", "m2"], caption: "Guides", selection: "none" }, ledger, citedResults, layouts: [] }).block?.layout).toBe("list");
   });
 
   it("links an item only to an http(s) address", () => {
@@ -164,7 +184,7 @@ describe("buildReplyBlock", () => {
       { ...product(2), sourceUrl: undefined },
     ]);
 
-    const { block } = buildReplyBlock({ head: { images: ["m1", "m2"], caption: "Guides", selection: "none" }, ledger, layouts: carouselAndGrid });
+    const { block } = buildReplyBlock({ head: { images: ["m1", "m2"], caption: "Guides", selection: "none" }, ledger, citedResults, layouts: carouselAndGrid });
 
     expect(block?.items.map((item) => item.actions)).toEqual([[], []]);
   });
@@ -172,7 +192,7 @@ describe("buildReplyBlock", () => {
   it("caps the caption at 120 characters and the title at 160", () => {
     const ledger = TurnImageLedger.fromEvidence([{ ...product(1), documentTitle: "t".repeat(400) }]);
 
-    const { block } = buildReplyBlock({ head: { images: ["m1"], caption: "c".repeat(300), selection: "none" }, ledger, layouts: carouselAndGrid });
+    const { block } = buildReplyBlock({ head: { images: ["m1"], caption: "c".repeat(300), selection: "none" }, ledger, citedResults, layouts: carouselAndGrid });
 
     expect(block?.caption).toHaveLength(120);
     expect(block?.items[0]?.title).toHaveLength(160);
@@ -182,7 +202,7 @@ describe("buildReplyBlock", () => {
 describe("presentReplyBlocks", () => {
   it("takes src and srcSet from the image URLs port only", () => {
     const ledger = TurnImageLedger.fromEvidence([product(1)]);
-    const { block } = buildReplyBlock({ head: { images: ["m1"], caption: "Guide", selection: "none" }, ledger, layouts: carouselAndGrid });
+    const { block } = buildReplyBlock({ head: { images: ["m1"], caption: "Guide", selection: "none" }, ledger, citedResults, layouts: carouselAndGrid });
 
     const [presented] = presentReplyBlocks([block!], urls);
 

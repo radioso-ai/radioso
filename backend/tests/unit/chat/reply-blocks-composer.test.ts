@@ -206,6 +206,14 @@ describe("reply blocks on the grounded answer", () => {
     expect(metricWrites).toContainEqual({ name: "reply_block_items_dropped_total", labels: { reason: "unknown_handle" } });
   });
 
+  it("shows only the pictures of Results the answer cites", async () => {
+    const { composer } = buildComposer(envelope({ answer: "We carry a guide to alpine flowers[[1]].", claims: [[1]] }));
+
+    const presented = await composer.composeAnswer(session(), "Do you have a guide to alpine flowers?", "en", undefined);
+
+    expect(presented.replyBlocks?.stored[0]?.items.map((item) => item.key)).toEqual(["cover-1"]);
+  });
+
   it("returns no block when the model picks none", async () => {
     const { composer } = buildComposer(envelope({ present: { images: [], caption: "None" } }));
 

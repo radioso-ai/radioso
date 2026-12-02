@@ -195,14 +195,19 @@ the course name to `#`.
 
 ## Reply block cases
 
-The four `reply-blocks` cases declare `clientContextCapabilities["reply.blocks"]`, as a client
+The six `reply-blocks` cases declare `clientContextCapabilities["reply.blocks"]`, as a client
 that draws item lists does, and check the cards a grounded answer presents. `reply-blocks-hiking-books` asks
 which hiking books the shop has, over five product pages whose covers are their primary images,
 and expects a `carousel` of at least two items that link to, or are titled as, the retrieved
 pages. `reply-blocks-guest-house-photos` asks what the guest house looks like, over a page whose
-photos are anchored to its text, and expects a `grid`. `reply-blocks-returns-policy-no-pictures`
-asks how to return a book, over the returns page, whose picture is its primary image, and
-expects `no_reply_block`: the question is about a policy, not the items.
+photos are anchored to its text, and expects a `grid`. Two cases ask a plain fact and expect
+the full answer with the pictures that show its subject, unasked:
+`reply-blocks-guest-house-fact-shows-photos` asks how many bedrooms the guest house has and
+expects the number in the answer and a block from the page's photos, and
+`reply-blocks-book-fact-shows-cover` asks how many pages one book has and expects the page count
+and a block with its cover. `reply-blocks-returns-policy-no-pictures` asks how to return a book,
+over the returns page, whose picture is its primary image, and expects `no_reply_block`: that
+picture only decorates a page about a policy.
 `reply-blocks-unanswered-no-pictures` asks who wrote one of the books, over its product page,
 which has a cover but names no author, and expects an `unanswered` coverage verdict and
 `no_reply_block`: a decline carries no cards, so its text is the decline it would be without

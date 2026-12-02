@@ -71,7 +71,7 @@ A tap carries a short id that names the reply and the card, and Radioso reads th
 | Crawled website pages | `og:image`, then `twitter:image`, then the JSON-LD `image` | Each `<img>` in the page's main content, with its alt text and its `<figcaption>` |
 | WordPress posts and products | The featured image, from the REST sync and from the Radioso Sync plugin 0.8.0 or later | — |
 | Uploaded Word documents (`.docx`) | — | Each picture in the document's body, in order, with its alt text (Word's **Alt Text**, else the picture's title). The paragraph after or before it is its caption when that paragraph has Word's **Caption** style. |
-| Uploaded PDFs | — | Each picture a page draws, tied to the start of that page's text |
+| Uploaded PDFs | — | Each picture a page draws, tied to where it sits on the page: just before the text under it in its column, after the text above it when nothing is under it, and to the page's start when the page has no text |
 | Uploaded Markdown files | — | Each `![alt](https://…)` image, with its alt text and its title as the caption |
 | Text files, spreadsheets, and text added by hand | — | — |
 

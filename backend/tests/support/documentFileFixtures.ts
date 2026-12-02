@@ -118,8 +118,18 @@ export interface PdfImage {
   place?: [number, number, number, number, number, number];
 }
 
+/** A run of text drawn with its baseline starting at (`x`, `y`) in PDF points, from the page's bottom-left corner. */
+export interface PdfLine {
+  text: string;
+  x?: number;
+  y: number;
+}
+
 export interface PdfPage {
+  /** One line at the top of the page. */
   text?: string;
+  /** Lines at their own places, drawn after `text` in the order given. */
+  lines?: PdfLine[];
   /** Text rendering mode 3, as OCR draws the text it lays over a scan. */
   invisibleText?: boolean;
   images?: PdfImage[];
@@ -149,9 +159,10 @@ export const buildPdf = (pages: PdfPage[]): Buffer => {
       xobjects.push(`/${name} ${id} 0 R`);
       content += `q ${(image.place ?? [Math.min(image.width, 400), 0, 0, Math.min(image.height, 300), 72, 300]).join(" ")} cm /${name} Do Q\n`;
     });
-    if (page.text) {
-      const escaped = page.text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-      content += `BT ${page.invisibleText ? "3 Tr " : ""}/F1 12 Tf 72 720 Td (${escaped}) Tj ET\n`;
+    const lines = [...(page.text ? [{ text: page.text, x: 72, y: 720 }] : []), ...(page.lines ?? [])];
+    for (const line of lines) {
+      const escaped = line.text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+      content += `BT ${page.invisibleText ? "3 Tr " : ""}/F1 12 Tf ${line.x ?? 72} ${line.y} Td (${escaped}) Tj ET\n`;
     }
     const contentId = add(stream("", Buffer.from(content)));
     return add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontId} 0 R >> /XObject << ${xobjects.join(" ")} >> >> /Contents ${contentId} 0 R >>`);

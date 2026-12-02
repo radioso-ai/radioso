@@ -202,11 +202,14 @@ describe("capturing the pictures an uploaded file carries", () => {
     expect(captured("too_large", "docx")).toBe(true);
   });
 
-  it("anchors a PDF's picture to the chunk where its page's text starts", async () => {
-    const file = buildPdf([
-      { text: "Alpine flowers of the high meadows, a field guide" },
-      { text: "Gentians open in June on the ridge", images: [{ width: 400, height: 300, filter: "DCTDecode", data: meadow }] },
-    ]);
+  it("anchors a PDF's mid-page picture to the chunk holding the text under it, not its page's first chunk", async () => {
+    const file = buildPdf([{
+      lines: [
+        { text: "Alpine flowers of the high meadows, a field guide", y: 720 },
+        { text: "Gentians open in June on the ridge", y: 380 },
+      ],
+      images: [{ width: 400, height: 300, filter: "DCTDecode", data: meadow, place: [300, 0, 0, 225, 72, 420] }],
+    }]);
     const { service, rows, captured } = await setup({ file, filename: "flowers.pdf", mimeType: "application/pdf", cutAt: "Gentians open" });
 
     await service.capture(job);

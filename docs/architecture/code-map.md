@@ -2093,7 +2093,9 @@ Primary internals:
   for the pictures a file carries: `parsers/docxImages.js` (mammoth's document tree:
   `word/media` through each drawing's relationship, alt text, Word-styled captions),
   `parsers/pdfImages.js` (pdf.js from `pdf-parse`: decoded image XObjects as PNG
-  through `parsers/pngEncode.js`, bounded by a pixel cap, a count and a time budget),
+  through `parsers/pngEncode.js`, bounded by a pixel cap, a count and a time budget,
+  each placed among its page's text by `parsers/pdfPicturePlacement.js` from the
+  painted box and the text runs' positions),
   `parsers/markdownImages.js` (`![alt](https://…)`); offsets index the text
   `normalizeText.js` produces for both
 - `backend/src/db/repositories/documentProcessingJobRepository.ts`

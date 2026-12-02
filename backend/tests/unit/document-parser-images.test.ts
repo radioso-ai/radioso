@@ -2,7 +2,7 @@ import { extractDocumentImages, parseDocument, type EmbeddedDocumentImage } from
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { buildDocx, buildPdf, buildStoredZip, flatRgb } from "../support/documentFileFixtures.js";
+import { buildDocx, buildPdf, buildStoredZip, flatRgb, type PdfImage, type PdfPage } from "../support/documentFileFixtures.js";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -105,7 +105,7 @@ describe("extractDocumentImages: DOCX", () => {
 });
 
 describe("extractDocumentImages: PDF", () => {
-  it("decodes a page's image to a PNG anchored where the page's text starts, and leaves a tiny one out", async () => {
+  it("decodes a page's image to a PNG anchored after the text above it, and leaves a tiny one out", async () => {
     const buffer = buildPdf([
       { text: "Alpine flowers of the high meadows" },
       { text: "Gentians open in June", images: [{ width: 400, height: 300, filter: "DCTDecode", data: meadow }, { width: 12, height: 12, filter: "FlateDecode", data: flatRgb(12, 12) }] },
@@ -119,7 +119,7 @@ describe("extractDocumentImages: PDF", () => {
     expect(result.images).toHaveLength(1);
     const [image] = result.images.map(embedded);
     expect(await sharp(image?.bytes).metadata()).toMatchObject({ format: "png", width: 400, height: 300 });
-    expect(image?.textOffset).toBe(result.text.indexOf("Gentians open in June"));
+    expect(image?.textOffset).toBe(result.text.indexOf("Gentians open in June") + "Gentians open in June".length);
     expect(image).toMatchObject({ alt: "", caption: null });
   });
 
@@ -191,6 +191,57 @@ describe("extractDocumentImages: PDF", () => {
     expect(result.images.length).toBeLessThan(8);
     const full = await parseDocument({ buffer: buildPdf(pages), filename: "slow.pdf", mimeType: "application/pdf" });
     expect(full.markdown.startsWith(result.text)).toBe(true);
+  });
+});
+
+describe("extractDocumentImages: where a PDF picture sits in the text", () => {
+  /** A picture painted over the rectangle `place` gives, in PDF points from the page's bottom-left corner. */
+  const picture = (place: NonNullable<PdfImage["place"]>): PdfImage => ({ width: 400, height: 300, filter: "DCTDecode", data: meadow, place });
+  const read = (pages: PdfPage[]) =>
+    extractDocumentImages({ buffer: buildPdf(pages), filename: "trail.pdf", mimeType: "application/pdf", limits: { minShortSidePx: 200 } });
+
+  it("anchors a mid-page picture between the text above it and the text below it", async () => {
+    const result = await read([
+      { text: "Trail notes from the northern ridge" },
+      {
+        lines: [
+          { text: "The path climbs through larch forest", y: 720 },
+          { text: "and opens onto a high plateau", y: 700 },
+          { text: "Gentians cover the upper meadow in June", y: 380 },
+          { text: "Edelweiss grows on limestone ledges", y: 360 },
+        ],
+        images: [picture([300, 0, 0, 225, 72, 420])],
+      },
+    ]);
+
+    const offset = embedded(result.images[0]).textOffset;
+    expect(offset).toBeGreaterThan(result.text.indexOf("and opens onto a high plateau"));
+    expect(offset).toBe(result.text.indexOf("Gentians cover the upper meadow in June"));
+  });
+
+  it("anchors a picture in one column before the text under it in that column, not the other column's", async () => {
+    const result = await read([{
+      lines: [
+        { text: "Left column opens the guide", x: 72, y: 720 },
+        { text: "Left column keeps going down", x: 72, y: 480 },
+        { text: "Left column ends the page", x: 72, y: 300 },
+        { text: "Right column names the hut", x: 330, y: 720 },
+        { text: "The hut sleeps twelve walkers", x: 330, y: 380 },
+      ],
+      images: [picture([220, 0, 0, 165, 330, 420])],
+    }]);
+
+    expect(embedded(result.images[0]).textOffset).toBe(result.text.indexOf("The hut sleeps twelve walkers"));
+  });
+
+  it("anchors a picture on a page without text where that page starts", async () => {
+    const result = await read([
+      { text: "Trail notes from the northern ridge" },
+      { images: [picture([300, 0, 0, 225, 72, 420])] },
+      { text: "The third page closes the notes" },
+    ]);
+
+    expect(embedded(result.images[0]).textOffset).toBe(result.text.indexOf("The third page closes the notes"));
   });
 });
 

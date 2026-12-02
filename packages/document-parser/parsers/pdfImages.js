@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { loadDependency } from "./loadDependency.js";
+import { multiply, paintedBox, pictureOffsetInPage, textRun } from "./pdfPicturePlacement.js";
 import { encodePng } from "./pngEncode.js";
 
 /** The pdf.js build `pdf-parse` reads text with: the same parser, so page text joins the same way. */
@@ -45,31 +46,33 @@ const beforeDeadline = (promise, deadline, now) => {
   ]).finally(() => clearTimeout(timer));
 };
 
-/** A page's text as `pdf-parse` renders it: items on one line run together, a new line starts a new row. */
-const renderPageText = (textContent) => {
+const NO_TEXT = { text: "", runs: [] };
+
+/**
+ * A page's text as `pdf-parse` renders it (items on one line run together, a new line starts a new
+ * row), with where each item sits in that text and on the page.
+ */
+const renderPageText = (textContent, toDevice) => {
   let lastY;
   let text = "";
+  const runs = [];
   for (const item of textContent.items) {
-    if (lastY == item.transform[5] || !lastY) text += item.str;
-    else text += `\n${item.str}`;
+    // pdf-parse's own test, loose equality and all, so the text matches what it stores.
+    if (lastY && lastY != item.transform[5]) text += "\n";
+    const start = text.length;
+    text += item.str;
     lastY = item.transform[5];
+    const run = textRun(item, start, text.length, toDevice);
+    if (run) runs.push(run);
   }
-  return text;
+  return { text, runs };
 };
-
-const multiply = (m, n) => [
-  m[0] * n[0] + m[2] * n[1],
-  m[1] * n[0] + m[3] * n[1],
-  m[0] * n[2] + m[2] * n[3],
-  m[1] * n[2] + m[3] * n[3],
-  m[0] * n[4] + m[2] * n[5] + m[4],
-  m[1] * n[4] + m[3] * n[5] + m[5],
-];
 
 /**
  * The images a page paints, each once, with the share of the page it covers (the unit square under
- * the transform in force), and whether the page draws invisible text. Stencil masks and inline
- * images (tiny by construction) are not images of the page's content and are not listed.
+ * the transform in force) and the transform of its largest paint, and whether the page draws
+ * invisible text. Stencil masks and inline images (tiny by construction) are not images of the
+ * page's content and are not listed.
  */
 const readPagePaints = (operatorList, pageArea) => {
   const { OPS } = pdfjs;
@@ -102,7 +105,8 @@ const readPagePaints = (operatorList, pageArea) => {
       case OPS.paintImageXObject: {
         const [objId] = args;
         const share = pageArea > 0 ? Math.abs(transform[0] * transform[3] - transform[1] * transform[2]) / pageArea : 0;
-        paints.set(objId, Math.max(paints.get(objId) ?? 0, share));
+        const known = paints.get(objId);
+        if (!known || share > known.share) paints.set(objId, { share, transform });
         break;
       }
       default:
@@ -124,7 +128,8 @@ const orElse = (fallback) => (error) => {
 
 /**
  * The raster images a PDF's pages paint, read through pdf.js, each decoded to pixels and handed on
- * as a PNG, anchored to the offset where its page's text starts. Bounded: an image above the pixel
+ * as a PNG, anchored where it sits among its page's text: before the text below it, else after the
+ * text above it, or at its page's start on a page with no text. Bounded: an image above the pixel
  * cap is never decoded, at most `maxImagesExamined` are decoded, at most `maxImages` are kept, and
  * reading stops when the time budget or the byte budget is spent. Images under `minShortSidePx`,
  * stencil masks, an OCR'd page's scan and an image repeated on many pages are left out.
@@ -158,16 +163,19 @@ export const extractPdfImages = async ({ buffer, limits }) => {
       const page = await beforeDeadline(document.getPage(pageNumber), deadline, now).catch(orElse(null));
       if (!page) continue;
       try {
-        text += await beforeDeadline(
-          page.getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false }).then(renderPageText),
+        const toDevice = page.getViewport(1).transform;
+        const pageText = await beforeDeadline(
+          page.getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false })
+            .then((textContent) => renderPageText(textContent, toDevice)),
           deadline,
           now,
-        ).catch(orElse(""));
+        ).catch(orElse(NO_TEXT));
+        text += pageText.text;
         const operatorList = await beforeDeadline(page.getOperatorList(), deadline, now).catch(orElse(null));
         if (!operatorList) continue;
         const [left, bottom, right, top] = page.view;
         const { paints, invisibleText } = readPagePaints(operatorList, Math.abs((right - left) * (top - bottom)));
-        for (const [objId, share] of paints) {
+        for (const [objId, { share, transform }] of paints) {
           if (examined >= limits.maxImagesExamined) break;
           examined += 1;
           const image = await beforeDeadline(decodedImage(page, objId), deadline, now);
@@ -186,7 +194,8 @@ export const extractPdfImages = async ({ buffer, limits }) => {
             break;
           }
           totalBytes += png.length;
-          found.set(digest, { bytes: png, offset: pageStart, pages: 1 });
+          const placed = pictureOffsetInPage(paintedBox(transform, toDevice), pageText.runs);
+          found.set(digest, { bytes: png, offset: pageStart + (placed ?? 0), pages: 1 });
         }
       } finally {
         page.cleanup();

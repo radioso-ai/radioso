@@ -94,12 +94,13 @@ const fakeRenderer = async (): Promise<PdfPageRenderer> => ({
 });
 
 /** A renderer that records what it was asked to draw, and fails to draw any region when told to. */
-const recordingRenderer = (options: { regionsFail?: boolean } = {}) => {
+const recordingRenderer = (options: { regionsFail?: boolean; onRender?: () => void } = {}) => {
   const renders: Array<{ pageNumber: number; options: RenderOptions }> = [];
   const open = async (): Promise<PdfPageRenderer> => ({
     ...(await fakeRenderer()),
     render: async (pageNumber, renderOptions?: RenderOptions) => {
       renders.push({ pageNumber, options: renderOptions });
+      options.onRender?.();
       if (renderOptions?.region && options.regionsFail) throw new Error("Rendering the page took too long");
       return (await fakeRenderer()).render(pageNumber, renderOptions);
     },
@@ -205,6 +206,47 @@ describe("DocumentPageReadingStage", () => {
     expect(drawn?.options?.scale).toBeGreaterThan(3);
     // A page read for its ruled table alone has no picture to send.
     expect(pageThree?.pictures).toEqual([]);
+  });
+
+  it("draws a half-page poster closer, leaves a picture covering most of its page to the page image, and clips one running off the page", async () => {
+    // Three different pictures: one painted on three pages would be decoration.
+    const [poster, photo, bleed] = await Promise.all([[200, 40, 40], [40, 160, 60], [90, 90, 90]].map(([r, g, b]) =>
+      sharp({ create: { width: 640, height: 400, channels: 3, background: { r: r ?? 0, g: g ?? 0, b: b ?? 0 } } }).jpeg().toBuffer()));
+    const picture = (data: Buffer | undefined, place: [number, number, number, number, number, number]) =>
+      ({ width: 640, height: 400, data: data ?? screenshot, filter: "DCTDecode" as const, place });
+    const posters = buildPdf([
+      { text: "Workshop poster", images: [picture(poster, [470, 0, 0, 500, 71, 150])] },
+      { text: "Full-page photo", images: [picture(photo, [612, 0, 0, 792, 0, 0])] },
+      { text: "Bleeding photo", images: [picture(bleed, [400, 0, 0, 300, -20, -20])] },
+    ]);
+    const postersText = (await parseDocument({ buffer: posters, filename: "posters.pdf", mimeType: "application/pdf" })).text;
+    const renderer = recordingRenderer();
+    const { stage, reader } = setup({ openRenderer: renderer.open });
+
+    await stage.run(input({ file: { buffer: posters, fileType: "pdf" }, textLayer: postersText }));
+
+    const picturesOf = (page: number) => reader.calls.find((call) => call.usage.attemptKey.includes(`page:${page}:`))?.pictures ?? [];
+    expect(picturesOf(1)).toHaveLength(1);
+    expect(picturesOf(2)).toEqual([]);
+    expect(picturesOf(3)).toHaveLength(1);
+    expect(renderer.renders.find((render) => render.pageNumber === 3 && render.options?.region)?.options?.region).toEqual({ left: 0, top: 512, right: 380, bottom: 792 });
+    const bleeding = picturesOf(3)[0]?.box;
+    expect(bleeding?.left).toBe(0);
+    expect(bleeding?.bottom).toBe(1);
+  });
+
+  it("sends the page without its pictures once the run's reading time is spent", async () => {
+    let clock = 0;
+    const renderer = recordingRenderer({ onRender: () => { clock += 200_000; } });
+    const reader = new FakeReader();
+    const stage = new DocumentPageReadingStage({
+      reader, store: new InMemoryPageReadings(), openRenderer: renderer.open, now: () => clock, budget: { concurrency: 1 },
+    });
+
+    await stage.run(input());
+
+    expect(reader.calls[0]?.pictures).toEqual([]);
+    expect(renderer.renders.some((render) => render.options?.region)).toBe(false);
   });
 
   it("reads a page without a picture that could not be drawn", async () => {

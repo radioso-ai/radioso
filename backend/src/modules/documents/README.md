@@ -236,8 +236,9 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
 - `services/documentPageReadingStage.ts` runs the stage: `readPdfPages` and
   `openPdfPageRenderer` from `@radioso/document-parser` give the text layer, the
   embedded pictures and the page's PNG, plus up to four of the page's largest
-  pictures drawn again closer (`render` with a `region`, ~1.6 MP each) and sent
-  after the page with their boxes; the `DocumentPageReader` port
+  pictures (each at most 60% of the page, clipped to it) drawn again closer
+  (`render` with a `region`, ~1.6 MP each) and sent after the page with their
+  boxes; the `DocumentPageReader` port
   (`shared/domain/documentPageReading.ts`, adapter
   `shared/infra/llm/modelDocumentPageReader.ts`, prompt
   `backend/prompts/ingestion/document-page-reading.md`) reads a page. A model

@@ -76,8 +76,13 @@ const RENDER_SCALE = 3;
 const PICTURE_PIXELS = 1_600_000;
 const MAX_PICTURE_SCALE = 8;
 const MAX_PICTURES_PER_PAGE = 4;
+/**
+ * A picture covering more of the page than this is left to the page image: the model sees the
+ * page at about `PICTURE_PIXELS` too, so drawing it alone would show it hardly closer.
+ */
+const MAX_PICTURE_PAGE_SHARE = 0.6;
 /** How pages are drawn for reading: part of every reading's key, so a change reads pages again. */
-const READING_METHOD = `page@${RENDER_SCALE}x;pictures:${MAX_PICTURES_PER_PAGE}@${PICTURE_PIXELS}px`;
+const READING_METHOD = `page@${RENDER_SCALE}x;pictures:${MAX_PICTURES_PER_PAGE}@${PICTURE_PIXELS}px<=${MAX_PICTURE_PAGE_SHARE}`;
 const ATTEMPTS = 2;
 
 type PageOutcome = "read" | "failed" | "over_quota" | "unfinished";
@@ -94,18 +99,26 @@ interface PendingPage {
 const sha256 = (buffer: Buffer): string => createHash("sha256").update(buffer).digest("hex");
 
 /**
- * The page's largest pictures, up to the cap, in reading order, each with the scale that draws it
- * at about `PICTURE_PIXELS`. A picture that scale would draw no closer than the page itself (one
- * covering most of the page) is left to the page image.
+ * The page's largest pictures, up to the cap, in reading order, each clipped to the page and with
+ * the scale that draws it at about `PICTURE_PIXELS`. A picture covering most of the page is left to
+ * the page image.
  */
-const picturesToDrawCloser = (page: Pick<PdfPageLayout, "pictures">): PendingPage["pictures"] => {
-  const area = ({ box }: { box: PdfPageLayout["pictures"][number]["box"] }) => (box.right - box.left) * (box.bottom - box.top);
+const picturesToDrawCloser = (page: Pick<PdfPageLayout, "pictures" | "width" | "height">): PendingPage["pictures"] => {
+  type Box = PdfPageLayout["pictures"][number]["box"];
+  const area = (box: Box) => (box.right - box.left) * (box.bottom - box.top);
+  const onPage = (box: Box): Box => ({
+    left: Math.max(0, box.left),
+    top: Math.max(0, box.top),
+    right: Math.min(page.width, box.right),
+    bottom: Math.min(page.height, box.bottom),
+  });
+  const pageArea = page.width * page.height;
   return page.pictures
-    .filter((picture) => area(picture) > 0)
-    .map((picture) => ({ box: picture.box, scale: Math.min(MAX_PICTURE_SCALE, Math.sqrt(PICTURE_PIXELS / area(picture))) }))
-    .filter((picture) => picture.scale > RENDER_SCALE)
+    .map((picture) => onPage(picture.box))
+    .filter((box) => box.right > box.left && box.bottom > box.top && area(box) <= pageArea * MAX_PICTURE_PAGE_SHARE)
     .sort((larger, smaller) => area(smaller) - area(larger))
     .slice(0, MAX_PICTURES_PER_PAGE)
+    .map((box) => ({ box, scale: Math.min(MAX_PICTURE_SCALE, Math.sqrt(PICTURE_PIXELS / area(box))) }))
     .sort((upper, lower) => upper.box.top - lower.box.top || upper.box.left - lower.box.left);
 };
 
@@ -298,7 +311,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     } catch (error) {
       this.deps.logger?.warn({ ...this.ids(input), pageNumber: page.pageNumber, errorClass: errorClassOf(error) }, "document_page_render_failed");
     }
-    const pictures = pageImage ? await this.drawPictures(input, renderer, page) : [];
+    const pictures = pageImage ? await this.drawPictures(input, renderer, page, deadline) : [];
     let blocks: PageReadingBlock[] | null = null;
     for (let attempt = 1; pageImage && !blocks && attempt <= ATTEMPTS; attempt += 1) {
       const started = this.now();
@@ -347,10 +360,16 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     return "failed";
   }
 
-  /** Each picture drawn closer; one that cannot be drawn is left to the page image. */
-  private async drawPictures(input: DocumentPageReadingStageInput, renderer: PdfPageRenderer, page: PendingPage): Promise<PageReadingPicture[]> {
+  /** Each picture drawn closer; one that cannot be drawn, or any left past the run's deadline, is left to the page image. */
+  private async drawPictures(
+    input: DocumentPageReadingStageInput,
+    renderer: PdfPageRenderer,
+    page: PendingPage,
+    deadline: number,
+  ): Promise<PageReadingPicture[]> {
     const drawn: PageReadingPicture[] = [];
     for (const picture of page.pictures) {
+      if (this.now() >= deadline) break;
       try {
         const rendered = await renderer.render(page.pageNumber, { scale: picture.scale, maxPixels: PICTURE_PIXELS, region: picture.box });
         drawn.push({

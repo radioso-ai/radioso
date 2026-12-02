@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { TopicRepository } from "../../../src/db/repositories/topicRepository.js";
 import { Database } from "../../../src/shared/infra/database.js";
@@ -685,5 +685,90 @@ describeIntegration("TopicRepository (Postgres)", () => {
       [topicId],
     );
     expect(rows[0].dissolved_at).not.toBeNull();
+  });
+
+  describe("listTopicMembers", () => {
+    const saveTopic = async (workspaceId: string, runId: string, title: string): Promise<string> => {
+      const topicId = randomUUID();
+      await repository.saveTopics(runId, [
+        { id: topicId, workspaceId, centroid: [0.1, 0.1, 0.1], radius: 0.3, title, description: title },
+      ]);
+      return topicId;
+    };
+
+    /** One question per timestamp, in one conversation; ids come back in insertion order. */
+    const createQuestionsAt = async (workspaceId: string, createdAt: string[]): Promise<string[]> => {
+      await ensureWorkspace(workspaceId);
+      const conversationId = randomUUID();
+      await database.query("INSERT INTO conversations (id, workspace_id) VALUES ($1, $2)", [conversationId, workspaceId]);
+      const ids: string[] = [];
+      for (const [index, timestamp] of createdAt.entries()) {
+        const messageId = randomUUID();
+        ids.push(messageId);
+        await database.query(
+          `INSERT INTO messages (id, conversation_id, workspace_id, role, content, created_at)
+           VALUES ($1, $2, $3, 'user', $4, $5)`,
+          [messageId, conversationId, workspaceId, `topic member ${index}`, timestamp],
+        );
+      }
+      return ids;
+    };
+
+    it("pages one topic's members in one run, newest question first, with the member total", async () => {
+      const workspaceId = randomUUID();
+      const runId = await createRun(workspaceId);
+      const topicId = await saveTopic(workspaceId, runId, "Shipping");
+      const otherTopicId = await saveTopic(workspaceId, runId, "Billing");
+      const [oldest, older, newer, newest, otherTopicMember] = await createQuestionsAt(workspaceId, [
+        "2026-07-02T10:00:00.000Z",
+        "2026-07-05T10:00:00.000Z",
+        "2026-07-09T10:00:00.000Z",
+        "2026-07-20T10:00:00.000Z",
+        "2026-07-25T10:00:00.000Z",
+      ]);
+      await repository.saveMemberships(runId, [
+        ...[older, newest, oldest, newer].map((messageId) => ({ topicId, messageId, distance: 0.1 })),
+        { topicId: otherTopicId, messageId: otherTopicMember, distance: 0.1 },
+      ]);
+      // A later run regroups the same question; this run's list stays as this run saw it.
+      const laterRunId = await createRun(workspaceId, { seed: "later" });
+      await repository.saveMemberships(laterRunId, [{ topicId, messageId: otherTopicMember, distance: 0.1 }]);
+
+      const read = (offset: number, limit: number) =>
+        repository.listTopicMembers({ workspaceId, runId, topicId, offset, limit });
+
+      expect(await read(0, 3)).toEqual({ messageIds: [newest, newer, older], total: 4 });
+      expect(await read(3, 3)).toEqual({ messageIds: [oldest], total: 4 });
+      expect(await read(4, 3)).toEqual({ messageIds: [], total: 4 });
+      expect(await repository.listTopicMembers({ workspaceId: randomUUID(), runId, topicId, offset: 0, limit: 3 }))
+        .toEqual({ messageIds: [], total: 0 });
+    });
+
+    it("orders questions asked at the same moment by id, so pages never repeat or skip one", async () => {
+      const workspaceId = randomUUID();
+      const runId = await createRun(workspaceId);
+      const topicId = await saveTopic(workspaceId, runId, "Opening hours");
+      const sameMoment = "2026-07-10T10:00:00.000Z";
+      const members = await createQuestionsAt(workspaceId, [sameMoment, sameMoment, sameMoment]);
+      await repository.saveMemberships(runId, members.map((messageId) => ({ topicId, messageId, distance: 0.1 })));
+
+      const first = await repository.listTopicMembers({ workspaceId, runId, topicId, offset: 0, limit: 2 });
+      const second = await repository.listTopicMembers({ workspaceId, runId, topicId, offset: 2, limit: 2 });
+
+      expect([...first.messageIds, ...second.messageIds]).toEqual([...members].sort().reverse());
+    });
+
+    it("drops a deleted question from the page and the total", async () => {
+      const workspaceId = randomUUID();
+      const runId = await createRun(workspaceId);
+      const topicId = await saveTopic(workspaceId, runId, "Returns");
+      const [kept, deleted] = await createQuestionsAt(workspaceId, ["2026-07-02T10:00:00.000Z", "2026-07-03T10:00:00.000Z"]);
+      await repository.saveMemberships(runId, [kept, deleted].map((messageId) => ({ topicId, messageId, distance: 0.1 })));
+
+      await database.query("DELETE FROM messages WHERE id = $1", [deleted]);
+
+      expect(await repository.listTopicMembers({ workspaceId, runId, topicId, offset: 0, limit: 25 }))
+        .toEqual({ messageIds: [kept], total: 1 });
+    });
   });
 });

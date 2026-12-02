@@ -332,6 +332,8 @@ const createService = (overrides: Partial<AudiencePulseServiceDependencies> = {}
     },
     topicStateStore: topicStateStoreWith(),
     historyHorizon: longHistory(),
+    topicMembers: { async listTopicMembers() { throw new Error("not used"); } },
+    questionSource: { async readQuestions() { throw new Error("not used"); } },
     now: () => new Date("2026-08-01T00:00:00.000Z"),
     ...overrides,
   };

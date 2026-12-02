@@ -58,6 +58,27 @@ export const registerAudiencePulsePaths = (
     },
   });
   registry.registerPath({
+    method: "get",
+    path: "/api/v1/quality/audience-pulse/topics/{topicId}/questions",
+    tags: ["Audience Pulse"],
+    summary: "List every question in a saved report's topic",
+    description: "Pages through the topic's questions in the census run the saved report renders, the newest first, each with its answer status. reportGeneratedAt names the report the caller shows, by its generatedAt, so a page never mixes in a report saved since. A question is shown under the same rule the report's examples follow. Requires a browser dashboard session, workspace.quality.read and workspace.history.read; bearer/API authentication is intentionally not accepted.",
+    operationId: "listAudiencePulseTopicQuestions",
+    security: security.workspaceAdminSecurity,
+    request: {
+      params: schemas.audiencePulseTopicQuestionsParamsSchema,
+      query: schemas.audiencePulseTopicQuestionsQuerySchema,
+    },
+    responses: {
+      200: { description: "One page of the topic's questions", content: { "application/json": { schema: schemas.AudiencePulseTopicQuestionPageSchema } } },
+      400: { description: "Malformed topic id or page", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+      401: { description: "Browser dashboard session required", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+      403: { description: "Caller lacks workspace.quality.read or workspace.history.read", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+      404: { description: "AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT: the saved report is the one named and does not show this topic", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+      409: { description: "AUDIENCE_PULSE_REPORT_CHANGED: there is no saved report, or it is not the one reportGeneratedAt names. AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS: the saved report shows the topic but keeps no list of its questions; a refresh writes one", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+    },
+  });
+  registry.registerPath({
     method: "post",
     path: "/api/v1/quality/audience-pulse",
     tags: ["Audience Pulse"],

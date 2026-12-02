@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { RefreshCw, Play, Share2 } from 'lucide-react'
 
@@ -8,17 +8,24 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { LogoSpinner, Spinner } from '@/components/ui/spinner'
 import { DashboardPage } from '@/components/dashboard/shared/dashboard-page'
+import { ConversationDrawer } from '@/components/dashboard/conversation-drawer'
+import type { SelectedHistoryItem } from '@/components/dashboard/history/history-list'
 import { PulseReport } from '@/components/dashboard/audience-pulse/pulse-report'
 import { formatDay, formatDayMonthTime, formatPeriod } from '@/components/dashboard/audience-pulse/pulse-dates'
 import { ShareDialog } from '@/components/dashboard/audience-pulse/share-dialog'
 import { RefreshBanner, type RefreshState } from '@/components/dashboard/audience-pulse/refresh-banner'
 import {
+  followDrawerSelection,
+  openOnQuestion,
+  type PulseDrawerConversation,
+} from '@/components/dashboard/audience-pulse/drawer-selection'
+import {
   audiencePulseApi,
   getAudiencePulseErrorCode,
   type AudiencePulseHydratedReport,
+  type AudiencePulseQuestionAnchor,
   type AudiencePulseReadResponse,
   type AudiencePulseRefreshResponse,
-  type AudiencePulseThemeEvidence,
 } from '@/lib/api-audience-pulse'
 import { getApiErrorMessage, getApiErrorStatus } from '@/lib/api-error'
 import {
@@ -29,7 +36,6 @@ import {
   writeAudiencePulseDraftSeed,
   type AudiencePulseDraftSeed,
 } from '@/lib/audience-pulse-draft-seed'
-import { writeAudiencePulseEvidenceHandoff } from '@/lib/audience-pulse-evidence-handoff'
 import { useWorkspaceCanManage } from '@/lib/use-workspace-can-manage'
 
 interface AudiencePulseViewProps {
@@ -60,6 +66,13 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
   const [lastRefreshEndedAt, setLastRefreshEndedAt] = useState<string | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const { canManage } = useWorkspaceCanManage()
+  // The conversation open over the report. It opens in place, so closing it leaves the report as
+  // it was, and its ids never reach a URL.
+  const [drawerConversation, setDrawerConversation] = useState<PulseDrawerConversation | null>(null)
+  const drawerSelectedItem: SelectedHistoryItem = useMemo(
+    () => (drawerConversation ? { kind: 'chat', id: drawerConversation.conversationId } : null),
+    [drawerConversation],
+  )
 
   const handleRead = useCallback(async () => {
     readControllerRef.current?.abort()
@@ -184,31 +197,21 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
     }
   }, [refresh.kind, requestRefresh])
 
-  const openConversation = useCallback(
-    (evidence: AudiencePulseThemeEvidence) => {
-      if (!workspaceId) return
-      writeAudiencePulseEvidenceHandoff({
-        accountId,
-        workspaceId,
-        evidence: {
-          conversationId: evidence.conversationId,
-          messageId: evidence.messageId,
-        },
-      })
-      router.push(
-        buildDashboardHref(accountId, {
-          ...routeState,
-          section: 'activity',
-          activityTab: 'all',
-          historyFilter: undefined,
-          historyPage: undefined,
-          historyItemKind: undefined,
-          historyItemId: undefined,
-          historyMessageId: undefined,
-        }),
-      )
-    },
-    [accountId, routeState, router, workspaceId],
+  const openConversation = useCallback((question: AudiencePulseQuestionAnchor) => {
+    setDrawerConversation(openOnQuestion(question))
+  }, [])
+
+  const buildRoutineHref = useCallback(
+    (agentId: string, routineId: string) =>
+      buildDashboardHref(accountId, {
+        ...routeState,
+        section: 'agents',
+        agentId,
+        agentRoutineId: routineId,
+        agentTab: undefined,
+        anchor: undefined,
+      }),
+    [accountId, routeState],
   )
 
   const openDraft = useCallback(
@@ -285,6 +288,14 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
           onOpenChange={setShareOpen}
           reportHasSummary={snapshot.kind === 'ready' && Boolean(snapshot.report.summary)}
         /> : null}
+      <ConversationDrawer
+        selectedItem={drawerSelectedItem}
+        onSelectedItemChange={(next) => setDrawerConversation((current) => followDrawerSelection(current, next))}
+        anchorMessageId={drawerConversation?.anchorMessageId ?? null}
+        isAudiencePulseEvidence={Boolean(drawerConversation?.anchorMessageId)}
+        onAfterClose={() => setDrawerConversation(null)}
+        buildRoutineHref={buildRoutineHref}
+      />
     </DashboardPage>
   )
 }
@@ -300,7 +311,7 @@ function SnapshotBody({
   snapshot: SnapshotState
   onAnalyze: () => Promise<void> | void
   isRefreshing: boolean
-  onOpenConversation: (evidence: AudiencePulseThemeEvidence) => void
+  onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
   onStartDraft: (seed: AudiencePulseDraftSeed) => void
   canStartDraft: boolean
 }) {

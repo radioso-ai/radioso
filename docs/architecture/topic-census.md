@@ -1,7 +1,7 @@
 ---
 title: "Topic Census"
 description: "How Audience Pulse computes an exact, deterministic topic distribution over visitor questions and tracks topic identity across analyses."
-last_updated: 2026-11-19
+last_updated: 2026-12-02
 ---
 
 # Topic Census
@@ -195,7 +195,15 @@ the result in one transaction across:
   title, description, the run it was created in, and the run it was last
   seen in. A dissolved topic keeps its row, marked with `dissolved_at`.
 - `topic_memberships` — which questions belonged to which topic on which
-  run, with each member's distance to the topic centroid.
+  run, with each member's distance to the topic centroid. A saved report keeps
+  the run it rendered (`censusRunId`), so a topic's full question list is that
+  run's membership, paged newest first by `TopicRepository.listTopicMembers`.
+  Each page request names the report the dashboard shows by its `generatedAt`,
+  and a report saved since answers `AUDIENCE_PULSE_REPORT_CHANGED` instead of
+  another run's members;
+  chat's `AudiencePulseQuestionSource.readQuestions` then supplies each
+  question's words and answer status under the rule the report's examples
+  follow.
 - `topic_transitions` — the classified relationship (survived, split,
   merged, emerged, dissolved) between each topic and each run. A unique index
   on `(run_id, topic_id)` keeps each run's classification singular.

@@ -44,6 +44,7 @@ type AudiencePulseBuilderInput = {
 export const buildAudiencePulseService = (input: AudiencePulseBuilderInput): AudiencePulseService => {
   const answerCoverageRepository = new AnswerCoverageRepository(input.kysely);
   const historySource = new PostgresAudiencePulseHistorySource(input.kysely, answerCoverageRepository);
+  const topicRepository = new TopicRepository(input.kysely);
   return new AudiencePulseService({
     historySource,
     snapshotStore: new AudiencePulseSnapshotRepository(input.kysely),
@@ -57,12 +58,14 @@ export const buildAudiencePulseService = (input: AudiencePulseBuilderInput): Aud
     usageLimitPolicy: input.usageLimitPolicy,
     auditService: input.auditService,
     topicStateStore: new AudiencePulseTopicStateRepository(input.kysely),
+    topicMembers: topicRepository,
+    questionSource: historySource,
     historyHorizon: new AudiencePulseHistoryHorizonRepository(input.kysely),
     logger: input.logger,
     censusServiceFactory: new ContextualCensusServiceFactory({
       historySource,
       facetSource: new MessageFacetRepository(input.kysely),
-      topicRepository: new TopicRepository(input.kysely),
+      topicRepository,
       embeddingBindingResolver: input.embeddingBindingResolver,
       facetRequeue: input.facetRequeue,
       currentFacetPromptVersion: FACET_EXTRACTION_PROMPT_VERSION,

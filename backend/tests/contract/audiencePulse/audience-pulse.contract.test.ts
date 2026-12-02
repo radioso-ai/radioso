@@ -161,4 +161,60 @@ describe("Audience Pulse OpenAPI contract", () => {
       required: expect.arrayContaining(["period", "questionCount", "conversationCount", "answeredCount", "contentGapEligibleCount"]),
     });
   });
+
+  it("publishes the session-only share-link operations and the unauthenticated public reads", () => {
+    const document = createOpenApiDocument();
+    const shares = document.paths?.["/api/v1/quality/audience-pulse/shares"];
+    const share = document.paths?.["/api/v1/quality/audience-pulse/shares/{shareId}"];
+    const publicRead = document.paths?.["/api/v1/public/audience-pulse-shares/{token}"];
+    const publicLogo = document.paths?.["/api/v1/public/audience-pulse-shares/{token}/logo"];
+
+    expect(shares?.post?.operationId).toBe("createAudiencePulseShare");
+    expect(shares?.get?.operationId).toBe("listAudiencePulseShares");
+    expect(share?.delete?.operationId).toBe("revokeAudiencePulseShare");
+    for (const operation of [shares?.post, shares?.get, share?.delete]) {
+      expect(operation?.security).toEqual([{ sessionCookie: [], workspaceSelection: [] }]);
+    }
+    expect(Object.keys(shares?.post?.responses ?? {})).toEqual(expect.arrayContaining(["201", "400", "401", "403", "404", "409", "429"]));
+    expect(Object.keys(share?.delete?.responses ?? {})).toEqual(expect.arrayContaining(["204", "400", "401", "403", "404"]));
+
+    expect(publicRead?.get?.operationId).toBe("getPublicAudiencePulseShare");
+    expect(publicLogo?.get?.operationId).toBe("getPublicAudiencePulseShareLogo");
+    expect(publicRead?.get).not.toHaveProperty("security");
+    expect(publicLogo?.get).not.toHaveProperty("security");
+    expect(Object.keys(publicRead?.get?.responses ?? {})).toEqual(expect.arrayContaining(["200", "404", "429"]));
+    expect(publicRead?.get?.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "token", in: "path", required: true }),
+      expect.objectContaining({ name: "preview", in: "query" }),
+    ]));
+  });
+
+  it("publishes a share snapshot that cannot carry visitor text or evidence", () => {
+    const schemas = createOpenApiDocument().components?.schemas;
+    const snapshot = schemas?.AudiencePulseShareSnapshot as {
+      additionalProperties?: boolean;
+      required?: string[];
+      properties?: Record<string, { items?: { additionalProperties?: boolean; properties?: Record<string, unknown> } }>;
+    };
+
+    expect(snapshot.additionalProperties).toBe(false);
+    for (const forbidden of ["evidence", "questions", "recommendations", "caveats", "narrativeGeneratedAt"]) {
+      expect(snapshot.properties).not.toHaveProperty(forbidden);
+    }
+    const theme = snapshot.properties?.themes?.items;
+    expect(theme?.additionalProperties).toBe(false);
+    for (const forbidden of ["evidence", "coverage"]) {
+      expect(theme?.properties).not.toHaveProperty(forbidden);
+    }
+    expect(snapshot.required).toEqual(expect.arrayContaining(["version", "brand", "period", "themes"]));
+    expect(schemas?.AudiencePulseShareSummary).toMatchObject({
+      required: expect.arrayContaining(["id", "tokenHint", "expiresAt", "viewCount", "lastViewedAt", "reportPeriod", "summaryIncluded"]),
+    });
+    expect(schemas?.AudiencePulseShareCreateRequest).toMatchObject({
+      additionalProperties: false,
+      properties: {
+        expiresInDays: { anyOf: [{ enum: [7] }, { enum: [30] }, { enum: [90] }] },
+      },
+    });
+  });
 });

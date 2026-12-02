@@ -26,7 +26,7 @@ import { getEdgeEnv } from './edge-env'
  * the trusted suffix once the raw chain reaches it in the signed envelope.
  */
 export const buildEdgeFactsHeaders = (
-  request: Request,
+  request: { headers: Pick<Headers, 'get'> & Iterable<[string, string]> },
   upstream: { method: string; path: string },
 ): Record<string, string> => {
   const env = getEdgeEnv()

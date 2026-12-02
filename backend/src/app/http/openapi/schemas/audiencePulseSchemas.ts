@@ -7,6 +7,8 @@ import {
   audiencePulseEvidenceAnchorRequestSchema,
   audiencePulseTopicDraftRequestSchema,
   audiencePulseTopicParamsSchema,
+  audiencePulseTopicQuestionsParamsSchema,
+  audiencePulseTopicQuestionsQuerySchema,
 } from "../../../../modules/audiencePulse/contracts.js";
 import type { OpenApiSchemaCatalog } from "../openApiRegistry.js";
 
@@ -70,6 +72,27 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
     answerCoverage: AnswerCoverageSchema.optional(),
     // Absent only for an example from a report saved before answer coverage was recorded.
     answerStatus: AudiencePulseAnswerStatusSchema.optional(),
+  }));
+  const AudiencePulseTopicQuestionSchema = registry.register("AudiencePulseTopicQuestion", z.object({
+    conversationId: z.string().uuid(),
+    messageId: z.string().uuid(),
+    question: z.string().max(AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS).openapi({
+      description: "The words the visitor typed. For a message with photos, never the readings of them; empty when they sent photos alone.",
+    }),
+    questionPhotoCount: z.number().int().min(0).openapi({ description: "The photos the question's message carried; 0 when it carried none." }),
+    askedAt: z.string().datetime(),
+    answerStatus: AudiencePulseAnswerStatusSchema,
+  }));
+  const AudiencePulseTopicQuestionPageSchema = registry.register("AudiencePulseTopicQuestionPage", z.object({
+    questions: z.array(AudiencePulseTopicQuestionSchema).openapi({
+      description: "The topic's questions on this page, the newest first. A question its conversation no longer shows to a report is left out, so a page can hold fewer than `limit`, or none.",
+    }),
+    total: z.number().int().min(0).openapi({
+      description: "The topic's members in the census run the saved report renders. A deleted question leaves the topic; one left out of a page still counts.",
+    }),
+    nextOffset: z.union([z.number().int().min(0), z.null()]).openapi({
+      description: "The `offset` of the next page, past every member this page covered; null after the last member.",
+    }),
   }));
   const AudiencePulseEvidenceAnchorRequestSchema = registry.register(
     "AudiencePulseEvidenceAnchorRequest",
@@ -239,4 +262,7 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
   schemas.AudiencePulseEvidenceAnchorResponseSchema = AudiencePulseEvidenceAnchorResponseSchema;
   schemas.AudiencePulseTopicDraftLinkRequestSchema = AudiencePulseTopicDraftLinkRequestSchema;
   schemas.audiencePulseTopicParamsSchema = audiencePulseTopicParamsSchema;
+  schemas.AudiencePulseTopicQuestionPageSchema = AudiencePulseTopicQuestionPageSchema;
+  schemas.audiencePulseTopicQuestionsParamsSchema = audiencePulseTopicQuestionsParamsSchema;
+  schemas.audiencePulseTopicQuestionsQuerySchema = audiencePulseTopicQuestionsQuerySchema;
 };

@@ -19,13 +19,13 @@ import { mergeOlderMessages } from '@/lib/merge-older-messages'
 import { getApiErrorMessage, getApiErrorStatus } from '@/lib/api-error'
 import {
   audiencePulseApi,
+  evidenceAnchorContent,
   type AudiencePulseEvidenceAnchorResponse,
 } from '@/lib/api-audience-pulse'
 import { getPrimaryLeaf } from '@/lib/turn-trace'
 import { buildDashboardHref, type DashboardRouteState } from '@/lib/dashboard-routes'
 import { editionController } from '@/lib/edition-controller'
 import { mergeTailMessages } from '@/lib/conversation-tail'
-import { evidenceAnchorContent } from '@/lib/audience-pulse-evidence-handoff'
 import type { CitationOpenResult } from '@/components/dashboard/chat-citations'
 import type { HistoryFilter, HistoryListItem, SelectedHistoryItem } from './history-list'
 

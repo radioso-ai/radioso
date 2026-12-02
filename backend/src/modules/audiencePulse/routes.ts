@@ -10,6 +10,8 @@ import {
   audiencePulseEvidenceAnchorRequestSchema,
   audiencePulseTopicDraftRequestSchema,
   audiencePulseTopicParamsSchema,
+  audiencePulseTopicQuestionsParamsSchema,
+  audiencePulseTopicQuestionsQuerySchema,
   type AudiencePulsePort,
   type AudiencePulseTopicDraftLink,
 } from "./contracts.js";
@@ -78,6 +80,44 @@ export const createAudiencePulseRoutes = (
         res,
         next,
       );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Visitor question text, so the history permission rides beside the report's own.
+  router.get("/topics/:topicId/questions", dashboardSession, qualityRead, historyRead, async (req, res, next) => {
+    try {
+      const params = audiencePulseTopicQuestionsParamsSchema.safeParse(req.params);
+      const query = audiencePulseTopicQuestionsQuerySchema.safeParse(req.query);
+      if (!params.success || !query.success) {
+        next(badRequest("Invalid Audience Pulse topic question page", (params.error ?? query.error)?.flatten()));
+        return;
+      }
+      const { accountId, userId, workspaceId } = res.locals as SessionLocals;
+      const result = await service.listTopicQuestions({ accountId, userId, workspaceId, ...params.data, ...query.data });
+      if (result.kind === "report_changed") {
+        res.status(409).json({
+          error: { code: "AUDIENCE_PULSE_REPORT_CHANGED", message: "The saved Audience Pulse report has changed" },
+        });
+        return;
+      }
+      if (result.kind === "topic_not_in_report") {
+        res.status(404).json({
+          error: { code: "AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT", message: "The saved Audience Pulse report has no such topic" },
+        });
+        return;
+      }
+      if (result.kind === "report_predates_question_lists") {
+        res.status(409).json({
+          error: {
+            code: "AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS",
+            message: "Refresh Audience Pulse to list every question in a topic",
+          },
+        });
+        return;
+      }
+      res.status(200).json(result.page);
     } catch (error) {
       next(error);
     }

@@ -2,6 +2,7 @@ import type {
   AudiencePulseAnswerSummary,
   AudiencePulseHydratedReport,
   AudiencePulseTheme,
+  AudiencePulseTopicTransition,
 } from '@/lib/api-audience-pulse'
 import type { SparklinePoint, StatDelta } from '@/lib/stat-tile'
 
@@ -94,7 +95,7 @@ const isUtcMidnight = (iso: string): boolean => Date.parse(iso) % DAY_MS === 0
  * The window's whole UTC days. `dailyVolume` has an entry for every day the rolling window touches,
  * so a window that starts or ends mid-day has a partial day at that end, which would read as a dip.
  */
-const wholeDays = (report: AudiencePulseHydratedReport) => {
+const wholeDays = (report: Pick<AudiencePulseHydratedReport, 'dailyVolume' | 'period'>) => {
   const days = report.dailyVolume ?? []
   const { start, end } = report.period
   const utcDay = (iso: string) => new Date(iso).toISOString().slice(0, 10)
@@ -131,7 +132,9 @@ const dailyRate = (part: number, whole: number): number | null => (whole > 0 ? p
  * The four headline tiles, or null for a report saved before whole-window totals existed. A
  * comparison needs both windows to clear the sample floor.
  */
-export const pulseTiles = (report: AudiencePulseHydratedReport): PulseTile[] | null => {
+export const pulseTiles = (
+  report: Pick<AudiencePulseHydratedReport, 'totals' | 'dailyVolume' | 'period' | 'previousPeriod'>,
+): PulseTile[] | null => {
   const totals = report.totals
   if (!totals) return null
   const days = wholeDays(report)
@@ -200,12 +203,17 @@ export type TopicComparison =
   | { kind: 'points'; points: number }
   | { kind: 'none' }
 
+/** The topic fields a comparison reads, which a shared snapshot's topic carries too. */
+type TopicComparisonSource =
+  Pick<AudiencePulseTheme, 'previousShare' | 'memberCount' | 'share'>
+  & { transition: Pick<AudiencePulseTopicTransition, 'kind' | 'viaCentroidFallback'> | null }
+
 /**
  * How a topic's share moved since the report its previous share comes from. An emerged topic is
  * new at any size, except on the first census, where every topic emerged. A topic matched to its
  * predecessor only by estimate is not proven to be the same topic, so it claims no change.
  */
-export const topicComparison = (theme: AudiencePulseTheme, markEmergedAsNew: boolean): TopicComparison => {
+export const topicComparison = (theme: TopicComparisonSource, markEmergedAsNew: boolean): TopicComparison => {
   if (theme.transition?.kind === 'emerged' && markEmergedAsNew) return { kind: 'new' }
   if (theme.previousShare === null || theme.transition?.viaCentroidFallback) return { kind: 'none' }
   if (!isAboveSampleFloor(theme.memberCount)) return { kind: 'none' }
@@ -299,7 +307,7 @@ export interface OtherTopicRow {
 }
 
 /** The questions no topic took, or null when the report has no totals or none were left over. */
-export const otherTopicRow = (report: AudiencePulseHydratedReport): OtherTopicRow | null => {
+export const otherTopicRow = (report: Pick<AudiencePulseHydratedReport, 'totals'>): OtherTopicRow | null => {
   const totals = report.totals
   if (!totals || totals.unclassified.questionCount === 0) return null
   return {
@@ -328,7 +336,7 @@ export interface ChannelRow {
  * the overall answered rate is flagged, and only when it clears the sample floor.
  */
 export const channelRows = (
-  report: AudiencePulseHydratedReport,
+  report: Pick<AudiencePulseHydratedReport, 'channels'>,
 ): { overallAnsweredPercent: number; rows: ChannelRow[] } | null => {
   const channels = report.channels ?? []
   if (channels.length < 2) return null

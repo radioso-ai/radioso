@@ -128,6 +128,15 @@ const nextConfig = {
         headers: [{ key: "Permissions-Policy", value: "camera=(), microphone=*, geolocation=()" }],
       },
       {
+        // A shared Audience Pulse report is read by whoever holds the link: the link is the secret,
+        // so it stays out of search indexes and out of Referer headers sent to anything it loads.
+        source: "/pulse/:token",
+        headers: [
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
+      {
         source: "/oauth/operator-mcp/consent",
         headers: [
           { key: "Content-Security-Policy", value: buildCspDirectives({ frameAncestors: "frame-ancestors 'none'" }) },

@@ -11,6 +11,7 @@ const meta = {
   'data-retention': 'Data retention',
   'data-subject-requests': 'Data subject requests',
   'human-takeover': 'Human takeover',
+  'audience-pulse-sharing': 'Share Audience Pulse',
   copilot: 'Ray',
   'slack-channel': 'Slack channel',
   'email-channel': 'Email channel',

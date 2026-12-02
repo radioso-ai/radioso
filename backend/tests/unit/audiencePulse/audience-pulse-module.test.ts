@@ -18,6 +18,7 @@ vi.mock("../../../src/shared/infra/llm/contextualGateways.js", () => ({
 }));
 
 import { buildAudiencePulseService } from "../../../src/app/server/builders/audiencePulse.js";
+import { buildAudiencePulseShareService } from "../../../src/app/server/builders/audiencePulseShare.js";
 import type { UsageEventRecorder } from "../../../src/shared/domain/usageEventRecorder.js";
 
 const builderInput = (recorder: UsageEventRecorder) =>
@@ -62,5 +63,28 @@ describe("Audience Pulse service assembly", () => {
 
     expect(constructedRewriteWithRecorder).toHaveBeenCalledTimes(1);
     expect(constructedRewriteWithRecorder).toHaveBeenCalledWith(recorder);
+  });
+
+  it("wires the share summary review as a cheap-tier call, with the recorder", () => {
+    const recorder: UsageEventRecorder = {
+      async recordEmbedding() {},
+      async recordModelCall() {},
+    };
+
+    buildAudiencePulseShareService({
+      kysely: {},
+      audiencePulse: { read: vi.fn() },
+      agentRepository: { findDefaultByWorkspaceId: vi.fn() },
+      llmCapabilityResolver: {},
+      usageEventRecorder: recorder,
+      auditService: { record: vi.fn() },
+      telemetryService: { emit: vi.fn() },
+      logger: {},
+      abuseControlService: {},
+    } as unknown as Parameters<typeof buildAudiencePulseShareService>[0]);
+
+    expect(constructedRewriteWithRecorder).toHaveBeenCalledTimes(1);
+    expect(constructedRewriteWithRecorder).toHaveBeenCalledWith(recorder);
+    expect(constructedWithRecorder).not.toHaveBeenCalled();
   });
 });

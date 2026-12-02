@@ -11,6 +11,7 @@ import type {
   AudiencePulseReadResult,
   AudiencePulseRefreshResult,
   AudiencePulseTopicDraftLink,
+  AudiencePulseTopicQuestionsResult,
   AudiencePulseTopicStateWrite,
 } from "../../../src/modules/audiencePulse/contracts.js";
 
@@ -21,6 +22,7 @@ const TOPIC_ID = "66666666-6666-4666-8666-666666666666";
 const DOCUMENT_ID = "77777777-7777-4777-8777-777777777777";
 
 type TopicAction = { accountId: string; userId: string; workspaceId: string; topicId: string; documentId?: string };
+type TopicQuestionsRead = Parameters<AudiencePulsePort["listTopicQuestions"]>[0];
 
 class CapturingService implements AudiencePulsePort {
   reads = 0;
@@ -31,6 +33,27 @@ class CapturingService implements AudiencePulsePort {
   topicActions: Array<{ action: "dismiss" | "restore" | "draft"; input: TopicAction }> = [];
   topicWrite: AudiencePulseTopicStateWrite = "changed";
   draftLink: AudiencePulseTopicDraftLink = "changed";
+  questionReads: TopicQuestionsRead[] = [];
+  topicQuestions: AudiencePulseTopicQuestionsResult = {
+    kind: "completed",
+    page: {
+      questions: [{
+        conversationId: "44444444-4444-4444-8444-444444444444",
+        messageId: "55555555-5555-4555-8555-555555555555",
+        question: "Which plan includes exports?",
+        questionPhotoCount: 0,
+        askedAt: "2026-07-15T10:00:00.000Z",
+        answerStatus: "answered",
+      }],
+      total: 1,
+      nextOffset: null,
+    },
+  };
+
+  async listTopicQuestions(input: TopicQuestionsRead): Promise<AudiencePulseTopicQuestionsResult> {
+    this.questionReads.push(input);
+    return this.topicQuestions;
+  }
 
   async dismissTopic(input: TopicAction): Promise<AudiencePulseTopicStateWrite> {
     this.topicActions.push({ action: "dismiss", input });
@@ -423,6 +446,112 @@ describe("Audience Pulse routes", () => {
       expect(response.status).toBe(401);
       expect(calls).toEqual({ bearer: 0, permission: 0, rate: 0, permissions: [] });
       expect(service.topicActions).toEqual([]);
+    });
+  });
+
+  describe("a topic's questions", () => {
+    const REPORT_GENERATED_AT = "2026-07-31T00:00:05.000Z";
+    const questionsPath = (topicId: string, query = `?reportGeneratedAt=${REPORT_GENERATED_AT}`) =>
+      `/api/v1/quality/audience-pulse/topics/${topicId}/questions${query}`;
+    const read = (service: CapturingService, calls: { bearer: number; permission: number; rate: number; permissions: string[] }, path: string) =>
+      request(createApp(service, calls))
+        .get(path)
+        .set("Cookie", "radioso_session=valid-session")
+        .set("X-Workspace-Id", WORKSPACE_ID);
+
+    it("reads the first page under the report and history read permissions", async () => {
+      const calls = { bearer: 0, permission: 0, rate: 0, permissions: [] as string[] };
+      const service = new CapturingService();
+
+      const response = await read(service, calls, questionsPath(TOPIC_ID));
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual(service.topicQuestions.kind === "completed" ? service.topicQuestions.page : null);
+      expect(calls.permissions).toEqual(["workspace.quality.read", "workspace.history.read"]);
+      expect(service.questionReads).toEqual([{
+        accountId: ACCOUNT_ID,
+        userId: USER_ID,
+        workspaceId: WORKSPACE_ID,
+        topicId: TOPIC_ID,
+        reportGeneratedAt: REPORT_GENERATED_AT,
+        offset: 0,
+        limit: 25,
+      }]);
+    });
+
+    it("passes the requested page through", async () => {
+      const calls = { bearer: 0, permission: 0, rate: 0, permissions: [] as string[] };
+      const service = new CapturingService();
+
+      const response = await read(service, calls, questionsPath(TOPIC_ID, `?reportGeneratedAt=${REPORT_GENERATED_AT}&offset=50&limit=50`));
+
+      expect(response.status).toBe(200);
+      expect(service.questionReads).toEqual([expect.objectContaining({ offset: 50, limit: 50 })]);
+    });
+
+    it.each([
+      ["a limit above the cap", `?reportGeneratedAt=${REPORT_GENERATED_AT}&limit=51`],
+      ["a zero limit", `?reportGeneratedAt=${REPORT_GENERATED_AT}&limit=0`],
+      ["a negative offset", `?reportGeneratedAt=${REPORT_GENERATED_AT}&offset=-1`],
+      ["a fractional offset", `?reportGeneratedAt=${REPORT_GENERATED_AT}&offset=1.5`],
+      ["an unknown parameter", `?reportGeneratedAt=${REPORT_GENERATED_AT}&cursor=abc`],
+      ["no report to read from", "?offset=0"],
+      ["a report named by something other than its time", "?reportGeneratedAt=revision-1"],
+    ])("answers %s with 400 before any service work", async (_label, query) => {
+      const calls = { bearer: 0, permission: 0, rate: 0, permissions: [] as string[] };
+      const service = new CapturingService();
+
+      const response = await read(service, calls, questionsPath(TOPIC_ID, query));
+
+      expect(response.status).toBe(400);
+      expect(service.questionReads).toEqual([]);
+    });
+
+    it("hands a topic id from a report saved before census ids to the service, which knows that report", async () => {
+      const calls = { bearer: 0, permission: 0, rate: 0, permissions: [] as string[] };
+      const service = new CapturingService();
+      service.topicQuestions = { kind: "report_predates_question_lists" };
+
+      const response = await read(service, calls, questionsPath("theme-1"));
+
+      expect(response.status).toBe(409);
+      expect(response.body.error.code).toBe("AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS");
+      expect(service.questionReads).toEqual([expect.objectContaining({ topicId: "theme-1" })]);
+    });
+
+    it("answers a page rendered from a report saved over since with its own 409", async () => {
+      const calls = { bearer: 0, permission: 0, rate: 0, permissions: [] as string[] };
+      const service = new CapturingService();
+      service.topicQuestions = { kind: "report_changed" };
+
+      const response = await read(service, calls, questionsPath(TOPIC_ID));
+
+      expect(response.status).toBe(409);
+      expect(response.body.error.code).toBe("AUDIENCE_PULSE_REPORT_CHANGED");
+    });
+
+    it("answers a topic the saved report does not show with 404", async () => {
+      const calls = { bearer: 0, permission: 0, rate: 0, permissions: [] as string[] };
+      const service = new CapturingService();
+      service.topicQuestions = { kind: "topic_not_in_report" };
+
+      const response = await read(service, calls, questionsPath(TOPIC_ID));
+
+      expect(response.status).toBe(404);
+      expect(response.body.error.code).toBe("AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT");
+    });
+
+    it("rejects bearer access before authorization or service work", async () => {
+      const calls = { bearer: 0, permission: 0, rate: 0, permissions: [] as string[] };
+      const service = new CapturingService();
+
+      const response = await request(createApp(service, calls))
+        .get(questionsPath(TOPIC_ID))
+        .set("Authorization", "Bearer api-token");
+
+      expect(response.status).toBe(401);
+      expect(calls).toEqual({ bearer: 0, permission: 0, rate: 0, permissions: [] });
+      expect(service.questionReads).toEqual([]);
     });
   });
 });

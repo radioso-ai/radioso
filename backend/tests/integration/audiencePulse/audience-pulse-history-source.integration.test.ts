@@ -592,6 +592,56 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
     await expect(source.readPeriodOutcomes({ ...window, signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
   });
 
+  it("reads listed questions by id with the outcome a report counts, and withholds what a report would not show", async () => {
+    const window = await seedOutcomeWindow();
+    const historySource = new PostgresAudiencePulseHistorySource(database.kysely, new AnswerCoverageRepository(database.kysely));
+    const evidence = (await historySource.read(window)).evidence;
+    const idOf = (text: string) => evidence.find((item) => item.question === text)!.id;
+    const [operatorProbe] = await database.query<{ id: string }>("SELECT id FROM messages WHERE content = 'Operator probe'");
+    const [teammateNote] = await database.query<{ id: string }>("SELECT id FROM messages WHERE content = 'Teammate note'");
+    const [reply] = await database.query<{ id: string }>("SELECT id FROM messages WHERE content = 'Grounded answer'");
+    const listed = [idOf("Unsupported question"), idOf("Answered question"), idOf("Assessed question")];
+
+    const questions = await historySource.readQuestions({
+      workspaceId,
+      messageIds: [...listed, operatorProbe.id, teammateNote.id, reply.id, randomUUID()],
+      analysisEnd: window.analysisEnd,
+    });
+
+    expect([...questions.keys()].sort()).toEqual([...listed].sort());
+    for (const item of evidence.filter((entry) => listed.includes(entry.id))) {
+      const { answerCoverage, ...question } = questions.get(item.id)!;
+      expect(question).toMatchObject({
+        messageId: item.reference.messageId,
+        conversationId: item.reference.conversationId,
+        question: item.displayQuestion,
+        questionPhotoCount: 0,
+        grounding: item.grounding,
+        legacyCoverage: item.legacyCoverage,
+        contentGapEligible: item.contentGapEligible,
+      });
+      expect(answerCoverage?.availability).toBe(item.answerCoverage?.availability);
+    }
+    expect(questions.get(idOf("Answered question"))?.askedAt.toISOString()).toBe("2026-06-10T10:00:00.000Z");
+    expect(JSON.stringify([...questions.values()])).not.toContain("Unresolved visitor detail");
+    await expect(historySource.readQuestions({ workspaceId: randomUUID(), messageIds: listed, analysisEnd: window.analysisEnd }))
+      .resolves.toEqual(new Map());
+    await expect(historySource.readQuestions({ workspaceId, messageIds: [], analysisEnd: window.analysisEnd }))
+      .resolves.toEqual(new Map());
+  });
+
+  it("pairs a listed question only with an answer inside the report's window", async () => {
+    const conversationId = await createConversation();
+    const questionId = await createMessage({ conversationId, role: "user", content: "Late answer question", createdAt: "2026-07-30T23:59:00.000Z", source: "customer" });
+    await createMessage({ conversationId, role: "assistant", content: "Grounded answer", createdAt: "2026-07-31T00:00:01.000Z", source: "ai_agent", skillName: "retrieval.answer", skillOutcome: "grounded", grounding: "grounded" });
+
+    const inside = await source.readQuestions({ workspaceId, messageIds: [questionId], analysisEnd: new Date("2026-07-31T00:00:00.000Z") });
+    const after = await source.readQuestions({ workspaceId, messageIds: [questionId], analysisEnd: new Date("2026-08-01T00:00:00.000Z") });
+
+    expect(inside.get(questionId)?.grounding).toBe("unknown");
+    expect(after.get(questionId)?.grounding).toBe("grounded");
+  });
+
   it("reads an exact bounded anchor from its workspace and conversation after a long history", async () => {
     const conversationId = await createConversation();
     const otherConversationId = await createConversation();
@@ -705,6 +755,16 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
 
       expect(hydrated.get("evidence-1")).toMatchObject({ question: "Something like this, please", questionPhotoCount: 1 });
       expect(JSON.stringify([...hydrated.values()])).not.toContain("attached_photo");
+    });
+
+    it("lists a question as the typed words, with the photo count, never the readings", async () => {
+      const typed = photoQuestion("Something like this, please", 2);
+      const id = await createMessage({ conversationId: await createConversation(), role: "user", createdAt: "2026-07-15T10:00:00.000Z", source: "customer", ...typed });
+
+      const questions = await source.readQuestions({ workspaceId, messageIds: [id], analysisEnd: analysis().analysisEnd });
+
+      expect(questions.get(id)).toMatchObject({ question: "Something like this, please", questionPhotoCount: 2 });
+      expect(JSON.stringify([...questions.values()])).not.toContain("attached_photo");
     });
 
     it("reads an evidence anchor's visitor message as the typed words, with the photo count, never the readings", async () => {

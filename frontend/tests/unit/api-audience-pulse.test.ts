@@ -216,6 +216,22 @@ describe('audiencePulseApi', () => {
     ])
   })
 
+  it("pages a topic's questions through a session-authorized GET that carries only the topic and page", async () => {
+    const page = { questions: [], total: 0, nextOffset: null }
+    requestMock.mockResolvedValue(page)
+
+    const { audiencePulseApi } = await import('@/lib/api-audience-pulse')
+    const controller = new AbortController()
+    await expect(audiencePulseApi.listTopicQuestions({ topicId: 'topic/1', offset: 25, limit: 25, signal: controller.signal }))
+      .resolves.toEqual(page)
+    await audiencePulseApi.listTopicQuestions({ topicId: 'topic-1', offset: 0 })
+
+    expect(requestMock.mock.calls).toEqual([
+      ['/quality/audience-pulse/topics/topic%2F1/questions?offset=25&limit=25', { method: 'GET', signal: controller.signal }, { withSession: true }],
+      ['/quality/audience-pulse/topics/topic-1/questions?offset=0', { method: 'GET', signal: undefined }, { withSession: true }],
+    ])
+  })
+
   it('exposes error codes from ErrorResponse-shaped throws', async () => {
     const { getAudiencePulseErrorCode } = await import('@/lib/api-audience-pulse')
 
@@ -223,5 +239,17 @@ describe('audiencePulseApi', () => {
       .toBe('AUDIENCE_PULSE_REFRESH_IN_PROGRESS')
     expect(getAudiencePulseErrorCode(null)).toBeUndefined()
     expect(getAudiencePulseErrorCode(new Error('boom'))).toBeUndefined()
+  })
+})
+
+describe('evidenceAnchorContent', () => {
+  it('shows a visitor message as its typed words and photo count, and a reply as it is', async () => {
+    const { evidenceAnchorContent } = await import('@/lib/api-audience-pulse')
+
+    expect(evidenceAnchorContent({ content: 'Something like this', photoCount: 2 })).toBe('Something like this · 2 photos')
+    expect(evidenceAnchorContent({ content: '', photoCount: 1 })).toBe('1 photo')
+    expect(evidenceAnchorContent({ content: 'Which plan includes exports?', photoCount: 0 })).toBe('Which plan includes exports?')
+    expect(evidenceAnchorContent({ content: 'Which plan includes exports?' })).toBe('Which plan includes exports?')
+    expect(evidenceAnchorContent({ content: 'The Pro plan does.' })).toBe('The Pro plan does.')
   })
 })

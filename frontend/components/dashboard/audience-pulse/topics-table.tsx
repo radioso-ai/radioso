@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, ChevronRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { AudiencePulseThemeEvidence } from '@/lib/api-audience-pulse'
+import type { AudiencePulseQuestionAnchor } from '@/lib/api-audience-pulse'
 import {
   filterTopicRows,
   formatCount,
@@ -165,7 +165,7 @@ function TopicTableRow({
   largestQuestionCount: number
   expanded: boolean
   onToggle: () => void
-  onOpenConversation: (evidence: AudiencePulseThemeEvidence) => void
+  onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
   draftControl: ReactNode
 }) {
   const { theme } = row
@@ -271,7 +271,7 @@ export function TopicsTable({
   previousGeneratedAt: string | null
   state: TopicsTableState
   onStateChange: (next: TopicsTableState) => void
-  onOpenConversation: (evidence: AudiencePulseThemeEvidence) => void
+  onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
   draftControlFor: (topicId: string) => ReactNode
 }) {
   const [sort, setSort] = useState<TopicSort>({ key: 'questions', direction: 'desc' })

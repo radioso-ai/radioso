@@ -148,6 +148,24 @@ export interface SaveTopicCensusRunInput {
   dissolvedTopicIds?: string[];
 }
 
+export interface TopicMemberPageRequest {
+  workspaceId: string;
+  runId: string;
+  topicId: string;
+  offset: number;
+  limit: number;
+}
+
+/**
+ * One page of a topic's members in one run, the newest question first (ties by message id), and
+ * how many members the topic has in that run. Ids only: the census never reads what was asked.
+ * A deleted message leaves its topic, so it is in neither the page nor the total.
+ */
+export interface TopicMemberPage {
+  messageIds: string[];
+  total: number;
+}
+
 export interface TopicRepositoryPort {
   createRun(input: CreateTopicCensusRunInput): Promise<string>;
   listActiveTopics(workspaceId: string): Promise<ActiveTopicRecord[]>;
@@ -169,6 +187,7 @@ export interface TopicRepositoryPort {
   markDissolved(runId: string, topicIds: string[]): Promise<void>;
   loadRun(runId: string): Promise<TopicCensusRunDetail | null>;
   loadLatestRun(workspaceId: string): Promise<TopicCensusRunDetail | null>;
+  listTopicMembers(input: TopicMemberPageRequest): Promise<TopicMemberPage>;
   /**
    * Composes {@link createRun}, {@link saveTopics}, {@link saveMemberships},
    * {@link saveTransitions}, and {@link markDissolved} in one transaction.

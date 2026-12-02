@@ -97,18 +97,10 @@ interface InboxResponseViewProps {
   onItemNotFound?: () => void
   /**
    * Scrolls the thread to this message once it loads (e.g. a Usage Details
-   * "open message" deep link, or an Audience Pulse evidence handoff). Only
-   * meaningful alongside a `readonly` selection; the Needs-you lens never
-   * passes one.
+   * "open message" deep link). Only meaningful alongside a `readonly`
+   * selection; the Needs-you lens never passes one.
    */
   anchorMessageId?: string | null
-  /**
-   * True when `anchorMessageId` came from an Audience Pulse evidence handoff —
-   * lets the detail fetch fall back to the bounded evidence-anchor endpoint when
-   * the cited question has scrolled out of the conversation's normal
-   * recent-messages window (see `useHistoryDetailState`).
-   */
-  isAudiencePulseEvidence?: boolean
   /**
    * Rendered centered in this pane in place of the default "select an item"
    * prompt when nothing is selected. The Needs-you lens uses this to show its
@@ -138,7 +130,6 @@ export function InboxResponseView({
   onOpenDebugView,
   onItemNotFound,
   anchorMessageId = null,
-  isAudiencePulseEvidence = false,
   emptyPlaceholder,
 }: InboxResponseViewProps) {
   const item = selection?.source === 'item' ? selection.item : null
@@ -181,7 +172,6 @@ export function InboxResponseView({
     onItemNotFound,
     additionalConversationMessages: conversationTail.messages,
     anchorMessageId,
-    isAudiencePulseEvidence,
   })
 
   const { attributes, applyChange: applyAttributeChange } = useLiveConversationAttributes({

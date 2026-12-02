@@ -99,6 +99,8 @@ const unreachableReadDependencies = (input: {
     async linkDraft() { throw new Error("read does not write operator state"); },
   },
   historyHorizon: { async read() { throw new Error("read does not compare periods"); } },
+  topicMembers: { async listTopicMembers() { throw new Error("read does not list a topic's questions"); } },
+  questionSource: { async readQuestions() { throw new Error("read does not list a topic's questions"); } },
 });
 
 describeIntegration("Audience Pulse snapshot persistence", () => {

@@ -6,7 +6,7 @@ import type {
   AudiencePulseStoredReport,
   AudiencePulseWeeklyVolume,
 } from "./domain/report.js";
-import { AUDIENCE_PULSE_ANSWER_STATUSES } from "./domain/answerStatus.js";
+import { AUDIENCE_PULSE_ANSWER_STATUSES, type AudiencePulseAnswerStatus } from "./domain/answerStatus.js";
 import { AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS } from "./contracts/history.js";
 import type {
   AudiencePulseEvidenceAnchor,
@@ -21,6 +21,8 @@ export {
   type AudiencePulseHydratedEvidence,
   type AudiencePulsePromptEvidenceReference,
   type AudiencePulseQuestionOutcome,
+  type AudiencePulseQuestionRecord,
+  type AudiencePulseQuestionSource,
 } from "./contracts/history.js";
 
 export { AUDIENCE_PULSE_ANSWER_STATUSES };
@@ -296,6 +298,54 @@ export const audiencePulseTopicDraftRequestSchema = z.object({
 
 const audiencePulseTopicInputSchema = audiencePulseReadInputSchema.extend(audiencePulseTopicParamsSchema.shape).strict();
 
+export const audiencePulseTopicQuestionsParamsSchema = z.object({
+  // Not a UUID check: a report saved before topics carried census ids names its topics otherwise,
+  // and the service answers that report with a refresh prompt rather than a malformed request.
+  topicId: z.string().min(1).max(200),
+}).strict();
+
+const AUDIENCE_PULSE_TOPIC_QUESTIONS_DEFAULT_LIMIT = 25;
+const AUDIENCE_PULSE_TOPIC_QUESTIONS_MAX_LIMIT = 50;
+
+export const audiencePulseTopicQuestionsQuerySchema = z.object({
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(AUDIENCE_PULSE_TOPIC_QUESTIONS_MAX_LIMIT)
+    .default(AUDIENCE_PULSE_TOPIC_QUESTIONS_DEFAULT_LIMIT),
+}).strict();
+
+const audiencePulseTopicQuestionsInputSchema = audiencePulseReadInputSchema
+  .extend(audiencePulseTopicQuestionsParamsSchema.shape)
+  .extend(audiencePulseTopicQuestionsQuerySchema.shape)
+  .strict();
+
+/** One of a topic's questions, as its full list shows it. */
+export interface AudiencePulseTopicQuestion {
+  conversationId: string;
+  messageId: string;
+  question: string;
+  questionPhotoCount: number;
+  askedAt: string;
+  answerStatus: AudiencePulseAnswerStatus;
+}
+
+/**
+ * A page of a topic's questions, the newest first. `total` and `nextOffset` count the topic's
+ * members, so a page holds fewer questions than its limit when some members are no longer shown;
+ * `nextOffset` still moves past them, and is null after the last member.
+ */
+export interface AudiencePulseTopicQuestionPage {
+  questions: AudiencePulseTopicQuestion[];
+  total: number;
+  nextOffset: number | null;
+}
+
+export type AudiencePulseTopicQuestionsResult =
+  /** No saved report, or one that does not show this topic. */
+  | { kind: "topic_not_in_report" }
+  /** The saved report shows the topic but was saved without its census run; a refresh lists it. */
+  | { kind: "report_predates_question_lists" }
+  | { kind: "completed"; page: AudiencePulseTopicQuestionPage };
+
 const audiencePulseTopicDraftInputSchema = audiencePulseTopicInputSchema.extend(
   audiencePulseTopicDraftRequestSchema.shape,
 ).strict();
@@ -312,4 +362,8 @@ export interface AudiencePulsePort {
   restoreTopic(input: z.infer<typeof audiencePulseTopicInputSchema>): Promise<AudiencePulseTopicStateWrite>;
   /** Records a document drafted from a topic, so the queue can show it was written. */
   linkTopicDraft(input: z.infer<typeof audiencePulseTopicDraftInputSchema>): Promise<AudiencePulseTopicDraftLink>;
+  /** Every question in one of the saved report's topics, a page at a time. */
+  listTopicQuestions(
+    input: z.infer<typeof audiencePulseTopicQuestionsInputSchema>,
+  ): Promise<AudiencePulseTopicQuestionsResult>;
 }

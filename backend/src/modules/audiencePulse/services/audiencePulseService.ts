@@ -41,6 +41,7 @@ import type {
   AudiencePulseRunGate,
   AudiencePulseSnapshotStore,
   AudiencePulseTopicDraftLink,
+  AudiencePulseTopicQuestionsResult,
   AudiencePulseTopicState,
   AudiencePulseTopicStateStore,
   AudiencePulseTopicStateWrite,
@@ -49,6 +50,7 @@ import { AUDIENCE_PULSE_ANALYSIS_DAYS } from "../contracts.js";
 import type { CensusServiceFactory } from "../infra/censusServiceFactory.js";
 import type { CensusRunResult, CensusRunTopicResult } from "./censusService.js";
 import { createHydratedEvidence } from "./themeEvidence.js";
+import { listAudiencePulseTopicQuestions, type AudiencePulseTopicQuestionDependencies } from "./topicQuestions.js";
 import { hydrateReport } from "./reportHydration.js";
 import {
   previousThemeMemberCounts,
@@ -84,6 +86,9 @@ export interface AudiencePulseServiceDependencies {
   auditService: AudiencePulseAuditPort;
   /** Dismissals and draft links, read beside every report and never stored in a snapshot. */
   topicStateStore: AudiencePulseTopicStateStore;
+  /** A census run's topic members, by id, and chat's read of them, for listing a topic's questions. */
+  topicMembers: AudiencePulseTopicQuestionDependencies["topicMembers"];
+  questionSource: AudiencePulseTopicQuestionDependencies["questionSource"];
   /** How far back the workspace's history is whole, which bounds the previous-period comparison. */
   historyHorizon: AudiencePulseHistoryHorizonSource;
   logger?: SafeLogger;
@@ -332,6 +337,12 @@ export class AudiencePulseService implements AudiencePulsePort {
       conversationId: input.conversationId,
       messageId: input.messageId,
     });
+  }
+
+  async listTopicQuestions(
+    input: AudiencePulseTopicActionInput & { offset: number; limit: number },
+  ): Promise<AudiencePulseTopicQuestionsResult> {
+    return listAudiencePulseTopicQuestions(this.deps, input);
   }
 
   async dismissTopic(input: AudiencePulseTopicActionInput): Promise<AudiencePulseTopicStateWrite> {

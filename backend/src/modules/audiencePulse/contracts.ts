@@ -308,6 +308,9 @@ const AUDIENCE_PULSE_TOPIC_QUESTIONS_DEFAULT_LIMIT = 25;
 const AUDIENCE_PULSE_TOPIC_QUESTIONS_MAX_LIMIT = 50;
 
 export const audiencePulseTopicQuestionsQuerySchema = z.object({
+  // The `generatedAt` of the report the page shows: its topics and counts are that report's, so
+  // the list is read from it, never from a report saved since.
+  reportGeneratedAt: z.iso.datetime({ offset: true }),
   offset: z.coerce.number().int().min(0).default(0),
   limit: z.coerce.number().int().min(1).max(AUDIENCE_PULSE_TOPIC_QUESTIONS_MAX_LIMIT)
     .default(AUDIENCE_PULSE_TOPIC_QUESTIONS_DEFAULT_LIMIT),
@@ -340,7 +343,9 @@ export interface AudiencePulseTopicQuestionPage {
 }
 
 export type AudiencePulseTopicQuestionsResult =
-  /** No saved report, or one that does not show this topic. */
+  /** The saved report is gone, or is not the one the page rendered. */
+  | { kind: "report_changed" }
+  /** The saved report is the one the page rendered, and does not show this topic. */
   | { kind: "topic_not_in_report" }
   /** The saved report shows the topic but was saved without its census run; a refresh lists it. */
   | { kind: "report_predates_question_lists" }

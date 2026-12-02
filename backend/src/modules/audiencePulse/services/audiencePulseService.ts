@@ -340,7 +340,7 @@ export class AudiencePulseService implements AudiencePulsePort {
   }
 
   async listTopicQuestions(
-    input: AudiencePulseTopicActionInput & { offset: number; limit: number },
+    input: AudiencePulseTopicActionInput & { reportGeneratedAt: string; offset: number; limit: number },
   ): Promise<AudiencePulseTopicQuestionsResult> {
     return listAudiencePulseTopicQuestions(this.deps, input);
   }

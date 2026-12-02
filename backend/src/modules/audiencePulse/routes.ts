@@ -96,6 +96,12 @@ export const createAudiencePulseRoutes = (
       }
       const { accountId, userId, workspaceId } = res.locals as SessionLocals;
       const result = await service.listTopicQuestions({ accountId, userId, workspaceId, ...params.data, ...query.data });
+      if (result.kind === "report_changed") {
+        res.status(409).json({
+          error: { code: "AUDIENCE_PULSE_REPORT_CHANGED", message: "The saved Audience Pulse report has changed" },
+        });
+        return;
+      }
       if (result.kind === "topic_not_in_report") {
         res.status(404).json({
           error: { code: "AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT", message: "The saved Audience Pulse report has no such topic" },

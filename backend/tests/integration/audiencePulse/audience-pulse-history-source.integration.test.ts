@@ -111,7 +111,6 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
       question: {
         id: "00000000-0000-0000-0000-000000000001",
         conversation_id: "10000000-0000-0000-0000-000000000001",
-        created_at: analysisInput.analysisStart,
       },
     }).compile().sql;
 
@@ -642,6 +641,22 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
     expect(after.get(questionId)?.grounding).toBe("grounded");
   });
 
+  // Postgres keeps microseconds and a JS Date milliseconds: the question's own row must not open its answer window.
+  it("pairs a question stored with sub-millisecond precision with the reply after it", async () => {
+    const conversationId = await createConversation("web");
+    const questionId = await createMessage({ conversationId, role: "user", content: "Precise question", createdAt: "2026-07-20T10:00:00.123456Z", source: "customer" });
+    const replyId = await createMessage({ conversationId, role: "assistant", content: "Grounded answer", createdAt: "2026-07-20T10:00:01.000Z", source: "ai_agent", skillName: "retrieval.answer", skillOutcome: "grounded", grounding: "grounded" });
+    const analysisEnd = new Date("2026-07-31T00:00:00.000Z");
+
+    const report = await source.read({ workspaceId, analysisStart: new Date("2026-07-01T00:00:00.000Z"), analysisEnd });
+    const listed = await source.readQuestions({ workspaceId, messageIds: [questionId], analysisEnd });
+    const anchor = await source.readEvidenceAnchor({ workspaceId, conversationId, messageId: questionId });
+
+    expect(report.evidence.find((item) => item.id === questionId)?.grounding).toBe("grounded");
+    expect(listed.get(questionId)?.grounding).toBe("grounded");
+    expect(anchor?.nextAssistant?.messageId).toBe(replyId);
+  });
+
   it("reads an exact bounded anchor from its workspace and conversation after a long history", async () => {
     const conversationId = await createConversation();
     const otherConversationId = await createConversation();
@@ -675,7 +690,7 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
     const nextAssistantSql = buildAudiencePulseEvidenceAnchorNextAssistantQuery(database.kysely, {
       workspaceId,
       conversationId,
-      source: { id: targetId, created_at: new Date("2026-07-15T10:00:00.000Z") },
+      source: { id: targetId },
     }).compile().sql;
     expect(targetSql).toContain("left(");
     expect(targetSql).toMatch(/limit \$\d+/i);

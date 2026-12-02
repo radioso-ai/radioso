@@ -158,6 +158,7 @@ function TopicTableRow({
   largestQuestionCount,
   expanded,
   onToggle,
+  reportGeneratedAt,
   onOpenConversation,
   draftControl,
 }: {
@@ -165,6 +166,7 @@ function TopicTableRow({
   largestQuestionCount: number
   expanded: boolean
   onToggle: () => void
+  reportGeneratedAt: string
   onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
   draftControl: ReactNode
 }) {
@@ -214,6 +216,7 @@ function TopicTableRow({
             <TopicDetail
               id={detailId}
               theme={theme}
+              reportGeneratedAt={reportGeneratedAt}
               onOpenConversation={onOpenConversation}
               draftControl={draftControl}
             />
@@ -257,6 +260,7 @@ export function TopicsTable({
   newCount,
   stoppedCount,
   previousGeneratedAt,
+  reportGeneratedAt,
   state,
   onStateChange,
   onOpenConversation,
@@ -269,6 +273,8 @@ export function TopicsTable({
   newCount: number
   stoppedCount: number
   previousGeneratedAt: string | null
+  /** The shown report's `generatedAt`, which names the report a topic's full list is read from. */
+  reportGeneratedAt: string
   state: TopicsTableState
   onStateChange: (next: TopicsTableState) => void
   onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
@@ -335,6 +341,7 @@ export function TopicsTable({
                   ...state,
                   expandedTopicId: state.expandedTopicId === row.theme.id ? null : row.theme.id,
                 })}
+                reportGeneratedAt={reportGeneratedAt}
                 onOpenConversation={onOpenConversation}
                 draftControl={row.inQueue ? draftControlFor(row.theme.id) : null}
               />

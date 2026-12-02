@@ -14,6 +14,11 @@ import { PulseReport } from '@/components/dashboard/audience-pulse/pulse-report'
 import { formatDay, formatDayMonthTime, formatPeriod } from '@/components/dashboard/audience-pulse/pulse-dates'
 import { RefreshBanner, type RefreshState } from '@/components/dashboard/audience-pulse/refresh-banner'
 import {
+  followDrawerSelection,
+  openOnQuestion,
+  type PulseDrawerConversation,
+} from '@/components/dashboard/audience-pulse/drawer-selection'
+import {
   audiencePulseApi,
   getAudiencePulseErrorCode,
   type AudiencePulseHydratedReport,
@@ -57,12 +62,12 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
   const [snapshot, setSnapshot] = useState<SnapshotState>({ kind: 'initial-loading' })
   const [refresh, setRefresh] = useState<RefreshState>({ kind: 'idle' })
   const [lastRefreshEndedAt, setLastRefreshEndedAt] = useState<string | null>(null)
-  // The question whose conversation is open over the report. It opens in place, so closing it
-  // leaves the report as it was, and its ids never reach a URL.
-  const [openQuestion, setOpenQuestion] = useState<AudiencePulseQuestionAnchor | null>(null)
+  // The conversation open over the report. It opens in place, so closing it leaves the report as
+  // it was, and its ids never reach a URL.
+  const [drawerConversation, setDrawerConversation] = useState<PulseDrawerConversation | null>(null)
   const drawerSelectedItem: SelectedHistoryItem = useMemo(
-    () => (openQuestion ? { kind: 'chat', id: openQuestion.conversationId } : null),
-    [openQuestion],
+    () => (drawerConversation ? { kind: 'chat', id: drawerConversation.conversationId } : null),
+    [drawerConversation],
   )
 
   const handleRead = useCallback(async () => {
@@ -189,7 +194,7 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
   }, [refresh.kind, requestRefresh])
 
   const openConversation = useCallback((question: AudiencePulseQuestionAnchor) => {
-    setOpenQuestion({ conversationId: question.conversationId, messageId: question.messageId })
+    setDrawerConversation(openOnQuestion(question))
   }, [])
 
   const buildRoutineHref = useCallback(
@@ -270,12 +275,10 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
       </div>
       <ConversationDrawer
         selectedItem={drawerSelectedItem}
-        onSelectedItemChange={(next) => {
-          if (!next) setOpenQuestion(null)
-        }}
-        anchorMessageId={openQuestion?.messageId ?? null}
-        isAudiencePulseEvidence
-        onAfterClose={() => setOpenQuestion(null)}
+        onSelectedItemChange={(next) => setDrawerConversation((current) => followDrawerSelection(current, next))}
+        anchorMessageId={drawerConversation?.anchorMessageId ?? null}
+        isAudiencePulseEvidence={Boolean(drawerConversation?.anchorMessageId)}
+        onAfterClose={() => setDrawerConversation(null)}
         buildRoutineHref={buildRoutineHref}
       />
     </DashboardPage>

@@ -39,11 +39,14 @@ function Example({
 export function TopicDetail({
   id,
   theme,
+  reportGeneratedAt,
   onOpenConversation,
   draftControl,
 }: {
   id: string
   theme: AudiencePulseTheme
+  /** The shown report's `generatedAt`, which names the report a topic's full list is read from. */
+  reportGeneratedAt: string
   onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
   draftControl: ReactNode
 }) {
@@ -81,7 +84,7 @@ export function TopicDetail({
               ) : null}
             </div>
             {showingAll ? (
-              <TopicQuestionList topicId={theme.id} onOpenConversation={onOpenConversation} />
+              <TopicQuestionList topicId={theme.id} reportGeneratedAt={reportGeneratedAt} onOpenConversation={onOpenConversation} />
             ) : (
               <ul className="-mx-2 space-y-0.5">
                 {examples.map((evidence) => (

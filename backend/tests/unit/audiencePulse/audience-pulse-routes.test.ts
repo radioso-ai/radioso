@@ -450,7 +450,8 @@ describe("Audience Pulse routes", () => {
   });
 
   describe("a topic's questions", () => {
-    const questionsPath = (topicId: string, query = "") =>
+    const REPORT_GENERATED_AT = "2026-07-31T00:00:05.000Z";
+    const questionsPath = (topicId: string, query = `?reportGeneratedAt=${REPORT_GENERATED_AT}`) =>
       `/api/v1/quality/audience-pulse/topics/${topicId}/questions${query}`;
     const read = (service: CapturingService, calls: { bearer: number; permission: number; rate: number; permissions: string[] }, path: string) =>
       request(createApp(service, calls))
@@ -472,6 +473,7 @@ describe("Audience Pulse routes", () => {
         userId: USER_ID,
         workspaceId: WORKSPACE_ID,
         topicId: TOPIC_ID,
+        reportGeneratedAt: REPORT_GENERATED_AT,
         offset: 0,
         limit: 25,
       }]);
@@ -481,18 +483,20 @@ describe("Audience Pulse routes", () => {
       const calls = { bearer: 0, permission: 0, rate: 0, permissions: [] as string[] };
       const service = new CapturingService();
 
-      const response = await read(service, calls, questionsPath(TOPIC_ID, "?offset=50&limit=50"));
+      const response = await read(service, calls, questionsPath(TOPIC_ID, `?reportGeneratedAt=${REPORT_GENERATED_AT}&offset=50&limit=50`));
 
       expect(response.status).toBe(200);
       expect(service.questionReads).toEqual([expect.objectContaining({ offset: 50, limit: 50 })]);
     });
 
     it.each([
-      ["a limit above the cap", "?limit=51"],
-      ["a zero limit", "?limit=0"],
-      ["a negative offset", "?offset=-1"],
-      ["a fractional offset", "?offset=1.5"],
-      ["an unknown parameter", "?cursor=abc"],
+      ["a limit above the cap", `?reportGeneratedAt=${REPORT_GENERATED_AT}&limit=51`],
+      ["a zero limit", `?reportGeneratedAt=${REPORT_GENERATED_AT}&limit=0`],
+      ["a negative offset", `?reportGeneratedAt=${REPORT_GENERATED_AT}&offset=-1`],
+      ["a fractional offset", `?reportGeneratedAt=${REPORT_GENERATED_AT}&offset=1.5`],
+      ["an unknown parameter", `?reportGeneratedAt=${REPORT_GENERATED_AT}&cursor=abc`],
+      ["no report to read from", "?offset=0"],
+      ["a report named by something other than its time", "?reportGeneratedAt=revision-1"],
     ])("answers %s with 400 before any service work", async (_label, query) => {
       const calls = { bearer: 0, permission: 0, rate: 0, permissions: [] as string[] };
       const service = new CapturingService();
@@ -513,6 +517,17 @@ describe("Audience Pulse routes", () => {
       expect(response.status).toBe(409);
       expect(response.body.error.code).toBe("AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS");
       expect(service.questionReads).toEqual([expect.objectContaining({ topicId: "theme-1" })]);
+    });
+
+    it("answers a page rendered from a report saved over since with its own 409", async () => {
+      const calls = { bearer: 0, permission: 0, rate: 0, permissions: [] as string[] };
+      const service = new CapturingService();
+      service.topicQuestions = { kind: "report_changed" };
+
+      const response = await read(service, calls, questionsPath(TOPIC_ID));
+
+      expect(response.status).toBe(409);
+      expect(response.body.error.code).toBe("AUDIENCE_PULSE_REPORT_CHANGED");
     });
 
     it("answers a topic the saved report does not show with 404", async () => {

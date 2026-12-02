@@ -79,6 +79,10 @@ export type AudiencePulseTopicQuestionPage = ApiSchemas['AudiencePulseTopicQuest
 
 /** The saved report shows the topic but keeps no list of its questions; a refresh writes one. */
 export const AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS = 'AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS'
+/** The saved report is no longer the one the page shows. */
+export const AUDIENCE_PULSE_REPORT_CHANGED = 'AUDIENCE_PULSE_REPORT_CHANGED'
+/** The saved report has no such topic: the page's report and the saved one no longer agree. */
+export const AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT = 'AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT'
 
 export interface AudiencePulseTheme {
   id: string
@@ -321,13 +325,15 @@ export const audiencePulseApi = {
   },
 
   /** A page of a topic's questions, the newest first. */
+  /** `reportGeneratedAt` is the shown report's `generatedAt`: the list is read from that report only. */
   async listTopicQuestions(input: {
     topicId: string
+    reportGeneratedAt: string
     offset: number
     limit?: number
     signal?: AbortSignal
   }): Promise<AudiencePulseTopicQuestionPage> {
-    const query = new URLSearchParams({ offset: String(input.offset) })
+    const query = new URLSearchParams({ reportGeneratedAt: input.reportGeneratedAt, offset: String(input.offset) })
     if (input.limit !== undefined) query.set('limit', String(input.limit))
     return request<AudiencePulseTopicQuestionPage>(
       `${BASE_PATH}/topics/${encodeURIComponent(input.topicId)}/questions?${query.toString()}`,

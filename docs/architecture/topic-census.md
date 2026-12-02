@@ -197,7 +197,10 @@ the result in one transaction across:
 - `topic_memberships` — which questions belonged to which topic on which
   run, with each member's distance to the topic centroid. A saved report keeps
   the run it rendered (`censusRunId`), so a topic's full question list is that
-  run's membership, paged newest first by `TopicRepository.listTopicMembers`;
+  run's membership, paged newest first by `TopicRepository.listTopicMembers`.
+  Each page request names the report the dashboard shows by its `generatedAt`,
+  and a report saved since answers `AUDIENCE_PULSE_REPORT_CHANGED` instead of
+  another run's members;
   chat's `AudiencePulseQuestionSource.readQuestions` then supplies each
   question's words and answer status under the rule the report's examples
   follow.

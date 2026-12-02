@@ -3,16 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
+  AUDIENCE_PULSE_REPORT_CHANGED,
   AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS,
+  AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT,
   audiencePulseApi,
   getAudiencePulseErrorCode,
   type AudiencePulseTopicQuestion,
   type AudiencePulseTopicQuestionPage,
 } from '@/lib/api-audience-pulse'
-import { getApiErrorMessage } from '@/lib/api-error'
+import { getApiErrorMessage, getApiErrorStatus } from '@/lib/api-error'
 
-/** `refresh-required`: the saved report keeps no list of the topic's questions until it is refreshed. */
-type TopicQuestionsStatus = 'loading' | 'ready' | 'failed' | 'refresh-required'
+/**
+ * `failed` alone is worth another try. `refresh-required`: the saved report keeps no list of the
+ * topic's questions until it is refreshed. `report-changed`: a report was saved over the one shown.
+ * `forbidden`: the teammate may not read conversations.
+ */
+type TopicQuestionsStatus = 'loading' | 'ready' | 'failed' | 'refresh-required' | 'report-changed' | 'forbidden'
 
 interface TopicQuestionsState {
   questions: AudiencePulseTopicQuestion[]
@@ -33,11 +39,20 @@ const withPage = (state: TopicQuestionsState, page: AudiencePulseTopicQuestionPa
   }
 }
 
+const statusAfter = (error: unknown): TopicQuestionsStatus => {
+  const code = getAudiencePulseErrorCode(error)
+  if (code === AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS) return 'refresh-required'
+  if (code === AUDIENCE_PULSE_REPORT_CHANGED || code === AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT) return 'report-changed'
+  if (getApiErrorStatus(error) === 403) return 'forbidden'
+  return 'failed'
+}
+
 /**
- * A topic's full question list, read a page at a time from the first render on. `loadMore` reads
- * the next page, and after a failed read tries that same page again.
+ * A topic's full question list in the report generated at `reportGeneratedAt`, read a page at a
+ * time from the first render on. `loadMore` reads the next page, and after a failed read tries
+ * that same page again.
  */
-export function useTopicQuestions(topicId: string) {
+export function useTopicQuestions(topicId: string, reportGeneratedAt: string) {
   const [state, setState] = useState<TopicQuestionsState>({ questions: [], nextOffset: 0, status: 'loading', error: null })
   const controllerRef = useRef<AbortController | null>(null)
 
@@ -46,15 +61,18 @@ export function useTopicQuestions(topicId: string) {
     const controller = new AbortController()
     controllerRef.current = controller
     try {
-      const page = await audiencePulseApi.listTopicQuestions({ topicId, offset, signal: controller.signal })
+      const page = await audiencePulseApi.listTopicQuestions({ topicId, reportGeneratedAt, offset, signal: controller.signal })
       if (!controller.signal.aborted) setState((current) => withPage(current, page))
     } catch (error) {
       if (controller.signal.aborted) return
-      setState((current) => getAudiencePulseErrorCode(error) === AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS
-        ? { ...current, status: 'refresh-required', error: null }
-        : { ...current, status: 'failed', error: getApiErrorMessage(error, 'Couldn’t load these questions.') })
+      const status = statusAfter(error)
+      setState((current) => ({
+        ...current,
+        status,
+        error: status === 'failed' ? getApiErrorMessage(error, 'Couldn’t load these questions.') : null,
+      }))
     }
-  }, [topicId])
+  }, [topicId, reportGeneratedAt])
 
   useEffect(() => {
     void readPage(0)

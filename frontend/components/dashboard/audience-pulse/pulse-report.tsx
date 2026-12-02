@@ -181,6 +181,7 @@ export function PulseReport({
         newCount={rows.filter((row) => row.comparison.kind === 'new').length}
         stoppedCount={report.dissolvedTopics.length}
         previousGeneratedAt={report.previousGeneratedAt ?? null}
+        reportGeneratedAt={report.generatedAt}
         state={tableState}
         onStateChange={setTableState}
         onOpenConversation={onOpenConversation}

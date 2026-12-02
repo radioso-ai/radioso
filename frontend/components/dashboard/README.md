@@ -39,7 +39,9 @@ services.
   inspection UI.
 - `audience-pulse-view.tsx`: the saved 30-day Audience Pulse report, its refresh
   lifecycle, the shared `conversation-drawer.tsx` it opens in place on a
-  question, and the document-draft handoff. The report itself is
+  question (`audience-pulse/drawer-selection.ts` decides what the drawer shows
+  as the operator moves to a visitor's other conversations), and the
+  document-draft handoff. The report itself is
   `audience-pulse/pulse-report.tsx`: headline tiles, the answer split, the topics
   table (`topics-table.tsx`, expanding into `topic-detail.tsx`, whose full
   question list is `topic-question-list.tsx` over `use-topic-questions.ts`), By

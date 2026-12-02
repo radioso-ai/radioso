@@ -216,19 +216,20 @@ describe('audiencePulseApi', () => {
     ])
   })
 
-  it("pages a topic's questions through a session-authorized GET that carries only the topic and page", async () => {
+  it("pages a topic's questions through a session-authorized GET that names the topic, its report, and the page", async () => {
     const page = { questions: [], total: 0, nextOffset: null }
     requestMock.mockResolvedValue(page)
 
     const { audiencePulseApi } = await import('@/lib/api-audience-pulse')
     const controller = new AbortController()
-    await expect(audiencePulseApi.listTopicQuestions({ topicId: 'topic/1', offset: 25, limit: 25, signal: controller.signal }))
+    const reportGeneratedAt = '2026-07-31T00:00:05.000Z'
+    await expect(audiencePulseApi.listTopicQuestions({ topicId: 'topic/1', reportGeneratedAt, offset: 25, limit: 25, signal: controller.signal }))
       .resolves.toEqual(page)
-    await audiencePulseApi.listTopicQuestions({ topicId: 'topic-1', offset: 0 })
+    await audiencePulseApi.listTopicQuestions({ topicId: 'topic-1', reportGeneratedAt, offset: 0 })
 
     expect(requestMock.mock.calls).toEqual([
-      ['/quality/audience-pulse/topics/topic%2F1/questions?offset=25&limit=25', { method: 'GET', signal: controller.signal }, { withSession: true }],
-      ['/quality/audience-pulse/topics/topic-1/questions?offset=0', { method: 'GET', signal: undefined }, { withSession: true }],
+      ['/quality/audience-pulse/topics/topic%2F1/questions?reportGeneratedAt=2026-07-31T00%3A00%3A05.000Z&offset=25&limit=25', { method: 'GET', signal: controller.signal }, { withSession: true }],
+      ['/quality/audience-pulse/topics/topic-1/questions?reportGeneratedAt=2026-07-31T00%3A00%3A05.000Z&offset=0', { method: 'GET', signal: undefined }, { withSession: true }],
     ])
   })
 

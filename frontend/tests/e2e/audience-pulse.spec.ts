@@ -136,6 +136,15 @@ const completedReport: AudiencePulseHydratedReport = {
   previousGeneratedAt: "2026-04-19T12:00:00.000Z",
 };
 
+/** The ways a topic's question list is refused, by the status and code each answers with. */
+const topicQuestionsFailures = {
+  report_predates_question_lists: { status: 409, code: "AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS" },
+  report_changed: { status: 409, code: "AUDIENCE_PULSE_REPORT_CHANGED" },
+  topic_not_in_report: { status: 404, code: "AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT" },
+  forbidden: { status: 403, code: "FORBIDDEN" },
+} as const;
+type TopicQuestionsFailure = keyof typeof topicQuestionsFailures;
+
 interface AudiencePulseMocks {
   state: {
     read: "not_generated" | "completed";
@@ -145,8 +154,8 @@ interface AudiencePulseMocks {
     report: AudiencePulseHydratedReport;
     /** Every topic-state write, in the order the page sent them. */
     topicWrites: Array<{ method: string; path: string; body: unknown }>;
-    /** Every topic's full list, or the answer a report saved without one gets. */
-    topicQuestions: AudiencePulseTopicQuestion[] | "report_predates_question_lists";
+    /** Every topic's full list, or the failure a read of it answers with. */
+    topicQuestions: AudiencePulseTopicQuestion[] | TopicQuestionsFailure;
     /** The path and query of every question-page read. */
     questionPageReads: string[];
   };
@@ -191,11 +200,14 @@ const installAudiencePulseMocks = async (
     if (request.method() === "GET" && url.pathname.endsWith("/questions")) {
       mocks.state.questionPageReads.push(`${url.pathname.replace(/^.*\/audience-pulse/, "")}${url.search}`);
       const list = mocks.state.topicQuestions;
-      if (list === "report_predates_question_lists") {
-        await route.fulfill({
-          status: 409,
-          json: { error: { code: "AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS", message: "Refresh Audience Pulse" } },
-        });
+      if (typeof list === "string") {
+        const failure = topicQuestionsFailures[list];
+        await route.fulfill({ status: failure.status, json: { error: { code: failure.code, message: "Refused" } } });
+        return;
+      }
+      // The list belongs to the report the page shows; a read naming another one is a page bug.
+      if (url.searchParams.get("reportGeneratedAt") !== mocks.state.report.generatedAt) {
+        await route.fulfill({ status: 400, json: { error: { code: "VALIDATION_ERROR", message: "Wrong report" } } });
         return;
       }
       const offset = Number(url.searchParams.get("offset") ?? 0);
@@ -299,7 +311,7 @@ const installConversation = async (
   page: Page,
   conversationId: string,
   messages: unknown[],
-  window: { messagesTotal?: number; hasOlderMessages?: boolean } = {},
+  window: { messagesTotal?: number; hasOlderMessages?: boolean; detail?: Record<string, unknown> } = {},
 ) => {
   const requests = { detailCursors: [] as Array<string | null>, tailRequests: [] as string[] };
   await page.route(`**/backend/api/v1/history/chat/${conversationId}**`, async (route) => {
@@ -335,6 +347,7 @@ const installConversation = async (
         nextCursor: window.hasOlderMessages ? "older-window" : null,
         tailCursor: null,
         messages,
+        ...window.detail,
       },
     });
   });
@@ -712,6 +725,68 @@ test.describe("Audience Pulse dashboard", () => {
     expect(evidenceAnchorBodies).toEqual([]);
   });
 
+  test("a previous conversation of the visitor opens in the same drawer, whole and live", async ({ page }) => {
+    const visitorId = "99999999-9999-4999-8999-000000000001";
+    const previousConversation = "aaaaaaaa-aaaa-4aaa-8aaa-000000000009";
+    const previousMessage = "dddddddd-dddd-4ddd-8ddd-000000000009";
+    await seedDashboardStorage(page);
+    await installDashboardApiMocks(page, {
+      visitorConversations: {
+        [visitorId]: {
+          conversations: [{
+            id: previousConversation,
+            agentId: null,
+            agentName: null,
+            agentInternalName: null,
+            sourceChannel: "website_embed",
+            sourceOrigin: "https://shop.example",
+            channelContext: null,
+            anonymousSessionId: "visitor-session-a",
+            entryPageUrl: null,
+            visitorCountry: null,
+            createdAt: "2026-04-02T09:00:00.000Z",
+            updatedAt: "2026-04-02T09:00:00.000Z",
+            messageCount: 1,
+            userMessageCount: 1,
+            assistantMessageCount: 0,
+            preview: "Do you ship abroad?",
+            title: "Shipping abroad",
+          }],
+          total: 1,
+          nextCursor: null,
+          hasMore: false,
+        },
+      },
+    });
+    await installAudiencePulseMocks(page, { read: "completed" });
+    await installConversation(page, conversationOne, [
+      { id: evidenceMessageOne, role: "user", source: "customer", content: "How long until I get my refund after returning?", createdAt: nowIso },
+    ], { detail: { visitor: { id: visitorId, firstSeenAt: "2026-04-01T09:00:00.000Z", conversationCount: 2, verified: false } } });
+    const previous = await installConversation(page, previousConversation, [
+      { id: previousMessage, role: "user", source: "customer", content: "Do you ship abroad?", createdAt: "2026-04-02T09:00:00.000Z" },
+    ]);
+    const evidenceAnchorBodies = await installEvidenceAnchor(page, {});
+    await openPulse(page);
+    const reportUrl = page.url();
+
+    await expandTopic(page, "Refund timing");
+    await page.getByRole("button", { name: "How long until I get my refund after returning?" }).click();
+    await page.getByRole("button", { name: /Shipping abroad/ }).click();
+
+    await expect(page.locator(`[data-message-id="${previousMessage}"]`)).toBeVisible();
+    await expect(page.locator(`[data-message-id="${evidenceMessageOne}"]`)).toHaveCount(0);
+    await expect.poll(() => previous.tailRequests.length).toBeGreaterThan(0);
+    // Read as any conversation is: from its newest messages, with no question to hold it at.
+    expect(previous.detailCursors.length).toBeGreaterThan(0);
+    expect(previous.detailCursors.every((cursor) => cursor === null)).toBe(true);
+    expect(evidenceAnchorBodies).toEqual([]);
+    expect(page.url()).toBe(reportUrl);
+
+    await page.getByLabel("Close details panel").click();
+    await expect(page.getByLabel("Conversation details")).toBeHidden();
+    await expect(page.getByRole("button", { name: "How long until I get my refund after returning?" })).toBeVisible();
+  });
+
   test("All questions lists every question in a topic a page at a time, and a row opens its conversation in place", async ({ page }) => {
     await seedDashboardStorage(page);
     await installDashboardApiMocks(page);
@@ -729,12 +804,13 @@ test.describe("Audience Pulse dashboard", () => {
     await expect(rows).toHaveCount(25);
     await expect(rows.first()).toHaveText(/Refund question 1.*Answered/);
     await expect(rows.nth(1)).toHaveText(/Refund question 2.*Unanswered/);
-    expect(mocks.state.questionPageReads).toEqual([`/topics/${refundTopicId}/questions?offset=0`]);
+    const reportQuery = `reportGeneratedAt=${encodeURIComponent(nowIso)}`;
+    expect(mocks.state.questionPageReads).toEqual([`/topics/${refundTopicId}/questions?${reportQuery}&offset=0`]);
 
     await refundTopic.getByRole("button", { name: "Show more" }).click();
     await expect(rows).toHaveCount(30);
     await expect(refundTopic.getByRole("button", { name: "Show more" })).toHaveCount(0);
-    expect(mocks.state.questionPageReads.at(-1)).toBe(`/topics/${refundTopicId}/questions?offset=25`);
+    expect(mocks.state.questionPageReads.at(-1)).toBe(`/topics/${refundTopicId}/questions?${reportQuery}&offset=25`);
 
     await refundTopic.getByRole("button", { name: /Refund question 27\b/ }).click();
     await expect(page.locator(`[data-message-id="${opened.messageId}"]`)).toBeVisible();
@@ -759,6 +835,26 @@ test.describe("Audience Pulse dashboard", () => {
     await expect(refundTopic.getByText("Refresh the report to list every question.")).toBeVisible();
     await expect(refundTopic.getByRole("button", { name: "Show more" })).toHaveCount(0);
   });
+
+  for (const [failure, message] of [
+    ["report_changed", "This report has changed. Reload the page to see the new one."],
+    ["topic_not_in_report", "This report has changed. Reload the page to see the new one."],
+    ["forbidden", "You don’t have access to these conversations."],
+  ] as const) {
+    test(`a ${failure.replaceAll("_", " ")} answer says why the list is missing and offers no retry`, async ({ page }) => {
+      await seedDashboardStorage(page);
+      await installDashboardApiMocks(page);
+      await installAudiencePulseMocks(page, { read: "completed", topicQuestions: failure });
+
+      await openPulse(page);
+      const refundTopic = await expandTopic(page, "Refund timing");
+      await refundTopic.getByRole("button", { name: "All 30 questions" }).click();
+
+      await expect(refundTopic.getByText(message)).toBeVisible();
+      await expect(refundTopic.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await expect(refundTopic.getByRole("button", { name: "Show more" })).toHaveCount(0);
+    });
+  }
 
   test("the tiles show the window's counts against the previous 30 days, and an older report hides them", async ({ page }) => {
     await seedDashboardStorage(page);

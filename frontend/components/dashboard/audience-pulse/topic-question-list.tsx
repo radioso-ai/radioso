@@ -51,12 +51,15 @@ export function QuestionButton({ label, details, onOpen }: { label: string; deta
 /** Every question in a topic, the newest first, a page at a time. */
 export function TopicQuestionList({
   topicId,
+  reportGeneratedAt,
   onOpenConversation,
 }: {
   topicId: string
+  /** The shown report's `generatedAt`: the list is that report's, never one saved since. */
+  reportGeneratedAt: string
   onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
 }) {
-  const list = useTopicQuestions(topicId)
+  const list = useTopicQuestions(topicId, reportGeneratedAt)
   return (
     <div className="space-y-1">
       {list.questions.length > 0 ? (
@@ -84,6 +87,12 @@ export function TopicQuestionList({
       ) : null}
       {list.status === 'refresh-required' ? (
         <p className="text-xs text-muted-foreground">Refresh the report to list every question.</p>
+      ) : null}
+      {list.status === 'report-changed' ? (
+        <p className="text-xs text-muted-foreground">This report has changed. Reload the page to see the new one.</p>
+      ) : null}
+      {list.status === 'forbidden' ? (
+        <p className="text-xs text-muted-foreground">You don’t have access to these conversations.</p>
       ) : null}
       {list.status === 'failed' ? (
         <p className="text-xs text-destructive">

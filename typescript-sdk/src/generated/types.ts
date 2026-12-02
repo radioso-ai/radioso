@@ -4703,7 +4703,7 @@ export interface paths {
         };
         /**
          * List every question in a saved report's topic
-         * @description Pages through the topic's questions in the census run the saved report renders, the newest first, each with its answer status. A question is shown under the same rule the report's examples follow. Requires a browser dashboard session, workspace.quality.read and workspace.history.read; bearer/API authentication is intentionally not accepted.
+         * @description Pages through the topic's questions in the census run the saved report renders, the newest first, each with its answer status. reportGeneratedAt names the report the caller shows, by its generatedAt, so a page never mixes in a report saved since. A question is shown under the same rule the report's examples follow. Requires a browser dashboard session, workspace.quality.read and workspace.history.read; bearer/API authentication is intentionally not accepted.
          */
         get: operations["listAudiencePulseTopicQuestions"];
         put?: never;
@@ -33505,7 +33505,8 @@ export interface operations {
     };
     listAudiencePulseTopicQuestions: {
         parameters: {
-            query?: {
+            query: {
+                reportGeneratedAt: string;
                 offset?: number | null;
                 limit?: number;
             };
@@ -33553,7 +33554,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT: there is no saved report, or it does not show this topic */
+            /** @description AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT: the saved report is the one named and does not show this topic */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -33562,7 +33563,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS: the saved report shows the topic but keeps no list of its questions; a refresh writes one */
+            /** @description AUDIENCE_PULSE_REPORT_CHANGED: there is no saved report, or it is not the one reportGeneratedAt names. AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS: the saved report shows the topic but keeps no list of its questions; a refresh writes one */
             409: {
                 headers: {
                     [name: string]: unknown;

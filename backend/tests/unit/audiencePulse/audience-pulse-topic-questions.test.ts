@@ -15,14 +15,16 @@ const TOPIC_ID = "66666666-6666-4666-8666-666666666666";
 const OTHER_TOPIC_ID = "77777777-7777-4777-8777-777777777777";
 const RUN_ID = "88888888-8888-4888-8888-888888888888";
 const PERIOD_END = new Date("2026-07-31T00:00:00.000Z");
+const GENERATED_AT = "2026-07-31T00:00:05.000Z";
 
 /** Only what the question list reads of a saved report: its themes, its census run, and its period. */
 const snapshotWith = (report: { themeIds: string[]; censusRunId?: string }): AudiencePulseSnapshotRecord => ({
   workspaceId: WORKSPACE_ID,
   revision: "revision-1",
   period: { start: new Date("2026-07-01T00:00:00.000Z"), end: PERIOD_END },
-  generatedAt: new Date("2026-07-31T00:00:05.000Z"),
+  generatedAt: new Date(GENERATED_AT),
   report: {
+    generatedAt: GENERATED_AT,
     ...(report.censusRunId ? { censusRunId: report.censusRunId } : {}),
     themes: report.themeIds.map((id) => ({ id })),
   } as unknown as AudiencePulseStoredReport,
@@ -76,20 +78,43 @@ const dependenciesWith = (input: {
   return { deps, calls };
 };
 
-const list = (deps: AudiencePulseTopicQuestionDependencies, page: { offset?: number; limit?: number } = {}) =>
+const list = (
+  deps: AudiencePulseTopicQuestionDependencies,
+  page: { offset?: number; limit?: number; reportGeneratedAt?: string } = {},
+) =>
   listAudiencePulseTopicQuestions(deps, {
     workspaceId: WORKSPACE_ID,
     topicId: TOPIC_ID,
+    reportGeneratedAt: page.reportGeneratedAt ?? GENERATED_AT,
     offset: page.offset ?? 0,
     limit: page.limit ?? 25,
   });
 
 describe("listAudiencePulseTopicQuestions", () => {
-  it("answers topic_not_in_report when the workspace has no saved report", async () => {
+  it("answers report_changed when the workspace no longer has a saved report", async () => {
     const { deps, calls } = dependenciesWith({ snapshot: null });
 
-    expect(await list(deps)).toEqual({ kind: "topic_not_in_report" });
+    expect(await list(deps)).toEqual({ kind: "report_changed" });
     expect(calls.memberReads).toEqual([]);
+  });
+
+  it("answers report_changed when the saved report is not the one the page rendered, without reading members", async () => {
+    const { deps, calls } = dependenciesWith({
+      snapshot: snapshotWith({ themeIds: [TOPIC_ID], censusRunId: RUN_ID }),
+      members: [memberId(1)],
+    });
+
+    expect(await list(deps, { reportGeneratedAt: "2026-07-30T00:00:05.000Z" })).toEqual({ kind: "report_changed" });
+    expect(calls.memberReads).toEqual([]);
+  });
+
+  it("matches the rendered report by instant, whatever the offset it was written with", async () => {
+    const { deps } = dependenciesWith({
+      snapshot: snapshotWith({ themeIds: [TOPIC_ID], censusRunId: RUN_ID }),
+      members: [memberId(1)],
+    });
+
+    expect(await list(deps, { reportGeneratedAt: "2026-07-31T02:00:05+02:00" })).toMatchObject({ kind: "completed" });
   });
 
   it("answers topic_not_in_report for a topic the saved report does not show, without reading members", async () => {

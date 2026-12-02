@@ -239,13 +239,24 @@ export const buildAudiencePulseEligibleQuestionContentQuery = (
   .orderBy("m.created_at", "asc")
   .orderBy("m.id", "asc");
 
+/**
+ * A message's stored timestamp, for ordering the messages after it. Postgres keeps microseconds
+ * and a JS Date only milliseconds, so a boundary taken from a row read back would let that very
+ * row count as coming after itself.
+ */
+const storedMessageCreatedAt = (db: Db, input: { workspaceId: string; messageId: string }) => db
+  .selectFrom("messages as boundary")
+  .select("boundary.created_at")
+  .where("boundary.workspace_id", "=", input.workspaceId)
+  .where("boundary.id", "=", input.messageId);
+
 /** One selected question gets at most its first relevant response boundary. */
 export const buildAudiencePulseQuestionAnswerQuery = (
   db: Db,
   input: {
     workspaceId: string;
     analysisEnd: Date;
-    question: Pick<AudiencePulseEligibleQuestionMetadataRow, "id" | "conversation_id" | "created_at">;
+    question: Pick<AudiencePulseEligibleQuestionMetadataRow, "id" | "conversation_id">;
   },
 ) => db
   .selectFrom("messages as m")
@@ -267,13 +278,13 @@ export const buildAudiencePulseQuestionAnswerQuery = (
   .where("m.conversation_id", "=", input.question.conversation_id)
   .where("m.role", "in", ["user", "assistant"])
   .where("m.created_at", "<", input.analysisEnd)
-  .where((eb) => eb.or([
-    eb("m.created_at", ">", input.question.created_at),
-    eb.and([
-      eb("m.created_at", "=", input.question.created_at),
-      eb("m.id", ">", input.question.id),
-    ]),
-  ]))
+  .where((eb) => {
+    const questionCreatedAt = storedMessageCreatedAt(db, { workspaceId: input.workspaceId, messageId: input.question.id });
+    return eb.or([
+      eb("m.created_at", ">", questionCreatedAt),
+      eb.and([eb("m.created_at", "=", questionCreatedAt), eb("m.id", ">", input.question.id)]),
+    ]);
+  })
   .orderBy("m.created_at", "asc")
   .orderBy("m.id", "asc")
   .limit(1);
@@ -317,7 +328,7 @@ export const buildAudiencePulseEvidenceAnchorNextAssistantQuery = (
   input: {
     workspaceId: string;
     conversationId: string;
-    source: Pick<AudiencePulseAnchorMessageRow, "id" | "created_at">;
+    source: Pick<AudiencePulseAnchorMessageRow, "id">;
   },
 ) => db
   .selectFrom("messages as m")
@@ -332,13 +343,13 @@ export const buildAudiencePulseEvidenceAnchorNextAssistantQuery = (
   .where("m.workspace_id", "=", input.workspaceId)
   .where("m.conversation_id", "=", input.conversationId)
   .where("m.role", "in", ["user", "assistant"])
-  .where((eb) => eb.or([
-    eb("m.created_at", ">", input.source.created_at),
-    eb.and([
-      eb("m.created_at", "=", input.source.created_at),
-      eb("m.id", ">", input.source.id),
-    ]),
-  ]))
+  .where((eb) => {
+    const sourceCreatedAt = storedMessageCreatedAt(db, { workspaceId: input.workspaceId, messageId: input.source.id });
+    return eb.or([
+      eb("m.created_at", ">", sourceCreatedAt),
+      eb.and([eb("m.created_at", "=", sourceCreatedAt), eb("m.id", ">", input.source.id)]),
+    ]);
+  })
   .orderBy("m.created_at", "asc")
   .orderBy("m.id", "asc")
   .limit(1);

@@ -34,10 +34,13 @@ const presentQuestion = (record: AudiencePulseQuestionRecord): AudiencePulseTopi
  */
 export const listAudiencePulseTopicQuestions = async (
   deps: AudiencePulseTopicQuestionDependencies,
-  input: { workspaceId: string; topicId: string; offset: number; limit: number },
+  input: { workspaceId: string; topicId: string; reportGeneratedAt: string; offset: number; limit: number },
 ): Promise<AudiencePulseTopicQuestionsResult> => {
   const snapshot = await deps.snapshotStore.find(input.workspaceId);
-  if (!snapshot?.report.themes.some((theme) => theme.id === input.topicId)) {
+  if (!snapshot || Date.parse(snapshot.report.generatedAt) !== Date.parse(input.reportGeneratedAt)) {
+    return { kind: "report_changed" };
+  }
+  if (!snapshot.report.themes.some((theme) => theme.id === input.topicId)) {
     return { kind: "topic_not_in_report" };
   }
   const runId = snapshot.report.censusRunId;

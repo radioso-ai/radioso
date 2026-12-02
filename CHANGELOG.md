@@ -9,6 +9,33 @@ Cut a release with the **Cut Release** workflow. It reads the commits since the 
 tag, writes the entry above this line, tags the commit, and publishes a GitHub Release. A
 deploy then ships a release that already exists; it never mints one.
 
+## [1.38.0] - 2026-12-02
+
+### Added
+
+- **chat:** show a picture whenever it shows what the answer is about ([#1940](https://github.com/radioso-ai/radioso/pull/1940))
+- **documents:** read tables and figures in PDF pages ([#1941](https://github.com/radioso-ai/radioso/pull/1941))
+- **audience-pulse:** share a report snapshot by link ([#1938](https://github.com/radioso-ai/radioso/pull/1938))
+- **documents:** capture pictures embedded in uploaded documents ([#1794](https://github.com/radioso-ai/radioso/pull/1794))
+
+### Fixed
+
+- **audience-pulse:** open conversations in place and list every question in a topic ([#1937](https://github.com/radioso-ai/radioso/pull/1937))
+
+### Internal
+
+- **ee:** create the second staff user after the owner, whatever today is ([#1939](https://github.com/radioso-ai/radioso/pull/1939))
+
+### Database migrations
+
+This release adds 3 migrations. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `284_document_images_shared_sha256.sql`
+- `285_audience_pulse_shares.sql`
+- `286_document_page_reading.sql`
+
+[1.38.0]: https://github.com/radioso-ai/radioso/compare/v1.37.1...v1.38.0
+
 ## [1.37.1] - 2026-12-01
 
 ### Fixed

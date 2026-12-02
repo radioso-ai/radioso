@@ -235,7 +235,10 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
 
 - `services/documentPageReadingStage.ts` runs the stage: `readPdfPages` and
   `openPdfPageRenderer` from `@radioso/document-parser` give the text layer, the
-  embedded pictures and the page's PNG; the `DocumentPageReader` port
+  embedded pictures and the page's PNG, plus up to four of the page's largest
+  pictures (each at most 60% of the page, clipped to it) drawn again closer
+  (`render` with a `region`, ~1.6 MP each) and sent after the page with their
+  boxes; the `DocumentPageReader` port
   (`shared/domain/documentPageReading.ts`, adapter
   `shared/infra/llm/modelDocumentPageReader.ts`, prompt
   `backend/prompts/ingestion/document-page-reading.md`) reads a page. A model
@@ -247,7 +250,9 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   vector figures in reading order), figure
   markers, the store port, and the `pageReading` report.
 - `infra/documentPageReadingRepository.ts` stores `document_page_readings`, one
-  row per page, keyed by the file hash, page number and read profile. An
+  row per page, keyed by the file hash, page number, read profile (model plus a
+  fingerprint of the prompt, schema and request settings) and the stage's
+  reading method (how the page and its pictures are drawn). An
   unchanged key is reused without a call; a `failed` row is retried on the next
   revision. Composition: `app/composition/documentPageReading.ts`.
 - A page is tried twice, then keeps its text and the document is `degraded`;

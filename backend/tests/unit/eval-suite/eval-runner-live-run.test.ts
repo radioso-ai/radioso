@@ -524,7 +524,11 @@ describe("live runner reply block corpus", () => {
       "refinement-swaps-place-de",
       "refinement-swaps-plan-en",
     ]);
-    expect(pdfFigures.map((evalCase) => evalCase.id)).toEqual(["pdf-figure-answer-only-in-screenshot"]);
+    expect(pdfFigures.map((evalCase) => evalCase.id)).toEqual([
+      "pdf-figure-answer-only-in-screenshot",
+      "pdf-figure-marked-option-over-shown-value",
+      "pdf-figure-sparse-table-in-poster",
+    ]);
     expect(shared).toHaveLength(
       conversationQualityCases.length
         - replyBlocks.length

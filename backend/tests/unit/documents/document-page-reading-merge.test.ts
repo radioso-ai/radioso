@@ -60,14 +60,16 @@ describe("selectPagesToRead", () => {
 });
 
 describe("pageReadingInputKey", () => {
-  it("names what was read: the file, the page and the reader's profile", () => {
-    const key = pageReadingInputKey({ fileSha256: "f".repeat(64), pageNumber: 3, profile: "openai:gpt-5.4-mini:abc" });
+  it("names what was read: the file, the page, the reader's profile and how the page was drawn for it", () => {
+    const base = { fileSha256: "f".repeat(64), pageNumber: 3, profile: "openai:gpt-5.4-mini:abc", method: "page@3x" };
+    const key = pageReadingInputKey(base);
 
     expect(key).toMatch(/^[0-9a-f]{64}$/);
-    expect(pageReadingInputKey({ fileSha256: "f".repeat(64), pageNumber: 3, profile: "openai:gpt-5.4-mini:abc" })).toBe(key);
-    expect(pageReadingInputKey({ fileSha256: "f".repeat(64), pageNumber: 4, profile: "openai:gpt-5.4-mini:abc" })).not.toBe(key);
-    expect(pageReadingInputKey({ fileSha256: "e".repeat(64), pageNumber: 3, profile: "openai:gpt-5.4-mini:abc" })).not.toBe(key);
-    expect(pageReadingInputKey({ fileSha256: "f".repeat(64), pageNumber: 3, profile: "openai:gpt-5.4:abc" })).not.toBe(key);
+    expect(pageReadingInputKey({ ...base })).toBe(key);
+    expect(pageReadingInputKey({ ...base, pageNumber: 4 })).not.toBe(key);
+    expect(pageReadingInputKey({ ...base, fileSha256: "e".repeat(64) })).not.toBe(key);
+    expect(pageReadingInputKey({ ...base, profile: "openai:gpt-5.4:abc" })).not.toBe(key);
+    expect(pageReadingInputKey({ ...base, method: "page@3x;pictures" })).not.toBe(key);
   });
 });
 

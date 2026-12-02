@@ -56,7 +56,7 @@ describe("ModelDocumentPageReader", () => {
       ],
     }));
 
-    const blocks = await reader(complete).read({ pageImage: { data: Buffer.from("jpeg-bytes"), mediaType: "image/jpeg" }, textLayer: "Serial number format:  HL 204   B", usage });
+    const blocks = await reader(complete).read({ pageImage: { data: Buffer.from("jpeg-bytes"), mediaType: "image/jpeg" }, pictures: [], textLayer: "Serial number format:  HL 204   B", usage });
 
     expect(blocks).toEqual([
       { kind: "figure", box: { left: 0.1, top: 0.25, right: 0.6, bottom: 0.5 }, description: "The settings dialog.", markdown: "Speed: 19200 baud" },
@@ -65,18 +65,41 @@ describe("ModelDocumentPageReader", () => {
     const request = complete.mock.calls[0]?.[0];
     expect(request?.images).toEqual([{ mediaType: "image/jpeg", base64Data: Buffer.from("jpeg-bytes").toString("base64"), detail: "high" }]);
     expect(request?.prompt).toContain("<page-text-layer>\nSerial number format:  HL 204   B\n</page-text-layer>");
+    expect(request?.prompt).toContain("<page-pictures>\n\n</page-pictures>");
     expect(request?.responseFormat).toMatchObject({ type: "json_schema", strict: true });
     expect(created.at(-1)).toEqual({ workspaceContext: { workspaceId: "ws-1" }, modelCallContext: usage });
     expect(request?.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("sends each of the page's pictures after the page, drawn closer, and names each by its box on the page", async () => {
+    const complete = replying(JSON.stringify({ blocks: [] }));
+
+    await reader(complete).read({
+      pageImage: { data: Buffer.from("page"), mediaType: "image/png" },
+      pictures: [
+        { image: { data: Buffer.from("poster"), mediaType: "image/png" }, box: { left: 0.1, top: 0.25, right: 0.6, bottom: 0.5 } },
+        { image: { data: Buffer.from("photo"), mediaType: "image/jpeg" }, box: { left: 0.5, top: 0.6, right: 0.9, bottom: 0.95 } },
+      ],
+      textLayer: "Wiring",
+      usage,
+    });
+
+    const request = complete.mock.calls[0]?.[0];
+    expect(request?.images).toEqual([
+      { mediaType: "image/png", base64Data: Buffer.from("page").toString("base64"), detail: "high" },
+      { mediaType: "image/png", base64Data: Buffer.from("poster").toString("base64"), detail: "high" },
+      { mediaType: "image/jpeg", base64Data: Buffer.from("photo").toString("base64"), detail: "high" },
+    ]);
+    expect(request?.prompt).toContain("<page-pictures>\nPicture 1: box 100, 250, 600, 500\nPicture 2: box 500, 600, 900, 950\n</page-pictures>");
+  });
+
   it("returns no blocks for a page that shows nothing beyond its text", async () => {
-    expect(await reader(replying(JSON.stringify({ blocks: [] }))).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, textLayer: "", usage })).toEqual([]);
+    expect(await reader(replying(JSON.stringify({ blocks: [] }))).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, pictures: [], textLayer: "", usage })).toEqual([]);
   });
 
   it("throws on a reply it cannot use, so the page is tried again or left to its text", async () => {
-    await expect(reader(replying("not json")).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, textLayer: "", usage })).rejects.toThrow();
-    await expect(reader(replying(JSON.stringify({ blocks: [{ kind: "chart" }] }))).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, textLayer: "", usage })).rejects.toThrow();
-    await expect(reader(replying(JSON.stringify({ blocks: [] }), "output_limit")).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, textLayer: "", usage })).rejects.toThrow();
+    await expect(reader(replying("not json")).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, pictures: [], textLayer: "", usage })).rejects.toThrow();
+    await expect(reader(replying(JSON.stringify({ blocks: [{ kind: "chart" }] }))).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, pictures: [], textLayer: "", usage })).rejects.toThrow();
+    await expect(reader(replying(JSON.stringify({ blocks: [] }), "output_limit")).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, pictures: [], textLayer: "", usage })).rejects.toThrow();
   });
 });

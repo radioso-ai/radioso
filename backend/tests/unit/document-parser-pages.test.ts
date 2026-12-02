@@ -156,4 +156,28 @@ describe("openPdfPageRenderer", () => {
       await renderer.close();
     }
   });
+
+  it("draws a region of a page closer: only what lies in the box, at the asked scale, within the pixel cap", async () => {
+    const renderer = await openPdfPageRenderer({ buffer: buildPdf([settingsPage()]) });
+    try {
+      // The screenshot covers x 72..392 and y 192..392 of the page's device space.
+      const region = { left: 72, top: 192, right: 392, bottom: 392 };
+
+      const closer = await renderer.render(1, { scale: 6, region });
+      expect(closer).toMatchObject({ mediaType: "image/png", width: 1920, height: 1200 });
+      const { data, info } = await sharp(closer.image).raw().toBuffer({ resolveWithObject: true });
+      const pixel = (x: number, y: number) => [...data.subarray((y * info.width + x) * info.channels, (y * info.width + x) * info.channels + 3)];
+      // Every corner is the screenshot's own colour: nothing of the page around it is drawn.
+      const SCREENSHOT_RGB = [40, 90, 160];
+      for (const [x, y] of [[4, 4], [info.width - 5, 4], [4, info.height - 5], [info.width - 5, info.height - 5]] as const) {
+        expect(Math.max(...pixel(x, y).map((value, index) => Math.abs(value - (SCREENSHOT_RGB[index] ?? 0))))).toBeLessThan(12);
+      }
+
+      const capped = await renderer.render(1, { scale: 6, region, maxPixels: 500_000 });
+      expect(capped.width * capped.height).toBeLessThanOrEqual(500_000);
+      expect(capped.width / capped.height).toBeCloseTo(320 / 200, 1);
+    } finally {
+      await renderer.close();
+    }
+  });
 });

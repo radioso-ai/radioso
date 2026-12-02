@@ -65,15 +65,23 @@ export const openPdfPageRenderer = async ({ buffer }) => {
   const document = await loading.promise;
   return {
     pageCount: document.numPages,
-    /** The page drawn at `scale` (1 is 72 dpi), scaled down to fit `maxPixels`, as a PNG within `maxBytes` or else a JPEG. */
-    async render(pageNumber, { scale = 3, maxPixels = DEFAULT_MAX_PIXELS, maxBytes = DEFAULT_MAX_BYTES } = {}) {
+    /**
+     * The page, or only the `region` of it (a box in its device space at scale 1), drawn at `scale`
+     * (1 is 72 dpi), scaled down to fit `maxPixels`, as a PNG within `maxBytes` or else a JPEG.
+     */
+    async render(pageNumber, { scale = 3, maxPixels = DEFAULT_MAX_PIXELS, maxBytes = DEFAULT_MAX_BYTES, region } = {}) {
       const page = await document.getPage(pageNumber);
       try {
         const natural = page.getViewport({ scale: 1 });
-        const fitted = Math.min(scale, Math.sqrt(maxPixels / (natural.width * natural.height)));
-        const viewport = page.getViewport({ scale: fitted });
-        const width = Math.floor(viewport.width);
-        const height = Math.floor(viewport.height);
+        const area = region
+          ? { left: region.left, top: region.top, width: region.right - region.left, height: region.bottom - region.top }
+          : { left: 0, top: 0, width: natural.width, height: natural.height };
+        if (!(area.width > 0 && area.height > 0)) throw new Error("The region to draw is empty");
+        const fitted = Math.min(scale, Math.sqrt(maxPixels / (area.width * area.height)));
+        // The region's top left is moved to the canvas's top left; what lies outside it is not drawn.
+        const viewport = page.getViewport({ scale: fitted, offsetX: -area.left * fitted, offsetY: -area.top * fitted });
+        const width = Math.floor(area.width * fitted);
+        const height = Math.floor(area.height * fitted);
         const { canvas, context } = document.canvasFactory.create(width, height);
         try {
           context.fillStyle = "#ffffff";

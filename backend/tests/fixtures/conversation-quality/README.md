@@ -351,6 +351,16 @@ case grounds against it. A repeat run finds the earlier import by title and reus
 waits for it to reach `ready`, up to 5 minutes, since page reading calls the model for each page
 it selects. Until its entry is recorded (`--tag pdf-figure --update-baseline`), a gating run reports it as a new case.
 
+Two more cases read a second invented PDF, "Lumen-7 harbour light controller: lamp schedule and
+beacon profiles" (`lumenScheduleManualPdf.ts`), in the same workspace.
+`pdf-figure-marked-option-over-shown-value` asks what to set the schedule mode to: the settings
+screenshot's Setting column shows Manual while a green box marks Astronomical, and the page says
+to set what is highlighted, so the answer holds only when the reading writes the marked option as
+the field's value. `pdf-figure-sparse-table-in-poster` asks which beacon pattern a pilot boat
+uses: a poster in small print maps vessel classes to profiles with one filled cell per row, each
+in a different column from its neighbours, so a reading that slides values one row down answers
+with a neighbour's pattern.
+
 ```bash
 pnpm run evals -- --tag pdf-figure --samples 2
 ```

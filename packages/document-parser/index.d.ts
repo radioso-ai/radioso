@@ -144,8 +144,12 @@ export interface RenderedPdfPage {
 
 export interface PdfPageRenderer {
   pageCount: number;
-  /** The page drawn at `scale` (1 is 72 dpi; 3 by default), scaled down to fit `maxPixels`, as a PNG within `maxBytes` (3.5 MB by default) or else a JPEG. */
-  render(pageNumber: number, options?: { scale?: number; maxPixels?: number; maxBytes?: number }): Promise<RenderedPdfPage>;
+  /**
+   * The page, or only its `region` (a box in the page's device space at scale 1), drawn at `scale`
+   * (1 is 72 dpi; 3 by default), scaled down to fit `maxPixels`, as a PNG within `maxBytes` (3.5 MB
+   * by default) or else a JPEG.
+   */
+  render(pageNumber: number, options?: { scale?: number; maxPixels?: number; maxBytes?: number; region?: PdfPageBox }): Promise<RenderedPdfPage>;
   close(): Promise<void>;
 }
 

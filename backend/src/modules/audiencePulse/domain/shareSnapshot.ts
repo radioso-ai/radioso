@@ -128,9 +128,8 @@ type ShareSourceReport =
 const uuid = z.string().uuid();
 
 /** A report saved before topics had stable UUID identities cannot name a topic in a share. */
-export const isShareableReport = (report: Pick<ShareSourceReport, "themes" | "dissolvedTopics">): boolean =>
-  report.themes.every((theme) => uuid.safeParse(theme.id).success)
-  && report.dissolvedTopics.every((topic) => uuid.safeParse(topic.id).success);
+export const isShareableReport = (report: Pick<ShareSourceReport, "themes">): boolean =>
+  report.themes.every((theme) => uuid.safeParse(theme.id).success);
 
 export const shareExpiresAt = (now: Date, days: AudiencePulseShareExpiryDays): Date =>
   new Date(now.getTime() + days * 24 * 60 * 60 * 1000);

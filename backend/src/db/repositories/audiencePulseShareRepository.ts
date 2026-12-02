@@ -4,6 +4,7 @@ import {
   audiencePulseShareSnapshotSchema,
   type AudiencePulseShareCreateRecord,
   type AudiencePulseShareRecord,
+  type AudiencePulseShareRevokeResult,
   type AudiencePulseShareStore,
 } from "../../modules/audiencePulse/contracts/share.js";
 import { toJsonb } from "../../shared/infra/kysely/sqlHelpers.js";
@@ -102,14 +103,22 @@ export class AudiencePulseShareRepository implements AudiencePulseShareStore {
     return rows.map((row) => toRecord(row));
   }
 
-  async revoke(input: { workspaceId: string; shareId: string; now: Date }): Promise<"revoked" | "not_found"> {
-    const row = await this.db.updateTable("audience_pulse_shares")
-      .set({ revoked_at: sql<Date>`COALESCE(revoked_at, ${input.now})` })
+  async revoke(input: { workspaceId: string; shareId: string; now: Date }): Promise<AudiencePulseShareRevokeResult> {
+    const revoked = await this.db.updateTable("audience_pulse_shares")
+      .set({ revoked_at: input.now })
       .where("id", "=", input.shareId)
       .where("workspace_id", "=", input.workspaceId)
+      .where("revoked_at", "is", null)
+      .where("expires_at", ">", input.now)
       .returning("id")
       .executeTakeFirst();
-    return row ? "revoked" : "not_found";
+    if (revoked) return "revoked";
+    const existing = await this.db.selectFrom("audience_pulse_shares")
+      .select("id")
+      .where("id", "=", input.shareId)
+      .where("workspace_id", "=", input.workspaceId)
+      .executeTakeFirst();
+    return existing ? "already_ended" : "not_found";
   }
 
   async readLive(input: { tokenHash: string; now: Date; countView: boolean }) {

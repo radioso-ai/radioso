@@ -84,13 +84,15 @@ export interface AudiencePulseShareCreateRecord {
   limit: number;
 }
 
+export type AudiencePulseShareRevokeResult = "revoked" | "already_ended" | "not_found";
+
 export interface AudiencePulseShareStore {
   /** Null when the workspace already holds `limit` live shares. */
   createWithinLimit(input: AudiencePulseShareCreateRecord): Promise<AudiencePulseShareRecord | null>;
   /** Live (not revoked, not expired) shares, newest first. */
   listLive(input: { workspaceId: string; now: Date }): Promise<AudiencePulseShareRecord[]>;
-  /** Idempotent: an already revoked or expired share still answers "revoked". */
-  revoke(input: { workspaceId: string; shareId: string; now: Date }): Promise<"revoked" | "not_found">;
+  /** Only a live share transitions; one already revoked or expired is "already_ended" and left untouched. */
+  revoke(input: { workspaceId: string; shareId: string; now: Date }): Promise<AudiencePulseShareRevokeResult>;
   /** A live share's snapshot by token hash; `countView` records the read as a view. */
   readLive(input: {
     tokenHash: string;

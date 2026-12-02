@@ -51,7 +51,6 @@ export class AudiencePulseShareService implements AudiencePulseShareOperatorPort
   constructor(private readonly deps: AudiencePulseShareServiceDependencies) {}
 
   async create(input: Parameters<AudiencePulseShareOperatorPort["create"]>[0]): Promise<AudiencePulseShareCreateResult> {
-    await this.deps.createRateLimit.enforce({ accountId: input.accountId, workspaceId: input.workspaceId });
     const saved = await this.deps.pulse.read({
       accountId: input.accountId,
       userId: input.userId,
@@ -65,6 +64,9 @@ export class AudiencePulseShareService implements AudiencePulseShareOperatorPort
     // createWithinLimit stays authoritative.
     const live = await this.deps.store.listLive({ workspaceId: input.workspaceId, now: this.now() });
     if (live.length >= AUDIENCE_PULSE_SHARE_ACTIVE_LIMIT) return { kind: "limit_reached" };
+
+    // Only an attempt that can succeed spends the hourly budget.
+    await this.deps.createRateLimit.enforce({ accountId: input.accountId, workspaceId: input.workspaceId });
 
     const summaryCleared = report.summary !== undefined
       && await this.summaryIsCleared(input.workspaceId, report.summary, input.signal);
@@ -134,7 +136,7 @@ export class AudiencePulseShareService implements AudiencePulseShareOperatorPort
         metadata: { userId: input.userId, shareId: input.shareId },
       }).catch(() => undefined);
     }
-    return result;
+    return result === "not_found" ? "not_found" : "revoked";
   }
 
   async read(input: { token: string; countView: boolean }) {

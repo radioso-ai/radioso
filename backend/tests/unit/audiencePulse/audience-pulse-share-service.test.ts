@@ -52,7 +52,7 @@ const report = (overrides: Partial<AudiencePulseHydratedReport> = {}): AudienceP
 class FakeStore implements AudiencePulseShareStore {
   created: AudiencePulseShareCreateRecord[] = [];
   atLimit = false;
-  revokeResult: "revoked" | "not_found" = "revoked";
+  revokeResult: "revoked" | "already_ended" | "not_found" = "revoked";
   reads: Array<{ tokenHash: string; countView: boolean }> = [];
   live: { createdAt: Date; expiresAt: Date; snapshot: AudiencePulseShareCreateRecord["snapshot"] } | null = null;
 
@@ -277,14 +277,33 @@ describe("Audience Pulse share service", () => {
     expect(serialised).not.toContain(result.token.slice(-4));
   });
 
-  it("revokes idempotently and answers not found outside the workspace", async () => {
+  it("audits only a real revocation: an already ended link answers revoked without an audit", async () => {
     const { service, store, audits } = setup();
 
     expect(await service.revoke({ ...input, shareId: "s" })).toBe("revoked");
+    store.revokeResult = "already_ended";
     expect(await service.revoke({ ...input, shareId: "s" })).toBe("revoked");
     store.revokeResult = "not_found";
     expect(await service.revoke({ ...input, shareId: "s" })).toBe("not_found");
-    expect(audits).toHaveLength(2);
+    expect(audits.map((event) => event.eventType)).toEqual(["audience_pulse.share_revoked"]);
+  });
+
+  it("spends no create budget on an attempt that cannot succeed", async () => {
+    let spent = 0;
+    const rateLimit = async () => { spent += 1; };
+    const none = setup({ read: { kind: "not_generated" }, rateLimit });
+    await none.service.create(input);
+    const outdated = report();
+    outdated.themes[0].id = "theme-1";
+    const old = setup({ read: { kind: "completed", report: outdated }, rateLimit });
+    await old.service.create(input);
+    const capped = setup({ rateLimit });
+    capped.store.liveCount = 20;
+    await capped.service.create(input);
+    expect(spent).toBe(0);
+
+    await setup({ rateLimit }).service.create(input);
+    expect(spent).toBe(1);
   });
 
   it("reads a public share by the hash of its token and passes through whether to count the view", async () => {

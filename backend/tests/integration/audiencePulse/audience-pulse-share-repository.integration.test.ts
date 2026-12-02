@@ -140,17 +140,23 @@ describeIntegration("AudiencePulseShareRepository (Postgres)", () => {
     expect(next).not.toBeNull();
   });
 
-  it("revokes idempotently, scoped to the workspace, and keeps the first revocation time", async () => {
+  it("revokes only a live link, scoped to the workspace, and keeps the first revocation time", async () => {
     const workspaceId = await createWorkspace();
     const share = await repository.createWithinLimit(record(workspaceId));
 
     expect(await repository.revoke({ workspaceId: await createWorkspace(), shareId: share!.id, now: NOW })).toBe("not_found");
     expect(await repository.revoke({ workspaceId, shareId: share!.id, now: NOW })).toBe("revoked");
-    expect(await repository.revoke({ workspaceId, shareId: share!.id, now: new Date(NOW.getTime() + DAY_MS) })).toBe("revoked");
+    expect(await repository.revoke({ workspaceId, shareId: share!.id, now: new Date(NOW.getTime() + DAY_MS) })).toBe("already_ended");
     expect(await repository.revoke({ workspaceId, shareId: randomUUID(), now: NOW })).toBe("not_found");
     expect(await repository.listLive({ workspaceId, now: NOW })).toEqual([]);
     const row = await database.query("SELECT revoked_at FROM audience_pulse_shares WHERE id = $1", [share!.id]);
     expect((row[0] as { revoked_at: Date }).revoked_at.toISOString()).toBe(NOW.toISOString());
+
+    const expired = record(workspaceId, { expiresAt: new Date(NOW.getTime() + 1000) });
+    await repository.createWithinLimit(expired);
+    expect(await repository.revoke({ workspaceId, shareId: expired.id, now: new Date(NOW.getTime() + DAY_MS) })).toBe("already_ended");
+    const untouched = await database.query("SELECT revoked_at FROM audience_pulse_shares WHERE id = $1", [expired.id]);
+    expect((untouched[0] as { revoked_at: Date | null }).revoked_at).toBeNull();
   });
 
   it("counts a view only when asked, and never for an expired or revoked link", async () => {

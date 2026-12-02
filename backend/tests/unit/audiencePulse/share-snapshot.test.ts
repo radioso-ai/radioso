@@ -162,7 +162,9 @@ describe("share eligibility and expiry", () => {
   it("refuses a report whose topic ids are not UUIDs", () => {
     expect(isShareableReport(sourceReport())).toBe(true);
     expect(isShareableReport({ ...sourceReport(), themes: [{ ...sourceReport().themes[0], id: "theme-1" }] })).toBe(false);
-    expect(isShareableReport({ ...sourceReport(), dissolvedTopics: [{ id: "old" }] })).toBe(false);
+    // Dissolved topics never reach the snapshot, so their ids do not matter.
+    const withOldDissolved = { ...sourceReport(), dissolvedTopics: [{ id: "old" }] };
+    expect(isShareableReport(withOldDissolved)).toBe(true);
   });
 
   it("offers 7, 30 and 90 days, defaulting to 30, with a cap of 20 live links", () => {

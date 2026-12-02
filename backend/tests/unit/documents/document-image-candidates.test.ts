@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   embeddedImageSource,
+  hasPendingKeptImage,
   isEmbeddedImageSource,
   listedImageStatuses,
   placeDocumentImages,
@@ -199,6 +200,15 @@ describe("the per-document image limit", () => {
       "over_limit",
       "over_limit",
     ]);
+  });
+
+  it("lists as pending, never over the limit, a picture the next capture fetches because pictures before it are still pending", () => {
+    const images = imagesWith(["pending", "pending", ...Array.from({ length: 5 }, () => "stored" as const), ...Array.from({ length: 7 }, () => "pending" as const)]);
+
+    expect(listedImageStatuses(images).map((image) => image.status)).toEqual([
+      "pending", "pending", ...Array.from({ length: 5 }, () => "stored"), ...Array.from({ length: 7 }, () => "pending"),
+    ]);
+    expect(hasPendingKeptImage(images)).toBe(true);
   });
 
   it("finds the pending images a run left among those the document keeps, counting only stored ones before them", () => {

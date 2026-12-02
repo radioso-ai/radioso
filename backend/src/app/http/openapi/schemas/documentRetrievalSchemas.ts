@@ -269,7 +269,7 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
         description: "`primary` is the picture the document's metadata names for itself (a page's `og:image`, a post's featured image); `inline` sits in its text, including a picture embedded in an uploaded DOCX or PDF.",
       }),
       status: z.enum(["pending", "stored", "skipped", "over_limit"]).openapi({
-        description: "`stored` once Radioso keeps a copy; `pending` until the worker fetches it or reads it from the uploaded file; `skipped` when it was refused (smaller than 200 px on its short side, a type Radioso does not read, too large, or at an address it may not fetch), or when the worker's third attempt still could not capture a picture of an uploaded file; `over_limit` when the 12 pictures a document keeps all come before it, so it is not fetched until the content drops one of them or one is skipped.",
+        description: "`stored` once Radioso keeps a copy; `pending` until the worker fetches it or reads it from the uploaded file; `skipped` when it was refused (smaller than 200 px on its short side, a type Radioso does not read, too large, or at an address it may not fetch), or when the worker's third attempt still could not capture a picture of an uploaded file (processing the file again tries it again); `over_limit` when 12 stored pictures come before it, so it is not fetched until the content drops one of them or one is skipped.",
       }),
       alt: z.string(),
       caption: z.string().nullable(),

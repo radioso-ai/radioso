@@ -108,6 +108,9 @@ export interface DocumentProcessingJobRepositoryPort {
   // Puts a run that spent its time budget with work left back in the queue, available now, without
   // spending an attempt; fenced like the terminal writes. False when the claim was lost.
   requeueToContinue(claim: DocumentProcessingJobClaim): Promise<boolean>;
+  // Puts a run that left work for a later attempt back in the queue at `availableAt`, keeping the
+  // attempt it spent; fenced like the terminal writes. False when the claim was lost.
+  retryLater(claim: DocumentProcessingJobClaim, availableAt: Date, reason: string): Promise<boolean>;
   // Returns false when the row was no longer "processing" — the run this
   // was failing was not actually dead and already completed it first. The
   // caller must treat false as "leave it alone", not retry the write.
@@ -862,6 +865,10 @@ export class DocumentProcessingJobRepository implements DocumentProcessingJobRep
 
   requeueToContinue(claim: DocumentProcessingJobClaim): Promise<boolean> {
     return this.outcomes.requeueToContinue(claim);
+  }
+
+  retryLater(claim: DocumentProcessingJobClaim, availableAt: Date, reason: string): Promise<boolean> {
+    return this.outcomes.retryLater(claim, availableAt, reason);
   }
 
   markFailed(claim: DocumentProcessingJobClaim, errorMessage: string, errorCode: string | null = null): Promise<boolean> {

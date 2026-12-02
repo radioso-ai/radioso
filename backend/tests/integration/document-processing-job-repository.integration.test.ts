@@ -340,6 +340,24 @@ describeIntegration("DocumentProcessingJobRepository (Postgres)", () => {
     expect(again).toMatchObject({ id: first.id, status: "queued", attemptCount: 0, completedAt: null });
   });
 
+  it("puts a run back in the queue for later only while it still holds its claim, keeping the attempt it spent", async () => {
+    const documentId = await insertDocument();
+    const queued = await repository.ensureFollowUpJob({ kind: "images", documentId, workspaceId, documentRevision: 1 });
+    const claimed = await repository.claimById(queued.id, new Date(Date.now() + 60_000));
+    const later = new Date(Date.now() + 120_000);
+
+    await expect(repository.retryLater(claimed!, later, "images_pending")).resolves.toBe(true);
+    await expect(repository.retryLater(claimed!, later, "images_pending")).resolves.toBe(false);
+    const retried = await repository.findById(queued.id);
+    expect(retried).toMatchObject({ status: "queued", attemptCount: 1, lastError: "images_pending", claimedAt: null });
+    expect(retried?.availableAt.getTime()).toBe(later.getTime());
+
+    const reclaimed = await repository.claimById(queued.id, new Date(Date.now() + 180_000));
+    // A run whose claim was taken over since retries nothing.
+    await expect(repository.retryLater(claimed!, later, "images_pending")).resolves.toBe(false);
+    expect(await repository.findById(queued.id)).toMatchObject({ status: "processing", attemptCount: reclaimed?.attemptCount });
+  });
+
   it("carries a fresh-extraction request to the enrich job, and reads its absence as none", async () => {
     const documentId = await insertDocument();
     const otherDocumentId = await insertDocument();

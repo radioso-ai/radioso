@@ -4380,6 +4380,14 @@ export class InMemoryDocumentProcessingJobRepository implements DocumentProcessi
     return true;
   }
 
+  async retryLater(claim: { id: string; attemptCount: number }, availableAt: Date, reason: string): Promise<boolean> {
+    if (!this.claimed(claim)) {
+      return false;
+    }
+    this.update(claim.id, { status: "queued", lastError: reason, availableAt, claimedAt: null });
+    return true;
+  }
+
   async markSkipped(claim: { id: string; attemptCount: number }, reason: string): Promise<void> {
     const jobId = claim.id;
     if (!this.claimed(claim)) {

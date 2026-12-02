@@ -203,12 +203,13 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
     expect(await jobOf(documentId)).toEqual([{ status: "completed", attempt_count: 1 }]);
   });
 
-  it("tries an upload's picture the codec is busy for again, then skips it on the last attempt and keeps the next picture in its place", async () => {
+  it("tries an upload's picture the codec is busy for again, skips it on the last attempt, and captures it when the file is processed again", async () => {
     busyForWidth = 500;
+    let documentId = "";
     try {
-      const { documentId } = await imports.importDocument({
+      ({ documentId } = await imports.importDocument({
         workspaceId, filename: "busy-field-guide.pdf", mimeType: "application/pdf", buffer: fieldGuide(14, (index) => (index === 2 ? 500 : 400)),
-      });
+      }));
       await drainJobs();
 
       const listed = await images.listForDocument({ workspaceId, documentId, sharedDocumentCountLimit: 6 });
@@ -220,5 +221,14 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
     } finally {
       busyForWidth = null;
     }
+    const skipped = (await images.listForDocument({ workspaceId, documentId, sharedDocumentCountLimit: 6 }))[2];
+
+    // A reprocess publishes a new revision of the same file: the picture it skipped is tried again.
+    await documents.requeueAndQueue(documentId, workspaceId);
+    await drainJobs();
+
+    const reprocessed = await images.listForDocument({ workspaceId, documentId, sharedDocumentCountLimit: 6 });
+    expect(reprocessed[2]).toMatchObject({ id: skipped?.id, status: "stored", width: 500 });
+    expect(reprocessed.map((image) => image.status)).toEqual([...Array.from({ length: 12 }, () => "stored"), "over_limit", "over_limit"]);
   });
 });

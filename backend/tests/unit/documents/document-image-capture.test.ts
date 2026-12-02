@@ -202,6 +202,24 @@ describe("DocumentImageCaptureService", () => {
     expect(captured("over_limit", "crawler_inline")).toBe(true);
   });
 
+  it("lists as pending, and fetches, the pictures past the twelfth while the ones before them still wait", async () => {
+    const urls = Array.from({ length: 14 }, (_value, index) => `https://cdn.shop.example/m${index + 1}.png`);
+    const responses: Record<string, PublicBytesFetchResult> = Object.fromEntries(urls.map((url, index) => [url,
+      index < 2 ? { kind: "failed", reason: "timeout" } : index < 7 ? { kind: "not_modified", url } : fetched(ridge)]));
+    const { service, rows, seed } = setup({ responses });
+    urls.forEach((url, position) => seed(url, "inline", position >= 2 && position < 7
+      ? { position, status: "stored", sourceEtag: '"m"', sha256: `sha-${position}`, width: 800, height: 600, renditions: [{ width: 640, height: 480, bucket: "b", objectPath: `p${position}`, generation: "1", sizeBytes: 10 }] }
+      : { position }));
+    const listed = async () => (await rows.listForDocument({ workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, sharedDocumentCountLimit: 6 }))
+      .map((image) => image.status);
+
+    expect(await listed()).not.toContain("over_limit");
+
+    await service.capture(job(), { lastAttempt: false });
+
+    expect(await listed()).toEqual(["pending", "pending", ...Array.from({ length: 12 }, () => "stored")]);
+  });
+
   it("leaves a page's picture that timed out pending for the next sync, even on the job's last attempt", async () => {
     const { service, rows, seed } = setup({ responses: { "https://cdn.shop.example/slow.jpg": { kind: "failed", reason: "timeout" } } });
     const slow = seed("https://cdn.shop.example/slow.jpg", "primary");

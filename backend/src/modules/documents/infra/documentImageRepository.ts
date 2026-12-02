@@ -312,6 +312,16 @@ export class DocumentImageRepository implements
     return this.clearCopies(id, "pending");
   }
 
+  async resetSkipped(input: { workspaceId: string; documentId: string }): Promise<void> {
+    await this.db
+      .updateTable("document_images")
+      .set({ status: "pending", updated_at: currentTimestamp() })
+      .where("workspace_id", "=", input.workspaceId)
+      .where("document_id", "=", input.documentId)
+      .where("status", "=", "skipped")
+      .execute();
+  }
+
   async listReleased(limit: number): Promise<Array<{ id: string; renditions: DocumentImageRendition[] }>> {
     const rows = await this.db
       .selectFrom("document_images")

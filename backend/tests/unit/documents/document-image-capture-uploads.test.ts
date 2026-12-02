@@ -155,6 +155,18 @@ const setup = async (options: {
   return { service, rows, storage, document, text, captured, imageObjects, fetched };
 };
 
+/** A PDF of one meadow per page, each page's picture its own colour (20, 35, 50, … in every channel). */
+const meadows = (count: number): Buffer => buildPdf(Array.from({ length: count }, (_value, index) => ({
+  text: `Meadow ${index + 1} of the valley, with its flowers in June.`,
+  images: [{ width: 400, height: 300, data: flatRgb(400, 300, 20 + index * 15), filter: "FlateDecode" as const }],
+})));
+
+/** Refuses as busy the picture of the given colour, as a codec whose pool stays full would. */
+const busyFor = (value: number): DocumentImageEncoder => async (bytes, options) => {
+  const { channels } = await sharp(bytes).stats();
+  return Math.round(channels[0]?.mean ?? 0) === value ? { kind: "refused", reason: "busy" } : encodeDocumentImage(bytes, options);
+};
+
 describe("capturing the pictures an uploaded file carries", () => {
   it("stores the pictures a DOCX embeds as inline images under their content keys, anchored to their chunks", async () => {
     const { service, rows, captured, imageObjects } = await setup({
@@ -317,13 +329,9 @@ describe("capturing the pictures an uploaded file carries", () => {
   });
 
   it("asks for another attempt while the codec is busy with a picture, then skips it on the last and gives its place to the next", async () => {
-    const pages = Array.from({ length: 13 }, (_value, index) => ({
-      text: `Meadow ${index + 1} of the valley, with its flowers in June.`,
-      images: [{ width: 400, height: 300, data: flatRgb(400, 300, 20 + index * 15), filter: "FlateDecode" as const }],
-    }));
     let busyCalls = 0;
     const { service, rows, captured } = await setup({
-      file: buildPdf(pages),
+      file: meadows(13),
       filename: "meadows.pdf", mimeType: "application/pdf",
       encodeImage: async (bytes, options) => {
         // The third picture the file carries (in reading order) finds the codec busy every time.
@@ -369,5 +377,24 @@ describe("capturing the pictures an uploaded file carries", () => {
     await expect(service.capture({ ...job, attemptCount: 3 }, { lastAttempt: true })).resolves.toBe("completed");
 
     expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["skipped", "skipped"]);
+  });
+
+  it("on a last attempt its time ran out in, skips only the pictures the document keeps and leaves the ones past the limit over it", async () => {
+    let late = false;
+    let clock = 0;
+    const { service, rows } = await setup({
+      file: meadows(14),
+      filename: "meadows.pdf", mimeType: "application/pdf",
+      encodeImage: busyFor(20),
+      // Once late, each reading of the clock after the start is past the job's capture budget.
+      now: () => (late ? (clock += 200_000) : clock),
+    });
+    await expect(service.capture(job, { lastAttempt: false })).resolves.toBe("retry");
+    late = true;
+
+    await expect(service.capture({ ...job, attemptCount: 3 }, { lastAttempt: true })).resolves.toBe("completed");
+
+    const listed = await rows.listForDocument({ workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, sharedDocumentCountLimit: 6 });
+    expect(listed.map((image) => image.status)).toEqual(["skipped", ...Array.from({ length: 12 }, () => "stored"), "over_limit"]);
   });
 });

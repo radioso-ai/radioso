@@ -8,7 +8,6 @@ import type { MetricsRegistry } from "../../../shared/observability/metrics/metr
 import { traceOperation } from "../../../shared/observability/tracing/operations.js";
 import type { ChunkRepositoryPort, ChunkSummary } from "../contracts/documentContracts.js";
 import {
-  MAX_STORED_IMAGES_PER_DOCUMENT,
   MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX,
   type CapturableDocumentImage,
   type DocumentImageCaptureStore,
@@ -17,7 +16,7 @@ import {
   type ReleasedDocumentImageStore,
 } from "../contracts/documentImages.js";
 import type { DocumentStoragePort } from "../contracts/storage.js";
-import { isEmbeddedImageSource, unfinishedKeptImages } from "../domain/documentImageCandidates.js";
+import { imageLimitPlaces, isEmbeddedImageSource, unfinishedKeptImages } from "../domain/documentImageCandidates.js";
 import type { UploadedDocumentFile, UploadedFileImages, UploadedFilePictures } from "./uploadedFileImages.js";
 
 /** One job's share of the worker's lease: images not reached by then wait for the next capture. */
@@ -44,8 +43,9 @@ export type DocumentImageEncoder = (bytes: Buffer, options: { minShortSidePx: nu
 
 /**
  * What became of one image. `timeout`, `unreachable` and `busy` leave it pending for the next
- * capture; `over_limit` is one past the images the document keeps, left unfetched; `out_of_attempts`
- * is an uploaded file's picture skipped because the job's last attempt still left it pending.
+ * capture; `over_limit` is one met once the document's places are all held, left unfetched;
+ * `out_of_attempts` is an uploaded file's picture skipped because the job's last attempt still left
+ * it pending.
  */
 type CaptureOutcome =
   | "stored"
@@ -198,10 +198,11 @@ export class DocumentImageCaptureService {
       });
     };
     const settled = images.map((image) => ({ ...image }));
-    let kept = 0;
-    for (const image of settled) {
-      if (image.status === "skipped") continue;
-      if (kept >= MAX_STORED_IMAGES_PER_DOCUMENT) {
+    for (const [index, image] of settled.entries()) {
+      // Judged on what this run has settled before it, by the walk a document's detail lists them with.
+      const place = imageLimitPlaces(settled)[index];
+      if (place === "skipped") continue;
+      if (place === "over_limit") {
         if (image.status === "stored") await this.deleteCopies(await this.deps.images.resetToPending(image.id));
         image.status = "pending";
         count(image, "over_limit");
@@ -210,7 +211,6 @@ export class DocumentImageCaptureService {
       if (now() - startedAt > CAPTURE_BUDGET_MS) break;
       const result = await this.captureImage(job, image, anchorChunk(chunks, image), upload);
       image.status = result.status;
-      if (result.status === "stored") kept += 1;
       count(image, result.outcome);
     }
     this.deps.metrics?.observeHistogram("document_image_capture_duration_seconds", {

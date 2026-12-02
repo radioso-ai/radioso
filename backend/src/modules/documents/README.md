@@ -89,9 +89,9 @@ imports from `services/` or `infra/`.
   `primary` image is the one its metadata names; an `inline` one sits in its text,
   anchored to a chunk. A row is `pending` until its renditions, re-encoded at each
   of `DOCUMENT_IMAGE_RENDITION_WIDTHS`, are written, then `stored`; `skipped` is
-  one capture will not keep. `listForDocument` lists a pending row past the
-  ones its document keeps as `over_limit` (`listedImageStatuses`), so a listed
-  `pending` is always one capture will fetch. Only stored rows of a live
+  one capture will not keep. `listForDocument` lists a pending row met once 12
+  stored ones come before it as `over_limit` (`listedImageStatuses`), so a
+  listed `pending` is always one capture will fetch. Only stored rows of a live
   document are read.
   `listStoredForEvidence` gives retrieval the stored images of an answer's
   documents and chunks, with how many documents in the workspace share each
@@ -168,6 +168,9 @@ Ingestion records the images a document's content names; the worker captures the
   one or still has one it keeps pending (`hasPendingKeptImage`: the first
   `MAX_STORED_IMAGES_PER_DOCUMENT` that are not skipped), so a timeout, a busy
   codec or a spent budget is retried on the next sync.
+  For an upload whose type carries pictures, each published revision first
+  puts its skipped images back to `pending` (`resetSkipped`), so a reprocess
+  judges them again; a page's skipped images stay skipped.
 - `services/documentImageCaptureService.ts` runs the `images` job: for an
   upload it first records the file's pictures, then it fetches each image
   through `fetchPublicBytes` (public addresses only, every redirect re-checked,
@@ -179,9 +182,13 @@ Ingestion records the images a document's content names; the worker captures the
   workspace's documents folder, and anchors an inline image to the chunk whose
   offsets hold it. Images under 200 px on the short side, unreadable types and
   refused addresses are `skipped`; a timeout leaves the row `pending`. A
-  document keeps at most 12 images; the rest stay `pending`, unfetched (outcome
-  `over_limit`), until one of the 12 is released or skipped. A failed image
-  never fails the job.
+  document keeps at most 12 images: walking them in document order, capture
+  fetches an image while fewer than 12 are stored, and leaves every one after
+  that `pending` and unfetched (outcome `over_limit`, counted on every run), until
+  one of the 12 is released or skipped. `imageLimitPlaces` in
+  `domain/documentImageCandidates.ts` is that walk; capture, `hasPendingKeptImage`,
+  `unfinishedKeptImages` and the listing all use it. A failed image never fails
+  the job.
 - A page's pending image waits for the next sync. An upload has none, so when a
   run leaves one of the images its document keeps pending
   (`unfinishedKeptImages`: a timeout, a busy codec, a file it could not read,
@@ -214,7 +221,7 @@ Ingestion records the images a document's content names; the worker captures the
 - Observability: `document_image_capture_total{source, outcome}` (`source`
   is `crawler_metadata`, `crawler_inline`, `wordpress_featured`,
   `wordpress_inline`, `docx`, `pdf` or `markdown`; `outcome` includes
-  `over_limit` and `out_of_attempts`),
+  `over_limit`, counted on every capture run, and `out_of_attempts`),
   `document_image_capture_duration_seconds`, the `document.images.capture`
   span under `document.worker.job` (outcome `completed`, `retry`, `stale` or
   `deleted`), the `document.worker.job_retry_scheduled` telemetry event, and a

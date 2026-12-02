@@ -88,6 +88,28 @@ export class DocumentProcessingJobOutcomes {
     return Boolean(row);
   }
 
+  /**
+   * Back to the queue at `availableAt`, keeping the attempt this run spent: the run left work only
+   * a later attempt can finish. Fenced on the claim, so a run that lost its lease retries nothing.
+   */
+  async retryLater(claim: DocumentProcessingJobClaim, availableAt: Date, reason: string): Promise<boolean> {
+    const row = await this.db
+      .updateTable("document_processing_jobs")
+      .set({
+        status: "queued",
+        last_error: reason,
+        available_at: availableAt,
+        claimed_at: null,
+        updated_at: currentTimestamp(),
+      })
+      .where("id", "=", claim.id)
+      .where("status", "=", "processing")
+      .where("attempt_count", "=", claim.attemptCount)
+      .returning("id")
+      .executeTakeFirst();
+    return Boolean(row);
+  }
+
   async markFailed(claim: DocumentProcessingJobClaim, errorMessage: string, errorCode: string | null = null): Promise<boolean> {
     const row = await this.db
       .updateTable("document_processing_jobs")

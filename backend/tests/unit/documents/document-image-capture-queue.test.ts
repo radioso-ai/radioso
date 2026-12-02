@@ -133,6 +133,32 @@ describe("DocumentImageCaptureQueue", () => {
       .toEqual(["flowers.pdf", "guide.docx", "notes.md"]);
   });
 
+  it("gives an upload's skipped pictures a fresh chance with each new revision, and leaves a page's skipped ones alone", async () => {
+    const uploadId = "33333333-3333-4333-8333-333333333336";
+    const summaries: Record<string, { sourceKind: string; sourceFilename: string; sourceMimeType: string | null }> = {
+      [uploadId]: { sourceKind: "uploaded_file", sourceFilename: "meadows.pdf", sourceMimeType: "application/pdf" },
+      [DOCUMENT_ID]: { sourceKind: "website", sourceFilename: "alpine.html", sourceMimeType: "text/html" },
+    };
+    const rows = new InMemoryDocumentImageRows();
+    const jobs = new InMemoryDocumentProcessingJobRepository(new InMemoryDocumentRepository());
+    const dispatcher = { dispatch: vi.fn().mockResolvedValue(undefined), dispatchMany: vi.fn().mockResolvedValue(undefined) };
+    const queue = new DocumentImageCaptureQueue({
+      images: rows, jobs, dispatcher,
+      documents: { listSummariesByIdsAndWorkspaceId: async (_workspaceId, documentIds) => documentIds.flatMap((id) => summaries[id] ?? []) },
+    });
+    const uploaded = rows.seed({ workspaceId: WORKSPACE_ID, documentId: uploadId, sourceUrl: `embedded:${"b".repeat(64)}`, role: "inline", status: "skipped" });
+    const kept = rows.seed({ workspaceId: WORKSPACE_ID, documentId: uploadId, sourceUrl: `embedded:${"c".repeat(64)}`, role: "inline", status: "stored" });
+    const crawled = rows.seed({ workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, sourceUrl: "https://cdn.shop.example/pixel.gif", role: "inline", status: "skipped" });
+
+    await queue.afterRevisionPublished({ documentId: uploadId, workspaceId: WORKSPACE_ID, documentRevision: 2 });
+    await queue.afterRevisionPublished({ documentId: DOCUMENT_ID, workspaceId: WORKSPACE_ID, documentRevision: 2 });
+
+    expect(rows.rows.get(uploaded.id)?.status).toBe("pending");
+    expect(rows.rows.get(kept.id)?.status).toBe("stored");
+    expect(rows.rows.get(crawled.id)?.status).toBe("skipped");
+    expect([...jobs.items.values()].filter((job) => job.kind === "images")).toHaveLength(2);
+  });
+
   it("never fails the caller when recording or queueing does", async () => {
     const { queue, rows, dispatcher, logger } = setup();
     rows.recordCandidates = () => Promise.reject(new Error("database unavailable"));

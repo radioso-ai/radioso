@@ -97,6 +97,20 @@ describe("the document worker's image stage", () => {
     expect(jobRepository.items.get(job.id)?.status).toBe("completed");
   });
 
+  it("leaves an images job alone when its capture asks for another attempt after the run lost its claim", async () => {
+    const { worker, job, jobRepository, imageCapture, dispatcher } = await setup("images");
+    vi.mocked(imageCapture.capture).mockImplementation(async (claimed) => {
+      // Another run claimed the job while this one worked.
+      jobRepository.items.set(claimed.id, { ...claimed, attemptCount: claimed.attemptCount + 1 });
+      return "retry";
+    });
+
+    await worker.runJobById(job.id);
+
+    expect(jobRepository.items.get(job.id)).toMatchObject({ status: "processing", attemptCount: 2 });
+    expect(dispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
   it("queues capture once a vectorize job has published the revision, and only then", async () => {
     const vectorize = await setup("vectorize");
     const enrich = await setup("enrich");

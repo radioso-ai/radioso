@@ -4,9 +4,9 @@ import type { StoredDocumentObject } from "./storage.js";
 export const DOCUMENT_IMAGE_RENDITION_WIDTHS = [320, 640] as const;
 
 /**
- * A document keeps at most this many images, the first its content names that capture does not
- * skip; the rest wait, pending and unfetched, for a place to free up, and its detail lists them as
- * `over_limit`.
+ * A document keeps at most this many images, stored in the order its content names them; once this
+ * many are stored, the images after them wait, pending and unfetched, for a place to free up, and
+ * its detail lists them as `over_limit` (`imageLimitPlaces`).
  */
 export const MAX_STORED_IMAGES_PER_DOCUMENT = 12;
 
@@ -123,8 +123,8 @@ export interface DocumentImageCandidateWriter {
 export type DocumentImageStatus = "pending" | "stored" | "skipped";
 
 /**
- * An image's status as a document's detail lists it: a pending image past the ones the document keeps
- * is `over_limit`, so `pending` always means capture will fetch it.
+ * An image's status as a document's detail lists it: a pending image capture's walk finds over the
+ * limit is `over_limit`, so `pending` always means capture will fetch it.
  */
 export type ListedDocumentImageStatus = DocumentImageStatus | "over_limit";
 
@@ -170,6 +170,8 @@ export interface DocumentImageCaptureStore {
   markSkipped(id: string): Promise<DocumentImageRendition[]>;
   /** Back to pending without copies, as when an image falls beyond the per-document limit. Returns the copies to delete. */
   resetToPending(id: string): Promise<DocumentImageRendition[]>;
+  /** Puts the document's skipped images back to pending, for the next capture to judge again. */
+  resetSkipped(input: { workspaceId: string; documentId: string }): Promise<void>;
 }
 
 /**

@@ -486,10 +486,13 @@ export class DocumentProcessingWorker {
     await this.emitJobTelemetry("document.worker.job_continued", job, { durationMs, outcome: "continued" });
   }
 
-  /** A run that left work for another attempt goes back to the queue after the retry delay, spending the attempt it used. */
+  /**
+   * A run that left work for another attempt goes back to the queue after the retry delay, spending
+   * the attempt it used, and is dispatched for then. A run that lost its claim leaves the job alone.
+   */
   private async retryJobLater(job: DocumentProcessingJobRecord, durationMs: number): Promise<void> {
     const nextAttemptAt = new Date(Date.now() + retryDelayMs(job.attemptCount, this.pollIntervalMs));
-    await this.jobRepository.reschedule(job.id, nextAttemptAt, IMAGES_PENDING_REASON);
+    if (!(await this.jobRepository.retryLater(job, nextAttemptAt, IMAGES_PENDING_REASON))) return;
     await this.jobDispatcher.dispatch({
       jobId: job.id,
       documentId: job.documentId,

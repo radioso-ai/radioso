@@ -13,7 +13,7 @@ import type { DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import { uploadedImageSource, type UploadedDocumentFile } from "./uploadedFileImages.js";
 
 interface QueueDependencies {
-  images: DocumentImageCandidateWriter & Pick<DocumentImageCaptureStore, "hasImages">;
+  images: DocumentImageCandidateWriter & Pick<DocumentImageCaptureStore, "hasImages" | "resetSkipped">;
   jobs: Pick<DocumentProcessingJobRepositoryPort, "ensureFollowUpJob">;
   dispatcher: DocumentJobDispatcherPort;
   /** Absent, only documents whose images are already recorded are captured. Reads no content. */
@@ -47,7 +47,8 @@ export interface DocumentImageCandidatesPort {
  * the document names any image or is an upload whose type carries pictures (the job reads those
  * from the file), and straight away when an unchanged page names new ones. Capture is the worker's
  * `images` job, a follow-up of the revision like enrichment; a finished one is queued again rather
- * than duplicated.
+ * than duplicated. An upload's pictures are judged once per revision, so each new revision gives the
+ * ones capture skipped a fresh chance; a page's skipped pictures stay skipped.
  */
 export class DocumentImageCaptureQueue implements DocumentImageCandidatesPort {
   constructor(private readonly deps: QueueDependencies) {}
@@ -75,7 +76,9 @@ export class DocumentImageCaptureQueue implements DocumentImageCandidatesPort {
   /** Never throws: the vectorize job that published the revision has already completed. */
   async afterRevisionPublished(job: Pick<DocumentProcessingJobRecord, "documentId" | "workspaceId" | "documentRevision">): Promise<void> {
     try {
-      if (await this.deps.images.hasImages(job.documentId) || await this.carriesPictures(job)) {
+      const upload = await this.carriesPictures(job);
+      if (upload) await this.deps.images.resetSkipped({ workspaceId: job.workspaceId, documentId: job.documentId });
+      if (upload || await this.deps.images.hasImages(job.documentId)) {
         await this.queueCapture(job);
       }
     } catch (error) {

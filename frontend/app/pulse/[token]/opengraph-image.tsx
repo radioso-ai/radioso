@@ -2,6 +2,7 @@ import { ImageResponse } from 'next/og'
 
 import { formatCount } from '@/lib/audience-pulse-figures'
 import { shareHeadlineFigures } from '@/lib/audience-pulse-share'
+import { POWERED_BY_HOST } from '@/lib/powered-by'
 import { readSharePreview } from '@/lib/server/audience-pulse-share-preview'
 
 export const runtime = 'nodejs'
@@ -61,7 +62,7 @@ export default async function Image({ params }: { params: Promise<{ token: strin
         )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 30, color: '#142317' }}>
           <div style={{ display: 'flex', width: 18, height: 18, borderRadius: 9, background: '#ffc720' }} />
-          Made with Radioso
+          {`Made with Radioso · ${POWERED_BY_HOST}`}
         </div>
       </div>
     ),

@@ -119,7 +119,10 @@ test.describe("Audience Pulse share link", () => {
     await expect(page.getByTestId("shared-pulse-topic-row").first()).toContainText("Class schedule and timetable");
     await expect(page.getByRole("heading", { name: "Content to write" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "How this is counted" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Made with Radioso" })).toHaveAttribute("rel", "nofollow noopener noreferrer");
+    const madeWith = page.getByRole("link", { name: /Made with Radioso/ });
+    await expect(madeWith).toHaveAttribute("rel", "nofollow noopener noreferrer");
+    await expect(madeWith).toHaveAttribute("href", /utm_source=pulse_share/);
+    await expect(madeWith).toContainText("radioso.ai");
     await expect(page.getByText("Is the 200-hour training Yoga Alliance certified?")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /draft|not for us/i })).toHaveCount(0);
     expect(await page.locator('meta[name="robots"]').getAttribute("content")).toContain("noindex");

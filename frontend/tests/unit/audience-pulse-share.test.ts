@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AudiencePulseShareSnapshot } from '@/lib/api-audience-pulse-shares'
-import { buildShareUrl, formatViews, sharedContentToWrite, shareHeadlineFigures } from '@/lib/audience-pulse-share'
+import {
+  buildShareUrl,
+  formatViews,
+  SHARED_REPORT_POWERED_BY_URL,
+  sharedContentToWrite,
+  shareHeadlineFigures,
+} from '@/lib/audience-pulse-share'
 
 const theme = (id: string, title: string) => ({ id, title }) as AudiencePulseShareSnapshot['themes'][number]
 
@@ -49,5 +55,14 @@ describe('shareHeadlineFigures', () => {
 describe('formatViews', () => {
   it('pluralises', () => {
     expect([formatViews(0), formatViews(1), formatViews(2)]).toEqual(['0 views', '1 view', '2 views'])
+  })
+})
+
+describe('SHARED_REPORT_POWERED_BY_URL', () => {
+  it('tags the footer link as a referral from a shared Pulse report', () => {
+    const url = new URL(SHARED_REPORT_POWERED_BY_URL)
+    expect(url.origin).toBe('https://radioso.ai')
+    expect(url.searchParams.get('utm_source')).toBe('pulse_share')
+    expect(url.searchParams.get('utm_medium')).toBe('referral')
   })
 })

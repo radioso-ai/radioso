@@ -7,7 +7,6 @@ import { AnswerSplitSummary } from '@/components/dashboard/audience-pulse/answer
 import { ChannelsSection } from '@/components/dashboard/audience-pulse/channels-section'
 import { formatDay, formatPeriod } from '@/components/dashboard/audience-pulse/pulse-dates'
 import { PulseTiles } from '@/components/dashboard/audience-pulse/pulse-tiles'
-import { POWERED_BY_URL } from '@/components/chat/public-chat-bubble-view'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -17,6 +16,8 @@ import {
 } from '@/lib/api-audience-pulse-shares'
 import { getApiErrorStatus } from '@/lib/api-error'
 import { answerSplit, channelRows, pulseTiles } from '@/lib/audience-pulse-figures'
+import { SHARED_REPORT_POWERED_BY_URL } from '@/lib/audience-pulse-share'
+import { POWERED_BY_HOST } from '@/lib/powered-by'
 
 import { SharedContentToWrite, SharedHowCounted, SharedTopTopics } from './shared-pulse-sections'
 
@@ -29,7 +30,7 @@ function Footer() {
   return (
     <footer className="border-t border-border pt-5 text-sm text-muted-foreground break-inside-avoid">
       <a
-        href={POWERED_BY_URL}
+        href={SHARED_REPORT_POWERED_BY_URL}
         target="_blank"
         rel="nofollow noopener noreferrer"
         className="inline-flex items-center gap-2 underline-offset-2 hover:underline"
@@ -37,6 +38,8 @@ function Footer() {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/radioso-icon.svg" alt="" aria-hidden="true" className="h-4 w-4" />
         Made with Radioso
+        <span aria-hidden="true">·</span>
+        <span>{POWERED_BY_HOST}</span>
       </a>
     </footer>
   )

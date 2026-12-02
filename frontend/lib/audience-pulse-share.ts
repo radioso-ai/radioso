@@ -3,10 +3,14 @@ import type {
   AudiencePulseShareSnapshot,
 } from '@/lib/api-audience-pulse-shares'
 import { percentOf } from '@/lib/audience-pulse-figures'
+import { poweredByReferralUrl } from '@/lib/powered-by'
 
 export const SHARE_EXPIRY_OPTIONS: readonly AudiencePulseShareExpiryDays[] = [7, 30, 90]
 
 export const DEFAULT_SHARE_EXPIRY_DAYS: AudiencePulseShareExpiryDays = 30
+
+/** The footer link on a shared report; the page sends no Referer, so the tag is what attributes the visit. */
+export const SHARED_REPORT_POWERED_BY_URL = poweredByReferralUrl('pulse_share')
 
 /** The page a share token opens, on the origin the operator is using. */
 export const buildShareUrl = (origin: string, token: string): string =>

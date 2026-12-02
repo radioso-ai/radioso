@@ -26,9 +26,9 @@ import {
   type WebsiteEmbedThemeOverrides,
 } from '@/lib/embed-widget'
 import type { AgentBrandingSettings } from '@/lib/api'
+import { POWERED_BY_URL } from '@/lib/powered-by'
 import { disabledSendForeground } from '@/lib/public-chat-theme'
 
-export const POWERED_BY_URL = 'https://radioso.ai'
 const POWERED_BY_LABEL = 'Radioso'
 
 const DEFAULT_ASSISTANT_AVATAR_URL = '/radioso-icon.svg'

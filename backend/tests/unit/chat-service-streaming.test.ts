@@ -1517,6 +1517,7 @@ describe("chat service streaming", () => {
       clear: vi.fn(async () => {}),
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: vi.fn(async () => ({
         activator: { activate: vi.fn(async () => ({ kind: "activate" as const, routineId: "contact.request" })) },
         runner: {
@@ -1811,6 +1812,7 @@ describe("chat service streaming", () => {
       }),
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: vi.fn(async () => null),
     };
     const suspendedRoutineReader: NonNullable<ChatServiceOptions["suspendedRoutineReader"]> = {
@@ -2262,6 +2264,7 @@ describe("chat service streaming", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "contact.request" }) },
         runner: {
@@ -2354,6 +2357,7 @@ describe("chat service streaming", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async ({ throwIfCancelled }) => {
         const dispatcher = new RoutineSkillExecutorDispatcher(
           new StaticRoutineSkillResolver([{
@@ -2466,6 +2470,7 @@ describe("chat service streaming", () => {
       },
     });
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: vi.fn(async () => ({
         activator: { activate: vi.fn(async () => null) },
         runner: {} as never,
@@ -2521,7 +2526,7 @@ describe("chat service streaming", () => {
       record,
       optionId: "approve",
       decidedBy: "account-1",
-      transaction: {} as never,
+      commit: (work) => work({} as never),
       skillDispatchIdempotencyKey: "approval-decision:decision-1",
     });
 
@@ -2559,6 +2564,7 @@ describe("chat service streaming", () => {
       hostEffects: { consentEvents: [{ kind: "asked", routineId: "refund-flow", consentKey: "health", reask: false, wording }] },
     });
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: vi.fn(async () => ({ activator: { activate: vi.fn(async () => null) }, runner: {} as never })),
     };
     const service = makeChatService(
@@ -2586,7 +2592,7 @@ describe("chat service streaming", () => {
       },
       optionId: "approve",
       decidedBy: "account-1",
-      transaction: {} as never,
+      commit: (work) => work({} as never),
     });
 
     // The turn reads the conversation's channel, so a consent it reaches is shown the way Slack shows one.
@@ -2690,6 +2696,7 @@ describe("chat service streaming", () => {
       {
         routineStore: undefined,
         routineProvider: {
+          describeStartable: async () => [],
           forTurn: vi.fn(async () => ({
             activator: { activate: vi.fn(async () => null) },
             runner: {} as never,
@@ -2727,7 +2734,7 @@ describe("chat service streaming", () => {
       },
       optionId: "approve",
       decidedBy: "account-1",
-      transaction: decisionTransaction,
+      commit: (work) => work(decisionTransaction),
     });
 
     const persisted = vi.mocked(assistantTurnPersistence.completeAssistantTurn).mock.calls[0][0];
@@ -2796,6 +2803,7 @@ describe("chat service streaming", () => {
       {
         routineStore: undefined,
         routineProvider: {
+          describeStartable: async () => [],
           forTurn: vi.fn(async () => ({ activator: { activate: vi.fn(async () => null) }, runner: {} as never, reporter })),
         },
         suspendedRoutineReader: {
@@ -2819,7 +2827,7 @@ describe("chat service streaming", () => {
       },
       optionId: "approve",
       decidedBy: "account-1",
-      transaction: {} as never,
+      commit: (work) => work({} as never),
     });
 
     const persisted = vi.mocked(assistantTurnPersistence.completeAssistantTurn).mock.calls[0][0];
@@ -2860,6 +2868,7 @@ describe("chat service streaming", () => {
         {
           routineStore: undefined,
           routineProvider: {
+            describeStartable: async () => [],
             forTurn: vi.fn(async () => ({
               activator: { activate: vi.fn(async () => null) },
               runner: {} as never,
@@ -2895,7 +2904,7 @@ describe("chat service streaming", () => {
         },
         optionId: "approve",
         decidedBy: "account-1",
-        transaction: {} as never,
+        commit: (work) => work({} as never),
       });
       return { run, result, conversation, agent, assistantTurnPersistence };
     };
@@ -2977,6 +2986,7 @@ describe("chat service streaming", () => {
       clear: vi.fn(async () => {}),
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: vi.fn(async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "contact.request" }) },
         runner: {
@@ -3090,6 +3100,7 @@ describe("chat service streaming", () => {
       clear: vi.fn(async () => {}),
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: vi.fn(async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "contact.request" }) },
         runner: {
@@ -3172,6 +3183,7 @@ describe("chat service streaming", () => {
     // routine-activation clarification would otherwise substitute its own forced activator.
     const activate = vi.fn(async () => ({ kind: "activate" as const, routineId: "start_return", variables: { orderId: "A-1" } }));
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: vi.fn(async () => ({
         activator: { activate },
         runner: {
@@ -3273,6 +3285,7 @@ describe("chat service streaming", () => {
       clear: async () => { order.push("clear"); },
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "contact.request" }) },
         runner: {
@@ -3355,6 +3368,7 @@ describe("chat service streaming", () => {
       clear: vi.fn(async () => {}),
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => null },
         ...(!input.directiveOnly ? { coverageActivator: {
@@ -3863,6 +3877,7 @@ describe("chat service streaming", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "contact.request" }) },
         runner: {
@@ -3919,6 +3934,7 @@ describe("chat service streaming", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "yielding.routine" }) },
         runner: {
@@ -3997,6 +4013,7 @@ describe("chat service streaming", () => {
   it.each([false, true])("notifies operators of a completion with a notice on the %s path, and the agent keeps answering", async (stream) => {
     const humanOwned = new Set<string>();
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "routine_booking" }) },
         runner: {
@@ -4099,6 +4116,7 @@ describe("chat service streaming", () => {
       clear: vi.fn(async () => {}),
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "routine_support" }) },
         runner: {
@@ -4186,6 +4204,7 @@ describe("chat service streaming", () => {
       clear: vi.fn(async () => {}),
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "routine_support" }) },
         runner: {
@@ -4266,6 +4285,7 @@ describe("chat service streaming", () => {
       clear: vi.fn(async () => {}),
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "routine_support" }) },
         runner: {
@@ -5057,6 +5077,7 @@ describe("chat service streaming", () => {
       "status",
       "status",
       "chunk",
+      "chunk",
       "done",
     ]);
     expect(events.slice(0, 4)).toEqual([
@@ -5065,8 +5086,10 @@ describe("chat service streaming", () => {
       { type: "status", stage: "searching" },
       { type: "status", stage: "composing" },
     ]);
-    expect(events[4]).toEqual({ type: "chunk", text: "full answer" });
-    expect(events[5]).toEqual({
+    // The last word waits for the next chunk: an `@` after it would make it an email address.
+    expect(events[4]).toEqual({ type: "chunk", text: "full " });
+    expect(events[5]).toEqual({ type: "chunk", text: "answer" });
+    expect(events[6]).toEqual({
       type: "done",
       conversationId: expect.any(String),
       agentId: "workspace-1",
@@ -7622,6 +7645,7 @@ describe("chat service streaming", () => {
       "chunk",
       "chunk",
       "chunk",
+      "chunk",
       "done",
     ]);
     expect(events.slice(0, 4)).toEqual([
@@ -8036,6 +8060,7 @@ describe("chat service streaming", () => {
       "status",
       "status",
       "chunk",
+      "chunk",
       "done",
       "suggestions",
     ]);
@@ -8045,12 +8070,12 @@ describe("chat service streaming", () => {
       { type: "status", stage: "searching" },
       { type: "status", stage: "composing" },
     ]);
-    expect(events[5]).toMatchObject({
+    expect(events[6]).toMatchObject({
       type: "done",
       answer: "Nadia is a teacher and author.",
       suggestions: undefined,
     });
-    expect(events[6]).toMatchObject({
+    expect(events[7]).toMatchObject({
       type: "suggestions",
       suggestions: [
         {

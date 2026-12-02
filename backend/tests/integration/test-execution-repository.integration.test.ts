@@ -42,6 +42,44 @@ describeDb("test execution repository", () => {
     expect(typeof replay === "string" ? replay : replay.claims[0]?.replay).toMatchObject({ answer: "answer", continuation: { version: 1 } });
   });
 
+  it("keeps the sources a cited answer carries on its assistant entry, and none on an answer that cites none (#1816)", async () => {
+    const executionId = randomUUID(), sideId = randomUUID(), citedTurn = randomUUID(), plainTurn = randomUUID();
+    const citations = [{ documentId: randomUUID(), chunkId: randomUUID(), title: "Opening hours", sourceUrl: "https://studio.example/hours" }];
+    const answerSegments = [{ text: "The studio is open nine to five on weekdays.", citationIndices: [0] }];
+    await repository.create({ id: executionId, workspaceId, agentId, mode: "single", generation: 1, testValues: [], skillEffects: "suppressed", idempotencyKey: executionId, sides: [{ id: sideId, executionId, revision: frozenRevision(), conversationId: randomUUID(), state: "ready", retryable: false, history: [], continuation: null }] });
+    const answer = async (turnId: string, result: { answer: string; citations?: typeof citations; answerSegments?: typeof answerSegments }, at: number) => {
+      const claimed = await repository.claimTurn({ workspaceId, agentId, executionId, sideIds: [sideId], generation: 1, turnId, attemptId: turnId, message: "When is the studio open?", inputFingerprint: turnId, now: new Date(at), leaseMs: 30_000, retry: false });
+      if (typeof claimed === "string") throw new Error(`claim failed: ${claimed}`);
+      await repository.complete({ workspaceId, agentId, executionId, sideId, turnId, attemptId: turnId, fence: claimed.claims[0].attempt.fence, result: { ...result, messageId: randomUUID(), continuation: null }, now: new Date(at + 100) });
+    };
+
+    await answer(citedTurn, { answer: "The studio is open nine to five on weekdays.", citations, answerSegments }, 1000);
+    await answer(plainTurn, { answer: "Anything else?" }, 2000);
+
+    const history = (await repository.find({ workspaceId, agentId, executionId }))!.sides[0].history.filter((entry) => entry.role === "assistant");
+    expect(history[0]).toMatchObject({ turnId: citedTurn, citations, answerSegments });
+    expect(history[1]).not.toHaveProperty("citations");
+    expect(history[1]).not.toHaveProperty("answerSegments");
+  });
+
+  it("keeps the runner's record of an answer's message on its entry, for the runner's later turns (#1763)", async () => {
+    const executionId = randomUUID(), sideId = randomUUID(), cardsTurn = randomUUID(), plainTurn = randomUUID();
+    const messageMetadata = { blocks: [{ type: "item_list", id: "b1", origin: { kind: "routine_step", routineId: "r", stepId: "choose", slot: "chosen" } }] };
+    await repository.create({ id: executionId, workspaceId, agentId, mode: "single", generation: 1, testValues: [], skillEffects: "suppressed", idempotencyKey: executionId, sides: [{ id: sideId, executionId, revision: frozenRevision(), conversationId: randomUUID(), state: "ready", retryable: false, history: [], continuation: null }] });
+    const answer = async (turnId: string, result: { answer: string; messageMetadata?: unknown }, at: number) => {
+      const claimed = await repository.claimTurn({ workspaceId, agentId, executionId, sideIds: [sideId], generation: 1, turnId, attemptId: turnId, message: "Phones?", inputFingerprint: turnId, now: new Date(at), leaseMs: 30_000, retry: false });
+      if (typeof claimed === "string") throw new Error(`claim failed: ${claimed}`);
+      await repository.complete({ workspaceId, agentId, executionId, sideId, turnId, attemptId: turnId, fence: claimed.claims[0].attempt.fence, result: { ...result, messageId: randomUUID(), continuation: null }, now: new Date(at + 100) });
+    };
+
+    await answer(cardsTurn, { answer: "Two phones.", messageMetadata }, 1000);
+    await answer(plainTurn, { answer: "Anything else?" }, 2000);
+
+    const history = (await repository.find({ workspaceId, agentId, executionId }))!.sides[0].history.filter((entry) => entry.role === "assistant");
+    expect(history[0]).toMatchObject({ turnId: cardsTurn, messageMetadata });
+    expect(history[1]).not.toHaveProperty("messageMetadata");
+  });
+
   it("lists private execution evidence only inside its workspace and retains turn attempt metadata", async () => {
     const executionId = randomUUID(), sideId = randomUUID(), turnId = randomUUID(), attemptId = randomUUID();
     await repository.create({ id: executionId, workspaceId, agentId, mode: "single", generation: 1, testValues: [{ name: "tier", value: "gold" } as never], skillEffects: "suppressed", idempotencyKey: executionId, sides: [{ id: sideId, executionId, revision: frozenRevision(), conversationId: randomUUID(), state: "ready", retryable: false, history: [], continuation: null }] });
@@ -93,7 +131,7 @@ describeDb("test execution repository", () => {
   it("resolves the owning agent for a Test Chat call scoped only by testExecutionId, verifies a supplied one, and rejects a mismatch or a cross-workspace id", async () => {
     const service = new TestExecutionService({
       revisions: repository,
-      contextCatalog: new ContextVariableRepository(database.kysely),
+      contextCatalog: new ContextVariableRepository(database.kysely, null),
       repository,
       runner: { stream: async function* () { return { answer: "answer", messageId: randomUUID(), continuation: null }; } },
       usageLimitPolicy: new NoopUsageLimitPolicy(),
@@ -117,7 +155,7 @@ describeDb("test execution repository", () => {
     await database.query("INSERT INTO agents (id,workspace_id,name) VALUES ($1,$2,$3)", [otherAgentId, workspaceId, "other-agent"]);
     const service = new TestExecutionService({
       revisions: repository,
-      contextCatalog: new ContextVariableRepository(database.kysely),
+      contextCatalog: new ContextVariableRepository(database.kysely, null),
       repository,
       runner: { stream: async function* () { return { answer: "answer", messageId: randomUUID(), continuation: null }; } },
       usageLimitPolicy: new NoopUsageLimitPolicy(),
@@ -277,6 +315,35 @@ describeDb("test execution repository", () => {
     expect(typeof rightLostResponseRetry === "string" ? rightLostResponseRetry : rightLostResponseRetry.claims[0]?.replay?.answer).toBe("right recovered");
   });
 
+  // #1766: the turn's trace names the operator's message by the id its side's transcript stores.
+  it("stores each side's turn message under an id of its own, claims a retry under the same id, and keeps older entries as stored", async () => {
+    const executionId = randomUUID(), leftId = randomUUID(), rightId = randomUUID(), turnId = randomUUID(), attemptId = randomUUID();
+    const earlier = { turnId: randomUUID(), attemptId: randomUUID(), role: "user" as const, content: "stored before ids", createdAt: new Date(0) };
+    await repository.create({ id: executionId, workspaceId, agentId, mode: "compare", generation: 1, testValues: [], skillEffects: "suppressed", idempotencyKey: executionId, sides: [
+      { id: leftId, executionId, revision: frozenRevision(), conversationId: randomUUID(), state: "ready", retryable: false, history: [earlier], continuation: null },
+      { id: rightId, executionId, revision: frozenRevision(secondRevisionId), conversationId: randomUUID(), state: "ready", retryable: false, history: [], continuation: null },
+    ] });
+
+    const claimed = await repository.claimTurn({ workspaceId, agentId, executionId, sideIds: [leftId, rightId], generation: 1, turnId, attemptId, message: "Open on Sunday?", inputFingerprint: "Open on Sunday?", now: new Date(1000), leaseMs: 1_000, retry: false });
+    if (typeof claimed === "string") throw new Error(claimed);
+    const claimedIds = claimed.claims.map((claim) => claim.attempt.userMessageId);
+    expect(claimedIds).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/), expect.stringMatching(/^[0-9a-f-]{36}$/)]);
+    expect(new Set(claimedIds).size).toBe(2);
+    const stored = await repository.find({ workspaceId, agentId, executionId });
+    // Claims come back in side-id order, the execution in side order: compare by side.
+    expect(new Map(stored?.sides.map((side) => [side.id, side.history.find((entry) => entry.turnId === turnId)?.messageId])))
+      .toEqual(new Map(claimed.claims.map((claim) => [claim.sideId, claim.attempt.userMessageId])));
+    expect(stored?.sides.find((side) => side.id === leftId)?.history[0]).not.toHaveProperty("messageId");
+
+    const left = claimed.claims.find((claim) => claim.sideId === leftId)!;
+    const right = claimed.claims.find((claim) => claim.sideId === rightId)!;
+    await repository.complete({ workspaceId, agentId, executionId, sideId: rightId, turnId, attemptId, fence: right.attempt.fence, result: { answer: "Yes.", messageId: randomUUID(), continuation: null }, now: new Date(1050) });
+    await repository.fail({ workspaceId, agentId, executionId, sideId: leftId, turnId, attemptId, fence: left.attempt.fence, code: "runner_failed", now: new Date(1100) });
+    const retried = await repository.claimTurn({ workspaceId, agentId, executionId, sideIds: [leftId], generation: 1, turnId, attemptId: randomUUID(), message: "Open on Sunday?", inputFingerprint: "Open on Sunday?", now: new Date(1200), leaseMs: 1_000, retry: true });
+    if (typeof retried === "string") throw new Error(retried);
+    expect(retried.claims[0]?.attempt.userMessageId).toBe(left.attempt.userMessageId);
+  });
+
   it("keeps the aggregate and active turn running until independently finishing comparison sides settle", async () => {
     const executionId = randomUUID(), leftId = randomUUID(), rightId = randomUUID(), turnId = randomUUID(), attemptId = randomUUID();
     await repository.create({ id: executionId, workspaceId, agentId, mode: "compare", generation: 1, testValues: [], skillEffects: "suppressed", idempotencyKey: executionId, sides: [
@@ -298,7 +365,7 @@ describeDb("test execution repository", () => {
     const runner = { stream: async function* () { runnerCalls += 1; return { answer: "recovered", messageId: randomUUID(), continuation: null }; } };
     const service = new TestExecutionService({
       revisions: repository,
-      contextCatalog: new ContextVariableRepository(database.kysely),
+      contextCatalog: new ContextVariableRepository(database.kysely, null),
       repository,
       runner,
       usageLimitPolicy: new NoopUsageLimitPolicy(),
@@ -323,7 +390,7 @@ describeDb("test execution repository", () => {
     let runnerCalls = 0;
     const service = new TestExecutionService({
       revisions: repository,
-      contextCatalog: new ContextVariableRepository(database.kysely),
+      contextCatalog: new ContextVariableRepository(database.kysely, null),
       repository,
       runner: { stream: async function* () { runnerCalls += 1; return { answer: "cached answer", messageId: randomUUID(), continuation: null }; } },
       usageLimitPolicy: new NoopUsageLimitPolicy(),
@@ -349,7 +416,7 @@ describeDb("test execution repository", () => {
     let runnerCalls = 0;
     const service = new TestExecutionService({
       revisions: repository,
-      contextCatalog: new ContextVariableRepository(database.kysely),
+      contextCatalog: new ContextVariableRepository(database.kysely, null),
       repository,
       runner: {
         stream: async function* () {
@@ -410,7 +477,7 @@ describeDb("test execution repository", () => {
       expect.objectContaining({ sideId: retainedSideId, turnId: failedTurn, attemptId: failedAttempt, state: "failed", failureCode: "runner_failed" }),
       expect.objectContaining({ sideId: retainedSideId, turnId: nextTurn, attemptId: nextAttempt, state: "completed" }),
     ]);
-    const service = new TestExecutionService({ revisions: repository, contextCatalog: new ContextVariableRepository(database.kysely), repository, runner: { stream: async function* () { return { answer: "retained answer", messageId: randomUUID(), continuation: null }; } }, usageLimitPolicy: new NoopUsageLimitPolicy(), createId: randomUUID });
+    const service = new TestExecutionService({ revisions: repository, contextCatalog: new ContextVariableRepository(database.kysely, null), repository, runner: { stream: async function* () { return { answer: "retained answer", messageId: randomUUID(), continuation: null }; } }, usageLimitPolicy: new NoopUsageLimitPolicy(), createId: randomUUID });
     const transcript = await service.transcript({ workspaceId, agentId, executionId: retained.id });
     expect(transcript.sides[0]?.turns).toEqual([
       expect.objectContaining({ turnId: failedTurn, state: "failed", failureCode: "runner_failed", answer: null }),

@@ -191,6 +191,7 @@ const routeScopedDirectiveRuntime = (directives: Directive[]): {
     matchedTurnContexts,
     directiveInputs,
     runtime: {
+      grantedDirectives: async () => [],
       directivesFor(input) {
         directiveInputs.push(input);
         return [...directives, ...(input.additionalDirectives ?? [])];
@@ -411,6 +412,7 @@ describe("createChatProcessTurnInput", () => {
     session.directiveSteering = undefined;
     const directiveInputs: DirectiveSteerInput[] = [];
     const runtime: RouteScopedDirectiveRuntime = {
+      grantedDirectives: async () => [],
       matcher: {
         async match(): Promise<DirectiveMatch[]> {
           throw new Error("chat turn adapter should use matchCandidates");
@@ -498,6 +500,7 @@ describe("createChatProcessTurnInput", () => {
     const sessionRef = { current: session };
     const matchedDirectiveNames: string[][] = [];
     const runtime: RouteScopedDirectiveRuntime = {
+      grantedDirectives: async () => [],
       directivesFor(input) {
         const route = input.turnContext?.route;
         return [
@@ -591,6 +594,7 @@ describe("createChatProcessTurnInput", () => {
       resolveMatch = resolve;
     });
     const runtime: RouteScopedDirectiveRuntime = {
+      grantedDirectives: async () => [],
       directivesFor(input) {
         return input.turnContext?.route === "retrieval" ? [directive] : [];
       },
@@ -823,6 +827,24 @@ describe("createAttemptRoutineInput", () => {
 
     expect(session.routineYield).toEqual(routineYield);
     expect(createChatProcessTurnInput({ session, dispatcher, selector, composer }).routineYield).toEqual(routineYield);
+  });
+
+  it("hands the answer the routine activation declined this turn, so its trace says which routine and why (#1927)", () => {
+    const session = preparedSession();
+    const routineDecline = {
+      sessionId: "conv_1",
+      inputEventId: "msg_1",
+      decisionMetadata: {
+        consideredCandidates: [{ id: "book-course", label: "Book a course", confidence: 0.87, payload: {} }],
+        decision: { kind: "none" as const },
+        reason: "information_ask" as const,
+      },
+    };
+
+    expect(createChatProcessTurnInput({ session, dispatcher, selector, composer })).not.toHaveProperty("routineDecline");
+    createAttemptRoutineInput({ session }).routineYieldSink?.declined?.(routineDecline);
+
+    expect(createChatProcessTurnInput({ session, dispatcher, selector, composer }).routineDecline).toEqual(routineDecline);
   });
 
   it("hands the routine a pick of one of its step's cards as a structured fact, and no other pick (#1763)", () => {

@@ -26,6 +26,7 @@ import {
   type WebsiteEmbedThemeOverrides,
 } from '@/lib/embed-widget'
 import type { AgentBrandingSettings } from '@/lib/api'
+import { disabledSendForeground } from '@/lib/public-chat-theme'
 
 const POWERED_BY_URL = 'https://radioso.ai'
 const POWERED_BY_LABEL = 'Radioso'
@@ -285,7 +286,6 @@ export function PublicChatBubbleComposerForm({
       >
         {images ? <VisitorImageChips images={images} theme={theme} copy={copy} onRemove={removeChip} /> : null}
         <div className="flex items-end gap-1">
-          {images?.canAttach ? <VisitorImageAttachButton theme={theme} copy={copy} images={images} className={buttonSize} /> : null}
           <Textarea
             ref={inputRef}
             value={value}
@@ -299,6 +299,7 @@ export function PublicChatBubbleComposerForm({
             style={{ color: theme.inputForeground }}
             aria-hidden={readOnly ? 'true' : undefined}
           />
+          {images?.canAttach ? <VisitorImageAttachButton theme={theme} copy={copy} images={images} className={buttonSize} /> : null}
           {accessory}
           <Button
             type="submit"
@@ -316,7 +317,7 @@ export function PublicChatBubbleComposerForm({
             // Disabled reads as neutral rather than as a faded brand color, which looks broken.
             style={
               sendDisabled
-                ? { background: theme.mutedBackground, color: theme.mutedForeground }
+                ? { background: theme.mutedBackground, color: disabledSendForeground(theme) }
                 : { background: theme.accent, color: theme.accentForeground }
             }
             aria-hidden={readOnly ? 'true' : undefined}

@@ -125,7 +125,6 @@ const testChat = () => {
     routineDefinitionRepository: {
       searchActivationTriggerEmbeddings: vi.fn(async () => ({ matches: [], noVectorRoutineIds: [] })),
     },
-    routineInvocableSkillNames: { listByKindForAgent: vi.fn(async () => ({ webhook: [], customer_email: [], slack: [] })) } as never,
     routineRegistrations: [],
     routineTriggerEmbeddingService: { persistPublished: vi.fn() },
     skillExecutorRegistry: {} as never,
@@ -166,6 +165,7 @@ const testChat = () => {
       workspaceId: "ws-1",
       agentId: "agent-1",
       candidateRevision: revision,
+      attemptId: "attempt-1",
       conversationId: "test-chat-side-1",
       message,
       history: [...history],
@@ -199,6 +199,9 @@ describe("Test Chat routine consent (#1544)", () => {
     const asked = await chat.send("My name is Ada");
     // Test Chat shows a reply's text alone, so the two choices follow the wording as lines.
     expect(asked.answer).toBe(`${wording.body}\n\n${wording.agreeLabel}\n\n${wording.declineLabel}`);
+    // The session keeps the prompt under the id of the reply that showed it.
+    const shown = asked.continuation as { consents: { prompts: Array<{ messageId: string }> } };
+    expect(shown.consents.prompts.map((prompt) => prompt.messageId)).toEqual([asked.messageId]);
 
     const granted = await chat.send("Yes, and I have a sore knee");
     // The message that grants consent fills no covered field; the step asks for it next.

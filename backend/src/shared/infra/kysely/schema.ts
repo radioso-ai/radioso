@@ -277,6 +277,17 @@ export interface AgentSkills {
   workspace_id: string;
 }
 
+export interface AgentStarterPackApplies {
+  actor_account_id: string | null;
+  agent_id: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  idempotency_key: string;
+  request_fingerprint: string;
+  result: Json;
+  workspace_id: string;
+}
+
 export interface AgentTestExecutionAttempts {
   attempt_id: string;
   created_at: Generated<Timestamp>;
@@ -386,6 +397,19 @@ export interface AnswerCoverageReactionTraces {
   workspace_id: string;
 }
 
+export interface ApiConnections {
+  auth_header_name: string | null;
+  auth_scheme: Generated<string>;
+  base_url: string;
+  created_at: Generated<Timestamp>;
+  credential_ciphertext: string | null;
+  default_headers: Generated<Json>;
+  id: Generated<string>;
+  name: string;
+  updated_at: Generated<Timestamp>;
+  workspace_id: string;
+}
+
 export interface ApiCredentialExpiryWarnings {
   claimed_at: Generated<Timestamp>;
   credential_id: string;
@@ -488,6 +512,21 @@ export interface AudiencePulseSnapshots {
   report: Json;
   revision: string;
   updated_at: Generated<Timestamp>;
+  workspace_id: string;
+}
+
+export interface AudiencePulseTopicDismissals {
+  created_at: Generated<Timestamp>;
+  dismissed_by_user_id: string | null;
+  topic_id: string;
+  workspace_id: string;
+}
+
+export interface AudiencePulseTopicDrafts {
+  created_at: Generated<Timestamp>;
+  created_by_user_id: string | null;
+  document_id: string;
+  topic_id: string;
   workspace_id: string;
 }
 
@@ -614,6 +653,13 @@ export interface ConnectorWhatsappContacts {
   workspace_id: string;
 }
 
+export interface ConnectorWhatsappConversations {
+  conversation_id: string;
+  created_at: Generated<Timestamp>;
+  wa_id: string;
+  workspace_id: string;
+}
+
 export interface ConnectorWhatsappMessageLog {
   created_at: Generated<Timestamp>;
   direction: string;
@@ -640,6 +686,7 @@ export interface ContextVariables {
   description: string | null;
   id: Generated<string>;
   name: string;
+  options: Json | null;
   sensitivity: string;
   trust_tier: string;
   updated_at: Generated<Timestamp>;
@@ -655,6 +702,8 @@ export interface ContextVariableValues {
   scope_type: string;
   variable_id: string;
   workspace_id: string;
+  written_by_kind: Generated<string>;
+  written_by_ref: string | null;
 }
 
 export interface ConversationActivity {
@@ -742,6 +791,22 @@ export interface ConversationToolImages {
   stored_at: Timestamp | null;
   width: number | null;
   workspace_id: string;
+}
+
+export interface ConversationTurnHeads {
+  conversation_id: string;
+  previous_turn_id: Int8 | null;
+  turn_id: Int8;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface ConversationTurnLeases {
+  conversation_id: string;
+  lease_expires_at: Timestamp;
+  owner_instance_id: string;
+  started_at: Generated<Timestamp>;
+  supersede_after_emission: boolean;
+  turn_id: Int8;
 }
 
 export interface CopilotConversations {
@@ -902,6 +967,8 @@ export interface DocumentSources {
   last_synced_at: Timestamp | null;
   metadata: Generated<Json>;
   name: string;
+  next_recrawl_at: Timestamp | null;
+  recrawl_cadence: Generated<string>;
   updated_at: Generated<Timestamp>;
   workspace_id: string;
 }
@@ -1801,6 +1868,8 @@ export interface RoutineSlot {
   mutable: Generated<boolean>;
   ordinal: number;
   required: Generated<boolean>;
+  save_to_context_variable: string | null;
+  save_to_scope: string | null;
   sensitivity: Generated<string>;
   stable_slot_id: string;
   type: string;
@@ -2172,6 +2241,7 @@ export interface WebsiteCrawlJobs {
   claimed_at: Timestamp | null;
   completed_at: Timestamp | null;
   crawl_limit: number;
+  crawl_trigger: Generated<string>;
   created_at: Generated<Timestamp>;
   id: string;
   last_error: string | null;
@@ -2182,6 +2252,15 @@ export interface WebsiteCrawlJobs {
   source_id: string | null;
   status: Generated<string>;
   updated_at: Generated<Timestamp>;
+  workspace_id: string;
+}
+
+export interface WebsiteSourceMissingPages {
+  decided_at: Timestamp | null;
+  decision: Generated<string>;
+  document_id: string;
+  missing_since: Generated<Timestamp>;
+  source_id: string;
   workspace_id: string;
 }
 
@@ -2204,6 +2283,51 @@ export interface WorkspaceEmbeddingTransitions {
   source_embedding_space_id: string;
   status: string;
   target_embedding_space_id: string;
+  updated_at: Generated<Timestamp>;
+  workspace_id: string;
+}
+
+export interface WorkspaceEvents {
+  agent_id: string | null;
+  caller_kind: string | null;
+  channel: string | null;
+  conversation_id: string | null;
+  data: Json;
+  id: Generated<string>;
+  idempotency_key: string | null;
+  occurred_at: Generated<Timestamp>;
+  position: Generated<Int8>;
+  tx_id: Generated<string>;
+  type: string;
+  version: number;
+  visitor_id: string | null;
+  workspace_id: string;
+}
+
+export interface WorkspaceEventSubscriptions {
+  consecutive_failures: Generated<number>;
+  created_at: Generated<Timestamp>;
+  created_by_credential_id: string | null;
+  created_by_kind: string;
+  created_by_service_account_id: string | null;
+  created_by_user_id: string | null;
+  cursor_position: Generated<Int8>;
+  cursor_tx: string;
+  disabled_at: Timestamp | null;
+  disabled_reason: string | null;
+  event_types: string[];
+  failing_since: Timestamp | null;
+  id: Generated<string>;
+  label: string;
+  last_delivery_at: Timestamp | null;
+  last_delivery_outcome: string | null;
+  last_delivery_status_code: number | null;
+  next_attempt_at: Timestamp | null;
+  secret_ciphertext: string;
+  status: Generated<string>;
+  target_host: string;
+  target_url_ciphertext: string;
+  target_url_hash: string;
   updated_at: Generated<Timestamp>;
   workspace_id: string;
 }
@@ -2312,6 +2436,7 @@ export interface DB {
   agent_revision_migration_classifications: AgentRevisionMigrationClassifications;
   agent_revisions: AgentRevisions;
   agent_skills: AgentSkills;
+  agent_starter_pack_applies: AgentStarterPackApplies;
   agent_test_execution_attempts: AgentTestExecutionAttempts;
   agent_test_execution_sides: AgentTestExecutionSides;
   agent_test_execution_turns: AgentTestExecutionTurns;
@@ -2320,6 +2445,7 @@ export interface DB {
   agents: Agents;
   answer_coverage_assessments: AnswerCoverageAssessments;
   answer_coverage_reaction_traces: AnswerCoverageReactionTraces;
+  api_connections: ApiConnections;
   api_credential_expiry_warnings: ApiCredentialExpiryWarnings;
   api_credentials: ApiCredentials;
   approval_resume_effect_decisions: ApprovalResumeEffectDecisions;
@@ -2328,6 +2454,8 @@ export interface DB {
   assistant_answer_triage: AssistantAnswerTriage;
   assistant_answer_triage_transitions: AssistantAnswerTriageTransitions;
   audience_pulse_snapshots: AudiencePulseSnapshots;
+  audience_pulse_topic_dismissals: AudiencePulseTopicDismissals;
+  audience_pulse_topic_drafts: AudiencePulseTopicDrafts;
   audit_events: AuditEvents;
   background_jobs: BackgroundJobs;
   bootstrap_greeting_cache: BootstrapGreetingCache;
@@ -2338,6 +2466,7 @@ export interface DB {
   connector_migrations: ConnectorMigrations;
   connector_sync_state: ConnectorSyncState;
   connector_whatsapp_contacts: ConnectorWhatsappContacts;
+  connector_whatsapp_conversations: ConnectorWhatsappConversations;
   connector_whatsapp_message_log: ConnectorWhatsappMessageLog;
   context_identity_nonces: ContextIdentityNonces;
   context_variable_values: ContextVariableValues;
@@ -2347,6 +2476,8 @@ export interface DB {
   conversation_ownership: ConversationOwnership;
   conversation_summaries: ConversationSummaries;
   conversation_tool_images: ConversationToolImages;
+  conversation_turn_heads: ConversationTurnHeads;
+  conversation_turn_leases: ConversationTurnLeases;
   conversations: Conversations;
   copilot_conversations: CopilotConversations;
   copilot_messages: CopilotMessages;
@@ -2437,8 +2568,11 @@ export interface DB {
   voice_recording_erasures: VoiceRecordingErasures;
   voice_sessions: VoiceSessions;
   website_crawl_jobs: WebsiteCrawlJobs;
+  website_source_missing_pages: WebsiteSourceMissingPages;
   workspace_embedding_profiles: WorkspaceEmbeddingProfiles;
   workspace_embedding_transitions: WorkspaceEmbeddingTransitions;
+  workspace_event_subscriptions: WorkspaceEventSubscriptions;
+  workspace_events: WorkspaceEvents;
   workspace_grants: WorkspaceGrants;
   workspace_provider_credentials: WorkspaceProviderCredentials;
   workspace_service_accounts: WorkspaceServiceAccounts;

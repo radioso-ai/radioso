@@ -95,7 +95,7 @@ export interface RoutineTraceStepEntry {
   capturedSlotKeys?: string[];
   /** Declared slot keys that held a value and were given a different one at this step this turn (names only — never values). */
   replacedSlotKeys?: string[];
-  /** Declared slots whose returned value was not stored because it does not fit the slot's type (keys only). */
+  /** Slots whose returned value was not stored, each with why: `undeclared` (no such declared slot), `consent` (a consent covers it and was not granted), `type_mismatch` (does not fit the slot's type), `not_scalar` (a list or object). Keys and reasons only. */
   rejectedSlots?: RoutineTraceRejectedSlot[];
   /** On `reask_limit_reached` and `reask_limit_handoff`: how many times in a row the step has now been asked again. */
   reaskCount?: number;
@@ -182,4 +182,20 @@ export interface RoutineRunTrace {
   /** Present alongside `slotValues` when the filled-slot count exceeded the bound. */
   omittedSlotCount?: number;
   steps: RoutineTraceStepEntry[];
+  /**
+   * What the host did with each filled slot the ended run saves to an attribute (#1884), written
+   * by the host that stores the run's ending, never by the engine; absent when none was saved.
+   */
+  saves?: RoutineTraceSave[];
+}
+
+/**
+ * One slot an ended run saves to an attribute: the slot's key, the attribute's name, the scope and
+ * the outcome (`written`, `unchanged`, `no_person_key`, a refusal...). Never the value.
+ */
+export interface RoutineTraceSave {
+  slotKey: string;
+  contextVariable: string;
+  scope: "conversation" | "person";
+  outcome: string;
 }

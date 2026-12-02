@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import OpenAI from "openai";
 
 import { createConversationEngine } from "@radioso/conversation-engine";
 import { RoutineRegistry, type RoutineRegistration } from "@radioso/conversation-defaults";
@@ -30,7 +31,9 @@ import {
   type TurnPlanGatewayFactory,
 } from "../../src/modules/chat/services/turnPlanService.js";
 import { DefaultAllowCapabilityPolicy } from "../../src/shared/domain/capabilityPolicy.js";
+import { ModelCallShedError } from "../../src/shared/infra/llm/modelCallAdmission.js";
 import { ModelInferencePipelineService } from "../../src/shared/infra/llm/modelInferencePipeline.js";
+import { ProviderRequestTimeoutError } from "../../src/shared/infra/llm/providerTimeouts.js";
 import type { FallbackReplyComposer } from "../../src/modules/chat/services/fallbackReplyComposer.js";
 import type { ChatGateway } from "../../src/modules/chat/contracts/chatGateway.js";
 import { SKILL_TURN_OUTCOME } from "../../src/modules/chat/services/assistantTurnOutcomeTypes.js";
@@ -63,7 +66,12 @@ const planJson = (input: {
   route: "direct" | "retrieval";
   responseLanguage?: string;
   responseLanguageTag?: string;
-  routineRankings?: Array<{ routineId: string; confidence: number; variables?: Record<string, unknown> }>;
+  routineRankings?: Array<{
+    routineId: string;
+    asks?: "routine" | "information";
+    confidence: number;
+    variables?: Record<string, unknown>;
+  }>;
   directiveClassifications?: Array<{ name: string; matched: boolean; confidence: number }>;
   pageRead?: {
     required: boolean;
@@ -100,6 +108,7 @@ const planJson = (input: {
     // free-form object (strict provider schema). Convert the fixture's record here.
     routineRankings: (input.routineRankings ?? []).map((ranking) => ({
       routineId: ranking.routineId,
+      ...(ranking.asks ? { asks: ranking.asks } : {}),
       confidence: ranking.confidence,
       ...(ranking.variables
         ? {
@@ -132,6 +141,8 @@ const plannerFactory = (input: {
   completions: string[];
   recorder?: UsageEventRecorder;
   neverComplete?: boolean;
+  /** Thrown by every planner call, as the provider would. */
+  failWith?: Error;
 }): TurnPlanGatewayFactory & {
   completeCalls: () => number;
   prompts: () => string[];
@@ -142,6 +153,9 @@ const plannerFactory = (input: {
   const complete = vi.fn(async (request: { prompt: string; systemPrompt?: string; signal?: AbortSignal }) => {
     // Everything the planner reads: standing rules (system) and the turn's request (user).
     prompts.push(`${request.systemPrompt ?? ""}\n\n${request.prompt}`);
+    if (input.failWith) {
+      throw input.failWith;
+    }
     if (input.neverComplete) {
       return new Promise<never>((_resolve, reject) => {
         if (request.signal?.aborted) {
@@ -390,6 +404,8 @@ const buildService = (input: {
   fallbackReplyComposer?: FallbackReplyComposer;
   assistantTurnPersistence?: ChatServiceOptions["assistantTurnPersistence"];
   quickReplyLaneEnabled?: boolean;
+  errorReporter?: ChatServiceOptions["errorReporter"];
+  logger?: ChatServiceOptions["logger"];
 }): ChatService =>
   new ChatService({
     conversationRepository: input.conversationRepository ?? new InMemoryConversationRepository(),
@@ -426,6 +442,8 @@ const buildService = (input: {
     turnPlanInterpretationContextSettings: input.turnPlanInterpretationContextSettings,
     contextVariableRepository: input.contextVariableRepository,
     assistantTurnPersistence: input.assistantTurnPersistence,
+    errorReporter: input.errorReporter,
+    logger: input.logger,
     ...(input.planner
       ? {
           turnPlanCoordinator: new TurnPlanCoordinator(
@@ -886,7 +904,28 @@ describe("chat service fused turn planning", () => {
     expect(staged.languageDetect).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back staged when the planner times out, without an unhandled rejection", async () => {
+  it.each([
+    ["rate-limited", new OpenAI.RateLimitError(429, {}, "rate limited", new Headers())],
+    ["out of quota", new OpenAI.RateLimitError(429, { code: "insufficient_quota" }, "no credit", new Headers())],
+    ["unavailable", new OpenAI.InternalServerError(503, {}, "unavailable", new Headers())],
+  ])("fails the turn without a single staged call when the planner is %s", async (_label, providerError) => {
+    const staged = countingStagedPorts();
+    const planner = plannerFactory({ completions: [], failWith: providerError });
+    const service = buildService({
+      planner,
+      pipeline: retrievalPipeline([]),
+      chatGateway: pipelineChatGateway("Grounded [[1]]."),
+      staged,
+    });
+
+    await expect(service.answer({ workspaceId: "workspace-1", query: "refund window?", stream: false }))
+      .rejects.toBe(providerError);
+    expect(planner.completeCalls()).toBe(1);
+    expect(staged.routerClassify).not.toHaveBeenCalled();
+    expect(staged.languageDetect).not.toHaveBeenCalled();
+  });
+
+  it("fails the turn without staged calls when the planner times out, and without an unhandled rejection", async () => {
     const staged = countingStagedPorts();
     const planner = plannerFactory({ completions: [], neverComplete: true });
     const service = new ChatService({
@@ -909,12 +948,192 @@ describe("chat service fused turn planning", () => {
       ),
     });
 
-    const response = await service.answer({ workspaceId: "workspace-1", query: "refund window?", stream: false });
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      await expect(service.answer({ workspaceId: "workspace-1", query: "refund window?", stream: false }))
+        .rejects.toBeInstanceOf(ProviderRequestTimeoutError);
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
 
-    expect(response.answer).toBeTruthy();
     expect(planner.completeCalls()).toBe(1);
-    expect(staged.routerClassify).toHaveBeenCalledTimes(1);
-    expect(staged.languageDetect).toHaveBeenCalledTimes(1);
+    expect(staged.routerClassify).not.toHaveBeenCalled();
+    expect(staged.languageDetect).not.toHaveBeenCalled();
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it("ends a streamed turn without staged calls when the planner is rate-limited", async () => {
+    const staged = countingStagedPorts();
+    const providerError = new OpenAI.RateLimitError(429, {}, "rate limited", new Headers());
+    const planner = plannerFactory({ completions: [], failWith: providerError });
+    const service = buildService({
+      planner,
+      pipeline: retrievalPipeline([]),
+      chatGateway: pipelineChatGateway("Grounded [[1]]."),
+      staged,
+    });
+
+    const drain = async () => {
+      for await (const _event of service.streamAnswer({ workspaceId: "workspace-1", query: "refund window?", stream: true })) {
+        // drain
+      }
+    };
+
+    await expect(drain()).rejects.toBe(providerError);
+    expect(staged.routerClassify).not.toHaveBeenCalled();
+    expect(staged.languageDetect).not.toHaveBeenCalled();
+  });
+
+  describe("a turn this instance shed while a routine is in play", () => {
+    const shedError = () => new ModelCallShedError("turn", "queue_timeout");
+    const idleRoutineStore: NonNullable<ChatServiceOptions["routineStore"]> = {
+      loadActive: async () => null,
+      save: async () => {},
+      clear: async () => {},
+    };
+    const drain = async (service: ChatService) => {
+      for await (const _event of service.streamAnswer({ workspaceId: "workspace-1", query: "I want to talk to someone", stream: true })) {
+        // drain
+      }
+    };
+
+    it.each([
+      ["answer", (service: ChatService) => service.answer({ workspaceId: "workspace-1", query: "I want to talk to someone", stream: false })],
+      ["streamAnswer", drain],
+    ])("fails %s as a model_capacity_busy 503, unreported, when the planner ranking its routine candidates is shed", async (_surface, run) => {
+      const staged = countingStagedPorts();
+      const shed = shedError();
+      const registration: RoutineRegistration = {
+        routine: { id: "contact.request", rootStepId: "ask_email", steps: [], transitions: [] },
+        trigger: { description: "User wants to contact the team", priority: 0 },
+      };
+      const registry = new RoutineRegistry([registration], { policy: { floor: 0.4, margin: 0.15, maxOptions: 4 } });
+      const rankedActivationGateway = { complete: vi.fn(async () => ({ text: "{\"matches\":[]}" })) };
+      const planner = plannerFactory({ completions: [], failWith: shed });
+      const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+        describeStartable: async () => [],
+        forTurn: async ({ turnPlan }) => ({
+          activator: planAwareRoutineActivator({
+            handle: turnPlan,
+            registry,
+            fallback: registry.activator(rankedActivationGateway),
+          }),
+          runner: { resume: vi.fn() },
+        }),
+      };
+      const errorReporter = { report: vi.fn(async () => {}) };
+      const logger = { warn: vi.fn(), info: vi.fn() };
+      const service = buildService({
+        planner,
+        pipeline: directPipeline("I want to talk to someone"),
+        chatGateway: pipelineChatGateway("unused"),
+        staged,
+        routine: { routineStore: idleRoutineStore, routineProvider },
+        errorReporter,
+        logger,
+      });
+
+      const failure = await run(service).catch((error: unknown) => error);
+
+      expect(failure).toBe(shed);
+      expect(failure).toMatchObject({ statusCode: 503, code: "model_capacity_busy" });
+      expect(errorReporter.report).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), "Routine activation failed");
+      expect(rankedActivationGateway.complete).not.toHaveBeenCalled();
+      expect(staged.routerClassify).not.toHaveBeenCalled();
+    });
+
+    it("fails a turn as a model_capacity_busy 503, unreported, when an active routine's resume is shed", async () => {
+      const staged = countingStagedPorts();
+      const shed = shedError();
+      const routineStore: NonNullable<ChatServiceOptions["routineStore"]> = {
+        loadActive: async () => ({
+          sessionId: "s",
+          routineId: "contact.request",
+          path: ["ask_email"],
+          variables: {},
+          status: "active",
+        }),
+        save: async () => {},
+        clear: async () => {},
+      };
+      const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+        describeStartable: async () => [],
+        forTurn: async () => ({
+          activator: { activate: async () => null },
+          runner: {
+            resume: async () => {
+              throw shed;
+            },
+          },
+        }),
+      };
+      const errorReporter = { report: vi.fn(async () => {}) };
+      const logger = { warn: vi.fn(), info: vi.fn() };
+      const service = buildService({
+        planner: plannerFactory({ completions: [planJson({ route: "direct" })] }),
+        pipeline: directPipeline("my email is a@b.c"),
+        chatGateway: pipelineChatGateway("unused"),
+        staged,
+        routine: { routineStore, routineProvider },
+        errorReporter,
+        logger,
+      });
+
+      const failure = await service
+        .answer({ workspaceId: "workspace-1", query: "my email is a@b.c", stream: false })
+        .catch((error: unknown) => error);
+
+      expect(failure).toBe(shed);
+      expect(failure).toMatchObject({ statusCode: 503, code: "model_capacity_busy" });
+      expect(errorReporter.report).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), "Routine activation failed");
+    });
+
+    it("still reports and logs a routine step that failed for another reason", async () => {
+      const staged = countingStagedPorts();
+      const routineStore: NonNullable<ChatServiceOptions["routineStore"]> = {
+        loadActive: async () => ({
+          sessionId: "s",
+          routineId: "contact.request",
+          path: ["ask_email"],
+          variables: {},
+          status: "active",
+        }),
+        save: async () => {},
+        clear: async () => {},
+      };
+      const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+        describeStartable: async () => [],
+        forTurn: async () => ({
+          activator: { activate: async () => null },
+          runner: {
+            resume: async () => {
+              throw new Error("step blew up");
+            },
+          },
+        }),
+      };
+      const errorReporter = { report: vi.fn(async () => {}) };
+      const logger = { warn: vi.fn(), info: vi.fn() };
+      const service = buildService({
+        planner: plannerFactory({ completions: [planJson({ route: "direct" })] }),
+        pipeline: directPipeline("my email is a@b.c"),
+        chatGateway: pipelineChatGateway("unused"),
+        staged,
+        routine: { routineStore, routineProvider },
+        errorReporter,
+        logger,
+      });
+
+      await expect(service.answer({ workspaceId: "workspace-1", query: "my email is a@b.c", stream: false }))
+        .rejects.toMatchObject({ name: "RoutineActivationFailure" });
+
+      expect(errorReporter.report).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.anything(), "Routine activation failed");
+    });
   });
 
   it("never invokes the planner while a routine is active for the conversation", async () => {
@@ -932,6 +1151,7 @@ describe("chat service fused turn planning", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => null },
         runner: {
@@ -984,6 +1204,7 @@ describe("chat service fused turn planning", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => (({
         routines: [routine],
         activator: { activate: async () => null },
@@ -1063,6 +1284,7 @@ describe("chat service fused turn planning", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => (({
         routines: [routine],
         activator: { activate: async () => null },
@@ -1147,6 +1369,7 @@ describe("chat service fused turn planning", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         routines: [routine],
         activator: { activate: async () => null },
@@ -1447,6 +1670,7 @@ describe("chat service fused turn planning", () => {
       },
     }));
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async ({ turnPlan }) => ({
         activator: planAwareRoutineActivator({
           handle: turnPlan,
@@ -1483,6 +1707,87 @@ describe("chat service fused turn planning", () => {
     }));
   });
 
+  // #1927: a broadly worded booking routine ranked high on a question about what its course
+  // costs. The planner says what the message asks of each routine; a question about a fact the
+  // routine would not give is answered, and the same routine starts on a booking request.
+  describe("a booking routine and a question about what its course costs", () => {
+    const bookingTurn = async (input: { query: string; asks: "routine" | "information" }) => {
+      const staged = countingStagedPorts();
+      const registry = new RoutineRegistry([{
+        routine: { id: "book.course", rootStepId: "ask_course", steps: [], transitions: [] },
+        trigger: { description: "the visitor wants to book a place on a course", priority: 10 },
+      }], { policy: { floor: 0.4, margin: 0.15, maxOptions: 4 } });
+      const rankedActivationGateway = { complete: vi.fn(async () => ({ text: "{\"matches\":[]}" })) };
+      const planner = plannerFactory({
+        completions: [planJson({
+          route: "retrieval",
+          routineRankings: [{ routineId: "r1", asks: input.asks, confidence: 0.87 }],
+        })],
+      });
+      const resume = vi.fn(async () => ({
+        response: { answer: "Which course would you like to book?" },
+        nextState: { sessionId: "s", routineId: "book.course", path: ["ask_course"], variables: {}, status: "active" as const },
+      }));
+      const captured: unknown[] = [];
+      const service = buildService({
+        planner,
+        pipeline: retrievalPipeline(captured),
+        chatGateway: pipelineChatGateway("The mountain yoga course costs 345 euros [[1]]."),
+        staged,
+        routine: {
+          routineStore: { loadActive: async () => null, save: async () => {}, clear: async () => {} },
+          routineProvider: {
+            describeStartable: async () => [],
+            forTurn: async ({ turnPlan }) => ({
+              activator: planAwareRoutineActivator({
+                handle: turnPlan,
+                registry,
+                fallback: registry.activator(rankedActivationGateway),
+              }),
+              runner: { resume },
+            }),
+          },
+        },
+      });
+
+      const response = await service.answer({ workspaceId: "workspace-1", query: input.query, stream: false });
+      return { response, resume, captured, planner, rankedActivationGateway };
+    };
+
+    it("answers the price question and starts no routine, from the one planner call", async () => {
+      const turn = await bookingTurn({ query: "Quanto costa il corso di yoga in montagna?", asks: "information" });
+
+      expect(turn.resume).not.toHaveBeenCalled();
+      expect(turn.captured).toHaveLength(1);
+      expect(turn.response.answer).not.toContain("Which course would you like to book?");
+      expect(turn.planner.completeCalls()).toBe(1);
+      expect(turn.rankedActivationGateway.complete).not.toHaveBeenCalled();
+    });
+
+    it("records on the answer's trace which routine it held back and why", async () => {
+      const turn = await bookingTurn({ query: "Quanto costa il corso di yoga in montagna?", asks: "information" });
+
+      const activation = turn.response.turnTrace?.spine.stages.find((stage) =>
+        stage.kind === "clarification" && stage.outputs?.surface === "routine_activation");
+      expect(activation).toMatchObject({
+        status: "skipped",
+        outputs: {
+          decision: "none",
+          reason: "information_ask",
+          candidates: [expect.objectContaining({ id: "book.course", confidence: 0.87 })],
+        },
+      });
+    });
+
+    it("starts the booking routine on a request to book the course", async () => {
+      const turn = await bookingTurn({ query: "Vorrei prenotare il corso di yoga in montagna", asks: "routine" });
+
+      expect(turn.resume).toHaveBeenCalledTimes(1);
+      expect(turn.response.answer).toContain("Which course would you like to book?");
+      expect(turn.captured).toHaveLength(0);
+    });
+  });
+
   it("bypasses planning on a non-streamed completed-routine slot correction", async () => {
     const staged = countingStagedPorts();
     const planner = plannerFactory({ completions: [planJson({ route: "direct" })] });
@@ -1500,6 +1805,7 @@ describe("chat service fused turn planning", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async ({ turnPlan }) => ({
         activator: { activate: vi.fn(async () => null) },
         runner: { resume: vi.fn() as never },
@@ -1559,6 +1865,7 @@ describe("chat service fused turn planning", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async ({ turnPlan }) => ({
         activator: { activate: vi.fn(async () => null) },
         runner: { resume },
@@ -1604,6 +1911,7 @@ describe("chat service fused turn planning", () => {
     };
     let receivedPreviewRoutineIds: string[] | undefined;
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async ({ previewRoutineIds }) => {
         receivedPreviewRoutineIds = previewRoutineIds;
         // No activation — the draft under test does not claim this turn, so the
@@ -2079,6 +2387,57 @@ describe("chat service quick-reply lane", () => {
     expect(modelCallOperations(response)).toEqual(["answer", "turn_planning"]);
   });
 
+  // #1872: the capability list is set where the turn's skills are selected and read by the direct
+  // reply, so a ChatService turn must carry it from one to the other on both surfaces.
+  it.each(["answer", "streamAnswer"] as const)(
+    "gives %s's direct reply to an identity question the routines the conversation could start",
+    async (surface) => {
+      const answerRequests: string[] = [];
+      const reply = "I can book a room for you.";
+      const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15, quality: "actual" as const };
+      const chatGateway = new ModelChatGateway(new ModelInferencePipelineService({
+        metadata: { capability: "chat", provider: "openai", model: "gpt-answer" },
+        complete: vi.fn(async (request: unknown) => {
+          answerRequests.push(JSON.stringify(request));
+          return { text: reply, usage };
+        }),
+        stream: vi.fn((request: unknown) => {
+          answerRequests.push(JSON.stringify(request));
+          return {
+            textStream: (async function* () {
+              yield reply;
+            })(),
+            usage: Promise.resolve(usage),
+          };
+        }),
+      }));
+      const describeStartable = vi.fn(async () => [{ name: "Book a room", trigger: "The user wants to book a room." }]);
+      const service = buildService({
+        planner: plannerFactory({ completions: [planJson({ route: "direct", isIdentityQuestion: true })] }),
+        pipeline: directPipeline("What can you do?"),
+        chatGateway,
+        staged: countingStagedPorts(),
+        routine: {
+          routineStore: { loadActive: async () => null, save: async () => {}, clear: async () => {} },
+          routineProvider: { describeStartable, forTurn: vi.fn(async () => null) },
+        },
+      });
+      const request = { workspaceId: "workspace-1", query: "What can you do?" };
+
+      if (surface === "answer") {
+        await service.answer({ ...request, stream: false });
+      } else {
+        for await (const _event of service.streamAnswer({ ...request, stream: true })) {
+          // drain
+        }
+      }
+
+      expect(describeStartable).toHaveBeenCalledTimes(1);
+      const answerPrompt = answerRequests.find((text) => text.includes("What You Can Do:"));
+      expect(answerPrompt).toContain("- Book a room: The user wants to book a room.");
+    },
+  );
+
   it("composes the reply when the planner's quick reply is malformed, still routing from the plan", async () => {
     const staged = countingStagedPorts();
     const planner = plannerFactory({
@@ -2154,6 +2513,7 @@ describe("chat service quick-reply lane", () => {
       clear: async () => {},
     };
     const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => null },
         runner: {
@@ -2220,7 +2580,6 @@ describe("chat service built-in routine resume on a revision-bound conversation"
         findById: vi.fn(async () => null),
       }, { revisionReader }),
       routineDefinitionRepository: {} as never,
-      routineInvocableSkillNames: { listByKindForAgent: vi.fn(async () => ({ webhook: [], customer_email: [], slack: [] })) } as never,
       routineRegistrations: builtInRegistrations(),
       routineTriggerEmbeddingService: { persistPublished: vi.fn() },
       skillExecutorRegistry: {} as never,

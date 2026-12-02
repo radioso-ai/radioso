@@ -1,7 +1,7 @@
 ---
 title: "Authoring Routines"
 description: "Create and edit dashboard routines in the Document view, read the Map, connect skills, and try a change in a test chat before it ships."
-last_updated: 2026-11-13
+last_updated: 2026-11-24
 ---
 
 # Authoring Routines
@@ -10,9 +10,11 @@ A routine carries an agent through a multi-step task across turns. It can collec
 information, call skills, take a branch, finish with a message, or hand the
 conversation to a person.
 
-Open an agent's **Routines** settings to manage its routines. The list has one
-row for each routine. Choose **New routine** to start one, or select a routine to
-open its editor.
+Open an agent's **Routines** settings to manage its routines. Each routine is
+one row: its switch, its name, and when it starts. The switch is the routine's
+`enabled` flag, the same one the editor's **Draft** and **Live** pill shows, and
+like any routine change it reaches visitors at the next **Review & Publish**.
+Choose **New routine** to start one, or select a row to open its editor.
 
 The editor presents the routine as a **Document**: it reads as the flow the agent
 follows, with the controls for each part alongside the words that describe it.
@@ -179,6 +181,8 @@ on a later branch. Open a value's row in **Information** to set its switches:
 - **Sensitive** when the value is something the visitor would not want copied
   around, such as an injury they mention while booking a class. See
   [Sensitive values](#sensitive-values).
+- **Save to** an attribute, so the value outlives the routine. See
+  [Save a field to an attribute](#save-a-field-to-an-attribute).
 
 An `@` reference uses the same stored value throughout the routine. A skill
 output can also supply a value that later steps and branches read.
@@ -429,6 +433,11 @@ and **Wording** shows the exact text the visitor saw. Owners and admins see
 
 - The values of the fields the consent covered are erased from the
   conversation's routine state, a routine that already finished included.
+- Every value the routine [saved to an attribute](#save-a-field-to-an-attribute)
+  while it ran in this conversation is deleted, whether it went to the
+  conversation or to its verified person. A value the routine saved to the same
+  person from another conversation stays, since that conversation's own consent
+  covers it.
 - Each message that carried one of them keeps `[redacted]` as its text and
   reads **Withheld after consent was withdrawn** in the conversation, for you
   and for the visitor. Radioso's copies of that message are withheld with it:
@@ -508,6 +517,90 @@ switch, and Ray's `validate_routine` reports each such field as
 `mutable_slot_not_correctable`. Neither stops the routine from saving or
 publishing.
 
+#### Save a field to an attribute
+
+A routine holds what it collects for its own run. To keep a value where the
+rest of Radioso reads it, pick **Save to** on the field's row. When the routine
+ends with a finish or a hand-off, the value the visitor gave is saved to that
+[attribute](../docs-portal/content/operators/context-variables.mdx), and
+directive conditions, `{{context.<name>}}` in any routine's steps, skills, the
+Inbox and your API read it from then on.
+
+Say a booking routine collects `@guests`, a number field. Save it to
+`party_size` for **This conversation**, and a visitor who books for four leaves
+the conversation's `party_size` at `4`. **The verified person** keeps the value
+for the person the conversation is with instead, so their next conversation
+reads it too: the visitor's verified customer id on the website, and the
+sender's number on WhatsApp, read on that number's WhatsApp conversations only.
+A conversation with no verified person saves nothing for that field, and the
+routine ends as it would anyway.
+
+Over the API, the field carries the choice as `saveTo`:
+
+```json
+{
+  "stableSlotId": "slot_guests",
+  "key": "guests",
+  "type": "number",
+  "required": true,
+  "ordinal": 0,
+  "saveTo": { "contextVariable": "party_size", "scope": "conversation" }
+}
+```
+
+`scope` is `conversation` or `person`. Leave `saveTo` out to save nothing.
+Saving and publishing check the target against the agent's attributes:
+
+| Code | What it means |
+|---|---|
+| `save_to_unknown_attribute` | The agent has no enabled attribute of that name. |
+| `save_to_attribute_not_stored` | The agent doesn't keep the attribute's value: turn it on for the agent with **Set by** your website or API (`pushed`). |
+| `save_to_type_mismatch` | The attribute's type doesn't take the field's value. A text or email field saves to Text (`string`); a number, Yes/no or date field saves to its own type. An `item` field saves to none. |
+| `save_to_attribute_signed` | The attribute is treated as proof. A visitor typed the value, so it never is. |
+| `save_to_sensitive_slot_not_private` | The field is **Sensitive** and the attribute isn't Private. |
+| `save_to_duplicate_target` | Another field of the routine saves to the same attribute and scope. |
+
+The value is saved with the reply that ends the routine, in the same
+transaction, so the two commit together or not at all. A routine that gets
+stuck or ends on a declined consent saves nothing. Test Chat and Ray's test
+turns run a routine without saving: their trace lists each save with the
+outcome `not_saved_in_test`, and the value stays out of it.
+
+When the visitor changes a field marked **Editable after completion**, only the
+fields they changed are saved again. A newer value your team or your API wrote
+to another field's attribute stays.
+
+Each save checks the attribute as it is at that moment, since its definition can
+change after the routine was published, and checks that the agent release the
+conversation runs on keeps the attribute's value. The last writer wins among the
+routine, your team and your API, with one exception: when the attribute already
+holds the same value from your team or your API, the value stays theirs, so a
+consent withdrawn later leaves it in place. The saved value's `writtenBy` is
+`{ "kind": "routine", "ref": "<routineId>:<executionId>@<conversationId>" }`.
+Each change is a `context_value.changed` event of the conversation the routine
+ran in, whose `routineId` names the routine. A value saved for the verified
+person carries `scope` `customer` or `whatsapp_contact`, and never the customer
+id or number.
+
+The ending turn's trace lists each save on the routine's stage as `saves`: the
+field, the attribute, the scope, and an outcome, never the value. The turn
+inspector shows them on that stage, including an ending reached after an
+approval step and a change made after completion.
+
+| Outcome | What happened |
+|---|---|
+| `written` | The attribute holds the visitor's value. |
+| `unchanged` | The attribute already held the value: from this run, or from your team or your API, who keep it. |
+| `no_person_key` | The field saves to the verified person, and the conversation has none. |
+| `gone` | No attribute has that name any more: it was deleted or renamed. |
+| `not_enabled` | The agent release the conversation runs on doesn't keep the attribute's value. |
+| `withdrawn` | A consent of the routine was withdrawn in this conversation, so the routine saves nothing here. |
+| `not_saved_in_test` | Test Chat or a Ray test turn ran the routine, and nothing was saved. |
+| `refused_type`, `refused_trust`, `refused_sensitive` | The attribute's type, proof setting or Private setting no longer fits the field. |
+
+The `radioso_context_value_writes_total{writer="routine", outcome}` counter
+counts every outcome except `withdrawn` and `not_saved_in_test`.
+
 #### Read the visitor's context
 
 The same `@` menu lists what the agent already knows about the visitor under
@@ -552,6 +645,36 @@ input receives either a fixed value or an `@` value already held by the routine.
 Assign a skill output to an `@` value when another step or branch needs it.
 For example, a refund step can use `@order_id`, set `channel` to `support`, and
 store the result as `@refund_id` for its final message.
+
+An `api_request` skill (see [API Request Skills](api-request-skills.md)) declares
+typed outputs, and the skill catalog lists them with their types and list
+fields. Assign a scalar output, such as `status`, to an `@` value, and use it in
+a **Rule** row or a field guard. An empty list counts as absent, so "is set" on
+a list output means the API found something. A list output whose fields carry
+roles (`key`, `title`, `subtitle`, `image`, `link`) shows as cards in a later
+chat step. A step branches on the outcome: `completed`, `not_found`,
+`rejected`, `missing_input`, `invalid_input`, `unverified` or `failed`.
+
+Every step the routine reaches on the turn the request runs, a chat step or an
+ending, reads what it returned as typed lines, so a finish that says "Tell the
+visitor the customer's first name and city that the lookup returned" gives
+them. That reply says nothing was found, or that the request did not go
+through, only when the outcome says so, such as `not_found` or `failed`; a
+booking answered with `201 {}` or `204` reads as booked, with no value to
+quote. A routine keeps no skill result from one turn to the next: a step on a
+later turn reads only the `@` values the skill step set. Set each output a later
+step needs and write the value into that step, for example "Tell them order
+@order_number is @status." A skill without typed outputs, such as an MCP tool,
+reaches later steps through the `@` values it sets, and an ending hears only
+its outcome.
+
+Validation reports an `@` value a skill step sets written into a step or ending
+that some way through the routine reaches before that skill step runs
+(`referenced_variable_not_guaranteed`), since the text would show nothing there.
+A list output reads as nothing a visitor can follow in step text, so `@` in step
+text leaves list values out, and validation reports one written there
+(`referenced_list_variable`): show the list as cards, or check it in a **Rule**
+row.
 
 A skill name with no matching capability on the agent appears as **unknown
 skill**. Choose the intended skill, then validate the routine.
@@ -650,6 +773,27 @@ The routine's **Completion message** controls its default finish. Its **Handoff
 message** controls the standard escalation reply. A named ending carries its own
 message and appears as a target in the branch rows that reach it.
 
+An ending's message is written for the path you expect, and the agent delivers it
+the way the run went. Its reply is told the outcome of each skill step that ran
+on the way to the ending in that turn, such as `empty` from a search that found
+nothing or `failed`, and whether anyone outside the chat gets the request: a
+hand-off, a team notice, the completion export, an action or approval step, or a
+skill step that can act outside the conversation, such as a webhook. On the
+ending's own turn such a step counts only when it didn't fail, cancel, or expire;
+one an earlier turn ran counts whatever it returned then, since the run keeps no
+earlier outcome. A search passes nothing on. An ending written from a search's
+results hears the same facts. When the ending's turn ran a search that found
+nothing and nothing passes the request on, the reply is recorded as the turn's
+retrieval miss, so **Hand off on retrieval miss** applies to it as to any
+unanswered question; an ending that notifies, exports, or follows a skill that
+passed the request on is left alone. A letting agency's **Hand off**
+ending that says "A scout will check the shortlisted properties" comes out as
+"nothing matched, a scout will follow up" when the listing search reports
+`empty`; on a **Finish** with no notice and nothing else passing the request on,
+the reply promises no follow-up at all. To word the empty search yourself, add a
+**Rule** row under the search for the outcome `empty` (a retrieval skill reports
+`found` or `empty`) that leads to a named ending of its own.
+
 An ending can also tell your team what the routine collected. A hand-off always
 does: the conversation goes to a person, and that person needs the details. A
 finish does when you turn on **Notify the team** in the ending's editor. The
@@ -725,7 +869,12 @@ The **Replies go to** reminder (`operator_notice_reply_to_unset`) sits outside
 these validation notes and never stops the routine from saving or publishing, and
 so does `mutable_slot_not_correctable`, Ray's note on a field marked **Editable
 after completion** that no visitor can change (see
-[Changes after a routine ends](#changes-after-a-routine-ends)).
+[Changes after a routine ends](#changes-after-a-routine-ends)). So does
+`ending_tells_no_one`: a **Finish** a run can reach with **Notify the team** off
+and no tool, action, or approval step on the way but a search, so nobody outside
+the chat hears of it and its reply promises no follow-up. The ending's editor says
+so under **Notify the team**, and Ray reports it with the other advisories. Both
+read from the agent's skill catalog which skills are searches.
 
 ## Map
 
@@ -766,9 +915,19 @@ to normal answering when it finishes.
   the agent draft's activation set, so **Test** is disabled until you switch
   it over with the round button beside the pill.
 - Each test conversation is private to you and keeps the revision it started on.
+- A step that answers from your documents shows the **Sources** its reply
+  cites, as the Inbox shows them, and each source opens its document, so you
+  can check what the step's answer rests on. They show even when the agent
+  hides citations from visitors.
 
 Use the test to check the trigger, information collection, skill bindings,
 branches, endings, and handoffs before you publish the agent.
+
+Cards a step shows work in the test as they do for a visitor: **Select** fills
+the step's `item` value, and a typed answer such as "the second one" or a
+card's title resolves to the same card. A comparison sends a tap to both
+versions; a version whose own reply never showed that card reads it as the
+card's title, typed.
 
 A private test keeps skills with outward effects off by default. A tool step
 that calls an external MCP tool, a webhook, or a customer email or Slack skill
@@ -890,9 +1049,10 @@ A conversation pins one agent revision for its whole life. A visitor part-way
 through a routine finishes on the version they started with, while you work on
 the next one.
 
-Each routine carries an `enabled` flag — the **Draft** and **Live** pill in the
-header, flipped by the round button beside it — set through the same update
-call as the rest of its content:
+Each routine carries an `enabled` flag — the switch on its row in the routine
+list, and the **Draft** and **Live** pill in the editor header, flipped by the
+round button beside it — set through the same update call as the rest of its
+content:
 
 ```http
 PATCH /api/v1/agents/{agentId}/routines/{routineId}

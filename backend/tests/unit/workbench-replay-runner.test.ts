@@ -64,6 +64,7 @@ import {
   type SkillOutcome,
 } from "../../src/modules/skills/public.js";
 import { WEBHOOK_SKILLS_ADAPTER } from "../../src/modules/webhookSkills/public.js";
+import { recordModelCallTrace } from "../../src/shared/observability/tracing/modelCallTraceContext.js";
 import { websiteEmbedFixture } from "../support/websiteEmbedFixture.js";
 
 const emptyTrace = () => {
@@ -85,6 +86,7 @@ const collect = async <Result>(turn: AsyncGenerator<string, Result>): Promise<{ 
 // Stubs sufficient for the runner's routine wiring — the runner only forwards these to
 // the (faked) engine, which is what we assert against.
 const routineProviderStub = (): ChatRoutineProvider => ({
+  describeStartable: async () => [],
   async forTurn() {
     return { activator: {} as never, runner: {} as never };
   },
@@ -117,6 +119,7 @@ const bookingRoutine: Routine = {
   transitions: [{ from: "recap", to: "handoff", condition: "The request was read back.", guard: { kind: "default" } }],
 };
 const handoffRoutineProvider = (): ChatRoutineProvider => ({
+  describeStartable: async () => [],
   async forTurn({ modelGateway, responseLanguage }) {
     return {
       routines: [bookingRoutine],
@@ -565,7 +568,7 @@ describe("WorkbenchReplayRunner", () => {
         turnSkills: [answerSkill()],
         conversationEngine: new DefaultConversationEngine(),
         turnRouter: stubTurnRouter("retrieval"),
-        routineProvider: { async forTurn() { return { activator: { activate }, runner: {} as never }; } },
+        routineProvider: { describeStartable: async () => [], async forTurn() { return { activator: { activate }, runner: {} as never }; } },
         chatGateway: chatGatewayStub(),
         chatAnswerPresenter: presenterStub(),
       });
@@ -1534,7 +1537,7 @@ describe("WorkbenchReplayRunner", () => {
       turnSkills: [answerSkill()],
       conversationEngine: slotValuesFakeEngine(),
       turnRouter: stubTurnRouter("retrieval"),
-      routineProvider: { forTurn },
+      routineProvider: { describeStartable: async () => [], forTurn },
       chatGateway: chatGatewayStub(),
       chatAnswerPresenter: presenterStub(),
     });
@@ -1560,7 +1563,7 @@ describe("WorkbenchReplayRunner", () => {
       turnSkills: [answerSkill()],
       conversationEngine: slotValuesFakeEngine(),
       turnRouter: stubTurnRouter("retrieval"),
-      routineProvider: { forTurn },
+      routineProvider: { describeStartable: async () => [], forTurn },
       chatGateway: chatGatewayStub(),
       chatAnswerPresenter: presenterStub(),
     });
@@ -1634,6 +1637,7 @@ describe("WorkbenchReplayRunner", () => {
       conversationEngine: fakeEngine,
       turnRouter: stubTurnRouter("retrieval"),
       routineProvider: {
+        describeStartable: async () => [],
         async forTurn() {
           return { activator: {} as never, runner: {} as never, reporter };
         },
@@ -1717,6 +1721,7 @@ describe("WorkbenchReplayRunner", () => {
       conversationEngine: fakeEngine,
       turnRouter: stubTurnRouter("retrieval"),
       routineProvider: {
+        describeStartable: async () => [],
         async forTurn() {
           return { activator: {} as never, runner: {} as never, reporter };
         },
@@ -1785,6 +1790,7 @@ describe("WorkbenchReplayRunner", () => {
       activate: vi.fn(async () => null),
     };
     const routineProvider: ChatRoutineProvider = {
+      describeStartable: async () => [],
       async forTurn() {
         return { activator: { activate: async () => null }, runner: {} as never, coverageActivator };
       },
@@ -1838,6 +1844,7 @@ describe("WorkbenchReplayRunner", () => {
   it("threads a requested skillEffects override through session preparation into the routine turn provider", async () => {
     let seenSkillEffects: string | undefined;
     const routineProvider: ChatRoutineProvider = {
+      describeStartable: async () => [],
       async forTurn(input) {
         seenSkillEffects = input.skillEffects;
         return { activator: { activate: async () => null }, runner: {} as never };
@@ -1870,6 +1877,7 @@ describe("WorkbenchReplayRunner", () => {
   it("threads the requesting account into the routine turn provider so account-scoped skills can resolve it", async () => {
     let seenAccountId: string | undefined;
     const routineProvider: ChatRoutineProvider = {
+      describeStartable: async () => [],
       async forTurn(input) {
         seenAccountId = input.accountId;
         return { activator: { activate: async () => null }, runner: {} as never };
@@ -1979,7 +1987,7 @@ describe("WorkbenchReplayRunner", () => {
     expect(detect).toHaveBeenCalledWith(expect.objectContaining({ query: ITALIAN_CORRECTION }));
     expect(calls).toHaveLength(1);
     expect(calls[0].systemPrompt)
-      .toContain(`Write one short message in Italian that preserves this meaning:\n${ENGLISH_HANDOFF_ENDING}`);
+      .toContain(`Write one short message in Italian that preserves this meaning, except where the facts after it contradict it:\n${ENGLISH_HANDOFF_ENDING}`);
     expect(result.answer).toBe("La reception confermerà disponibilità e prezzo via email.");
     expect(result.handoff).toEqual(expect.objectContaining({ routineId: "book_accommodation", stepId: "handoff" }));
   });
@@ -2179,7 +2187,6 @@ describe("WorkbenchReplayRunner built-in routine across revision-pinned Test Cha
     routineDefinitionRepository: {
       searchActivationTriggerEmbeddings: vi.fn(async () => ({ matches: [], noVectorRoutineIds: [] })),
     },
-    routineInvocableSkillNames: { listByKindForAgent: vi.fn(async () => ({ webhook: [], customer_email: [], slack: [] })) } as never,
     routineRegistrations: builtInRegistrations(),
     routineTriggerEmbeddingService: { persistPublished: vi.fn() },
     skillExecutorRegistry: {} as never,
@@ -2770,6 +2777,7 @@ describe("WorkbenchReplayRunner streams routine replies by the live-chat deliver
       claim,
     };
     const routineProvider: ChatRoutineProvider = {
+      describeStartable: async () => [],
       forTurn: async () => ({
         activator: { activate: async () => ({ kind: "activate" as const, routineId: "contact.request" }) },
         runner,
@@ -3003,6 +3011,7 @@ describe("WorkbenchReplayRunner streams routine replies by the live-chat deliver
     registry.register({ ...(skill.execution as { kind: "internal"; adapter: string }), executor });
     const routine = skillThenAnswerRoutine(skill.name);
     return {
+      describeStartable: async () => [],
       forTurn: async ({ modelGateway, groundedAnswerRenderer, skillEffects, conversationDurability }) => ({
         routines: [routine],
         activator: { activate: async () => ({ kind: "activate" as const, routineId: routine.id }) },
@@ -3115,6 +3124,7 @@ describe("WorkbenchReplayRunner coverage routine takeover", () => {
   };
 
   const coverageRoutineProvider = (reporter?: ChatRoutineTurnReporter): ChatRoutineProvider => ({
+    describeStartable: async () => [],
     async forTurn() {
       return {
         activator: { activate: async () => null },
@@ -3210,5 +3220,168 @@ describe("WorkbenchReplayRunner coverage routine takeover", () => {
     });
     expect(result.actions).toEqual(expect.arrayContaining([expect.objectContaining({ type: "approval.request" })]));
     expect(result.continuation?.routineState).toMatchObject({ routineId: "follow_up", status: "suspended" });
+  });
+});
+
+// #1817, #1766: what Test Chat's turn debug reads off a replayed turn.
+describe("WorkbenchReplayRunner turn debug", () => {
+  const MODEL_CALL_MS = 25;
+  /** One model call that takes `MODEL_CALL_MS`, recorded at the inference seam as a live turn's is. */
+  const modelCall = async (operation: string): Promise<void> => {
+    const startedAt = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, MODEL_CALL_MS));
+    const completedAt = Date.now();
+    recordModelCallTrace({
+      operation,
+      attemptKey: operation,
+      provider: "openai",
+      model: "gpt-5-mini",
+      startedAt: new Date(startedAt).toISOString(),
+      completedAt: new Date(completedAt).toISOString(),
+      durationMs: completedAt - startedAt,
+      inputTokens: 120,
+      outputTokens: 30,
+      totalTokens: 150,
+      status: "succeeded",
+    });
+  };
+  /** `answerSkill`, whose answer takes one model call. */
+  const modelBackedAnswerSkill = (): TurnSkill => {
+    const skill = answerSkill();
+    return {
+      ...skill,
+      renderer: {
+        ...skill.renderer,
+        render: async (outcome, ctx) => {
+          await modelCall("grounded_answer");
+          return skill.renderer.render(outcome, ctx);
+        },
+      },
+    };
+  };
+  const replayRunner = () => new WorkbenchReplayRunner({
+    retrievalTurn: retrievalTurn([]),
+    auditService: createAuditService(),
+    turnSkills: [modelBackedAnswerSkill()],
+    conversationEngine: new DefaultConversationEngine(),
+    turnRouter: stubTurnRouter(),
+  });
+  const replayInput = () => ({
+    workspaceId: "ws-1",
+    executionMode: "safe_test" as const,
+    sourceAgentId: "agent-1",
+    conversationId: "private-side-1",
+    baselineAgentConfig: projectInternalAgentConfig(agent()),
+    query: "How long do refunds take?",
+    history: [],
+  });
+  const recordedModelCalls = (result: Awaited<ReturnType<WorkbenchReplayRunner["run"]>>) =>
+    result.turnTrace?.spine.stages.find((stage) => stage.kind === "model_calls")?.outputs?.modelCalls;
+
+  it("counts the model calls a replayed turn made and times the turn, streamed or not", async () => {
+    const ran = await replayRunner().run(replayInput());
+    const { result: streamed } = await collect(replayRunner().stream(replayInput()));
+
+    for (const result of [ran, streamed]) {
+      expect(result.turnTrace?.summary).toMatchObject({ totalLlmCalls: 1, droppedCallCount: 0 });
+      expect(result.turnTrace?.summary?.totalTurnWallClockMs).toBeGreaterThanOrEqual(MODEL_CALL_MS - 1);
+      expect(recordedModelCalls(result))
+        .toEqual([expect.objectContaining({ operation: "grounded_answer", model: "gpt-5-mini", totalTokens: 150 })]);
+    }
+  });
+
+  it("counts and times a routine-claimed turn's model calls, streamed or not", async () => {
+    const gateway = {
+      answer: vi.fn(async () => {
+        await modelCall("answer");
+        return "Reception will confirm by email.";
+      }),
+    };
+    const routineRunner = () => new WorkbenchReplayRunner({
+      retrievalTurn: retrievalTurn([]),
+      auditService: createAuditService(),
+      turnSkills: [answerSkill()],
+      conversationEngine: new DefaultConversationEngine(),
+      turnRouter: stubTurnRouter(),
+      routineProvider: handoffRoutineProvider(),
+      chatGateway: gateway,
+      chatAnswerPresenter: presenterStub(),
+    });
+    const routineInput = () => ({
+      ...replayInput(),
+      query: "Yes, that is right.",
+      routineStartState: { routineId: "book_accommodation", path: ["recap"], variables: {}, status: "active" as const },
+    });
+
+    const ran = await routineRunner().run(routineInput());
+    const { result: streamed } = await collect(routineRunner().stream(routineInput()));
+
+    for (const result of [ran, streamed]) {
+      expect(result.handoff).toEqual(expect.objectContaining({ routineId: "book_accommodation" }));
+      expect(result.turnTrace?.summary).toMatchObject({ totalLlmCalls: 1 });
+      expect(result.turnTrace?.summary?.totalTurnWallClockMs).toBeGreaterThanOrEqual(MODEL_CALL_MS - 1);
+      expect(recordedModelCalls(result)).toEqual([expect.objectContaining({ operation: "answer" })]);
+    }
+  });
+
+  it("gives the answer an id of its own, apart from the visitor message its trace names", async () => {
+    const ran = await replayRunner().run(replayInput());
+    const { result: streamed } = await collect(replayRunner().stream(replayInput()));
+
+    for (const result of [ran, streamed]) {
+      const visitorMessageId = result.turnTrace?.spine.stages.find((stage) => stage.kind === "message")?.outputs?.eventId;
+      expect(visitorMessageId).toEqual(expect.any(String));
+      expect(result.messageId).toEqual(expect.any(String));
+      expect(result.messageId).not.toBe(visitorMessageId);
+    }
+  });
+
+  it("gives the turn's message the id the caller's transcript stores it under, so the trace names it", async () => {
+    const userMessageId = "5a0c6d1e-2f3b-4c4d-8e5f-6a7b8c9d0e1f";
+    const ran = await replayRunner().run({ ...replayInput(), userMessageId });
+    const { result: streamed } = await collect(replayRunner().stream({ ...replayInput(), userMessageId }));
+
+    for (const result of [ran, streamed]) {
+      expect(result.turnTrace?.spine.stages.find((stage) => stage.kind === "message")?.outputs?.eventId).toBe(userMessageId);
+      expect(result.messageId).not.toBe(userMessageId);
+    }
+  });
+
+  it("counts only its own model calls when two replays overlap", async () => {
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const skillMakingCalls = (count: number, hold?: Promise<void>): TurnSkill => {
+      const skill = answerSkill();
+      return {
+        ...skill,
+        renderer: {
+          ...skill.renderer,
+          render: async (outcome, ctx) => {
+            for (let call = 0; call < count; call += 1) {
+              await modelCall(`grounded_answer`);
+              if (call === 0) await hold;
+            }
+            return skill.renderer.render(outcome, ctx);
+          },
+        },
+      };
+    };
+    const runnerMaking = (count: number, hold?: Promise<void>) => new WorkbenchReplayRunner({
+      retrievalTurn: retrievalTurn([]),
+      auditService: createAuditService(),
+      turnSkills: [skillMakingCalls(count, hold)],
+      conversationEngine: new DefaultConversationEngine(),
+      turnRouter: stubTurnRouter(),
+    });
+
+    // The first replay holds after its first call while the second runs its three calls to the end.
+    const first = collect(runnerMaking(2, firstHeld).stream(replayInput()));
+    const second = collect(runnerMaking(3).stream(replayInput()));
+    const { result: secondResult } = await second;
+    releaseFirst();
+    const { result: firstResult } = await first;
+
+    expect(firstResult.turnTrace?.summary).toMatchObject({ totalLlmCalls: 2 });
+    expect(secondResult.turnTrace?.summary).toMatchObject({ totalLlmCalls: 3 });
   });
 });

@@ -10,6 +10,7 @@ import { parseConversationQualityCases, type ConversationQualityCase } from "../
 import { conversationQualityCases } from "../../fixtures/conversation-quality/cases.js";
 import { conversationQualityCorpus } from "../../fixtures/conversation-quality/corpus.js";
 import { replyBlockDocuments } from "../../fixtures/conversation-quality/replyBlockCases.js";
+import { sectionedPageDocuments } from "../../fixtures/conversation-quality/sectionedPageCases.js";
 import { VOICE_EVAL_BRIDGE_LINES, VOICE_EVAL_FALLBACK_LINE } from "../../fixtures/voice-eval/agent.js";
 import { voiceEvalCases } from "../../fixtures/voice-eval/cases.js";
 import {
@@ -23,11 +24,12 @@ import {
   runThenClose,
   scopeCasesForLiveRun,
   scopeJudgeAssertions,
+  selectCasesByTag,
   seedVoiceSettings,
 } from "../../../scripts/evalRunnerSupport.js";
 
 /** The tags the nightly run and every evals script grade `llm_judge` assertions on. */
-const NIGHTLY_JUDGE_TAGS = ["quick-reply", "unavailable", "offer-scope"];
+const NIGHTLY_JUDGE_TAGS = ["quick-reply", "unavailable", "offer-scope", "photo-turn"];
 
 /** A voice case as a run reads it: parsed, so its assertions carry the scope their definitions give them. */
 const voiceCase = (overrides: Partial<ConversationQualityCase>): ConversationQualityCase =>
@@ -42,6 +44,17 @@ const voiceCase = (overrides: Partial<ConversationQualityCase>): ConversationQua
   }])[0];
 
 describe("live runner scope", () => {
+  it("selects the cases carrying a --tag, and a case whose id is given as one", () => {
+    const cases = [
+      voiceCase({ id: "tagged", tags: ["routine"] }),
+      voiceCase({ id: "named", tags: ["retrieval"] }),
+      voiceCase({ id: "other", tags: ["retrieval"] }),
+    ];
+
+    expect(selectCasesByTag(cases, ["routine", "named"]).map((evalCase) => evalCase.id)).toEqual(["tagged", "named"]);
+    expect(selectCasesByTag(cases, [])).toEqual(cases);
+  });
+
   it("never gates a live voice case on latency: drops whether it bridged when it should not have, and the turn limit either way", () => {
     const [scoped] = scopeCasesForLiveRun([voiceCase({
       assertions: [
@@ -416,6 +429,8 @@ describe("live runner shutdown", () => {
       closeApprovalResumeEffectJournal: step("approval journal"),
       closeAbuseControlRepository: step("abuse control"),
       connectorRegistry: { shutdownAll: step("connectors") },
+      conversationTurnCoordination: { shutdown: step("turn coordination") },
+      notificationListener: { close: step("notification listener") },
       connectorDb: { close: step("pool") },
       logger: { error: vi.fn() },
     } as unknown as Parameters<typeof closeEvalDependencies>[0];
@@ -426,7 +441,7 @@ describe("live runner shutdown", () => {
 
     await closeEvalDependencies(closers(closed));
 
-    expect(closed).toEqual(["realtime publisher", "application modules", "approval journal", "abuse control", "connectors", "pool"]);
+    expect(closed).toEqual(["realtime publisher", "application modules", "approval journal", "abuse control", "connectors", "turn coordination", "notification listener", "pool"]);
   });
 
   it("still ends the pool after a step that fails, and reports that failure", async () => {
@@ -468,8 +483,15 @@ describe("live runner reply block corpus", () => {
     expect(conversationQualityCorpus.filter((document) => document.metadata?.sourceUrl)).toEqual([]);
   });
 
+  it("keeps the sectioned pricing page out of the corpus every other case grounds against", () => {
+    const sharedIds = new Set(conversationQualityCorpus.map((document) => document.id));
+
+    expect(sectionedPageDocuments.filter((document) => sharedIds.has(document.id))).toEqual([]);
+  });
+
   it("runs the reply block and tool-card cases apart, and every committed case in exactly one part", () => {
-    const { shared, replyBlocks, toolCards, routineCards } = partitionCasesByCorpus(conversationQualityCases);
+    const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements } =
+      partitionCasesByCorpus(conversationQualityCases);
 
     expect(replyBlocks.map((evalCase) => evalCase.id).sort()).toEqual([
       "reply-blocks-guest-house-photos",
@@ -483,8 +505,33 @@ describe("live runner reply block corpus", () => {
       "tool-cards-records-without-pictures",
     ]);
     expect(routineCards.map((evalCase) => evalCase.id)).toEqual(["routine-property-flow"]);
-    expect(shared).toHaveLength(conversationQualityCases.length - replyBlocks.length - toolCards.length - routineCards.length);
+    expect(sectionedPages.map((evalCase) => evalCase.id)).toEqual([
+      "retrieval-sectioned-page-later-section-figure",
+      "retrieval-sectioned-page-later-section-figure-it",
+      "retrieval-sectioned-page-common-word-name",
+      "retrieval-sectioned-page-missing-item",
+      "retrieval-sectioned-page-ambiguous-item",
+    ]);
+    expect(refinements.map((evalCase) => evalCase.id).sort()).toEqual([
+      "refinement-attribute-of-earlier-subject-en",
+      "refinement-attribute-of-earlier-subject-it",
+      "refinement-fresh-subject-after-sensitive-data-en",
+      "refinement-narrows-previous-question-en",
+      "refinement-narrows-previous-question-it",
+      "refinement-swaps-place-de",
+      "refinement-swaps-plan-en",
+    ]);
+    expect(shared).toHaveLength(
+      conversationQualityCases.length
+        - replyBlocks.length
+        - toolCards.length
+        - routineCards.length
+        - sectionedPages.length
+        - refinements.length,
+    );
     expect(shared.some((evalCase) => evalCase.id.startsWith("reply-blocks-") || evalCase.id.startsWith("tool-cards-") || evalCase.id === "routine-property-flow")).toBe(false);
+    expect(shared.some((evalCase) => evalCase.id === "retrieval-sectioned-page-later-section-figure")).toBe(false);
+    expect(shared.some((evalCase) => evalCase.id.startsWith("refinement-"))).toBe(false);
   });
 
   const targetPorts = (workspaces: Array<{ id: string; name: string }>) => {

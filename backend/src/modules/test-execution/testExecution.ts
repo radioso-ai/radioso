@@ -1,5 +1,6 @@
 import type { ReplyBlock } from "@radioso/conversation-contract";
 
+import type { AnswerSegment, ChatCitation } from "../../shared/domain/answerCitation.js";
 import { AppError, badRequest, conflict, notFound } from "../../shared/domain/errors.js";
 import {
   isUsageLimitExceededError,
@@ -11,6 +12,8 @@ import type { AgentRevision } from "../agents/public.js";
 import { revisionTakesPhotos, type VisitorImageRevisionSwitch } from "../visitorImages/contracts/revisionSwitch.js";
 import type { VisitorImageClaim, VisitorImageOwner } from "../visitorImages/contracts/turnInput.js";
 import type { SkillEffectPolicy } from "../../shared/domain/turnExecutionMode.js";
+import type { ItemSelection, MessageImageInput } from "../../shared/domain/chatInputMetadata.js";
+import { visibleMessageText } from "../../shared/domain/visibleMessageText.js";
 import { clipAtGraphemeBoundary } from "../../shared/text/clipAtGraphemeBoundary.js";
 import {
   freezeTestValues,
@@ -52,6 +55,11 @@ export interface TestExecutionHistoryEntry {
   messageId?: string;
   /** Private, operator-only execution trace for inspecting this assistant turn. */
   turnTrace?: unknown;
+  /** The sources an assistant answer cites and where its text cites them; absent when it cites none. */
+  citations?: readonly ChatCitation[];
+  answerSegments?: readonly AnswerSegment[];
+  /** The runner's own record of an assistant message ({@link TestExecutionRunnerResult.messageMetadata}); never presented. */
+  messageMetadata?: unknown;
   attemptId: string;
   createdAt: Date;
   /** The operator spoke this turn on a call, and heard its answer; absent on a typed turn. */
@@ -64,10 +72,7 @@ export interface TestExecutionHistoryEntry {
 }
 
 /** What a message with photos shows: the typed words and each photo, with what the agent read in it. */
-export interface TestExecutionImageInput {
-  typedText: string;
-  images: readonly { id: string; reading: string | null }[];
-}
+export type TestExecutionImageInput = MessageImageInput;
 
 /**
  * One send's photos, claimed: the turn text every side runs on (the typed text, then a block per
@@ -128,6 +133,8 @@ export interface TestExecutionAttempt {
   leaseExpiresAt: Date;
   state: "running" | "failed" | "completed";
   result?: TestExecutionRunnerResult;
+  /** The id the side's transcript stores the turn's message under; absent on an entry stored before messages had ids. */
+  userMessageId?: string;
 }
 
 /** Read-only durable fence evidence. Results and continuations stay side-owned. */
@@ -229,10 +236,11 @@ export interface TestExecutionClaim {
 }
 
 export type TestExecutionEvent =
-  | { type: "side_started"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string }
+  /** `userMessageId` is the id the side's transcript stores the turn's message under, the id its trace names. */
+  | { type: "side_started"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string; userMessageId?: string }
   | { type: "message_delta"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string; delta: string }
   /** `answer` is the stored answer, the authority over the `message_delta` text streamed before it. */
-  | { type: "side_completed"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string; messageId: string; answer: string; blocks?: readonly ReplyBlock[]; turnTrace?: unknown }
+  | { type: "side_completed"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string; messageId: string; answer: string; citations?: readonly ChatCitation[]; answerSegments?: readonly AnswerSegment[]; blocks?: readonly ReplyBlock[]; turnTrace?: unknown }
   | { type: "side_failed"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string; code: string; retryable: boolean }
   | { type: "execution_partial"; executionId: string; generation: number; turnId: string; attemptId: string }
   | { type: "execution_completed"; executionId: string; generation: number; turnId: string; attemptId: string };
@@ -275,7 +283,13 @@ export interface TrustedTestExecutionRunnerPort {
     agentId: string;
     candidateRevision: AgentRevision;
     conversationId: string;
+    /** This attempt of the turn; a retry runs under a new one, so its model calls are metered again. */
+    attemptId: string;
     message: string;
+    /** The card the message picks, named by the assistant message in `history` that showed it; the runner reads the card from that message. */
+    itemSelection?: ItemSelection;
+    /** The id the side's transcript stores `message` under; the turn runs the message under it. */
+    userMessageId?: string;
     history: readonly TestExecutionHistoryEntry[];
     continuation: unknown;
     testValues: readonly FrozenTestValue[];
@@ -291,13 +305,37 @@ export interface TrustedTestExecutionRunnerPort {
 export interface TestExecutionRunnerResult {
   answer: string;
   messageId: string;
+  /**
+   * The sources the answer cites, as live chat attaches them to the same reply, and the answer's
+   * text runs with the citations each rests on. Both are absent on an answer that cites none.
+   */
+  citations?: readonly ChatCitation[];
+  answerSegments?: readonly AnswerSegment[];
   /** The reply blocks the turn presents beside its answer, as Test Chat renders them. */
   blocks?: readonly ReplyBlock[];
+  /**
+   * Opaque, runner-owned: what the runner's chat keeps on the answer's message beside its text,
+   * such as its cards with where they came from. The transcript keeps it on the answer's entry and
+   * hands it back with the history on the side's later turns, so a typed answer or a pick reads
+   * the cards a reply showed. Never presented.
+   */
+  messageMetadata?: unknown;
   /** The runner's presentation trace stays with the private execution evidence. */
   turnTrace?: unknown;
   /** Opaque, versioned runtime continuation owned by the runner adapter. */
   continuation: unknown;
 }
+
+type AnswerSources = Pick<TestExecutionRunnerResult, "citations" | "answerSegments">;
+
+/**
+ * What a test answer keeps of its sources, on its result, its completion and its stored entry:
+ * the citations and the text runs that place them when it cites any, and neither when it cites none.
+ */
+export const answerSources = (answer: AnswerSources): AnswerSources =>
+  answer.citations?.length
+    ? { citations: answer.citations, ...(answer.answerSegments?.length ? { answerSegments: answer.answerSegments } : {}) }
+    : {};
 
 /** One seeded message. The seed source decides what a thread contains; this module only orders it into turns. */
 export interface TestExecutionSeedMessage {
@@ -307,6 +345,9 @@ export interface TestExecutionSeedMessage {
   createdAt: Date;
   /** The photos a visitor's message carried, kept so the copy shows them as the conversation does. */
   imageInput?: TestExecutionImageInput;
+  /** The sources a reply cites and where its text cites them, kept so the copy shows them as the Inbox does. */
+  citations?: readonly ChatCitation[];
+  answerSegments?: readonly AnswerSegment[];
 }
 
 export interface TestExecutionSeed {
@@ -523,7 +564,7 @@ export class TestExecutionService {
   private seededSummary(messages: readonly TestExecutionSeedMessage[]): TestExecutionSeededSummary {
     const userMessages = messages.filter((message) => message.role === "user");
     // A message with photos is labelled by what was typed, never the readings its text carries.
-    const labels = userMessages.map((message) => message.imageInput?.typedText ?? message.content);
+    const labels = userMessages.map((message) => visibleMessageText({ content: message.content, inputMetadata: { imageInput: message.imageInput } }).text);
     const first = labels.find((label) => /\S/u.test(label));
     return { turnCount: userMessages.length, firstMessage: first ? leadingCodePoints(first, SEEDED_FIRST_MESSAGE_CHARS) : null };
   }
@@ -544,6 +585,7 @@ export class TestExecutionService {
         turnId: turn.turnId, attemptId: turn.attemptId, role: message.role,
         content: message.content, messageId: message.messageId, createdAt: message.createdAt,
         ...(message.imageInput ? { imageInput: message.imageInput } : {}),
+        ...(message.role === "assistant" ? answerSources(message) : {}),
       };
     });
   }
@@ -775,7 +817,7 @@ export class TestExecutionService {
 
   private async *runClaims(execution: TestExecution, claims: readonly TestExecutionClaim[], identity: TestExecutionMessageInput): AsyncGenerator<TestExecutionEvent> {
     const sides = new Map(execution.sides.map((side) => [side.id, side]));
-    for (const claim of claims) yield { type: "side_started", executionId: identity.executionId, generation: identity.generation, turnId: identity.turnId, attemptId: identity.attemptId, sideId: claim.sideId };
+    for (const claim of claims) yield { type: "side_started", executionId: identity.executionId, generation: identity.generation, turnId: identity.turnId, attemptId: identity.attemptId, sideId: claim.sideId, ...(claim.attempt.userMessageId ? { userMessageId: claim.attempt.userMessageId } : {}) };
     // Each side runs on its own and pushes its events as they happen, so comparison sides' text
     // interleaves live, a slow side never holds back a fast one, and a side's result is stored
     // even when the reader of this stream has gone.
@@ -812,7 +854,7 @@ export class TestExecutionService {
         surface: "test_execution",
         usage: "test_run",
       });
-      const turn = this.options.runner.stream({ workspaceId: identity.workspaceId, agentId: identity.agentId, candidateRevision: side.revision, conversationId: side.conversationId, message: claim.attempt.message, history: side.history, continuation: side.continuation, testValues: execution.testValues, executionMode: "safe_test", skillEffects: execution.skillEffects, accountId: identity.accountId, userTimeZone: identity.userTimeZone, signal: identity.signal });
+      const turn = this.options.runner.stream({ workspaceId: identity.workspaceId, agentId: identity.agentId, candidateRevision: side.revision, conversationId: side.conversationId, attemptId: identity.attemptId, message: claim.attempt.message, ...(identity.selection ? { itemSelection: identity.selection } : {}), ...(claim.attempt.userMessageId ? { userMessageId: claim.attempt.userMessageId } : {}), history: side.history, continuation: side.continuation, testValues: execution.testValues, executionMode: "safe_test", skillEffects: execution.skillEffects, accountId: identity.accountId, userTimeZone: identity.userTimeZone, signal: identity.signal });
       let streamed = "";
       let step = await turn.next();
       while (!step.done) {
@@ -870,6 +912,7 @@ export class TestExecutionService {
         sideId,
         messageId: result.messageId,
         answer: result.answer,
+        ...answerSources(result),
         ...(result.blocks?.length ? { blocks: result.blocks } : {}),
         ...(result.turnTrace ? { turnTrace: result.turnTrace } : {}),
       },
@@ -898,5 +941,7 @@ interface TestExecutionMessageInput {
   spoken?: true;
   /** Photos uploaded for this message, in the order they were attached, and who uploaded them. */
   photos?: { ids: readonly string[]; owner: VisitorImageOwner };
+  /** The card this message picks; every side runs it, and a side that showed the card takes it as the pick. */
+  selection?: ItemSelection;
 }
-interface TestExecutionRetryInput extends Omit<TestExecutionMessageInput, "message" | "photos"> { sideId: string; }
+interface TestExecutionRetryInput extends Omit<TestExecutionMessageInput, "message" | "photos" | "selection"> { sideId: string; }

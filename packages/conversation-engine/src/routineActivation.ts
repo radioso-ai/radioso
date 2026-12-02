@@ -370,6 +370,14 @@ const claimRoutineWithMode = async (
     if (!activation) {
       return null;
     }
+    if (activation.kind === "decline") {
+      input.routineYieldSink?.declined?.({
+        sessionId: input.sessionId,
+        ...(input.inputEvent.id ? { inputEventId: input.inputEvent.id } : {}),
+        decisionMetadata: activation.decisionMetadata,
+      });
+      return null;
+    }
     if (activation.kind === "activate" && activation.decisionMetadata) {
       activationClarificationStage = clarificationStage({
         surface: "routine_activation",
@@ -377,6 +385,7 @@ const claimRoutineWithMode = async (
         consideredCandidates: activation.decisionMetadata.consideredCandidates,
         reason: activation.decisionMetadata.reason,
         margin: activation.decisionMetadata.margin,
+        undeclaredKeyCount: activation.decisionMetadata.undeclaredKeyCount,
       });
     }
     if (activation.kind === "clarify") {

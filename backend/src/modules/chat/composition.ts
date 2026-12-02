@@ -13,6 +13,7 @@ export { AgentConverseAudit } from "./services/agentConverseAudit.js";
 export { AgentConverseService } from "./services/agentConverseService.js";
 export { AssistantHistoryService } from "./services/assistantHistoryService.js";
 export { ChatBootstrapService } from "./services/chatBootstrapService.js";
+export { ContextClassificationExcerptReader } from "./services/contextClassificationExcerptReader.js";
 export { RevisionGreetingStarterPromptReader } from "./services/agentStarterPromptReader.js";
 export type { AgentStarterPromptReader } from "./contracts/index.js";
 export { ChatService } from "./services/chatService.js";
@@ -78,6 +79,7 @@ export {
 } from "./services/actions/webhookSendActionHandler.js";
 export {
   contactRoutineDefinition,
+  CONTACT_ROUTINE_CAPABILITY_LABEL,
   CONTACT_SEND_ACTION_TYPE,
   HANDOFF_NOTIFY_ACTION_TYPE,
   COMPLETION_NOTIFY_ACTION_TYPE,
@@ -150,6 +152,8 @@ export {
   InMemoryPublicConversationEventBus,
   type PublicConversationEventBus,
 } from "./services/publicConversationEventBus.js";
+export { CrossInstancePublicConversationEventBus } from "./services/crossInstancePublicConversationEventBus.js";
+export { PostgresPublicConversationEventRelay } from "./infra/postgresPublicConversationEventRelay.js";
 export { createConversationUpdateReader } from "./services/conversationUpdateReader.js";
 export { createConversationUpdateWaiter } from "./services/conversationUpdateWaiter.js";
 export {
@@ -165,4 +169,11 @@ export { ChatAnswerSupport } from "./services/chatAnswerSupport.js";
 export {
   InMemoryConversationTurnRegistry,
   LoggingConversationTurnInterruptionObserver,
+  type ConversationTurnRegistry,
 } from "./services/conversationTurnRegistry.js";
+export { CrossInstanceConversationTurnRegistry } from "./services/crossInstanceConversationTurnRegistry.js";
+export {
+  ConversationTurnLeaseEraser,
+  PostgresConversationTurnLeaseStore,
+  PostgresConversationTurnNotices,
+} from "./infra/postgresConversationTurnLeases.js";

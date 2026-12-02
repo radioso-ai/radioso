@@ -125,6 +125,13 @@ const declarations: readonly PolicyDeclaration[] = [
     .map((path) => allow("GET", `/api/v1/history${path}`, "workspace.history.read")),
   // The merged history list's text search, sent as a body so the search stays out of request logs.
   allow("POST", "/api/v1/history/query", "workspace.history.read"),
+  // The workspace event log; each type it serves also needs the permission that reads its subject
+  // elsewhere (history, decisions), checked by the route.
+  allow("GET", "/api/v1/workspace/events", "workspace.events.read"),
+  // Event subscriptions: an automation client (Zapier, n8n) creates and deletes its own with the
+  // token it was given; each subscribed type also needs its event log read permission.
+  ...[["POST", ""], ["GET", ""], ["GET", "/:subscriptionId"], ["DELETE", "/:subscriptionId"]]
+    .map(([method, path]) => allow(method, `/api/v1/workspace/event-subscriptions${path}`, "workspace.event_subscriptions.manage")),
   // Erasure is a destructive workspace act like document deletion; a data-subject request
   // pipeline erases over the API with an admin credential.
   ...["/chat/:conversationId", "/visitors/:visitorId"]
@@ -141,8 +148,10 @@ const declarations: readonly PolicyDeclaration[] = [
   ...["", "/sources", "/sources/:sourceId/documents", "/search/history", "/search/history/:searchId", "/:documentId", "/:documentId/chunks", "/:documentId/chunks/:chunkId"]
     .map((path) => allow("GET", `/api/v1/document${path}`, "workspace.documents.read")),
   allow("POST", "/api/v1/document/search", "workspace.documents.read"),
-  ...["", "/import", "/sources/:sourceId/recrawl", "/sources/:sourceId/pause-crawl", "/sources/:sourceId/resume-crawl", "/sources/:sourceId/reprocess", "/:documentId/reprocess"]
+  ...["", "/import", "/sources/:sourceId/recrawl", "/sources/:sourceId/pause-crawl", "/sources/:sourceId/resume-crawl", "/sources/:sourceId/reprocess", "/:documentId/reprocess",
+    "/sources/:sourceId/held-pages/remove", "/sources/:sourceId/held-pages/keep"]
     .map((path) => allow("POST", `/api/v1/document${path}`, "workspace.documents.manage")),
+  allow("PUT", "/api/v1/document/sources/:sourceId/recrawl-cadence", "workspace.documents.manage"),
   ...["/sources/:sourceId", "/:documentId"].map((path) =>
     allow("PATCH", `/api/v1/document${path}`, "workspace.documents.manage")),
   allow("PUT", "/api/v1/document/:documentId", "workspace.documents.manage"),
@@ -182,7 +191,7 @@ const declarations: readonly PolicyDeclaration[] = [
   // Importing a bundle creates an agent, so it sits with agent creation rather than
   // with the per-agent authoring routes below.
   allow("POST", "/api/v1/agents/bundle", "workspace.agents.manage"),
-  ...["/:agentId/directives", "/:agentId/directives/draft", "/:agentId/routines", "/:agentId/routines/draft-assist"]
+  ...["/:agentId/directives", "/:agentId/directives/draft", "/:agentId/routines", "/:agentId/routines/draft-assist", "/:agentId/starter-pack/draft", "/:agentId/starter-pack/apply"]
     .map((path) => allow("POST", `/api/v1/agents${path}`, "workspace.agents.manage")),
   allow("POST", "/api/v1/agents/:agentId/routines/:routineId/validate", "workspace.agents.read"),
   ...["/:agentId/assistant-logo", "/:agentId/default"]
@@ -212,6 +221,10 @@ const declarations: readonly PolicyDeclaration[] = [
   sessionOnly("GET", "/api/v1/quality/audience-pulse/refresh-status", "workspace.quality.read"),
   sessionOnly("POST", "/api/v1/quality/audience-pulse/evidence-anchor", "workspace.history.read"),
   sessionOnly("POST", "/api/v1/quality/audience-pulse", "workspace.quality.read"),
+  sessionOnly("PUT", "/api/v1/quality/audience-pulse/topics/:topicId/dismissal", "workspace.quality.manage"),
+  sessionOnly("DELETE", "/api/v1/quality/audience-pulse/topics/:topicId/dismissal", "workspace.quality.manage"),
+  // The route also requires workspace.documents.manage for the document it names.
+  sessionOnly("POST", "/api/v1/quality/audience-pulse/topics/:topicId/drafts", "workspace.quality.manage"),
 
   ...["/snapshots", "/cases", "/cases/run", "/cases/:id/runs", "/runs"]
     .map((path) => allow("POST", `/api/v1/evals${path}`, "workspace.retrieval.query")),
@@ -265,6 +278,7 @@ const declarations: readonly PolicyDeclaration[] = [
   sessionOnly("GET", "/api/v1/agents/:agentId/voice/connection", "workspace.agents.manage"),
   sessionOnly("POST", "/api/v1/agents/:agentId/voice/connection", "workspace.agents.manage"),
   sessionOnly("DELETE", "/api/v1/agents/:agentId/voice/connection", "workspace.agents.manage"),
+  sessionOnly("PUT", "/api/v1/agents/:agentId/voice/channel", "workspace.agents.manage"),
   // Test Chat's Talk hands the page the vendor's signed URL, which opens sessions on the workspace's vendor account.
   sessionOnly("POST", "/api/v1/agents/:agentId/test-executions/:executionId/voice-sessions", "workspace.agents.manage"),
   // A photo in a Test Chat transcript is a teammate's to see in Test Chat; a visitor's, copied in with a conversation, is audited.
@@ -310,6 +324,13 @@ const declarations: readonly PolicyDeclaration[] = [
     ["PUT", "/api/v1/settings/webhook-destinations/:id", "workspace.settings.manage"],
     ["POST", "/api/v1/settings/webhook-destinations/:id/rotate-secret", "workspace.settings.manage"],
     ["DELETE", "/api/v1/settings/webhook-destinations/:id", "workspace.settings.manage"],
+    ["GET", "/api/v1/settings/api-connections", "workspace.settings.read"],
+    ["POST", "/api/v1/settings/api-connections", "workspace.settings.manage"],
+    ["GET", "/api/v1/settings/api-connections/:connectionId", "workspace.settings.read"],
+    ["PATCH", "/api/v1/settings/api-connections/:connectionId", "workspace.settings.manage"],
+    ["DELETE", "/api/v1/settings/api-connections/:connectionId", "workspace.settings.manage"],
+    // Sends a real request with the stored credential, so only a signed-in teammate may run it.
+    ["POST", "/api/v1/settings/api-connections/:connectionId/test-request", "workspace.settings.manage"],
   ].map(([method, path, permission]) => sessionOnly(method, path, permission)),
   ...[
     ["GET", "/api/v1/agents/:agentId/mcp-connections", "workspace.agents.read"],
@@ -361,6 +382,9 @@ const declarations: readonly PolicyDeclaration[] = [
     ["GET", "/api/v1/conversations/:conversationId/held-reply"],
     ["POST", "/api/v1/conversations/:conversationId/held-replies/:heldReplyId/release"],
     ["POST", "/api/v1/conversations/:conversationId/held-replies/:heldReplyId/discard"],
+    // A teammate sets or resets a conversation's attribute from the Inbox, as its writer.
+    ["PUT", "/api/v1/history/chat/:conversationId/attributes/:name"],
+    ["DELETE", "/api/v1/history/chat/:conversationId/attributes/:name"],
   ].map(([method, path]) => sessionOnly(method, path, "workspace.conversation.takeover")),
   ...[
     ["GET", "/api/v1/connectors", "workspace.settings.read"],

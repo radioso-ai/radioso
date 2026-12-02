@@ -6,8 +6,8 @@ import type { TurnDeclineReason } from "./assistantTurnOutcomeTypes.js";
 import type { GroundedAnswerEnvelope } from "./groundedAnswerEnvelope.js";
 import type { CommittedDeclineOutcome, GroundingSummary } from "./groundingAssertions.js";
 
-const isEnvelopeDecline = (outcome: GroundedAnswerEnvelope["outcome"]): boolean =>
-  outcome === "no_support" || outcome === "out_of_scope";
+/** Which visitor-facing answer path an unwrapped address came from. */
+export type AnswerLinkPath = "grounded" | "direct" | "skill_result" | "visitor_reply";
 
 /**
  * The retrieval answer's content-free counters: how its grounding assertions came out, how
@@ -17,10 +17,19 @@ const isEnvelopeDecline = (outcome: GroundedAnswerEnvelope["outcome"]): boolean 
 export class RetrievalAnswerMetrics {
   constructor(private readonly metrics?: Pick<MetricsRegistry, "incrementCounter"> | null) {}
 
+  /**
+   * A decline its head committed stays a decline whatever its body adds, and is presented
+   * without what a decline cannot carry. Two reasons count that. `cited_decline` comes
+   * first, ahead of any protocol fault, so it counts every decline whose text cited a
+   * Result in range (one its manifest left out, or whose tail did not parse, included);
+   * `protocol` still says how the envelope parsed. `invalid_no_support` counts a decline
+   * whose envelope planned suggestions.
+   */
   groundingOutcome(
     summary: GroundingSummary,
-    envelope: Pick<GroundedAnswerEnvelope, "outcome">,
+    envelope: Pick<GroundedAnswerEnvelope, "suggestions">,
     stream: boolean,
+    photoTurn: boolean,
   ): void {
     const protocol = summary.parseStatus === "valid_v2"
       ? "v2"
@@ -29,19 +38,22 @@ export class RetrievalAnswerMetrics {
         : summary.parseStatus === "missing"
           ? "missing"
           : "malformed";
-    const reason = summary.parseStatus !== "valid_v2"
-      ? "parse_failure"
-      : summary.invalidSourceCount > 0
-        ? "invalid_index"
-        : summary.assertionMismatch
-          ? "mismatch"
-          : isEnvelopeDecline(envelope.outcome) && summary.verdict !== "no_support"
-            ? "invalid_no_support"
-            : summary.claimCount === 0 && summary.verdict !== "no_support"
-              ? "anchor_free"
-              : summary.unsourcedClaimCount > 0
-                ? "unsourced"
-                : "complete";
+    const declined = summary.verdict === "no_support";
+    const reason = declined && summary.sourcedClaimCount > 0
+      ? "cited_decline"
+      : summary.parseStatus !== "valid_v2"
+        ? "parse_failure"
+        : summary.invalidSourceCount > 0
+          ? "invalid_index"
+          : summary.assertionMismatch
+            ? "mismatch"
+            : declined && envelope.suggestions.length > 0
+              ? "invalid_no_support"
+              : summary.claimCount === 0 && !declined
+                ? "anchor_free"
+                : summary.unsourcedClaimCount > 0
+                  ? "unsourced"
+                  : "complete";
     this.metrics?.incrementCounter("chat_grounding_assertion_outcomes_total", {
       help: "Computed chat grounding assertion outcomes",
       labels: {
@@ -51,11 +63,13 @@ export class RetrievalAnswerMetrics {
         stream: String(stream),
         // Content-free: why the turn declined, or `none` when it did not decline.
         decline: summary.declineReason ?? "none",
+        // Whether the visitor's message carried a photo, so a photo miss shows apart.
+        photo_turn: String(photoTurn),
       },
     });
   }
 
-  groundingGateBound(declineReason: TurnDeclineReason): void {
+  groundingGateBound(declineReason: TurnDeclineReason, photoTurn: boolean): void {
     this.metrics?.incrementCounter("chat_grounding_assertion_outcomes_total", {
       help: "Computed chat grounding assertion outcomes",
       labels: {
@@ -64,6 +78,7 @@ export class RetrievalAnswerMetrics {
         reason: "gate_bound",
         stream: "true",
         decline: declineReason,
+        photo_turn: String(photoTurn),
       },
     });
   }
@@ -72,6 +87,7 @@ export class RetrievalAnswerMetrics {
     outcome: CommittedDeclineOutcome,
     declineReason: TurnDeclineReason,
     stream: boolean,
+    photoTurn: boolean,
   ): void {
     this.metrics?.incrementCounter("chat_grounding_assertion_outcomes_total", {
       help: "Computed chat grounding assertion outcomes",
@@ -82,11 +98,12 @@ export class RetrievalAnswerMetrics {
         stream: String(stream),
         decline: declineReason,
         outcome,
+        photo_turn: String(photoTurn),
       },
     });
   }
 
-  unsupportedAnswerDecline(declineReason: TurnDeclineReason, stream: boolean): void {
+  unsupportedAnswerDecline(declineReason: TurnDeclineReason, stream: boolean, photoTurn: boolean): void {
     this.metrics?.incrementCounter("chat_grounding_assertion_outcomes_total", {
       help: "Computed chat grounding assertion outcomes",
       labels: {
@@ -95,16 +112,21 @@ export class RetrievalAnswerMetrics {
         reason: "unsupported_answer",
         stream: String(stream),
         decline: declineReason,
+        photo_turn: String(photoTurn),
       },
     });
   }
 
-  /** One count per link the answer carried to an address its model was not given. */
-  unwrappedLinks(reasons: readonly UnwrappedLinkReason[], stream: boolean): void {
+  /**
+   * One count per address a visitor-facing answer carried that its model was not given, by the
+   * kind of answer: `grounded`, `direct`, `skill_result`, or `visitor_reply` (any other model text
+   * a caller marks `writesVisitorText`: a routine step, a clarifying question, the greeting).
+   */
+  unwrappedLinks(reasons: readonly UnwrappedLinkReason[], stream: boolean, path: AnswerLinkPath = "grounded"): void {
     for (const reason of reasons) {
       this.metrics?.incrementCounter("chat_answer_links_unwrapped_total", {
-        help: "Answer links shown as plain text because the model was not given their address",
-        labels: { reason, stream: String(stream) },
+        help: "Answer addresses removed or shown as plain text because the model was not given them",
+        labels: { reason, stream: String(stream), path },
       });
     }
   }

@@ -36,6 +36,8 @@ import { SessionRepository } from "../../../db/repositories/sessionRepository.js
 import { UserFederatedIdentityRepository } from "../../../db/repositories/userFederatedIdentityRepository.js";
 import { UserRepository } from "../../../db/repositories/userRepository.js";
 import { WebsiteCrawlJobRepository } from "../../../db/repositories/websiteCrawlJobRepository.js";
+import { WebsiteMissingPageRepository } from "../../../db/repositories/websiteMissingPageRepository.js";
+import { WebsiteRecrawlRepository } from "../../../db/repositories/websiteRecrawlRepository.js";
 import { WorkspaceGrantRepository } from "../../../db/repositories/workspaceGrantRepository.js";
 import { WorkspaceRepository } from "../../../db/repositories/workspaceRepository.js";
 import { WorkspaceSetupStateRepository } from "../../../db/repositories/workspaceSetupStateRepository.js";
@@ -58,9 +60,11 @@ import { CustomerEmailConnectionRepository } from "../../../db/repositories/cust
 import { EmailSkillDefinitionRepository } from "../../../db/repositories/emailSkillDefinitionRepository.js";
 import { EmailSkillActivityRepository } from "../../../db/repositories/emailSkillActivityRepository.js";
 import { WebhookSkillDefinitionRepository } from "../../../db/repositories/webhookSkillDefinitionRepository.js";
+import { buildWorkspaceEventLog, documentEventEraser, workspaceEventRecorder } from "../../composition/workspaceEventLog.js";
 import { IntegrationConnectionRepository } from "../../../modules/integrationConnections/public.js";
 import { SlackChannelBindingRepository, SlackInstallationRepository } from "../../../modules/slack/public.js";
 import { SlackSkillDefinitionRepository } from "../../../modules/slackSkills/public.js";
+import { writeAgentSkillIntoDraft } from "../../../modules/agentSkills/public.js";
 import { CopilotRepository } from "../../../db/repositories/copilotRepository.js";
 import type { CopilotProposalTargetTypeSet } from "../../../modules/operatorCopilot/public.js";
 import { TestExecutionRepository } from "../../../db/repositories/testExecutionRepository.js";
@@ -70,6 +74,7 @@ import { NoopManagedModelPolicy } from "../../../shared/domain/managedModelPolic
 import { DurableUsageEventRecorder } from "../../../shared/infra/usage/durableUsageEventRecorder.js";
 import { ErrorReportingService } from "../../../shared/errors/errorReportingService.js";
 import { Database } from "../../../shared/infra/database.js";
+import { PostgresNotificationListener } from "../../../shared/infra/postgresNotificationListener.js";
 import { createMailService } from "../../../modules/mail/public.js";
 import { createLogger, type AppLogger } from "../../../shared/observability/logger.js";
 import { buildOpsEventSinks } from "../../../shared/observability/opsEvents/buildOpsEventSinks.js";
@@ -98,6 +103,15 @@ export const buildInfrastructure = (input: {
     statementTimeoutMs: env.DB_STATEMENT_TIMEOUT_MS,
     queryTimeoutMs: env.DB_QUERY_TIMEOUT_MS,
     applicationName: `radioso-${env.NODE_ENV}`,
+    logger,
+  });
+  // The process's one LISTEN session, shared by every channel it hears (chat turns, visitor
+  // events). It opens with the first subscription and closes after the pool's idle timeout.
+  const notificationListener = new PostgresNotificationListener({
+    connectionString: env.DATABASE_URL,
+    applicationName: `radioso-${env.NODE_ENV}-listener`,
+    connectionTimeoutMs: env.DB_POOL_CONNECTION_TIMEOUT_MS,
+    idleCloseMs: env.DB_POOL_IDLE_TIMEOUT_MS,
     logger,
   });
   const auditEventRepository = new AuditEventRepository(database.kysely);
@@ -171,12 +185,16 @@ export const buildInfrastructure = (input: {
     errorReportingService,
     mailService,
     metricsRegistry,
+    notificationListener,
     productAnalyticsService,
     telemetryService,
     usageLimitPolicy,
     documentCapacityReader,
     managedModelPolicy,
     usageEventRecorder,
+    // The workspace event log: the recorder every owning module is handed, and its read side.
+    workspaceEvents: workspaceEventRecorder,
+    workspaceEventLog: buildWorkspaceEventLog(database.kysely, metricsRegistry),
   };
 };
 
@@ -216,17 +234,19 @@ export const buildRepositories = (
   accessGrantRepository: new AccessGrantRepository(database.kysely),
   agentConverseSessionMappingRepository: new AgentConverseSessionMappingRepository(database.kysely),
   agentRepository: new AgentRepository(database.kysely, options.agentSurfaceExtensions, options.agentSkillSettings),
+  /** The same agent repository bound to a caller's transaction, for composition-owned atomic writes. */
+  agentRepositoryOn: (db: Db) => new AgentRepository(db, options.agentSurfaceExtensions, options.agentSkillSettings),
   agentRevisionRepository: new AgentRevisionRepository(database.kysely),
   agentBundleImportRepository: new AgentBundleImportRepository(database.kysely),
   bootstrapGreetingCacheRepository: new BootstrapGreetingCacheRepository(database.kysely),
   chunkRepository: new ChunkRepository(database),
   documentImageRepository: new DocumentImageRepository(database.kysely),
-  conversationRepository: new ConversationRepository(database.kysely),
+  conversationRepository: new ConversationRepository(database.kysely, workspaceEventRecorder),
   conversationActivityRepository: new ConversationActivityRepository(database.kysely),
   conversationOwnershipRepository: new ConversationOwnershipRepository(database.kysely),
-  documentProcessingJobRepository: new DocumentProcessingJobRepository(database.kysely),
+  documentProcessingJobRepository: new DocumentProcessingJobRepository(database.kysely, workspaceEventRecorder),
   documentEnrichmentReplyRepository: new DocumentEnrichmentReplyRepository(database.kysely),
-  documentRepository: new DocumentRepository(database.kysely),
+  documentRepository: new DocumentRepository(database.kysely, documentEventEraser),
   documentSourceRepository: new DocumentSourceRepository(database.kysely),
   embeddingProfileRepository: new EmbeddingProfileRepository(database.kysely),
   facetExtractionJobRepository: new FacetExtractionJobRepository(database.kysely),
@@ -247,6 +267,8 @@ export const buildRepositories = (
   userFederatedIdentityRepository: new UserFederatedIdentityRepository(database.kysely),
   userRepository: new UserRepository(database.kysely),
   websiteCrawlJobRepository: new WebsiteCrawlJobRepository(database.kysely),
+  websiteMissingPageRepository: new WebsiteMissingPageRepository(database.kysely),
+  websiteRecrawlRepository: new WebsiteRecrawlRepository(database.kysely),
   workspaceGrantRepository: new WorkspaceGrantRepository(database.kysely),
   workspaceRepository: new WorkspaceRepository(database.kysely),
   workspaceSetupStateRepository: new WorkspaceSetupStateRepository(database.kysely),
@@ -267,7 +289,7 @@ export const buildRepositories = (
   emailSkillDefinitionRepository: new EmailSkillDefinitionRepository(database.kysely),
   emailSkillActivityRepository: new EmailSkillActivityRepository(database.kysely),
   webhookSkillDefinitionRepository: new WebhookSkillDefinitionRepository(database.kysely),
-  slackSkillDefinitionRepository: new SlackSkillDefinitionRepository(database.kysely),
+  slackSkillDefinitionRepository: new SlackSkillDefinitionRepository(database.kysely, writeAgentSkillIntoDraft),
   copilotRepository: new CopilotRepository(database.kysely, options.copilotProposalTargetTypes, options.logger),
   testExecutionRepository: new TestExecutionRepository(database.kysely),
 });

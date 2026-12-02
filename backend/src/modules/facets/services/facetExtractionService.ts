@@ -47,6 +47,11 @@ const embeddingCallContextFor = (job: FacetExtractionJob): ModelCallUsageContext
   attemptKey: `facet-embedding:${job.id}:${job.attemptCount}`,
 });
 
+/** Named for the same reason as `FacetExtractionValidationError`: a report carries only the class. */
+class FacetEmbeddingMissingError extends Error {
+  override readonly name = "FacetEmbeddingMissingError";
+}
+
 /**
  * Turns one queued message into a stored, embedded facet.
  *
@@ -138,7 +143,7 @@ export class FacetExtractionService implements FacetExtractionPort {
     });
     const vector = embedded.vectors[0];
     if (!vector || !embedded.space) {
-      throw new Error("Clustering embedding returned no vector for the facet");
+      throw new FacetEmbeddingMissingError("Clustering embedding returned no vector for the facet");
     }
     await this.deps.facets.attachEmbedding({
       messageId: job.messageId,

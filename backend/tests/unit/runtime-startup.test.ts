@@ -83,10 +83,12 @@ const createEnv = (): Env => ({
   AGENT_REVISION_EVAL_RUN_RETENTION_DAYS: 0,
   SLACK_INBOUND_EVENT_RETENTION_DAYS: 7,
   EXTERNAL_MCP_TOOL_CALL_TIMEOUT_MS: 30_000,
+  LLM_MAX_CONCURRENT_TURN_CALLS: 64,
   ANSWER_COVERAGE_SHADOW_ASSESSOR_ENABLED: true,
   AGENT_BUNDLE_IMPORT_ORPHAN_AGE_MS: 15 * 60 * 1_000,
   PUBLIC_CHAT_RATE_LIMIT_WINDOW_MS: 60_000,
   PUBLIC_CHAT_SESSION_RATE_LIMIT_MAX_ATTEMPTS: 10,
+  PUBLIC_CHAT_SOURCE_RATE_LIMIT_MAX_ATTEMPTS: 120,
   PUBLIC_CHAT_SESSION_READ_RATE_LIMIT_MAX_ATTEMPTS: 120,
   PUBLIC_CHAT_GLOBAL_RATE_LIMIT_MAX_ATTEMPTS: 600,
   PUBLIC_VOICE_SESSION_START_RATE_LIMIT_MAX_ATTEMPTS: 3,
@@ -191,6 +193,8 @@ const createDependencies = () =>
       stop: vi.fn().mockResolvedValue(undefined),
     },
     closeApprovalResumeEffectJournal: vi.fn().mockResolvedValue(undefined),
+    conversationTurnCoordination: { shutdown: vi.fn().mockResolvedValue(undefined) },
+    notificationListener: { close: vi.fn().mockResolvedValue(undefined) },
     copilotRetentionWorker: {
       start: vi.fn(),
       stop: vi.fn(async () => {}),
@@ -303,6 +307,9 @@ describe("runtime startup", () => {
     expectCalledBefore(close, dependencies.realtimePublisherLifecycle.shutdown);
     expectCalledBefore(dependencies.realtimePublisherLifecycle.shutdown, dependencies.applicationModules.shutdownAll);
     expectCalledBefore(dependencies.applicationModules.shutdownAll, dependencies.connectorRegistry.shutdownAll);
+    expect(dependencies.conversationTurnCoordination.shutdown).toHaveBeenCalledOnce();
+    expectCalledBefore(dependencies.connectorRegistry.shutdownAll, dependencies.conversationTurnCoordination.shutdown);
+    expectCalledBefore(dependencies.conversationTurnCoordination.shutdown, dependencies.notificationListener.close);
   });
 
   it("starts the worker runtime without connector bootstrapping and fails fast on pending migrations", async () => {
@@ -381,6 +388,8 @@ describe("runtime startup", () => {
     expectCalledBefore(dependencies.credentialExpiryWarningLifecycle?.stop, dependencies.realtimePublisherLifecycle.shutdown);
     expectCalledBefore(dependencies.periodicTasksLifecycle?.stop, dependencies.realtimePublisherLifecycle.shutdown);
     expectCalledBefore(dependencies.realtimePublisherLifecycle.shutdown, dependencies.applicationModules.shutdownAll);
+    expect(dependencies.conversationTurnCoordination.shutdown).toHaveBeenCalledOnce();
+    expectCalledBefore(dependencies.actionDispatchJobRuntime.stop, dependencies.conversationTurnCoordination.shutdown);
   });
 
   it("starts the worker task runtime with only the internal task server", async () => {
@@ -416,6 +425,8 @@ describe("runtime startup", () => {
     expect(dependencies.applicationModules.shutdownAll).toHaveBeenCalledOnce();
     expectCalledBefore(close, dependencies.realtimePublisherLifecycle.shutdown);
     expectCalledBefore(dependencies.realtimePublisherLifecycle.shutdown, dependencies.applicationModules.shutdownAll);
+    expect(dependencies.conversationTurnCoordination.shutdown).toHaveBeenCalledOnce();
+    expectCalledBefore(close, dependencies.conversationTurnCoordination.shutdown);
   });
 
   // documentWorkerServer.ts (the production push-worker entrypoint) is the only caller that

@@ -4,16 +4,21 @@ import OpenAI from "openai";
 import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
 import {
   TurnPlanService,
-  buildTurnPlanResponseFormat,
   buildTurnPlanningPrompt,
-  estimateTurnPlanningPromptTokens,
+  estimateTurnPlanningContentTokens,
   parseTurnPlan,
   turnPlanDirectiveClassifications,
   type TurnPlanGatewayFactory,
   type TurnPlanRequest,
 } from "../../src/modules/chat/services/turnPlanService.js";
+import { buildTurnPlanResponseFormat } from "../../src/modules/chat/services/turnPlanWireFormat.js";
 import type { PageReadCapability } from "../../src/modules/chat/services/pageRead/pageReadDecision.js";
+import {
+  DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS,
+  DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS,
+} from "../../src/modules/settings/domain/retrievalSettings.js";
 import { CHAT_BEHAVIOR } from "../../src/shared/domain/behaviorConfig.js";
+import { loadPromptTemplate } from "../../src/shared/infra/prompts/promptLoader.js";
 
 // The fixed alias enum `buildTurnPlanResponseFormat` emits for `routineId`,
 // independent of this turn's actual candidate ids or count: it is bounded by
@@ -80,7 +85,7 @@ const history: MessageRecord[] = [];
 const request = (overrides: Partial<TurnPlanRequest> = {}): TurnPlanRequest => ({
   query: "How long is the refund window?",
   history,
-  routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0 }],
+  routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] }],
   directiveCandidates: [{ name: "refund-tone", condition: "when the customer asks for a refund" }],
   workspaceContext: { workspaceId: "w1" },
   usageContext: {
@@ -164,6 +169,27 @@ describe("parseTurnPlan", () => {
     expect(plan?.rewriteProposal).not.toHaveProperty("resolutionNote");
   });
 
+  it("still parses when subjectMentions is null (schema-less fallback contract)", () => {
+    const plan = parseTurnPlan(validPlanJson({
+      rewrite: {
+        subjectMentions: null,
+        resolutionNote: null,
+        rewrittenQuery: "What is the refund window?",
+        semanticQuery: "refund window duration",
+        lexicalQuery: "refund window",
+        queryShape: "policy_answer",
+        temporalQueryMode: "none",
+        retrievalSubqueries: [],
+        turnKind: "fresh_subject",
+        proposedActiveSubject: "refund window",
+        relatedEntities: [],
+        unresolved: false,
+        confidence: 0.9,
+      },
+    }), candidates);
+    expect(plan?.rewriteProposal?.proposedActiveSubject).toBe("refund window");
+  });
+
   it("still parses when resolutionNote is absent (schema-less fallback contract)", () => {
     const plan = parseTurnPlan(validPlanJson(), candidates);
     expect(plan).not.toBeNull();
@@ -238,6 +264,22 @@ describe("parseTurnPlan", () => {
   it("rejects an out-of-range confidence", () => {
     expect(
       parseTurnPlan(validPlanJson({ routineRankings: [{ routineId: "r1", confidence: 1.5 }] }), candidates),
+    ).toBeNull();
+  });
+
+  it("carries each ranking's verdict on what the message asks of the routine", () => {
+    for (const asks of ["routine", "information"] as const) {
+      const plan = parseTurnPlan(
+        validPlanJson({ routineRankings: [{ routineId: "r1", asks, confidence: 0.87, variables: [] }] }),
+        candidates,
+      );
+      expect(plan?.routineRankings).toEqual([{ routineId: "book-call", asks, confidence: 0.87 }]);
+    }
+  });
+
+  it("rejects a verdict outside the enum (whole-plan failure)", () => {
+    expect(
+      parseTurnPlan(validPlanJson({ routineRankings: [{ routineId: "r1", asks: "maybe", confidence: 0.5 }] }), candidates),
     ).toBeNull();
   });
 
@@ -570,7 +612,15 @@ describe("buildTurnPlanResponseFormat", () => {
     expect(variables.type).toBe("array");
     const pairItem = variables.items as Record<string, unknown>;
     expect(pairItem.required).toEqual(["field", "value"]);
-    expect(rankingItems.required).toEqual(["routineId", "confidence", "variables"]);
+    expect(rankingItems.required).toEqual(["routineId", "asks", "confidence", "variables"]);
+  });
+
+  it("asks what the message asks of each routine as a closed verdict, written before its confidence", () => {
+    const format = buildTurnPlanResponseFormat({ routineIds: ["book-call"], directiveNames: [] });
+    const rankingItems = (schemaProperty(format, "routineRankings")?.items ?? {}) as Record<string, unknown>;
+    const properties = rankingItems.properties as Record<string, Record<string, unknown>>;
+    expect(properties.asks).toEqual({ type: "string", enum: ["routine", "information"] });
+    expect(Object.keys(properties)).toEqual(["routineId", "asks", "confidence", "variables"]);
   });
 
   it("omits ranking/classification properties (and required entries) when a list is empty", () => {
@@ -595,10 +645,28 @@ describe("buildTurnPlanResponseFormat", () => {
     expect(format.schema.required).toContain("responseLanguageTag");
   });
 
-  it("orders rewrite properties and required derivation-first, resolutionNote before turnKind and proposedActiveSubject, before the resolved query fields", () => {
+  it("names what the turn is about and whether it asks about the assistant before it commits the route", () => {
+    const format = buildTurnPlanResponseFormat({ routineIds: [], directiveNames: [] });
+    const decisionOrder = ["intentTopic", "isIdentityQuestion", "route"];
+
+    expect(Object.keys(format.schema.properties as Record<string, unknown>).slice(0, 3)).toEqual(decisionOrder);
+    expect((format.schema.required as string[]).slice(0, 3)).toEqual(decisionOrder);
+    const { systemPrompt } = buildTurnPlanningPrompt({
+      query: "q",
+      history: [],
+      routineCandidates: [],
+      directiveCandidates: [],
+      today: "2026-11-30 (Monday)",
+    });
+    expect(systemPrompt).toContain('{"intentTopic":"string|null","isIdentityQuestion":false,"route":"retrieval|direct","rewrite":');
+    expect(systemPrompt).toMatch(/^intentTopic /m);
+  });
+
+  it("orders rewrite properties and required derivation-first, subjectMentions then resolutionNote before turnKind and proposedActiveSubject, before the resolved query fields", () => {
     const format = buildTurnPlanResponseFormat({ routineIds: [], directiveNames: [] });
     const rewrite = schemaProperty(format, "rewrite") as { properties: Record<string, unknown>; required: string[] };
     const expectedOrder = [
+      "subjectMentions",
       "resolutionNote",
       "turnKind",
       "proposedActiveSubject",
@@ -629,6 +697,16 @@ describe("buildTurnPlanResponseFormat", () => {
         dateTo: { type: "string" },
       },
     });
+  });
+
+  it("asks for the user's subject mentions as a string list, oldest first, before the subject is chosen", () => {
+    const format = buildTurnPlanResponseFormat({ routineIds: [], directiveNames: [] });
+    const rewrite = schemaProperty(format, "rewrite") as { properties: Record<string, Record<string, unknown>> };
+    expect(rewrite.properties.subjectMentions).toMatchObject({
+      type: "array",
+      items: { type: "string" },
+    });
+    expect(rewrite.properties.subjectMentions?.description).toContain("oldest first");
   });
 
   it("describes resolutionNote as a nullable string derivation scratch field", () => {
@@ -688,7 +766,7 @@ describe("buildTurnPlanningPrompt", () => {
 
   it("splits the request into standing rules, turn-specific rules, and the visitor's request", () => {
     const prompt = buildTurnPlanningPrompt(promptInput({
-      routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0 }],
+      routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] }],
       directiveCandidates: [{ name: "refund-tone", condition: "when the customer asks for a refund" }],
     }));
 
@@ -718,7 +796,7 @@ describe("buildTurnPlanningPrompt", () => {
         { role: "assistant", content: "Yes, within five days." } as MessageRecord,
       ],
       conversationSummary: "The buyer asked about shipping.",
-      routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0 }],
+      routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] }],
       directiveCandidates: [
         { name: "refund-tone", condition: "when the customer asks for a refund" },
         { name: "concierge", condition: "the visitor's cart is worth more than 100" },
@@ -799,17 +877,55 @@ describe("buildTurnPlanningPrompt", () => {
     expect(forward.systemPrompt.indexOf('"alpha"')).toBeLessThan(forward.systemPrompt.indexOf('"zeta"'));
   });
 
-  it("budgets the whole request, standing rules and visitor request together", () => {
-    const input = promptInput();
-    const prompt = buildTurnPlanningPrompt(input);
+  describe("what the turn brings to the planner prompt", () => {
+    const noContent = { query: "", history: [] as MessageRecord[], routineCandidates: [], directiveCandidates: [] };
+    const emptyRoutine = { routineId: "r", title: "", triggerSummary: "", priority: 0, slotLines: [] };
+    const words = "w".repeat(4_000);
 
-    expect(estimateTurnPlanningPromptTokens(input))
-      .toBeGreaterThanOrEqual(Math.ceil((prompt.systemPrompt.length + prompt.prompt.length) / 4));
+    const contentKinds: Array<[string, Partial<Parameters<typeof estimateTurnPlanningContentTokens>[0]>]> = [
+      ["the latest question", { query: words }],
+      ["the conversation", { history: [{ role: "user", content: words } as MessageRecord] }],
+      ["the rolling summary", { conversationSummary: words }],
+      ["authored semantic rewrite guidance", { semanticRewriteInstructions: words }],
+      ["authored lexical rewrite guidance", { lexicalRewriteInstructions: words }],
+      ["a routine trigger", { routineCandidates: [{ ...emptyRoutine, triggerSummary: words }] }],
+      ["a routine variable", { routineCandidates: [{ ...emptyRoutine, slotLines: [words] }] }],
+      ["a directive condition", { directiveCandidates: [{ name: "", condition: words }] }],
+      ["the custom instruction", { quickReplyLane: { standingInstructions: { customInstruction: words, directives: [] } } }],
+      ["a standing directive", { quickReplyLane: { standingInstructions: { directives: [{ name: "", action: words }] } } }],
+    ];
+
+    it.each(contentKinds)("counts %s at its own length and nothing around it", (_name, overrides) => {
+      expect(estimateTurnPlanningContentTokens({ ...noContent, pageReadCapability, ...overrides })).toBe(words.length / 4);
+    });
+
+    it("counts the visitor context only on a turn whose prompt renders it", () => {
+      const visitorContext = { note: words };
+      const withCondition = { ...noContent, directiveCandidates: [{ name: "", condition: "" }], visitorContext };
+
+      expect(estimateTurnPlanningContentTokens(withCondition)).toBe(Math.ceil(JSON.stringify(visitorContext).length / 4));
+      expect(estimateTurnPlanningContentTokens({ ...noContent, visitorContext })).toBe(0);
+    });
+
+    it("counts the system default rewrite guidance as none, as stored or as a saved form collapses it", () => {
+      const collapsed = (guidance: string) => guidance.trim().replace(/\s+/g, " ");
+
+      expect(estimateTurnPlanningContentTokens({
+        ...noContent,
+        semanticRewriteInstructions: DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS,
+        lexicalRewriteInstructions: DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS,
+      })).toBe(0);
+      expect(estimateTurnPlanningContentTokens({
+        ...noContent,
+        semanticRewriteInstructions: collapsed(DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS),
+        lexicalRewriteInstructions: collapsed(DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS),
+      })).toBe(0);
+    });
   });
 
   it("renders routine, directive, and decision-independence sections only with candidates", () => {
     const withBoth = rendered(promptInput({
-      routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0 }],
+      routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] }],
       directiveCandidates: [{ name: "refund-tone", condition: "when the customer asks for a refund" }],
     }));
     expect(withBoth).toContain("Routine Ranking Rules");
@@ -825,11 +941,43 @@ describe("buildTurnPlanningPrompt", () => {
     }
   });
 
+  // #1927: the rewrite guidance reduces a question to the item it names, which is right for a
+  // search and wrong for a ranking, so the rankings read the user's own words, and each says
+  // whether running the routine is how the user gets what they ask for.
+  it("ranks routines on what the message asks, kept apart from the rewrite guidance", () => {
+    const prompt = buildTurnPlanningPrompt(promptInput({
+      lexicalRewriteInstructions: "Named item: the lexical query is the item's name.",
+      routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] }],
+    }));
+    const suffix = prompt.reusableInputBoundary?.dynamicSystemSuffix ?? "";
+    const independence = suffix.slice(suffix.indexOf("Decision Independence"), suffix.indexOf("Routine Ranking Rules"));
+    const rankingRules = suffix.slice(suffix.indexOf("Routine Ranking Rules"), suffix.indexOf("Output Shape Rules"));
+
+    expect(independence).toMatch(/rewrite guidance/i);
+    expect(independence).toContain("routineRankings");
+    // The staged ranker and the package default read the same verdict rule (#1927).
+    expect(rankingRules).toContain(`\nasks: ${loadPromptTemplate("chat/routine-ranking-asks.md")}\n`);
+    expect(rankingRules).toContain('"routine"');
+    expect(rankingRules).toContain('"information"');
+    expect(rankingRules.indexOf("asks: ")).toBeLessThan(rankingRules.indexOf("confidence: "));
+  });
+
+  it("lists a candidate's declared slot keys, and omits the line for one that declares none", () => {
+    const text = rendered(promptInput({
+      routineCandidates: [
+        { routineId: "match", title: "Match", triggerSummary: "wants a match", priority: 0, slotLines: ["- region (text): where", "- budget (number)"] },
+        { routineId: "plain", title: "Plain", triggerSummary: "wants plain", priority: 0, slotLines: [] },
+      ],
+    }));
+    expect(text).toContain("Variable keys:\n- region (text): where\n- budget (number)");
+    expect(text.match(/Variable keys:/g)).toHaveLength(1);
+  });
+
   it("renders routine candidates with positional aliases, in prefilter score order, never the real id", () => {
     const prompt = rendered(promptInput({
       routineCandidates: [
-        { routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0 },
-        { routineId: "cancel-order", title: "Cancel an order", triggerSummary: "wants to cancel", priority: 0 },
+        { routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] },
+        { routineId: "cancel-order", title: "Cancel an order", triggerSummary: "wants to cancel", priority: 0, slotLines: [] },
       ],
     }));
 
@@ -843,13 +991,13 @@ describe("buildTurnPlanningPrompt", () => {
   it("gives the same alias to the same candidate position whatever this turn's candidate subset", () => {
     const first = buildTurnPlanningPrompt(promptInput({
       routineCandidates: [
-        { routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0 },
-        { routineId: "cancel-order", title: "Cancel an order", triggerSummary: "wants to cancel", priority: 0 },
+        { routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] },
+        { routineId: "cancel-order", title: "Cancel an order", triggerSummary: "wants to cancel", priority: 0, slotLines: [] },
       ],
     }));
     const second = buildTurnPlanningPrompt(promptInput({
       routineCandidates: [
-        { routineId: "refund-policy", title: "Refund policy", triggerSummary: "asks about refunds", priority: 0 },
+        { routineId: "refund-policy", title: "Refund policy", triggerSummary: "asks about refunds", priority: 0, slotLines: [] },
       ],
     }));
 
@@ -906,20 +1054,20 @@ describe("buildTurnPlanningPrompt", () => {
 
   it("renders a compact output shape so schema-less compatible providers still have a JSON contract", () => {
     const prompt = rendered(promptInput({
-      routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0 }],
+      routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] }],
       directiveCandidates: [{ name: "refund-tone", condition: "when the customer asks for a refund" }],
     }));
     expect(prompt).toContain("Output Shape Rules");
     expect(prompt).toContain("Do not wrap in markdown fences");
-    expect(prompt).toContain('"routineRankings":[{"routineId":"string","confidence":0.0,"variables":[{"field":"string","value":"string"}]}]');
+    expect(prompt).toContain('"routineRankings":[{"routineId":"string","asks":"routine|information","confidence":0.0,"variables":[{"field":"string","value":"string"}]}]');
     expect(prompt).toContain('"directiveClassifications":[{"name":"string","matched":false,"confidence":0.0}]');
     expect(prompt).toContain("field/value pairs");
   });
 
-  it("orders the fallback rewrite shape resolutionNote-first, matching the provider schema", () => {
+  it("orders the fallback rewrite shape subjectMentions-first, matching the provider schema", () => {
     const prompt = rendered(promptInput());
     expect(prompt).toContain(
-      '"rewrite":{"resolutionNote":"string|null","turnKind":"fresh_subject|referential_followup|referential_relation|explicit_recenter|comparative|ambiguous","proposedActiveSubject":"string|null","relatedEntities":["string"],"rewrittenQuery":"string","semanticQuery":"string","lexicalQuery":"string","queryShape":"definition_lookup|event_date_lookup|policy_answer|exploratory_summary|follow_up_grounding|default_hybrid|general_grounding","temporalQueryMode":"none|listing|topic_refinement","requestedDateRange":{"dateFrom":"YYYY-MM-DD","dateTo":"YYYY-MM-DD"}|null,"retrievalSubqueries":[{"label":"string","semanticQuery":"string","lexicalQuery":"string","reason":"string|null"}],"unresolved":false,"confidence":0.95}',
+      '"rewrite":{"subjectMentions":["string"],"resolutionNote":"string|null","turnKind":"fresh_subject|referential_followup|narrowing_followup|referential_relation|explicit_recenter|comparative|ambiguous","proposedActiveSubject":"string|null","relatedEntities":["string"],"rewrittenQuery":"string","semanticQuery":"string","lexicalQuery":"string","queryShape":"definition_lookup|event_date_lookup|policy_answer|exploratory_summary|follow_up_grounding|default_hybrid|general_grounding","temporalQueryMode":"none|listing|topic_refinement","requestedDateRange":{"dateFrom":"YYYY-MM-DD","dateTo":"YYYY-MM-DD"}|null,"retrievalSubqueries":[{"label":"string","semanticQuery":"string","lexicalQuery":"string","reason":"string|null"}],"unresolved":false,"confidence":0.95}',
     );
     expect(prompt).toContain("resolutionNote");
   });
@@ -1075,17 +1223,18 @@ describe("TurnPlanService", () => {
     expect(plan).toBeNull();
   });
 
-  it("classifies a provider failure through the optional onFailure sink, without changing the null fallback", async () => {
+  it("hands a provider failure, classified and as thrown, to the onFailure sink, without changing the null fallback", async () => {
+    // A real OpenAI SDK error — what client.complete actually throws in production.
+    const providerError = new OpenAI.NotFoundError(404, { code: "DeploymentNotFound" }, "message", new Headers());
     const client = {
       complete: vi.fn(async () => {
-        // A real OpenAI SDK error — what client.complete actually throws in production.
-        throw new OpenAI.NotFoundError(404, { code: "DeploymentNotFound" }, "message", new Headers());
+        throw providerError;
       }),
     };
     const onFailure = vi.fn();
     const plan = await new TurnPlanService(factory(client)).plan(request(), onFailure);
     expect(plan).toBeNull();
-    expect(onFailure).toHaveBeenCalledWith({ kind: "model_unavailable", status: 404, code: "DeploymentNotFound" });
+    expect(onFailure).toHaveBeenCalledWith({ kind: "model_unavailable", status: 404, code: "DeploymentNotFound" }, providerError);
   });
 
   it("never calls onFailure for malformed (non-provider) output — parsing fails without throwing", async () => {
@@ -1097,11 +1246,12 @@ describe("TurnPlanService", () => {
   });
 
   it("calls onFailure with a null classification when a thrown error has no provider shape", async () => {
-    const client = { complete: vi.fn(async () => { throw new Error("boom"); }) };
+    const boom = new Error("boom");
+    const client = { complete: vi.fn(async () => { throw boom; }) };
     const onFailure = vi.fn();
     const plan = await new TurnPlanService(factory(client)).plan(request(), onFailure);
     expect(plan).toBeNull();
-    expect(onFailure).toHaveBeenCalledWith(null);
+    expect(onFailure).toHaveBeenCalledWith(null, boom);
   });
 
   it("never calls onFailure when the plan resolves successfully", async () => {
@@ -1144,7 +1294,7 @@ describe("TurnPlanService", () => {
     await expect(service.plan(request(), onFailure, onTimeout)).resolves.toBeNull();
     expect(onTimeout).toHaveBeenCalledOnce();
     // The abort error itself carries no provider shape, same as any other abort.
-    expect(onFailure).toHaveBeenCalledWith(null);
+    expect(onFailure).toHaveBeenCalledWith(null, expect.any(Error));
   });
 
   it("propagates an external abort into the gateway call without rejecting", async () => {

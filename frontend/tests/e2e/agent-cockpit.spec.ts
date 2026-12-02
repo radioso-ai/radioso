@@ -23,6 +23,12 @@ const testChatComposer = (page: Page) => page.getByPlaceholder(testChatComposerP
 const testChatMenuItem = (page: Page, label: string) =>
   page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: label })
 
+const openBuildFromSidebar = (page: Page) =>
+  page.locator('[data-sidebar="sidebar"]').getByRole('link', { name: /^Build/ }).click()
+
+const openTestFromSidebar = (page: Page) =>
+  page.locator('[data-sidebar="sidebar"]').getByRole('link', { name: 'Test', exact: true }).click()
+
 const clickTestChatAction = async (page: Page, label: string) => {
   await page.getByRole('button', { name: 'Test chat actions', exact: true }).click()
   await testChatMenuItem(page, label).click()
@@ -78,7 +84,13 @@ type CockpitMockOptions = {
   retainedSideIds?: string[]
   greetingBySide?: string[]
   assistantDefaultLocale?: string
-  contextVariables?: Array<{ id: string; name: string; description: string | null; valueType: 'string' | 'json' }>
+  contextVariables?: Array<{
+    id: string
+    name: string
+    description: string | null
+    valueType: 'string' | 'json' | 'enum'
+    options?: Array<{ key: string; label: string; description: string | null; archived: boolean }>
+  }>
   enabledContextVariableIds?: string[]
   failFirstPublish?: boolean
   failEvalCase?: boolean
@@ -250,9 +262,11 @@ async function installCockpitMocks(page: Page, options: CockpitMockOptions = {})
           return `data: ${JSON.stringify(partial)}\n\ndata: ${JSON.stringify({ type: 'side_failed', executionId: testExecutionFixtureId(body.executionGeneration), generation: body.executionGeneration, sideId: currentSideId, code: 'runner_failed', retryable: true, turnId: body.turnId, attemptId: body.attemptId })}\n\n`
         }
         attempts.push({ sideId: currentSideId, turnId: body.turnId, attemptId: body.attemptId, fence: 1, state: 'completed', createdAt: nowIso, updatedAt: nowIso })
+        // The side stores the turn's message under the id the turn's trace names it by.
+        const userMessageId = options.turnTrace?.spine.stages.find((stage) => stage.kind === 'message')?.outputs?.eventId as string | undefined
         if (activeSide) {
           activeSide.history = [...(activeSide.history ?? []),
-            { turnId: body.turnId, role: 'user', content: route.request().postDataJSON().message, attemptId: body.attemptId, createdAt: nowIso },
+            { turnId: body.turnId, role: 'user', content: route.request().postDataJSON().message, ...(userMessageId ? { messageId: userMessageId } : {}), attemptId: body.attemptId, createdAt: nowIso },
             { turnId: body.turnId, role: 'assistant', content: answer, messageId: `message-${index}`, turnTrace: options.turnTrace, attemptId: body.attemptId, createdAt: nowIso },
           ]
           activeSide.state = 'completed'
@@ -260,7 +274,8 @@ async function installCockpitMocks(page: Page, options: CockpitMockOptions = {})
         // Streamed in two chunks, the second with a raw citation anchor the stored answer drops.
         const deltas = [answer.slice(0, 2), `${answer.slice(2)} [[1]]`].map((delta) => ({ type: 'message_delta', executionId: testExecutionFixtureId(body.executionGeneration), generation: body.executionGeneration, sideId: currentSideId, delta, turnId: body.turnId, attemptId: body.attemptId }))
         const done = { type: 'side_completed', executionId: testExecutionFixtureId(body.executionGeneration), generation: body.executionGeneration, sideId: currentSideId, messageId: `message-${index}`, answer, turnId: body.turnId, attemptId: body.attemptId, ...(options.turnTrace ? { turnTrace: options.turnTrace } : {}) }
-        return [...deltas, done].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+        const started = { type: 'side_started', executionId: testExecutionFixtureId(body.executionGeneration), generation: body.executionGeneration, sideId: currentSideId, turnId: body.turnId, attemptId: body.attemptId, ...(userMessageId ? { userMessageId } : {}) }
+        return [started, ...deltas, done].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
       }).join('')
     await route.fulfill({ contentType: 'text/event-stream', body: responseEvents })
   })
@@ -315,7 +330,7 @@ async function installCockpitMocks(page: Page, options: CockpitMockOptions = {})
       enabledContextVariableIds: options.enabledContextVariableIds ?? [],
       scope: { customInstructions: true, directives: true, routines: true, contextVariableEnablements: true },
       dependencyWarnings: [{ code: 'routine_reference', message: 'One routine is pinned.' }],
-      scopedChanges: { customInstruction: { before: 'Old', after: 'New', changed: true }, directives: [{ id: 'directive-1', change: 'changed', before: { name: 'Welcome directive', content: 'Old direction' }, after: { name: 'Welcome directive', content: 'New direction' } }], routines: [{ definitionId: 'routine-1', change: 'changed', before: { name: 'Order lookup', steps: ['old'] }, after: { name: 'Order lookup', steps: ['new'] } }], contextVariableEnablements: [{ contextVariableId: 'tier', change: 'added' }], greeting: { before: { exactWordsEnabled: false, exactContent: null }, after: { exactWordsEnabled: true, exactContent: { chips: [], variants: [{ locale: 'en', body: 'Welcome aboard!', chipLabels: {} }] } }, changed: true } },
+      scopedChanges: { customInstruction: { before: 'Old', after: 'New', changed: true }, directives: [{ id: 'directive-1', change: 'changed', before: { name: 'Welcome directive', content: 'Old direction' }, after: { name: 'Welcome directive', content: 'New direction' } }], routines: [{ definitionId: 'routine-1', change: 'changed', before: { name: 'Order lookup', steps: ['old'] }, after: { name: 'Order lookup', steps: ['new'] } }], contextVariableEnablements: [{ contextVariableId: 'tier', change: 'added' }], agentSkills: [], greeting: { before: { exactWordsEnabled: false, exactContent: null }, after: { exactWordsEnabled: true, exactContent: { chips: [], variants: [{ locale: 'en', body: 'Welcome aboard!', chipLabels: {} }] } }, changed: true } },
     } } })
   })
   await page.route(new RegExp(`/backend/api/v1/agents/${defaultAgentId}/revisions/${publishedId}$`), async (route) => {
@@ -325,7 +340,7 @@ async function installCockpitMocks(page: Page, options: CockpitMockOptions = {})
       enabledContextVariableIds: [],
       scope: { customInstructions: true, directives: true, routines: true, contextVariableEnablements: true },
       dependencyWarnings: [],
-      scopedChanges: { customInstruction: { before: 'Old', after: 'Old', changed: false }, directives: [], routines: [], contextVariableEnablements: [], greeting: { before: { exactWordsEnabled: false, exactContent: null }, after: { exactWordsEnabled: true, exactContent: { chips: [], variants: [{ locale: 'en', body: 'Welcome aboard!', chipLabels: {} }] } }, changed: true } },
+      scopedChanges: { customInstruction: { before: 'Old', after: 'Old', changed: false }, directives: [], routines: [], contextVariableEnablements: [], agentSkills: [], greeting: { before: { exactWordsEnabled: false, exactContent: null }, after: { exactWordsEnabled: true, exactContent: { chips: [], variants: [{ locale: 'en', body: 'Welcome aboard!', chipLabels: {} }] } }, changed: true } },
     } } })
   })
   await page.route(new RegExp(`/backend/api/v1/agents/${defaultAgentId}/revisions/${candidateId}/publish$`), async (route) => {
@@ -360,7 +375,7 @@ test('uses an explicit eval selection and sends the exact candidate and cases', 
   await expect(runEvals).toBeEnabled()
   await runEvals.click()
 
-  await expect(page.getByRole('columnheader', { name: evalCandidate.label, exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: /^Draft(?!.*T00:00:00)/ })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'Passed Completed · Current' })).toBeVisible()
   expect(requestBodies).toContainEqual({ revisionIds: [candidateId], caseIds: [caseId], testValues: [], mode: 'full_assistant', executionPolicy: 'safe_test' })
 })
@@ -394,10 +409,9 @@ test('accepts a revision eval retry after returning to cached evidence', async (
   await expect(page.getByRole('button', { name: 'Retry case' })).toBeVisible()
   await page.keyboard.press('Escape')
 
-  const cockpit = page.getByRole('navigation', { name: 'Agent cockpit' })
-  await cockpit.getByRole('tab', { name: 'Profile', exact: true }).click()
+  await openBuildFromSidebar(page)
   await expect(page.getByRole('heading', { name: 'Profile', level: 1, exact: true })).toBeVisible()
-  await cockpit.getByRole('tab', { name: 'Test Chat', exact: true }).click()
+  await openTestFromSidebar(page)
   await clickTestChatAction(page, 'Evals')
   await page.getByRole('button', { name: 'Retry case' }).click()
 
@@ -418,10 +432,21 @@ test('uses named typed values from the immutable selected revision', async ({ pa
   const requestBodies: unknown[] = []
   await installCockpitMocks(page, {
     requestBodies,
-    enabledContextVariableIds: ['tier', 'cart'],
+    enabledContextVariableIds: ['tier', 'cart', 'topic'],
     contextVariables: [
       { id: 'tier', name: 'Customer tier', description: 'Current account tier', valueType: 'string' },
       { id: 'cart', name: 'Cart', description: 'Active basket', valueType: 'json' },
+      {
+        id: 'topic',
+        name: 'Topic',
+        description: 'What the conversation is about',
+        valueType: 'enum',
+        options: [
+          { key: 'billing', label: 'Billing', description: null, archived: false },
+          { key: 'shipping', label: 'Shipping', description: null, archived: false },
+          { key: 'legacy_returns', label: 'Old returns', description: null, archived: true },
+        ],
+      },
     ],
   })
   await page.goto(testUrl)
@@ -431,12 +456,18 @@ test('uses named typed values from the immutable selected revision', async ({ pa
   await expect(contextDialog.getByLabel('Cart')).toBeVisible()
   await contextDialog.getByLabel('Customer tier').fill('enterprise')
   await contextDialog.getByLabel('Cart').fill('{"items":2}')
+  // A Choice sample is picked from the active options by label and sent as its key.
+  await contextDialog.getByLabel('Topic').click()
+  await expect(page.getByRole('option', { name: 'Old returns' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Billing' }).click()
+  await expect(contextDialog.getByLabel('Topic')).toHaveText('Billing')
   await page.keyboard.press('Escape')
   await testChatComposer(page).fill('Typed values')
   await page.getByRole('button', { name: 'Send' }).click()
   expect(requestBodies).toContainEqual(expect.objectContaining({ testValues: [
     { contextVariableId: 'tier', value: 'enterprise' },
     { contextVariableId: 'cart', value: { items: 2 } },
+    { contextVariableId: 'topic', value: 'billing' },
   ] }))
 })
 
@@ -1004,18 +1035,19 @@ test('walks Back and Forward through two history-opened tests and the history vi
   await expect(page).toHaveURL(new RegExp(`testExecution=${idB}`))
 })
 
-test('New chat then Back returns to the test left behind', async ({ page }) => {
-  const idA = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
-  const savedA = {
-    id: idA, generation: 1, mode: 'single', state: 'completed', createdAt: nowIso,
+const testLeftBehindId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+
+const openTestLeftBehind = async (page: Page) => {
+  const saved = {
+    id: testLeftBehindId, generation: 1, mode: 'single', state: 'completed', createdAt: nowIso,
     skillEffects: 'suppressed', turnCount: 1, firstMessage: 'Question before New chat',
     sides: [{ id: 'side-c', revision: published, conversationId: 'conversation-c', state: 'completed', retryable: false }],
   }
   await installCockpitMocks(page, {
-    executionHistory: [savedA],
+    executionHistory: [saved],
     executionDetail: {
-      ...savedA, testValues: [],
-      sides: [{ ...savedA.sides[0], history: [{ turnId: 'turn-c', role: 'user', content: 'Answer before New chat', attemptId: 'attempt-c', createdAt: nowIso }] }],
+      ...saved, testValues: [],
+      sides: [{ ...saved.sides[0], history: [{ turnId: 'turn-c', role: 'user', content: 'Answer before New chat', attemptId: 'attempt-c', createdAt: nowIso }] }],
       attempts: [],
     },
   })
@@ -1023,7 +1055,11 @@ test('New chat then Back returns to the test left behind', async ({ page }) => {
   await clickTestChatAction(page, 'Conversation history')
   await page.getByRole('button', { name: 'Open', exact: true }).click()
   await expect(page.getByText('Answer before New chat', { exact: true })).toBeVisible()
-  await expect(page).toHaveURL(new RegExp(`testExecution=${idA}`))
+  await expect(page).toHaveURL(new RegExp(`testExecution=${testLeftBehindId}`))
+}
+
+test('New chat then Back returns to the test left behind', async ({ page }) => {
+  await openTestLeftBehind(page)
 
   await clickTestChatAction(page, 'New chat')
   await expect(page).not.toHaveURL(/testExecution=/)
@@ -1031,7 +1067,20 @@ test('New chat then Back returns to the test left behind', async ({ page }) => {
 
   await page.goBack()
   await expect(page.getByText('Answer before New chat', { exact: true })).toBeVisible()
-  await expect(page).toHaveURL(new RegExp(`testExecution=${idA}`))
+  await expect(page).toHaveURL(new RegExp(`testExecution=${testLeftBehindId}`))
+})
+
+test('Back pressed before New chat has rendered its entry still returns to the test left behind', async ({ page }) => {
+  await openTestLeftBehind(page)
+
+  await page.getByRole('button', { name: 'Test chat actions', exact: true }).click()
+  // Back in the same task as New chat reaches the router before New chat's own entry renders.
+  await testChatMenuItem(page, 'New chat').evaluate((item: HTMLElement) => {
+    item.click()
+    window.history.back()
+  })
+  await expect(page.getByText('Answer before New chat', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`testExecution=${testLeftBehindId}`))
 })
 
 test('retaining a comparison side writes the retained test\'s own id into the URL', async ({ page }) => {
@@ -1334,7 +1383,7 @@ test('saves the mounted dirty editor before lazily starting a private test', asy
   })
   await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-profile`)
   await page.locator('#assistantAnswerInstruction').fill('Save this private instruction before testing.')
-  await page.getByRole('tab', { name: 'Test Chat' }).click()
+  await openTestFromSidebar(page)
   await testChatComposer(page).fill('Does the saved draft answer?')
   await expect(page.getByRole('button', { name: 'Save draft & send' })).toBeEnabled()
   await page.getByRole('button', { name: 'Save draft & send' }).click()
@@ -1363,7 +1412,7 @@ test('saves a dirty greeting wording before lazily starting a private test, and 
   await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-profile`)
   await page.getByRole('group', { name: 'Greeting wording' }).getByText('Exact words').click()
   await page.getByLabel(/^Greeting text/).fill('Save this greeting before testing.')
-  await page.getByRole('tab', { name: 'Test Chat' }).click()
+  await openTestFromSidebar(page)
   await testChatComposer(page).fill('Does the saved greeting apply?')
 
   await page.getByRole('button', { name: 'Save draft & send' }).click()
@@ -1395,7 +1444,7 @@ test('does not start a private execution when the mounted draft save fails', asy
   })
   await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-profile`)
   await page.locator('#assistantAnswerInstruction').fill('This save fails.')
-  await page.getByRole('tab', { name: 'Test Chat' }).click()
+  await openTestFromSidebar(page)
   await testChatComposer(page).fill('Keep this message')
   await page.getByRole('button', { name: 'Save draft & send' }).click()
 
@@ -1419,7 +1468,7 @@ test('fences a delayed draft save after New chat before it can create an executi
   })
   await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-profile`)
   await page.locator('#assistantAnswerInstruction').fill('Save slowly.')
-  await page.getByRole('tab', { name: 'Test Chat' }).click()
+  await openTestFromSidebar(page)
   await testChatComposer(page).fill('Do not send this')
   await page.getByRole('button', { name: 'Save draft & send' }).click()
   await draftSaveRequest
@@ -1569,22 +1618,24 @@ test('retries a timed-out publication with the same frozen command', async ({ pa
   expect(publishBodies[1]).toEqual(publishBodies[0])
 })
 
-test('keeps channels outside the cockpit tab roster while preserving deep links', async ({ page }) => {
+test('keeps Test and Channels outside the Build tab bar while preserving deep links', async ({ page }) => {
   await installCockpitMocks(page)
   await page.goto(testUrl)
+  // Test chat has no tab bar: it is its own row in the agent menu.
+  await expect(page.getByRole('navigation', { name: 'Agent cockpit' })).toHaveCount(0)
+  const sidebar = page.locator('[data-sidebar="sidebar"]')
+  await sidebar.getByRole('link', { name: /^Build/ }).click()
   const cockpit = page.getByRole('navigation', { name: 'Agent cockpit' })
-  await expect(cockpit.getByRole('tab')).toHaveText(['Test Chat', 'Profile', 'Directives', 'Routines', 'Skills', 'Context'])
-  await page.getByRole('tab', { name: 'Profile' }).click()
-  await expect(page).toHaveURL(/tab=behavior&anchor=assistant-profile/)
+  await expect(cockpit.getByRole('tab')).toHaveText(['Profile', 'Directives', 'Routines', 'Skills', 'Attributes'])
+  await expect(page).toHaveURL(/anchor=assistant-profile/)
   await expect(page.getByRole('heading', { name: 'Profile', level: 1, exact: true })).toBeVisible()
   await expect(page.getByText('Draft changes')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Review & publish' })).toBeVisible()
-  const sidebar = page.locator('[data-sidebar="sidebar"]')
-  await sidebar.getByRole('button', { name: 'Channels', exact: true }).click()
-  await sidebar.getByText('Manage channels', { exact: true }).click()
+  await sidebar.getByRole('link', { name: /^Channels/ }).click()
   await expect(page).toHaveURL(/tab=channels(?:&|$)/)
   await expect(page.getByRole('navigation', { name: 'Agent cockpit' })).toHaveCount(0)
-  await sidebar.getByRole('button', { name: 'New agent', exact: true }).click()
+  await sidebar.getByRole('button', { name: 'Marta' }).click()
+  await page.getByRole('menuitem', { name: 'New agent' }).click()
   await expect(page.getByRole('heading', { name: 'Create agent', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Create manually', exact: true })).toBeVisible()
   await expect(page.getByTestId('create-agent-import-option')).toBeVisible()
@@ -1627,18 +1678,17 @@ test('leaves a routine detail when navigating to cockpit and channel sections', 
   await expectRoutineDetail()
   const cockpit = page.getByRole('navigation', { name: 'Agent cockpit' })
   await cockpit.getByRole('tab', { name: 'Profile', exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}\\?tab=behavior&anchor=assistant-profile$`))
+  await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}\\?anchor=assistant-profile$`))
 
   await page.goto(routineUrl)
   await expectRoutineDetail()
-  await page.getByRole('navigation', { name: 'Agent cockpit' }).getByRole('tab', { name: 'Test Chat', exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}$`))
+  await openTestFromSidebar(page)
+  await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}\\?tab=chat$`))
 
   await page.goto(routineUrl)
   await expectRoutineDetail()
   const sidebar = page.locator('[data-sidebar="sidebar"]')
-  await sidebar.getByRole('button', { name: 'Channels', exact: true }).click()
-  await sidebar.getByText('Manage channels', { exact: true }).click()
+  await sidebar.getByRole('link', { name: /^Channels/ }).click()
   await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}\\?tab=channels$`))
   await expect(page.getByRole('heading', { name: 'Channels', level: 1, exact: true })).toBeVisible()
 })
@@ -1651,7 +1701,7 @@ test('tests a routine draft in the agent Test Chat', async ({ page }) => {
   const testDraft = page.getByRole('button', { name: 'Test', exact: true })
   await expect(testDraft).toBeEnabled()
   await testDraft.click()
-  await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}$`))
+  await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}\\?tab=chat$`))
   await expect(testChatComposer(page)).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Revision 1' })).toHaveText('Draft')
 })
@@ -1673,7 +1723,7 @@ test('flushes a pending autosave before Test draft navigates away', async ({ pag
   await expect(testDraft).toBeEnabled()
   await testDraft.click()
 
-  await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}$`))
+  await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}\\?tab=chat$`))
   await expect(testChatComposer(page)).toBeVisible()
 
   await expect.poll(() => routineUpdates.filter((update) => update.method === 'PATCH').at(-1))
@@ -1693,24 +1743,27 @@ test('withholds the routine draft test while the routine is disabled', async ({ 
   await expect(testDraft).toHaveAttribute('title', 'Enable this routine to test it.')
 })
 
-test('opens published agent versions from the Test Chat overflow menu', async ({ page }) => {
+test('opens published agent versions from the Versions link beside Publish on Test and on Build', async ({ page }) => {
   await installCockpitMocks(page)
   await page.goto(testUrl)
-  await page.getByRole('button', { name: 'Test chat actions', exact: true }).click()
-  await testChatMenuItem(page, 'Agent versions').click()
+  await page.getByRole('link', { name: 'Versions', exact: true }).click()
 
   await expect(page.getByRole('heading', { name: 'Agent versions', level: 1, exact: true })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'v4', exact: true })).toBeVisible()
-  await expect(page.getByRole('navigation', { name: 'Agent cockpit' }).getByRole('tab', { name: 'Test Chat', exact: true })).toHaveAttribute('tabindex', '0')
+  await expect(page.getByRole('navigation', { name: 'Agent cockpit' }).getByRole('tab').first()).toHaveAttribute('tabindex', '0')
   await page.getByRole('button', { name: 'View changes', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('v4 changes')
   await expect(page.getByRole('dialog')).toContainText('greeting')
   await expect(page.getByRole('dialog')).toContainText('en: Welcome aboard!')
   await page.getByRole('button', { name: 'Close', exact: true }).click()
 
-  await page.getByRole('navigation', { name: 'Agent cockpit' }).getByRole('tab', { name: 'Test Chat', exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}$`))
+  await openTestFromSidebar(page)
+  await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/agents/${defaultAgentId}\\?tab=chat$`))
   await expect(page.getByRole('heading', { name: 'Agent versions', level: 1, exact: true })).toHaveCount(0)
+
+  await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-directives`)
+  await page.getByRole('link', { name: 'Versions', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Agent versions', level: 1, exact: true })).toBeVisible()
 })
 
 test('keeps a deep-linked mobile tab visible and supports roving keyboard focus', async ({ page }) => {
@@ -1718,7 +1771,7 @@ test('keeps a deep-linked mobile tab visible and supports roving keyboard focus'
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-context-variables`)
   const cockpit = page.getByRole('navigation', { name: 'Agent cockpit' })
-  const context = cockpit.getByRole('tab', { name: 'Context' })
+  const context = cockpit.getByRole('tab', { name: 'Attributes' })
   await expect(context).toBeInViewport()
   await context.focus()
   await page.keyboard.press('ArrowLeft')
@@ -1794,13 +1847,18 @@ test('opens a trace-backed Test Chat reply in debug before opening its flow', as
   await expect(page.getByText('Direct reply', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Flow', exact: true }).click()
   await expect(page.getByText('Turn flow', { exact: true })).toBeVisible()
+  // The flow opens on the message the operator typed, which the reply never stands in for.
+  const stageDetail = page.getByTestId('turn-flow-stage-detail')
+  await expect(stageDetail.getByText('Show the test turn flow', { exact: true })).toBeVisible()
+  await expect(stageDetail.getByText('A fenced answer.', { exact: true })).toHaveCount(0)
+  // The Message node finds that message by the id the turn's trace names it by.
+  await expect(page.getByTestId('rf__node-input:message')).toContainText('Show the test turn flow')
 
   // The coverage verdict head (#1260) is its own Flow node, sequenced ahead of
   // the outcome. A positional click can land on a neighbouring node in the
   // small test viewport, so dispatch directly on the node element (React Flow's
   // onNodeClick listener).
   await page.getByTestId('rf__node-spine:answer_coverage_head').dispatchEvent('click')
-  const stageDetail = page.getByTestId('turn-flow-stage-detail')
   await expect(stageDetail.getByText('Coverage verdict', { exact: true })).toBeVisible()
   await expect(stageDetail.getByTestId('answer-coverage-diagnostics')).toContainText('Answered')
 
@@ -1843,8 +1901,7 @@ test('captures the populated comparison cockpit at desktop and mobile widths', a
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Toggle Sidebar' }).click()
   const sidebar = page.locator('[data-sidebar="sidebar"]')
-  await sidebar.getByRole('button', { name: 'Channels', exact: true }).click()
-  await expect(sidebar.getByText('Manage channels', { exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('link', { name: /^Channels/ })).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'Agent cockpit' })).toHaveCount(0)
   await page.screenshot({ path: resolve(process.cwd(), '..', '.context', 'cockpit-followup-mobile-menu.png'), fullPage: true })
 })
@@ -1879,13 +1936,12 @@ test('keeps the private test execution and draft inputs across cockpit navigatio
   })
   await expect(page).toHaveURL(/testExecution=/)
   const openTestId = new URL(page.url()).searchParams.get('testExecution')
-  const cockpit = page.getByRole('navigation', { name: 'Agent cockpit' })
-  await cockpit.getByRole('tab', { name: 'Profile', exact: true }).click()
+  await openBuildFromSidebar(page)
   await expect(page.getByRole('heading', { name: 'Profile', level: 1, exact: true })).toBeVisible()
   // The tab switch's own route drops testExecution; the remounted chat adopts its cached test
   // back into the URL from the session cache alone, without asking the API for it again.
   await expect(page).not.toHaveURL(/testExecution=/)
-  await page.getByRole('navigation', { name: 'Agent cockpit' }).getByRole('tab', { name: 'Test Chat', exact: true }).click()
+  await openTestFromSidebar(page)
   await expect(page.getByText('A fenced answer.', { exact: true })).toBeVisible()
   await expect(page.getByText('Track this order', { exact: true })).toBeVisible()
   await expect(page.getByText('Welcome back to the draft test.', { exact: true })).toHaveCount(1)
@@ -1939,10 +1995,9 @@ test('keeps invalid context blocking after navigation until every field is corre
   await contextDialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
 
-  const cockpit = page.getByRole('navigation', { name: 'Agent cockpit' })
-  await cockpit.getByRole('tab', { name: 'Profile', exact: true }).click()
+  await openBuildFromSidebar(page)
   await expect(page.getByRole('heading', { name: 'Profile', level: 1, exact: true })).toBeVisible()
-  await page.getByRole('navigation', { name: 'Agent cockpit' }).getByRole('tab', { name: 'Test Chat', exact: true }).click()
+  await openTestFromSidebar(page)
   await expect(testChatComposer(page)).toHaveValue('Validate these samples')
   await clickTestChatAction(page, 'Test context')
   await expect(page.getByRole('dialog').getByLabel('Payload A')).toHaveValue('{bad')
@@ -2008,10 +2063,9 @@ test('keeps a delayed test stream alive across cockpit navigation and completes 
   await mocks.messageRequest
   await expect(testChatComposer(page)).toBeDisabled()
 
-  const cockpit = page.getByRole('navigation', { name: 'Agent cockpit' })
-  await cockpit.getByRole('tab', { name: 'Profile', exact: true }).click()
+  await openBuildFromSidebar(page)
   await expect(page.getByRole('heading', { name: 'Profile', level: 1, exact: true })).toBeVisible()
-  await page.getByRole('navigation', { name: 'Agent cockpit' }).getByRole('tab', { name: 'Test Chat', exact: true }).click()
+  await openTestFromSidebar(page)
   await expect(page.getByText('Keep this stream alive', { exact: true })).toBeVisible()
   await expect(testChatComposer(page)).toBeDisabled()
 
@@ -2032,9 +2086,9 @@ test('captures Fable recheck evidence for live settings and publication review',
   await page.screenshot({ path: resolve(process.cwd(), '..', '.context', 'agent-cockpit-fable-profile-live-caption.png'), fullPage: true })
 
   await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-context-variables`)
-  await expect(page.getByText('Shared variable definitions apply live')).toBeVisible()
+  await expect(page.getByText('Shared attribute definitions apply live')).toBeVisible()
   await page.screenshot({ path: resolve(process.cwd(), '..', '.context', 'agent-cockpit-fable-context-live-caption.png'), fullPage: true })
-  await page.getByRole('button', { name: 'Add variable' }).click()
+  await page.getByRole('button', { name: 'Add attribute' }).click()
   await expect(page.getByRole('dialog')).toContainText('Shared definition — changes apply live')
   await page.waitForTimeout(300)
   await page.screenshot({ path: resolve(process.cwd(), '..', '.context', 'agent-cockpit-fable-shared-definition-dialog.png'), fullPage: true })

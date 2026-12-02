@@ -24,6 +24,7 @@ export interface UsageLimitProfile {
   monthlyIndexedByteLimit: number | null;
   monthlyConversationLimit: number | null;
   repliesPerConversation: number;
+  publicChatMessagesPerMinute?: number | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -93,10 +94,11 @@ export interface OrganizationDirectoryRow {
     used: number;
     limit: number | null;
   };
-  /** Present when the tier meters conversations; `monthlyAnswers` is dormant then. */
+  /** Present unless the tier caps answers; `monthlyAnswers` is dormant then. `limit` is null
+   *  for an account without a conversation limit, untiered included. */
   monthlyConversations: {
     used: number;
-    limit: number;
+    limit: number | null;
   } | null;
   conversationSpend: ConversationSpend | null;
 }
@@ -120,6 +122,7 @@ interface TierPayload {
   monthlyIndexedByteLimit?: number | null;
   monthlyConversationLimit?: number | null;
   repliesPerConversation?: number;
+  publicChatMessagesPerMinute?: number | null;
 }
 
 interface StaffCreatePayload {

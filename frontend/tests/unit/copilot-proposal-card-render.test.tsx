@@ -4,7 +4,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { applyConfirmationKind, buildCopilotProposalDiff, CopilotProposalCard, targetReference } from '@/components/dashboard/copilot-proposal-card'
+import { applyConfirmationKind, CopilotProposalCard, targetReference } from '@/components/dashboard/copilot-proposal-card'
+import { buildCopilotProposalDiff } from '@/lib/copilot-proposal-diff'
 import { AGENT_DRAFT_SAVED_EVENT, AGENT_GREETING_CHANGED_EVENT } from '@/lib/agent-draft-save-port'
 import { copilotApi, type CopilotProposalApplyResult, type CopilotProposalDetail, type CopilotProposalSummary } from '@/lib/api-copilot'
 
@@ -460,6 +461,13 @@ describe('CopilotProposalCard', () => {
     it('stays quiet for a proposal to something other than the greeting', async () => {
       await apply({ id: 'proposal-directive', targetType: 'directive', targetLabel: 'Refund policy', summary: 'Add a rule', status: 'pending' }, { status: 'applied', appliedRef: { agentId: 'agent-1', directiveId: 'directive-1' } })
 
+      expect(announced).toEqual([])
+    })
+
+    it('tells the revision header and Test Chat the draft moved when Ray\'s skill change is applied', async () => {
+      await apply({ id: 'proposal-skill', targetType: 'agent_skill', targetLabel: 'lookup_order', summary: 'Turn on lookup_order', status: 'pending' }, { status: 'applied', appliedRef: { agentId: 'agent-1', skillId: 'skill-1' } })
+
+      expect(draftSaved).toEqual(['agent-1'])
       expect(announced).toEqual([])
     })
   })

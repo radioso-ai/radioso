@@ -20,7 +20,7 @@ const chatModelReadsImages = (agent: { chatModelOverride?: { provider: string } 
   agent.chatModelOverride?.provider !== "openai-compatible";
 
 export const defaultAgentId = "67acb0c8-caad-4a1b-9fef-70cbca3f7d12";
-const defaultCandidateRevisionId = "11111111-1111-4111-8111-111111111111";
+export const defaultCandidateRevisionId = "11111111-1111-4111-8111-111111111111";
 export const defaultPublishedRevisionId = "22222222-2222-4222-8222-222222222222";
 
 export const nowIso = "2026-04-26T12:00:00.000Z";
@@ -34,6 +34,10 @@ type AuthoredDirectiveDraftFixture =
   Partial<AuthoredDirectiveFixture> & Pick<AuthoredDirectiveFixture, "id" | "name" | "action">;
 type BuiltInDirectiveFixture = ApiSchemas["BuiltInDirective"];
 type ContextVariableFixture = ApiSchemas["ContextVariable"];
+const contextVariableOptionsFixture = (
+  options: ApiSchemas["ContextVariableOptionInput"][] | null | undefined,
+): ContextVariableFixture["options"] =>
+  options?.map((option) => ({ ...option, description: option.description ?? null, archived: option.archived ?? false })) ?? null;
 type AgentContextVariableEnablementFixture = ApiSchemas["AgentContextVariableEnablement"];
 export type ContextVariableRequestFixture = {
   method: "POST" | "PATCH" | "DELETE" | "PUT";
@@ -167,7 +171,7 @@ export type AgentSkillFixture = {
   workspaceId: string;
   agentId: string;
   name: string;
-  capability: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify";
+  capability: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify" | "api_request";
   storedKind: string;
   target: { kind: string; id: string | null };
   config: Record<string, unknown>;
@@ -271,6 +275,7 @@ const buildRevisionDetail = (
       directives: [],
       routines: [],
       contextVariableEnablements: [],
+      agentSkills: [],
       greeting: {
         before: noGreeting,
         after: greeting,
@@ -547,7 +552,31 @@ const validateRoutineFixture = (routine: RoutineDraftFixture | RoutineFixture): 
       });
     }
   }
+  // Mirrors the backend validator's variable namespace: a variable a skill step sets is declared
+  // by that assignment, so a field of the same name collides, and a rule may read either.
+  const assignedVariables = new Set<string>();
+  for (const step of routine.steps) {
+    for (const [outputKey, target] of Object.entries(step.metadata?.outputAssignments ?? {})) {
+      assignedVariables.add(target);
+      if (slotKeys.has(target)) {
+        diagnostics.push({
+          code: "variable_name_collision",
+          location: `step:${step.stableStepId}.outputAssignments.${outputKey}`,
+          message: `variable name collision: output assignment target "${target}" collides with a declared slot key.`,
+        });
+      }
+    }
+  }
   for (const transition of routine.transitions) {
+    const approvalStep = routine.steps.find((step) => step.stableStepId === transition.fromStep && step.kind === "approval");
+    const readsApprovalDecision = Boolean(approvalStep?.captureKey) && transition.fieldRef === `${approvalStep?.captureKey}.id`;
+    if (transition.guardKind === "field" && transition.fieldRef && !readsApprovalDecision && !slotKeys.has(transition.fieldRef) && !assignedVariables.has(transition.fieldRef)) {
+      diagnostics.push({
+        code: "field_guard_unknown_reference",
+        location: `transition:${transition.fromStep}->${transition.toRef}`,
+        message: `field guard references "${transition.fieldRef}", which is not a declared variable.`,
+      });
+    }
     if (!stepIds.has(transition.fromStep) || !nodeIds.has(transition.toRef)) {
       diagnostics.push({
         code: "dangling_step_reference",
@@ -751,7 +780,7 @@ export const baseSkillCapabilities = (): SkillCapabilityFixture[] => [
       },
       { key: "vectorTopK", label: "Vector top K", type: "number", help: "How many chunks each vector search fetches, before filters, boosts and merging. The top Rerank top K of the result (at least 12) go on to the answer.", defaultValue: 24, min: 1, max: 300, usageCap: { raisedByKey: "rerankTopK", floor: 12, ceiling: 50, notice: "The answer draws on the top {cap} candidates after filters and boosts. To use more, raise Rerank top K with Rerank results on." }, group: "Retrieval tuning", advanced: true },
       { key: "rerankEnabled", label: "Rerank results", type: "boolean", help: "Re-score the fetched chunks with a reranker model to improve ordering.", defaultValue: true, group: "Retrieval tuning", advanced: true },
-      { key: "rerankTopK", label: "Rerank top K", type: "number", help: "How many top candidates go on to the answer, reordered by the reranker when it's on. Values below 12 act as 12; max 50. The answer uses up to 12 of them, at most 2 per document, each cut to 900 characters. When temporal structured lookup finds passages in the period a question names, the answer holds up to 20: those passages plus up to 4 of the best matches from outside the period. A match dated to another period keeps its place only when the question is about a named topic and search ranks the match above everything in the period; otherwise its place goes to the period's own passages, and it comes in only to fill out a sparse period.", defaultValue: 5, dependsOnKey: "rerankEnabled", min: 1, max: 50, group: "Retrieval tuning", advanced: true },
+      { key: "rerankTopK", label: "Rerank top K", type: "number", help: "How many top candidates go on to the answer, reordered by the reranker when it's on. Values below 12 act as 12; max 50. The answer uses up to 12 of them, at most 2 per document while another document's passage is waiting to go in, each cut to 900 characters. When temporal structured lookup finds passages in the period a question names, the answer holds up to 20: those passages plus up to 4 of the best matches from outside the period. A match dated to another period keeps its place only when the question is about a named topic and search ranks the match above everything in the period; otherwise its place goes to the period's own passages, and it comes in only to fill out a sparse period.", defaultValue: 5, dependsOnKey: "rerankEnabled", min: 1, max: 50, group: "Retrieval tuning", advanced: true },
       { key: "metadataRules", label: "Metadata rules", type: "metadata_rules", group: "Retrieval tuning", advanced: true },
       { key: "citationHoldEnabled", label: "Hold the answer until it cites a source", type: "boolean", help: "Answers stream immediately when off; an answer with no citations is still shown and flagged in Quality.", defaultValue: true, group: "Grounded evidence", advanced: true },
       { key: "temporalStructuredLookupEnabled", label: "Temporal structured lookup", type: "boolean", help: "When a question names a date or period, also fetch the documents dated in it, closest to the question first; when someone asks what's coming up without naming an event, fetch upcoming ones. Needs dateFrom/dateTo dates on documents, from their metadata or from metadata extraction.", defaultValue: true, group: "Temporal retrieval", advanced: true },
@@ -915,6 +944,7 @@ const buildWorkspaceSummary = (input: {
     sampleDocumentsImported: sampleDocumentSlugs.length > 0,
     websiteCrawlerEnabled: true,
     setup: establishedWorkspaceSetupState(),
+    llmConfigured: true,
   };
 };
 
@@ -1102,10 +1132,14 @@ export const installDashboardApiMocks = async (
     /** What `GET /agents/:id` says of the agent's voice readiness. Defaults to the voice channel missing. */
     voiceCallReadiness?: ApiSchemas["VoiceCallReadiness"];
     /**
-     * The default agent's managed voice runtime (`/agents/:id/voice/connection`). `managedVendorAgentId`
-     * is the vendor agent Radioso maintains; a bound runtime naming another reads as set up outside
-     * Radioso. Connect binds `connectVendorAgentId` in `connectRegion`, or answers `connectFailure`.
-     * Defaults to no key stored and no managed agent.
+     * The default agent's managed voice runtime (`/agents/:id/voice/connection`) and voice switch
+     * (`/agents/:id/voice/channel`). `managedVendorAgentId` is the vendor agent Radioso maintains; a
+     * bound runtime naming another reads as set up outside Radioso. Connect, and switching voice on
+     * with nothing bound, binds `connectVendorAgentId` in `connectRegion`, or answers `connectFailure`;
+     * switching on with no usable key stored answers the key's own failure. Disconnect turns voice
+     * off. Storing an
+     * ElevenLabs key under Settings → Providers makes `vendorKey` stored. Defaults to no key stored
+     * and no managed agent.
      */
     voiceConnection?: {
       vendorKey?: ApiSchemas["AgentVoiceConnection"]["vendorKey"];
@@ -1118,6 +1152,8 @@ export const installDashboardApiMocks = async (
     };
     /** Every `POST`/`DELETE /agents/:id/voice/connection`, as `METHOD`. */
     voiceConnectionRequests?: string[];
+    /** The `enabled` of every `PUT /agents/:id/voice/channel`. */
+    voiceChannelSwitches?: boolean[];
     providerCredentialUpdates?: Array<{ method: "PUT" | "DELETE"; provider: string; body?: unknown }>;
     llmModelUpdates?: Array<unknown>;
     /** Per capability, the model the plan runs instead of the preference. Defaults to none. */
@@ -1257,6 +1293,19 @@ export const installDashboardApiMocks = async (
   const ingestionSettingsUpdates = options.ingestionSettingsUpdates;
   const agentUpdates = options.agentUpdates;
   const voiceConnection = { ...options.voiceConnection };
+  /** `AgentVoiceConnection` for the default agent, as its voice is stored now. */
+  const voiceConnectionStatus = () => {
+    const bound = agentSettings.voice?.runtime ?? null;
+    return {
+      vendor: "elevenlabs" as const,
+      state: bound === null ? "not_connected" as const : bound.agentId === voiceConnection.managedVendorAgentId ? "connected" as const : "connected_externally" as const,
+      region: bound?.region ?? null,
+      vendorKey: voiceConnection.vendorKey ?? "missing",
+      connectAvailable: voiceConnection.connectAvailable ?? true,
+      runtime: bound,
+      enabled: agentSettings.voice?.enabled ?? false,
+    };
+  };
   let directives: AuthoredDirectiveFixture[] = (options.directives ?? []).map(buildDirective);
   const builtIns = options.builtIns ?? baseBuiltInDirectives();
   let nextDirectiveIndex = 1;
@@ -1636,6 +1685,12 @@ export const installDashboardApiMocks = async (
       return;
     }
 
+    // No automation has subscribed to this workspace's events unless a spec routes its own list.
+    if (request.method() === "GET" && path === "/workspace/event-subscriptions") {
+      await json(route, { subscriptions: [] });
+      return;
+    }
+
     if (request.method() === "PATCH" && path === "/workspace/setup-state") {
       Object.assign(workspaceSetupState, request.postDataJSON());
       workspaceSetupState.shouldShowFirstRun = workspaceSetupState.dismissed !== true;
@@ -1979,6 +2034,7 @@ export const installDashboardApiMocks = async (
         assistantMessageId: null,
         title: closed?.title ?? null,
         preview: closed?.messages?.[0]?.content ?? null,
+        previewPhotoCount: 0,
       });
       await json(route, response);
       return;
@@ -2494,6 +2550,7 @@ export const installDashboardApiMocks = async (
           name: body.name,
           description: body.description ?? null,
           valueType: body.valueType,
+          options: contextVariableOptionsFixture(body.options),
           trustTier: body.trustTier,
           sensitivity: body.sensitivity,
           defaultSurfacing: body.defaultSurfacing,
@@ -2524,6 +2581,7 @@ export const installDashboardApiMocks = async (
                 ...item,
                 ...body,
                 description: body.description === undefined ? item.description : body.description,
+                options: body.options === undefined ? item.options : contextVariableOptionsFixture(body.options),
                 updatedAt: nowIso,
               }
             : item
@@ -2966,6 +3024,7 @@ export const installDashboardApiMocks = async (
         updatedAt: new Date().toISOString(),
         residency: body.residency ?? providerCredentials[provider]?.residency ?? "global",
       };
+      if (provider === "elevenlabs" && body.apiKey) voiceConnection.vendorKey = "stored";
       providerCredentialUpdates?.push({ method: "PUT", provider, body: request.postDataJSON() });
       await route.fulfill({ status: 204, contentType: "application/json", body: "" });
       return;
@@ -2974,6 +3033,7 @@ export const installDashboardApiMocks = async (
     if (request.method() === "DELETE" && path.startsWith("/settings/credentials/")) {
       const provider = path.replace("/settings/credentials/", "");
       providerCredentials[provider] = null;
+      if (provider === "elevenlabs") voiceConnection.vendorKey = "missing";
       providerCredentialUpdates?.push({ method: "DELETE", provider });
       await route.fulfill({ status: 204, contentType: "application/json", body: "" });
       return;
@@ -3135,19 +3195,8 @@ export const installDashboardApiMocks = async (
     }
 
     if (path === `/agents/${defaultAgentId}/voice/connection`) {
-      const connectionStatus = () => {
-        const bound = agentSettings.voice?.runtime ?? null;
-        return {
-          vendor: "elevenlabs" as const,
-          state: bound === null ? "not_connected" as const : bound.agentId === voiceConnection.managedVendorAgentId ? "connected" as const : "connected_externally" as const,
-          region: bound?.region ?? null,
-          vendorKey: voiceConnection.vendorKey ?? "missing",
-          connectAvailable: voiceConnection.connectAvailable ?? true,
-          runtime: bound,
-        };
-      };
       if (request.method() === "GET") {
-        await json(route, connectionStatus());
+        await json(route, voiceConnectionStatus());
         return;
       }
       options.voiceConnectionRequests?.push(request.method());
@@ -3162,15 +3211,44 @@ export const installDashboardApiMocks = async (
           ...agentSettings,
           voice: { ...agentSettings.voice, runtime: { vendor: "elevenlabs", agentId: vendorAgentId, region: voiceConnection.connectRegion ?? "eu" } },
         };
-        await json(route, connectionStatus());
+        await json(route, voiceConnectionStatus());
         return;
       }
       if (request.method() === "DELETE") {
         voiceConnection.managedVendorAgentId = null;
-        agentSettings = { ...agentSettings, voice: { ...agentSettings.voice, runtime: null } };
-        await json(route, { ...connectionStatus(), state: "not_connected", region: null, runtime: null, vendorAgentLeft: voiceConnection.vendorAgentLeftOnDisconnect ?? false });
+        agentSettings = { ...agentSettings, voice: { ...agentSettings.voice, runtime: null, enabled: false } };
+        await json(route, { ...voiceConnectionStatus(), state: "not_connected", region: null, runtime: null, enabled: false, vendorAgentLeft: voiceConnection.vendorAgentLeftOnDisconnect ?? false });
         return;
       }
+    }
+
+    if (request.method() === "PUT" && path === `/agents/${defaultAgentId}/voice/channel`) {
+      const { enabled } = request.postDataJSON() as { enabled: boolean };
+      options.voiceChannelSwitches?.push(enabled);
+      const bound = agentSettings.voice?.runtime ?? null;
+      // On needs a usable key; with nothing bound it connects first, as Connect does. A failure
+      // leaves voice as it was.
+      const vendorKey = voiceConnection.vendorKey ?? "missing";
+      const keyFailure = enabled && vendorKey !== "stored"
+        ? { status: 409, code: vendorKey === "unreadable" ? "voice_vendor_key_unreadable" : "voice_vendor_key_missing" }
+        : null;
+      const failure = keyFailure ?? (enabled && bound === null ? voiceConnection.connectFailure : undefined);
+      if (failure) {
+        await json(route, { error: { code: failure.code, message: "Switch failed" } }, failure.status);
+        return;
+      }
+      if (enabled && bound === null) {
+        const vendorAgentId = voiceConnection.connectVendorAgentId ?? "agent_managed_1";
+        voiceConnection.managedVendorAgentId = vendorAgentId;
+        agentSettings = {
+          ...agentSettings,
+          voice: { ...agentSettings.voice, enabled: true, runtime: { vendor: "elevenlabs", agentId: vendorAgentId, region: voiceConnection.connectRegion ?? "eu" } },
+        };
+      } else {
+        agentSettings = { ...agentSettings, voice: { ...agentSettings.voice, enabled } };
+      }
+      await json(route, voiceConnectionStatus());
+      return;
     }
 
     if (request.method() === "GET" && path === `/agents/${defaultAgentId}/channel-credentials`) {

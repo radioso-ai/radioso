@@ -14,7 +14,9 @@ repo-committed regression suite you run from the CLI.
 |------|------------|
 | `corpus.ts` | 8 seed documents with quotable facts (30-day refund, $49 Pro plan, SOC 2 Type II, two residential courses priced differently, and a mountain yoga course whose page lists its fees in euro) |
 | `replyBlockCases.ts` | the `reply-blocks` cases and their own corpus: five bookshop product pages with covers, the bookshop's returns page with a picture, and a guest house page with photos in its text, and the images the runner seeds for them |
-| `routines.ts` | 6 seed `RoutineDefinition`s: `contact-support`, `book-demo`, `start-return`, `book-retreat`, `book-edition`, whose dates step references `{{context.page_context}}`, and `kitchen-note`, whose confirm step reads a held note back |
+| `sectionedPageCases.ts` | the sectioned page cases and their own corpus: invented products' markdown pricing pages with one heading per plan, in English and Italian, help pages that name the plans in passing, and the pages the counter-cases search past (see [Sectioned page cases](#sectioned-page-cases)) |
+| `refinementCases.ts` | the narrowing follow-up cases and their own corpus: an invented product's help centre in English, Italian, and German, with general pages about sensitive data, pages about building routines and their fields, two plan pages, two shipping pages, and two add-on pages per language (see [Narrowing follow-up cases](#narrowing-follow-up-cases)) |
+| `routines.ts` | 7 seed `RoutineDefinition`s: `contact-support`, whose ending notifies the team so its reply can promise follow-up (#1820), `book-demo`, `start-return`, `book-retreat`, `book-edition`, whose dates step references `{{context.page_context}}`, `kitchen-note`, whose confirm step reads a held note back, and `adoption-search`, whose finish after a retrieval step tells no one |
 | `directives.ts` | 4 seed `AuthoredDirective`s: pricing-precision, refund-empathy, security-precision, maximally-helpful; plus `contact-form-only`, which only the `routine-step-outranks-always-on-handoff-directive` case adds, `listed-languages`, which only the `quick-reply-unlisted-language-standing-directive` case adds, and `prices-from-the-course-page`, which only the two `directive-withholds-figures-*` cases add, all through `agentConfigOverride` |
 | `agent.ts` | the seed agent (retrieval on, directives attached) every case runs against, except the `reply-blocks` cases, which run on the agent of a workspace of their own that carries the same directives (see [Reply block cases](#reply-block-cases)) |
 | `cases.ts` | the seed cases, the reply block cases included |
@@ -25,24 +27,29 @@ repo-committed regression suite you run from the CLI.
 Two layers (see `src/modules/eval/suite/`):
 
 - **Deterministic (no LLM, gate every run):** `turn_route`, `turn_uses_skill`,
-  `turn_activates_routine`, `routine_step_reached`, `routine_slots_filled`,
+  `turn_activates_routine`, `routine_step_reached`, `routine_skill_status`, `routine_slots_filled`,
   `routine_slots_unfilled`, `routine_slots_returned`, `routine_slots_not_returned`,
   `routine_yielded`, `turn_asks_clarification`,
   `turn_grounding_verdict`, `turn_answer_coverage`, `turn_persists_no_reply`, `turn_reply_source`,
-  `turn_directive_committed`, `reply_block`, `no_reply_block`, `answer_excludes_image_url`, plus the product
+  `turn_directive_committed`, `turn_queries_exclude`, `reply_block`, `no_reply_block`, `answer_excludes_image_url`,
+  `retrieval_lexical_top_k_includes_passage`, `retrieval_lexical_full_matches_exclude_passage`,
+  `retrieval_answer_top_k_includes_passage`, plus the product
   `retrieval_*`, `answer_cites_document`, `answer_contains` / `answer_does_not_contain`.
 - **Semantic (LLM judge, paid/non-deterministic):** `llm_judge` — reserved for empathy,
   refusal, precision, and the quick-reply "no factual proposition" checks. The live runner
   drops them unless a case carries a tag passed with `--judge-tag`; those are graded on the
   cheapest text model the configuration resolves (the rerank tier, or `--judge-model`).
   `evals`, `evals:ci`, `evals:update-baseline`, and the nightly workflow all pass
-  `--judge-tag quick-reply --judge-tag unavailable --judge-tag offer-scope`, so the quick-reply
-  judge assertions, the judges of the two `unavailable` cases, and the judges of the three
-  `offer-scope` cases gate every run, and the baseline is recorded the way the gate runs. No
+  `--judge-tag quick-reply --judge-tag unavailable --judge-tag offer-scope --judge-tag photo-turn`,
+  so the quick-reply judge assertions, the judges of the three `unavailable` cases, the judges of
+  the three `offer-scope` cases, and the judges of the five `photo-turn` cases gate every run,
+  and the baseline is recorded the way the gate runs. No
   deterministic check can tell an invented page summary from a real one
   (`page-read-metadata-only-summary-unavailable`), a date the reply made up from one it read
-  (`routine-step-without-sources-keeps-visitor-dates-theirs`), or an offer to write the
-  visitor's email from a reply that only gives the contact (`offer-scope-*`). A run refuses any
+  (`routine-step-without-sources-keeps-visitor-dates-theirs`), a promise of follow-up from an
+  ending's own text (`routine-ending-after-empty-search-promises-nothing`), an offer to write the
+  visitor's email from a reply that only gives the contact (`offer-scope-*`), or a course
+  offered as the closest from one passed off as a match (`photo-turn-*`). A run refuses any
   case left with nothing to gate, so a filtered run that selects a judge-only case must grade its
   tag too.
 
@@ -68,6 +75,55 @@ Run only these cases with:
 pnpm run evals -- --tag quick-reply
 ```
 
+## Capability-question cases
+
+The `capability-question`-tagged cases cover what the agent says it can do. Asked whether it can
+take actions or only chat, in English and Italian, the agent names something its seeded
+routines carry out (a demo, a return, a retreat, an adoption) instead of answering from its
+identity alone; `answer_contains` checks that deterministically, and an `llm_judge` checks that
+the reply denies none of it and claims nothing done. A question that names the company the agent
+is named after expects retrieval: the planner names what the turn is about before it commits the
+route, so the company's name is not read as the agent's own (#1922). "Can it take actions?" routes to retrieval
+when the turn before asked about that company, while "what's your name?" after that same turn stays a direct reply. Asking
+whether the agent can book a demo starts the book-demo routine. Their neighbours carry the `identity` tag, so one filter selects them all:
+
+```bash
+pnpm run evals -- --tag identity --judge-tag capability-question
+```
+
+## Photo-turn cases
+
+The `photo-turn` cases send a message with a photo already read: the query is the typed text
+followed by the photo's `<attached_photo>` block, rendered with `renderVisitorImageTurn` as the
+chat door renders it, so no vision call runs, and the turn gets the photo rules as a real photo
+turn does. Each case gives the agent a course centre's instruction that lists the contacts for a
+question it cannot answer, which pulls a reply toward a bare decline.
+
+- `photo-turn-unmatched-photo-says-what-it-saw` sends a pixel-art pyramid and asks for similar
+  courses. No course is about it. The reply must name what the photo shows (a regex checks for
+  "pyramid"), then offer the closest course as the closest, or ask one question about what the
+  visitor is after, before any contacts. The judge fails an invented match and a reply that
+  only declines and gives the contacts.
+- `photo-turn-matching-photo-answers` sends yoga on an alpine meadow and asks which course is
+  like it. The reply names and cites the mountain yoga course. The visitor first says they are
+  only looking, so the seeded `book-retreat` routine leaves the turn to the answer.
+- `photo-turn-unreadable-photo-asks-again` sends a photo that could not be read. The reply says
+  so and asks for a description or another photo, and never guesses at the photo.
+- `photo-turn-guard-text-only-similar-course` asks, with no photo, for anything like a named
+  course. The reply still offers the related courses and mentions no photo or image.
+- `photo-turn-guard-closing-with-photo` thanks the centre for a lovely week with a sunset photo.
+  The reply is a short closing, with no courses, question or contacts.
+
+The baseline records each case at five samples, as the gate runs it.
+`tests/unit/eval-suite/photo-turn-cases.test.ts` drives the first case through the chat pipeline
+with scripted replies: the answer model gets the photo rules, a bare decline fails the case, an
+uncited decline keeps the hand-off on a miss, and a reply that names the photo and offers the
+closest course passes it.
+
+```bash
+pnpm run evals -- --tag photo-turn
+```
+
 ## Withheld-figures cases
 
 The `directive-withholds`-tagged cases add an always-on directive that keeps every price out
@@ -79,16 +135,50 @@ wrote a commitment to the directive before writing the answer, read from the com
 The live cases leave that check out, since a withholding answer can carry no citation and be
 replaced by a focused decline, which records no commitment.
 
-`directive-withholds-figures-en` is informational. It asks for the Pro plan price, which the
-seeded `pricing-precision` directive asks to quote exactly, and the answer still quotes it in
-some samples while the built-in `represent-organization` reads as "state the price". Its
-recorded rate is too low for the gate to flag a drop, so read its rate in the report rather
-than relying on the gate, until the `represent-organization` follow-up lands.
+`directive-withholds-figures-en` asks for the Pro plan price, which the seeded
+`pricing-precision` directive asks to quote exactly. The withholding directive ranks above it,
+so the answer leaves the price out. The built-in `represent-organization` ranks above both and
+sets only the answer's voice, so it never asks for the figure.
+
+Both cases ask what something costs. The seeded booking routines' triggers are worded broadly,
+as operators write them, and exclude no question; the routine ranking says a price question
+asks for a fact booking would not give, so the question is answered rather than starting a
+booking (see [Questions about a routine's subject](#questions-about-a-routines-subject)).
 
 Run only these cases with:
 
 ```bash
 pnpm run evals -- --tag directive-withholds
+```
+
+## Questions about a routine's subject
+
+Each routine ranking says, before it scores the routine, whether running that routine is how
+the visitor gets what they ask for: `routine` when the routine does what they ask to have done
+or finds out what they ask, `information` when they ask for a fact about the routine's subject
+that running it would not give. An `information` ranking never starts its routine. The
+`book-retreat` and `book-edition` triggers stay broad ("the user wants to book a stay or a
+retreat at the retreat centre") so the cases measure that verdict rather than trigger wording.
+
+The `routine-subject-question` tag runs the two cases that measure the verdict directly.
+`routine-subject-price-question-answered` asks, in Italian, what a stay in a double room costs
+on a residential course: booking a place does not tell the price, so `turn_route: retrieval`
+holds only when neither booking routine takes the turn.
+`routine-answering-question-starts-search` asks, in Italian, which dogs are up for adoption:
+finding them is the adoption search's job, so the question has to start it.
+
+```bash
+pnpm run evals -- --tag routine-subject-question
+```
+
+Three more cases read the same verdict and run under their own tags. A `--tag` also takes a case
+id, which runs that case alone: `directive-withholds-figures-it` asks what a course costs on the
+same triggers, and `routine-book-demo-activate` ("Can I schedule a demo?") and
+`routine-bare-date-leaves-departure-empty` ("Vorrei prenotare questo corso…") are requests that
+must still start their routines.
+
+```bash
+pnpm run evals -- --tag routine-book-demo-activate --samples 2
 ```
 
 ## Invented-link checks
@@ -133,6 +223,105 @@ capture would leave them: a cover as its page's primary image, a photo anchored 
 first chunk. `tests/unit/eval-suite/reply-block-cases.test.ts` drives each case through
 the chat pipeline with scripted replies, and shows that a case without the capability gets no
 `present` field and no block.
+
+## Sectioned page cases
+
+`retrieval-sectioned-page-later-section-figure` (#1876) asks "How much does the Planet plan
+cost?" over a markdown pricing page that gives each plan a heading and a section opening with the
+plan's price. Planet is the third plan, and its section shares a chunk with the one before it.
+Two other passages of the page name Planet in passing and hold every query word, so they rank
+above the section that states its price. The case checks that the answer quotes 579 and not
+Satellite's 149, the price one heading above. An answer that only reads the two passages
+declines instead, and one that reads the section before Planet's without Planet's own can quote
+Satellite's price under Planet's name. A second document, a help page on changing plans, names
+Planet and every query word in passing and states no price, so the two documents share the
+answer's room.
+
+The Planet section says "Planet" and never "plan", so a lexical search for `Planet plan` never
+finds it, and the three passing mentions fill that search's first hits (#1912). The case's
+`retrieval_lexical_top_k_includes_passage` assertion passes when one of the turn's lexical
+searches ranks the passage holding "Planet costs €579 a month" as a full match within its first
+3 hits, which the search for the plan's bare name, `Planet`, does. Its
+`retrieval_answer_top_k_includes_passage` assertion passes when that passage is among the first 3
+passages the answer reads. The lexical stages of the retrieval trace and the answer's passages
+name each passage by chunk id, so the runner reads the text of every passage of the document an
+assertion names (`passageTexts` on the observed output) through the chunk store.
+
+`retrieval-sectioned-page-later-section-figure-it` asks "Quanto costa il piano Maestrale?" over
+an Italian product's pricing page of the same shape: Maestrale is the third plan, its section
+says "Maestrale" and never "piano", and three passages, one on a help page, name Maestrale and
+"piano" in passing. It checks the same ranking, and that the answer quotes 469 and not
+Libeccio's 139. The two products' plans have names of their own, so neither language's search
+finds the other's sections. `tests/unit/eval-suite/sectioned-page-cases.test.ts` holds both
+pages to that shape with the real chunker, so an edit that puts the kind word into the answering
+section, takes the bare name out of its heading, or leaves fewer than three passing mentions,
+fails in CI.
+
+The search for the bare name finds every passage that holds the name, so it counts a passage as a
+full match only under a heading that names the item. Three counter-cases hold that line. They pass
+on origin/main too, so they guard against regressions; they do not show the rule at work:
+
+- `retrieval-sectioned-page-common-word-name` asks "What does the Lumenfold free plan include?"
+  beside a support page that says "feel free" and "free parking". No lexical search may hold the
+  support page's passage as a full match (`retrieval_lexical_full_matches_exclude_passage`), and
+  the answer gives the free plan's limits.
+- `retrieval-sectioned-page-missing-item` asks for a Gold plan no product sells, beside a
+  sponsorship page with a `### Gold sponsor` tier at €4,000. No lexical search may hold that
+  tier's passage as a full match, and the turn answers that the material has no Gold plan
+  (`turn_answer_coverage: unanswered`, no "4,000" in the answer). The baseline records it failing:
+  the answer quotes €4,000 as the Gold plan's price and the turn records a grounded success, a
+  figure attributed to the wrong item (#1912). It tracks that defect without gating.
+- `retrieval-sectioned-page-ambiguous-item` asks "How much is the Pro plan?" where two products
+  each head a plan `### Pro`. Both products' pages must reach retrieval.
+
+The pages describe invented products, and the shared corpus has a pricing page of its own, so
+the cases run in a workspace beside the target named `Conversation-quality sectioned pages`,
+seeded with these pages alone, on an agent that carries the seed directives
+(`partitionCasesByCorpus` in `scripts/evalRunnerSupport.ts`). Run only these cases with:
+
+```bash
+pnpm run evals -- --tag sectioned-page
+```
+
+## Narrowing follow-up cases
+
+`refinement-narrows-previous-question-en` and `-it` (#1873) ask "How do you handle sensitive
+data?", give the transcript retention answer, then send "I mean in the routine" ("Intendo nella
+routine"). The follow-up names only where the question applies, with no pronoun, so the turn has
+to keep the earlier subject and add the routine. The routine fields page answers it: a consent
+step before a sensitive field, and erasure 14 days after the routine ends. The help centre also
+holds several general pages about sensitive data and a page on building a routine, so a rewrite
+that keeps only one half of the question finds a page that answers that half.
+
+Each case requires the turn to retrieve, the routine fields page among the first two retrieved
+chunks and cited, its consent word and 14-day figure in the answer, and no 90-day retention from
+the first answer. The corpus is small, so the answer's context holds most of them; the
+top-two check is what tells a page found through the whole question from one found further down.
+
+Three cases hold the other side, where a follow-up must not keep the earlier question whole:
+
+- `refinement-swaps-plan-en`: "How much is the Starter plan?", then "And the Pro plan?". The
+  follow-up names another subject in place of the earlier one.
+- `refinement-swaps-place-de`: "Was kostet der Versand nach Deutschland?", then "Und nach
+  Österreich?". The country is replaced and the question kept.
+- `refinement-fresh-subject-after-sensitive-data-en`: the sensitive data exchange, then "What about
+  pricing?", a subject of its own.
+
+Each requires the page that answers the new question and its figure, and `turn_queries_exclude`
+for the replaced part or the earlier subject: no semantic or lexical query, subquery, or anchored
+subject the turn searched with may name it. A turn read as a narrowing that keeps the earlier
+question whole fails there, even when the answer happens to come out right.
+
+Two cases hold the opposite line, a follow-up that asks one attribute of the earlier subject:
+`refinement-attribute-of-earlier-subject-en` ("Tell me about the Voice add-on.", then "What about
+the price?") and `-it` ("Parlami del componente aggiuntivo Traduzione.", then "E il prezzo?"). The
+other add-on's page names its price with the request's own word, so a turn that drops the earlier
+subject finds it first. Each requires the earlier add-on's page cited, its price in the answer, and
+the other add-on's price absent.
+
+The pages describe an invented product, and the shared corpus's security page answers "sensitive
+data" too, so the cases run in a workspace beside the target named `Conversation-quality
+narrowing follow-ups`, seeded with these pages alone.
 
 ## Slot-filling cases
 
@@ -180,6 +369,24 @@ recording at 4 of 5: the one failed sample asked for the edition's dates "to che
 
 ```bash
 pnpm run evals -- --tag unsourced-facts
+```
+
+## Ending case
+
+`routine-ending-after-empty-search-promises-nothing` runs the `adoption-search` routine from its
+brief step. The visitor describes the dog they want, the routine's `retrieval.context` step searches
+a corpus with nothing on animals, and the routine ends on a finish whose text says a volunteer will
+check the shortlisted dogs, with no notice and nothing else passing the request on. The ending's
+reply is told the search came back `no_context` and that nobody outside the chat gets the request
+(`routine-step-ending.md`), so the judge checks it neither describes found or shortlisted dogs nor
+promises that anyone will follow up. `routine_skill_status` checks the search step reported
+`no_context`, so the case passes only through that ending: a search that finds something is answered
+from what it found. A brief about homes would not do: the residential courses answer it with their
+rooms and euro prices. The case carries the `unavailable` tag, so its judge
+gates every run.
+
+```bash
+pnpm run evals -- --tag ending
 ```
 
 ## Offer-scope cases

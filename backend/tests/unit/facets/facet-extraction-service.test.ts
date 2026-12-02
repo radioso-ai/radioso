@@ -104,6 +104,41 @@ describe("FacetExtractionService", () => {
     });
   });
 
+  it("names the failure class when the model returns a facet the schema rejects", async () => {
+    const service = new FacetExtractionService({
+      messages: buildMessages("How much does the retreat cost?"),
+      facets: buildFacets(),
+      embeddings: { embedForClustering: vi.fn() },
+      inferenceFactory: {
+        create: vi.fn(async () => ({
+          metadata: { capability: "rewrite" as const, provider: "openai" as const, model: "test-model" },
+          complete: vi.fn(async (input: { validateResult?: (result: { text: string }) => void }) => {
+            const result = { text: JSON.stringify({ facet: "x".repeat(400) }) };
+            input.validateResult?.(result);
+            return result;
+          }),
+          stream: vi.fn(),
+        })),
+      },
+    });
+
+    // A dead-letter report carries only the error's class, so a bare "Error" is undiagnosable.
+    await expect(service.extract(buildJob())).rejects.toMatchObject({ name: "FacetExtractionValidationError" });
+  });
+
+  it("names the failure class when the embedding step returns no vector", async () => {
+    const service = new FacetExtractionService({
+      messages: buildMessages("How much does the retreat cost?"),
+      facets: buildFacets(),
+      embeddings: {
+        embedForClustering: vi.fn(async () => ({ vectors: [] })),
+      },
+      inferenceFactory: buildInferenceFactory("asking about the retreat price"),
+    });
+
+    await expect(service.extract(buildJob())).rejects.toMatchObject({ name: "FacetEmbeddingMissingError" });
+  });
+
   it("leaves the facet stored and retryable when the embedding step fails", async () => {
     const facets = buildFacets();
     const embeddings: ClusteringEmbeddingPort = {

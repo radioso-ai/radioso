@@ -696,6 +696,22 @@ describe("routine yield hand-back (#1377)", () => {
     expect(turnSession.routineYield).toBeUndefined();
   });
 
+  it("drops an activation decline from the session once the turn is answered (#1927)", async () => {
+    const { engine } = recordingEngine();
+    const turnSession: PreparedSession = {
+      ...session(),
+      routineDecline: {
+        sessionId: "conv_1",
+        inputEventId: "msg_1",
+        decisionMetadata: { consideredCandidates: [], decision: { kind: "none" }, reason: "information_ask" },
+      },
+    };
+
+    await runPreparedChatTurnWithConversationEngine(turnInput(engine, turnSession));
+
+    expect(turnSession.routineDecline).toBeUndefined();
+  });
+
   it("drops the yield from the session once the streamed turn is answered", async () => {
     const { engine, handedBack } = recordingEngine();
     const turnSession = { ...session(), routineYield };
@@ -1531,6 +1547,7 @@ describe("runPreparedChatTurnWithConversationEngine", () => {
     };
     const matched: Array<{ turnContext: Record<string, unknown>; directives: string[] }> = [];
     const directiveRuntime: RouteScopedDirectiveRuntime = {
+      grantedDirectives: async () => [],
       directivesFor() {
         return [directive];
       },

@@ -60,6 +60,23 @@ export interface UsageLimitPolicy {
     accountId?: string | null;
     workspaceId: string;
   }): Promise<number | null>;
+  /**
+   * Public chat messages per minute the workspace's plan lets all of its visitors send together.
+   * Null, or a policy without this method, keeps the deployment's own workspace budget
+   * (`PUBLIC_CHAT_GLOBAL_RATE_LIMIT_MAX_ATTEMPTS`).
+   */
+  getPublicChatMessagesPerMinute?(input: {
+    accountId?: string | null;
+    workspaceId: string;
+  }): Promise<number | null>;
+  /**
+   * The fastest cadence the workspace's plan lets a website source recrawl itself at. Null, or a
+   * policy without this method, sets no ceiling: `daily` is allowed.
+   */
+  getFastestRecrawlCadence?(input: {
+    accountId?: string | null;
+    workspaceId: string;
+  }): Promise<"daily" | "weekly" | "monthly" | null>;
   reserveAnswer(input: {
     accountId?: string | null;
     workspaceId: string;
@@ -117,6 +134,11 @@ const noopReservation: UsageLimitReservation = {
 export class NoopUsageLimitPolicy implements UsageLimitPolicy {
   async getNotificationEmailDailyLimit(): Promise<number> {
     return DEFAULT_NOTIFICATION_EMAIL_DAILY_LIMIT;
+  }
+
+  /** No plans, so no ceiling on how often a website source recrawls. */
+  async getFastestRecrawlCadence(): Promise<null> {
+    return null;
   }
 
   async reserveAnswer(): Promise<UsageLimitReservation> {

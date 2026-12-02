@@ -112,6 +112,37 @@ describe('agent test execution state', () => {
     expect(withoutCards.sides.right.messages.at(-1)).not.toHaveProperty('blocks')
   })
 
+  it('keeps the sources a completion cites on its reply, and when the test is reopened (#1816)', () => {
+    const citations = [{ documentId: 'doc-hours', chunkId: 'chunk-hours', title: 'Opening hours', sourceUrl: 'https://studio.example/hours' }]
+    const answerSegments = [{ text: 'The studio is open nine to five on weekdays.', citationIndices: [0] }]
+    const active = beginTestExecutionTurn(state(), 'When is the studio open?', 'turn-1', 'attempt-1')
+    const cited = reduceTestExecutionEvent(active, {
+      type: 'side_completed', executionId: 'execution-1', generation: 2, sideId: 'left', messageId: 'message-left',
+      answer: 'The studio is open nine to five on weekdays.', turnId: 'turn-1', attemptId: 'attempt-1', citations, answerSegments,
+    })
+    const uncited = reduceTestExecutionEvent(cited, {
+      type: 'side_completed', executionId: 'execution-1', generation: 2, sideId: 'right', messageId: 'message-right',
+      answer: 'Ask the front desk.', turnId: 'turn-1', attemptId: 'attempt-1',
+    })
+
+    expect(uncited.sides.left.messages.at(-1)).toMatchObject({ citations, answerSegments })
+    expect(uncited.sides.right.messages.at(-1)).not.toHaveProperty('citations')
+
+    const reopened = hydrateTestExecutionState({
+      id: 'execution-1', generation: 2, mode: 'single', skillEffects: 'suppressed', state: 'completed', createdAt: '', testValues: [], seededTurnCount: 0,
+      sides: [{
+        id: 'left', revision: { id: 'revision-8', label: 'Draft', kind: 'candidate', versionNumber: null, createdAt: '' }, conversationId: 'left-chat', state: 'completed', retryable: false,
+        history: [
+          { turnId: 'turn-1', role: 'user', content: 'When is the studio open?', attemptId: 'attempt-1', createdAt: '' },
+          { turnId: 'turn-1', role: 'assistant', content: 'The studio is open nine to five on weekdays.', messageId: 'message-1', attemptId: 'attempt-1', createdAt: '', citations, answerSegments },
+        ],
+      }],
+      attempts: [],
+    })
+
+    expect(reopened.sides.left.messages.at(-1)).toMatchObject({ citations, answerSegments })
+  })
+
   it('keeps the completed response identity and trace for eval capture and turn debug', () => {
     const active = beginTestExecutionTurn(state(), 'First', 'turn-1', 'attempt-1')
     const trace = { version: 1, spine: { stages: [] } } as never
@@ -124,6 +155,20 @@ describe('agent test execution state', () => {
       persistedAssistantMessageId: 'assistant-message-1',
       turnTrace: trace,
     })
+  })
+
+  // #1766: the turn's trace names the operator's message by the id its side stores it under.
+  it('lists a sent message under the id its side stores it under, as a reopened session does', () => {
+    const active = beginTestExecutionTurn(state(), 'Do you have parking?', 'turn-1', 'attempt-1')
+    const started = (current: typeof active, sideId: string, userMessageId?: string) => reduceTestExecutionEvent(current, {
+      type: 'side_started', executionId: 'execution-1', generation: 2, sideId, turnId: 'turn-1', attemptId: 'attempt-1', ...(userMessageId ? { userMessageId } : {}),
+    })
+
+    const updated = started(started(active, 'left', 'left-visitor-message'), 'right')
+
+    expect(updated.sides.left.messages.map((message) => [message.role, message.id])).toEqual([['user', 'left-visitor-message'], ['assistant', 'left-turn-1-assistant']])
+    // A side whose store names no id keeps the one the session gave the message.
+    expect(updated.sides.right.messages[0]?.id).toBe('right-turn-1-user')
   })
 
   it('streams deltas into the reply and settles it on the stored answer the completion carries', () => {

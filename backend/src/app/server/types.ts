@@ -4,6 +4,7 @@ import type {
   DataSubjectAccess,
   PrivacySettingsService,
 } from "../../modules/privacy/public.js";
+import type { EventSubscriptionService, WorkspaceEventLog } from "../../modules/workspaceEventLog/public.js";
 import type {
   AgentStarterPromptReader,
   AssistantChatService,
@@ -99,6 +100,7 @@ import type { ChatModelImageReading, VisitorImageAvailability, VisitorImageServi
 import type { AbuseControlService } from "../../modules/security/services/abuseControlService.js";
 import type { WorkspaceProviderCredentialsService } from "../../modules/security/credentials/services/workspaceProviderCredentialsService.js";
 import type { WebhookDestinationPublicAdapter } from "../../modules/webhooks/public.js";
+import type { ApiConnectionService } from "../../modules/apiRequestSkills/public.js";
 import type { WorkspaceLlmCapabilitySettingsService } from "../../modules/settings/composition.js";
 import type { ProductAnalyticsPort } from "../../shared/analytics/productAnalyticsService.js";
 import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
@@ -130,16 +132,20 @@ import type { SkillCapabilityRegistry } from "../../modules/skills/public.js";
 import type { AgentService, AgentSurfaceExtensionRegistry, AuthoredDirectiveService, DirectiveAuthorService } from "../../modules/agents/public.js";
 import type { AgentToolCatalogPort, RoutineDefinitionService, RoutineDraftAssistService } from "../../modules/routines/public.js";
 import type { AgentPublicProfilePort } from "../../modules/agentDiscovery/public.js";
+import type { StarterPackApplyService, StarterPackDraftService } from "../../modules/agentStarterPack/public.js";
+import type { ChatReadiness } from "../../shared/infra/llm/chatReadiness.js";
 import type { AgentRepositoryPort } from "../../db/repositories/agentRepository.js";
 import type {
   ContextVariableResolutionReaderPort,
   ContextVariableService,
+  ConversationAttributeEdits,
 } from "../../modules/context-variables/public.js";
 import type { IdentityNonceRepositoryPort } from "../../db/repositories/identityNonceRepository.js";
 import type { EmailSkillActivityRepositoryPort } from "../../db/repositories/emailSkillActivityRepository.js";
 import type { DocumentSourceRepositoryPort } from "../../db/repositories/documentSourceRepository.js";
 import type { WebsiteCrawlerProvider } from "../../modules/websiteCrawler/provider.js";
 import type { WebsiteCrawlJobService } from "../../modules/websiteCrawler/jobService.js";
+import type { WebsiteRecrawlComposition } from "../composition/websiteRecrawl.js";
 import type { WebsiteCrawlWorker } from "../../modules/websiteCrawler/worker.js";
 import type { AgentWizardService } from "../../modules/agentWizard/service.js";
 import type { ModelInferencePipeline } from "../../shared/infra/llm/modelInferencePipeline.js";
@@ -284,8 +290,11 @@ export interface AppDependencies {
   mcpConnectionService: McpConnectionService;
   externalSkillDefinitionService: ExternalSkillDefinitionService;
   webhookDestinations: WebhookDestinationPublicAdapter;
+  apiConnections: ApiConnectionService;
   workspaceLlmCapabilitySettingsService: WorkspaceLlmCapabilitySettingsService;
   llmCapabilityResolver: LlmCapabilityResolver;
+  /** Whether the workspace's chat pipeline resolves; what Ray's availability and `llmConfigured` report. */
+  chatReadiness: ChatReadiness;
   auditService: AuditService;
   mailService: EmailService;
   /** Branded-notice sending and the owner+admin directory. Built once in `dependencies.ts` and
@@ -323,6 +332,8 @@ export interface AppDependencies {
   facetExtractionWorkspaceDrain?: FacetExtractionWorkspaceDrainService;
   websiteCrawlerProvider?: WebsiteCrawlerProvider;
   websiteCrawlJobService: WebsiteCrawlJobService;
+  /** A website source's recrawl cadence and the operator's decision on pages a crawl held. */
+  websiteRecrawl: Pick<WebsiteRecrawlComposition, "scheduleService" | "heldPagesService">;
   websiteCrawlWorker: WebsiteCrawlWorker;
   websiteCrawlJobConsumer?: JobConsumerPort;
   documentDeletionService: DocumentDeletionService;
@@ -333,6 +344,10 @@ export interface AppDependencies {
   approvalDecisionService: ApprovalDecisionService;
   closeApprovalResumeEffectJournal(): Promise<void>;
   closeAbuseControlRepository?(): Promise<void>;
+  /** Cross-instance chat turn coordination; its shutdown stops lease renewal and stops listening for other instances' turns. */
+  conversationTurnCoordination: { shutdown(): Promise<void> };
+  /** The process's one LISTEN session, shared by turn coordination and the public conversation event bus. */
+  notificationListener: { close(): Promise<void> };
   /** Who handles a human-owned conversation: take over, reply, transfer, hand back. */
   conversationOwnershipService: ConversationOwnershipService;
   /** Records a customer message without running a turn; connectors reach it through their chat port. */
@@ -426,6 +441,8 @@ export interface AppDependencies {
   conversationErasure: ConversationErasure;
   /** A conversation's routine consent records, and an operator's withdrawal of one on the visitor's request. */
   conversationConsents: ConversationConsents;
+  /** A teammate's sets and resets of a conversation's attributes, from the Inbox, Ray and operator MCP. */
+  conversationAttributeEdits: ConversationAttributeEdits;
   /** How long the workspace keeps conversations; the retention sweep enforces it. */
   privacySettingsService: PrivacySettingsService;
   /** The zone the workspace reads "today" in when a visitor's client reports none. */
@@ -450,6 +467,10 @@ export interface AppDependencies {
   operatorNoticeDestinations: Pick<OperatorNoticeDestinationsReader, "read">;
   /** What happened to each address of each notice; names recipient emails, so it serves workspace sessions only. */
   notificationDeliveries: NotificationDeliveryReaderPort;
+  /** The workspace event log (#1851): business events listed by a commit-safe cursor. */
+  workspaceEventLog: Pick<WorkspaceEventLog, "list">;
+  /** Event subscriptions (#1852): URLs the log's events are pushed to, created and removed by their clients. */
+  workspaceEventSubscriptions: Pick<EventSubscriptionService, "create" | "list" | "get" | "delete">;
   notificationRecipientPolicy: NotificationRecipientPolicyPort;
   notificationRecipientSuppressions: NotificationSuppressionStore;
   agentService: AgentService;
@@ -463,6 +484,8 @@ export interface AppDependencies {
   routineDefinitionService: RoutineDefinitionService;
   routineDraftAssistService: RoutineDraftAssistService;
   directiveAuthorService: DirectiveAuthorService;
+  starterPackDraftService: StarterPackDraftService;
+  starterPackApplyService: StarterPackApplyService;
   agentSurfaceExtensions: AgentSurfaceExtensionRegistry;
   workspaceRepository: WorkspaceRepositoryPort;
   agentRepository: AgentRepositoryPort;

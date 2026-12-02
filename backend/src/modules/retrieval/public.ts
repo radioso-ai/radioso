@@ -36,6 +36,7 @@ export type {
 export type {
   RetrievalSourceScope,
 } from "./domain/retrievalSourceFilter.js";
+export { REWRITE_TURN_KINDS } from "./domain/retrievalPipelineTypes.js";
 export * from "./copilotPrimitiveRegistry.js";
 export { resolveAgentRetrievalScope } from "./domain/agentRetrievalScope.js";
 export type { AgentRetrievalScopePort } from "./domain/agentRetrievalScope.js";
@@ -115,6 +116,11 @@ export {
   deriveChunkSection,
   deriveDocumentSubject,
 } from "./services/subjectIdentityService.js";
+export {
+  documentAttributeCharsForChunk,
+  extractLeadingDocumentAttributes,
+  withDocumentAttributes,
+} from "./domain/documentAttributes.js";
 export { documentScopeFromClarificationCandidate } from "./services/senseGroupingService.js";
 export {
   evaluateRetrievalSenseClarification,

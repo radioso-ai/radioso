@@ -24,49 +24,58 @@ import { contextVariablesApi } from '@/lib/api-context-variables'
 import { routineSkillCatalogApi, type SkillAuthoringDescriptor, type SkillAuthoringInput } from '@/lib/api-routine-skill-catalog'
 import type { OperatorNoticeDestinations } from '@/lib/operator-notice-destinations'
 import { routineContextVariablesFromEnablements, type RoutineEditorContextVariable } from '@/lib/routine-context-variables'
+import { routineSaveTargetsFromEnablements, type RoutineSaveTarget } from '@/lib/routine-save-targets'
 import { defaultVariableBindingRef } from '@/lib/routine-document'
 import type { RoutineInputBinding, RoutineSkillBindingState, RoutineStepMode } from '@/lib/routine-prose'
 
 // What the agent can reach from a routine: the skills a tool step may call, the context
-// variables a step instruction may read, and where an ending's notice to the team goes. One
-// provider, because all three are per-agent catalogs the same editor surfaces consult.
+// variables a step instruction may read, the attributes a field may save to, and where an
+// ending's notice to the team goes. One provider, because all are per-agent catalogs the same
+// editor surfaces consult.
 type RoutineSkillCatalogState = {
   agentId: string
   skills: SkillAuthoringDescriptor[]
   contextVariables: RoutineEditorContextVariable[]
+  saveTargets: RoutineSaveTarget[]
+  /** The agent's attributes could not be read, so an empty `saveTargets` is not a finding. */
+  saveTargetsFailed?: boolean
   noticeDestinations: OperatorNoticeDestinations | null
   isLoading: boolean
   error: string | null
 }
 
 const NO_CONTEXT_VARIABLES = routineContextVariablesFromEnablements([])
+const NO_SAVE_TARGETS: RoutineSaveTarget[] = []
 
 export const RoutineSkillCatalogContext = createContext<RoutineSkillCatalogState>({
   agentId: '',
   skills: [],
   contextVariables: NO_CONTEXT_VARIABLES,
+  saveTargets: NO_SAVE_TARGETS,
+  saveTargetsFailed: false,
   noticeDestinations: null,
   isLoading: false,
   error: null,
 })
 
 export function RoutineSkillCatalogProvider({ agentId, children }: { agentId: string; children: ReactNode }) {
-  const [state, setState] = useState<RoutineSkillCatalogState>({ agentId: '', skills: [], contextVariables: NO_CONTEXT_VARIABLES, noticeDestinations: null, isLoading: true, error: null })
+  const [state, setState] = useState<RoutineSkillCatalogState>({ agentId: '', skills: [], contextVariables: NO_CONTEXT_VARIABLES, saveTargets: NO_SAVE_TARGETS, saveTargetsFailed: false, noticeDestinations: null, isLoading: true, error: null })
 
   useEffect(() => {
     let cancelled = false
-    // The built-ins are always offered; a failed enablement read only narrows the list to them.
-    const contextVariables = contextVariablesApi.listAgentEnablements(agentId)
-      .then((response) => routineContextVariablesFromEnablements(response.enablements))
-      .catch(() => NO_CONTEXT_VARIABLES)
+    // The built-ins are always offered; a failed enablement read only narrows the list to them,
+    // and leaves no attribute to save to.
+    const enablements = contextVariablesApi.listAgentEnablements(agentId)
+      .then((response) => ({ contextVariables: routineContextVariablesFromEnablements(response.enablements), saveTargets: routineSaveTargetsFromEnablements(response.enablements), saveTargetsFailed: false }))
+      .catch(() => ({ contextVariables: NO_CONTEXT_VARIABLES, saveTargets: NO_SAVE_TARGETS, saveTargetsFailed: true }))
     // Where notices go is shown, never required: a failed read leaves the "Sends to" line out.
     const noticeDestinations = routineSkillCatalogApi.listOperatorNoticeDestinations(agentId).catch(() => null)
-    Promise.all([routineSkillCatalogApi.listRoutineSkillCatalog(agentId), contextVariables, noticeDestinations])
-      .then(([skills, loadedContextVariables, loadedNoticeDestinations]) => {
-        if (!cancelled) setState({ agentId, skills, contextVariables: loadedContextVariables, noticeDestinations: loadedNoticeDestinations, isLoading: false, error: null })
+    Promise.all([routineSkillCatalogApi.listRoutineSkillCatalog(agentId), enablements, noticeDestinations])
+      .then(([skills, loaded, loadedNoticeDestinations]) => {
+        if (!cancelled) setState({ agentId, skills, ...loaded, noticeDestinations: loadedNoticeDestinations, isLoading: false, error: null })
       })
       .catch(() => {
-        if (!cancelled) setState({ agentId, skills: [], contextVariables: NO_CONTEXT_VARIABLES, noticeDestinations: null, isLoading: false, error: 'Could not load the skill catalog.' })
+        if (!cancelled) setState({ agentId, skills: [], contextVariables: NO_CONTEXT_VARIABLES, saveTargets: NO_SAVE_TARGETS, saveTargetsFailed: true, noticeDestinations: null, isLoading: false, error: 'Could not load the skill catalog.' })
       })
     return () => {
       cancelled = true
@@ -78,7 +87,7 @@ export function RoutineSkillCatalogProvider({ agentId, children }: { agentId: st
   // value object re-renders every chip on every render (Playwright saw elements
   // "not stable"), so the identity must only change when the state does.
   const value = useMemo(
-    () => (state.agentId === agentId ? state : { agentId, skills: [], contextVariables: NO_CONTEXT_VARIABLES, noticeDestinations: null, isLoading: true, error: null }),
+    () => (state.agentId === agentId ? state : { agentId, skills: [], contextVariables: NO_CONTEXT_VARIABLES, saveTargets: NO_SAVE_TARGETS, saveTargetsFailed: false, noticeDestinations: null, isLoading: true, error: null }),
     [state, agentId],
   )
 
@@ -256,7 +265,7 @@ function SkillCatalogDetails({
                           <SelectItem value="literal">Literal</SelectItem>
                           <SelectItem value="variable">Variable</SelectItem>
                           {binding?.kind === 'contextVariableRef' ? (
-                            <SelectItem value="context">Context variable</SelectItem>
+                            <SelectItem value="context">Attribute</SelectItem>
                           ) : null}
                         </SelectContent>
                       </Select>
@@ -331,14 +340,15 @@ function SkillCatalogDetails({
         <p className="text-xs font-medium uppercase text-muted-foreground">Outcomes</p>
         {descriptor.outcomes.length > 0 ? (
           <div className="space-y-2">
+            {/* A step reports the outcome's name, so the name is what a rule matches; the
+                catalog's status is only its broad class and repeats across names. */}
             {descriptor.outcomes.map((outcome) => (
-              <div key={`${outcome.name}:${outcome.status}`} className="rounded-md border border-border bg-muted/30 p-2">
+              <div key={outcome.name} className="rounded-md border border-border bg-muted/30 p-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <ListChecks className="h-3.5 w-3.5 text-muted-foreground" />
                   <span className="font-medium text-foreground">{outcome.displayName}</span>
-                  <span className="rounded border border-border px-1.5 py-0.5 text-muted-foreground">{outcome.status}</span>
+                  {outcome.name !== outcome.displayName ? <span className="rounded border border-border px-1.5 py-0.5 font-mono text-muted-foreground">{outcome.name}</span> : null}
                 </div>
-                <p className="mt-1 text-xs text-muted-foreground">{outcome.name}</p>
                 {outcome.description ? <p className="mt-1 text-xs leading-5 text-muted-foreground">{outcome.description}</p> : null}
               </div>
             ))}
@@ -354,6 +364,27 @@ function SkillCatalogDetails({
           </p>
         ) : null}
       </div>
+
+      {(descriptor.outputs ?? []).length > 0 ? (
+        <div className="space-y-2">
+          <p className="text-xs font-medium uppercase text-muted-foreground">Data outputs</p>
+          <div className="space-y-1.5">
+            {(descriptor.outputs ?? []).map((output) => (
+              <div key={output.name} className="rounded-md border border-border bg-muted/30 p-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-foreground">{output.name}</span>
+                  <span className="rounded border border-border px-1.5 py-0.5 text-muted-foreground">{output.type}</span>
+                  {output.required ? <span className="text-muted-foreground">required</span> : null}
+                </div>
+                {output.description ? <p className="mt-1 leading-5 text-muted-foreground">{output.description}</p> : null}
+                {output.fields && output.fields.length > 0 ? (
+                  <p className="mt-1 text-muted-foreground">{output.fields.map((field) => `${field.name} (${field.type})`).join(', ')}</p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

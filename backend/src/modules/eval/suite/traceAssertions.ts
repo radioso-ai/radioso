@@ -1,6 +1,13 @@
 import type { RoutineRunTrace } from "@radioso/conversation-contract";
 
 import type { AssertionVerdictStatus, EvalRunObservedOutput } from "../domain/types.js";
+import {
+  judgeAnswerPassage,
+  judgeLexicalFullMatchExclusion,
+  judgeLexicalPassage,
+  type PassageExclusion,
+  type PassageExpectation,
+} from "./passageAssertions.js";
 import type { ConversationQualityObservedOutput } from "./observedOutput.js";
 import { answerNamesImage, judgeNoPictures, judgeReplyBlock, type ReplyBlockExpectation } from "./replyBlockAssertions.js";
 
@@ -26,6 +33,8 @@ export type SuiteTraceAssertion =
   | { type: "turn_skips_skill"; skillName: string }
   | { type: "turn_activates_routine"; routineId: string }
   | { type: "routine_step_reached"; routineId: string; stepId: string }
+  /** The routine's tool step `stepId` ran this turn and reported `status`, such as `no_context` from a search that found nothing. */
+  | { type: "routine_skill_status"; routineId: string; stepId: string; status: string }
   /** Every named slot is filled after the turn, whichever step the routine landed on. */
   | { type: "routine_slots_filled"; routineId: string; slotKeys: string[] }
   /** None of the named slots holds a value after the turn: the negation of `routine_slots_filled`. */
@@ -58,6 +67,12 @@ export type SuiteTraceAssertion =
    */
   | { type: "turn_directive_committed"; directive: string }
   /**
+   * No search the turn's retrieval ran names `term`, in any case: not its semantic or lexical
+   * query, not a subquery, and not the subject retrieval anchored them to. A follow-up that
+   * replaces part of the earlier question ("And the Pro plan?") must not search the part it replaced.
+   */
+  | { type: "turn_queries_exclude"; term: string }
+  /**
    * Whether the voice turn policy spoke a bridge line before the turn's own speech. A voice
    * assertion's `deterministicOnly` keeps it out of a live run's gate: see
    * {@link withDefinedVoiceScope} for the ones that carry it by definition.
@@ -78,7 +93,13 @@ export type SuiteTraceAssertion =
   /** The reply carried no block, or one whose items show no picture: there was none to show. */
   | { type: "reply_block_without_pictures" }
   /** The answer text names no picture by address or handle: pictures belong in the block. */
-  | { type: "answer_excludes_image_url" };
+  | { type: "answer_excludes_image_url" }
+  /** A lexical search of the turn ranked the named document's passage holding `passage` as full evidence within its first `k` hits. */
+  | ({ type: "retrieval_lexical_top_k_includes_passage" } & PassageExpectation)
+  /** No lexical search of the turn held the named document's passage holding `passage` as a full match. */
+  | ({ type: "retrieval_lexical_full_matches_exclude_passage" } & PassageExclusion)
+  /** The named document's passage holding `passage` is among the first `k` passages the answer was written from. */
+  | ({ type: "retrieval_answer_top_k_includes_passage" } & PassageExpectation);
 
 /**
  * Marks the voice expectations only the brain's speed decides as deterministic-only. "No bridge"
@@ -107,6 +128,7 @@ const TRACE_ASSERTION_TYPES = new Set<string>([
   "turn_skips_skill",
   "turn_activates_routine",
   "routine_step_reached",
+  "routine_skill_status",
   "routine_slots_filled",
   "routine_slots_unfilled",
   "routine_slots_returned",
@@ -118,6 +140,7 @@ const TRACE_ASSERTION_TYPES = new Set<string>([
   "turn_persists_no_reply",
   "turn_reply_source",
   "turn_directive_committed",
+  "turn_queries_exclude",
   "voice_bridge_emitted",
   "voice_turn_limit_reached",
   "voice_turn_outcome",
@@ -125,6 +148,9 @@ const TRACE_ASSERTION_TYPES = new Set<string>([
   "no_reply_block",
   "reply_block_without_pictures",
   "answer_excludes_image_url",
+  "retrieval_lexical_top_k_includes_passage",
+  "retrieval_lexical_full_matches_exclude_passage",
+  "retrieval_answer_top_k_includes_passage",
 ]);
 
 export const isTraceAssertion = (assertion: { type: string }): assertion is SuiteTraceAssertion =>
@@ -246,6 +272,51 @@ const observedDirectiveAdherence = (
     graded: entry !== undefined,
     ungraded: Array.isArray(ungraded) && ungraded.includes(directive),
   };
+};
+
+/** The fields of a retrieval leaf's interpretation stage this suite reads; the leaf is persisted JSON. */
+interface RetrievalInterpretationOutputs {
+  semanticQuery?: unknown;
+  lexicalQuery?: unknown;
+  lexicalEffectiveQuery?: unknown;
+  anchoredSubject?: unknown;
+  retrievalSubqueries?: unknown;
+}
+
+/**
+ * Every query the turn's retrieval searched with, and the subject it anchored them to, from the
+ * interpretation stage of each retrieval leaf. `undefined` when the turn recorded no retrieval
+ * interpretation, so a check on what it searched has nothing to read.
+ */
+const searchedQueries = (output: EvalRunObservedOutput): string[] | undefined => {
+  const interpretations = stages(output).flatMap((stage) => {
+    const sub = stage.subTrace;
+    if (!sub || sub.namespace !== "retrieval") {
+      return [];
+    }
+    const leafStages = (sub.payload as { stages?: unknown } | undefined)?.stages;
+    return Array.isArray(leafStages)
+      ? leafStages.filter((leafStage): leafStage is { kind: string; outputs?: RetrievalInterpretationOutputs } =>
+        typeof leafStage === "object" && leafStage !== null && (leafStage as { kind?: unknown }).kind === "query_interpretation")
+      : [];
+  });
+  if (interpretations.length === 0) {
+    return undefined;
+  }
+  return interpretations.flatMap((interpretation) => {
+    const outputs = interpretation.outputs ?? {};
+    const subqueries = Array.isArray(outputs.retrievalSubqueries) ? (outputs.retrievalSubqueries as unknown[]) : [];
+    return [
+      outputs.semanticQuery,
+      outputs.lexicalQuery,
+      outputs.lexicalEffectiveQuery,
+      outputs.anchoredSubject,
+      ...subqueries.flatMap((subquery) => {
+        const branch = subquery as { semanticQuery?: unknown; lexicalQuery?: unknown } | null;
+        return [branch?.semanticQuery, branch?.lexicalQuery];
+      }),
+    ].filter((query): query is string => typeof query === "string" && query.length > 0);
+  });
 };
 
 const routineTrace = (stage: TraceStage): RoutineRunTrace | undefined => {
@@ -381,6 +452,21 @@ export const evaluateTraceAssertion = (
           : `Turn was routed as ${routes.join(", ")}; expected "${assertion.route}".`,
       );
     }
+    case "turn_queries_exclude": {
+      if (!output.turnTrace) {
+        return missingTrace(assertion);
+      }
+      const queries = searchedQueries(output);
+      if (!queries) {
+        return fail(assertion, "The turn recorded no retrieval search to check.");
+      }
+      const term = assertion.term.toLocaleLowerCase();
+      const naming = queries.filter((query) => query.toLocaleLowerCase().includes(term));
+      if (naming.length === 0) {
+        return pass(assertion, `No search named "${assertion.term}".`);
+      }
+      return fail(assertion, `Searched with "${assertion.term}": ${naming.map((query) => `"${query}"`).join(", ")}.`);
+    }
     case "turn_uses_skill": {
       if (!output.turnTrace) {
         return missingTrace(assertion);
@@ -448,6 +534,27 @@ export const evaluateTraceAssertion = (
         landed
           ? `Routine "${assertion.routineId}" landed on ${landed}; expected "${assertion.stepId}".`
           : `Routine "${assertion.routineId}" recorded no step trace to match "${assertion.stepId}".`,
+      );
+    }
+    case "routine_skill_status": {
+      if (!output.turnTrace) {
+        return missingTrace(assertion);
+      }
+      const matches = routineStages(output, assertion.routineId);
+      if (matches.length === 0) {
+        return fail(assertion, `Routine "${assertion.routineId}" did not claim the turn.`);
+      }
+      const reported = matches.flatMap((stage) => routineTrace(stage)?.steps ?? [])
+        .filter((step) => step.stepId === assertion.stepId && step.event === "skill_dispatched")
+        .map((step) => step.skillStatus ?? "");
+      if (reported.includes(assertion.status)) {
+        return pass(assertion, `Step "${assertion.stepId}" of routine "${assertion.routineId}" reported "${assertion.status}".`);
+      }
+      return fail(
+        assertion,
+        reported.length > 0
+          ? `Step "${assertion.stepId}" of routine "${assertion.routineId}" reported "${reported.join(", ")}"; expected "${assertion.status}".`
+          : `Step "${assertion.stepId}" of routine "${assertion.routineId}" ran no skill this turn; expected "${assertion.status}".`,
       );
     }
     case "routine_slots_filled":
@@ -587,6 +694,12 @@ export const evaluateTraceAssertion = (
       const named = answerNamesImage(output.answer, output.replyBlocks);
       return named ? fail(assertion, named) : pass(assertion, "The answer names no picture.");
     }
+    case "retrieval_lexical_top_k_includes_passage":
+      return { assertion, ...judgeLexicalPassage(assertion, output) };
+    case "retrieval_lexical_full_matches_exclude_passage":
+      return { assertion, ...judgeLexicalFullMatchExclusion(assertion, output) };
+    case "retrieval_answer_top_k_includes_passage":
+      return { assertion, ...judgeAnswerPassage(assertion, output) };
     case "voice_bridge_emitted": {
       if (!output.voiceTurn) {
         return missingVoiceObservation(assertion);

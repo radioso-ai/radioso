@@ -152,6 +152,10 @@ const createRoutineSchema = async (client: PoolClient, schema: string): Promise<
       mutable BOOLEAN NOT NULL DEFAULT FALSE,
       -- Mirrors migration 248_routine_slot_sensitivity.sql.
       sensitivity TEXT NOT NULL DEFAULT 'normal' CHECK (sensitivity IN ('normal', 'sensitive')),
+      -- Mirrors migration 278_typed_attribute_values_and_slot_save_targets.sql.
+      save_to_context_variable TEXT NULL,
+      save_to_scope TEXT NULL,
+      CHECK ((save_to_context_variable IS NULL) = (save_to_scope IS NULL) AND (save_to_scope IS NULL OR save_to_scope IN ('conversation', 'person'))),
       PRIMARY KEY (definition_id, stable_slot_id),
       UNIQUE(definition_id, key),
       UNIQUE(definition_id, ordinal)
@@ -517,6 +521,32 @@ describeIfDatabase("RoutineDefinitionRepository Postgres integration", () => {
     expect(validateRoutineDefinition(reloaded!)).toMatchObject({ ok: true });
   });
 
+  it("round-trips a slot's save target, reading a slot without one back without the field (#1884)", async () => {
+    const repository = new RoutineDefinitionRepository(database.kysely);
+    const base = draftInput("save-to-roundtrip");
+    const created = await repository.createDraft(agentId, {
+      ...base,
+      slots: [
+        { ...base.slots[0], saveTo: { contextVariable: "enquiry_topic", scope: "conversation" } },
+        { stableSlotId: "slot_email", key: "email", type: "email", required: false, description: null, ordinal: 1, saveTo: { contextVariable: "contact_email", scope: "person" } },
+        { stableSlotId: "slot_note", key: "note", type: "text", required: false, description: null, ordinal: 2 },
+      ],
+      steps: [{ ...base.steps[0], instruction: "Collect {{slot.topic}}, {{slot.email}} and {{slot.note}}." }],
+    });
+
+    const reloaded = await repository.findById(agentId, created.id);
+    expect(reloaded?.slots.map((slot) => [slot.key, slot.saveTo])).toEqual([
+      ["topic", { contextVariable: "enquiry_topic", scope: "conversation" }],
+      ["email", { contextVariable: "contact_email", scope: "person" }],
+      ["note", undefined],
+    ]);
+    expect(reloaded?.slots.find((slot) => slot.key === "note")).not.toHaveProperty("saveTo");
+    await expect(database.execute(
+      `UPDATE routine_slot SET save_to_scope = 'workspace' WHERE definition_id = $1 AND key = 'topic'`,
+      [created.id],
+    )).rejects.toMatchObject({ code: "23514" });
+  });
+
   it("round-trips a slot's sensitivity, reading a normal slot back without the field (#1543)", async () => {
     const repository = new RoutineDefinitionRepository(database.kysely);
     const base = draftInput("sensitivity-roundtrip");
@@ -541,6 +571,38 @@ describeIfDatabase("RoutineDefinitionRepository Postgres integration", () => {
       `UPDATE routine_slot SET sensitivity = 'secret' WHERE definition_id = $1`,
       [created.id],
     )).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("leaves the routine and the agent draft untouched when a save writes the stored definition (#1819)", async () => {
+    const repository = new RoutineDefinitionRepository(database.kysely);
+    const base = draftInput("equal-write");
+    const created = await repository.createDraftWithAgentDraft(workspaceId, agentId, base);
+    const generationOf = async () => (await database.query<{ generation: number }>(
+      `SELECT generation FROM agent_drafts WHERE agent_id = $1`,
+      [agentId],
+    ))[0]?.generation;
+    const before = await generationOf();
+
+    const rewritten = await repository.updateDraftWithAgentDraft(workspaceId, agentId, created.id, base);
+
+    expect(rewritten.changed).toBe(false);
+    expect(rewritten.routine.updatedAt.getTime()).toBe(created.updatedAt.getTime());
+    expect(await generationOf()).toBe(before);
+
+    const renamed = await repository.updateDraftWithAgentDraft(workspaceId, agentId, created.id, { ...base, name: "equal-write renamed" });
+    expect(renamed.changed).toBe(true);
+    expect(renamed.routine.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
+    expect(await generationOf()).toBe((before ?? 0) + 1);
+  });
+
+  it("still conflicts on a stale write guard when the content is equal (#1819)", async () => {
+    const repository = new RoutineDefinitionRepository(database.kysely);
+    const base = draftInput("equal-stale");
+    const created = await repository.createDraftWithAgentDraft(workspaceId, agentId, base);
+
+    await expect(repository.updateDraftWithAgentDraft(workspaceId, agentId, created.id, base, {
+      expectedUpdatedAt: new Date(created.updatedAt.getTime() - 5_000),
+    })).rejects.toThrow(`routine_definition_update_conflict:${created.id}`);
   });
 
   it("round-trips a routine's consents into its agent draft, and reads a routine without them back without the field (#1544)", async () => {
@@ -568,7 +630,7 @@ describeIfDatabase("RoutineDefinitionRepository Postgres integration", () => {
     );
     expect(draft?.snapshot.routines.find((routine) => routine.id === created.id)?.consents).toEqual(consents);
 
-    const cleared = await repository.updateDraftWithAgentDraft(workspaceId, agentId, created.id, { ...base, consents: [] });
+    const { routine: cleared } = await repository.updateDraftWithAgentDraft(workspaceId, agentId, created.id, { ...base, consents: [] });
     expect(cleared).not.toHaveProperty("consents");
     const plain = await repository.createDraft(agentId, draftInput("consent-absent"));
     expect(plain).not.toHaveProperty("consents");

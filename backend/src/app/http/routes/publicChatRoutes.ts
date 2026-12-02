@@ -7,11 +7,12 @@ import { AppError, badRequest, notFound, serviceUnavailable } from "../../../sha
 import { resolveAnonymousSession } from "../middleware/resolveAnonymousSession.js";
 import { requirePublicChatPermission } from "../middleware/requirePermission.js";
 import {
-  anonymousRateLimiters,
+  publicChatTurnRateLimiter,
   publicChatEmbedConfigRateLimiter,
   publicChatSessionExchangeRateLimiter,
   publicChatSessionReadRateLimiter,
   type AnonymousRateLimiterDependencies,
+  type PublicChatTurnRateLimiterDependencies,
 } from "../middleware/anonymousRateLimiter.js";
 import { buildAgentCardUrl } from "../../../modules/agentDiscovery/public.js";
 import { requireSurfaceExtension } from "../shared/requireSurfaceExtension.js";
@@ -45,12 +46,13 @@ import {
 import { resolveConversationRequestContext } from "../shared/conversationRequestContext.js";
 import { verifyPublicChatIdentity } from "../shared/publicChatIdentity.js";
 import { answeredPublicUsageLimit } from "../shared/publicUsageLimit.js";
+import { clientDisconnectSignal } from "../shared/clientDisconnectSignal.js";
 import { registerPublicVoiceSessionRoute } from "./publicVoiceSessionRoute.js";
 import { registerPublicVisitorImageRoutes } from "./publicVisitorImageRoutes.js";
 import { publicVisitorImageOwner } from "../shared/visitorImageUpload.js";
 import type { PublicVoiceSessionRateLimiterDependencies } from "../middleware/publicVoiceSessionRateLimiter.js";
 
-type PublicChatRouteDependencies = AnonymousRateLimiterDependencies & PublicVoiceSessionRateLimiterDependencies & Pick<
+type PublicChatRouteDependencies = AnonymousRateLimiterDependencies & PublicChatTurnRateLimiterDependencies & PublicVoiceSessionRateLimiterDependencies & Pick<
   AppDependencies,
   | "env"
   | "agentPublication"
@@ -89,7 +91,7 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
     dependencies.agentService,
     dependencies.accessGrantService,
   );
-  const rateLimitAnonymousChat = anonymousRateLimiters(dependencies);
+  const rateLimitPublicChatTurn = publicChatTurnRateLimiter(dependencies);
   const rateLimitPublicChatSessionExchange = publicChatSessionExchangeRateLimiter(dependencies);
   const rateLimitPublicChatEmbedConfig = publicChatEmbedConfigRateLimiter(dependencies);
   const rateLimitPublicChatSessionRead = publicChatSessionReadRateLimiter(dependencies);
@@ -627,7 +629,7 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
     "/:token",
     sessionMiddleware,
     requirePublicChatPermission(dependencies, "public_chat.turn.create"),
-    ...rateLimitAnonymousChat,
+    rateLimitPublicChatTurn,
     validateBody(anonymousChatSchema),
     async (req, res, next) => {
       try {
@@ -705,6 +707,7 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
           entryReferrer: req.body.pageContext?.referrer ?? null,
           privacyNoticeVersion: req.body.privacyNoticeVersion,
           visitorKey,
+          clientDisconnected: clientDisconnectSignal(res),
         };
 
         if (input.stream) {
@@ -870,16 +873,22 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
       res.setHeader("Connection", "keep-alive");
       res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders();
-      const unsubscribe = dependencies.publicConversationEventBus.subscribe(conversationId, (event) => {
-        if (event.workspaceId !== workspaceId) {
-          return;
-        }
-        writeEvent(event.type, {
-          conversationId: event.conversationId,
-          messageId: event.messageId,
-          createdAt: event.createdAt,
-        });
-      });
+      const unsubscribe = dependencies.publicConversationEventBus.subscribe(
+        conversationId,
+        (event) => {
+          if (event.workspaceId !== workspaceId) {
+            return;
+          }
+          writeEvent(event.type, {
+            conversationId: event.conversationId,
+            messageId: event.messageId,
+            createdAt: event.createdAt,
+          });
+        },
+        // This instance could not hear the others for a while. `ready` sends the client back to
+        // the conversation tail, as when it reconnects, so a message it was not told about shows.
+        () => writeEvent("ready", { conversationId }),
+      );
       writeEvent("ready", { conversationId });
       const heartbeat = setInterval(() => {
         if (!closed && !res.writableEnded) {

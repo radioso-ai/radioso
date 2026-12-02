@@ -96,7 +96,7 @@ interface ResolvedTap {
 export class WhatsAppReplyTaps {
   constructor(private readonly deps: { persistence: Pick<WhatsAppPersistencePort, "findMessageLogByWamid">; logger: ConnectorLogger }) {}
 
-  async resolve(input: { workspaceId: string; waId: string; wamid: string; tap: WhatsAppTap }): Promise<ResolvedTap | null> {
+  async resolve(input: { workspaceId: string; waId: string; tap: WhatsAppTap }): Promise<ResolvedTap | null> {
     const decoded = decodeTapId(input.tap.id);
     if (!decoded) {
       return this.unresolved(input, "not_a_card");
@@ -120,8 +120,8 @@ export class WhatsAppReplyTaps {
     };
   }
 
-  private unresolved(input: { workspaceId: string; wamid: string }, reason: UnresolvedTap): null {
-    this.deps.logger.info({ workspaceId: input.workspaceId, wamid: input.wamid, reason }, "WhatsApp card tap answered as text: it names no card");
+  private unresolved(input: { workspaceId: string }, reason: UnresolvedTap): null {
+    this.deps.logger.info({ workspaceId: input.workspaceId, reason }, "WhatsApp card tap answered as text: it names no card");
     return null;
   }
 }

@@ -11,14 +11,14 @@ import { loadPromptTemplate } from "../../../shared/infra/prompts/promptLoader.j
 export const FACET_EXTRACTION_PROMPT_VERSION = "facet-extraction/1";
 
 /** A facet is one phrase; the bound keeps a runaway generation out of the vector space. */
-export const FACET_MAX_CHARACTERS = 160;
+const FACET_MAX_CHARACTERS = 160;
 
 /**
  * Bounds the visitor text handed to extraction. Longer questions are truncated rather
  * than skipped, because a question that never yields a facet still has to count toward
  * the census window as unclassified.
  */
-export const FACET_QUESTION_MAX_CHARACTERS = 2_000;
+const FACET_QUESTION_MAX_CHARACTERS = 2_000;
 
 export const FACET_EXTRACTION_RESPONSE_FORMAT: JsonSchemaResponseFormat = {
   type: "json_schema",
@@ -51,18 +51,24 @@ export const buildFacetExtractionPrompt = (question: string): string => {
 };
 
 /** Total input + output budget passed to the generic inference pipeline. */
-export const FACET_EXTRACTION_MAX_TOTAL_TOKENS = 4_000;
+const FACET_EXTRACTION_MAX_TOTAL_TOKENS = 4_000;
 export const FACET_EXTRACTION_MAX_OUTPUT_TOKENS = 200;
 export const FACET_EXTRACTION_MAX_INPUT_TOKENS =
   FACET_EXTRACTION_MAX_TOTAL_TOKENS - FACET_EXTRACTION_MAX_OUTPUT_TOKENS;
 
-export class FacetExtractionValidationError extends Error {}
+/**
+ * Named so a dead-letter report, which carries only the failure's class, says what failed rather
+ * than a bare "Error".
+ */
+class FacetExtractionValidationError extends Error {
+  override readonly name = "FacetExtractionValidationError";
+}
 
 const facetExtractionOutputSchema = z.object({
   facet: z.string().trim().min(1).max(FACET_MAX_CHARACTERS),
 });
 
-export type FacetExtractionModelOutput = z.infer<typeof facetExtractionOutputSchema>;
+type FacetExtractionModelOutput = z.infer<typeof facetExtractionOutputSchema>;
 
 /** Parses and validates a raw model completion against the strict facet schema. */
 export const parseFacetExtractionModelOutput = (text: string): FacetExtractionModelOutput => {

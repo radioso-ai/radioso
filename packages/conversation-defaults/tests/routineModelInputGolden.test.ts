@@ -76,6 +76,9 @@ const askContact: RoutineStep = {
   metadata: { collectsSlots: ["email", "phone"] },
 };
 const confirmed: RoutineStep = { id: "confirmed", kind: "terminal", action: "Confirm the booking request was sent." };
+const shortlistEnding = "Tell them a scout will check the shortlisted properties and get back to them.";
+const shortlistFinish: RoutineStep = { id: "done", kind: "terminal", action: shortlistEnding, metadata: { terminalKind: "complete" } };
+const shortlistHandoff: RoutineStep = { id: "scout", kind: "terminal", action: shortlistEnding, metadata: { terminalKind: "handoff" } };
 
 const routineRule = (action: string): SteeringRule => ({ action, source: "routine", lifespan: "response" });
 const contactSteering: SteeringRule[] = [routineRule("Thank them, then ask for their email and phone number.")];
@@ -119,6 +122,50 @@ const replyCases: Array<{ name: string; input: RoutineStepReplyInput; responseLa
     name: "a terminal step reply",
     input: { step: confirmed, steering: [routineRule("Confirm the booking request was sent.")], turn },
     responseLanguage: "German",
+  },
+  {
+    name: "a finish ending after a search that found nothing, passing nothing on",
+    input: {
+      step: shortlistFinish,
+      steering: [routineRule(shortlistEnding)],
+      turn,
+      ending: { requestPassedOn: false, skillOutcomes: [{ skillName: "search_listings", status: "empty" }] },
+    },
+  },
+  {
+    name: "a hand-off ending with a message after a search that found nothing",
+    input: {
+      step: shortlistHandoff,
+      steering: [routineRule(shortlistEnding)],
+      turn,
+      ending: { requestPassedOn: true, skillOutcomes: [{ skillName: "search_listings", status: "empty" }] },
+    },
+    responseLanguage: "Italian",
+  },
+  {
+    name: "a finish ending after a lookup that returned typed values",
+    input: {
+      step: { id: "done", kind: "terminal", action: "Tell them the customer's first name and city.", metadata: { terminalKind: "complete" } },
+      steering: [routineRule("Tell them the customer's first name and city.")],
+      turn,
+      ending: { requestPassedOn: false, skillOutcomes: [{ skillName: "lookup_customer", status: "completed" }] },
+      skillResults: [{
+        skillName: "lookup_customer",
+        status: "completed",
+        outputs: { first_name: "Emily", city: "Phoenix" },
+        outputContract: { first_name: { type: "text", description: "First name" }, city: { type: "text" }, email: { type: "email" } },
+      }],
+    },
+  },
+  {
+    name: "a finish ending after a booking that went through without returning a value",
+    input: {
+      step: { id: "booked", kind: "terminal", action: "Confirm the viewing is booked and give its reference.", metadata: { terminalKind: "complete" } },
+      steering: [routineRule("Confirm the viewing is booked and give its reference.")],
+      turn,
+      ending: { requestPassedOn: true, skillOutcomes: [{ skillName: "book_viewing", status: "completed" }] },
+      skillResults: [{ skillName: "book_viewing", status: "completed", outputs: {}, outputContract: { reference: { type: "text" } } }],
+    },
   },
   {
     name: "a step reply on an unresolved request with directive guidance and one evidence block",

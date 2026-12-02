@@ -332,7 +332,7 @@ describe("copilot catalog shape", () => {
     const agentService = { listExisting: vi.fn(), resolve: vi.fn() };
     const descriptors = [
       ...createAgentConfigurationCopilotTools({ agentService }),
-      ...createRoutineDefinitionCopilotTools({ agentLookup: agentService, routineDefinitionService: { list: vi.fn(), get: vi.fn(), validate: vi.fn(), skillInputKeys: vi.fn() } }),
+      ...createRoutineDefinitionCopilotTools({ agentLookup: agentService, routineDefinitionService: { list: vi.fn(), get: vi.fn(), validate: vi.fn(), advisoryCatalog: vi.fn() } }),
       ...createChatCopilotTools({
         chatHistoryService: { getConversation: vi.fn(), getConversationTurn: vi.fn(), listConversations: vi.fn() },
         voiceRecordings: { availability: vi.fn(async () => null) },
@@ -493,6 +493,7 @@ describe("reviewed operations stay MCP-only", () => {
       "execute_reviewed_proposal",
       "prepare_agent_publication",
       "prepare_agent_settings",
+      "prepare_context_variable",
       "prepare_directive",
       "prepare_document_import",
       "prepare_document_removal",

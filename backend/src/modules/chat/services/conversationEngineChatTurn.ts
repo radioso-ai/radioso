@@ -225,13 +225,15 @@ const turnSkillDispatch = (
 };
 
 /**
- * Once `processTurn` has answered, the engine has recorded the routine's yield and the
- * answer has led back to its step, so the session drops it. A failed turn keeps it, so a
- * retry of the same turn hands it back rather than asking the routine again.
+ * Once `processTurn` has answered, the engine has recorded the routine's yield (or the
+ * activation's decline) and the answer has led back to its step, so the session drops it. A
+ * failed turn keeps it, so a retry of the same turn hands it back rather than asking the
+ * routine again.
  */
 const releaseRoutineYield = (...sessions: PreparedSession[]): void => {
   for (const session of sessions) {
     delete session.routineYield;
+    delete session.routineDecline;
   }
 };
 

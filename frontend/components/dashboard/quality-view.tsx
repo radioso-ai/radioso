@@ -80,7 +80,7 @@ import {
   type QualityResolutionReasonFilter,
 } from '@/lib/dashboard-routes'
 import { buildQualityTurnEvalRoute } from '@/lib/workbench-handoffs'
-import { formatConversationSource, getConversationSourceBadge } from '@/lib/history-source'
+import { conversationChannelLabel } from '@/lib/history-source'
 import { getAgentOperatorLabel } from '@/lib/agent-label'
 import { useWorkspace } from '@/lib/workspace-context'
 import {
@@ -105,6 +105,7 @@ import {
 } from '@/components/providers/dashboard-query-provider'
 import { resolveQueueScope } from '@/lib/quality-signals'
 import { formatDuration } from '@/lib/quality-stats'
+import { questionLabel } from '@/lib/visitor-image-input'
 import { QualityHealthRow } from '@/components/dashboard/quality/quality-health-row'
 import { QualityVoiceSection } from '@/components/dashboard/quality/quality-voice-section'
 import {
@@ -1619,7 +1620,7 @@ export function QualityView({ accountId, routeState }: QualityViewProps) {
                             {getAgentOperatorLabel({ internalName: turn.agentInternalName, name: turn.agentName }, '—')}
                           </span>
                           <span className="block truncate text-xs text-muted-foreground">
-                            {getConversationSourceBadge(turn.channel)?.label ?? formatConversationSource(turn.channel) ?? 'Dashboard chat'}
+                            {conversationChannelLabel(turn.channel)}
                           </span>
                         </div>
                       </DashboardTableCell>
@@ -1627,12 +1628,10 @@ export function QualityView({ accountId, routeState }: QualityViewProps) {
                         <button
                           type="button"
                           onClick={() => openConversation(turn)}
-                          title={turn.question ?? ''}
+                          title={questionLabel(turn)}
                           className="block max-w-full truncate text-left text-sm font-medium leading-5 text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                         >
-                          {turn.question || (
-                            <span className="italic text-muted-foreground">(no preceding user message)</span>
-                          )}
+                          {questionLabel(turn) || <span className="italic text-muted-foreground">(no preceding user message)</span>}
                         </button>
                         <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
                           {turn.answerPreview}

@@ -103,6 +103,26 @@ describe("routineContextRenderer", () => {
     })).toBe('<context_variable name="cart">{"items":2,"total":59.9}</context_variable>');
   });
 
+  it("renders a Yes/no, number or date value plainly, as its JSON text", () => {
+    const rendered = (name: string, value: unknown) => routineContextRenderer.render({ name, stagedContext: [variable(name, value)] });
+
+    expect(rendered("member", false)).toBe('<context_variable name="member">false</context_variable>');
+    expect(rendered("party_size", 4)).toBe('<context_variable name="party_size">4</context_variable>');
+    expect(rendered("arrival", "2026-11-24")).toBe('<context_variable name="arrival">2026-11-24</context_variable>');
+  });
+
+  it("renders an enum value by its option's label, and a sensitive one as the redaction marker", () => {
+    const staged = (sensitive: boolean): StagedContext => ({
+      ...variable("topic", "billing", { sensitive }),
+      data: { kind: "variable", name: "topic", description: null, value: "billing", label: "Billing", trust: "unverified" },
+    });
+
+    expect(routineContextRenderer.render({ name: "topic", stagedContext: [staged(false)] }))
+      .toBe('<context_variable name="topic">Billing</context_variable>');
+    expect(routineContextRenderer.render({ name: "topic", stagedContext: [staged(true)] }))
+      .toBe('<context_variable name="topic">[redacted]</context_variable>');
+  });
+
   it("finds a variable by its metadata name when the staged id differs", () => {
     const staged: StagedContext = { ...variable("cart", { items: 1 }), id: "ctx_123" };
     expect(routineContextRenderer.render({ name: "cart", stagedContext: [staged] })).toContain('{"items":1}');

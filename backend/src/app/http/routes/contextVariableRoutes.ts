@@ -1,20 +1,28 @@
 import { Router } from "express";
 import { z } from "zod";
+import { contextVariableNameSchema } from "@radioso/routine-definition";
 
 import type { AppDependencies } from "../../server/types.js";
 import { requireWorkspacePermission } from "../middleware/requirePermission.js";
 import { requireWorkspaceSession, type WorkspaceSessionDependencies } from "../middleware/requireWorkspaceSession.js";
-import { validateBody } from "../middleware/validate.js";
+import { parseParams, parseQuery, validateBody } from "../middleware/validate.js";
 import { badRequest, notFound } from "../../../shared/domain/errors.js";
-import type { ContextVariableScope } from "../../../modules/context-variables/public.js";
-import { deriveVisitorIdentitySigningKey } from "../../../modules/context-variables/public.js";
+import { CONTEXT_VARIABLES_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
+import type { ContextValueWriter } from "../../../modules/context-variables/public.js";
+import {
+  CONTEXT_VARIABLE_SCOPE_TYPES,
+  CONTEXT_VARIABLE_SOURCES,
+  CONTEXT_VARIABLE_VALUE_TYPES,
+  contextVariableOptionInputSchema,
+  deriveVisitorIdentitySigningKey,
+  normalizeContextVariableOption,
+} from "../../../modules/context-variables/public.js";
+import type { AuthenticatedPrincipal } from "../../../modules/account/services/accountAccessService.js";
 
-const contextVariableValueTypes = ["string", "json"] as const;
 const contextVariableTrustTiers = ["unverified", "signed"] as const;
 const contextVariableSensitivities = ["normal", "sensitive"] as const;
 const contextVariableSurfacings = ["always", "on_reference", "operator_only"] as const;
-const contextVariableSources = ["pushed", "browser", "resolver", "request"] as const;
-const contextVariableScopeTypes = ["session", "customer", "agent", "workspace"] as const;
+const optionLimits = CONTEXT_VARIABLES_BEHAVIOR.enumOptions;
 
 const jsonValueSchema: z.ZodType<unknown> = z.lazy(() =>
   z.union([
@@ -27,10 +35,14 @@ const jsonValueSchema: z.ZodType<unknown> = z.lazy(() =>
   ]),
 );
 
+// The context-variable module also checks that keys are unique and that no stored key is dropped.
+const contextVariableOptionSchema = contextVariableOptionInputSchema.transform(normalizeContextVariableOption);
+
 const contextVariableBodySchema = z.object({
-  name: z.string().min(1).max(120),
+  name: contextVariableNameSchema,
   description: z.string().max(2000).nullable().optional(),
-  valueType: z.enum(contextVariableValueTypes),
+  valueType: z.enum(CONTEXT_VARIABLE_VALUE_TYPES),
+  options: z.array(contextVariableOptionSchema).max(optionLimits.maxOptions).nullable().optional(),
   trustTier: z.enum(contextVariableTrustTiers),
   sensitivity: z.enum(contextVariableSensitivities),
   defaultSurfacing: z.enum(contextVariableSurfacings),
@@ -47,15 +59,22 @@ const agentContextVariableParamsSchema = z.object({
   variableId: z.string().uuid(),
 });
 
+/** A `conversation` scope is keyed by the conversation's id. A channel's person key is read by the service, which refuses one that is not a key. */
+const conversationScopeIdIssue = (scope: { type: string; id: string }, ctx: z.RefinementCtx, path: string): void => {
+  if (scope.type === "conversation" && !z.string().uuid().safeParse(scope.id).success) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message: "A conversation scope id is the conversation's id" });
+  }
+};
+
 const contextVariableValueQuerySchema = z.object({
-  scopeType: z.enum(contextVariableScopeTypes),
+  scopeType: z.enum(CONTEXT_VARIABLE_SCOPE_TYPES),
   scopeId: z.string().min(1).max(500),
-});
+}).superRefine((query, ctx) => conversationScopeIdIssue({ type: query.scopeType, id: query.scopeId }, ctx, "scopeId"));
 
 const contextVariableScopeSchema = z.object({
-  type: z.enum(contextVariableScopeTypes),
+  type: z.enum(CONTEXT_VARIABLE_SCOPE_TYPES),
   id: z.string().min(1).max(500),
-}).strict();
+}).strict().superRefine((scope, ctx) => conversationScopeIdIssue(scope, ctx, "id"));
 
 const contextVariableValueBodySchema = z.object({
   scope: contextVariableScopeSchema,
@@ -67,7 +86,7 @@ const contextVariableValueDeleteBodySchema = z.object({
 }).strict();
 
 const agentContextVariableEnablementBodySchema = z.object({
-  source: z.enum(contextVariableSources),
+  source: z.enum(CONTEXT_VARIABLE_SOURCES),
   resolverSkillId: z.string().uuid().nullable().optional(),
   maxAgeSeconds: z.number().int().nonnegative().nullable().optional(),
   resolverTimeoutMs: z.number().int().positive().nullable().optional(),
@@ -129,26 +148,18 @@ const agentContextVariableEnablementBodySchema = z.object({
   }
 });
 
+/** An API value write names the credential that made it, or the teammate whose session did. */
+const apiWriterFor = (principal: AuthenticatedPrincipal | undefined): ContextValueWriter => {
+  if (principal?.type === "personal_api_credential" || principal?.type === "service_account_credential") {
+    return { kind: "api", ref: principal.credentialId };
+  }
+  return { kind: "api", ref: principal?.type === "session_user" ? principal.userId : null };
+};
+
 type ContextVariableRouteDependencies = WorkspaceSessionDependencies & Pick<
   AppDependencies,
   "accountAccessService" | "contextVariableService" | "env"
 >;
-
-const parseParams = <T extends z.ZodObject>(schema: T, params: unknown): z.infer<T> => {
-  const parsed = schema.safeParse(params);
-  if (!parsed.success) {
-    throw badRequest("Invalid route parameters", parsed.error.flatten());
-  }
-  return parsed.data;
-};
-
-const parseQuery = <T extends z.ZodObject>(schema: T, query: unknown): z.infer<T> => {
-  const parsed = schema.safeParse(query);
-  if (!parsed.success) {
-    throw badRequest("Invalid query parameters", parsed.error.flatten());
-  }
-  return parsed.data;
-};
 
 export const createContextVariableRoutes = (dependencies: ContextVariableRouteDependencies): Router => {
   const router = Router();
@@ -309,9 +320,15 @@ export const createContextVariableRoutes = (dependencies: ContextVariableRouteDe
     validateBody(contextVariableValueBodySchema),
     async (req, res, next) => {
       try {
-        const { workspaceId } = res.locals as { workspaceId: string };
+        const { workspaceId, authPrincipal } = res.locals as { workspaceId: string; authPrincipal?: AuthenticatedPrincipal };
         const { id } = parseParams(contextVariableParamsSchema, req.params);
-        const value = await dependencies.contextVariableService.upsertValue(workspaceId, id, req.body.scope, req.body.data);
+        const value = await dependencies.contextVariableService.upsertValue(
+          workspaceId,
+          id,
+          req.body.scope,
+          req.body.data,
+          apiWriterFor(authPrincipal),
+        );
         res.status(200).json({ value });
       } catch (error) {
         next(error);
@@ -324,7 +341,7 @@ export const createContextVariableRoutes = (dependencies: ContextVariableRouteDe
       const { workspaceId } = res.locals as { workspaceId: string };
       const { id } = parseParams(contextVariableParamsSchema, req.params);
       const query = parseQuery(contextVariableValueQuerySchema, req.query);
-      const scope: ContextVariableScope = { type: query.scopeType, id: query.scopeId };
+      const scope = { type: query.scopeType, id: query.scopeId };
       const value = await dependencies.contextVariableService.readValue(workspaceId, id, scope);
       if (!value) {
         throw notFound("Context variable value not found");
@@ -342,9 +359,9 @@ export const createContextVariableRoutes = (dependencies: ContextVariableRouteDe
     validateBody(contextVariableValueDeleteBodySchema),
     async (req, res, next) => {
       try {
-        const { workspaceId } = res.locals as { workspaceId: string };
+        const { workspaceId, authPrincipal } = res.locals as { workspaceId: string; authPrincipal?: AuthenticatedPrincipal };
         const { id } = parseParams(contextVariableParamsSchema, req.params);
-        const deleted = await dependencies.contextVariableService.deleteValue(workspaceId, id, req.body.scope);
+        const deleted = await dependencies.contextVariableService.deleteValue(workspaceId, id, req.body.scope, apiWriterFor(authPrincipal));
         if (!deleted) {
           throw notFound("Context variable value not found");
         }

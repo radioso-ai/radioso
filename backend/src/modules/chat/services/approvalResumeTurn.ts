@@ -7,12 +7,13 @@ import type {
 } from "@radioso/conversation-contract";
 
 import { CHAT_TURN_ROUTE } from "../../../shared/domain/chatTurnRoute.js";
+import type { ConversationChannelPersonKeys } from "../../../shared/domain/channelPersonKey.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
 import type { MessageRepositoryPort } from "../../../db/repositories/messageRepository.js";
 import type { PendingDecisionRecord } from "../../../db/repositories/pendingDecisionRepository.js";
-import type { AgentService } from "../../agents/public.js";
+import type { AgentRevisionRuntimeResolver, AgentService } from "../../agents/public.js";
 import type { ApprovalResumeResult, ResumeRunner } from "../../approvals/public.js";
 import type { ChatGateway } from "../contracts/chatGateway.js";
 import type { ChatAnswerPresenter } from "./chatAnswerPresenter.js";
@@ -28,6 +29,7 @@ import {
 } from "./routines/routineGroundedAnswerRenderer.js";
 import type { RoutinePresentingSteps } from "./routines/routinePresentingStepRenderer.js";
 import { asksConsentField, type CapturedRoutineTransition } from "./routines/deferredRoutineStore.js";
+import { routineRunEventFields } from "./routines/routineRunEvents.js";
 import { routineAwaitingDecisionEffects } from "./routines/routinePendingDecision.js";
 import { routineConsentTurnFacts } from "./routines/routineConsentTurn.js";
 import {
@@ -48,6 +50,7 @@ import {
 } from "../../../shared/observability/tracing/modelCallTraceContext.js";
 import type { TurnSkill } from "./turnOutcome.js";
 import type { WorkspaceTimeZoneReader } from "../../retrieval/public.js";
+import { turnChannelPersonKey } from "./turnChannelPersonKey.js";
 import {
   recordedVisitorTimeZone,
   referenceTimeZoneTraceStage,
@@ -64,6 +67,8 @@ interface ApprovalResumeTurnOptions {
   conversationRepository: Pick<ConversationRepositoryPort, "findByIdAndWorkspaceId">;
   messageRepository: Pick<MessageRepositoryPort, "listRecentByConversationId">;
   agentService?: Pick<AgentService, "resolve">;
+  /** Projects the conversation's release over the agent, as a live turn does. */
+  agentRevisionRuntimeResolver?: Pick<AgentRevisionRuntimeResolver, "resolvePinned">;
   chatGateway: ChatGateway;
   chatAnswerPresenter: ChatAnswerPresenter;
   chatAnswerSupport?: ChatAnswerSupport;
@@ -77,6 +82,8 @@ interface ApprovalResumeTurnOptions {
   suspendedRoutineReader?: SuspendedRoutineReader;
   /** Read for the resumed turn's zone when the conversation recorded none. */
   workspaceTimeZones?: WorkspaceTimeZoneReader;
+  /** The person the conversation's channel keeps, whom the resumed turn runs as. */
+  channelPersonKeys?: ConversationChannelPersonKeys;
   detectResponseLanguage(input: {
     workspaceId: string;
     accountId?: string;
@@ -107,7 +114,12 @@ const approvalResumeTransition = (
   if (!keptState) {
     throw new Error("approval_resume_without_routine_state");
   }
-  return { kind: "save", state: keptState, ...asksConsentField(routines, keptState.routineId) };
+  return {
+    kind: "save",
+    state: keptState,
+    ...asksConsentField(routines, keptState.routineId),
+    ...routineRunEventFields(routines, keptState),
+  };
 };
 
 export class ApprovalResumeTurn {
@@ -192,6 +204,7 @@ export class ApprovalResumeTurn {
       workspaceId: session.conversation.workspaceId,
       accountId: input.decidedBy,
       pinnedRoutineIds: [input.record.routineId],
+      ...(session.agent.authoredAgentSkills ? { conversationSkills: session.agent.authoredAgentSkills } : {}),
       approvalResume: input.approvalResume,
       responseLanguage: session.responseLanguage,
       groundedAnswerRenderer: createRoutineGroundedAnswerRenderer({
@@ -253,41 +266,46 @@ export class ApprovalResumeTurn {
       actions: routineEnding.actions,
     });
 
-    this.beginTurnEmission(coordination);
-    const completed = await this.options.chatTurnLifecycle.completeAssistantTurn({
-      workspaceId: input.record.workspaceId,
-      accountId: input.decidedBy,
-      session,
-      presentation,
-      requestReceivedAt,
-      answerStartedAt,
-      stream: false,
-      engineTrace: result.trace ? conversationTraceWithRoutineTrace(session.turnTrace, result.trace) : session.turnTrace,
-      modelCallTrace,
-      actions: decisionEffects.actions,
-      ownershipHandoff: routineEnding.ownershipHandoff,
-      routineStateTransition,
-      // Marks the resumed reply when the routine holds a sensitive value, as a live turn's is (#1543).
-      routineReporter: routineTurnPorts.reporter,
-      pendingDecisionTransition: decisionEffects.pendingDecisionTransition,
-      // A walk on from the decision can show the next consent, or pass one the channel never asks.
-      consentEvents: result.hostEffects?.consentEvents,
-      suspended: Boolean(result.hostEffects?.awaitingDecision),
-      additionalAuditEvent: {
-        accountId: input.decidedBy,
+    // The decision's transaction takes its id here, after every model call and skill dispatch: an
+    // open one holds back the workspace event log. `commit` writes the resolution before the turn's
+    // writes, which may open the same gate's next decision (#1460).
+    const completed = await input.commit((transaction) => {
+      this.beginTurnEmission(coordination);
+      return this.options.chatTurnLifecycle.completeAssistantTurn({
         workspaceId: input.record.workspaceId,
-        eventType: "hitl.decision",
-        eventStatus: "success",
-        metadata: {
-          handle: input.record.handle,
-          conversationId: input.record.conversationId,
-          agentId: input.record.agentId,
-          routineId: input.record.routineId,
-          stepId: input.record.stepId,
-          optionId: input.optionId,
+        accountId: input.decidedBy,
+        session,
+        presentation,
+        requestReceivedAt,
+        answerStartedAt,
+        stream: false,
+        engineTrace: result.trace ? conversationTraceWithRoutineTrace(session.turnTrace, result.trace) : session.turnTrace,
+        modelCallTrace,
+        actions: decisionEffects.actions,
+        ownershipHandoff: routineEnding.ownershipHandoff,
+        routineStateTransition,
+        // Marks the resumed reply when the routine holds a sensitive value, as a live turn's is (#1543).
+        routineReporter: routineTurnPorts.reporter,
+        pendingDecisionTransition: decisionEffects.pendingDecisionTransition,
+        // A walk on from the decision can show the next consent, or pass one the channel never asks.
+        consentEvents: result.hostEffects?.consentEvents,
+        suspended: Boolean(result.hostEffects?.awaitingDecision),
+        additionalAuditEvent: {
+          accountId: input.decidedBy,
+          workspaceId: input.record.workspaceId,
+          eventType: "hitl.decision",
+          eventStatus: "success",
+          metadata: {
+            handle: input.record.handle,
+            conversationId: input.record.conversationId,
+            agentId: input.record.agentId,
+            routineId: input.record.routineId,
+            stepId: input.record.stepId,
+            optionId: input.optionId,
+          },
         },
-      },
-      transaction: input.transaction,
+        transaction,
+      });
     });
 
     return {
@@ -328,7 +346,11 @@ export class ApprovalResumeTurn {
     if (!conversation || conversation.agentId !== record.agentId) {
       throw new Error("approval_resume_conversation_not_found");
     }
-    const agent = await this.options.agentService!.resolve(record.workspaceId, record.agentId);
+    const agent = await this.resolveConversationAgent(
+      record,
+      await this.options.agentService!.resolve(record.workspaceId, record.agentId),
+      conversation.agentRevisionId,
+    );
     const history = await this.options.messageRepository.listRecentByConversationId(
       record.workspaceId,
       record.conversationId,
@@ -345,10 +367,13 @@ export class ApprovalResumeTurn {
       workspaceId: record.workspaceId,
       conversationTimeZone: recordedVisitorTimeZone(userMessage.metadata),
     });
+    // Nothing live attests a person on a resume, so it is the one the conversation's channel keeps.
+    const channelPersonKey = await turnChannelPersonKey(this.options.channelPersonKeys, { workspaceId: record.workspaceId }, conversation);
     const startedAt = new Date().toISOString();
     return {
       agent,
       conversation,
+      channelPersonKey,
       history,
       retrieval,
       turnRoute: CHAT_TURN_ROUTE.DIRECT,
@@ -366,6 +391,29 @@ export class ApprovalResumeTurn {
         links: [],
       },
     };
+  }
+
+  /**
+   * The agent as the conversation's release froze it, so the resumed routine runs that release's
+   * skills and contact switch, not draft edits made while it waited for the decision. The release
+   * id is the one stored on the conversation, never a caller's, so a Test Chat conversation pinned
+   * to its candidate resumes on that candidate.
+   */
+  private async resolveConversationAgent(
+    record: PendingDecisionRecord,
+    agent: PreparedSession["agent"],
+    agentRevisionId: string | null | undefined,
+  ): Promise<PreparedSession["agent"]> {
+    if (!agentRevisionId || !this.options.agentRevisionRuntimeResolver) {
+      return agent;
+    }
+    const pinned = await this.options.agentRevisionRuntimeResolver.resolvePinned({
+      workspaceId: record.workspaceId,
+      agent,
+      revisionId: agentRevisionId,
+      allowCandidate: true,
+    });
+    return pinned.agent;
   }
 
   private directDecisionResumeRetrieval(

@@ -4,6 +4,7 @@ import type { RoutineRunTrace, RoutineSelectionTrace } from "./routineTrace.js";
 import type { ConversationRoutineSlotCorrection } from "./routineSlotCorrection.js";
 import type { RoutineConsentEvent, RoutineConsentSelectorInput } from "./routineConsent.js";
 import type { ConversationRoutineReentryGate } from "./routineReentry.js";
+import type { RoutineActivationDeclined, RoutineCandidateSummary, RoutineTurnDecline } from "./routineRanking.js";
 import type {
   DecisionOption,
   Routine,
@@ -11,7 +12,6 @@ import type {
   RoutineInputBinding,
   RoutineItemSelection,
   RoutineShownItems,
-  RoutineStepReask,
   RoutineOperatorNoticeTemplate,
   RoutineSlotSchema,
   RoutineStep,
@@ -19,7 +19,8 @@ import type {
   RoutineTransition,
 } from "./routineGraph.js";
 import type { PendingRenderableTurn, RenderableTurn } from "./renderableTurn.js";
-import type { RoutineSkillOutcomeStatus, SkillOutcome, SkillOutcomeControl, SkillOutcomeError, SkillOutcomeStatus } from "./skillOutcome.js";
+import type { RoutineStepReplyInput } from "./routineStepReply.js";
+import type { RoutineSkillOutcomeStatus, SkillOutcome, SkillOutcomeControl, SkillOutcomeError, SkillOutcomeStatus, SkillOutputContract } from "./skillOutcome.js";
 
 export type ConversationRole = "system" | "user" | "assistant" | "tool";
 
@@ -420,7 +421,8 @@ export interface SkillDefinition {
   metadata?: Record<string, unknown>;
 }
 
-export type { RoutineSkillOutcomeStatus, SkillOutcome, SkillOutcomeControl, SkillOutcomeError, SkillOutcomeStatus } from "./skillOutcome.js";
+export type { RoutineSkillOutcomeStatus, SkillDataValueType, SkillOutcome, SkillOutcomeControl, SkillOutcomeError, SkillOutcomeStatus, SkillOutputContract, SkillOutputContractEntry, SkillOutputFieldContract, SkillOutputFieldRole } from "./skillOutcome.js";
+export { renderSkillOutputLines } from "./skillOutcome.js";
 
 /**
  * Narrow, per-turn channel handed to a skill executor so it can append
@@ -444,24 +446,20 @@ export interface SkillEmitPort {
 }
 
 /**
- * Where a routine skill step's argument came from, so an executor can tell a value the
- * author wrote from one a visitor or host page supplied.
+ * Where a routine skill step's argument came from, so an executor can tell a value the author wrote from one a visitor or host page supplied.
  * - `literal`: the author wrote it into the step's input binding.
  * - `slot`: a routine variable. Extraction can store a value under any routine variable
- *   name, so every routine variable, including one a skill output fills, counts as
- *   visitor-provided.
+ *   name, so every routine variable, including one a skill output fills, counts as visitor-provided.
  * - `context`: a turn context variable, supplied by the host page or the visitor.
+ * - `verified_context`: a turn context variable whose value the host verified (a signed one).
  */
-export type SkillArgumentOrigin = "literal" | "slot" | "context";
+export type SkillArgumentOrigin = "literal" | "slot" | "context" | "verified_context";
 
 /** Everything a skill executor needs for a single dispatch. */
 export interface SkillInvocation {
   skill: SkillDefinition;
   collected: Record<string, unknown>;
-  /**
-   * Where each `collected` value came from, keyed like `collected`. A routine skill step
-   * sets it; a dispatch whose inputs the model filled leaves it absent.
-   */
+  /** Where each `collected` value came from, keyed like `collected`; absent when the model filled the inputs. */
   collectedOrigins?: Record<string, SkillArgumentOrigin>;
   context?: Record<string, unknown>;
   /** Interim-event channel for the current turn. */
@@ -753,6 +751,7 @@ export interface RoutineActivationDecisionMetadata {
   decision: ClarificationDecision;
   reason?: string;
   margin?: number;
+  undeclaredKeyCount?: number;
 }
 
 export type PendingClarificationStatus = "pending" | "resolved" | "declined" | "expired";
@@ -936,7 +935,7 @@ export interface RoutineState {
   metadata?: Record<string, unknown>;
 }
 
-export type * from "./routineGraph.js";
+export * from "./routineGraph.js";
 
 /**
  * A slot value as a reader that expects a scalar reads it: an `item` value reads as its title,
@@ -1031,14 +1030,15 @@ export interface RoutineNextStepDecision {
 export interface RoutineSkillResult {
   status: RoutineSkillOutcomeStatus;
   outputs?: Record<string, unknown>;
+  /** The typed contract `outputs` follow, when the skill declares one; routine prompts render them by it. */
+  outputContract?: SkillOutputContract;
   answer?: string;
   /** Host-private dispatch metadata. Not rendered into routine prompts. */
   metadata?: Record<string, unknown>;
   /**
-   * Whether running the skill may have acted outside the conversation — sent an email,
-   * called a webhook, posted a message — before the host saves the turn. `false` only when
-   * the host knows the skill stayed inside it (it read workspace evidence, or never ran).
-   * Absent counts as `true`.
+   * Whether running the skill may have acted outside the conversation — sent an email, called a
+   * webhook, posted a message — before the host saves the turn. `false` only when the host knows
+   * the skill stayed inside it (it read workspace evidence, or never ran). Absent counts as `true`.
    */
   actsOutsideConversation?: boolean;
 }
@@ -1069,6 +1069,12 @@ export interface ConversationRoutineSkillDispatcher {
     // DefaultRoutineRunner), not by the dispatcher — so it is intentionally not
     // part of the dispatch input.
   }): Promise<RoutineSkillResult>;
+  /**
+   * Whether running `skillName` can act outside the conversation, read without running it: false
+   * for a skill that only reads workspace evidence, such as a search. Optional; absent, the runner
+   * counts no tool step an earlier turn ran as passing a request on (#1820).
+   */
+  actsOutsideConversation?(skillName: string): boolean;
 }
 
 /**
@@ -1114,22 +1120,7 @@ export interface ConversationRoutineStepRenderer {
   prepare?(input: RoutineStepReplyInput): PendingRenderableTurn;
 }
 
-/** What a routine step's reply is written from. */
-export interface RoutineStepReplyInput {
-  step: RoutineStep;
-  steering: SteeringRule[];
-  turn: TurnContext;
-  reask?: RoutineStepReask;
-  /**
-   * True when the runner ends the routine on `step` because the visitor stayed stuck on it
-   * past the re-ask limit, and a person takes the conversation over (#1384). The reply tells
-   * the visitor a person continues from here; it neither asks the step's question nor
-   * follows its instruction, so `steering` is empty and `reask` absent.
-   */
-  stuckHandoff?: boolean;
-  /** {@link RoutineContextRenderer.evidence} of the context variables the step references; absent when none carries any. */
-  contextEvidence?: readonly string[];
-}
+export type * from "./routineStepReply.js";
 
 /**
  * Which directives steered one routine step's reply, recorded as
@@ -1312,9 +1303,10 @@ export interface RoutineTurnYield {
   pendingStep?: RoutinePendingStep;
 }
 
-/** Told when `attemptRoutine` returns null because the active routine yielded the turn. */
+/** Told why `attemptRoutine` returned null: the active routine yielded the turn, or activation declined one. */
 export interface ConversationRoutineYieldSink {
   yielded(routineYield: RoutineTurnYield): void;
+  declined?(decline: RoutineTurnDecline): void;
 }
 
 export interface ConversationRoutineDecisionResult extends ConversationRoutineResumeResult {
@@ -1410,6 +1402,7 @@ export interface ConversationRoutineActivator {
         decisionMetadata?: RoutineActivationDecisionMetadata;
       }
     | { kind: "clarify"; candidates: ClarificationCandidate[] }
+    | RoutineActivationDeclined
     | null
   >;
 }
@@ -1477,6 +1470,8 @@ export interface ProcessTurnInput {
    * message again; otherwise it ignores it and attempts the routine as usual.
    */
   routineYield?: RoutineTurnYield;
+  /** Activation already declined a routine this turn; recorded on the trace when it names this turn. */
+  routineDecline?: RoutineTurnDecline;
 }
 
 export interface ConversationCoverageReactionRecorder {
@@ -1741,25 +1736,9 @@ export interface RoutineRegistration {
   };
 }
 
-/** One ranked routine verdict, as the ranked-activation model step produces it. */
-export interface RankedRoutineMatch {
-  routineId: string;
-  confidence: number;
-  variables?: Record<string, unknown>;
-}
+export type { RankedRoutineMatch, RoutineActivationDeclined, RoutineActivationDeclineReason, RoutineCandidateSummary, RoutineRankingAsk, RoutineTurnDecline } from "./routineRanking.js";
 
-/**
- * Planner-consumable summary of one prepared candidate: enough to build a ranking
- * prompt (title, trigger, priority) without exposing any activation policy.
- */
-export interface RoutineCandidateSummary {
-  routineId: string;
-  title: string;
-  triggerSummary: string;
-  priority: number;
-}
-
-/** The activator's non-null outcome (activate or clarify). */
+/** The activator's non-null outcome (activate, clarify, or decline). */
 export type RoutineActivationResult = NonNullable<
   Awaited<ReturnType<ConversationRoutineActivator["activate"]>>
 >;
@@ -1794,19 +1773,6 @@ export interface RoutineContextRenderer {
   render(input: { name: string; stagedContext: readonly StagedContext[] }): string | null;
   evidence?(input: { name: string; stagedContext: readonly StagedContext[] }): string | null;
 }
-
-/** Renders a grounded answer for a routine step, or null when the step is not groundable. */
-export interface RoutineGroundedAnswerRenderer {
-  render(input: RoutineGroundedAnswerInput): Promise<RenderableTurn | null>;
-  /**
-   * Decides from the turn's staged context alone whether the step is groundable: null when
-   * it is not, otherwise the grounded answer, generated only when asked.
-   * `prepare(input)?.render()` produces what `render(input)` would. Optional.
-   */
-  prepare?(input: RoutineGroundedAnswerInput): PendingRenderableTurn | null;
-}
-
-export type RoutineGroundedAnswerInput = Pick<RoutineStepReplyInput, "step" | "steering" | "turn">;
 
 /**
  * Tool-backed skills. A host that exposes tools (MCP, OpenAPI, local functions) implements

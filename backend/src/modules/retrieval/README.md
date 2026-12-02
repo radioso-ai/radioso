@@ -107,8 +107,19 @@ imports from `services/` or `infra/`.
 ## Common Change Paths
 
 - Query rewrite: `queryRewrite*`, `rewritePolicyService.ts`,
-  `domain/lexicalQueryPlan.ts`, `domain/referentialSubjectAnchor.ts` (adds a
-  referential turn's resolved subject to the retrieval queries). Turn routing is supplied to the conversation
+  `domain/lexicalQueryPlan.ts` (splits the top-level `OR` of a lexical query, or
+  of a model-written subquery, into alternatives, each its own all-terms search,
+  and marks an alternative whose terms are part of a sibling's as its relaxation;
+  past the 4-branch cap, relaxations go first, then a subquery's alternatives share
+  one multi-option search; the default lexical instructions in
+  `prompts/retrieval/lexical-rewrite-instructions.md` use it to search a named
+  item's bare name beside its full phrase, `Planet plan OR Planet`, the model
+  deciding whether the question names an item and which word is its name),
+  `domain/referentialSubjectAnchor.ts` (adds a
+  referential turn's resolved subject to the retrieval queries, and joins a
+  narrowing follow-up's earlier subject to each query, or each `OR`
+  alternative, that names none of its words; a relaxation keeps its own words
+  and follows its joined sibling's terms). Turn routing is supplied to the conversation
   engine by chat's interpretation adapter; retrieval rewrite should only reshape
   retrieval queries. Trigger analysis is a separate retrieval-only stage so it can
   run alongside candidate retrieval after interpretation.
@@ -127,7 +138,12 @@ imports from `services/` or `infra/`.
   then caps the final prompt at `finalContextTopK` passages (a range answer's
   quotas allow up to `temporal.dateRangeListingContextTopK`),
   `promptContextMaxPerDocument` per document, each at most
-  `promptContextMaxCharsPerContext` characters. `vectorTopK` sets fetch depth
+  `promptContextMaxCharsPerContext` characters. For the plain answer
+  (`select`), that per-document cap only hands room to other documents: once
+  none of their passages is left, a document's further passages fill the
+  remaining room in pool order (`fillPastDocumentCap`), so a question about one
+  section of a long page keeps that section when cross-references on the same
+  page outrank it. A range answer's staged quotas keep the cap. `vectorTopK` sets fetch depth
   before candidate preparation filters, boosts, and merges; the pool size
   bounds what reaches the answer.
 - Date questions: the rewrite returns `temporalQueryMode` and an optional
@@ -152,6 +168,21 @@ imports from `services/` or `infra/`.
   returns one group per chunk (`range`, `reserved`, `outside`), and
   `PromptContextSelectorService.selectInStages` applies the quotas. `services/temporal/` boosts and orders by the same range. Integration coverage lives in
   `tests/integration/retrieval-temporal-candidates.integration.test.ts`.
+- Chunk boundaries and what every chunk carries: `domain/chunking/` holds the
+  strategies the documents worker runs. Fixed window splits through
+  `domain/chunking/textBoundaryWindows.ts` (sentence, then space, then word
+  boundaries from `Intl.Segmenter`, overlap starting on a sentence or word);
+  recursive and semantic go through `infra/chonkieChunkingProvider.ts`.
+  `domain/documentAttributes.ts` reads the front matter or leading
+  `Label: value` block a document opens with, by structure only, and reports a
+  bounded outcome (`extracted`, `none`, `rejected_*`); the worker stamps the
+  set on every chunk's metadata as `documentAttributes`. Values render quoted
+  and escaped. `services/searchTextRenderer.ts` puts them after the chunk's own
+  text in the embedded search text, within 30% of the chunk's length, and
+  `renderPromptAttributeLine` builds the answer prompt's bounded `Attributes:`
+  line, which `promptContextSelectorService.ts` charges to the passage. The
+  sense-label prompt gets metadata without them. Integration coverage lives in
+  `tests/integration/document-attributes-retrieval.integration.test.ts`.
 - Diagnostics: `retrievalActivityTraceAssembler.ts`,
   `retrievalPipelineActivityTraceBuilder.ts`,
   `retrievalDiagnosticsStage.ts`.
@@ -251,12 +282,33 @@ reports the pass as `timed_out` or `failed`. The port returns
 `{ matches, someTermsPass }`: `skipped` with its reason, `ran`, `timed_out`, or
 `failed`, with its duration.
 
+The all-terms statement runs in a transaction of its own under
+`lexicalAllTermsTimeoutMs`, the same transaction-local `statement_timeout`. It
+ranks every chunk holding the terms before `LIMIT`, so a word on most of a large
+workspace's chunks costs in proportion to the workspace. On a timeout it logs a
+count-only warning and fails the search; `candidateRetrievalStage.ts` then records
+`lexical` in `degradedRetrievalChannels` and the turn goes on with its semantic
+matches.
+
 Every lexical hit carries `lexicalTermCoverage`: `all_terms` or `some_terms` (a hit
 without the field holds every term). A some-terms row is `all_terms` only when the
 query was not cut, every term matched something, and the chunk holds each term by
 its own text; a chunk found through a join is `some_terms`. A some-terms hit's
-`similarity` is the share of term weight it holds. Consumers that read a lexical hit
-as "the chunk holds what was asked for" check the coverage:
+`similarity` is the share of term weight it holds. A relaxation's hits (`Planet`
+beside `Planet plan`) are `some_terms` of the phrase, scored by the share of its
+terms they hold, unless a heading of the chunk names the item: the heading's words
+before its first separator (a dash, colon, bar, or opening bracket), numbers aside,
+hold every term of the alternative and no word outside the phrase
+(`domain/lexicalRelaxation.ts`, applied per branch in `candidateRetrievalStage.ts`
+with the chunk's headings as written, from `deriveChunkHeadings`). Each heading is
+judged alone: a fixed-window chunk holds only the headings inside its window, and
+telling whether a parent heading names another kind of thing takes meaning that
+word comparison lacks in every language. A chunk without a heading (most PDF text,
+a chunk starting partway through a section) holds part matches only. A relaxation
+is no branch of its own for the sense clarification gate in
+`retrievalSenseClarification.ts`.
+Consumers that read a lexical hit as "the chunk holds what was asked for" check the
+coverage:
 
 - `fuseCandidateRanks` lets a some-terms hit contribute only as the secondary
   source, and `compareLexicalEvidence` ranks it after every all-terms hit. It lifts
@@ -264,6 +316,10 @@ as "the chunk holds what was asked for" check the coverage:
   candidate, so it reaches the answer pool only when semantic search returned fewer
   candidates than the pool holds.
 - `hasUsefulCandidateEvidence` never counts it as lexical evidence.
+- `senseGroupingService.ts` leaves a document that only a some-terms hit reached out
+  of its groups (`holdsPrimaryEvidence`). It carries no semantic score to be judged
+  on, so it would tie the document the question matches and turn into a "which one
+  do you mean?" for a single-reading question.
 - `candidatePreparationStage.ts` treats a filtered set holding only some-terms
   hits as empty for trigger backoff, drops them on a turn where nothing else was
   found (`holdsPrimaryEvidence`), and passes them over for a `lexicalBias:

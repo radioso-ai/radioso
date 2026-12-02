@@ -7,10 +7,13 @@ import {
   validateExactContentItem,
 } from "../../shared/domain/exactContent.js";
 import { routineDefinitionSchema, toSafeRoutineValidationDiagnostic, validateExposureAcrossSnapshot, validateRoutineDefinition, type RoutineDefinition, type RoutineValidationResult } from "../routines/public.js";
+import { CONTEXT_VARIABLE_SOURCES, type AvailableContextVariable } from "../context-variables/public.js";
 import { authoredDirectiveInputSchema } from "./authoredDirectives.js";
 import { canonicalGreeting, readAgentRevisionGreeting } from "./agentRevisionGreeting.js";
 import { describeCandidateReleaseDiff, type CandidateReleaseChange } from "./candidateReleaseReview.js";
+import { describeCandidateReleasePreview } from "./candidateReleasePreview.js";
 import { sameVisitorImagesSwitch } from "./agentRevisionVisitorImages.js";
+import { diffAgentRevisionSkills, redactedRevisionSkill } from "./agentRevisionSkills.js";
 import { canonicalContentHash } from "../../shared/domain/canonicalContentHash.js";
 import { DEFAULT_AGENT_LOCALE_FALLBACK } from "../../shared/domain/locale.js";
 import { errorClassOf } from "../../shared/observability/errorClass.js";
@@ -69,7 +72,7 @@ const routineSnapshotSchema = routineDefinitionSchema
   .strip();
 const contextVariableEnablementSnapshotSchema = z.object({
   id: z.string().uuid(), agentId: z.string().uuid(), variableId: z.string().uuid(),
-  source: z.enum(["pushed", "browser", "resolver", "request"]), resolverSkillId: z.string().uuid().nullable(),
+  source: z.enum(CONTEXT_VARIABLE_SOURCES), resolverSkillId: z.string().uuid().nullable(),
   maxAgeSeconds: z.number().int().nonnegative().nullable(), resolverTimeoutMs: z.number().int().positive().nullable(),
   surfacing: z.enum(["always", "on_reference", "operator_only"]), enabled: z.boolean(),
   createdAt: persistedDate, updatedAt: persistedDate,
@@ -134,30 +137,55 @@ export type AgentRevisionSnapshot = z.infer<typeof agentRevisionSnapshotSchema>;
 export { visitorImagesSwitchChanged } from "./agentRevisionVisitorImages.js";
 export type AgentGreetingSnapshot = z.infer<typeof agentGreetingSnapshotSchema>;
 export const parseAgentRevisionSnapshot = (value: unknown): AgentRevisionSnapshot => agentRevisionSnapshotSchema.parse(value);
+export type ContextVariableEnablementSnapshot = AgentRevisionSnapshot["contextVariableEnablements"][number];
+/** A release's `contextVariableEnablements`, read without the rest of its snapshot and checked the same way. */
+export const parseContextVariableEnablementSnapshots = (value: unknown): ContextVariableEnablementSnapshot[] =>
+  agentRevisionSnapshotSchema.shape.contextVariableEnablements.parse(value);
 
 export { readAgentRevisionGreeting };
+
+/**
+ * A directive or routine as an operator authored it. `createdAt`/`updatedAt` record when a row was
+ * written, not what it says: a save that restores earlier content moves them without changing
+ * anything publishable, so the draft-dirty check and the review diff both compare without them.
+ */
+export const withoutWriteTimestamps = <T extends { createdAt: Date; updatedAt: Date }>(
+  value: T,
+): Omit<T, "createdAt" | "updatedAt"> => {
+  const { createdAt: _createdAt, updatedAt: _updatedAt, ...authored } = value;
+  return authored;
+};
 
 /**
  * The authorable release surface deliberately excludes cutover-only retained
  * pins. It also gives routine arrays the same priority-first ordering used by
  * draft selection, so equivalent published and draft closures compare cleanly.
+ * Context-variable enablements compare as the review diff reads them: enabled
+ * rows only, by their settings.
  */
 const projectScopedAuthoringSnapshot = (snapshot: AgentRevisionSnapshot) => ({
   customInstruction: snapshot.customInstruction,
-  directives: snapshot.directives,
+  directives: snapshot.directives.map(withoutWriteTimestamps),
+  // createdAt orders routines of equal priority, as draft selection does, and is not compared.
   routines: [...snapshot.routines].sort((left, right) =>
     right.activation.priority - left.activation.priority ||
     left.createdAt.getTime() - right.createdAt.getTime() ||
-    left.id.localeCompare(right.id)),
-  contextVariableEnablements: snapshot.contextVariableEnablements,
+    left.id.localeCompare(right.id)).map(withoutWriteTimestamps),
+  contextVariableEnablements: snapshot.contextVariableEnablements
+    .filter((enablement) => enablement.enabled)
+    .map(({ variableId, source, resolverSkillId, maxAgeSeconds, resolverTimeoutMs, surfacing }) =>
+      ({ variableId, source, resolverSkillId, maxAgeSeconds, resolverTimeoutMs, surfacing }))
+    .sort((left, right) => left.variableId.localeCompare(right.variableId)),
   greeting: canonicalGreeting(snapshot),
 });
 
+/** Whether a draft holds exactly what a release serves: the draft-dirty check. */
 export const equalScopedAuthoringSnapshots = (
   left: AgentRevisionSnapshot,
   right: AgentRevisionSnapshot,
 ): boolean => JSON.stringify(projectScopedAuthoringSnapshot(left)) === JSON.stringify(projectScopedAuthoringSnapshot(right))
-  && sameVisitorImagesSwitch(left, right);
+  && sameVisitorImagesSwitch(left, right)
+  && diffAgentRevisionSkills(right, left).length === 0;
 
 /** Candidate/release validation happens after draft saves: incomplete graphs can
  * be authored, but cannot become a runnable immutable revision.
@@ -172,13 +200,24 @@ export const equalScopedAuthoringSnapshots = (
  * `publishedSnapshot` is the agent's currently published revision, when it has one: the
  * routines module's cross-snapshot exposure rules freeze a routine's tool name from the
  * revision that first published it, so the candidate is checked against what calling agents
- * already see. Both real callers pass it; a unit test of the other rules may leave it out. */
+ * already see. Both real callers pass it; a unit test of the other rules may leave it out.
+ *
+ * `saveTargetAttributes` are the attributes the candidate's own enablements keep, read as they are
+ * now: a field's save target (#1884) is checked against them, so a release never saves to an
+ * attribute it disabled or stopped keeping. Both real callers pass them. */
 export const assertCandidateSnapshotIsRunnable = (
   snapshot: AgentRevisionSnapshot,
-  options: { agentDefaultLocale?: string; publishedSnapshot?: AgentRevisionSnapshot | null } = {},
+  options: {
+    agentDefaultLocale?: string;
+    publishedSnapshot?: AgentRevisionSnapshot | null;
+    saveTargetAttributes?: ReadonlyMap<string, AvailableContextVariable>;
+  } = {},
 ): void => {
   // Consents are checked against the agent's language as it is now, like the greeting below.
-  const consentValidationContext = options.agentDefaultLocale === undefined ? {} : { agentDefaultLocale: options.agentDefaultLocale };
+  const consentValidationContext = {
+    ...(options.agentDefaultLocale === undefined ? {} : { agentDefaultLocale: options.agentDefaultLocale }),
+    ...(options.saveTargetAttributes ? { saveTargetAttributes: options.saveTargetAttributes } : {}),
+  };
   // A disabled routine cannot activate, so it cannot break a conversation: parking a
   // half-finished flow must not block the agent's release. Directive scope closure below
   // still spans every routine, because a tag naming a parked routine is still a real one.
@@ -417,6 +456,12 @@ export class AgentRevisionService {
       contentHash: canonicalContentHash(JSON.parse(JSON.stringify(candidate.snapshot)) as unknown),
     };
   }
+  /** The readable face of `describeCandidatePublicationReview`: named changes an operator can read, bounded to `limit` rows. */
+  async describeCandidatePublicationPreview(workspaceId: string, agentId: string, revisionId: string, limit: number) {
+    const candidate = await this.detail(workspaceId, agentId, revisionId);
+    const base = candidate.sourceBasePublishedRevisionId ? await this.detail(workspaceId, agentId, candidate.sourceBasePublishedRevisionId) : null;
+    return describeCandidateReleasePreview(base?.snapshot ?? null, candidate.snapshot, limit);
+  }
   async readCandidateReleaseChange(workspaceId: string, agentId: string, revisionId: string, input: { field: "customInstruction" | "greeting" | "directives" | "routines" | "contextVariableEnablements" | "agentSkills"; id: string; side: "before" | "after"; offset: number; limit: number }): Promise<{ text: string | null; nextOffset: number | null; totalLength: number }> {
     if (!Number.isInteger(input.offset) || input.offset < 0 || !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 2000) throw new AppError(400, "invalid_release_review_chunk", "Invalid release review chunk range.");
     const candidate = await this.detail(workspaceId, agentId, revisionId);
@@ -436,7 +481,7 @@ export class AgentRevisionService {
         : (input.side === "before" ? beforeCollection : afterCollection).find((entry) => entry.id === input.id) ?? null;
     if (value === null) return { text: null, nextOffset: null, totalLength: 0 };
     const safeValue = field === "agentSkills" && typeof value === "object"
-      ? (() => { const { config: _config, ...metadata } = value as Record<string, unknown>; return metadata; })()
+      ? redactedRevisionSkill(value as NonNullable<AgentRevisionSnapshot["agentSkills"]>[number])
       : value;
     const full = typeof safeValue === "string" ? safeValue : JSON.stringify(safeValue);
     return { text: full.slice(input.offset, input.offset + input.limit), nextOffset: input.offset + input.limit < full.length ? input.offset + input.limit : null, totalLength: full.length };

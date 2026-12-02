@@ -12,6 +12,7 @@ import {
   conversationSummaryRefreshHandler,
 } from "../../../modules/chat/composition.js";
 import { BackgroundJobRuntime, type BackgroundJobQueue } from "../../../shared/background-jobs/index.js";
+import type { WorkspaceEventDeliveryWake } from "../../../shared/domain/workspaceEventSubscriptions.js";
 import { PeriodicTaskRunner } from "../../composition/periodicTaskRunner.js";
 import { bindConsentMessageWithholding } from "../../composition/consentWithdrawal.js";
 import { PendingDecisionRepository } from "../../../db/repositories/pendingDecisionRepository.js";
@@ -38,6 +39,10 @@ import { WorkspaceRepository } from "../../../db/repositories/workspaceRepositor
 import { LlmResponseLanguageDetector } from "../../../shared/services/responseLanguageDetector.js";
 import { LlmHandoffWaitingMessageGenerator } from "../../../shared/services/handoffWaitingMessageGenerator.js";
 import { PostgresAssistantTurnPersistence } from "../../../modules/chat/infra/postgresAssistantTurnPersistence.js";
+import { ContactRequestRecordingOutbox } from "../../../modules/chat/infra/contactRequestRecordingOutbox.js";
+import { workspaceEventRecorder } from "../../composition/workspaceEventLog.js";
+import { createRoutineValueSaves } from "../../composition/routineValueSaves.js";
+import { conversationAttributeService, conversationReadSources } from "../../composition/conversationReadSources.js";
 import { AccountAccessService } from "../../../modules/account/public.js";
 import { AgentRevisionRuntimeResolver, AgentService } from "../../../modules/agents/public.js";
 import { VisitorRepository, VisitorResolver } from "../../../modules/visitors/composition.js";
@@ -59,8 +64,6 @@ import {
   RevisionGreetingStarterPromptReader,
   ChatService,
   ChatTurnAssemblyFactory,
-  InMemoryConversationTurnRegistry,
-  LoggingConversationTurnInterruptionObserver,
   type PublicConversationEventBus,
   ChainedPublicChatActionAdvertiser,
   buildChatTurnRuntime,
@@ -101,11 +104,13 @@ import { EmailSkillActivityRepository } from "../../../db/repositories/emailSkil
 import { WebhookSkillDefinitionRepository } from "../../../db/repositories/webhookSkillDefinitionRepository.js";
 import { OauthConnectionRepository } from "../../../db/repositories/oauthConnectionRepository.js";
 import { FetchWebhookHttpClient, type WebhookDestinationRuntimePort } from "../../../modules/webhooks/public.js";
+import type { ApiConnectionService } from "../../../modules/apiRequestSkills/public.js";
+import { registerApiRequestSkillExecutor } from "./apiRequestSkills.js";
 import { fetchPublicUrl } from "../../../shared/infra/http/publicUrlFetch.js";
 import type { LlmCapabilityResolver } from "../../../shared/infra/llm/capabilityResolver.js";
 import { IngestionSettingsService } from "../../../modules/settings/composition.js";
-import { retrievalAnswerSkillDefinition, type RoutineInvocableSkillNames } from "../../../modules/skills/public.js";
-import { RETRIEVAL_ANSWER_ADAPTER, RetrievalAnswerSkillExecutor } from "../../../modules/retrieval/public.js";
+import { retrievalAnswerSkillDefinition } from "../../../modules/skills/public.js";
+import { RETRIEVAL_ANSWER_ADAPTER, RetrievalAnswerSkillExecutor, type AgentRetrievalScopePort, type RetrievalDefaultsProvider, type SkillSettingsResolver, type WorkspaceTimeZoneReader } from "../../../modules/retrieval/public.js";
 import {
   EXTERNAL_SKILLS_ADAPTER,
   McpSkillExecutor,
@@ -128,7 +133,6 @@ import {
 import { NotifyExecutor, NOTIFY_SKILLS_ADAPTER } from "../../../modules/notify/notifyExecutor.js";
 import { createRoutineConsentTelemetry, type RoutineTriggerEmbeddingService } from "../../../modules/routines/public.js";
 import type { FacetExtractionJobStore } from "../../../modules/facets/contracts.js";
-import type { AgentRetrievalScopePort, RetrievalDefaultsProvider, SkillSettingsResolver, WorkspaceTimeZoneReader } from "../../../modules/retrieval/public.js";
 import { ProductAnalyticsService } from "../../../shared/analytics/productAnalyticsService.js";
 import type { ErrorReporter } from "../../../shared/errors/errorReporter.js";
 import { Database } from "../../../shared/infra/database.js";
@@ -138,6 +142,8 @@ import {
   ContextualTurnPlanGatewayFactory,
 } from "../../../shared/infra/llm/contextualGateways.js";
 import { TextGenerationClientCache } from "../../../shared/infra/llm/textClientFactory.js";
+import { ModelCallGovernor, turnCallAdmissionLimits } from "../../../shared/infra/llm/modelCallGovernance.js";
+import { LLM_DEFAULTS } from "../../../shared/domain/behaviorConfig.js";
 import { AgentSkillRepository } from "../../../modules/agentSkills/public.js";
 import { ContextVariableResolverService } from "../../../modules/context-variables/public.js";
 import { SkillBackedContextResolver } from "../../composition/builtIn/contextResolverModule.js";
@@ -145,15 +151,20 @@ import { RepositoryAgentSkillTurnSkillProvider } from "../../composition/builtIn
 import { type AppLogger } from "../../../shared/observability/logger.js";
 import { TelemetryService } from "../../../shared/observability/telemetry/telemetryService.js";
 import { composeRoutineTurnProvider } from "../../composition/routineTurnProvider.js";
+import { buildConversationScopedSkillLookups, buildConversationSkills } from "../../composition/conversationSkills.js";
+import { ExternalSkillDefinitionRepository } from "../../../db/repositories/externalSkillDefinitionRepository.js";
 import { ChatAnswerSupport, recordClarificationDecision } from "../../../modules/chat/composition.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import { connectorEncryptionKeys, type Env } from "../../config/env.js";
 import { buildInfrastructure } from "./infra.js";
+import { LinkGuardedChatGateway } from "../../../modules/chat/services/linkGuardedChatGateway.js";
 import { RoutineChatModelGateway } from "../../../modules/chat/services/routines/routineChatModelGateway.js";
 import { DocumentImageRepository } from "../../../modules/documents/composition.js";
 import { createReplyBlocksComposition } from "../../composition/replyBlocks.js";
 import { composeReplyImageLookup, wireToolImages } from "../../composition/toolImages.js";
 import type { DocumentStorageLocator, DocumentStoragePort } from "../../../modules/documents/contracts/storage.js";
+import { createConversationTurnCoordination } from "../../composition/conversationTurnCoordination.js";
+import type { PostgresNotificationListener } from "../../../shared/infra/postgresNotificationListener.js";
 
 export const buildChatServices = (input: {
   abuseControlService: AbuseControlService;
@@ -165,6 +176,8 @@ export const buildChatServices = (input: {
   bootstrapGreetingCacheRepository: BootstrapGreetingCacheRepository;
   /** Where a turn hands work to the worker: the conversation summary refresh rides here. */
   backgroundJobs: BackgroundJobQueue;
+  /** Wakes event subscription delivery after a turn that recorded events commits. */
+  workspaceEventDelivery: WorkspaceEventDeliveryWake;
   composition: ApplicationComposition;
   /** Records the activity of a handoff a turn requests and an approval decided; reads a conversation's timeline. */
   conversationActivity: { recorder: ConversationActivityRecorder; reads: ConversationActivityTimelineReader };
@@ -183,8 +196,11 @@ export const buildChatServices = (input: {
   /** Optional: when wired, an eligible visitor message enqueues a facet extraction job (spec 956). */
   facetExtractionJobs?: Pick<FacetExtractionJobStore, "enqueue">;
   metricsRegistry?: MetricsRegistry | null;
+  /** The process's shared LISTEN session; turn coordination hears other instances' turns on it. */
+  notificationListener: Pick<PostgresNotificationListener, "subscribe">;
   telemetryService: TelemetryService;
   webhookDestinations: WebhookDestinationRuntimePort;
+  apiConnections: ApiConnectionService;
   productAnalyticsService: ProductAnalyticsService;
   routineDefinitionRepository: RoutineDefinitionRepository;
   customerEmailConnectionRepository: CustomerEmailConnectionRepository;
@@ -192,7 +208,6 @@ export const buildChatServices = (input: {
   emailSkillActivityRepository: EmailSkillActivityRepository;
   webhookSkillDefinitionRepository: WebhookSkillDefinitionRepository;
   slackSkillDefinitionRepository: SlackSkillDefinitionRepository;
-  routineInvocableSkillNames: RoutineInvocableSkillNames;
   mailService: ReturnType<typeof buildInfrastructure>["mailService"];
   publicConversationEventBus: PublicConversationEventBus;
   usageEventRecorder: ReturnType<typeof buildInfrastructure>["usageEventRecorder"];
@@ -211,7 +226,7 @@ export const buildChatServices = (input: {
   teammateLabels: TeammateLabelReaderPort;
   assistantChat?: ConstructorParameters<typeof AssistantChatService>[2];
 }) => {
-  const chatGateway = input.llmRegistry.createChatGateway(input.usageEventRecorder);
+  const chatGateway = new LinkGuardedChatGateway(input.llmRegistry.createChatGateway(input.usageEventRecorder), "visitor_reply", input.metricsRegistry);
   // Retrieval-sense clarification is answer-first: once a candidate set survives
   // floor/suppression/clear-margin/loop-guard/priority checks, a no-clear-winner case
   // soft-picks the strongest sense and offers alternatives instead of blocking. The
@@ -250,9 +265,7 @@ export const buildChatServices = (input: {
         input.metricsRegistry,
       ),
     ),
-    input.logger,
-    input.metricsRegistry,
-    { quickReplyLaneEnabled },
+    input.logger, input.metricsRegistry, { quickReplyLaneEnabled },
   );
   const answerPresentationService = new AnswerPresentationService(input.metricsRegistry);
   const answerPresentation = {
@@ -292,6 +305,16 @@ export const buildChatServices = (input: {
     skillExecutorRegistry: input.composition.skillExecutorRegistry,
     agentService: input.agentService,
   };
+  // A conversation's skills are its release's: every executor reads the skill row from the set the
+  // invocation carries, falling back to the live row only for a dispatch that carries none.
+  const conversationSkills = buildConversationSkills(input.database.kysely, input.metricsRegistry);
+  const conversationScopedSkills = buildConversationScopedSkillLookups(conversationSkills, {
+    externalSkills: new ExternalSkillDefinitionRepository(input.database.kysely),
+    webhookSkills: input.webhookSkillDefinitionRepository,
+    emailSkills: input.emailSkillDefinitionRepository,
+    slackSkills: input.slackSkillDefinitionRepository,
+    agentSkills: new AgentSkillRepository(input.database.kysely),
+  });
   // Register the retrieval adapter once; it serves both answer and context
   // retrieval skills. Guarded so repeated dependency builds (tests) do not double-register.
   if (!input.composition.skillExecutorRegistry.resolve({ kind: "internal", adapter: RETRIEVAL_ANSWER_ADAPTER })) {
@@ -322,14 +345,15 @@ export const buildChatServices = (input: {
     input.composition.skillExecutorRegistry.register({
       kind: "internal",
       adapter: EXTERNAL_SKILLS_ADAPTER,
-      executor: new McpSkillExecutor(
-        buildExternalSkillsDeps(input.database, encryptionKeys, input.assertPublicWebsiteUrl, {
+      executor: new McpSkillExecutor({
+        ...buildExternalSkillsDeps(input.database, encryptionKeys, input.assertPublicWebsiteUrl, {
           fetchImpl: fetchPublicUrl,
           logger: input.logger,
           transportFetchImpl: fetchPublicUrl,
           callTimeoutMs: input.env.EXTERNAL_MCP_TOOL_CALL_TIMEOUT_MS,
         }),
-      ),
+        skills: conversationScopedSkills.externalMcp,
+      }),
     });
   }
   if (
@@ -352,7 +376,7 @@ export const buildChatServices = (input: {
       kind: "internal",
       adapter: CUSTOMER_EMAIL_SKILLS_ADAPTER,
       executor: new EmailSkillExecutor({
-        skills: input.emailSkillDefinitionRepository,
+        skills: conversationScopedSkills.customerEmail,
         delivery: new CustomerEmailDeliveryService({
           connections: input.customerEmailConnectionRepository,
           oauthCredentials: {
@@ -374,7 +398,7 @@ export const buildChatServices = (input: {
       kind: "internal",
       adapter: WEBHOOK_SKILLS_ADAPTER,
       executor: new WebhookSkillExecutor({
-        skills: input.webhookSkillDefinitionRepository,
+        skills: conversationScopedSkills.webhook,
         destinations: input.webhookDestinations,
         httpClient: new FetchWebhookHttpClient(input.assertPublicWebsiteUrl, {
           allowHttpLoopback: input.env.NODE_ENV !== "production" && input.env.WEBHOOK_DESTINATIONS_ALLOW_HTTP_LOOPBACK === true,
@@ -384,12 +408,13 @@ export const buildChatServices = (input: {
       }),
     });
   }
+  registerApiRequestSkillExecutor(input.composition.skillExecutorRegistry, conversationScopedSkills.apiRequest, input);
   if (!input.composition.skillExecutorRegistry.resolve({ kind: "internal", adapter: SLACK_SKILLS_ADAPTER })) {
     input.composition.skillExecutorRegistry.register({
       kind: "internal",
       adapter: SLACK_SKILLS_ADAPTER,
       executor: new SlackEscalationExecutor({
-        skills: input.slackSkillDefinitionRepository,
+        skills: conversationScopedSkills.slack,
         outbox: new DrainTriggeringActionOutbox(
           new ActionRequestRepository(input.database.kysely),
           actionDrainDispatcher,
@@ -403,9 +428,9 @@ export const buildChatServices = (input: {
       kind: "internal",
       adapter: NOTIFY_SKILLS_ADAPTER,
       executor: new NotifyExecutor({
-        skills: new AgentSkillRepository(input.database.kysely),
+        skills: conversationScopedSkills.notify,
         outbox: new DrainTriggeringActionOutbox(
-          new ActionRequestRepository(input.database.kysely),
+          new ContactRequestRecordingOutbox(input.database.kysely, workspaceEventRecorder),
           actionDrainDispatcher,
           input.logger,
         ),
@@ -505,6 +530,7 @@ export const buildChatServices = (input: {
   const assistantTurnPersistence = new PostgresAssistantTurnPersistence(
     input.database.kysely,
     input.conversationActivity.recorder,
+    workspaceEventRecorder,
     undefined,
     input.conversationOwnershipRepository,
     actionDrainDispatcher,
@@ -514,6 +540,8 @@ export const buildChatServices = (input: {
     // A turn that raced a consent withdrawal withholds what it wrote, as the withdrawal would have.
     bindConsentMessageWithholding,
     toolImages.rows,
+    input.workspaceEventDelivery,
+    createRoutineValueSaves({ db: input.database.kysely, delivery: input.workspaceEventDelivery, metrics: input.metricsRegistry ?? null }),
   );
   const actionHandlerRegistry = new ActionHandlerRegistry(
     input.composition.actionHandlerRegistrations.map((registration) => ({
@@ -594,7 +622,6 @@ export const buildChatServices = (input: {
     logger: input.logger,
     metricsRegistry: input.metricsRegistry,
     routineDefinitionRepository: input.routineDefinitionRepository,
-    routineInvocableSkillNames: input.routineInvocableSkillNames,
     routineTriggerEmbeddingService: input.routineTriggerEmbeddingService,
     approvalResumeEffectJournal,
   });
@@ -659,7 +686,8 @@ export const buildChatServices = (input: {
     ),
     input.logger,
   );
-  const contextVariableRepository = new ContextVariableRepository(input.database.kysely);
+  // The resolver caches a fetch from the host's own API: no change an automation acts on, so no event.
+  const contextVariableRepository = new ContextVariableRepository(input.database.kysely, null);
   const contextVariableResolver = new ContextVariableResolverService({
     repository: contextVariableRepository,
     resolver: new SkillBackedContextResolver({
@@ -729,6 +757,12 @@ export const buildChatServices = (input: {
     visitorRepository,
     input.metricsRegistry,
   );
+  const conversationTurnCoordination = createConversationTurnCoordination({
+    db: input.database.kysely,
+    notifications: input.notificationListener,
+    logger: input.logger,
+    metricsRegistry: input.metricsRegistry,
+  });
   const chatService = new ChatService({
     conversationRepository: input.conversationRepository,
     messageRepository: input.messageRepository,
@@ -743,6 +777,7 @@ export const buildChatServices = (input: {
     productAnalyticsService: input.productAnalyticsService,
     workspaceRepository: input.workspaceRepository,
     workspaceTimeZones: input.workspaceTimeZones,
+    channelPersonKeys: conversationReadSources(input.database.kysely).personKeys,
     bootstrapGreetingCacheRepository: input.bootstrapGreetingCacheRepository,
     usageLimitPolicy: input.usageLimitPolicy,
     agentService: input.agentService,
@@ -783,9 +818,7 @@ export const buildChatServices = (input: {
     capabilityPolicy: input.composition.capabilityPolicy,
     logger: input.logger,
     errorReporter: input.errorReporter,
-    conversationTurnRegistry: new InMemoryConversationTurnRegistry(
-      new LoggingConversationTurnInterruptionObserver(input.logger, input.metricsRegistry),
-    ),
+    conversationTurnRegistry: conversationTurnCoordination.registry,
     conversationOwnershipRepository: input.conversationOwnershipRepository,
     // Routine resume/activate per turn — present only when routines are registered.
     routineStore: routineStateRepository,
@@ -829,6 +862,7 @@ export const buildChatServices = (input: {
     input.agentService,
     agentRevisionRuntimeResolver,
   );
+  // A conversation's attributes as the operator surfaces read them, and the filter the history lists take.
   const chatHistoryService = new ChatHistoryService(
     input.conversationRepository,
     input.messageRepository,
@@ -842,6 +876,7 @@ export const buildChatServices = (input: {
     input.teammateLabels,
     input.conversationActivity.reads,
     replyBlocks.imageUrls,
+    conversationAttributeService(input.database.kysely),
   );
   // "Continue in test chat": a private test execution seeded from a live conversation's
   // thread and its current routine/clarification/directive position. Read-only on the source.
@@ -925,6 +960,13 @@ export const buildChatServices = (input: {
         metrics: input.metricsRegistry,
         logger: input.logger,
       }),
+      // One per process: every turn through this service shares the instance's model-call lanes.
+      modelCallGovernor: new ModelCallGovernor({
+        limits: turnCallAdmissionLimits(input.env.LLM_MAX_CONCURRENT_TURN_CALLS),
+        retryPolicy: LLM_DEFAULTS.turnCalls.retry,
+        metrics: input.metricsRegistry,
+        logger: input.logger,
+      }),
     }),
     assistantHistoryService: new AssistantHistoryService(chatHistoryService),
     publicChatActionAdvertiser,
@@ -953,5 +995,6 @@ export const buildChatServices = (input: {
     actionDrainDispatcher,
     approvalDecisionService,
     closeApprovalResumeEffectJournal: () => approvalResumeEffectJournalDatabase.close(),
+    conversationTurnCoordination,
   };
 };

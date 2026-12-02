@@ -5,6 +5,8 @@ import { normalizeAnswerCoverageCore, normalizeAnswerCoverageHeadStageFields } f
 import { spineStageLabel, spineStageTelemetry } from '@/lib/turn-trace'
 import { skillDispatchOutcome } from '@/lib/skill-dispatch-outcome'
 import { buildRoutineRunTrace, type RoutineRunTraceView } from '@/lib/routine-run-trace'
+import { RejectedSlotChips } from './rejected-slot-chips'
+import { RoutineFilledSlots, StageOutputSaves } from './routine-filled-slots'
 import {
   routineEventDescription,
   routineEventLabel,
@@ -968,17 +970,7 @@ function RoutineStepsTimeline({ trace }: { trace: RoutineRunTraceView }) {
                   <SlotKeyChips keys={step.replacedSlotKeys} tone="bg-sky-500/10 text-sky-600" />
                 </div>
               ) : null}
-              {step.rejectedSlotKeys ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className="text-[10px] uppercase tracking-wide text-muted-foreground"
-                    title="The value did not fit the slot's type, so it was not stored."
-                  >
-                    not stored, wrong type
-                  </span>
-                  <SlotKeyChips keys={step.rejectedSlotKeys} tone="bg-amber-500/10 text-amber-600" />
-                </div>
-              ) : null}
+              {step.rejectedSlots ? <RejectedSlotChips slots={step.rejectedSlots} /> : null}
             </li>
           ))}
         </ol>
@@ -1000,8 +992,6 @@ function RoutineStageDetail({
   const routineId = asString(outputs.routineId)
   const completed = typeof outputs.completed === 'boolean' ? outputs.completed : undefined
   const trace = buildRoutineRunTrace(stage)
-  const capturedThisTurn = new Set(trace?.capturedSlotKeys ?? [])
-  const replacedThisTurn = new Set(trace?.replacedSlotKeys ?? [])
   return (
     <div className="space-y-4">
       <StageHeader stage={stage} />
@@ -1016,31 +1006,10 @@ function RoutineStageDetail({
           </p>
         )}
       </Section>
-      {trace ? <RoutineStepsTimeline trace={trace} /> : null}
+      {trace ? <RoutineStepsTimeline trace={trace} /> : <StageOutputSaves outputs={outputs} />}
       {trace && (trace.filledSlotKeys.length > 0 || trace.capturedSlotKeys.length > 0) ? (
         <Section label={`Slots filled (${trace.filledSlotKeys.length})`}>
-          {trace.filledSlotKeys.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No slots filled yet.</p>
-          ) : (
-            <ul className="flex flex-wrap gap-1.5">
-              {trace.filledSlotKeys.map((key) => (
-                <li
-                  key={key}
-                  className={`rounded-full px-2 py-0.5 font-mono text-[11px] ${
-                    capturedThisTurn.has(key)
-                      ? 'bg-emerald-500/10 text-emerald-600'
-                      : replacedThisTurn.has(key)
-                        ? 'bg-sky-500/10 text-sky-600'
-                        : 'bg-muted text-muted-foreground'
-                  }`}
-                >
-                  {key}
-                  {capturedThisTurn.has(key) ? <span className="ml-1 not-italic">• new</span> : null}
-                  {replacedThisTurn.has(key) ? <span className="ml-1 not-italic">• replaced</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
+          <RoutineFilledSlots trace={trace} />
         </Section>
       ) : null}
       {(routineId || typeof completed === 'boolean' || typeof answerLength === 'number' || trace?.terminalKind) ? (
@@ -1109,7 +1078,7 @@ function GenericStageDetail({ stage }: { stage: ConversationTraceStage }) {
       {[dispatched?.outcome, dispatched?.fallbackNote].filter(Boolean).map((line) => (
         <p key={line} className="text-sm text-muted-foreground">{line}</p>
       ))}
-
+      <StageOutputSaves outputs={outputs} />
       {Object.keys(outputs).length ? (
         <Section label="Outputs">
           <KeyValueGrid record={outputs} />

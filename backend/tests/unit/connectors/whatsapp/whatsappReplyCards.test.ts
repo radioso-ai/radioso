@@ -382,6 +382,28 @@ describe("WhatsApp reply cards", () => {
       expect(harness.counts.slice(1)).toEqual([{ message_type: "carousel", outcome: "failed" }, { message_type: "text_list", outcome: "sent" }]);
     });
 
+    it("logs the fallback without the provider's message id, which encodes the customer's number", async () => {
+      const { harness, delivery } = await failedLater();
+      const providerWamid = "wamid.sent.1";
+
+      await delivery.handleFailedStatus({ workspaceId: "workspace-1", wamid: providerWamid, errorCode: 131053, config: CONFIG });
+
+      const warned = harness.logger.warn.mock.calls.filter(([, message]) => String(message).startsWith("WhatsApp cards were not delivered"));
+      expect(warned).toHaveLength(1);
+      expect(warned[0][0]).toMatchObject({ workspaceId: "workspace-1", errorCode: 131053, messageType: "carousel" });
+      expect(JSON.stringify(harness.logger.warn.mock.calls)).not.toContain(providerWamid);
+    });
+
+    it("logs a fallback that is too late without the provider's message id", async () => {
+      const wrote = new Date("2026-11-13T09:00:00.000Z");
+      const { harness, delivery } = await failedLater({ customerWroteAt: wrote, now: new Date(wrote.getTime() + 24 * 60 * 60 * 1000 + 1) });
+
+      await delivery.handleFailedStatus({ workspaceId: "workspace-1", wamid: "wamid.sent.1", errorCode: 131053, config: CONFIG });
+
+      expect(harness.logger.warn).toHaveBeenCalledWith(expect.objectContaining({ reason: expect.any(String) }), "WhatsApp cards were not delivered; the numbered list is not sent");
+      expect(JSON.stringify(harness.logger.warn.mock.calls)).not.toContain("wamid.sent.1");
+    });
+
     it("sends nothing once the customer's last message is more than 24 hours old", async () => {
       const wrote = new Date("2026-11-13T09:00:00.000Z");
       const { harness, delivery } = await failedLater({ customerWroteAt: wrote, now: new Date(wrote.getTime() + 24 * 60 * 60 * 1000 + 1) });

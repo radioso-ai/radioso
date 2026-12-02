@@ -4,6 +4,7 @@ import { createConversationEngine } from "@radioso/conversation-engine";
 
 import { bindConsentMessageWithholding } from "../../../src/app/composition/consentWithdrawal.js";
 import { createWorkspaceConversationDataErasure } from "../../../src/app/composition/conversationErasure.js";
+import { conversationReadSources } from "../../../src/app/composition/conversationReadSources.js";
 import { composeRoutineTurnProvider } from "../../../src/app/composition/routineTurnProvider.js";
 import { AccountRepository } from "../../../src/db/repositories/accountRepository.js";
 import { AuditEventRepository } from "../../../src/db/repositories/auditEventRepository.js";
@@ -18,15 +19,21 @@ import { AgentRevisionRuntimeResolver, type AgentRevision } from "../../../src/m
 import type { RoutineRegistration } from "../../../src/modules/chat/composition.js";
 import { PostgresAssistantTurnPersistence } from "../../../src/modules/chat/infra/postgresAssistantTurnPersistence.js";
 import { ChatHistoryService } from "../../../src/modules/chat/services/chatHistoryService.js";
+import { BackgroundJobRepository } from "../../../src/db/repositories/backgroundJobRepository.js";
+import type { AgentContextVariableEnablement } from "../../../src/modules/context-variables/public.js";
+import { DefaultBackgroundJobQueue, NoopBackgroundJobWake } from "../../../src/shared/background-jobs/index.js";
 import { ChatService, type ChatGateway } from "../../../src/modules/chat/services/chatService.js";
+import { createRoutineValueSaves } from "../../../src/app/composition/routineValueSaves.js";
 import { buildChatTurnRuntime } from "../../../src/modules/chat/services/chatTurnRuntime.js";
 import { MissingFallbackReplyComposer } from "../../../src/modules/chat/services/fallbackReplyComposer.js";
 import { legacyAgentWithoutWorkspace } from "../../../src/modules/chat/services/legacyWorkspaceAgent.js";
 import { compileRoutineDefinition, createRoutineConsentTelemetry, type RoutineDefinition } from "../../../src/modules/routines/public.js";
 import type { UserMessageInputMetadata } from "../../../src/shared/domain/chatInputMetadata.js";
 import type { Database } from "../../../src/shared/infra/database.js";
+import type { AppLogger } from "../../../src/shared/observability/logger.js";
 import { MetricsRegistry } from "../../../src/shared/observability/metrics/metricsRegistry.js";
 import { createAuditService, InMemoryAuditEventRepository } from "../../support/fakes.js";
+import { postgresWorkspaceEventRecorder } from "../../../src/db/repositories/workspaceEventLogRepository.js";
 
 export const CONSENT_ROUTINE_ID = "routine-class-booking";
 
@@ -76,15 +83,25 @@ export const classBooking = (onDecline: "continue" | "handoff", options: { askTi
 
 /**
  * Chat turns through the production ChatService, routine provider and turn persistence, on a
- * scripted model, for one published agent per conversation that runs `definition`.
+ * scripted model, for one published agent per conversation that runs `definition`. With `logger`,
+ * the turns log through it instead of into `logged`.
  */
-export const createRoutineConsentChatHarness = (database: Database, model: ChatGateway) => {
+export const createRoutineConsentChatHarness = (database: Database, model: ChatGateway, options: { logger?: AppLogger } = {}) => {
   const seededAccountIds: string[] = [];
   const metrics = new MetricsRegistry();
   const logged: Array<Record<string, unknown>> = [];
 
-  /** A workspace whose published agent runs `definition`, and one conversation with it on `sourceChannel`. */
-  const startConversation = async (input: { definition: RoutineDefinition; sourceChannel?: string }) => {
+  /**
+   * A workspace whose published agent runs `definition`, and one conversation with it on
+   * `sourceChannel`. `contextVariableEnablements` go into the release; with `backgroundJobs`, a
+   * turn writes the jobs it hands the worker in its own transaction, as production does.
+   */
+  const startConversation = async (input: {
+    definition: RoutineDefinition;
+    sourceChannel?: string;
+    contextVariableEnablements?: (agentId: string) => AgentContextVariableEnablement[];
+    backgroundJobs?: boolean;
+  }) => {
     const { definition } = input;
     const account = await new AccountRepository(database.kysely).create({
       name: "Consent chat",
@@ -96,24 +113,27 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
     const agentId = randomUUID();
     const revisionId = randomUUID();
     const conversationId = randomUUID();
+    const contextVariableEnablements = input.contextVariableEnablements?.(agentId) ?? [];
     await database.query("INSERT INTO agents (id, workspace_id, name) VALUES ($1, $2, 'Classes')", [agentId, workspace.id]);
+    // The stored release holds the enablements a turn's attribute saves read (#1884); the rest of
+    // the snapshot is served from memory below.
     await database.query(
       `INSERT INTO agent_revisions (id, agent_id, workspace_id, snapshot, source_draft_generation, published_at, published_version)
-       VALUES ($1, $2, $3, '{}'::jsonb, 1, now(), 1)`,
-      [revisionId, agentId, workspace.id],
+       VALUES ($1, $2, $3, $4::jsonb, 1, now(), 1)`,
+      [revisionId, agentId, workspace.id, JSON.stringify({ contextVariableEnablements })],
     );
     const [visitor] = await database.query<{ id: string }>(
       "INSERT INTO visitors (workspace_id, visitor_key, conversation_count) VALUES ($1, $2, 1) RETURNING id",
       [workspace.id, `visitor-${randomUUID()}`],
     );
     await database.query(
-      "INSERT INTO conversations (id, workspace_id, agent_id, visitor_id, source_channel) VALUES ($1, $2, $3, $4, $5)",
-      [conversationId, workspace.id, agentId, visitor.id, input.sourceChannel ?? "website_embed"],
+      "INSERT INTO conversations (id, workspace_id, agent_id, agent_revision_id, visitor_id, source_channel) VALUES ($1, $2, $3, $4, $5, $6)",
+      [conversationId, workspace.id, agentId, revisionId, visitor.id, input.sourceChannel ?? "website_embed"],
     );
 
     const revision = {
       id: revisionId,
-      snapshot: { customInstruction: "", directives: [], routines: [definition], contextVariableEnablements: [] },
+      snapshot: { customInstruction: "", directives: [], routines: [definition], contextVariableEnablements },
       sourceDraftGeneration: 1,
       sourceBasePublishedRevisionId: null,
       createdAt: new Date(),
@@ -124,7 +144,7 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
       routine: compileRoutineDefinition(definition),
       trigger: { description: definition.activation.triggerDescription, priority: 0 },
     };
-    const logger = {
+    const logger = options.logger ?? {
       debug: () => undefined,
       info: (fields: Record<string, unknown>) => void logged.push(fields),
       warn: () => undefined,
@@ -149,12 +169,17 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
       clusteringEmbeddings: {},
       embeddingModelForWorkspace: async () => "unused",
       metricsRegistry: metrics,
-      routineInvocableSkillNames: { listByKindForAgent: async () => ({ webhook: [], customer_email: [], slack: [] }) },
       routineTriggerEmbeddingService: { persistPublished: async () => undefined },
     } as unknown as Parameters<typeof composeRoutineTurnProvider>[0]);
 
+    const backgroundJobs = input.backgroundJobs
+      ? new DefaultBackgroundJobQueue({ writer: new BackgroundJobRepository(database.kysely), wake: new NoopBackgroundJobWake(), logger })
+      : undefined;
     const chat = new ChatService({
-      conversationRepository: new ConversationRepository(database.kysely),
+      ...(backgroundJobs ? { backgroundJobs } : {}),
+      ...(options.logger ? { logger: options.logger } : {}),
+      channelPersonKeys: conversationReadSources(database.kysely).personKeys,
+      conversationRepository: new ConversationRepository(database.kysely, postgresWorkspaceEventRecorder),
       messageRepository: new MessageRepository(database.kysely),
       retrievalTurn: {
         interpret: async () => { throw new Error("a routine turn retrieves nothing"); },
@@ -183,21 +208,28 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
       assistantTurnPersistence: new PostgresAssistantTurnPersistence(
         database.kysely,
         new ConversationActivityRepository(database.kysely),
-        60_000,
+        postgresWorkspaceEventRecorder, 60_000,
         undefined,
         undefined,
         undefined,
-        undefined,
+        backgroundJobs,
         createRoutineConsentTelemetry({ logger, metricsRegistry: metrics }),
         bindConsentMessageWithholding,
+        undefined,
+        undefined,
+        createRoutineValueSaves({ db: database.kysely, delivery: { requestDelivery: () => undefined }, metrics }),
       ),
     });
 
-    const send = async (query: string, inputMetadata?: UserMessageInputMetadata) =>
-      chat.answer({ workspaceId: workspace.id, agentId, conversationId, query, stream: false, ...(inputMetadata ? { inputMetadata } : {}) });
+    /** A visitor's turn; `turn` carries a verified identity or a test turn's mode, as a caller sends them. */
+    const send = async (
+      query: string,
+      inputMetadata?: UserMessageInputMetadata,
+      turn: { verifiedCustomerId?: string; executionMode?: "live" | "safe_test" } = {},
+    ) => chat.answer({ workspaceId: workspace.id, agentId, conversationId, query, stream: false, ...(inputMetadata ? { inputMetadata } : {}), ...turn });
     // What the chat shows after a page reload: the conversation as its history reads it.
     const reloaded = async () => (await new ChatHistoryService(
-      new ConversationRepository(database.kysely),
+      new ConversationRepository(database.kysely, postgresWorkspaceEventRecorder),
       new MessageRepository(database.kysely),
       new AuditEventRepository(database.kysely),
       new HistoryItemsRepository(database.kysely),
@@ -228,6 +260,7 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
       [conversationId],
     );
     return {
+      chat,
       send,
       reloaded,
       records,

@@ -19,6 +19,8 @@ import type { ModelCallUsageContext } from "../../../shared/domain/modelCallUsag
 import { addressesSurface } from "../../../shared/domain/steeringRule.js";
 import type { LlmCapabilityResolveInput } from "../../../shared/infra/llm/workspaceContext.js";
 import type { LlmProviderFailureClassification } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
+import { ModelCallShedError } from "../../../shared/infra/llm/modelCallAdmission.js";
+import { ProviderRequestTimeoutError } from "../../../shared/infra/llm/providerTimeouts.js";
 import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
@@ -26,7 +28,7 @@ import { setTraceAttributes } from "../../../shared/observability/tracing/operat
 import type { PageReadCapability } from "./pageRead/pageReadDecision.js";
 import { traceTurnResponseLanguage } from "./turnResponseLanguage.js";
 import {
-  estimateTurnPlanningPromptTokens,
+  estimateTurnPlanningContentTokens,
   TurnPlanService,
   type TurnPlanRequest,
   turnPlanDirectiveClassifications,
@@ -59,6 +61,63 @@ export type TurnPlanFailureReason = "invalid_or_error";
  * thrown error (`threw`) were one indistinguishable line.
  */
 export type TurnPlanFailureSource = "threw" | "invalid_output" | "timeout";
+
+/**
+ * Why a planner failure stops the turn instead of falling back. Each says the provider (or
+ * this instance) is saturated, out of credit, or too slow: the staged path would answer one
+ * failed call with three or four more against the same provider, amplifying the overload.
+ */
+type TurnPlanDegradeReason = "rate_limited" | "quota_exhausted" | "provider_unavailable" | "timeout" | "capacity";
+
+/** A planner failure that stops the turn. Internal: `plan()` records it, then throws `error`. */
+interface DegradedTurnPlan {
+  status: "degraded";
+  reason: TurnPlanDegradeReason;
+  error: unknown;
+  failure?: LlmProviderFailureClassification;
+}
+
+/**
+ * Whether the planner could write a quick reply this turn: `on`; `off_content_budget` when the
+ * turn's content with the standing instructions was over `maxEstimatedContentTokens`; `disabled`
+ * by composition's kill switch. `budgetEstimate` is the content estimate the budget judged, in
+ * tokens. Neither key may hold "token" or "content": the telemetry redaction policy blanks those.
+ */
+interface QuickReplyLaneRecord {
+  state: "on" | "off_content_budget" | "disabled";
+  budgetEstimate: number;
+}
+
+/** One attempt's outcome, with the lane record once the turn reached the content budget. */
+interface PlanAttempt {
+  outcome: TurnPlanOutcome | DegradedTurnPlan;
+  lane?: QuickReplyLaneRecord;
+}
+
+const DEGRADE_REASON_BY_KIND: Partial<Record<LlmProviderFailureClassification["kind"], TurnPlanDegradeReason>> = {
+  rate_limited: "rate_limited",
+  quota_exhausted: "quota_exhausted",
+  provider_unavailable: "provider_unavailable",
+};
+
+/**
+ * The planner failures the staged path cannot help with. Malformed output, a rejected request,
+ * an unavailable model, or a rejected credential keep the staged fallback, which runs on its
+ * own prompts and tier.
+ */
+const degradeReasonFor = (input: {
+  failure: LlmProviderFailureClassification | null;
+  error: unknown;
+  timedOut: boolean;
+}): TurnPlanDegradeReason | null => {
+  if (input.timedOut) {
+    return "timeout";
+  }
+  if (input.error instanceof ModelCallShedError) {
+    return "capacity";
+  }
+  return input.failure ? DEGRADE_REASON_BY_KIND[input.failure.kind] ?? null : null;
+};
 
 /**
  * The per-turn plan outcome, memoized on the session. `planned` carries the plan
@@ -194,10 +253,18 @@ export class TurnPlanCoordinator {
     this.quickReplyLaneEnabled = options.quickReplyLaneEnabled ?? true;
   }
 
+  /**
+   * The turn's plan outcome. Rejects, instead of returning `failed`, when the planner failed
+   * because the provider or this instance is overloaded (see {@link TurnPlanDegradeReason}):
+   * the turn then fails through the host's typed failure path with no staged fan-out.
+   */
   async plan(input: TurnPlanInputs): Promise<TurnPlanOutcome> {
     const startedAt = Date.now();
-    const outcome = await this.computePlan(input);
-    this.recordOutcome(input, outcome, Date.now() - startedAt);
+    const { outcome, lane } = await this.computePlan(input);
+    this.recordOutcome(input, outcome, Date.now() - startedAt, lane);
+    if (outcome.status === "degraded") {
+      throw outcome.error;
+    }
     return outcome;
   }
 
@@ -206,11 +273,11 @@ export class TurnPlanCoordinator {
     this.recordOutcome(undefined, { status: "bypassed", reason }, 0);
   }
 
-  private async computePlan(input: TurnPlanInputs): Promise<TurnPlanOutcome> {
+  private async computePlan(input: TurnPlanInputs): Promise<PlanAttempt> {
     // A routine explicitly claims the turn — activate directly, no planner (the
     // turn is owned by the routine, so route/language/directive planning is moot).
     if (input.routinePreparation && input.routinePreparation.kind === "claim") {
-      return { status: "bypassed", reason: "routine_claim" };
+      return { outcome: { status: "bypassed", reason: "routine_claim" } };
     }
     const prepared: RankableRoutineCandidates | null =
       input.routinePreparation && input.routinePreparation.kind === "rank"
@@ -218,10 +285,10 @@ export class TurnPlanCoordinator {
         : null;
 
     if (prepared && prepared.candidates.length > this.bounds.maxRoutineCandidates) {
-      return { status: "bypassed", reason: "routine_candidates_over_bound" };
+      return { outcome: { status: "bypassed", reason: "routine_candidates_over_bound" } };
     }
     if (input.directiveCandidates.length > this.bounds.maxDirectiveCandidates) {
-      return { status: "bypassed", reason: "directive_candidates_over_bound" };
+      return { outcome: { status: "bypassed", reason: "directive_candidates_over_bound" } };
     }
     const withoutQuickReplyLane = {
       query: input.query,
@@ -239,57 +306,73 @@ export class TurnPlanCoordinator {
       signal: input.signal,
     };
     if (!this.quickReplyLaneEnabled) {
-      if (estimateTurnPlanningPromptTokens(withoutQuickReplyLane) > this.bounds.maxEstimatedPromptTokens) {
-        return { status: "bypassed", reason: "prompt_tokens_over_budget" };
+      const lane: QuickReplyLaneRecord = {
+        state: "disabled",
+        budgetEstimate: estimateTurnPlanningContentTokens(withoutQuickReplyLane),
+      };
+      if (this.overContentBudget(lane.budgetEstimate)) {
+        return { outcome: { status: "bypassed", reason: "prompt_tokens_over_budget" }, lane };
       }
-      return this.resolvePlan(withoutQuickReplyLane, input.signal, prepared);
+      return { outcome: await this.resolvePlan(withoutQuickReplyLane, input.signal, prepared), lane };
     }
     const standing = input.standingInstructions ?? { directives: [] };
     const hasStandingInstructions = Boolean(standing.customInstruction) || standing.directives.length > 0;
-    let request: TurnPlanRequest = {
+    const withQuickReplyLane: TurnPlanRequest = {
       ...withoutQuickReplyLane,
       quickReplyLane: { standingInstructions: standing },
     };
-    if (estimateTurnPlanningPromptTokens(request) > this.bounds.maxEstimatedPromptTokens) {
-      // The standing instructions are the one part of the prompt the planner needs only
-      // for its own reply. When they alone push the prompt over the budget, the turn
-      // still plans, without them and without the quick-reply lane.
-      if (
-        !hasStandingInstructions
-        || estimateTurnPlanningPromptTokens(withoutQuickReplyLane) > this.bounds.maxEstimatedPromptTokens
-      ) {
-        return { status: "bypassed", reason: "prompt_tokens_over_budget" };
-      }
-      this.logger?.debug(
-        {
-          agentId: input.agentId,
-          standingDirectiveCount: standing.directives.length,
-          customInstructionPresent: Boolean(standing.customInstruction),
-        },
-        "chat.turn_planning.quick_reply_lane_off",
-      );
-      request = withoutQuickReplyLane;
+    const budgetEstimate = estimateTurnPlanningContentTokens(withQuickReplyLane);
+    if (!this.overContentBudget(budgetEstimate)) {
+      return {
+        outcome: await this.resolvePlan(withQuickReplyLane, input.signal, prepared),
+        lane: { state: "on", budgetEstimate },
+      };
     }
-    return this.resolvePlan(request, input.signal, prepared);
+    const lane: QuickReplyLaneRecord = { state: "off_content_budget", budgetEstimate };
+    // The standing instructions are the one part of the turn's content the planner needs
+    // only for its own reply. When they alone push it over the budget, the turn still
+    // plans, without them and without the quick-reply lane.
+    if (!hasStandingInstructions || this.overContentBudget(estimateTurnPlanningContentTokens(withoutQuickReplyLane))) {
+      return { outcome: { status: "bypassed", reason: "prompt_tokens_over_budget" }, lane };
+    }
+    // Info, not debug: with the lane off every greeting and thanks costs a composed
+    // answer, and this line is the one record of it and of how far over the turn was.
+    this.logger?.info(
+      {
+        agentId: input.agentId,
+        conversationId: input.usageContext.conversationId ?? undefined,
+        standingDirectiveCount: standing.directives.length,
+        customInstructionPresent: Boolean(standing.customInstruction),
+        budgetEstimate,
+      },
+      "chat.turn_planning.quick_reply_lane_off",
+    );
+    return { outcome: await this.resolvePlan(withoutQuickReplyLane, input.signal, prepared), lane };
+  }
+
+  private overContentBudget(budgetEstimate: number): boolean {
+    return budgetEstimate > this.bounds.maxEstimatedContentTokens;
   }
 
   private async resolvePlan(
     request: TurnPlanRequest,
     signal: AbortSignal | undefined,
     prepared: RankableRoutineCandidates | null,
-  ): Promise<TurnPlanOutcome> {
+  ): Promise<TurnPlanOutcome | DegradedTurnPlan> {
     if (signal?.aborted) {
       throw signal.reason ?? new Error("chat_turn_aborted");
     }
 
     let failure: LlmProviderFailureClassification | null = null;
+    let failureError: unknown;
     let threw = false;
     let timedOut = false;
     const plan = await this.service.plan(
       request,
-      (classified) => {
+      (classified, error) => {
         threw = true;
         failure = classified;
+        failureError = error;
       },
       () => {
         timedOut = true;
@@ -302,18 +385,28 @@ export class TurnPlanCoordinator {
       throw signal.reason ?? new Error("chat_turn_aborted");
     }
     if (!plan) {
+      const degradeReason = degradeReasonFor({ failure, error: failureError, timedOut });
+      if (degradeReason) {
+        const error = timedOut ? new ProviderRequestTimeoutError("turn_planning", this.bounds.timeoutMs) : failureError;
+        return { status: "degraded", reason: degradeReason, error, ...(failure ? { failure } : {}) };
+      }
       const failureSource: TurnPlanFailureSource = timedOut ? "timeout" : threw ? "threw" : "invalid_output";
       return { status: "failed", reason: "invalid_or_error", failureSource, ...(failure ? { failure } : {}) };
     }
     return { status: "planned", plan, prepared };
   }
 
-  private recordOutcome(input: TurnPlanInputs | undefined, outcome: TurnPlanOutcome, latencyMs: number): void {
+  private recordOutcome(
+    input: TurnPlanInputs | undefined,
+    outcome: TurnPlanOutcome | DegradedTurnPlan,
+    latencyMs: number,
+    lane?: QuickReplyLaneRecord,
+  ): void {
     const metricOutcome = outcome.status === "planned"
       ? "fastpath"
       : outcome.status === "bypassed"
         ? "bypass"
-        : "fallback";
+        : outcome.status === "degraded" ? "degraded" : "fallback";
     const metricLabels = {
       outcome: metricOutcome,
       ...(outcome.status === "planned" ? {} : { reason: outcome.reason }),
@@ -343,11 +436,17 @@ export class TurnPlanCoordinator {
         "chat.turn_planning.quick_reply_discarded": outcome.plan.quickReplyDiscarded === true,
       });
     }
+    if (lane) {
+      setTraceAttributes({
+        "chat.turn_planning.quick_reply_lane": lane.state,
+        "chat.turn_planning.budget_estimate": lane.budgetEstimate,
+      });
+    }
     // The classified failure kind/status/code, only when the planner call threw — a clean
     // miss (malformed output) stays indistinguishable from itself, but no longer from a
     // provider outage: the fields below are absent either way, unlike before this existed,
     // when both reasons collapsed into the same bare "invalid_or_error".
-    const failureFields = outcome.status === "failed" && outcome.failure
+    const failureFields = (outcome.status === "failed" || outcome.status === "degraded") && outcome.failure
       ? { failureKind: outcome.failure.kind, providerStatus: outcome.failure.status, providerCode: outcome.failure.code }
       : {};
     this.logger?.info(
@@ -360,6 +459,7 @@ export class TurnPlanCoordinator {
         directiveCandidateCount: input?.directiveCandidates.length ?? 0,
         ...failureFields,
         ...quickReply,
+        ...(lane ? { quickReplyLane: lane.state, budgetEstimate: lane.budgetEstimate } : {}),
       },
       "chat.turn_planning.outcome",
     );
@@ -513,6 +613,7 @@ export const standingInstructions = (input: {
 const rankedMatchesFromPlan = (plan: TurnPlan): RankedRoutineMatch[] =>
   plan.routineRankings.map((ranking) => ({
     routineId: ranking.routineId,
+    ...(ranking.asks ? { asks: ranking.asks } : {}),
     confidence: ranking.confidence,
     ...(ranking.variables ? { variables: ranking.variables } : {}),
   }));

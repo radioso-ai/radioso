@@ -3,8 +3,9 @@ import { skillOutcomeLabel } from '@/lib/skill-dispatch-outcome'
 
 /**
  * Reads a routine stage's `routine` sub-trace into the step-by-step view the turn inspector
- * renders. Slot keys only: the runner never puts a captured value on this trace, and the
- * reader ignores anything else on the payload.
+ * renders. Steps carry slot keys only. The filled slots' values come through only when the
+ * trace carries them (`slotValues`, which a Test Chat turn's trace has and a conversation's
+ * never does); the reader ignores anything else on the payload.
  */
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -94,19 +95,82 @@ export interface RoutineTraceStepView {
   skillOutcome?: string
   /** The next-step selector's own reading of this turn, when a model call ran here. */
   selection?: RoutineStepSelectionView
-  /** Slot keys whose returned value did not fit the slot's type and was not stored (#1374). */
-  rejectedSlotKeys?: string[]
+  /** Slots whose returned value was not stored, each with why (#1374, #1388, #1544). */
+  rejectedSlots?: RoutineRejectedSlotView[]
   /** On the routine's first turn, this step read the opening message before it was asked (#1370). */
   readOpeningMessage?: boolean
   /** On a consent step, what became of the consent this turn (#1544). */
   consent?: RoutineStepConsentView
 }
 
-// Keys only: the runner never puts a rejected value on the trace, and this ignores one if present.
-const rejectedSlotKeysOf = (value: unknown): string[] =>
+export const REJECTED_SLOT_REASONS = ['undeclared', 'consent', 'type_mismatch', 'not_scalar'] as const
+const KNOWN_REJECTED_SLOT_REASONS: readonly unknown[] = REJECTED_SLOT_REASONS
+export type RejectedSlotReason = (typeof REJECTED_SLOT_REASONS)[number] | 'unknown'
+
+export interface RoutineRejectedSlotView {
+  key: string
+  reason: RejectedSlotReason
+}
+
+const isKnownRejectedSlotReason = (value: unknown): value is Exclude<RejectedSlotReason, 'unknown'> =>
+  KNOWN_REJECTED_SLOT_REASONS.includes(value)
+
+// Key and reason only: the runner never puts a rejected value on the trace, and this ignores one
+// if present. A reason this view does not know reads as `unknown`, so the key still shows.
+const rejectedSlotsOf = (value: unknown): RoutineRejectedSlotView[] =>
   asArray(value).flatMap((entry) => {
     const key = isRecord(entry) ? asString(entry.key) : undefined
-    return key ? [key] : []
+    const reason = isRecord(entry) ? entry.reason : undefined
+    return key ? [{ key, reason: isKnownRejectedSlotReason(reason) ? reason : 'unknown' }] : []
+  })
+
+/**
+ * A filled slot's value as the trace carries it: a sensitive slot's reads as the redaction mark,
+ * and one cut to the trace's length bound already ends in "…".
+ */
+interface RoutineSlotValueView {
+  key: string
+  value: string
+}
+
+// Scalars only, as the runner writes them; an entry of any other shape is dropped.
+const slotValuesOf = (value: unknown): RoutineSlotValueView[] =>
+  asArray(value).flatMap((entry) => {
+    if (!isRecord(entry)) return []
+    const key = asString(entry.key)
+    const slotValue = entry.value
+    if (!key || !(typeof slotValue === 'string' || typeof slotValue === 'number' || typeof slotValue === 'boolean')) {
+      return []
+    }
+    return [{ key, value: String(slotValue) }]
+  })
+
+/**
+ * What one of the ended run's saves to an attribute did (#1884): the field, the attribute, the
+ * scope and the outcome, never the value.
+ */
+export interface RoutineTraceSaveView {
+  slotKey: string
+  contextVariable: string
+  scope: string
+  outcome: string
+}
+
+/**
+ * The saves a stage carries on its outputs, where the backend records them when the stage has no
+ * `routine` sub-trace (a decision's resume, a correction after the routine completed).
+ */
+export const routineSavesFromOutputs = (outputs: unknown): RoutineTraceSaveView[] =>
+  isRecord(outputs) ? savesOf(outputs.saves) : []
+
+const savesOf = (value: unknown): RoutineTraceSaveView[] =>
+  asArray(value).flatMap((entry) => {
+    if (!isRecord(entry)) return []
+    const slotKey = asString(entry.slotKey)
+    const contextVariable = asString(entry.contextVariable)
+    const scope = asString(entry.scope)
+    const outcome = asString(entry.outcome)
+    return slotKey && contextVariable && scope && outcome ? [{ slotKey, contextVariable, scope, outcome }] : []
   })
 
 export interface RoutineRunTraceView {
@@ -117,13 +181,19 @@ export interface RoutineRunTraceView {
   /** Slot keys that held a value before the turn and were given a different one. */
   replacedSlotKeys?: string[]
   filledSlotKeys: string[]
+  /** Each filled slot's value after the turn, present only on a trace that carries them (Test Chat). */
+  slotValues?: RoutineSlotValueView[]
+  /** Filled slots past the trace's count bound, whose values it left out. */
+  omittedSlotCount?: number
+  /** What each save to an attribute did when the run ended, when it saves any. */
+  saves?: RoutineTraceSaveView[]
   steps: RoutineTraceStepView[]
 }
 
 /**
- * Parse the routine stage's `routine` sub-trace into a renderable, metadata-safe
- * step-by-step view. Carries slot *keys* only — the runner never puts captured
- * values on the trace, and this defensively ignores anything else on the payload.
+ * Parse the routine stage's `routine` sub-trace into a renderable step-by-step view.
+ * Steps carry slot *keys* only; the turn's filled slot values come through only when
+ * the trace carries them, and this defensively ignores anything else on the payload.
  * Returns undefined when the stage has no routine sub-trace.
  */
 export const buildRoutineRunTrace = (
@@ -138,7 +208,7 @@ export const buildRoutineRunTrace = (
     .filter(isRecord)
     .map((entry): RoutineTraceStepView => {
       const selection = buildRoutineStepSelection(entry.selection)
-      const rejectedSlotKeys = rejectedSlotKeysOf(entry.rejectedSlots)
+      const rejectedSlots = rejectedSlotsOf(entry.rejectedSlots)
       const replacedSlotKeys = asStringArray(entry.replacedSlotKeys)
       const consent = buildRoutineStepConsent(entry.consent)
       return {
@@ -153,12 +223,14 @@ export const buildRoutineRunTrace = (
         ...(asString(entry.skillReason) ? { skillReason: asString(entry.skillReason) } : {}),
         skillOutcome: skillOutcomeLabel({ status: asString(entry.skillStatus), reason: asString(entry.skillReason) }),
         ...(selection ? { selection } : {}),
-        ...(rejectedSlotKeys.length > 0 ? { rejectedSlotKeys } : {}),
+        ...(rejectedSlots.length > 0 ? { rejectedSlots } : {}),
         ...(entry.readOpeningMessage === true ? { readOpeningMessage: true } : {}),
         ...(consent ? { consent } : {}),
       }
     })
   const replacedSlotKeys = asStringArray(payload.replacedSlotKeys)
+  const omittedSlotCount = asNumber(payload.omittedSlotCount)
+  const saves = savesOf(payload.saves)
   return {
     startStepId: asString(payload.startStepId),
     landedStepId: asString(payload.landedStepId),
@@ -166,6 +238,9 @@ export const buildRoutineRunTrace = (
     capturedSlotKeys: asStringArray(payload.capturedSlotKeys),
     ...(replacedSlotKeys.length > 0 ? { replacedSlotKeys } : {}),
     filledSlotKeys: asStringArray(payload.filledSlotKeys),
+    ...(Array.isArray(payload.slotValues) ? { slotValues: slotValuesOf(payload.slotValues) } : {}),
+    ...(omittedSlotCount !== undefined && omittedSlotCount > 0 ? { omittedSlotCount } : {}),
+    ...(saves.length > 0 ? { saves } : {}),
     steps,
   }
 }

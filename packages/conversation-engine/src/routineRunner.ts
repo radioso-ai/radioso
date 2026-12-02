@@ -27,7 +27,7 @@ import type {
   TurnContext,
 } from "@radioso/conversation-contract";
 import {
-  completionExportActionFor,
+  completionExportActionFor, endingReplyField,
   maskedSlotKeys,
   routesToHandoff,
   terminalKindFor,
@@ -59,7 +59,7 @@ import {
 import { stepForReply } from "./stepReferences.js";
 import { projectStep, stagedContextForSkillResult } from "./routineStepContext.js";
 import { isAuthoredLlmExit, isCompilerSlotGate, isDefaultTransition, isLlmTransition } from "./routineTransitions.js";
-import { pickedItemTraceEntry, resolveItemSlots, routinePick, type RoutineItemPickObserver } from "./itemSelection.js";
+import { checkStepSlotValues, pickedItemTraceEntry, resolveItemSlots, routinePick, type RoutineItemPickObserver } from "./itemSelection.js";
 
 const hasTypedSlotSchema = (routine: Routine): boolean =>
   Array.isArray(routine.slots) && routine.slots.length > 0;
@@ -276,7 +276,7 @@ export class DefaultRoutineRunner implements ConversationRoutineRunner {
       if (!decision.variables) {
         return decision;
       }
-      const checked = checkDeclaredSlotValues(routine, resolveItemSlots(routine, decision.variables, state, turn, selectInput.currentStep), consentGate.blocked);
+      const checked = checkStepSlotValues(routine, decision.variables, state, turn, selectInput.currentStep, consentGate.blocked);
       lastRejectedSlots = [...lastRejectedSlots, ...checked.rejected];
       return { ...decision, variables: checked.values };
     };
@@ -1060,14 +1060,14 @@ export class DefaultRoutineRunner implements ConversationRoutineRunner {
         ? reaskFor(routine, step, variables, rejectedCollectedKeys(step, resumeStepRejected), replyUnread, consentGate.waived)
         : null;
     // Past the re-ask limit the renderer is always told, even when the step holds its slots.
-    const reask: RoutineStepReask | null = reaskExhausted
-      ? { ...(missing ?? { missingSlots: [] }), exhausted: true }
-      : missing;
+    const reask: RoutineStepReask | null = reaskExhausted ? { ...(missing ?? { missingSlots: [] }), exhausted: true } : missing;
     const reply = this.prepareReply({
       ...rendered,
       steering,
       turn: replyTurn,
       ...(reask ? { reask } : {}),
+      // An ending's reply is told what the run did before it, since its text was written for the intended path (#1820).
+      ...endingReplyField(routine, step, state.path, { traceSteps, ...walkEffects() }, (name) => this.skillDispatcher?.actsOutsideConversation?.(name) === true),
     });
 
     const terminalKind = terminalKindFor(step);

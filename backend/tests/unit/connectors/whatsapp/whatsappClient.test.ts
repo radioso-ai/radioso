@@ -88,7 +88,8 @@ describe("WhatsAppClient", () => {
     const sent = raw.find((line) => line.msg === "WhatsApp reply sent");
     expect(rateLimited).toMatchObject({ outboundWamid: "local-wamid-2", statusCode: 429 });
     expect(rateLimited).not.toHaveProperty("to");
-    expect(sent).toMatchObject({ outboundWamid: "local-wamid-2", wamid: "wamid.sent.456" });
+    expect(sent).toMatchObject({ outboundWamid: "local-wamid-2" });
+    expect(sent).not.toHaveProperty("wamid");
     expect(sent).not.toHaveProperty("to");
   });
 

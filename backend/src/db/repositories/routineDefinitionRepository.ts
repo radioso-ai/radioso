@@ -4,10 +4,13 @@ import { sql, type Transaction } from "kysely";
 
 import {
   routineDefinitionDraftInputSchema,
+  routineMatchesDraft,
   type RoutineDefinition,
+  type RoutineDefinitionDraftUpdate,
   type RoutineDefinitionDraftInput,
   type RoutineDefinitionDeleteDraftResult,
 } from "../../modules/routines/public.js";
+import type { RoutineExportUse } from "../../shared/domain/skillTargetUses.js";
 import {
   pgVectorCosineDistance,
   toPgVector,
@@ -113,7 +116,9 @@ const definitionSelect = sql`
       'description', s.description,
       'ordinal', s.ordinal,
       'mutable', s.mutable,
-      'sensitivity', s.sensitivity
+      'sensitivity', s.sensitivity,
+      'saveToContextVariable', s.save_to_context_variable,
+      'saveToScope', s.save_to_scope
     ) ORDER BY s.ordinal ASC, s.stable_slot_id ASC) AS items
     FROM routine_slot s
     WHERE s.definition_id = d.id
@@ -188,6 +193,11 @@ const definitionColumns = (draft: RoutineDefinitionDraftInput) => ({
   exposure_description: draft.exposure ? draft.exposure.description : null,
   consents: toJsonb(draft.consents ?? []),
 });
+
+/** An operation's result when it wrote nothing: the agent draft is left as it was. */
+class UnchangedWrite<T> {
+  constructor(readonly value: T) {}
+}
 
 export class RoutineDefinitionRepository {
   constructor(private readonly db: Db) {}
@@ -266,13 +276,19 @@ export class RoutineDefinitionRepository {
     id: string,
     input: RoutineDefinitionDraftInput,
     options: { expectedUpdatedAt?: Date } = {},
-  ): Promise<RoutineDefinition> {
+  ): Promise<RoutineDefinitionDraftUpdate> {
     const draft = routineDefinitionDraftInputSchema.parse(input);
-    return this.mutateAgentDraft(workspaceId, agentId, async (trx) => {
+    return this.mutateAgentDraft<RoutineDefinitionDraftUpdate>(workspaceId, agentId, async (trx) => {
       // Writes target the canonical row whatever its stored status says, so a routine authored
       // before the collapse stays editable through the id its lineage is addressed by.
       const current = await this.findByIdOn(trx, agentId, id);
       if (!current) throw new Error(`routine_definition_update_conflict:${id}`);
+      // A save that restates the stored routine changes nothing an operator could publish, so it
+      // must not bump updatedAt, which the draft-versus-release comparison reads. A stale
+      // write guard still conflicts: the caller's view of the routine is out of date either way.
+      const guardMatches = options.expectedUpdatedAt === undefined
+        || current.updatedAt.getTime() === options.expectedUpdatedAt.getTime();
+      if (guardMatches && routineMatchesDraft(current, draft)) return new UnchangedWrite({ routine: current, changed: false });
       const updated = await trx.updateTable("routine_definition")
         .set({
           name: draft.name,
@@ -292,7 +308,7 @@ export class RoutineDefinitionRepository {
         .executeTakeFirst();
       if (!updated) throw new Error(`routine_definition_update_conflict:${id}`);
       await this.replaceChildren(trx, current.id, draft);
-      return this.requireDefinition(trx, agentId, current.id);
+      return { routine: await this.requireDefinition(trx, agentId, current.id), changed: true };
     });
   }
 
@@ -616,27 +632,29 @@ export class RoutineDefinitionRepository {
   }
 
   /**
-   * Routines that reference a webhook destination, so deleting it cannot orphan one. Matches the
-   * `enabled`-gated delete-block trigger on `workspace_webhook_destinations` (migration 182):
-   * a disabled routine no longer holds the destination in service, so it must not appear here
-   * either, or the friendly pre-check would report a block the trigger itself would not enforce.
+   * The routines that export to a webhook destination, so deleting it cannot orphan one: those the
+   * agent's draft exports and those its published release still does, which is what completed
+   * conversations deliver to. Read through `routine_export_destination_uses`, the function the
+   * destination's delete trigger refuses on, so the 409 names what the database refuses for.
    */
-  async listRoutineNamesReferencingDestination(workspaceId: string, destinationId: string): Promise<string[]> {
-    const rows = await this.db
-      .selectFrom("routine_completion_export as ce")
-      .innerJoin("routine_definition as d", "d.id", "ce.definition_id")
-      .innerJoin("agents as a", "a.id", "d.agent_id")
-      .select("d.name")
-      .where("a.workspace_id", "=", workspaceId)
-      .where("d.enabled", "=", true)
-      .where("ce.enabled", "=", true)
-      .where(sql<boolean>`lower(ce.destination_ref) = lower(${destinationId})`)
-      .where(canonicalLineageRow)
-      .orderBy("d.name", "asc")
-      .orderBy("d.version", "asc")
-      .orderBy("d.id", "asc")
-      .execute();
-    return rows.map((row) => row.name);
+  async listRoutineExportUses(workspaceId: string, destinationId: string): Promise<RoutineExportUse[]> {
+    const { rows } = await sql<{
+      agent_id: string;
+      agent_name: string;
+      routine_name: string;
+      in_draft: boolean;
+      in_published_release: boolean;
+    }>`
+      SELECT agent_id, agent_name, routine_name, in_draft, in_published_release
+      FROM routine_export_destination_uses(${workspaceId}::uuid, ${destinationId})
+    `.execute(this.db);
+    return rows.map((row) => ({
+      agentId: row.agent_id,
+      agentName: row.agent_name,
+      routineName: row.routine_name,
+      inDraft: row.in_draft,
+      inPublishedRelease: row.in_published_release,
+    }));
   }
 
   /**
@@ -685,10 +703,11 @@ export class RoutineDefinitionRepository {
   private async mutateAgentDraft<T>(
     workspaceId: string,
     agentId: string,
-    operation: (trx: Transaction<DB>) => Promise<T>,
+    operation: (trx: Transaction<DB>) => Promise<T | UnchangedWrite<T>>,
   ): Promise<T> {
     return withAgentDraftMutation(this.db, workspaceId, agentId, async (trx, snapshot) => {
       const result = await operation(trx);
+      if (result instanceof UnchangedWrite) return { result: result.value, unchanged: true };
       if (result === null ||
         (typeof result === "object" && result !== null && "outcome" in result && result.outcome !== "deleted")) {
         return { result, unchanged: true };
@@ -749,6 +768,8 @@ export class RoutineDefinitionRepository {
           ordinal: slot.ordinal,
           mutable: slot.mutable ?? false,
           sensitivity: slot.sensitivity ?? "normal",
+          save_to_context_variable: slot.saveTo?.contextVariable ?? null,
+          save_to_scope: slot.saveTo?.scope ?? null,
         })
         .execute();
     }

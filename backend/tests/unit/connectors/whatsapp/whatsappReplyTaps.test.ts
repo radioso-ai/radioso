@@ -162,7 +162,7 @@ describe("answering a tap", () => {
 
     expect(chat.answer).not.toHaveBeenCalled();
     expect(persistence.messageLogs.get("wamid-in-0")?.status).toBe("skipped");
-    expect(logger.info).toHaveBeenCalledWith({ workspaceId: WORKSPACE, wamid: "wamid-in-0", reason }, expect.any(String));
+    expect(logger.info).toHaveBeenCalledWith({ workspaceId: WORKSPACE, reason }, expect.any(String));
   });
 
   it("leaves a pick unsupported when there is no conversation to pick in", async () => {

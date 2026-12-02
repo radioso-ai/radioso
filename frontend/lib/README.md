@@ -41,8 +41,8 @@ constructing ad hoc fetches.
   (`operatorDisplayName`) on visitor surfaces.
 - `agent-draft-save-port.ts`: the agent-scoped async bridge that lets Test Chat
   await the mounted editor's real private draft save before execution, and
-  `AGENT_DRAFT_SAVED_EVENT`, the window event a draft save, a publication, or Ray
-  applying a greeting proposal sends.
+  `AGENT_DRAFT_SAVED_EVENT`, the window event a draft save, a publication, a skill
+  write, or Ray applying a greeting or skill proposal sends (`announceAgentDraftSaved`).
 - `agent-revision-test-chat-session.ts`: the in-memory Test Chat session store,
   keyed by workspace and agent, that keeps selected revisions, sample values,
   composer text, transcripts, and in-flight updates available while dashboard
@@ -60,7 +60,9 @@ constructing ad hoc fetches.
   adds the declaration to the host page's capabilities on every request. It also
   holds card picks: which items can be picked, what a pick sends
   (`item_select` with the card's title as the message), and what each reply's
-  pick was, read from the visitor messages so a reload shows it.
+  pick was, read from the visitor messages so a reload shows it. Test Chat sends
+  the same pick through `test-chat-item-pick.ts`: the card's title as `message`
+  with its `selection`, alone, while the composer keeps its draft.
 - `routine-consent-editor.ts`: a routine's consents in the Document view — the
   sensitive fields each covers, the decline choice, and the wording per language,
   edited through the exact-greeting variant transitions — plus where each is asked
@@ -81,9 +83,13 @@ constructing ad hoc fetches.
 - Dashboard navigation: `dashboard-routes.ts`,
   `dashboard-workspace-sync.ts`, and dashboard components.
 - Audience Pulse: `api-audience-pulse.ts` reads saved reports, starts explicit
-  refreshes, and opens evidence; `audience-pulse-draft-seed.ts` and
-  `audience-pulse-evidence-handoff.ts` keep transient recommendations and evidence
-  out of the URL.
+  refreshes, opens evidence, and saves a topic's "not for us" and draft link;
+  `audience-pulse-figures.ts` (the answer split, tile deltas, the 50-question
+  sample floor, topic and channel rows) and `audience-pulse-queue.ts` (Content to
+  write) are the page's pure math; `audience-pulse-draft-seed.ts` and
+  `audience-pulse-evidence-handoff.ts` keep transient draft text and evidence out
+  of the URL. `stat-tile.ts` holds the sparkline point and delta shapes the shared
+  stat tile reads.
 - Embedded/public chat: `api-public-chat.ts`, `public-chat-session-handoff.ts`,
   `public-chat-suggestion.ts` (what a clicked suggestion chip sends, and which chips a restored thread keeps), `embed-widget.ts`.
 
@@ -95,6 +101,6 @@ Focused starting points:
 - `cd frontend && pnpm test -- tests/unit/auth-api.test.ts`
 - `cd frontend && pnpm test -- tests/unit/workspace-context.test.ts`
 - `cd frontend && pnpm test -- tests/unit/embed-widget.test.ts`
-- `cd frontend && pnpm test -- tests/unit/api-audience-pulse.test.ts tests/unit/audience-pulse-draft-seed.test.ts tests/unit/audience-pulse-evidence-handoff.test.ts`
+- `cd frontend && pnpm test -- tests/unit/api-audience-pulse.test.ts tests/unit/audience-pulse-figures.test.ts tests/unit/audience-pulse-queue.test.ts tests/unit/audience-pulse-draft-seed.test.ts tests/unit/audience-pulse-evidence-handoff.test.ts`
 
 Use Playwright when behavior is only meaningful through a visible user journey.

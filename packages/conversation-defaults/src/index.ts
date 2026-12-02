@@ -44,6 +44,8 @@ export {
 } from "./directiveMatchRanking.js";
 export {
   resolveDirectiveBinding,
+  runnableSkillDirectives,
+  type DirectiveBindingAvailability,
   type DirectiveBindingOutcome,
   type DirectiveBindingResolution,
   type DirectiveBindingSkillState,
@@ -120,6 +122,7 @@ export type {
 export {
   conversationRoutineActivatorFromCandidate,
   RoutineRegistry,
+  startableRoutineRegistrations,
   type PreparedRoutineCandidates,
   type RankableRoutineCandidates,
   type RankedRoutineMatch,
@@ -128,6 +131,8 @@ export {
   type RoutineActivationResult,
   type RoutineActivationTrigger,
   type RoutineCandidateSummary,
+  type RoutineRankingObserver,
+  type RoutineRankingReport,
   type RoutineRegistration,
 } from "./routineRegistry.js";
 export {

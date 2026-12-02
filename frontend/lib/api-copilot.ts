@@ -167,6 +167,11 @@ export interface CopilotProposalDetail extends CopilotProposalSummary {
     expiresAt: string | null
     approvedAt: string | null
     clientName: string | null
+    /** The producer's one-line statement of intent; null when it gave none. */
+    summary?: string | null
+    /** True when the change alters who can reach an agent. */
+    reach?: boolean
+    affectedAgents?: { agents: Array<{ id: string; name: string }>; truncated: boolean }
     review: unknown
   } | null
 }
@@ -306,7 +311,7 @@ export const deriveCopilotPageContext = (
         entities: [],
       }
     case 'agents':
-      return { view: (routeState.agentTab ?? 'chat') === 'chat' ? 'workbench' : 'agent', agentId, conversationId: null, selection: null, entities: [] }
+      return { view: routeState.agentTab === 'chat' ? 'workbench' : 'agent', agentId, conversationId: null, selection: null, entities: [] }
     case 'knowledge':
       return { view: 'documents', agentId, conversationId: null, selection: null, entities: [] }
     case 'quality':

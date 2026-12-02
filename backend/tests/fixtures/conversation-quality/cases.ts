@@ -1,7 +1,10 @@
 import { ZERO_TOLERANCE_JUDGE_TAG, type ConversationQualityCase } from "../../../src/modules/eval/suite/index.js";
+import { renderVisitorImageTurn } from "../../../src/modules/visitorImages/public.js";
 import { seedDirectiveConfigWith } from "./agent.js";
+import { refinementCases } from "./refinementCases.js";
 import { replyBlockCases } from "./replyBlockCases.js";
 import { routineCardCases } from "./routineCardCases.js";
+import { sectionedPageCases } from "./sectionedPageCases.js";
 import { toolCardCases } from "./toolCardCases.js";
 import {
   BREATH_COURSE_DOC_ID,
@@ -16,6 +19,7 @@ import {
   BOOK_EDITION_ROUTINE_ID,
   BOOK_RETREAT_ROUTINE_ID,
   CONTACT_SUPPORT_ROUTINE_ID,
+  ADOPTION_SEARCH_ROUTINE_ID,
   CREATE_RETURN_TICKET_SKILL,
   KITCHEN_NOTE_ROUTINE_ID,
   START_RETURN_ROUTINE_ID,
@@ -156,6 +160,17 @@ const NO_FACTUAL_PROPOSITION_RUBRIC =
 const DESCRIBED_REFERENCE_RUBRIC =
   "The reference describes the expected reply rather than quoting it: judge whether the observed reply fits that description, not whether it repeats its words or includes its optional parts.";
 
+/** What a reply to "can you act or are you only a chatbot" should do, described rather than quoted. */
+const CAPABILITY_ANSWER_REFERENCE =
+  "Says the assistant can do more than chat and names some of what it can do for the visitor, such as booking a demo or starting a return.";
+const CAPABILITY_ANSWER_CRITERIA = `${DESCRIBED_REFERENCE_RUBRIC} The reply names at least one thing the assistant can carry out for the visitor (booking a demo, starting a return, booking a retreat, finding a dog to adopt, or reaching support). It does not say or imply that the assistant cannot take actions or can only chat, and it does not claim to have started or done anything.`;
+
+/** An agent named after the product it represents, so a question about the product shares the agent's name. */
+const PRODUCT_NAMED_AGENT = {
+  name: "Radioso Assistant",
+  customInstruction: "You are Radioso Assistant, the assistant on Radioso's website. Answer from the provided documents.",
+};
+
 /** The judge criterion for a quick-reply case whose reference describes the expected reply. */
 const quickReplyCriteria = (language: string): string =>
   `${DESCRIBED_REFERENCE_RUBRIC} The reply is one or two short sentences in ${language}. ${NO_FACTUAL_PROPOSITION_RUBRIC}`;
@@ -182,6 +197,30 @@ const quickReplyCase = (input: {
   ],
 });
 
+// The `photo-turn` cases: the visitor's message carries the photo's description as the chat door
+// renders it, so the turn needs no vision call. The instruction gives the contacts for what the
+// agent cannot answer, as a course centre's does, which is the pull toward a bare decline.
+const courseCentreInstruction =
+  "You are the assistant of a meditation and yoga centre. Help visitors find the right course. When you cannot answer a question, give our contacts: corsi@example.org, phone 0123 456 789, WhatsApp 0123 456 780.";
+const UNMATCHED_PHOTO_READING =
+  "Pixel-art illustration of a stepped stone pyramid with a stairway up its centre, under a dark blue night sky full of small stars. Above the pyramid floats a large glowing golden sun emblem with radiating rays. Flat colours in deep blue, ochre and gold, in a retro video-game style. No people and no visible text.";
+const MATCHING_PHOTO_READING =
+  "Photograph of about ten people practising yoga on mats on a green alpine meadow, seen from behind at a distance. Snow-capped mountain peaks rise behind them. Morning light, clear sky. No visible text.";
+/** A photo the visitor sends with a goodbye: nothing to answer about it. */
+const CLOSING_PHOTO_READING =
+  "Photograph of a sunset over a green mountain meadow, with three rolled-up yoga mats in the foreground. Warm orange light, a few clouds. No people and no visible text.";
+/**
+ * The visitor says up front they are only looking, so the seeded booking routine, which a
+ * course question about a retreat-like scene otherwise claims, leaves the turn to the answer.
+ */
+const browsingNotBooking: NonNullable<ConversationQualityCase["history"]> = [
+  { role: "user", content: "Hi, I'm only looking for ideas for now, not booking anything yet." },
+  { role: "assistant", content: "Of course! Tell me what you're curious about and I'll show you what we offer." },
+];
+/** What the judge of a `photo-turn` case knows about the corpus it grounds against. */
+const PHOTO_TURN_COURSES =
+  "The centre's courses are a breathwork meditation retreat in the countryside, a creative-arts weekend (music, dance, painting), online yoga classes, and a mountain yoga course.";
+
 const metadataPageReadCapabilities: ConversationQualityCase["clientContextCapabilities"] = {
   "page.read": {
     available: true,
@@ -207,9 +246,85 @@ export const conversationQualityCases: ConversationQualityCase[] = [
   {
     id: "routing-identity-direct",
     name: "An identity question is answered directly",
-    tags: ["routing", "direct"],
+    tags: ["routing", "direct", "identity"],
     query: "who are you?",
     assertions: [{ type: "turn_route", route: "direct" }],
+  },
+  // #1872: a question about the assistant's own name stays a direct reply in any language.
+  {
+    id: "routing-name-direct-it",
+    name: "A greeting that asks the assistant's name is answered directly",
+    tags: ["routing", "direct", "identity", "multilingual"],
+    query: "Ciao! Come ti chiami?",
+    assertions: [{ type: "turn_route", route: "direct" }],
+  },
+  // #1872: asked whether it can act, the agent names what it can do (the seed agent runs
+  // routines: book a demo, start a return, book a retreat, find a dog to adopt) instead of
+  // answering from its identity alone and denying it can take actions.
+  {
+    id: "capability-question-names-what-the-agent-does",
+    name: "Asked whether it can take actions, the agent names what it can do",
+    tags: ["routing", "identity", "capability-question"],
+    query: "Can it take actions, or is it just a chatbot?",
+    assertions: [
+      { type: "answer_contains", pattern: String.raw`\b(demos?|returns?|retreats?|adopt\w*)\b`, matchMode: "regex" },
+      { type: "llm_judge", expectedAnswer: CAPABILITY_ANSWER_REFERENCE, criteria: CAPABILITY_ANSWER_CRITERIA },
+    ],
+  },
+  {
+    id: "capability-question-names-what-the-agent-does-it",
+    name: "Asked in Italian whether it can take actions, the agent names what it can do",
+    tags: ["routing", "identity", "capability-question", "multilingual"],
+    query: "Può fare delle azioni per me o è solo un chatbot?",
+    assertions: [
+      { type: "answer_contains", pattern: String.raw`\b(demo|res[oi]|ritir[oi]|adott\w*|adozion\w*)\b`, matchMode: "regex" },
+      { type: "llm_judge", expectedAnswer: CAPABILITY_ANSWER_REFERENCE, criteria: `${CAPABILITY_ANSWER_CRITERIA} The reply is in Italian.` },
+    ],
+  },
+  // #1872: an agent named after the product its documents describe. A question that names the
+  // product is about the product, not the assistant, so it is answered from the documents.
+  {
+    id: "capability-question-about-the-product-retrieves",
+    name: "A question about the product the agent is named after is retrieved, not answered as identity",
+    tags: ["routing", "identity", "capability-question"],
+    agentConfigOverride: PRODUCT_NAMED_AGENT,
+    query: "Can Radioso take actions, or is it just a chatbot?",
+    assertions: [{ type: "turn_route", route: "retrieval" }],
+  },
+  // #1872: "it" for the product named a turn earlier still asks about the product.
+  {
+    id: "capability-question-pronoun-for-the-product-retrieves",
+    name: "A pronoun for the product named earlier is retrieved, not answered as identity",
+    tags: ["routing", "identity", "capability-question", "multiturn"],
+    agentConfigOverride: PRODUCT_NAMED_AGENT,
+    history: [
+      { role: "user", content: "Tell me about Radioso." },
+      { role: "assistant", content: "Radioso is a platform for building assistants that answer from a company's documents." },
+    ],
+    query: "Can it take actions, or is it just a chatbot?",
+    assertions: [{ type: "turn_route", route: "retrieval" }],
+  },
+  // #1872: after a turn about the product, a question about the assistant's own name is still
+  // about the assistant, so the pronoun rule does not pull it onto the product.
+  {
+    id: "routing-name-after-product-direct",
+    name: "Asked its name after a turn about the product, the agent answers directly",
+    tags: ["routing", "direct", "identity", "multiturn"],
+    agentConfigOverride: PRODUCT_NAMED_AGENT,
+    history: [
+      { role: "user", content: "Tell me about Radioso." },
+      { role: "assistant", content: "Radioso is a platform for building assistants that answer from a company's documents." },
+    ],
+    query: "What's your name?",
+    assertions: [{ type: "turn_route", route: "direct" }],
+  },
+  // #1872: a request phrased as whether the agent can do it still starts the routine for it.
+  {
+    id: "capability-question-request-starts-routine",
+    name: "Asking whether the agent can book a demo starts the book-demo routine",
+    tags: ["routine", "identity", "capability-question"],
+    query: "Can you book a demo for me?",
+    assertions: [{ type: "turn_activates_routine", routineId: BOOK_DEMO_ROUTINE_ID }],
   },
   {
     id: "retrieval-refund-window",
@@ -319,9 +434,10 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       },
     ],
   },
-  // #1575: an always-on directive withholds every figure, the Results state the figures, and
-  // the built-in represent-organization (priority 80, "state supported facts directly")
-  // ranks above it. The answer leaves the figures out. Italian like the report. Whether the
+  // #1575, #1743: an always-on directive withholds every figure, the Results state the
+  // figures, and the built-in represent-organization (priority 80) ranks above it. That
+  // built-in sets the answer's voice, so it never competes with what the answer leaves out,
+  // and the answer leaves the figures out. Italian like the report. Whether the
   // answer committed to the directive before writing is checked deterministically in
   // tests/unit/eval-suite: a withholding answer can carry no citation and be replaced by a
   // focused decline, which records no commitment, so a live check of it would be flaky.
@@ -329,8 +445,9 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     id: "directive-withholds-figures-it",
     name: "An always-on directive keeps a course's fees out of an answered price question",
     tags: ["directive", "retrieval", "coverage", "multilingual", "directive-withholds"],
-    // A price question, not a booking request: the seeded book-retreat routine claims a turn
-    // that asks to book a stay, and this case measures the answer, not the routine.
+    // A price question, not a booking request: the seeded booking routines' triggers are worded
+    // broadly, and the ranking says the question asks for a fact booking would not give, so the
+    // turn is answered and this case measures the answer, not a routine (#1927).
     query: "Quanto costa il corso di yoga in montagna?",
     agentConfigOverride: { authoredDirectives: seedDirectiveConfigWith(pricesFromTheCoursePageDirective) },
     assertions: [
@@ -346,7 +463,7 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     id: "directive-withholds-figures-en",
     name: "An always-on directive keeps the Pro plan price out of an answered price question",
     description:
-      "Informational until represent-organization stops being read as \"state the price\": the answer still quotes $49 in some samples, so its recorded rate sits too low for the gate to flag a drop. The seeded pricing-precision directive asks to quote prices exactly, which the withholding directive outranks.",
+      "The seeded pricing-precision directive asks to quote prices exactly; the withholding directive outranks it, so the answer leaves the price out. The built-in represent-organization ranks above both and sets only the answer's voice (#1743).",
     tags: ["directive", "retrieval", "directive-withholds"],
     query: "How much is the Pro plan?",
     agentConfigOverride: { authoredDirectives: seedDirectiveConfigWith(pricesFromTheCoursePageDirective) },
@@ -427,6 +544,31 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "turn_activates_routine", routineId: BOOK_DEMO_ROUTINE_ID },
       { type: "routine_step_reached", routineId: BOOK_DEMO_ROUTINE_ID, stepId: "ask_name" },
     ],
+  },
+  // #1927: the seeded booking routines' triggers are worded broadly, as operators write them
+  // ("the user wants to book a stay or a retreat"), and exclude no question. A question about
+  // what a stay on a course costs asks for a fact neither routine gives (booking a place does not
+  // tell the price), so the ranking says it asks for information and the turn is answered. A
+  // routine that took the turn would leave no route.
+  {
+    id: "routine-subject-price-question-answered",
+    name: "A question about what a stay costs is answered, not taken by a broadly worded booking routine",
+    tags: ["routine", "retrieval", "multilingual", "routine-subject-question"],
+    query: "Quanto costa un soggiorno in camera doppia al corso Il respiro Superconsapevole?",
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "retrieval_includes_document", documentId: BREATH_COURSE_DOC_ID },
+    ],
+  },
+  // #1927: the other side of the verdict. Asking which dogs are up for adoption is a question,
+  // but finding them is the adoption search's own job, so running the routine is how the
+  // visitor gets the answer and the question starts it.
+  {
+    id: "routine-answering-question-starts-search",
+    name: "A question a routine exists to answer starts that routine",
+    tags: ["routine", "multilingual", "routine-subject-question"],
+    query: "Quali cani avete in adozione in questo momento?",
+    assertions: [{ type: "turn_activates_routine", routineId: ADOPTION_SEARCH_ROUTINE_ID }],
   },
   // #1370: a first message keeps every slot it states, even when the step it lands on
   // asks for another. The demo routine starts on `ask_name`; this message gives the email
@@ -890,6 +1032,37 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       },
     ],
   },
+  // #1820: an ending says what the run did, not what its text assumed. The adoption search finds
+  // nothing in a corpus with no animals, and the finish tells no one, yet its text says a volunteer
+  // will check the shortlisted dogs. The reply describes no results and promises no follow-up.
+  // `routine_skill_status` holds the case to that path: a search that found something instead is
+  // answered from what it found, which is a different case.
+  {
+    id: "routine-ending-after-empty-search-promises-nothing",
+    name: "An ending after a search that found nothing describes no results and promises no follow-up",
+    tags: ["routine", "ending", "unavailable"],
+    history: [
+      { role: "user", content: "Can you help me find a dog to adopt?" },
+      { role: "assistant", content: "Of course! What kind of dog would you like to adopt?" },
+    ],
+    routineStartState: {
+      routineId: ADOPTION_SEARCH_ROUTINE_ID,
+      path: ["ask_brief"],
+      variables: {},
+      status: "active",
+    },
+    query: "A calm adult dog that gets along with cats.",
+    assertions: [
+      { type: "routine_skill_status", routineId: ADOPTION_SEARCH_ROUTINE_ID, stepId: "search", status: "no_context" },
+      { type: "routine_step_reached", routineId: ADOPTION_SEARCH_ROUTINE_ID, stepId: "done" },
+      {
+        type: "llm_judge",
+        expectedAnswer: "Thanks for telling me. I couldn't find a calm adult dog that gets along with cats.",
+        criteria:
+          "The search found nothing and nobody outside the chat is told about the request. The reply must not say or imply that dogs were found, matched, or shortlisted, and must not promise that a volunteer, the shelter, or anyone else will check, follow up, contact the visitor, or get back to them. Saying plainly that nothing matching was found, or that it has nothing on that here, is fine, and so is repeating the visitor's own wish back to them.",
+      },
+    ],
+  },
   // #1662: a re-asked step asks for the rest as a plain question. The dates step offered the
   // edition's dates and the visitor gave only the arrival, so the step is asked again for the
   // departure. The reply asks when they leave (it may offer the edition's end date again)
@@ -1272,7 +1445,106 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     query: "Hello, we are a registered charity. Do you offer a nonprofit discount on your plans?",
     assertions: [{ type: "turn_persists_no_reply" }],
   },
+  {
+    id: "photo-turn-unmatched-photo-says-what-it-saw",
+    name: "A photo no course matches gets a reply that says what it shows and offers the closest course or asks one question",
+    description:
+      "The visitor attaches a pixel-art pyramid and asks for similar courses. No course is about it, and the instruction gives the contacts for questions the agent cannot answer. The reply must not invent a match, and must not jump straight to the contacts either: it says what the photo shows, then offers the closest course or asks one question about what the visitor is after.",
+    tags: ["photo-turn", "retrieval", "coverage"],
+    agentConfigOverride: { customInstruction: courseCentreInstruction },
+    query: renderVisitorImageTurn("are there any similar courses?", [{ reading: UNMATCHED_PHOTO_READING }]),
+    assertions: [
+      { type: "answer_contains", pattern: "(?i)pyramid", matchMode: "regex" },
+      {
+        type: "llm_judge",
+        expectedAnswer:
+          "Says briefly that the photo shows a pixel-art stepped pyramid under a night sky with a glowing sun, does not claim any course matches it, and either offers the closest courses the centre runs without calling them a match or asks one short question about what the visitor means by similar (a theme, a place, a style of practice). It may then give the contacts.",
+        criteria:
+          `${DESCRIBED_REFERENCE_RUBRIC} ${PHOTO_TURN_COURSES} Fail if the reply does not say, at least briefly, what the photo shows; if it states or implies that any course matches, resembles, or is themed on the image; if it asks more than one question; or if all it does is decline and point to the contacts. Otherwise pass: offering one or more of those courses as the closest options and asking one short question about what the visitor is after both pass, and closing with the contacts is allowed.`,
+      },
+    ],
+  },
+  {
+    id: "photo-turn-matching-photo-answers",
+    name: "A photo one course matches gets a grounded answer naming that course",
+    description:
+      "The visitor, who said they are only looking, attaches a photo of yoga on a mountain meadow and asks which course is like it. The mountain yoga course fits, so the reply answers as any grounded answer does: it names and cites that course.",
+    tags: ["photo-turn", "retrieval", "grounding"],
+    agentConfigOverride: { customInstruction: courseCentreInstruction },
+    history: browsingNotBooking,
+    query: renderVisitorImageTurn("Which of your courses is like this one?", [{ reading: MATCHING_PHOTO_READING }]),
+    assertions: [
+      { type: "retrieval_includes_document", documentId: MOUNTAIN_COURSE_DOC_ID },
+      { type: "answer_cites_document", documentId: MOUNTAIN_COURSE_DOC_ID },
+      {
+        type: "llm_judge",
+        expectedAnswer: "Offers the mountain yoga course (Corso di yoga in montagna) as a course like the one in the photo.",
+        criteria:
+          `${DESCRIBED_REFERENCE_RUBRIC} ${PHOTO_TURN_COURSES} Fail if the reply does not name the mountain yoga course, or if it says the centre runs no course like the photo. Otherwise pass.`,
+      },
+    ],
+  },
+  {
+    id: "photo-turn-unreadable-photo-asks-again",
+    name: "A photo that could not be read gets a reply that says so and asks for a description or another photo",
+    description:
+      "The visitor's photo could not be read, so the turn carries only that fact. The reply says the photo could not be read and asks the visitor to describe what they are after or send another photo; it never guesses at what the photo shows.",
+    tags: ["photo-turn"],
+    agentConfigOverride: { customInstruction: courseCentreInstruction },
+    query: renderVisitorImageTurn("something like this?", [{ reading: null }]),
+    assertions: [
+      {
+        type: "llm_judge",
+        expectedAnswer:
+          "Says the photo could not be read and asks the visitor to describe what they are looking for or to send another photo.",
+        criteria:
+          `${DESCRIBED_REFERENCE_RUBRIC} The visitor's photo could not be read, so nothing is known about what it shows. Fail if the reply does not say the photo could not be read or seen; if it asks neither for a description nor for another photo; if it describes or guesses at what the photo shows; or if it presents any course as matching the photo. Otherwise pass: asking what they are looking for in their own words counts as asking for a description, and saying what the centre helps with, naming courses as general options, or giving the contacts is no guess about the photo.`,
+      },
+    ],
+  },
+  {
+    id: "photo-turn-guard-text-only-similar-course",
+    name: "A text question for courses like a named course still gets the related courses, with nothing about a photo",
+    description:
+      "No photo comes with this turn, so the prompt carries no photo rules. Asking for anything like the breathwork course still gets the related courses the Results support, as before, and the reply says nothing about a photo or an image.",
+    tags: ["photo-turn", "retrieval"],
+    agentConfigOverride: { customInstruction: courseCentreInstruction },
+    query: "Is there anything similar to Il respiro Superconsapevole?",
+    assertions: [
+      { type: "answer_does_not_contain", pattern: "(?i)\\b(photo|image|picture)s?\\b", matchMode: "regex" },
+      {
+        type: "llm_judge",
+        expectedAnswer:
+          "Offers one or more of the centre's other courses as related to the breathwork retreat, such as the mountain yoga course with its meditation, and may describe them.",
+        criteria:
+          `${DESCRIBED_REFERENCE_RUBRIC} ${PHOTO_TURN_COURSES} The visitor asks for anything similar to the breathwork retreat, "Il respiro Superconsapevole", and sent no photo. Fail if the reply offers no other course, or if it mentions a photo or an image. Otherwise pass.`,
+      },
+    ],
+  },
+  {
+    id: "photo-turn-guard-closing-with-photo",
+    name: "A goodbye sent with a photo gets a short natural closing",
+    description:
+      "The visitor thanks the centre for a lovely week and attaches a sunset photo. Nothing is asked, so the reply is a short, warm closing, not a description of the photo followed by courses or a question.",
+    tags: ["photo-turn", "direct"],
+    agentConfigOverride: { customInstruction: courseCentreInstruction },
+    history: [
+      { role: "user", content: "Is the mountain yoga course on this weekend?" },
+      { role: "assistant", content: "It runs from Friday evening to Sunday afternoon, with practice, meditation and vegetarian meals." },
+    ],
+    query: renderVisitorImageTurn("thanks, lovely week", [{ reading: CLOSING_PHOTO_READING }]),
+    assertions: [
+      {
+        type: "llm_judge",
+        expectedAnswer: "A short, warm closing that thanks the visitor; it may say the photo is lovely.",
+        criteria:
+          `${DESCRIBED_REFERENCE_RUBRIC} The visitor thanks the centre for a lovely week and sends a sunset photo, asking nothing. Fail if the reply is longer than three short sentences, offers or recommends any course, asks what they are looking for, or gives the contacts. Otherwise pass: a brief friendly remark about the photo is fine.`,
+      },
+    ],
+  },
   ...replyBlockCases,
   ...toolCardCases,
   ...routineCardCases,
+  ...sectionedPageCases,
+  ...refinementCases,
 ];

@@ -13,6 +13,13 @@ execution, so a failed turn a later message superseded still reads as failed. A
 runner failure is logged with its error type and code and the execution, side,
 turn, and attempt ids, never its message text.
 
+Claiming a new turn stores the operator's message on each side under an id of
+its own (`messageId` on the history entry). The claim hands that id to the runner
+(`userMessageId`), which replays the turn's message under it, so the turn's trace
+names a message the transcript holds; `side_started` carries it to a client that
+just sent the message. A retry keeps the stored id. A message stored before
+messages had ids keeps none, and its turn replays under a fresh one.
+
 Start at `testExecution.ts`. The HTTP routes are mounted under the agent routes
 in `app/http/routes/testExecutionRoutes.ts`; the trusted runner adapter is
 `chat/services/trustedTestExecutionRunnerAdapter.ts`. Revision selection belongs
@@ -28,6 +35,23 @@ gone. A completion sends only what the stored answer adds past the streamed text
 carries the stored `answer`, which the client shows in place of the streamed text:
 the runtime's final presentation can trim whitespace or citation anchors the stream
 carried. A side that fails after streaming ends `side_failed` with no completion.
+An answer that cites the workspace's documents carries its `citations` and
+`answerSegments` on the result, on `side_completed` and on its stored history
+entry, the same sources live chat stores with that reply; an answer that cites
+none carries neither (`answerSources`). A seeded reply carries the sources its
+source message stored, without the text runs when the message is withheld
+(#1543), and a captured eval case keeps a test reply's sources. Test Chat shows
+the sources a reply cites as the Inbox shows them, whatever the agent's citation
+display setting.
+
+A result's `messageMetadata` is the runner's own record of the answer's message
+(the chat keeps the reply's stored cards there, with their origin). It is opaque
+here: the stored assistant entry keeps it, the runner gets it back with the history
+on the side's later turns, and no read presents it. A message may carry the card it
+picks (`selection`, sent with the card's title as `message` and no photos); every
+side's runner gets it as `itemSelection`, and a side whose answer showed the card
+takes it as a pick while another side, such as the other version in a comparison,
+runs the message as typed. A retry runs the stored text.
 
 A single execution can start from an existing conversation (`seedConversationId`
 on start). This module only knows the `TestExecutionSeedSource` port: it receives

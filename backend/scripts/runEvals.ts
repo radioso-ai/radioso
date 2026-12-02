@@ -3,7 +3,7 @@
  *
  *   pnpm run evals                     # deterministic layer, diff against baseline
  *   pnpm run evals -- --update-baseline # re-record baseline.json
- *   pnpm run evals -- --tag routine     # only cases carrying a tag (repeatable)
+ *   pnpm run evals -- --tag routine     # only cases carrying a tag, or with that id (repeatable)
  *   pnpm run evals -- --tag quick-reply --judge-tag quick-reply
  *                                       # also grade llm_judge assertions on cases with that tag
  *
@@ -25,7 +25,7 @@
  *     and is published when the run includes review or voice cases. A run that would publish over
  *     a named agent's live revision is refused unless --allow-named-agent-republish is passed.
  *     The reply block cases run in a workspace of their own beside the target, in its account,
- *     seeded with their pages alone (`ensureReplyBlockTarget`).
+ *     seeded with their pages alone (`ensureReplyBlockTarget`); the sectioned page cases do too.
  *   - A non-production NODE_ENV when the run includes review cases: publishing needs the skills
  *     the seeded routines dispatch, which the runner adds as webhook skills on a loopback
  *     destination for the length of the publication only.
@@ -67,7 +67,9 @@ import { conversationQualityCases } from "../tests/fixtures/conversation-quality
 import { conversationQualityCorpus, type ConversationQualityDocument } from "../tests/fixtures/conversation-quality/corpus.js";
 import { conversationQualityDirectives } from "../tests/fixtures/conversation-quality/directives.js";
 import { replyBlockDocuments } from "../tests/fixtures/conversation-quality/replyBlockCases.js";
+import { refinementDocuments } from "../tests/fixtures/conversation-quality/refinementCases.js";
 import { conversationQualityRoutines } from "../tests/fixtures/conversation-quality/routines.js";
+import { sectionedPageDocuments } from "../tests/fixtures/conversation-quality/sectionedPageCases.js";
 import { VOICE_EVAL_FALLBACK_LINE } from "../tests/fixtures/voice-eval/agent.js";
 import { voiceEvalCases } from "../tests/fixtures/voice-eval/cases.js";
 import { voiceEvalRoutines } from "../tests/fixtures/voice-eval/routines.js";
@@ -83,10 +85,13 @@ import {
   registerDisposableAgent,
   runThenClose,
   scopeCasesForLiveRun,
+  selectCasesByTag,
   seededRoutineSkillNames,
   seedReplyBlockImages,
   seedVoiceSettings,
+  REFINEMENT_EVAL_WORKSPACE_NAME,
   ROUTINE_CARD_EVAL_WORKSPACE_NAME,
+  SECTIONED_PAGE_EVAL_WORKSPACE_NAME,
   TOOL_CARD_EVAL_WORKSPACE_NAME,
 } from "./evalRunnerSupport.js";
 import { seedRoutineCardAgent, seedToolCardAgent, toolCardStubModule } from "./evalToolCards.js";
@@ -171,8 +176,6 @@ const createSuiteJudge = (env: Env, judgeModel: string | undefined): { judge: Ch
   return { judge: new ChatGatewayLlmJudge(registry.createChatGateway()), model };
 };
 
-const filterByTags = (cases: ConversationQualityCase[], tags: string[]): ConversationQualityCase[] =>
-  tags.length === 0 ? cases : cases.filter((evalCase) => (evalCase.tags ?? []).some((tag) => tags.includes(tag)));
 
 /**
  * Remap the fixture's stable document/routine ids to the ids the live stack assigned when
@@ -355,6 +358,9 @@ const ROUTINE_SKILL_DESTINATION = {
  * Gives the agent the routine skills as webhook skills while `run` runs, then removes them. With
  * them gone, a live case that reaches a skill step finds no such skill, exactly as it does in a
  * run without review cases, so live outcomes do not depend on which cases a run selects.
+ *
+ * The destination stays. A release published inside `run` keeps the skills, so the workspace
+ * refuses to delete a destination they target; a later run finds it by name and reuses it.
  */
 const withRoutineSkills = async <T>(deps: Deps, flags: Flags, run: () => Promise<T>): Promise<T> => {
   const actor = { accountId: null };
@@ -379,7 +385,6 @@ const withRoutineSkills = async <T>(deps: Deps, flags: Flags, run: () => Promise
     for (const skill of skills) {
       await deps.webhookSkillDefinitionService.remove(flags.workspaceId, flags.agentId, skill.id);
     }
-    await deps.webhookDestinations.delete(flags.workspaceId, destination.id, actor);
   }
 };
 
@@ -488,6 +493,7 @@ const runSharedCases = async (
   const cases = remapIds(run.cases, documentIds, routineIds);
   const replayPort = createWorkbenchReplayRunnerPort(deps.workbenchReplayRunner, {
     workspaceId: flags.workspaceId,
+    passages: deps.chunkRepository,
     agentId: flags.agentId,
     baselineAgentConfig,
   });
@@ -556,6 +562,58 @@ const runReplyBlockCases = async (
   }
   const port = createWorkbenchReplayRunnerPort(deps.workbenchReplayRunner, {
     workspaceId: target.workspaceId,
+    passages: deps.chunkRepository,
+    agentId: target.agentId,
+    // The reply-block cases test the cards an agent shows when its "Show cards in replies"
+    // switch is on, like the tool-card and routine-card runners below.
+    baselineAgentConfig: { ...projectInternalAgentConfig(agent), replyCardsEnabled: true },
+  });
+  return runConversationQualitySuiteSampled(remapIds(cases, documentIds, new Map()), port, {
+    workspaceId: target.workspaceId,
+    samples: flags.samples,
+    passThreshold: flags.passThreshold,
+    ...(judge ? { judge } : {}),
+  });
+};
+
+/** A corpus some cases ground against in a workspace of their own, and the name a repeat run finds it by. */
+interface OwnCorpus {
+  workspaceName: string;
+  documents: ConversationQualityDocument[];
+  /** What the seeding log line calls the documents. */
+  label: string;
+}
+
+/**
+ * Runs cases in their own workspace beside the target, seeded with their corpus alone, on that
+ * workspace's agent, which carries the seed directives as the target's agent does: the sectioned
+ * page cases on their pricing pages and plan-change help pages, in English and Italian, the
+ * narrowing follow-up cases on their broad, narrowed, and constraint pages.
+ */
+const runOwnCorpusCases = async (
+  deps: Deps,
+  flags: Flags,
+  cases: ConversationQualityCase[],
+  judge: SuiteJudge | undefined,
+  corpus: OwnCorpus,
+): Promise<SuiteResult> => {
+  const target = await ensureReplyBlockTarget(
+    { workspaces: deps.workspaceRepository, workspaceService: deps.workspaceService, agentService: deps.agentService },
+    flags.workspaceId,
+    corpus.workspaceName,
+  );
+  console.log(`Seeding the ${corpus.label} onto agent ${target.agentId} in workspace ${target.workspaceId}…`);
+  const documentIds = await ingestDocuments(deps, target.workspaceId, corpus.documents);
+  await seedDirectives(deps, target.workspaceId, target.agentId);
+  await waitForDocumentsReady(deps, target.workspaceId, documentIds);
+
+  const agent = await deps.agentRepository.findByIdAndWorkspaceId(target.agentId, target.workspaceId);
+  if (!agent) {
+    throw new Error(`Agent ${target.agentId} not found in workspace ${target.workspaceId}.`);
+  }
+  const port = createWorkbenchReplayRunnerPort(deps.workbenchReplayRunner, {
+    workspaceId: target.workspaceId,
+    passages: deps.chunkRepository,
     agentId: target.agentId,
     baselineAgentConfig: projectInternalAgentConfig(agent),
   });
@@ -594,6 +652,7 @@ const runRoutineCardCases = async (
   }
   const port = createWorkbenchReplayRunnerPort(deps.workbenchReplayRunner, {
     workspaceId: target.workspaceId,
+    passages: deps.chunkRepository,
     agentId: target.agentId,
     baselineAgentConfig: { ...projectInternalAgentConfig(agent), replyCardsEnabled: true },
   });
@@ -624,6 +683,7 @@ const runToolCardCases = async (
   }
   const port = createWorkbenchReplayRunnerPort(deps.workbenchReplayRunner, {
     workspaceId: target.workspaceId,
+    passages: deps.chunkRepository,
     agentId: target.agentId,
     // On so the tool-card cases can show cards, as the reply-block agent's fixture is; a case whose
     // client declares no reply blocks is offered none.
@@ -649,7 +709,7 @@ const runSeededSuite = async (deps: Deps, flags: Flags, run: SeededSuiteRun): Pr
   if (flags.samples > 1) {
     console.log(`Sampling each case ${flags.samples}× (pass threshold ${flags.passThreshold})…`);
   }
-  const { shared, replyBlocks, toolCards, routineCards } = partitionCasesByCorpus(run.cases);
+  const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements } = partitionCasesByCorpus(run.cases);
   const parts: SuiteResult[] = [];
   if (shared.length > 0) {
     parts.push(await runSharedCases(deps, flags, { ...run, cases: shared }, suiteJudge?.judge));
@@ -662,6 +722,20 @@ const runSeededSuite = async (deps: Deps, flags: Flags, run: SeededSuiteRun): Pr
   }
   if (routineCards.length > 0) {
     parts.push(await runRoutineCardCases(deps, flags, routineCards, suiteJudge?.judge));
+  }
+  if (sectionedPages.length > 0) {
+    parts.push(await runOwnCorpusCases(deps, flags, sectionedPages, suiteJudge?.judge, {
+      workspaceName: SECTIONED_PAGE_EVAL_WORKSPACE_NAME,
+      documents: sectionedPageDocuments,
+      label: "sectioned pages",
+    }));
+  }
+  if (refinements.length > 0) {
+    parts.push(await runOwnCorpusCases(deps, flags, refinements, suiteJudge?.judge, {
+      workspaceName: REFINEMENT_EVAL_WORKSPACE_NAME,
+      documents: refinementDocuments,
+      label: "narrowing follow-up pages",
+    }));
   }
   const reports = parts.flatMap((part) => part.reports);
   const outcomes = parts.flatMap((part) => part.outcomes);
@@ -731,7 +805,7 @@ const main = async (): Promise<void> => {
   // --judge-tag opted in, a voice case is never gated on latency, and a deterministic-only one
   // does not run live.
   const baseline = readRunBaseline(BASELINE_PATH, flags, (message) => console.warn(message));
-  const cases = scopeCasesForLiveRun(filterByTags(dataset, flags.tags), flags.judgeTags);
+  const cases = scopeCasesForLiveRun(selectCasesByTag(dataset, flags.tags), flags.judgeTags);
   const runsVoiceCases = needsVoiceSettings(cases);
   const env = getEnv();
   if (flags.migrate) {

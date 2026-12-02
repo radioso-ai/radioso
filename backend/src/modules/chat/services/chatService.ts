@@ -1,13 +1,8 @@
 import { normalizeProviderCredentialError } from "../../../shared/infra/llm/providerErrors.js";
 import { classifyLlmProviderFailure } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
-import { routineActivationFailureFields } from "./turnFailureReporting.js";
+import { routineActivationFailureFields, surfacedTurnFailure } from "./turnFailureReporting.js";
 import { setTraceAttributes, traceAsyncIterable, traceOperation } from "../../../shared/observability/tracing/operations.js";
-import {
-  createModelCallTraceCollector,
-  runAsyncIterableWithModelCallTrace,
-  runWithModelCallTrace,
-  type ModelCallTraceCollector,
-} from "../../../shared/observability/tracing/modelCallTraceContext.js";
+import { createModelCallTraceCollector, runAsyncIterableWithModelCallTrace, runWithModelCallTrace, type ModelCallTraceCollector } from "../../../shared/observability/tracing/modelCallTraceContext.js";
 import type {
   ConversationEngine,
   ConversationClarificationStore,
@@ -26,6 +21,7 @@ import type { WorkspaceInvalidationPublisher } from "@radioso/workspace-invalida
 import type { AuditService } from "../../audit/contracts/index.js";
 import type { ErrorReporter } from "../../../shared/errors/errorReporter.js";
 import type { CapabilityPolicy } from "../../../shared/domain/capabilityPolicy.js";
+import type { ConversationChannelPersonKeys } from "../../../shared/domain/channelPersonKey.js";
 import type { SuppressedSkillEffect } from "../../../shared/domain/suppressedSkillEffect.js";
 import type { ActionCapabilityMap } from "../../../shared/domain/actionCapabilities.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
@@ -42,13 +38,14 @@ import type { VisitorResolverPort } from "../../visitors/public.js";
 import type { ContextVariableResolutionReaderPort } from "../../context-variables/public.js";
 import type { ApprovalResumeResult, ResumeRunner } from "../../approvals/public.js";
 import type { ChatGateway } from "../contracts/chatGateway.js";
+import type { ResumableTurn } from "../contracts/index.js";
 import type { ChatStatusStage, ChatStreamEvent } from "../contracts/streamEvents.js";
 import { countStreamPersistFailure, observeFirstAnswerChunkLatency } from "./streamPerformanceMetrics.js";
 import { assertInteractiveAssistantWorkflow } from "./chatExecutionPolicy.js";
 import type { ChatResponse } from "../types/chatResponses.js";
 import type { ChatReviewInput, ChatReviewResult } from "../types/chatReview.js";
 import { chatReviewResult, withReplyLanguageTag } from "./reviewDraft.js";
-import type { AssistantClientContextCapabilities, AssistantPageContext, UserMessageStoredListener } from "../types/assistantApi.js";
+import type { AssistantChatRequest, AssistantClientContextCapabilities, AssistantPageContext, UserMessageStoredListener } from "../types/assistantApi.js";
 import type { UserMessageInputMetadata } from "../../../shared/domain/chatInputMetadata.js";
 import { CHAT_TURN_ROUTE } from "../../../shared/domain/chatTurnRoute.js";
 import { plannerVisitorContext } from "./visitorMatchContext.js";
@@ -63,6 +60,7 @@ import {
 } from "../../../shared/domain/usageLimitPolicy.js";
 import { chatAnswerUsageKind, chatTurnTraceAttributes } from "./chatTurnAttributes.js";
 import { ChatSessionPreparer, type PreparedSession } from "./chatSessionPreparer.js";
+import { resumedUserMessage } from "./turnUserMessage.js";
 import type { ConversationSummaryStore } from "../contracts/conversationSummary.js";
 import type { BackgroundJobQueue } from "../../../shared/background-jobs/index.js";
 import {
@@ -202,6 +200,8 @@ export interface ChatServiceOptions {
   workspaceRepository?: Pick<WorkspaceRepositoryPort, "findById">;
   /** The zone a turn reads today in when its visitor reports none; UTC when absent. */
   workspaceTimeZones?: WorkspaceTimeZoneReader;
+  /** The person key a conversation's channel keeps, for a turn that carries none (#1884). */
+  channelPersonKeys?: ConversationChannelPersonKeys;
   bootstrapGreetingCacheRepository?: BootstrapGreetingCacheRepositoryPort;
   usageLimitPolicy?: UsageLimitPolicy;
   agentService?: Pick<AgentService, "resolve">;
@@ -277,7 +277,7 @@ interface TurnCoordinationState {
   disconnectSignal?: AbortSignal;
 }
 
-interface ChatAnswerInput {
+interface ChatAnswerInput extends Pick<AssistantChatRequest, "channelPersonKey">, ResumableTurn {
   workspaceId: string;
   agentId?: string | null;
   accountId?: string;
@@ -428,6 +428,7 @@ export class ChatService {
       productAnalyticsService = new NoopProductAnalyticsService(),
       workspaceRepository,
       workspaceTimeZones,
+      channelPersonKeys,
       bootstrapGreetingCacheRepository,
       usageLimitPolicy = new NoopUsageLimitPolicy(),
       agentService,
@@ -537,6 +538,7 @@ export class ChatService {
       turnRuntime.metrics,
       routineStore,
       workspaceTimeZones,
+      channelPersonKeys,
     );
     this.chatTurnAssembly = turnAssemblyFactory?.create({
       chatSessionPreparer: this.chatSessionPreparer,
@@ -567,7 +569,7 @@ export class ChatService {
       coverageShadowAssessor,
     });
     this.approvalResumeTurn = new ApprovalResumeTurn({
-      conversationRepository, messageRepository, agentService,
+      conversationRepository, messageRepository, agentService, agentRevisionRuntimeResolver,
       presentingSteps: turnRuntime.presentingSteps,
       chatGateway,
       chatAnswerPresenter: this.chatAnswerPresenter,
@@ -579,6 +581,7 @@ export class ChatService {
       routineProvider,
       suspendedRoutineReader,
       workspaceTimeZones,
+      channelPersonKeys,
       detectResponseLanguage: (input, session) => this.detectResponseLanguage(input, session),
       logger,
     });
@@ -614,9 +617,7 @@ export class ChatService {
    * it. Turns in the other modes keep a reply once it started, so they have none.
    */
   private latestInputCommitFence(coordination: TurnCoordinationState): (() => void) | undefined {
-    if (!coordination.leaseOptions?.supersedeAfterEmission) {
-      return undefined;
-    }
+    if (!coordination.leaseOptions?.supersedeAfterEmission) return undefined;
     coordination.lease?.throwIfCancelled();
     return () => coordination.lease?.beginCommit();
   }
@@ -662,9 +663,7 @@ export class ChatService {
       stream: boolean;
     },
   ): Promise<void> {
-    if (!reservation) {
-      return;
-    }
+    if (!reservation) return;
     try {
       await reservation.release();
     } catch (error) {
@@ -748,9 +747,7 @@ export class ChatService {
   }
 
   private async loadActiveRoutine(session: PreparedSession): Promise<RoutineState | null> {
-    if (!this.routineStore) {
-      return null;
-    }
+    if (!this.routineStore) return null;
     return this.routineStore.loadActive({ sessionId: session.conversation.id });
   }
 
@@ -951,13 +948,10 @@ export class ChatService {
   /** Internal composition seam for callers that need the persisted input/output pair. */
   async answerWithReceipt(input: ChatAnswerInput): Promise<ChatTurnReceipt> {
     return chatTurnReceipt(await this.runTurn(input, {
-      prepare: () => this.chatSessionPreparer.prepare({
+      prepare: async () => this.chatSessionPreparer.prepare({
         ...input,
-        pageReadCapability: pageReadCapabilityFromRequest(
-          input.clientContextCapabilities,
-          input.pageContext,
-        ),
-      }, { skipRetrieval: true }),
+        pageReadCapability: pageReadCapabilityFromRequest(input.clientContextCapabilities, input.pageContext),
+      }, { skipRetrieval: true, ...await resumedUserMessage(this.chatSessionPreparer, input) }),
       usageSurface: () => input.sourceChannel,
     }));
   }
@@ -997,19 +991,19 @@ export class ChatService {
   }
 
   /**
-   * The shared tail of every turn-ending catch block that is not a cancellation.
-   * `answer()` and `streamAnswer()` both reach here with the identical sequence;
-   * this is the one place it is written. Classifies `preferredError` (not the
-   * normalized one, which carries no `.cause` back to the original — see
-   * classifyLlmProviderFailure's own doc) before normalizing and rethrowing it.
+   * The shared tail of every turn-ending catch block that is not a cancellation, written
+   * once for `answer()` and `streamAnswer()`. Classifies the failure (not the normalized
+   * one, which carries no `.cause` back to the original — see classifyLlmProviderFailure)
+   * before normalizing and rethrowing it. A shed model call surfaces as its own `503`.
    */
   private async failTurn(
-    preferredError: unknown,
+    failure: unknown,
     input: Parameters<ChatTurnLifecycle["recordFailure"]>[0],
     session: PreparedSession | null,
     assistantMessageId: string | undefined,
     workflowPolicy: ReturnType<typeof assertInteractiveAssistantWorkflow>,
   ): Promise<never> {
+    const preferredError = surfacedTurnFailure(failure);
     const normalizedError = normalizeProviderCredentialError(preferredError);
     const providerFailure = classifyLlmProviderFailure(preferredError);
     const activationFailure = routineActivationFailureFields(preferredError);

@@ -7,13 +7,16 @@ import type { ConnectorLogger, ConnectorStatePort } from "@radioso/connector-api
 import { errorClassOf } from "../../../../shared/observability/errorClass.js";
 import type { WhatsAppInboundMessage, WhatsAppMessageHandler } from "./whatsappMessageHandler.js";
 import type { WhatsAppPersistencePort } from "./whatsappPersistence.js";
+import { extractNumberChanges, type WhatsAppNumberChanges } from "./whatsappNumberChanges.js";
 import { readTap } from "./whatsappReplyTaps.js";
 
 interface WhatsAppWebhookRouterOptions {
   logger: ConnectorLogger;
   state: Pick<ConnectorStatePort, "getConfig">;
-  persistence: Pick<WhatsAppPersistencePort, "createInboundMessageLog">;
+  persistence: Pick<WhatsAppPersistencePort, "createInboundMessageLog" | "findMessageLogByWamid">;
   messageHandler: Pick<WhatsAppMessageHandler, "handleInboundMessage" | "handleFailedStatus">;
+  /** Forgets what is kept under a number its sender left; without it, a number change is not acted on. */
+  numberChanges?: Pick<WhatsAppNumberChanges, "forget">;
 }
 
 interface WebhookRequest extends Request {
@@ -162,6 +165,7 @@ export const createWhatsAppWebhookRouter = ({
   state,
   persistence,
   messageHandler,
+  numberChanges,
 }: WhatsAppWebhookRouterOptions): Router => {
   const router = Router({ mergeParams: true });
 
@@ -243,7 +247,6 @@ export const createWhatsAppWebhookRouter = ({
           logger.warn(
             {
               workspaceId,
-              wamid: message.wamid,
               receivedPhoneNumberId: message.phoneNumberId,
               configuredPhoneNumberId: config.config.phone_number_id,
             },
@@ -260,8 +263,9 @@ export const createWhatsAppWebhookRouter = ({
           payload: message.payload,
         });
         if (!inserted) {
-          // Named by the message id: the visitor's WhatsApp id is their phone number.
-          logger.info({ workspaceId, wamid: message.wamid }, "WhatsApp duplicate webhook skipped");
+          // Named by the log row: a WhatsApp message id encodes the sender's phone number.
+          const existing = await persistence.findMessageLogByWamid(message.wamid);
+          logger.info({ workspaceId, messageLogId: existing?.id }, "WhatsApp duplicate webhook skipped");
           continue;
         }
 
@@ -270,11 +274,21 @@ export const createWhatsAppWebhookRouter = ({
             logger.error(
               {
                 workspaceId: message.workspaceId,
-                wamid: message.wamid,
                 err: error,
               },
               "WhatsApp inbound message processing failed",
             );
+          });
+        });
+      }
+
+      for (const change of numberChanges ? extractNumberChanges(req.body) : []) {
+        if (change.phoneNumberId && change.phoneNumberId !== config.config.phone_number_id) {
+          continue;
+        }
+        queueMicrotask(() => {
+          void numberChanges?.forget({ workspaceId, previousNumber: change.previousNumber }).catch((error) => {
+            logger.error({ workspaceId, errorClass: errorClassOf(error) }, "WhatsApp number change could not be acted on");
           });
         });
       }
@@ -285,7 +299,7 @@ export const createWhatsAppWebhookRouter = ({
         }
         queueMicrotask(() => {
           void messageHandler.handleFailedStatus({ workspaceId, wamid: failed.wamid, errorCode: failed.errorCode }).catch((error) => {
-            logger.error({ workspaceId, wamid: failed.wamid, errorClass: errorClassOf(error) }, "WhatsApp failed delivery status processing failed");
+            logger.error({ workspaceId, errorClass: errorClassOf(error) }, "WhatsApp failed delivery status processing failed");
           });
         });
       }

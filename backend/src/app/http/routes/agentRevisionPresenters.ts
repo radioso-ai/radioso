@@ -1,11 +1,13 @@
 import { revisionTakesPhotos } from "../../../modules/visitorImages/public.js";
-import { readAgentRevisionGreeting, visitorImagesSwitchChanged, type AgentRevision, type AgentRevisionSnapshot, type AgentRevisionState } from "../../../modules/agents/public.js";
+import { diffAgentRevisionSkills, readAgentRevisionGreeting, redactedRevisionSkill, visitorImagesSwitchChanged, withoutWriteTimestamps, type AgentRevision, type AgentRevisionSnapshot, type AgentRevisionState } from "../../../modules/agents/public.js";
 
 type RevisionSummary = { id: string; label: string; kind: "candidate" | "published"; versionNumber: number | null; createdAt: string; publishedAt?: string };
 type RevisionSummaryInput = Pick<AgentRevision, "id" | "createdAt" | "publishedAt" | "publishedVersion">;
 type ScopedChange = "added" | "removed" | "changed";
 type DirectiveChange = { id: string; change: ScopedChange; before?: AgentRevisionSnapshot["directives"][number]; after?: AgentRevisionSnapshot["directives"][number] };
 type RoutineChange = { definitionId: string; change: ScopedChange; before?: AgentRevisionSnapshot["routines"][number]; after?: AgentRevisionSnapshot["routines"][number] };
+type RevisionSkill = ReturnType<typeof redactedRevisionSkill>;
+type SkillChange = { skillId: string; skillName: string; change: ScopedChange; settingsChanged?: boolean; before?: RevisionSkill; after?: RevisionSkill };
 type ContextVariableEnablementChange = { contextVariableId: string; change: ScopedChange; before?: AgentRevisionSnapshot["contextVariableEnablements"][number]; after?: AgentRevisionSnapshot["contextVariableEnablements"][number] };
 
 const revisionKind = (revision: RevisionSummaryInput): "candidate" | "published" => revision.publishedAt ? "published" : "candidate";
@@ -34,10 +36,8 @@ const stableJson = (value: unknown): string => {
   return JSON.stringify(value) ?? "undefined";
 };
 
-const changed = <T extends { createdAt: Date; updatedAt: Date }>(before: T, after: T): boolean => {
-  const omitTimestamps = (value: T): Omit<T, "createdAt" | "updatedAt"> => { const { createdAt: _createdAt, updatedAt: _updatedAt, ...comparable } = value; return comparable; };
-  return stableJson(omitTimestamps(before)) !== stableJson(omitTimestamps(after));
-};
+const changed = <T extends { createdAt: Date; updatedAt: Date }>(before: T, after: T): boolean =>
+  stableJson(withoutWriteTimestamps(before)) !== stableJson(withoutWriteTimestamps(after));
 
 const diffDirectives = (before: AgentRevisionSnapshot["directives"], after: AgentRevisionSnapshot["directives"]): DirectiveChange[] => {
   const beforeById = new Map(before.map((directive) => [directive.id, directive])); const afterById = new Map(after.map((directive) => [directive.id, directive])); const changes: DirectiveChange[] = [];
@@ -57,6 +57,14 @@ const diffContextVariableEnablements = (before: AgentRevisionSnapshot, after: Ag
   return changes;
 };
 
+const presentSkillChanges = (base: AgentRevisionSnapshot | null, candidate: AgentRevisionSnapshot): SkillChange[] =>
+  diffAgentRevisionSkills(base, candidate).map(({ skillId, skillName, change, settingsChanged, before, after }) => ({
+    skillId, skillName, change,
+    ...(settingsChanged !== undefined ? { settingsChanged } : {}),
+    ...(before ? { before: redactedRevisionSkill(before) } : {}),
+    ...(after ? { after: redactedRevisionSkill(after) } : {}),
+  }));
+
 const emptySnapshot: AgentRevisionSnapshot = { customInstruction: null, directives: [], routines: [], contextVariableEnablements: [] };
 
 /** Revision review compares recorded immutable snapshots, never the mutable draft. */
@@ -64,7 +72,7 @@ export const presentRevisionDetail = (revision: AgentRevision, baseRevision: Age
   const before = baseRevision?.snapshot ?? emptySnapshot;
   const beforeGreeting = readAgentRevisionGreeting(before);
   const afterGreeting = readAgentRevisionGreeting(revision.snapshot);
-  return { ...presentRevisionSummary(revision), snapshotFormatVersion: 1, scope: { customInstructions: true, directives: true, routines: true, contextVariableEnablements: true, greeting: true }, dependencyWarnings: [], enabledContextVariableIds: revision.snapshot.contextVariableEnablements.filter((enablement) => enablement.enabled).map((enablement) => enablement.variableId).sort(), scopedChanges: { customInstruction: { before: before.customInstruction, after: revision.snapshot.customInstruction, changed: before.customInstruction !== revision.snapshot.customInstruction }, directives: diffDirectives(before.directives, revision.snapshot.directives), routines: diffRoutines(before.routines, revision.snapshot.routines), contextVariableEnablements: diffContextVariableEnablements(before, revision.snapshot), greeting: { before: beforeGreeting, after: afterGreeting, changed: stableJson(beforeGreeting) !== stableJson(afterGreeting) }, visitorImagesEnabled: { before: revisionTakesPhotos(before), after: revisionTakesPhotos(revision.snapshot), changed: visitorImagesSwitchChanged(baseRevision?.snapshot ?? null, revision.snapshot) } } };
+  return { ...presentRevisionSummary(revision), snapshotFormatVersion: 1, scope: { customInstructions: true, directives: true, routines: true, contextVariableEnablements: true, greeting: true }, dependencyWarnings: [], enabledContextVariableIds: revision.snapshot.contextVariableEnablements.filter((enablement) => enablement.enabled).map((enablement) => enablement.variableId).sort(), scopedChanges: { customInstruction: { before: before.customInstruction, after: revision.snapshot.customInstruction, changed: before.customInstruction !== revision.snapshot.customInstruction }, directives: diffDirectives(before.directives, revision.snapshot.directives), routines: diffRoutines(before.routines, revision.snapshot.routines), contextVariableEnablements: diffContextVariableEnablements(before, revision.snapshot), agentSkills: presentSkillChanges(baseRevision?.snapshot ?? null, revision.snapshot), greeting: { before: beforeGreeting, after: afterGreeting, changed: stableJson(beforeGreeting) !== stableJson(afterGreeting) }, visitorImagesEnabled: { before: revisionTakesPhotos(before), after: revisionTakesPhotos(revision.snapshot), changed: visitorImagesSwitchChanged(baseRevision?.snapshot ?? null, revision.snapshot) } } };
 };
 
 export const presentRevisionState = (state: AgentRevisionState, canPublish: boolean, proactiveGreetingEnabled = false) => ({ agentId: state.agentId, status: state.status, draft: { generation: state.draft.generation, basePublishedRevisionId: state.draft.basePublishedRevisionId, updatedAt: state.draft.updatedAt.toISOString() }, publishedRevision: state.publishedRevision ? presentRevisionSummary(state.publishedRevision) : null, canPublish, proactiveGreetingEnabled });

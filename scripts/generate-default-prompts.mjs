@@ -76,6 +76,18 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_STEP_SOURCES_NONE_PROMPT",
   },
   {
+    source: "routine-step-sources-tool-results.md",
+    exportName: "DEFAULT_ROUTINE_STEP_SOURCES_TOOL_RESULTS_PROMPT",
+  },
+  {
+    source: "routine-step-ending.md",
+    exportName: "DEFAULT_ROUTINE_STEP_ENDING_PROMPT",
+  },
+  {
+    source: "routine-step-tool-results.md",
+    exportName: "DEFAULT_ROUTINE_STEP_TOOL_RESULTS_PROMPT",
+  },
+  {
     source: "routine-next-step.md",
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_PROMPT",
   },
@@ -118,6 +130,14 @@ const manifest = [
   {
     source: "routine-slot-correction-invalid.md",
     exportName: "DEFAULT_ROUTINE_SLOT_CORRECTION_INVALID_PROMPT",
+  },
+  {
+    source: "routine-ranked-activation.md",
+    exportName: "DEFAULT_ROUTINE_RANKED_ACTIVATION_PROMPT",
+  },
+  {
+    source: "routine-ranking-asks.md",
+    exportName: "DEFAULT_ROUTINE_RANKING_ASKS_PROMPT",
   },
   {
     source: "routine-reentry-gate.md",

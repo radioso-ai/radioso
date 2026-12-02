@@ -15,10 +15,8 @@ import { ModelInferencePipelineService } from "../../src/shared/infra/llm/modelI
 import type { LlmCapabilityConfig } from "../../src/shared/infra/llm/providerTypes.js";
 import { MetricsRegistry } from "../../src/shared/observability/metrics/metricsRegistry.js";
 import { captureModelCallTrace } from "../../src/shared/observability/tracing/modelCallTraceContext.js";
-import {
-  buildTurnPlanResponseFormat,
-  buildTurnPlanningPrompt,
-} from "../../src/modules/chat/services/turnPlanService.js";
+import { buildTurnPlanningPrompt } from "../../src/modules/chat/services/turnPlanService.js";
+import { buildTurnPlanResponseFormat } from "../../src/modules/chat/services/turnPlanWireFormat.js";
 
 const chatConfig: LlmCapabilityConfig = {
   capability: "chat",
@@ -128,6 +126,29 @@ describe("OpenAITextGenerationClient.complete", () => {
     await new OpenAITextGenerationClient(config).complete({ prompt: "Hi", signal: controller.signal });
 
     expect(createMock).toHaveBeenCalledWith(expect.any(Object), { signal: controller.signal });
+  });
+
+  it("hands a caller's own retry budget to the SDK, so a governed call is retried by one layer only", async () => {
+    createMock.mockResolvedValueOnce({ id: "resp-retries", choices: [{ message: { content: "Hello" } }] });
+    createMock.mockResolvedValueOnce(asyncIterableOf([]));
+    const controller = new AbortController();
+    const client = new OpenAITextGenerationClient(chatConfig);
+
+    await client.complete({ prompt: "Hi", signal: controller.signal, maxProviderRetries: 0 });
+    for await (const _chunk of client.stream({ prompt: "Hi", maxProviderRetries: 0 }).textStream) {
+      // drain
+    }
+
+    expect(createMock.mock.calls[0]?.[1]).toEqual({ signal: controller.signal, maxRetries: 0 });
+    expect(createMock.mock.calls[1]?.[1]).toEqual({ maxRetries: 0 });
+  });
+
+  it("keeps the SDK's own retry default for a caller that sets none", async () => {
+    createMock.mockResolvedValue({ id: "resp-default-retries", choices: [{ message: { content: "Hello" } }] });
+
+    await new OpenAITextGenerationClient(chatConfig).complete({ prompt: "Hi" });
+
+    expect(createMock.mock.calls[0]).toHaveLength(1);
   });
 
   it("returns generated text plus provider-reported usage marked actual", async () => {
@@ -442,8 +463,8 @@ describe("OpenAITextGenerationClient prompt cache routing", () => {
       query: "I'd like to book a call about pricing.",
       history: [],
       routineCandidates: [
-        { routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0 },
-        { routineId: "cancel-order", title: "Cancel an order", triggerSummary: "wants to cancel", priority: 0 },
+        { routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] },
+        { routineId: "cancel-order", title: "Cancel an order", triggerSummary: "wants to cancel", priority: 0, slotLines: [] },
       ],
       directiveCandidates: [],
       today: "2026-10-21",
@@ -456,7 +477,7 @@ describe("OpenAITextGenerationClient prompt cache routing", () => {
       query: "Actually, never mind — what's your refund policy?",
       history: [{ role: "user", content: "I'd like to book a call about pricing." } as never],
       routineCandidates: [
-        { routineId: "refund-policy", title: "Refund policy", triggerSummary: "asks about refunds", priority: 0 },
+        { routineId: "refund-policy", title: "Refund policy", triggerSummary: "asks about refunds", priority: 0, slotLines: [] },
       ],
       directiveCandidates: [],
       // A different day than turn one: the date renders in the request, so the cache key holds.

@@ -1,7 +1,7 @@
 ---
 title: "Deployment"
 description: "Production deployment expectations for Radioso and the standalone docs portal."
-last_updated: 2026-11-10
+last_updated: 2026-11-16
 ---
 
 import { Callout } from 'nextra/components'
@@ -106,7 +106,7 @@ Set `MAIL_FROM_EMAIL` to a verified sender address. `MAIL_FROM_NAME` is optional
 
 `NOTIFICATION_RECIPIENT_CONFIRMATION_ENABLED` defaults to `true`. Keep it on for shared or multi-tenant deployments: an external contact or operator-notice address confirms before it receives notification content. A single-tenant self-hosted deployment can set it to `false`; recipient status then reads `confirmation_not_required`, while hard-bounce and complaint suppression still applies. Confirmation and unsubscribe links use `CONNECTOR_PUBLIC_BASE_URL` when it is set, then `APP_BASE_URL`; configure one of those as the public HTTPS origin that reaches the backend. When a notice skips an address that has not confirmed, stopped notifications, or bounced, Radioso also emails the organization's owners and admins, and a workspace's grant admins, through the same mail transport, with a link built from `APP_BASE_URL`. When no address or webhook can take the notice at all, that email is the notice itself, so the request still reaches a person (see [When no address can receive a notice](/api/agents-and-skills#when-no-address-can-receive-a-notice)).
 
-When transactional mail uses Resend, subscribe the existing `/api/connectors/email/webhook` endpoint to `email.bounced` and `email.complained`. When it uses Lettermint, subscribe the same endpoint to `message.hard_bounced` and `message.spam_complaint` instead. Either way Radioso verifies the requests with `EMAIL_CHANNEL_WEBHOOK_SECRET` and records permanent bounces and complaints for notification-tagged messages. With the email channel off, the route checks signatures for the provider `MAIL_DRIVER` resolves to; with it on, the channel's provider checks them, so transactional mail must use the channel's provider (see [Email channel](/operators/email-channel)). Log and noop drivers have no provider webhook, so their notification delivery continues without automatic bounce or complaint suppression.
+When transactional mail uses Resend, subscribe the existing `/api/connectors/email/webhook` endpoint to `email.bounced` and `email.complained`. When it uses Lettermint, subscribe the same endpoint to `message.hard_bounced`, `message.spam_complaint`, and `message.suppressed` instead. Lettermint suppresses a hard-bounced address for every project in its team and a complaining address on the route that sent the mail, then reports each refused send as `message.suppressed`; Radioso records hard-bounce and complaint suppressions from that event as well, so a deployment that shares a Lettermint team or route with another one shows the address as unreachable too. Only a separate Lettermint team per stack keeps their suppressions apart. Either way Radioso verifies the requests with `EMAIL_CHANNEL_WEBHOOK_SECRET` and records permanent bounces and complaints for notification-tagged messages. With the email channel off, the route checks signatures for the provider `MAIL_DRIVER` resolves to; with it on, the channel's provider checks them, so transactional mail must use the channel's provider (see [Email channel](/operators/email-channel)). Log and noop drivers have no provider webhook, so their notification delivery continues without automatic bounce or complaint suppression.
 
 The included staging and live Terraform environments enable PostHog error reporting with `ERROR_SINKS=audit,posthog`. Staging also sends product analytics to PostHog with `PRODUCT_ANALYTICS_SINKS=audit,posthog`. Set `POSTHOG_API_KEY` for each environment. `POSTHOG_HOST` defaults to the US ingestion host and can be overridden for another PostHog region or a self-hosted instance.
 
@@ -116,7 +116,7 @@ Deploy the frontend release carrying the callback route before you apply the cre
 
 ## Alerting
 
-Cloud Monitoring alerting is off until an environment asks for it. Set these on the GitHub environment and the next Terraform apply builds an uptime check on the backend `/health` route, a log-based error metric, and alert policies for Cloud Run 5xx rate, backend p95 latency, error-log volume, Cloud SQL saturation, Cloud Tasks backlog, and Cloud Scheduler failures.
+Cloud Monitoring alerting is off until an environment asks for it. Set these on the GitHub environment and the next Terraform apply builds an uptime check on the backend `/health` route, a log-based error metric, and alert policies for Cloud Run 5xx rate, backend p95 latency, error-log volume, Cloud SQL saturation, Cloud Tasks backlog, Cloud Scheduler failures, voice turn health, and model provider pressure.
 
 | Value | What it does |
 |---|---|
@@ -143,14 +143,23 @@ The backend refuses to start when a sink list names `ops_webhook` without both a
 
 ## Public chat rate limits
 
-Public chat and website embed rate limits are operator tuning knobs, not workspace settings. When unset, the backend uses built-in defaults.
+Public chat and website embed rate limits are operator tuning knobs, not workspace settings. When unset, the backend uses built-in defaults. The counters live in Postgres, or in Redis when `ABUSE_CONTROL_REDIS_URL` is set, so every backend instance spends the same budgets.
 
-- `PUBLIC_CHAT_RATE_LIMIT_WINDOW_MS`
-- `PUBLIC_CHAT_SESSION_RATE_LIMIT_MAX_ATTEMPTS`
-- `PUBLIC_CHAT_GLOBAL_RATE_LIMIT_MAX_ATTEMPTS`
-- `PUBLIC_CHAT_SESSION_READ_RATE_LIMIT_MAX_ATTEMPTS`
+Each message a visitor sends spends three budgets at once. When any one of them is used up, the message is refused with `429` and spends none of the three:
 
-The session limit applies to a visitor session, and covers starting one and sending a message. The global limit applies across public chat traffic for the process. The read limit covers the same visitor session polling for history, tail, and live updates, which happens far more often than sending a message, so it carries a higher default. All three are process-wide: Radioso does not read a per-workspace override, so set them to values every workspace on this deployment can share.
+- `PUBLIC_CHAT_SESSION_RATE_LIMIT_MAX_ATTEMPTS` defaults to 10 messages per visitor. A browser that keeps the signed rate-limit cookie is one visitor across all of its tabs. The website embed runs in a frame on another site, where browsers withhold that cookie, so an embed visitor is known by its signed public session instead. Starting a session has a budget of the same size, per launch link and request source.
+- `PUBLIC_CHAT_SOURCE_RATE_LIMIT_MAX_ATTEMPTS` defaults to 120 messages per request source and workspace, shared by every visitor behind that address. The backend hands a fresh cookie or session to anyone who asks, so this is the budget that holds for a caller that keeps discarding them. Raise it when many visitors reach one workspace through one address, such as a school or office network.
+- `PUBLIC_CHAT_GLOBAL_RATE_LIMIT_MAX_ATTEMPTS` defaults to 600 messages per workspace, across all of its visitors. Five addresses sending at the source budget's default reach it together. On Enterprise Edition, a usage profile can set its own figure for the workspaces of the accounts on it; see [Public chat cap](/operators/enterprise-usage-limits#public-chat-cap).
+
+The `RateLimit-*` headers on a public chat response describe the visitor's own budgets. A message the workspace budget refuses gets `429` with `Retry-After`, and nothing that states the workspace budget's size.
+
+`PUBLIC_CHAT_SESSION_READ_RATE_LIMIT_MAX_ATTEMPTS` defaults to 120 and covers the same visitor polling for history, tail, and live updates, which happens far more often than sending a message. `PUBLIC_CHAT_RATE_LIMIT_WINDOW_MS` defaults to 60 seconds and is the window for all of them. Apart from that profile figure, every limit here is deployment-wide, so set them to values every workspace on this deployment can share.
+
+### What the source budget needs
+
+A request source is the client address the backend resolves with `RADIOSO_TRUSTED_PROXY_HOPS`, and an IPv6 address counts as its /64. The source budget only works when that address is the visitor's. Public chat reaches the backend through the frontend, so the backend sees the visitor only through the frontend's signed edge facts: `RADIOSO_EDGE_PROOF_SECRET` set on both services, and a `RADIOSO_TRUSTED_PROXY_HOPS` that counts the proxy in front of them (see [Reverse proxy client IPs](#reverse-proxy-client-ips)). Hosted Terraform sets both.
+
+Without them, every relayed visitor resolves to the frontend's own address, so the backend skips the source budget for those messages rather than let one address's share cap the whole workspace. The per-visitor and workspace budgets still apply, and session starts still count per launch link and that one address, which every visitor of a launch link then shares. The bundled `docker-compose.yml` sets the secret with `0` hops, so it runs without the source budget.
 
 ## Voice session start rate limits
 
@@ -168,7 +177,7 @@ Workspaces should also set their vendor agent's own concurrency and daily limits
 
 ## Voice agents Radioso creates
 
-**Connect** on an agent's **Voice** card creates an ElevenLabs agent in the workspace's own ElevenLabs account, and that agent posts every turn, carrying the agent's bearer credential, back to this deployment through the same `/backend` path the dashboard and website embed already use: `{APP_BASE_URL}/backend/api/v1/agents/<agent-id>/voice/elevenlabs/v1`. ElevenLabs is on the public internet, so Connect needs `APP_BASE_URL` set to an HTTPS address reachable from the internet — not `localhost`, a private network address, a `.local`/`.internal` name, or a single-label host name like a Docker or Kubernetes service name. Until it is, the Voice card says Connect is unavailable and Connect answers `503 voice_connection_unavailable`.
+Turning on **Voice channel** on an agent's **Voice** card, when the agent has no ElevenLabs agent yet, creates one in the workspace's own ElevenLabs account, and that agent posts every turn, carrying the agent's bearer credential, back to this deployment through the same `/backend` path the dashboard and website embed already use: `{APP_BASE_URL}/backend/api/v1/agents/<agent-id>/voice/elevenlabs/v1`. ElevenLabs is on the public internet, so creating it needs `APP_BASE_URL` set to an HTTPS address reachable from the internet — not `localhost`, a private network address, a `.local`/`.internal` name, or a single-label host name like a Docker or Kubernetes service name. Until it is, the Voice card can't connect ElevenLabs and turning voice on answers `503 voice_connection_unavailable`.
 
 ## Agent channel chat rate limits
 
@@ -213,6 +222,18 @@ Every Slack webhook delivery is recorded by its event id, with no message text, 
 ## Agent bundle import recovery
 
 An interrupted bundle import can leave the newly created agent behind before the request can compensate for a later failure. The document worker checks durable import jobs and removes agents from jobs that have stayed active longer than `AGENT_BUNDLE_IMPORT_ORPHAN_AGE_MS`. The default is `900000` (15 minutes); raise it only when an import can legitimately take longer in your deployment. Imports normally take seconds: once an import exceeds the threshold, cleanup fences it and the request returns a retryable conflict instead of claiming an agent that cleanup may delete. Terraform-managed deployments set the same value with `agent_bundle_import_orphan_age_ms`; Cloud Scheduler calls `POST /internal/tasks/agent-bundle-imports/sweep` every five minutes by default (override with `agent_bundle_import_cleanup_schedule`). Each cleanup writes an audit event and a `agent_bundle_import_compensations_total` metric, with ids but never bundle content.
+
+## Model provider pressure
+
+A conversation turn makes a handful of model calls: one that plans the turn, one that writes the answer, and a little best-effort work it never waits on. When the provider slows down or starts refusing, each API instance sheds load on its own instead of piling requests onto a provider that is already struggling. Everything below covers the turns behind public chat and the website embed, voice, the agent channels, and the dashboard's assistant chat.
+
+- `LLM_MAX_CONCURRENT_TURN_CALLS` defaults to 64 and caps the model calls those turns may have in flight at once on one API instance. A call over the cap waits up to 2 seconds for a free slot. If none frees, the turn fails with `503 model_capacity_busy`, and the visitor sees the chat's usual failure message and can send again. A planned turn holds a slot for six or seven seconds, so ten turns a second across two instances keep about 30 in flight on each; at 64, an instance starts shedding when provider latency roughly doubles. Lower it when several instances share a small provider quota, and raise it when your provider tier and instance memory have room. It is a plain environment variable on the API service, with no Terraform variable.
+- The coverage shadow assessment and suggested action chips run on a budget of their own, an eighth of that cap and at least one. When it is full they are skipped, so they never take a slot a visitor's turn needs.
+- A call the provider rate-limits or fails with a 5xx is retried once, after the provider's `Retry-After` when it sends one, provided the wait is 2 seconds or less. A longer `Retry-After`, an exhausted quota, or a second failure fails the call. The OpenAI SDK's own retries are off for these calls, so one layer decides.
+- When the call that plans a turn fails because the provider is rate-limiting, out of quota, unavailable, slower than the planner's 12-second bound, or the instance shed it, the turn fails there. The three or four separate classification calls a turn otherwise falls back to would only ask an overloaded provider for more. A planner reply that is unusable for any other reason, such as malformed output, still falls back to them.
+- A visitor who closes public chat or the embed mid-turn still has the answer stored when the instance has room to spare. Once the instance is at its cap, that turn starts no more model calls and fails instead of queueing ahead of visitors who are still waiting, so its answer is missing when they come back.
+
+Each failed attempt at a turn's model call that the provider pushes back on, and each turn call an instance sheds, writes one `llm.call_pressure` log line. Every such attempt and shed call, best-effort work included, counts under the `radioso_llm_*` metrics. On Google Cloud, the bundled Terraform alerts on the log lines with the model provider pressure policy.
 
 ## External skill call timeout
 
@@ -317,6 +338,12 @@ Cloud SQL restarts an instance to apply its own updates, and the bundled Terrafo
 Set it per stack as `{ day = 7, hour = 2 }`. `day` runs from 1 (Monday) to 7 (Sunday) and `hour` from 0 to 23, both in UTC, so convert your quiet hour from local time; in summer time the window lands an hour later on the local clock. `update_track` picks when in Cloud SQL's rollout the instance takes each update, and defaults to `"stable"`. The environment roots under `infra/terraform/environments` each set Sunday 03:00 local winter time for their region: hour `9` for `us-central1` and hour `2` for `europe-west1`.
 
 Changing the window updates the instance in place without a restart, so it can go out with any apply. The window governs planned maintenance; Cloud SQL can still restart an instance outside it for an urgent fix.
+
+## Engineer database access
+
+The Cloud SQL instance has no public address, so an engineer who needs to read or fix data runs SQL from inside the stack's network. With `db_support_access_enabled` on, the bundled Terraform gives each stack a `<prefix>-db-support` Cloud Run job for that. The job signs in to Postgres as its own service account with IAM database authentication, and pgAudit records each statement it runs. Cloud Run records who started each run, and the foundation root keeps the statement records for 12 months in a log bucket in the stack's region. The job reads its query from a results bucket and writes its result back there, so result rows stay out of the job's log. The bucket deletes them after a day.
+
+The switch starts off, because turning pgAudit on restarts the instance. Apply the foundation root first, which creates the service account. Then turn the switch on in the maintenance window and run the one-time setup. Setup grants the job's user table access and turns auditing on for every role. The application's own user is audited for schema and role changes only. `infra/db-support/README.md` in the repository has the commands, the audit queries and the rollout.
 
 ## Conversation erasure keys
 

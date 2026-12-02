@@ -33,6 +33,7 @@ import type { OpenApiSchemaCatalog } from "../openApiRegistry.js";
 import type { SameType } from "../../../../shared/types/sameType.js";
 import { registerAgentReplyEnvelopeSchemas } from "./agentReplyEnvelopeSchemas.js";
 import { registerChatConversationMessageSchemas } from "./chatConversationMessageSchemas.js";
+import { attributesEditableSchema, registerConversationAttributeChangeSchema, registerConversationAttributeSchema } from "./conversationAttributeSchemas.js";
 
 export const registerAssistantHistorySchemas = (registry: OpenAPIRegistry, schemas: OpenApiSchemaCatalog) => {
   const answerFeedbackParamsSchema = z.object({
@@ -415,7 +416,12 @@ export const registerAssistantHistorySchemas = (registry: OpenAPIRegistry, schem
       messageCount: z.number().int().min(0),
       userMessageCount: z.number().int().min(0),
       assistantMessageCount: z.number().int().min(0),
-      preview: z.string().nullable(),
+      preview: z.string().nullable().openapi({
+        description: "The words of the conversation's opening visitor message, never the readings of photos it carried. Null when no visitor message has words; see `previewPhotoCount`.",
+      }),
+      previewPhotoCount: z.number().int().min(0).openapi({
+        description: "The photos of the message the preview is read from; a conversation nobody wrote a word in previews as its first photo message, with a null `preview`.",
+      }),
       title: z.string().nullable().openapi({
         description: "Short LLM-generated topic label refreshed alongside the rolling conversation summary. Null until the first successful regeneration; the dashboard falls back to `preview` until then.",
       }),
@@ -714,7 +720,8 @@ export const registerAssistantHistorySchemas = (registry: OpenAPIRegistry, schem
       resolution: z.string().nullable().openapi({ description: "The triage resolution code, for negative feedback." }),
       assistantMessageId: z.string().uuid().nullable().openapi({ description: "The answer, for negative feedback." }),
       title: z.string().nullable().openapi({ description: "See ChatConversationSummary.title." }),
-      preview: z.string().nullable().openapi({ description: "The conversation's first-message preview." }),
+      preview: z.string().nullable().openapi({ description: "See ChatConversationSummary.preview." }),
+      previewPhotoCount: z.number().int().min(0).openapi({ description: "See ChatConversationSummary.previewPhotoCount." }),
     }),
   );
 
@@ -760,6 +767,7 @@ export const registerAssistantHistorySchemas = (registry: OpenAPIRegistry, schem
     }),
   );
 
+  const ConversationAttributeSchema = registerConversationAttributeSchema(registry);
   const ChatConversationDetailSchema = registry.register(
     "ChatConversationDetail",
     z.object({
@@ -818,6 +826,10 @@ export const registerAssistantHistorySchemas = (registry: OpenAPIRegistry, schem
           + "`available` is true when the website embed reported the vendor's id for the call and the workspace holds a vendor key the backend can read; "
           + "it is read from Radioso alone, so the vendor may still hold no audio for a call that has not ended. Machine credentials, which cannot play it, get no `recording`.",
       }),
+      attributes: z.array(ConversationAttributeSchema).optional().openapi({
+        description: "On `getHistoryConversation` and `getLegacyHistoryConversation`, on the first page of messages: the conversation's attributes, in name order, each the value set for this conversation, its chat session or its verified customer, and who set it. Empty when none is set. An older page (`cursor`, or an `offset` above 0) leaves them out.",
+      }),
+      attributesEditable: attributesEditableSchema,
     }),
   );
 
@@ -864,6 +876,7 @@ export const registerAssistantHistorySchemas = (registry: OpenAPIRegistry, schem
       privacyNoticeVersion: true,
       messages: true,
       recording: true,
+      attributes: true, attributesEditable: true,
     }).extend({
       messages: z.array(PublicChatConversationMessageSchema),
     }),
@@ -971,6 +984,7 @@ export const registerAssistantHistorySchemas = (registry: OpenAPIRegistry, schem
     ChatConversationMessageSchema,
     PublicChatConversationMessageSchema,
     ChatConversationDetailSchema,
+    ConversationAttributeChangeSchema: registerConversationAttributeChangeSchema(registry, ConversationAttributeSchema),
     PublicChatConversationDetailSchema,
     ChatConversationTailSchema,
     PublicChatConversationTailSchema,

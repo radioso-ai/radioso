@@ -26,6 +26,10 @@ const createPersistence = () => {
         createdAt: new Date(),
       };
     }),
+    findMessageLogByWamid: vi.fn(async (wamid: string) => {
+      const record = logs.get(wamid);
+      return record ? { id: `row-of-${wamid}`, ...record, errorDetails: null, createdAt: new Date() } : null;
+    }),
     createInboundMessageLog: vi.fn(async (input: Parameters<WhatsAppPersistencePort["createInboundMessageLog"]>[0]) => {
       if (logs.has(input.wamid)) {
         return null;
@@ -56,6 +60,7 @@ const setupApp = (overrides?: {
   phoneNumberId?: string;
   persistence?: ReturnType<typeof createPersistence>;
   handler?: Pick<WhatsAppMessageHandler, "handleInboundMessage"> & Partial<Pick<WhatsAppMessageHandler, "handleFailedStatus">>;
+  numberChanges?: { forget: (input: { workspaceId: string; previousNumber: string }) => Promise<void> };
 }) => {
   const persistence = overrides?.persistence ?? createPersistence();
   const handler = {
@@ -80,6 +85,7 @@ const setupApp = (overrides?: {
     },
     persistence,
     messageHandler: handler,
+    ...(overrides?.numberChanges ? { numberChanges: overrides.numberChanges } : {}),
   });
 
   const app = express();
@@ -303,6 +309,10 @@ describe("createWhatsAppWebhookRouter", () => {
   it("acks concurrent duplicate deliveries when the idempotent insert reports a conflict", async () => {
     const persistence = createPersistence();
     persistence.createInboundMessageLog.mockResolvedValueOnce(null);
+    persistence.findMessageLogByWamid.mockResolvedValueOnce({
+      id: "log-row-1", wamid: "wamid-race", direction: "inbound", workspaceId: "workspace-ignore", waId: "14155550000",
+      messageType: "text", payload: {}, status: "received", errorDetails: null, createdAt: new Date(),
+    });
     const handler = { handleInboundMessage: vi.fn(async () => {}) };
     const { app, logger } = setupApp({ persistence, handler });
     const payload = JSON.stringify({
@@ -320,11 +330,12 @@ describe("createWhatsAppWebhookRouter", () => {
     await Promise.resolve();
 
     expect(handler.handleInboundMessage).not.toHaveBeenCalled();
-    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ wamid: "wamid-race" }), "WhatsApp duplicate webhook skipped");
+    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ messageLogId: "log-row-1" }), "WhatsApp duplicate webhook skipped");
+    expect(JSON.stringify(logger.info.mock.calls)).not.toContain("wamid-race");
     expect(JSON.stringify(logger.info.mock.calls)).not.toContain(visitorPhone);
   });
 
-  it("names a failed inbound message by its message id, never the visitor's phone number", async () => {
+  it("logs a failed inbound message without its message id or the visitor's phone number", async () => {
     const handler = { handleInboundMessage: vi.fn(async () => { throw new Error("handler failed"); }) };
     const { app, logger } = setupApp({ handler });
     const payload = JSON.stringify({
@@ -341,10 +352,44 @@ describe("createWhatsAppWebhookRouter", () => {
 
     await vi.waitFor(() => expect(logger.error).toHaveBeenCalled());
     expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ wamid: "wamid-failed", err: expect.any(Error) }),
+      expect.objectContaining({ err: expect.any(Error) }),
       "WhatsApp inbound message processing failed",
     );
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain(visitorPhone);
+    expect(JSON.stringify(logger.error.mock.calls)).not.toContain("wamid-failed");
+  });
+
+  it("forgets a sender's old number when Meta reports they changed it, naming no number in its logs", async () => {
+    const numberChanges = { forget: vi.fn(async () => {}) };
+    const { app, logger } = setupApp({ numberChanges });
+    // Obviously fake numbers in the reserved 555-01xx range.
+    const payload = JSON.stringify({
+      object: "whatsapp_business_account",
+      entry: [{ changes: [{ value: {
+        metadata: { phone_number_id: "15550001111" },
+        messages: [
+          {
+            from: "15550100101",
+            id: "wamid.system-1",
+            timestamp: "1763632800",
+            type: "system",
+            system: { body: "Ada changed from 1 555-010-0101 to 1 555-010-0103", wa_id: "15550100103", type: "user_changed_number" },
+          },
+          { from: "15550100102", id: "wamid.system-2", timestamp: "1763632801", type: "system", system: { body: "Security code changed", type: "customer_identity_changed" } },
+        ],
+      } }] }],
+    });
+
+    const response = await request(app)
+      .post("/api/connectors/whatsapp/workspace-number/webhook")
+      .set("content-type", "application/json")
+      .set("X-Hub-Signature-256", signPayload(payload))
+      .send(payload);
+    await vi.waitFor(() => expect(numberChanges.forget).toHaveBeenCalled());
+
+    expect(response.status).toBe(200);
+    expect(numberChanges.forget.mock.calls).toEqual([[{ workspaceId: "workspace-number", previousNumber: "15550100101" }]]);
+    expect(JSON.stringify([...logger.info.mock.calls, ...logger.warn.mock.calls, ...logger.error.mock.calls])).not.toMatch(/1555010010[13]/u);
   });
 
   it("hands each failed delivery status of this number to the handler, and no other status", async () => {

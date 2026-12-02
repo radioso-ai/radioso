@@ -1,7 +1,7 @@
 ---
 title: "Conversational Directives"
 description: "Rules that shape how the assistant behaves per turn by matching conditions, injecting steering instructions, and optionally routing to a skill."
-last_updated: 2026-11-11
+last_updated: 2026-11-29
 ---
 
 # Conversational Directives
@@ -201,7 +201,11 @@ A directive resolves against the others two ways, one soft and one hard.
   90, `represent-organization` 80, and `concise-readable-formatting` 60
   (`backend/src/modules/directives/defaultAnswerDirectives.ts`). The agent
   editor's Priority field shows this scale so an author can rank a new
-  directive above, between, or below them.
+  directive above, between, or below them. `represent-organization` has
+  the answer speak in the organization's own voice, never attributing what it
+  says to a page or document, and asks for no particular fact, so it does not
+  compete with a directive that withholds part of an answer, whatever that directive's priority. Whether the answer
+  keeps the withholding is still the model's best-effort judgment.
 - **Replaces (hard).** `excludes` deterministically removes the named directives
   from the matched set before rendering. In the agent editor this is surfaced as
   **Replaces** — "when this directive applies, cancel these and run instead" —

@@ -13,7 +13,7 @@ import {
   type RoutineDefinition,
   type RoutineDefinitionDraftInput,
   type RoutineDefinitionDraftAuthoringInput,
-  type RoutineSkillInputKeys,
+  type RoutineAdvisoryCatalog,
 } from "./domain.js";
 import type { RoutineTriggerEmbeddingService } from "./routineTriggerEmbeddingService.js";
 import {
@@ -23,6 +23,12 @@ import {
   type RoutineValidationResult,
 } from "./validator.js";
 
+/** `changed` is false when the save restated the stored routine and wrote nothing. */
+export interface RoutineDefinitionDraftUpdate {
+  routine: RoutineDefinition;
+  changed: boolean;
+}
+
 export interface RoutineDefinitionRepositoryPort {
   listByAgent(agentId: string): Promise<RoutineDefinition[]>;
   findById(agentId: string, id: string): Promise<RoutineDefinition | null>;
@@ -30,10 +36,9 @@ export interface RoutineDefinitionRepositoryPort {
   updateDraft(agentId: string, id: string, input: RoutineDefinitionDraftInput, options?: RoutineDefinitionWriteGuard): Promise<RoutineDefinition>;
   deleteDraft(agentId: string, id: string, options?: RoutineDefinitionWriteGuard): Promise<RoutineDefinitionDeleteDraftResult>;
   createDraftWithAgentDraft(workspaceId: string, agentId: string, input: RoutineDefinitionDraftInput): Promise<RoutineDefinition>;
-  updateDraftWithAgentDraft(workspaceId: string, agentId: string, id: string, input: RoutineDefinitionDraftInput, options?: RoutineDefinitionWriteGuard): Promise<RoutineDefinition>;
+  updateDraftWithAgentDraft(workspaceId: string, agentId: string, id: string, input: RoutineDefinitionDraftInput, options?: RoutineDefinitionWriteGuard): Promise<RoutineDefinitionDraftUpdate>;
   setEnabledWithAgentDraft(workspaceId: string, agentId: string, id: string, enabled: boolean): Promise<RoutineDefinition | null>;
   deleteDraftWithAgentDraft(workspaceId: string, agentId: string, id: string, options?: RoutineDefinitionWriteGuard): Promise<RoutineDefinitionDeleteDraftResult>;
-  listRoutineNamesReferencingDestination?(workspaceId: string, destinationId: string): Promise<string[]>;
   findNameVersionOneOccupant?(agentId: string, name: string): Promise<{ id: string; updatedAt: Date } | null>;
 }
 
@@ -229,7 +234,7 @@ export class RoutineDefinitionService {
     agentId: string,
     input: RoutineDefinitionDraftAuthoringInput,
   ): Promise<RoutineDefinitionSaveResult> {
-    const agentDefaultLocale = await this.requireAgent(workspaceId, agentId);
+    await this.requireAgent(workspaceId, agentId);
     const draft = this.validateInput(input);
     // A retired, non-canonical row from a pre-cutover branched lineage can still occupy
     // (agent_id, name, version 1) — the identity a fresh create always takes — while being
@@ -248,7 +253,7 @@ export class RoutineDefinitionService {
     } catch (error) {
       throw translateRoutineDefinitionWriteConflict(error) ?? this.completionExportDestinationError(error, draft) ?? error;
     }
-    return this.savedRoutine(workspaceId, agentId, "routine_definition.create", saved, agentDefaultLocale);
+    return this.savedRoutine(workspaceId, agentId, "routine_definition.create", saved);
   }
 
   /**
@@ -275,14 +280,14 @@ export class RoutineDefinitionService {
     input: RoutineDefinitionDraftAuthoringInput,
     options: RoutineDefinitionWriteGuard = {},
   ): Promise<RoutineDefinitionSaveResult> {
-    const agentDefaultLocale = await this.requireAgent(workspaceId, agentId);
+    await this.requireAgent(workspaceId, agentId);
     // A caller's payload may omit a field the stored routine already carries a real value for
     // (see mergeDraftInputWithExisting); look the routine up first so an omission carries
     // forward instead of falling back to a schema default. A missing id is not a hard failure
     // here — the repository's own conflict guard below still reports it precisely.
     const existing = await this.options.repository.findById(agentId, id);
     const draft = this.validateInput(existing ? mergeDraftInputWithExisting(existing, input) : input);
-    let saved: RoutineDefinition;
+    let saved: RoutineDefinitionDraftUpdate;
     try {
       saved = await this.options.repository.updateDraftWithAgentDraft(workspaceId, agentId, id, draft, options);
     } catch (error) {
@@ -293,7 +298,11 @@ export class RoutineDefinitionService {
       // here instead of letting the raw unique-violation escape as a 500.
       throw translateRoutineDefinitionWriteConflict(error) ?? this.completionExportDestinationError(error, draft) ?? error;
     }
-    return this.savedRoutine(workspaceId, agentId, "routine_definition.update", saved, agentDefaultLocale);
+    // Nothing was written, so there is no change to record and no trigger to re-embed.
+    if (!saved.changed) {
+      return { routine: saved.routine, validation: await this.validateForServing(workspaceId, saved.routine) };
+    }
+    return this.savedRoutine(workspaceId, agentId, "routine_definition.update", saved.routine);
   }
 
   /**
@@ -324,10 +333,16 @@ export class RoutineDefinitionService {
    * Completes best-effort owner side effects after a composition-owned atomic write. The caller
    * has already committed the routine and its external receipt, so this deliberately has the
    * same non-throwing semantics as `savedRoutine` rather than making the receipt lie about a
-   * successful write.
+   * successful write. `mutation` names what the caller's write did, so a routine the caller
+   * created is audited as a create.
    */
-  async completeExternalDraftMutation(workspaceId: string, agentId: string, routine: RoutineDefinition): Promise<void> {
-    await this.savedRoutine(workspaceId, agentId, "routine_definition.update", routine);
+  async completeExternalDraftMutation(
+    workspaceId: string,
+    agentId: string,
+    routine: RoutineDefinition,
+    mutation: "create" | "update" = "update",
+  ): Promise<void> {
+    await this.savedRoutine(workspaceId, agentId, mutation === "create" ? "routine_definition.create" : "routine_definition.update", routine);
   }
 
   /** Takes a routine in or out of service, leaving its authored graph untouched. */
@@ -337,12 +352,12 @@ export class RoutineDefinitionService {
     id: string,
     enabled: boolean,
   ): Promise<RoutineDefinitionSaveResult> {
-    const agentDefaultLocale = await this.requireAgent(workspaceId, agentId);
+    await this.requireAgent(workspaceId, agentId);
     const saved = await this.options.repository.setEnabledWithAgentDraft(workspaceId, agentId, id, enabled);
     if (!saved) {
       throw notFound("Routine definition not found");
     }
-    return this.savedRoutine(workspaceId, agentId, "routine_definition.update", saved, agentDefaultLocale);
+    return this.savedRoutine(workspaceId, agentId, "routine_definition.update", saved);
   }
 
   async validate(
@@ -403,14 +418,14 @@ export class RoutineDefinitionService {
     agentId: string,
     eventType: AuditEventInput["eventType"],
     routine: RoutineDefinition,
-    agentDefaultLocale?: string,
   ): Promise<RoutineDefinitionSaveResult> {
     // Neither depends on the other's result, so they run concurrently rather than serially.
     await Promise.all([
       this.options.triggerEmbeddingService?.persistPublished({ workspaceId, agentId, routine }),
       this.recordAuthoringAudit(eventType, workspaceId, agentId, routine),
     ]);
-    return { routine, validation: validateRoutineDefinition(routine, agentDefaultLocale === undefined ? {} : { agentDefaultLocale }) };
+    // The verdict `validate` gives, so opening a routine and saving it cannot disagree.
+    return { routine, validation: await this.validateForServing(workspaceId, routine) };
   }
 
   /**
@@ -490,12 +505,17 @@ export class RoutineDefinitionService {
   }
 
   /**
-   * The input keys each of the agent's skills reads from a step's arguments, for the advisory that
-   * tells an author a skill step with no bindings sends a sensitive field masked (#1543).
+   * What the agent's skills tell the routine advisories: the input keys each reads from a step's
+   * arguments, for the advisory that tells an author a skill step with no bindings sends a sensitive
+   * field masked (#1543), and the skills that only read the agent's documents, which pass nothing on
+   * for the advisory that names an ending that tells no one (#1820).
    */
-  async skillInputKeys(workspaceId: string, agentId: string): Promise<RoutineSkillInputKeys> {
+  async advisoryCatalog(workspaceId: string, agentId: string): Promise<RoutineAdvisoryCatalog> {
     const descriptors = await this.options.skillAuthoringCatalog?.listForAgent({ workspaceId, agentId }) ?? [];
-    return Object.fromEntries(descriptors.map((descriptor) => [descriptor.skillName, descriptor.inputs.map((input) => input.key)]));
+    return {
+      skillInputKeys: Object.fromEntries(descriptors.map((descriptor) => [descriptor.skillName, descriptor.inputs.map((input) => input.key)])),
+      retrievalSkillNames: descriptors.filter((descriptor) => descriptor.category === "retrieval").map((descriptor) => descriptor.skillName),
+    };
   }
 
   private async validateWithAvailableSkills(

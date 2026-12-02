@@ -9,9 +9,12 @@ import { createAgentSkillConfigProposalCopilotTools, createAgentSkillsCopilotToo
 import type { AgentSkillConfigProposalCopilotToolDependencies, AgentSkillsCopilotToolDependencies, CopilotAgentSkillsAgentPort, OperatorNoticeDestinationsCopilotToolDependencies } from "./agentSkills.js";
 import { createNotificationDeliveriesCopilotTools } from "./notificationDeliveries.js";
 import type { NotificationDeliveriesCopilotToolDependencies } from "./notificationDeliveries.js";
+import { createEventSubscriptionsCopilotTools, type EventSubscriptionsCopilotToolDependencies } from "./eventSubscriptions.js";
 import { createAudiencePulseCopilotTools } from "./audiencePulse.js";
 import { createContextVariableProposalCopilotTools, createContextVariablesCopilotTools } from "./contextVariables.js";
 import type { ContextVariableProposalCopilotToolDependencies, ContextVariablesCopilotToolDependencies, CopilotContextVariablesAgentPort } from "./contextVariables.js";
+import { createConversationAttributeCopilotTools } from "./conversationAttributes.js";
+import type { ConversationAttributeCopilotToolDependencies } from "./conversationAttributes.js";
 import type { AudiencePulseCopilotToolDependencies } from "./audiencePulse.js";
 import { createChatCopilotTools } from "./chat.js";
 import { createReplyDraftCopilotTools } from "./replyDraft.js";
@@ -32,6 +35,7 @@ import type { IngestionSettingsReviewedPreparationDependencies } from "./ingesti
 import { createAgentSettingsReviewedPreparationTool } from "./agentSettingsReviewedPreparation.js";
 import type { AgentSettingsReviewedPreparationDependencies } from "./agentSettingsReviewedPreparation.js";
 import { createDirectiveReviewedPreparationTool } from "./directiveReviewedPreparation.js";
+import { createContextVariableReviewedPreparationTool, type ContextVariableReviewedPreparationDependencies } from "./contextVariableReviewedPreparation.js";
 import type { DirectiveReviewedPreparationDependencies } from "./directiveReviewedPreparation.js";
 import { createWorkspaceSettingProposalCopilotTools } from "./workspaceSettingProposals.js";
 import { createPrivacySettingProposalCopilotTools } from "./privacySettingProposals.js";
@@ -65,6 +69,7 @@ import { createAgentPublicationCopilotTools } from "./agentPublication.js";
 import type { AgentPublicationCopilotToolDependencies } from "./agentPublication.js";
 import { createRetrievalAuthoringCopilotTools } from "./retrievalAuthoring.js";
 import type { RetrievalAuthoringCopilotToolDependencies } from "./retrievalAuthoring.js";
+import { withoutStoredPresentation } from "../reviewedOperation.js";
 import { createProposalDetailTool } from "./proposalDetail.js";
 import type { CopilotProposalTargetTypeSet } from "../proposalContribution.js";
 import type { CopilotProposalDetailReadPort } from "../service.js";
@@ -95,7 +100,9 @@ type CopilotToolCatalogDependencies = AgentConfigurationCopilotToolDependencies
   & AgentSkillsCopilotToolDependencies
   & OperatorNoticeDestinationsCopilotToolDependencies
   & NotificationDeliveriesCopilotToolDependencies
+  & EventSubscriptionsCopilotToolDependencies
   & ContextVariablesCopilotToolDependencies
+  & ConversationAttributeCopilotToolDependencies
   & { readonly workspaceSettings: CopilotWorkspaceSettingsPort }
   & Omit<WorkspaceTriageCopilotToolDependencies, "agentLookup">
   & Omit<RoutineDefinitionCopilotToolDependencies, "agentLookup">
@@ -111,6 +118,7 @@ type CopilotToolCatalogDependencies = AgentConfigurationCopilotToolDependencies
   & Omit<IngestionSettingsReviewedPreparationDependencies, keyof IngestionSettingsProposalCopilotToolDependencies>
   & Omit<AgentSettingsReviewedPreparationDependencies, keyof IngestionSettingsProposalCopilotToolDependencies>
   & Omit<DirectiveReviewedPreparationDependencies, keyof IngestionSettingsProposalCopilotToolDependencies>
+  & Omit<ContextVariableReviewedPreparationDependencies, keyof IngestionSettingsProposalCopilotToolDependencies>
   & ProductDocsCopilotToolDependencies
   & RoutineStructuralPreparationDependencies
   & AgentPublicationCopilotToolDependencies
@@ -124,8 +132,11 @@ type CopilotToolCatalogDependencies = AgentConfigurationCopilotToolDependencies
 
 /** Composition-only barrel; each descriptor remains published from its owner module. */
 export const createCopilotToolDescriptors = (
-  deps: CopilotToolCatalogDependencies,
-): ReadonlyArray<CopilotToolDescriptor> => attachOperatorMcpDispositions(attachCopilotCapabilityProvenance([
+  catalogDeps: CopilotToolCatalogDependencies,
+): ReadonlyArray<CopilotToolDescriptor> => {
+  // Each owner's strict review schema reads back exactly what it wrote, so recovery never shows it the stored presentation.
+  const deps = { ...catalogDeps, proposalRecovery: withoutStoredPresentation(catalogDeps.proposalRecovery) };
+  return attachOperatorMcpDispositions(attachCopilotCapabilityProvenance([
   ...createAgentConfigurationCopilotTools(deps),
   ...createRoutineDefinitionCopilotTools({ ...deps, agentLookup: deps.agentService }),
   ...createChatCopilotTools(deps),
@@ -145,7 +156,9 @@ export const createCopilotToolDescriptors = (
   ...createAgentSkillsCopilotTools(deps),
   ...createOperatorNoticeDestinationsCopilotTools(deps),
   ...createNotificationDeliveriesCopilotTools(deps),
+  ...createEventSubscriptionsCopilotTools(deps),
   ...createContextVariablesCopilotTools(deps),
+  ...createConversationAttributeCopilotTools(deps),
   ...createWorkspaceSettingsCopilotTools(deps),
   ...createWorkspaceSetupStateCopilotTools(deps),
   ...createEmailChannelCopilotTools(deps),
@@ -161,28 +174,32 @@ export const createCopilotToolDescriptors = (
   ...createWebsiteAnalysisProbeCopilotTools(deps),
   ...createAgentProposalCopilotTools(deps),
   ...createDocumentProposalCopilotTools(deps),
-  ...createDocumentReviewedOperationTools(deps),
+  ...createDocumentReviewedOperationTools({ ...deps, agentLookup: deps.agentService }),
   ...createIngestionSettingsProposalCopilotTools(deps),
-  createIngestionSettingsReviewedPreparationTool(deps),
-  createAgentSettingsReviewedPreparationTool(deps),
-  createDirectiveReviewedPreparationTool(deps),
+  createIngestionSettingsReviewedPreparationTool({ ...deps, agentLookup: deps.agentService }),
+  createAgentSettingsReviewedPreparationTool({ ...deps, agentLookup: deps.agentService }),
+  createDirectiveReviewedPreparationTool({ ...deps, agentLookup: deps.agentService }),
+  createContextVariableReviewedPreparationTool({ ...deps, agentLookup: deps.agentService }),
   ...createWorkspaceSettingProposalCopilotTools(deps),
   ...createPrivacySettingProposalCopilotTools(deps),
   ...createTimeZoneSettingProposalCopilotTools(deps),
   ...createWebsiteCrawlProposalCopilotTools(deps),
-  createRoutineStructuralPreparationTool(deps),
-  ...createAgentPublicationCopilotTools(deps),
-  ...createRetrievalAuthoringCopilotTools(deps),
+  createRoutineStructuralPreparationTool({ ...deps, agentLookup: deps.agentService }),
+  ...createAgentPublicationCopilotTools({ ...deps, agentLookup: deps.agentService }),
+  ...createRetrievalAuthoringCopilotTools({ ...deps, agentLookup: deps.agentService }),
   createProposalDetailTool(deps.proposalDetail, deps.proposalTargetTypes),
   createReviewedProposalExecutionTool(deps.reviewedProposalExecution),
   createReviewedProposalOutcomeTool(deps.reviewedProposalOutcome),
   createCancelReviewedProposalTool(deps.cancelReviewedProposal),
 ]));
+};
 
 export type { CopilotAgentSkillsPort, CopilotOperatorNoticeDestinationsPort, CopilotSkillCapabilityTargetsPort } from "./agentSkills.js";
 export type { CopilotNotificationDeliveriesPort } from "./notificationDeliveries.js";
+export type { CopilotEventSubscriptionsPort } from "./eventSubscriptions.js";
 export type { CopilotAudiencePulsePort } from "./audiencePulse.js";
 export type { CopilotContextVariablesPort } from "./contextVariables.js";
+export type { ConversationAttributeCopilotToolDependencies } from "./conversationAttributes.js";
 export type { CopilotConversationHistoryPort } from "./chat.js";
 export type { CopilotReplyDraftPort } from "./replyDraft.js";
 export type { CopilotAgentTurnProbePort } from "./agentTurnProbe.js";

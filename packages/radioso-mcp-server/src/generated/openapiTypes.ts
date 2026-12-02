@@ -4689,6 +4689,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/quality/audience-pulse/topics/{topicId}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List every question in a saved report's topic
+         * @description Pages through the topic's questions in the census run the saved report renders, the newest first, each with its answer status. reportGeneratedAt names the report the caller shows, by its generatedAt, so a page never mixes in a report saved since. A question is shown under the same rule the report's examples follow. Requires a browser dashboard session, workspace.quality.read and workspace.history.read; bearer/API authentication is intentionally not accepted.
+         */
+        get: operations["listAudiencePulseTopicQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/quality/audience-pulse/topics/{topicId}/dismissal": {
         parameters: {
             query?: never;
@@ -11504,6 +11524,27 @@ export interface components {
             occurrenceCount: number;
             answerCoverage?: components["schemas"]["AnswerCoverage"];
             answerStatus?: components["schemas"]["AudiencePulseAnswerStatus"];
+        };
+        AudiencePulseTopicQuestion: {
+            /** Format: uuid */
+            conversationId: string;
+            /** Format: uuid */
+            messageId: string;
+            /** @description The words the visitor typed. For a message with photos, never the readings of them; empty when they sent photos alone. */
+            question: string;
+            /** @description The photos the question's message carried; 0 when it carried none. */
+            questionPhotoCount: number;
+            /** Format: date-time */
+            askedAt: string;
+            answerStatus: components["schemas"]["AudiencePulseAnswerStatus"];
+        };
+        AudiencePulseTopicQuestionPage: {
+            /** @description The topic's questions on this page, the newest first. A question its conversation no longer shows to a report is left out, so a page can hold fewer than `limit`, or none. */
+            questions: components["schemas"]["AudiencePulseTopicQuestion"][];
+            /** @description The topic's members in the census run the saved report renders. A deleted question leaves the topic; one left out of a page still counts. */
+            total: number;
+            /** @description The `offset` of the next page, past every member this page covered; null after the last member. */
+            nextOffset: number | null;
         };
         AudiencePulseEvidenceAnchorRequest: {
             /** Format: uuid */
@@ -33448,6 +33489,77 @@ export interface operations {
             };
             /** @description Exact source was not found in the selected workspace conversation */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listAudiencePulseTopicQuestions: {
+        parameters: {
+            query: {
+                reportGeneratedAt: string;
+                offset?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                topicId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the topic's questions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudiencePulseTopicQuestionPage"];
+                };
+            };
+            /** @description Malformed topic id or page */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.read or workspace.history.read */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT: the saved report is the one named and does not show this topic */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description AUDIENCE_PULSE_REPORT_CHANGED: there is no saved report, or it is not the one reportGeneratedAt names. AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS: the saved report shows the topic but keeps no list of its questions; a refresh writes one */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

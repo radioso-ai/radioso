@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { hasPendingKeptImage } from "../../src/modules/documents/domain/documentImageCandidates.js";
+import { hasPendingKeptImage, listedImageStatuses } from "../../src/modules/documents/domain/documentImageCandidates.js";
 import type {
   CapturableDocumentImage,
   DocumentImageCandidateWriter,
@@ -84,12 +84,13 @@ export class InMemoryDocumentImageRows implements DocumentImageCandidateWriter, 
           && other.status === "stored" && other.sha256 === row.sha256)
         .map((other) => other.documentId)).size)
       : 0;
-    return this.forDocument(input.documentId)
+    const images = this.forDocument(input.documentId)
       .filter((row) => row.workspaceId === input.workspaceId)
       .map((row) => ({
-        id: row.id, role: row.role, status: row.status, alt: row.alt, caption: row.caption, width: row.width, height: row.height,
-        sourceUrl: row.sourceUrl, sharedDocumentCount: sharing(row),
+        id: row.id, role: row.role, status: row.status, position: row.position, alt: row.alt, caption: row.caption, width: row.width,
+        height: row.height, sourceUrl: row.sourceUrl, sharedDocumentCount: sharing(row),
       }));
+    return listedImageStatuses(images).map(({ position: _position, ...image }) => image);
   }
 
   async hasImages(documentId: string): Promise<boolean> {

@@ -65,7 +65,7 @@ export const createDocumentImageCapture = (input: {
   return {
     candidates: { recordCandidates: (candidate) => queue.recordCandidates(candidate) },
     stage: {
-      capture: (job) => capture.capture(job),
+      capture: (job, attempt) => capture.capture(job, attempt),
       afterRevisionPublished: (job) => queue.afterRevisionPublished(job),
       sweepReleased: () => capture.sweepReleased(),
     },

@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   embeddedImageSource,
   isEmbeddedImageSource,
+  listedImageStatuses,
   placeDocumentImages,
+  unfinishedKeptImages,
 } from "../../../src/modules/documents/domain/documentImageCandidates.js";
 
 const CONTENT = [
@@ -172,5 +174,40 @@ describe("placeDocumentImages", () => {
 
       expect(image?.textOffset).toBe(CONTENT.indexOf("Gentians on the ridge"));
     });
+  });
+});
+
+describe("the per-document image limit", () => {
+  const imagesWith = (statuses: Array<"pending" | "stored" | "skipped">) =>
+    statuses.map((status, position) => ({ id: `image-${position}`, position, status }));
+
+  it("lists a pending image past the first twelve the document keeps as over the limit, a skipped one holding no place", () => {
+    const images = imagesWith([
+      ...Array.from({ length: 11 }, () => "stored" as const),
+      "skipped",
+      "pending",
+      "stored",
+      "pending",
+      "pending",
+    ]);
+
+    expect(listedImageStatuses(images).map((image) => image.status)).toEqual([
+      ...Array.from({ length: 11 }, () => "stored"),
+      "skipped",
+      "pending",
+      "stored",
+      "over_limit",
+      "over_limit",
+    ]);
+  });
+
+  it("finds the pending images a run left among those the document keeps, counting only stored ones before them", () => {
+    const busy = imagesWith(["stored", "pending", ...Array.from({ length: 11 }, () => "stored" as const), "pending"]);
+    const full = imagesWith([...Array.from({ length: 12 }, () => "stored" as const), "pending", "pending"]);
+    const unreached = imagesWith(["stored", "pending", "pending", "skipped"]);
+
+    expect(unfinishedKeptImages(busy).map((image) => image.id)).toEqual(["image-1"]);
+    expect(unfinishedKeptImages(full)).toEqual([]);
+    expect(unfinishedKeptImages(unreached).map((image) => image.id)).toEqual(["image-1", "image-2"]);
   });
 });

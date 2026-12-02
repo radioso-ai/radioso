@@ -10,11 +10,12 @@ import { mergePageReadings } from "../../../src/modules/documents/domain/pageRea
 import { encodeDocumentImage } from "../../../src/modules/documents/infra/documentImageCodec.js";
 import {
   DocumentImageCaptureService,
+  type DocumentImageEncoder,
   type DocumentImageFetcher,
 } from "../../../src/modules/documents/services/documentImageCaptureService.js";
 import { UploadedFileImages } from "../../../src/modules/documents/services/uploadedFileImages.js";
 import { MetricsRegistry } from "../../../src/shared/observability/metrics/metricsRegistry.js";
-import { buildDocx, buildPdf } from "../../support/documentFileFixtures.js";
+import { buildDocx, buildPdf, flatRgb } from "../../support/documentFileFixtures.js";
 import { InMemoryDocumentStorage } from "../../support/fakes.js";
 import { InMemoryDocumentImageRows } from "../../support/inMemoryDocumentImageRows.js";
 
@@ -99,6 +100,8 @@ const setup = async (options: {
   markdown?: string;
   responses?: Record<string, Buffer>;
   readImages?: ConstructorParameters<typeof UploadedFileImages>[0]["readImages"];
+  encodeImage?: DocumentImageEncoder;
+  now?: () => number;
 }) => {
   const rows = new InMemoryDocumentImageRows();
   const storage = new InMemoryDocumentStorage();
@@ -138,9 +141,10 @@ const setup = async (options: {
     },
     storage,
     fetchImage,
-    encodeImage: encodeDocumentImage,
+    encodeImage: options.encodeImage ?? encodeDocumentImage,
     uploadedFiles: new UploadedFileImages({ storage, images: rows, readImages: options.readImages }),
     metrics,
+    now: options.now,
   });
   const captured = (outcome: string, source: string) => {
     const rendered = metrics.renderPrometheus();
@@ -158,7 +162,7 @@ describe("capturing the pictures an uploaded file carries", () => {
       filename: "guide.docx", mimeType: DOCX, cutAt: "Edelweiss grows",
     });
 
-    await expect(service.capture(job)).resolves.toBe("completed");
+    await expect(service.capture(job, { lastAttempt: false })).resolves.toBe("completed");
 
     expect(rows.forDocument(DOCUMENT_ID).map((row) => ({
       sourceUrl: row.sourceUrl, role: row.role, status: row.status, chunkId: row.chunkId, alt: row.alt, caption: row.caption, width: row.width,
@@ -176,7 +180,7 @@ describe("capturing the pictures an uploaded file carries", () => {
       file: guide({ "media/image1.png": ridge, "media/image2.jpeg": ledge }),
       filename: "guide.docx", mimeType: DOCX, cutAt: "Edelweiss grows",
     });
-    await service.capture(job);
+    await service.capture(job, { lastAttempt: false });
     const [kept] = rows.forDocument(DOCUMENT_ID);
     const before = imageObjects();
 
@@ -186,7 +190,7 @@ describe("capturing the pictures an uploaded file carries", () => {
     });
     document.sourceStorageGeneration = replaced.generation ?? null;
     document.markdownContent = (await parseDocument({ buffer: guide({ "media/image1.png": ridge }, false), filename: "guide.docx", mimeType: DOCX })).markdown;
-    await service.capture(job);
+    await service.capture(job, { lastAttempt: false });
 
     expect(rows.forDocument(DOCUMENT_ID).map((row) => [row.id, row.status])).toEqual([[kept?.id, "stored"]]);
     expect(rows.byUrl(`embedded:${sha256(ledge)}`)?.documentId).toBeNull();
@@ -199,7 +203,7 @@ describe("capturing the pictures an uploaded file carries", () => {
       filename: "guide.docx", mimeType: DOCX,
     });
 
-    await expect(service.capture(job)).resolves.toBe("completed");
+    await expect(service.capture(job, { lastAttempt: false })).resolves.toBe("completed");
 
     expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["skipped", "skipped"]);
     expect(captured("unsupported_type", "docx")).toBe(true);
@@ -216,7 +220,7 @@ describe("capturing the pictures an uploaded file carries", () => {
     }]);
     const { service, rows, captured } = await setup({ file, filename: "flowers.pdf", mimeType: "application/pdf", cutAt: "Gentians open" });
 
-    await service.capture(job);
+    await service.capture(job, { lastAttempt: false });
 
     const [image] = rows.forDocument(DOCUMENT_ID);
     expect(image).toMatchObject({ role: "inline", status: "stored", chunkId: "chunk-b", width: 400, height: 300 });
@@ -246,7 +250,7 @@ describe("capturing the pictures an uploaded file carries", () => {
     });
     const { service, rows } = await setup({ file, filename: "flowers.pdf", mimeType: "application/pdf", markdown, cutAt: "> A meadow of blue gentians" });
 
-    await service.capture(job);
+    await service.capture(job, { lastAttempt: false });
 
     const [image] = rows.forDocument(DOCUMENT_ID);
     expect(image).toMatchObject({ role: "inline", status: "stored", chunkId: "chunk-b", alt: "A meadow of blue gentians below the ridge." });
@@ -264,7 +268,7 @@ describe("capturing the pictures an uploaded file carries", () => {
       file, filename: "flowers.md", mimeType: "text/markdown", responses: { "https://cdn.example/gentians.png": ridge },
     });
 
-    await service.capture(job);
+    await service.capture(job, { lastAttempt: false });
 
     expect(fetched).toEqual(["https://cdn.example/gentians.png"]);
     expect(rows.forDocument(DOCUMENT_ID).map((row) => [row.sourceUrl, row.status, row.alt])).toEqual([
@@ -283,27 +287,87 @@ describe("capturing the pictures an uploaded file carries", () => {
         return cutShort ? { ...read, images: read.images.slice(0, 1), truncated: true } : read;
       },
     });
-    await service.capture(job);
+    await service.capture(job, { lastAttempt: false });
     cutShort = true;
 
-    await expect(service.capture(job)).resolves.toBe("completed");
+    await expect(service.capture(job, { lastAttempt: false })).resolves.toBe("completed");
 
     expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["stored", "stored"]);
   });
 
-  it("keeps a stored picture and leaves a new one pending when the file cannot be read", async () => {
-    const { service, rows, storage, document } = await setup({
+  it("keeps a stored picture and asks for another attempt for a new one when the file cannot be read, then skips it on the last", async () => {
+    const { service, rows, storage, document, captured } = await setup({
       file: guide({ "media/image1.png": ridge, "media/image2.jpeg": ledge }),
       filename: "guide.docx", mimeType: DOCX,
     });
-    await service.capture(job);
+    await service.capture(job, { lastAttempt: false });
     storage.objects.delete(document.sourceStorageObject);
     const [first] = rows.forDocument(DOCUMENT_ID);
     rows.seed({ workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, sourceUrl: `embedded:${"a".repeat(64)}`, role: "inline", position: 2 });
 
-    await expect(service.capture(job)).resolves.toBe("completed");
+    await expect(service.capture(job, { lastAttempt: false })).resolves.toBe("retry");
 
     expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["stored", "stored", "pending"]);
     expect(rows.forDocument(DOCUMENT_ID)[0]?.id).toBe(first?.id);
+
+    await expect(service.capture({ ...job, attemptCount: 3 }, { lastAttempt: true })).resolves.toBe("completed");
+
+    expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["stored", "stored", "skipped"]);
+    expect(captured("out_of_attempts", "docx")).toBe(true);
+  });
+
+  it("asks for another attempt while the codec is busy with a picture, then skips it on the last and gives its place to the next", async () => {
+    const pages = Array.from({ length: 13 }, (_value, index) => ({
+      text: `Meadow ${index + 1} of the valley, with its flowers in June.`,
+      images: [{ width: 400, height: 300, data: flatRgb(400, 300, 20 + index * 15), filter: "FlateDecode" as const }],
+    }));
+    let busyCalls = 0;
+    const { service, rows, captured } = await setup({
+      file: buildPdf(pages),
+      filename: "meadows.pdf", mimeType: "application/pdf",
+      encodeImage: async (bytes, options) => {
+        // The third picture the file carries (in reading order) finds the codec busy every time.
+        const { channels } = await sharp(bytes).stats();
+        if (Math.round(channels[0]?.mean ?? 0) === 50) {
+          busyCalls += 1;
+          return { kind: "refused", reason: "busy" };
+        }
+        return encodeDocumentImage(bytes, options);
+      },
+    });
+
+    await expect(service.capture(job, { lastAttempt: false })).resolves.toBe("retry");
+    expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual([
+      "stored", "stored", "pending", ...Array.from({ length: 10 }, () => "stored"),
+    ]);
+
+    await expect(service.capture({ ...job, attemptCount: 3 }, { lastAttempt: true })).resolves.toBe("completed");
+
+    expect(busyCalls).toBe(2);
+    expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual([
+      "stored", "stored", "skipped", ...Array.from({ length: 10 }, () => "stored"),
+    ]);
+    expect(captured("busy", "pdf")).toBe(true);
+    expect(captured("out_of_attempts", "pdf")).toBe(true);
+  });
+
+  it("skips on the last attempt the pictures the job's time ran out before, so none stays pending", async () => {
+    let clock = 0;
+    const { service, rows } = await setup({
+      file: guide({ "media/image1.png": ridge, "media/image2.jpeg": ledge }),
+      filename: "guide.docx", mimeType: DOCX,
+      // Each reading of the clock after the start is past the job's capture budget.
+      now: () => {
+        clock += 200_000;
+        return clock;
+      },
+    });
+
+    await expect(service.capture(job, { lastAttempt: false })).resolves.toBe("retry");
+    expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["pending", "pending"]);
+
+    await expect(service.capture({ ...job, attemptCount: 3 }, { lastAttempt: true })).resolves.toBe("completed");
+
+    expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["skipped", "skipped"]);
   });
 });

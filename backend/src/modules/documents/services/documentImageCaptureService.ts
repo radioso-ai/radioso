@@ -13,10 +13,11 @@ import {
   type CapturableDocumentImage,
   type DocumentImageCaptureStore,
   type DocumentImageRendition,
+  type DocumentImageStatus,
   type ReleasedDocumentImageStore,
 } from "../contracts/documentImages.js";
 import type { DocumentStoragePort } from "../contracts/storage.js";
-import { isEmbeddedImageSource } from "../domain/documentImageCandidates.js";
+import { isEmbeddedImageSource, unfinishedKeptImages } from "../domain/documentImageCandidates.js";
 import type { UploadedDocumentFile, UploadedFileImages, UploadedFilePictures } from "./uploadedFileImages.js";
 
 /** One job's share of the worker's lease: images not reached by then wait for the next capture. */
@@ -41,7 +42,11 @@ export type EncodedDocumentImage =
 /** Decodes under the codec's guard and re-encodes to the stored widths, refusing an image under the floor. */
 export type DocumentImageEncoder = (bytes: Buffer, options: { minShortSidePx: number }) => Promise<EncodedDocumentImage>;
 
-/** What became of one image. `timeout`, `unreachable` and `busy` leave it pending for the next capture. */
+/**
+ * What became of one image. `timeout`, `unreachable` and `busy` leave it pending for the next
+ * capture; `over_limit` is one past the images the document keeps, left unfetched; `out_of_attempts`
+ * is an uploaded file's picture skipped because the job's last attempt still left it pending.
+ */
 type CaptureOutcome =
   | "stored"
   | "reused"
@@ -52,7 +57,15 @@ type CaptureOutcome =
   | "timeout"
   | "decode_error"
   | "unreachable"
-  | "busy";
+  | "busy"
+  | "over_limit"
+  | "out_of_attempts";
+
+/** What one image's capture did, and the row's status after it. */
+interface CaptureResult {
+  outcome: CaptureOutcome;
+  status: DocumentImageStatus;
+}
 
 const RETRIED_OUTCOMES = new Set<CaptureOutcome>(["timeout", "unreachable", "busy"]);
 
@@ -126,17 +139,22 @@ const embeddedBytes = (upload: UploadedFilePictures | null, sourceUrl: string): 
  * from the file), re-encodes it, stores the copies and fills its row, anchored to the published
  * chunks. A stored image whose
  * source has not changed is reused. A failed image never fails the job: an image capture will not
- * keep is marked skipped, one that may work next time stays pending. It also sweeps the images that
- * deleted documents and re-syncs released.
+ * keep is marked skipped, one that may work next time stays pending. A page's pending picture waits
+ * for the next sync; an uploaded file has none, so its job asks for another attempt (`retry`), and
+ * on the last one skips what is still pending. It also sweeps the images that deleted documents and
+ * re-syncs released.
  */
 export class DocumentImageCaptureService {
   constructor(private readonly deps: CaptureDependencies) {}
 
-  async capture(job: DocumentProcessingJobRecord): Promise<"completed" | "stale" | "deleted"> {
+  async capture(
+    job: DocumentProcessingJobRecord,
+    attempt: { lastAttempt: boolean },
+  ): Promise<"completed" | "retry" | "stale" | "deleted"> {
     return traceOperation({
       name: "document.images.capture",
       attributes: { "radioso.workspace_id": job.workspaceId, "radioso.document_id": job.documentId, "document.revision": job.documentRevision },
-      run: () => this.captureDocument(job),
+      run: () => this.captureDocument(job, attempt),
       resultAttributes: (outcome) => ({ "document.images.outcome": outcome }),
     });
   }
@@ -159,7 +177,10 @@ export class DocumentImageCaptureService {
     }
   }
 
-  private async captureDocument(job: DocumentProcessingJobRecord): Promise<"completed" | "stale" | "deleted"> {
+  private async captureDocument(
+    job: DocumentProcessingJobRecord,
+    attempt: { lastAttempt: boolean },
+  ): Promise<"completed" | "retry" | "stale" | "deleted"> {
     const now = this.deps.now ?? Date.now;
     const startedAt = now();
     const document = await this.deps.documents.findByIdAndWorkspaceId(job.documentId, job.workspaceId);
@@ -170,26 +191,58 @@ export class DocumentImageCaptureService {
     const chunks = images.some((image) => image.role === "inline")
       ? await this.deps.chunks.listSummariesForDocument({ documentId: job.documentId, workspaceId: job.workspaceId })
       : [];
-    let kept = 0;
-    for (const image of images) {
-      if (image.status === "skipped") continue;
-      if (kept >= MAX_STORED_IMAGES_PER_DOCUMENT) {
-        if (image.status === "stored") await this.deleteCopies(await this.deps.images.resetToPending(image.id));
-        continue;
-      }
-      if (now() - startedAt > CAPTURE_BUDGET_MS) break;
-      const outcome = await this.captureImage(job, image, anchorChunk(chunks, image), upload);
-      if (outcome === "stored" || outcome === "reused" || (image.status === "stored" && RETRIED_OUTCOMES.has(outcome))) kept += 1;
+    const count = (image: CapturableDocumentImage, outcome: CaptureOutcome): void => {
       this.deps.metrics?.incrementCounter("document_image_capture_total", {
         help: "Images named by documents' content that capture fetched, by where they came from and what became of them",
         labels: { source: captureSourceLabel(document.metadata, image, upload), outcome },
       });
+    };
+    const settled = images.map((image) => ({ ...image }));
+    let kept = 0;
+    for (const image of settled) {
+      if (image.status === "skipped") continue;
+      if (kept >= MAX_STORED_IMAGES_PER_DOCUMENT) {
+        if (image.status === "stored") await this.deleteCopies(await this.deps.images.resetToPending(image.id));
+        image.status = "pending";
+        count(image, "over_limit");
+        continue;
+      }
+      if (now() - startedAt > CAPTURE_BUDGET_MS) break;
+      const result = await this.captureImage(job, image, anchorChunk(chunks, image), upload);
+      image.status = result.status;
+      if (result.status === "stored") kept += 1;
+      count(image, result.outcome);
     }
     this.deps.metrics?.observeHistogram("document_image_capture_duration_seconds", {
       help: "Time one document's image capture took, fetches and re-encoding included",
       value: (now() - startedAt) / 1000,
       buckets: [0.5, 1, 2.5, 5, 10, 30, 60, 150],
     });
+    return upload ? this.settleUpload(job, attempt, settled, count) : "completed";
+  }
+
+  /**
+   * An upload's pictures are captured once per published revision, so no later sync comes for one
+   * this run left pending among those the document keeps: the job asks for another attempt, and on
+   * its last one skips it, which also frees its place for a picture past the limit next time.
+   */
+  private async settleUpload(
+    job: DocumentProcessingJobRecord,
+    attempt: { lastAttempt: boolean },
+    images: readonly CapturableDocumentImage[],
+    count: (image: CapturableDocumentImage, outcome: CaptureOutcome) => void,
+  ): Promise<"completed" | "retry"> {
+    const unfinished = unfinishedKeptImages(images);
+    if (unfinished.length === 0) return "completed";
+    if (!attempt.lastAttempt) return "retry";
+    for (const image of unfinished) {
+      await this.deleteCopies(await this.deps.images.markSkipped(image.id));
+      count(image, "out_of_attempts");
+    }
+    this.deps.logger?.warn(
+      { workspaceId: job.workspaceId, documentId: job.documentId, jobId: job.id, attemptCount: job.attemptCount, skippedImageCount: unfinished.length },
+      "An uploaded file's pictures were still pending after the capture job's last attempt; they are skipped",
+    );
     return "completed";
   }
 
@@ -198,10 +251,10 @@ export class DocumentImageCaptureService {
     image: CapturableDocumentImage,
     chunkId: string | null,
     upload: UploadedFilePictures | null,
-  ): Promise<CaptureOutcome> {
-    const keepStored = async (outcome: CaptureOutcome): Promise<CaptureOutcome> => {
+  ): Promise<CaptureResult> {
+    const keepStored = async (outcome: CaptureOutcome): Promise<CaptureResult> => {
       await this.deps.images.reanchor({ id: image.id, chunkId });
-      return outcome;
+      return { outcome, status: "stored" };
     };
     const fetched = isEmbeddedImageSource(image.sourceUrl)
       ? embeddedBytes(upload, image.sourceUrl)
@@ -242,15 +295,14 @@ export class DocumentImageCaptureService {
       renditions,
     });
     if (!marked) await this.deleteCopies(renditions);
-    return "stored";
+    return { outcome: "stored", status: "stored" };
   }
 
-  /** A refusal that may pass next time leaves the image pending; any other marks it skipped and drops its copies. */
-  private async refuse(image: CapturableDocumentImage, outcome: CaptureOutcome): Promise<CaptureOutcome> {
-    if (!RETRIED_OUTCOMES.has(outcome)) {
-      await this.deleteCopies(await this.deps.images.markSkipped(image.id));
-    }
-    return outcome;
+  /** A refusal that may pass next time leaves the image as it is; any other marks it skipped and drops its copies. */
+  private async refuse(image: CapturableDocumentImage, outcome: CaptureOutcome): Promise<CaptureResult> {
+    if (RETRIED_OUTCOMES.has(outcome)) return { outcome, status: image.status };
+    await this.deleteCopies(await this.deps.images.markSkipped(image.id));
+    return { outcome, status: "skipped" };
   }
 
   /** True when every copy is gone. Elsewhere best effort: a copy left behind is swept with its workspace. */

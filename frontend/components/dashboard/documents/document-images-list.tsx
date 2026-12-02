@@ -15,11 +15,13 @@ const roleLabel = (image: DocumentImage): string => (image.siteWide ? 'Site-wide
 const WAITING_LABEL: Record<Exclude<DocumentImage['status'], 'stored'>, string> = {
   pending: 'Not fetched yet',
   skipped: 'Not kept',
+  over_limit: 'Over the picture limit',
 }
 
 /**
  * The pictures captured from a document's content, the ones an agent with reply cards on can show
- * beside an answer. A stored image shows its thumbnail; one that is waiting or was not kept says so.
+ * beside an answer. A stored image shows its thumbnail; one that is waiting, was not kept, or is
+ * past the document's limit says so.
  */
 export function DocumentImagesList({ images }: { images: DocumentImage[] }) {
   if (images.length === 0) return null

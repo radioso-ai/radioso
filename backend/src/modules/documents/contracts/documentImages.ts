@@ -5,7 +5,8 @@ export const DOCUMENT_IMAGE_RENDITION_WIDTHS = [320, 640] as const;
 
 /**
  * A document keeps at most this many images, the first its content names that capture does not
- * skip; the rest wait, pending and unfetched, for a place to free up.
+ * skip; the rest wait, pending and unfetched, for a place to free up, and its detail lists them as
+ * `over_limit`.
  */
 export const MAX_STORED_IMAGES_PER_DOCUMENT = 12;
 
@@ -114,8 +115,18 @@ export interface DocumentImageCandidateWriter {
   }): Promise<{ captureNeeded: boolean }>;
 }
 
-/** `skipped` is an image capture will not keep (too small, unreadable, refused); it is never shown and never fetched again. */
+/**
+ * A row's status. `skipped` is an image capture will not keep (too small, unreadable, refused, or an
+ * uploaded file's picture still pending after the capture job's last attempt); it is never shown and
+ * never fetched again.
+ */
 export type DocumentImageStatus = "pending" | "stored" | "skipped";
+
+/**
+ * An image's status as a document's detail lists it: a pending image past the ones the document keeps
+ * is `over_limit`, so `pending` always means capture will fetch it.
+ */
+export type ListedDocumentImageStatus = DocumentImageStatus | "over_limit";
 
 /** One stored copy of an image, as the row lists it. */
 export interface DocumentImageRendition extends StoredDocumentObject {
@@ -168,7 +179,7 @@ export interface DocumentImageCaptureStore {
 export interface DocumentImageSummary {
   id: string;
   role: DocumentImageRole;
-  status: DocumentImageStatus;
+  status: ListedDocumentImageStatus;
   alt: string;
   caption: string | null;
   /** The source's upright size; null until the image is stored. */

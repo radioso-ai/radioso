@@ -35,10 +35,12 @@ import {
  * The image stage of the worker: it captures a revision's images as their own `images` job, queues
  * that job once a vectorize job has published the chunks the images anchor to, and, once a minute on
  * the worker's tick, sweeps the stored copies of images whose document is gone. Queueing and
- * sweeping never throw.
+ * sweeping never throw. A capture that left pictures only another run can finish answers `retry`,
+ * and the worker runs it again after the retry delay; told it is the job's last attempt, it settles
+ * them instead.
  */
 export interface DocumentImageCaptureStage {
-  capture(job: DocumentProcessingJobRecord): Promise<"completed" | "stale" | "deleted">;
+  capture(job: DocumentProcessingJobRecord, attempt: { lastAttempt: boolean }): Promise<"completed" | "retry" | "stale" | "deleted">;
   afterRevisionPublished(job: DocumentProcessingJobRecord): Promise<void>;
   sweepReleased(): Promise<void>;
 }
@@ -49,7 +51,11 @@ const EMBEDDING_CLEANUP_INTERVAL_MS = 60_000;
 const RELEASED_IMAGE_SWEEP_INTERVAL_MS = 60_000;
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAYS_MS = [1_000, 5_000, 15_000] as const;
+const retryDelayMs = (attemptCount: number, fallbackMs: number): number =>
+  RETRY_DELAYS_MS[Math.min(attemptCount - 1, RETRY_DELAYS_MS.length - 1)] ?? fallbackMs;
 const CLAIM_EXPIRED_REASON = "claim_expired";
+// Structural code, not prose: an images job that left pictures for another attempt.
+const IMAGES_PENDING_REASON = "images_pending";
 // Structural failure code, not prose — a job whose claim expired after it had
 // already exhausted every attempt. Distinct from "claim_expired" (attempts
 // remain; the job is released back to the queue instead).
@@ -431,11 +437,14 @@ export class DocumentProcessingWorker {
           : job.kind === "enrich"
             ? await this.processingService.processEnrichment(job)
             : job.kind === "images"
-              ? await this.requireImageCapture().capture(job)
+              ? await this.requireImageCapture().capture(job, { lastAttempt: job.attemptCount >= MAX_ATTEMPTS })
               : await this.processingService.process(job);
         if (outcome === "continue") {
           await this.continueJob(job, Date.now() - startedAt);
-        } else if (outcome === "completed") {
+        } else if (outcome === "retry" && job.attemptCount < MAX_ATTEMPTS) {
+          await this.retryJobLater(job, Date.now() - startedAt);
+        } else if (outcome === "completed" || outcome === "retry") {
+          // A `retry` with no attempt left ends the job: the retries stay bounded whatever the stage answers.
           await this.markJobCompleted(job);
           // After completion, so a failure to queue capture can never send the vectorize job round again.
           if (job.kind === "vectorize") await this.imageCapture?.afterRevisionPublished(job);
@@ -477,6 +486,23 @@ export class DocumentProcessingWorker {
     await this.emitJobTelemetry("document.worker.job_continued", job, { durationMs, outcome: "continued" });
   }
 
+  /**
+   * A run that left work for another attempt goes back to the queue after the retry delay, spending
+   * the attempt it used, and is dispatched for then. A run that lost its claim leaves the job alone.
+   */
+  private async retryJobLater(job: DocumentProcessingJobRecord, durationMs: number): Promise<void> {
+    const nextAttemptAt = new Date(Date.now() + retryDelayMs(job.attemptCount, this.pollIntervalMs));
+    if (!(await this.jobRepository.retryLater(job, nextAttemptAt, IMAGES_PENDING_REASON))) return;
+    await this.jobDispatcher.dispatch({
+      jobId: job.id,
+      documentId: job.documentId,
+      workspaceId: job.workspaceId,
+      revision: job.documentRevision,
+      scheduleAt: nextAttemptAt,
+    });
+    await this.emitJobTelemetry("document.worker.job_retry_scheduled", job, { durationMs, outcome: "retry_scheduled" });
+  }
+
   private async handleFailure(job: DocumentProcessingJobRecord, error: unknown, durationMs: number): Promise<void> {
     const message = getProviderFailureReason(error);
     const isPermanent = isPermanentProviderFailure(error);
@@ -488,9 +514,7 @@ export class DocumentProcessingWorker {
 
     if (hasRetriesRemaining) {
       return traceActiveSpan("document.worker.job_failure", buildDocumentWorkerJobTraceAttributes(job), async () => {
-        const delayMs =
-          RETRY_DELAYS_MS[Math.min(job.attemptCount - 1, RETRY_DELAYS_MS.length - 1)] ?? this.pollIntervalMs;
-        const nextAttemptAt = new Date(Date.now() + delayMs);
+        const nextAttemptAt = new Date(Date.now() + retryDelayMs(job.attemptCount, this.pollIntervalMs));
         await this.jobRepository.reschedule(job.id, nextAttemptAt, message);
         // Enrich jobs run against an already-ready document; a retry must never
         // knock it back to "queued" — only the vectorize path owns document status.
@@ -884,7 +908,12 @@ export class DocumentProcessingWorker {
   }
 
   private async emitJobTelemetry(
-    eventType: "document.worker.job_completed" | "document.worker.job_failed" | "document.worker.job_skipped" | "document.worker.job_continued",
+    eventType:
+      | "document.worker.job_completed"
+      | "document.worker.job_failed"
+      | "document.worker.job_skipped"
+      | "document.worker.job_continued"
+      | "document.worker.job_retry_scheduled",
     job: DocumentProcessingJobRecord,
     input: {
       durationMs: number;

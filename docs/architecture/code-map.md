@@ -2082,9 +2082,13 @@ Primary internals:
   `frontend/components/dashboard/documents/document-images-list.tsx`
 - Document images (brief under "Document Images" in the module README):
   `domain/documentImageCandidates.ts` (which candidates a document keeps, placed
-  in its stored text), `services/documentImageCaptureQueue.ts` (records them and
-  queues the `images` follow-up job), `services/documentImageCaptureService.ts`
-  (the job: fetch, re-encode, store, anchor, and the sweep of released images),
+  in its stored text, and `imageLimitPlaces`, the 12-picture walk capture, the
+  listing's `over_limit` and the queue all share),
+  `services/documentImageCaptureQueue.ts` (records them,
+  queues the `images` follow-up job, and gives a new upload revision's skipped
+  pictures a fresh chance), `services/documentImageCaptureService.ts`
+  (the job: fetch, re-encode, store, anchor, an upload's `retry` within the job's
+  three attempts, and the sweep of released images),
   `services/uploadedFileImages.ts` (an uploaded DOCX, PDF or Markdown file's pictures,
   read from the stored upload and recorded under `embedded:<sha256>` keys or their
   linked address), `infra/documentImageCodec.ts`; wired by

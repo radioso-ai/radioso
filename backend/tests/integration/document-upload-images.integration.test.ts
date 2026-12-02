@@ -24,7 +24,7 @@ import {
 } from "../../src/modules/documents/composition.js";
 import { Database } from "../../src/shared/infra/database.js";
 import { createLogger } from "../../src/shared/observability/logger.js";
-import { buildDocx } from "../support/documentFileFixtures.js";
+import { buildDocx, buildPdf, flatRgb } from "../support/documentFileFixtures.js";
 import { createAuditService, InMemoryDocumentStorage } from "../support/fakes.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
@@ -72,6 +72,8 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
     }),
   } as unknown as DocumentProcessingService;
 
+  /** The width of the picture the codec is busy for in every attempt, when a test sets one. */
+  let busyForWidth: number | null = null;
   const dispatcher = new NoopDocumentJobDispatcher();
   const imports = new DocumentImportService(documents, createAuditService(), storage);
   const queue = new DocumentImageCaptureQueue({ images, jobs, dispatcher, documents, logger });
@@ -82,7 +84,9 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
     storage,
     // An uploaded DOCX names no address: nothing is fetched.
     fetchImage: async () => ({ kind: "failed", reason: "blocked" }),
-    encodeImage: encodeDocumentImage,
+    encodeImage: async (bytes, options) => busyForWidth !== null && (await sharp(bytes).metadata()).width === busyForWidth
+      ? { kind: "refused", reason: "busy" }
+      : encodeDocumentImage(bytes, options),
     uploadedFiles: new UploadedFileImages({ storage, images, logger }),
     logger,
   });
@@ -90,7 +94,7 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
     documents, jobs, processingService, createAuditService(), logger, 1_000, dispatcher, 300_000,
     undefined, undefined, undefined, undefined, undefined, undefined, createNoopWorkspaceInvalidationPublisher(),
     {
-      capture: (job) => capture.capture(job),
+      capture: (job, attempt) => capture.capture(job, attempt),
       afterRevisionPublished: (job) => queue.afterRevisionPublished(job),
       sweepReleased: () => capture.sweepReleased(),
     },
@@ -174,5 +178,57 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
     expect(offer?.promptSection).toContain("Figure 1: Gentians in June");
     expect(offer?.promptSection).toContain("Edelweiss on a ledge");
     expect(JSON.stringify(offer?.schemaExtension)).toContain("present");
+  });
+
+  /** A field guide of one page per picture, each picture its own colour so each is its own image; the passage the chunks are cut at sits halfway. */
+  const fieldGuide = (pictures: number, widthOf: (index: number) => number = () => 400): Buffer => buildPdf(
+    Array.from({ length: pictures }, (_unused, index) => ({
+      text: index === Math.floor(pictures / 2) ? `${SECOND_PASSAGE} on page ${index + 1}.` : `Meadow ${index + 1} above the tree line, in flower by June.`,
+      images: [{ width: widthOf(index), height: 300, data: flatRgb(widthOf(index), 300, 20 + index * 12), filter: "FlateDecode" as const }],
+    })),
+  );
+
+  const jobOf = (documentId: string) => database.query<{ status: string; attempt_count: number }>(
+    "SELECT status, attempt_count FROM document_processing_jobs WHERE document_id = $1 AND kind = 'images'",
+    [documentId],
+  );
+
+  it("keeps twelve of a PDF's fourteen pictures and lists the other two as over the limit, not pending", async () => {
+    const { documentId } = await imports.importDocument({ workspaceId, filename: "field-guide.pdf", mimeType: "application/pdf", buffer: fieldGuide(14) });
+    await drainJobs();
+
+    const listed = await images.listForDocument({ workspaceId, documentId, sharedDocumentCountLimit: 6 });
+    expect(listed.map((image) => image.status)).toEqual([...Array.from({ length: 12 }, () => "stored"), "over_limit", "over_limit"]);
+    expect(listed.every((image) => /^embedded:[0-9a-f]{64}$/.test(image.sourceUrl))).toBe(true);
+    expect(await jobOf(documentId)).toEqual([{ status: "completed", attempt_count: 1 }]);
+  });
+
+  it("tries an upload's picture the codec is busy for again, skips it on the last attempt, and captures it when the file is processed again", async () => {
+    busyForWidth = 500;
+    let documentId = "";
+    try {
+      ({ documentId } = await imports.importDocument({
+        workspaceId, filename: "busy-field-guide.pdf", mimeType: "application/pdf", buffer: fieldGuide(14, (index) => (index === 2 ? 500 : 400)),
+      }));
+      await drainJobs();
+
+      const listed = await images.listForDocument({ workspaceId, documentId, sharedDocumentCountLimit: 6 });
+      expect(listed.map((image) => image.status)).toEqual([
+        "stored", "stored", "skipped", ...Array.from({ length: 10 }, () => "stored"), "over_limit",
+      ]);
+      expect(listed.some((image) => image.status === "pending")).toBe(false);
+      expect(await jobOf(documentId)).toEqual([{ status: "completed", attempt_count: 3 }]);
+    } finally {
+      busyForWidth = null;
+    }
+    const skipped = (await images.listForDocument({ workspaceId, documentId, sharedDocumentCountLimit: 6 }))[2];
+
+    // A reprocess publishes a new revision of the same file: the picture it skipped is tried again.
+    await documents.requeueAndQueue(documentId, workspaceId);
+    await drainJobs();
+
+    const reprocessed = await images.listForDocument({ workspaceId, documentId, sharedDocumentCountLimit: 6 });
+    expect(reprocessed[2]).toMatchObject({ id: skipped?.id, status: "stored", width: 500 });
+    expect(reprocessed.map((image) => image.status)).toEqual([...Array.from({ length: 12 }, () => "stored"), "over_limit", "over_limit"]);
   });
 });

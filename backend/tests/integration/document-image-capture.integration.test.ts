@@ -116,7 +116,7 @@ describeIntegration("document image capture, from a crawled page to an answer's 
     documents, jobs, processingService, createAuditService(), logger, 1_000, dispatcher, 300_000,
     undefined, undefined, undefined, undefined, undefined, undefined, createNoopWorkspaceInvalidationPublisher(),
     {
-      capture: (job) => capture.capture(job),
+      capture: (job, attempt) => capture.capture(job, attempt),
       afterRevisionPublished: (job) => queue.afterRevisionPublished(job),
       sweepReleased: () => capture.sweepReleased(),
     },

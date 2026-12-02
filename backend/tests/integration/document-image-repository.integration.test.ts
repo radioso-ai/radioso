@@ -39,7 +39,7 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     documentId: string;
     workspaceId: string;
     role: "primary" | "inline";
-    status: "pending" | "stored";
+    status: "pending" | "stored" | "skipped";
     position: number;
     chunkId?: string | null;
     sourceUrl: string;
@@ -257,6 +257,13 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     expect(skipped).toMatchObject({ status: "skipped", renditions: [], sha256: null });
     await expect(repository.markStored({ id: randomUUID(), chunkId: null, width: 1, height: 1, sha256: "x", sourceEtag: null, renditions: [rendition(320)] }))
       .resolves.toBe(false);
+
+    const otherSkipped = await insertImage({ documentId: otherDocumentId, workspaceId: otherWorkspaceId, role: "inline", status: "skipped", position: 0, sourceUrl: "https://shop.example/other.jpg" });
+    await repository.resetSkipped({ workspaceId, documentId });
+    const [again] = await repository.listForCapture({ workspaceId, documentId });
+    expect(again).toMatchObject({ id, status: "pending", renditions: [] });
+    const [untouched] = await repository.listForCapture({ workspaceId: otherWorkspaceId, documentId: otherDocumentId });
+    expect(untouched).toMatchObject({ id: otherSkipped, status: "skipped" });
   });
 
   it("never stores or re-anchors an image its document released, and sends a released one it could not sweep to the back", async () => {

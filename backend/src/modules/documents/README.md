@@ -89,7 +89,10 @@ imports from `services/` or `infra/`.
   `primary` image is the one its metadata names; an `inline` one sits in its text,
   anchored to a chunk. A row is `pending` until its renditions, re-encoded at each
   of `DOCUMENT_IMAGE_RENDITION_WIDTHS`, are written, then `stored`; `skipped` is
-  one capture will not keep. Only stored rows of a live document are read.
+  one capture will not keep. `listForDocument` lists a pending row met once 12
+  stored ones come before it as `over_limit` (`listedImageStatuses`), so a
+  listed `pending` is always one capture will fetch. Only stored rows of a live
+  document are read.
   `listStoredForEvidence` gives retrieval the stored images of an answer's
   documents and chunks, with how many documents in the workspace share each
   primary, never where the bytes live; `findServable` gives the public image
@@ -112,8 +115,10 @@ Job kinds: `vectorize` makes a revision queryable; `enrich` and `images` are
 its follow-ups, claimed after vectorize and embedding-profile work and never
 touching the document's status. A follow-up is created through
 `ensureFollowUpJob`, once per revision and kind; an `images` job that finished
-is queued again when the content names new images. The message payload stays
-`{ jobId }`: the worker reads the kind from the row.
+is queued again when the content names new images, and one whose capture
+answers `retry` goes back to the queue after the retry delay, within the job's
+three attempts. The message payload stays `{ jobId }`: the worker reads the
+kind from the row.
 
 A vectorize job's terminal write records its revision's workspace event in the
 same transaction: `document.processed` when the job completes, from the normal
@@ -163,6 +168,9 @@ Ingestion records the images a document's content names; the worker captures the
   one or still has one it keeps pending (`hasPendingKeptImage`: the first
   `MAX_STORED_IMAGES_PER_DOCUMENT` that are not skipped), so a timeout, a busy
   codec or a spent budget is retried on the next sync.
+  For an upload whose type carries pictures, each published revision first
+  puts its skipped images back to `pending` (`resetSkipped`), so a reprocess
+  judges them again; a page's skipped images stay skipped.
 - `services/documentImageCaptureService.ts` runs the `images` job: for an
   upload it first records the file's pictures, then it fetches each image
   through `fetchPublicBytes` (public addresses only, every redirect re-checked,
@@ -174,7 +182,21 @@ Ingestion records the images a document's content names; the worker captures the
   workspace's documents folder, and anchors an inline image to the chunk whose
   offsets hold it. Images under 200 px on the short side, unreadable types and
   refused addresses are `skipped`; a timeout leaves the row `pending`. A
-  document keeps at most 12 images. A failed image never fails the job.
+  document keeps at most 12 images: walking them in document order, capture
+  fetches an image while fewer than 12 are stored, and leaves every one after
+  that `pending` and unfetched (outcome `over_limit`, counted on every run), until
+  one of the 12 is released or skipped. `imageLimitPlaces` in
+  `domain/documentImageCandidates.ts` is that walk; capture, `hasPendingKeptImage`,
+  `unfinishedKeptImages` and the listing all use it. A failed image never fails
+  the job.
+- A page's pending image waits for the next sync. An upload has none, so when a
+  run leaves one of the images its document keeps pending
+  (`unfinishedKeptImages`: a timeout, a busy codec, a file it could not read,
+  or the 150 s budget) capture answers `retry`, and the worker reschedules the
+  job with its retry delays (1 s, then 5 s), spending the attempt. The worker
+  tells capture when a run is the job's last attempt (`lastAttempt`, the third);
+  that run skips what is still pending (outcome `out_of_attempts`), which frees
+  its place for an image past the limit.
 - A deleted document releases its images (`document_id` turns NULL), so they
   stop being served at once, and `markStored` and `reanchor` leave a released
   row alone (capture then deletes the copies it wrote). Once a minute, on the
@@ -186,7 +208,8 @@ Ingestion records the images a document's content names; the worker captures the
   `app/composition/workspaceDeletion.ts`), and its storage purge takes the
   copies.
 - `getDocument` lists the document's images (`DocumentImageListing`) with
-  their role, status and `siteWide` (retrieval's banner rule, as an answer
+  their role, listed status (`pending`, `stored`, `skipped` or `over_limit`) and
+  `siteWide` (retrieval's banner rule, as an answer
   applies it), and the public image route's address of each stored copy,
   which composition adds (`addressedDocumentImageListing` over
   `DocumentImageRows`).
@@ -197,10 +220,13 @@ Ingestion records the images a document's content names; the worker captures the
   `(workspace_id, role, sha256)` covers `document_id`.
 - Observability: `document_image_capture_total{source, outcome}` (`source`
   is `crawler_metadata`, `crawler_inline`, `wordpress_featured`,
-  `wordpress_inline`, `docx`, `pdf` or `markdown`),
-  `document_image_capture_duration_seconds`, and the `document.images.capture`
-  span under `document.worker.job`. Logs carry ids only, never addresses, alt
-  text or bytes.
+  `wordpress_inline`, `docx`, `pdf` or `markdown`; `outcome` includes
+  `over_limit`, counted on every capture run, and `out_of_attempts`),
+  `document_image_capture_duration_seconds`, the `document.images.capture`
+  span under `document.worker.job` (outcome `completed`, `retry`, `stale` or
+  `deleted`), the `document.worker.job_retry_scheduled` telemetry event, and a
+  warning with the count when a last attempt skips an upload's images. Logs
+  carry ids only, never addresses, alt text or bytes.
 
 ## PDF Page Reading
 

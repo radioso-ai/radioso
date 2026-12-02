@@ -2,6 +2,7 @@ import {
   MAX_STORED_IMAGES_PER_DOCUMENT,
   type DocumentImageCandidate,
   type DocumentImageStatus,
+  type ListedDocumentImageStatus,
   type PlacedDocumentImage,
 } from "../contracts/documentImages.js";
 import { figureAnchorFor, readFigureAnchors } from "./pageReading/figureMarkers.js";
@@ -146,14 +147,68 @@ export const placeDocumentImages = (input: {
   });
 };
 
+/** A document's image as its limit counts it: its place in document order and its row's status. */
+interface LimitedImage {
+  position: number;
+  status: DocumentImageStatus;
+}
+
 /**
- * Whether capture still has work among a document's images: one it keeps (within the first
- * `MAX_STORED_IMAGES_PER_DOCUMENT` in document order that are not skipped) that is pending, because
+ * Where an image stands against the per-document limit: `held` is a stored image holding one of the
+ * places, `admitted` a pending one capture fetches, `over_limit` any image met once every place is
+ * held, and `skipped` one that holds none.
+ */
+type ImageLimitPlace = "held" | "admitted" | "over_limit" | "skipped";
+
+/**
+ * Each image's place, in the order given, by the walk capture makes: in document order, a stored
+ * image holds a place while fewer than `MAX_STORED_IMAGES_PER_DOCUMENT` are held, a pending one met
+ * while a place is left is fetched, and every image met after that is over the limit. Capture walks
+ * the statuses it has settled so far; a document's detail and the decision to queue capture walk the
+ * rows as they are, so the three never disagree.
+ */
+export const imageLimitPlaces = (images: readonly LimitedImage[]): ImageLimitPlace[] => {
+  const places = new Array<ImageLimitPlace>(images.length);
+  let held = 0;
+  const inDocumentOrder = images.map((image, index) => ({ image, index })).sort((left, right) => left.image.position - right.image.position);
+  for (const { image, index } of inDocumentOrder) {
+    if (image.status === "skipped") {
+      places[index] = "skipped";
+    } else if (held >= MAX_STORED_IMAGES_PER_DOCUMENT) {
+      places[index] = "over_limit";
+    } else if (image.status === "stored") {
+      held += 1;
+      places[index] = "held";
+    } else {
+      places[index] = "admitted";
+    }
+  }
+  return places;
+};
+
+/**
+ * Whether capture still has work among a document's images: a pending one it would fetch, because
  * it is new, its last fetch timed out, the codec was busy, or the job's budget ran out first.
  */
-export const hasPendingKeptImage = (images: readonly { position: number; status: DocumentImageStatus }[]): boolean =>
-  [...images]
-    .sort((left, right) => left.position - right.position)
-    .filter((image) => image.status !== "skipped")
-    .slice(0, MAX_STORED_IMAGES_PER_DOCUMENT)
-    .some((image) => image.status === "pending");
+export const hasPendingKeptImage = (images: readonly LimitedImage[]): boolean => imageLimitPlaces(images).includes("admitted");
+
+/**
+ * Each image with its status as a document's detail lists it, in the order given: a pending image
+ * past the limit is `over_limit`, unfetched until a place frees up.
+ */
+export const listedImageStatuses = <T extends LimitedImage>(
+  images: readonly T[],
+): Array<Omit<T, "status"> & { status: ListedDocumentImageStatus }> => {
+  const places = imageLimitPlaces(images);
+  return images.map((image, index) => (image.status === "pending" && places[index] === "over_limit" ? { ...image, status: "over_limit" as const } : image));
+};
+
+/**
+ * The pending images a capture run left that capture would still fetch, once the run has settled
+ * the rest. With these skipped, none is left for a capture to fetch, and what stays pending is over
+ * the limit.
+ */
+export const unfinishedKeptImages = <T extends LimitedImage>(images: readonly T[]): T[] => {
+  const places = imageLimitPlaces(images);
+  return images.filter((_image, index) => places[index] === "admitted");
+};

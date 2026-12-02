@@ -18,7 +18,7 @@ import type {
   StoredDocumentImageRef,
 } from "../contracts/documentImages.js";
 import type { StoredDocumentObject } from "../contracts/storage.js";
-import { hasPendingKeptImage } from "../domain/documentImageCandidates.js";
+import { hasPendingKeptImage, listedImageStatuses } from "../domain/documentImageCandidates.js";
 
 const isRendition = (value: unknown): value is Record<string, unknown> & { width: number; bucket: string; objectPath: string; sizeBytes: number } => {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -210,18 +210,19 @@ export class DocumentImageRepository implements
   async listForDocument(input: { workspaceId: string; documentId: string; sharedDocumentCountLimit: number }): Promise<ListedDocumentImage[]> {
     const rows = await this.db
       .selectFrom("document_images as image")
-      .select(["image.id", "image.role", "image.status", "image.alt", "image.caption", "image.width", "image.height", "image.source_url"])
+      .select(["image.id", "image.role", "image.status", "image.position", "image.alt", "image.caption", "image.width", "image.height", "image.source_url"])
       .select(sharedDocumentCount(input.sharedDocumentCountLimit))
       .where("image.workspace_id", "=", input.workspaceId)
       .where("image.document_id", "=", input.documentId)
       .orderBy("image.position")
       .execute();
-    return rows.flatMap((row) => !isRole(row.role) || !isStatus(row.status)
+    const images = rows.flatMap((row) => !isRole(row.role) || !isStatus(row.status)
       ? []
       : [{
           id: row.id,
           role: row.role,
           status: row.status,
+          position: row.position,
           alt: row.alt,
           caption: row.caption,
           width: row.width,
@@ -229,6 +230,7 @@ export class DocumentImageRepository implements
           sourceUrl: row.source_url,
           sharedDocumentCount: Number(row.shared_document_count),
         }]);
+    return listedImageStatuses(images).map(({ position: _position, ...image }) => image);
   }
 
   async hasImages(documentId: string): Promise<boolean> {
@@ -308,6 +310,16 @@ export class DocumentImageRepository implements
 
   async resetToPending(id: string): Promise<DocumentImageRendition[]> {
     return this.clearCopies(id, "pending");
+  }
+
+  async resetSkipped(input: { workspaceId: string; documentId: string }): Promise<void> {
+    await this.db
+      .updateTable("document_images")
+      .set({ status: "pending", updated_at: currentTimestamp() })
+      .where("workspace_id", "=", input.workspaceId)
+      .where("document_id", "=", input.documentId)
+      .where("status", "=", "skipped")
+      .execute();
   }
 
   async listReleased(limit: number): Promise<Array<{ id: string; renditions: DocumentImageRendition[] }>> {

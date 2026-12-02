@@ -68,6 +68,10 @@ test("a document lists the pictures its content named, with a thumbnail for each
             id: "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d", role: "inline", status: "skipped", alt: "", caption: null, width: null, height: null,
             sourceUrl: "https://track.shop.example/pixel.gif", siteWide: false,
           },
+          {
+            id: "0b2c3d4e-5f6a-4b7c-8d9e-1f2a3b4c5d6e", role: "inline", status: "over_limit", alt: "The north face", caption: null,
+            width: null, height: null, sourceUrl: "https://cdn.shop.example/guides/north-face.jpg", siteWide: false,
+          },
         ],
       },
     },
@@ -83,5 +87,6 @@ test("a document lists the pictures its content named, with a thumbnail for each
   await expect(images.getByText("Main picture")).toHaveCount(1);
   await expect(images.getByText("Site-wide, not shown")).toBeVisible();
   await expect(images.getByText("Not kept")).toBeVisible();
-  await expect(images.getByText("In the text")).toBeVisible();
+  await expect(images.getByText("Over the picture limit")).toBeVisible();
+  await expect(images.getByText("In the text")).toHaveCount(2);
 });

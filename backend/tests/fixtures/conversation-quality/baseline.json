@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T13:06:16.966Z",
+  "generatedAt": "2026-12-02T19:12:49.389Z",
   "passThreshold": 1,
   "cases": {
     "directive-refund-empathy": {
@@ -516,6 +516,16 @@
       "status": "pass",
       "passRate": 1,
       "samples": 5
+    },
+    "pdf-figure-marked-option-over-shown-value": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "pdf-figure-sparse-table-in-poster": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
     }
   }
 }

@@ -1,4 +1,5 @@
 import { request, type ErrorResponse } from './api-client'
+import { visibleMessageLabel } from './visitor-image-input'
 import type { components } from '../../typescript-sdk/src/generated/types'
 
 type ApiSchemas = components['schemas']
@@ -63,6 +64,25 @@ export interface AudiencePulseThemeEvidence {
   /** Absent only for an example from a report saved before answer coverage was recorded. */
   answerStatus?: ApiSchemas['AudiencePulseAnswerStatus']
 }
+
+/** The visitor question a conversation opens on: an example, or a row of a topic's full list. */
+export type AudiencePulseQuestionAnchor = Pick<AudiencePulseThemeEvidence, 'conversationId' | 'messageId'>
+
+/** One of a topic's questions in its full list, the newest first. */
+export type AudiencePulseTopicQuestion = ApiSchemas['AudiencePulseTopicQuestion']
+
+/**
+ * A page of a topic's questions. `nextOffset` counts the topic's members, not the questions on the
+ * page: a page can hold fewer than asked for, even none, and still have a next one.
+ */
+export type AudiencePulseTopicQuestionPage = ApiSchemas['AudiencePulseTopicQuestionPage']
+
+/** The saved report shows the topic but keeps no list of its questions; a refresh writes one. */
+export const AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS = 'AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS'
+/** The saved report is no longer the one the page shows. */
+export const AUDIENCE_PULSE_REPORT_CHANGED = 'AUDIENCE_PULSE_REPORT_CHANGED'
+/** The saved report has no such topic: the page's report and the saved one no longer agree. */
+export const AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT = 'AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT'
 
 export interface AudiencePulseTheme {
   id: string
@@ -173,6 +193,15 @@ export interface AudiencePulseEvidenceAnchorResponse {
   conversationId: string
   source: AudiencePulseEvidenceAnchorSource
   nextAssistant: AudiencePulseEvidenceAnchorNextAssistant | null
+}
+
+/**
+ * The text of a message in the evidence window a conversation opens on: a visitor's message is the
+ * words they typed with a short count of the photos that came with them (the window carries no
+ * photo to render, and never the readings), and a reply is its content.
+ */
+export function evidenceAnchorContent(message: { content: string; photoCount?: number }): string {
+  return message.photoCount ? visibleMessageLabel({ text: message.content, photoCount: message.photoCount }) : message.content
 }
 
 export type AudiencePulseReadResponse =
@@ -291,6 +320,24 @@ export const audiencePulseApi = {
     await request<void>(
       `${BASE_PATH}/topics/${encodeURIComponent(input.topicId)}/drafts`,
       { method: 'POST', body: JSON.stringify({ documentId: input.documentId }) },
+      { withSession: true },
+    )
+  },
+
+  /** A page of a topic's questions, the newest first. */
+  /** `reportGeneratedAt` is the shown report's `generatedAt`: the list is read from that report only. */
+  async listTopicQuestions(input: {
+    topicId: string
+    reportGeneratedAt: string
+    offset: number
+    limit?: number
+    signal?: AbortSignal
+  }): Promise<AudiencePulseTopicQuestionPage> {
+    const query = new URLSearchParams({ reportGeneratedAt: input.reportGeneratedAt, offset: String(input.offset) })
+    if (input.limit !== undefined) query.set('limit', String(input.limit))
+    return request<AudiencePulseTopicQuestionPage>(
+      `${BASE_PATH}/topics/${encodeURIComponent(input.topicId)}/questions?${query.toString()}`,
+      { method: 'GET', signal: input.signal },
       { withSession: true },
     )
   },

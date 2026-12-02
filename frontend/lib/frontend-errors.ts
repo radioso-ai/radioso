@@ -64,6 +64,7 @@ export const sanitizeFrontendErrorPath = (path: string | undefined): string | un
     .replace(/^\/invite\/[^/]+/u, '/invite/[token]')
     .replace(/^\/chat\/[^/]+/u, '/chat/[token]')
     .replace(/^\/embed\/[^/]+/u, '/embed/[token]')
+    .replace(/^\/pulse\/[^/]+/u, '/pulse/[token]')
     .replace(/^\/account\/[^/]+/u, '/account/[accountId]')
     .replace(/^\/w\/[^/]+/u, '/w/[workspaceKey]')
     .slice(0, 256)

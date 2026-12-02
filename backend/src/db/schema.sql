@@ -1328,6 +1328,31 @@ CREATE TABLE public.assistant_answer_triage_transitions (
 
 
 --
+-- Name: audience_pulse_shares; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.audience_pulse_shares (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    created_by_user_id uuid,
+    token_hash text NOT NULL,
+    token_hint text NOT NULL,
+    brand_agent_id uuid,
+    snapshot jsonb NOT NULL,
+    report_generated_at timestamp with time zone NOT NULL,
+    summary_included boolean NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    view_count integer DEFAULT 0 NOT NULL,
+    last_viewed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT audience_pulse_shares_check CHECK ((expires_at > created_at)),
+    CONSTRAINT audience_pulse_shares_token_hint_check CHECK ((char_length(token_hint) = 4)),
+    CONSTRAINT audience_pulse_shares_view_count_check CHECK ((view_count >= 0))
+);
+
+
+--
 -- Name: audience_pulse_snapshots; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5596,6 +5621,22 @@ ALTER TABLE ONLY public.assistant_answer_triage_transitions
 
 
 --
+-- Name: audience_pulse_shares audience_pulse_shares_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_shares
+    ADD CONSTRAINT audience_pulse_shares_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: audience_pulse_shares audience_pulse_shares_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_shares
+    ADD CONSTRAINT audience_pulse_shares_token_hash_key UNIQUE (token_hash);
+
+
+--
 -- Name: audience_pulse_snapshots audience_pulse_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7466,6 +7507,27 @@ CREATE INDEX answer_coverage_reaction_traces_assessment_idx ON public.answer_cov
 --
 
 CREATE INDEX approval_resume_effect_decisions_created_at_idx ON public.approval_resume_effect_decisions USING btree (created_at);
+
+
+--
+-- Name: audience_pulse_shares_brand_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audience_pulse_shares_brand_agent_idx ON public.audience_pulse_shares USING btree (brand_agent_id) WHERE (brand_agent_id IS NOT NULL);
+
+
+--
+-- Name: audience_pulse_shares_created_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audience_pulse_shares_created_by_idx ON public.audience_pulse_shares USING btree (created_by_user_id) WHERE (created_by_user_id IS NOT NULL);
+
+
+--
+-- Name: audience_pulse_shares_workspace_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audience_pulse_shares_workspace_live_idx ON public.audience_pulse_shares USING btree (workspace_id, created_at DESC) WHERE (revoked_at IS NULL);
 
 
 --
@@ -12050,6 +12112,30 @@ ALTER TABLE ONLY public.assistant_answer_triage
 
 ALTER TABLE ONLY public.assistant_answer_triage
     ADD CONSTRAINT assistant_answer_triage_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: audience_pulse_shares audience_pulse_shares_brand_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_shares
+    ADD CONSTRAINT audience_pulse_shares_brand_agent_id_fkey FOREIGN KEY (brand_agent_id) REFERENCES public.agents(id) ON DELETE SET NULL;
+
+
+--
+-- Name: audience_pulse_shares audience_pulse_shares_created_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_shares
+    ADD CONSTRAINT audience_pulse_shares_created_by_user_id_fkey FOREIGN KEY (created_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: audience_pulse_shares audience_pulse_shares_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_shares
+    ADD CONSTRAINT audience_pulse_shares_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

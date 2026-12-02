@@ -28,6 +28,19 @@ export type AudiencePulseQuestionOutcome = Pick<
   reference: Pick<AudiencePulseEvidenceReference, "conversationId">;
 };
 
+/**
+ * One question as a list of them shows it: the words a person reads of it, when it was asked, and
+ * the text-free outcome its answer status is read from.
+ */
+export type AudiencePulseQuestionRecord = Omit<AudiencePulseQuestionOutcome, "reference"> & {
+  conversationId: string;
+  messageId: string;
+  /** For a message with photos, the words typed beside them. */
+  question: string;
+  questionPhotoCount: number;
+  askedAt: Date;
+};
+
 export interface AudiencePulsePromptEvidenceReference extends AudiencePulseEvidenceReference {
   evidenceId: string;
 }
@@ -110,6 +123,23 @@ export interface AudiencePulseHistorySource {
     conversationId: string;
     messageId: string;
   }): Promise<AudiencePulseEvidenceAnchor | null>;
+}
+
+/**
+ * Chat's read of saved questions by id, for listing a topic's questions. Implemented beside
+ * {@link AudiencePulseHistorySource} by the same chat-owned adapter, under the same rules.
+ */
+export interface AudiencePulseQuestionSource {
+  /**
+   * Questions by message id, keyed by it. The eligibility and reauthorization `rehydrate()` applies
+   * decide what is returned, so a message a report would not show is absent from the map; the
+   * classification `read()` applies pairs each with its answer before `analysisEnd`.
+   */
+  readQuestions(input: {
+    workspaceId: string;
+    messageIds: readonly string[];
+    analysisEnd: Date;
+  }): Promise<Map<string, AudiencePulseQuestionRecord>>;
 }
 
 export type { AudiencePulseEvidence, AudiencePulseWeeklyVolume } from "../domain/report.js";

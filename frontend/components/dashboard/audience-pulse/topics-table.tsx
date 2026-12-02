@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, ChevronRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { AudiencePulseThemeEvidence } from '@/lib/api-audience-pulse'
+import type { AudiencePulseQuestionAnchor } from '@/lib/api-audience-pulse'
 import {
   filterTopicRows,
   formatCount,
@@ -158,6 +158,7 @@ function TopicTableRow({
   largestQuestionCount,
   expanded,
   onToggle,
+  reportGeneratedAt,
   onOpenConversation,
   draftControl,
 }: {
@@ -165,7 +166,8 @@ function TopicTableRow({
   largestQuestionCount: number
   expanded: boolean
   onToggle: () => void
-  onOpenConversation: (evidence: AudiencePulseThemeEvidence) => void
+  reportGeneratedAt: string
+  onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
   draftControl: ReactNode
 }) {
   const { theme } = row
@@ -214,6 +216,7 @@ function TopicTableRow({
             <TopicDetail
               id={detailId}
               theme={theme}
+              reportGeneratedAt={reportGeneratedAt}
               onOpenConversation={onOpenConversation}
               draftControl={draftControl}
             />
@@ -257,6 +260,7 @@ export function TopicsTable({
   newCount,
   stoppedCount,
   previousGeneratedAt,
+  reportGeneratedAt,
   state,
   onStateChange,
   onOpenConversation,
@@ -269,9 +273,11 @@ export function TopicsTable({
   newCount: number
   stoppedCount: number
   previousGeneratedAt: string | null
+  /** The shown report's `generatedAt`, which names the report a topic's full list is read from. */
+  reportGeneratedAt: string
   state: TopicsTableState
   onStateChange: (next: TopicsTableState) => void
-  onOpenConversation: (evidence: AudiencePulseThemeEvidence) => void
+  onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
   draftControlFor: (topicId: string) => ReactNode
 }) {
   const [sort, setSort] = useState<TopicSort>({ key: 'questions', direction: 'desc' })
@@ -335,6 +341,7 @@ export function TopicsTable({
                   ...state,
                   expandedTopicId: state.expandedTopicId === row.theme.id ? null : row.theme.id,
                 })}
+                reportGeneratedAt={reportGeneratedAt}
                 onOpenConversation={onOpenConversation}
                 draftControl={row.inQueue ? draftControlFor(row.theme.id) : null}
               />

@@ -1,3 +1,4 @@
+import type { AudiencePulseShareSnapshot } from "@/lib/api-audience-pulse-shares";
 import type {
   AudiencePulseAnswerSummary,
   AudiencePulseContentGap,
@@ -5,6 +6,7 @@ import type {
   AudiencePulseRecommendation,
   AudiencePulseTheme,
   AudiencePulseThemeEvidence,
+  AudiencePulseTopicQuestion,
 } from "@/lib/api-audience-pulse";
 
 /*
@@ -382,3 +384,62 @@ export const quietReport: AudiencePulseHydratedReport = reportFor({
   ],
   dissolved: ["Summer timetable"],
 });
+
+/** What the public share endpoint returns for the busy report: the allow-listed fields, no evidence. */
+export const sharedSnapshot: AudiencePulseShareSnapshot = {
+  version: 1,
+  brand: { name: "Lotus Yoga Studio", hasLogo: true },
+  period: busyReport.period,
+  generatedAt: busyReport.generatedAt,
+  isFirstCensus: busyReport.isFirstCensus,
+  coverage: busyReport.coverage,
+  unclassifiedQuestionCount: busyReport.unclassifiedQuestionCount,
+  weeklyVolume: busyReport.weeklyVolume,
+  summary: busyReport.summary,
+  themes: busyReport.themes.map((theme) => ({
+    id: theme.id,
+    title: theme.title,
+    memberCount: theme.memberCount,
+    previousMemberCount: theme.previousMemberCount,
+    previousShare: theme.previousShare,
+    transition: theme.transition
+      ? { kind: theme.transition.kind, viaCentroidFallback: theme.transition.viaCentroidFallback }
+      : null,
+    share: theme.share,
+    distinctQuestionCount: theme.distinctQuestionCount,
+    weeklyPulse: theme.weeklyPulse,
+    grounding: theme.grounding,
+    answers: theme.answers,
+  })),
+  contentGaps: busyReport.contentGaps
+    .filter((gap) => !gap.dismissedAt)
+    .map(({ themeId, eligibleEvidenceCount, distinctConversationCount }) => ({
+      themeId,
+      eligibleEvidenceCount,
+      distinctConversationCount,
+    })),
+  totals: busyReport.totals,
+  dailyVolume: busyReport.dailyVolume,
+  previousPeriod: busyReport.previousPeriod,
+  channels: busyReport.channels,
+  previousGeneratedAt: busyReport.previousGeneratedAt,
+};
+
+const LIST_STATUSES: ExampleStatus[] = ["answered", "unanswered", "partial", "answered", "not_assessed"];
+
+/**
+ * A topic's full question list, the newest first: `count` questions a day apart, each in its own
+ * conversation, ending on `lastAskedAt`. Ids are stable per position so a test can name a row.
+ */
+export const topicQuestionList = (count: number, lastAskedAt = "2026-04-30T09:00:00.000Z"): AudiencePulseTopicQuestion[] =>
+  Array.from({ length: count }, (_, index) => {
+    const position = String(index + 1).padStart(12, "0");
+    return {
+      conversationId: `cccccccc-cccc-4ccc-8ccc-${position}`,
+      messageId: `ffffffff-ffff-4fff-8fff-${position}`,
+      question: `Refund question ${index + 1}`,
+      questionPhotoCount: 0,
+      askedAt: new Date(Date.parse(lastAskedAt) - index * DAY_MS).toISOString(),
+      answerStatus: LIST_STATUSES[index % LIST_STATUSES.length],
+    };
+  });

@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { Info } from 'lucide-react'
 
 import { UndoToast } from '@/components/dashboard/shared/undo-toast'
-import type { AudiencePulseHydratedReport, AudiencePulseThemeEvidence } from '@/lib/api-audience-pulse'
+import type { AudiencePulseHydratedReport, AudiencePulseQuestionAnchor } from '@/lib/api-audience-pulse'
 import type { AudiencePulseDraftSeed } from '@/lib/audience-pulse-draft-seed'
 import {
   answerSplit,
@@ -102,7 +102,7 @@ export function PulseReport({
   canStartDraft,
 }: {
   report: AudiencePulseHydratedReport
-  onOpenConversation: (evidence: AudiencePulseThemeEvidence) => void
+  onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
   onStartDraft: (seed: AudiencePulseDraftSeed) => void
   canStartDraft: boolean
 }) {
@@ -181,6 +181,7 @@ export function PulseReport({
         newCount={rows.filter((row) => row.comparison.kind === 'new').length}
         stoppedCount={report.dissolvedTopics.length}
         previousGeneratedAt={report.previousGeneratedAt ?? null}
+        reportGeneratedAt={report.generatedAt}
         state={tableState}
         onStateChange={setTableState}
         onOpenConversation={onOpenConversation}

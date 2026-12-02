@@ -10,6 +10,8 @@ import {
   AudiencePulseHydratedEvidence,
   AudiencePulsePromptEvidenceReference,
   type AudiencePulseQuestionOutcome,
+  type AudiencePulseQuestionRecord,
+  type AudiencePulseQuestionSource,
   type AudiencePulseWeeklyVolume,
 } from "../audiencePulse/contracts/history.js";
 import { OPERATOR_TEST_SOURCE_CHANNELS } from "../../shared/domain/conversationSource.js";
@@ -65,6 +67,7 @@ interface RehydratedQuestionRow {
   role: "user" | "assistant" | "system";
   source: MessageSource | null;
   source_channel: string | null;
+  created_at: Date;
 }
 
 interface AudiencePulseAnchorMessageRow {
@@ -236,13 +239,24 @@ export const buildAudiencePulseEligibleQuestionContentQuery = (
   .orderBy("m.created_at", "asc")
   .orderBy("m.id", "asc");
 
+/**
+ * A message's stored timestamp, for ordering the messages after it. Postgres keeps microseconds
+ * and a JS Date only milliseconds, so a boundary taken from a row read back would let that very
+ * row count as coming after itself.
+ */
+const storedMessageCreatedAt = (db: Db, input: { workspaceId: string; messageId: string }) => db
+  .selectFrom("messages as boundary")
+  .select("boundary.created_at")
+  .where("boundary.workspace_id", "=", input.workspaceId)
+  .where("boundary.id", "=", input.messageId);
+
 /** One selected question gets at most its first relevant response boundary. */
 export const buildAudiencePulseQuestionAnswerQuery = (
   db: Db,
   input: {
     workspaceId: string;
     analysisEnd: Date;
-    question: Pick<AudiencePulseEligibleQuestionMetadataRow, "id" | "conversation_id" | "created_at">;
+    question: Pick<AudiencePulseEligibleQuestionMetadataRow, "id" | "conversation_id">;
   },
 ) => db
   .selectFrom("messages as m")
@@ -264,13 +278,13 @@ export const buildAudiencePulseQuestionAnswerQuery = (
   .where("m.conversation_id", "=", input.question.conversation_id)
   .where("m.role", "in", ["user", "assistant"])
   .where("m.created_at", "<", input.analysisEnd)
-  .where((eb) => eb.or([
-    eb("m.created_at", ">", input.question.created_at),
-    eb.and([
-      eb("m.created_at", "=", input.question.created_at),
-      eb("m.id", ">", input.question.id),
-    ]),
-  ]))
+  .where((eb) => {
+    const questionCreatedAt = storedMessageCreatedAt(db, { workspaceId: input.workspaceId, messageId: input.question.id });
+    return eb.or([
+      eb("m.created_at", ">", questionCreatedAt),
+      eb.and([eb("m.created_at", "=", questionCreatedAt), eb("m.id", ">", input.question.id)]),
+    ]);
+  })
   .orderBy("m.created_at", "asc")
   .orderBy("m.id", "asc")
   .limit(1);
@@ -314,7 +328,7 @@ export const buildAudiencePulseEvidenceAnchorNextAssistantQuery = (
   input: {
     workspaceId: string;
     conversationId: string;
-    source: Pick<AudiencePulseAnchorMessageRow, "id" | "created_at">;
+    source: Pick<AudiencePulseAnchorMessageRow, "id">;
   },
 ) => db
   .selectFrom("messages as m")
@@ -329,16 +343,43 @@ export const buildAudiencePulseEvidenceAnchorNextAssistantQuery = (
   .where("m.workspace_id", "=", input.workspaceId)
   .where("m.conversation_id", "=", input.conversationId)
   .where("m.role", "in", ["user", "assistant"])
-  .where((eb) => eb.or([
-    eb("m.created_at", ">", input.source.created_at),
-    eb.and([
-      eb("m.created_at", "=", input.source.created_at),
-      eb("m.id", ">", input.source.id),
-    ]),
-  ]))
+  .where((eb) => {
+    const sourceCreatedAt = storedMessageCreatedAt(db, { workspaceId: input.workspaceId, messageId: input.source.id });
+    return eb.or([
+      eb("m.created_at", ">", sourceCreatedAt),
+      eb.and([eb("m.created_at", "=", sourceCreatedAt), eb("m.id", ">", input.source.id)]),
+    ]);
+  })
   .orderBy("m.created_at", "asc")
   .orderBy("m.id", "asc")
   .limit(1);
+
+/** Saved questions by id, shown only once `isShownAudiencePulseQuestion` passes them. */
+const buildAudiencePulseQuestionsByIdQuery = (
+  db: Db,
+  input: { workspaceId: string; messageIds: readonly string[] },
+) => db
+  .selectFrom("messages as m")
+  .innerJoin("conversations as c", (join) =>
+    join.onRef("c.id", "=", "m.conversation_id").onRef("c.workspace_id", "=", "m.workspace_id"),
+  )
+  .select([
+    "m.id as id",
+    "m.conversation_id as conversation_id",
+    // A saved report shows a question, never analyses it: the words a person reads of it.
+    visibleQuestionColumns("m.content", "m.metadata_json").text.as("content"),
+    visibleQuestionColumns("m.content", "m.metadata_json").photoCount.as("photo_count"),
+    "m.role as role",
+    "m.source as source",
+    "c.source_channel as source_channel",
+    "m.created_at as created_at",
+  ])
+  .where("m.workspace_id", "=", input.workspaceId)
+  .where("m.id", "in", [...new Set(input.messageIds)]);
+
+/** Reauthorizes a saved question at read time: still a visitor's own words, from an end-user channel. */
+const isShownAudiencePulseQuestion = (row: RehydratedQuestionRow): boolean =>
+  row.role === "user" && isAudiencePulseCustomerSource(row.source) && isAudiencePulseEndUserChannel(row.source_channel);
 
 const AUDIENCE_PULSE_ANSWER_WINDOW_QUERY_CONCURRENCY = 8;
 
@@ -453,7 +494,7 @@ const presentAudiencePulseAnchorSource = (
  * Chat-owned persistence adapter. Audience Pulse consumes only this narrow source so
  * it cannot select message rows or reinterpret pairing/authorship rules itself.
  */
-export class PostgresAudiencePulseHistorySource implements AudiencePulseHistorySource {
+export class PostgresAudiencePulseHistorySource implements AudiencePulseHistorySource, AudiencePulseQuestionSource {
   constructor(
     private readonly db: Db,
     private readonly answerCoverageRepository?: Pick<AnswerCoverageRepositoryPort, "listByRequestMessageIds">,
@@ -593,30 +634,15 @@ export class PostgresAudiencePulseHistorySource implements AudiencePulseHistoryS
     references: AudiencePulsePromptEvidenceReference[];
   }): Promise<Map<string, AudiencePulseHydratedEvidence>> {
     if (input.references.length === 0) return new Map();
-    const messageIds = [...new Set(input.references.map((reference) => reference.messageId))];
-    const rows = await this.db
-      .selectFrom("messages as m")
-      .innerJoin("conversations as c", (join) =>
-        join.onRef("c.id", "=", "m.conversation_id").onRef("c.workspace_id", "=", "m.workspace_id"),
-      )
-      .select([
-        "m.id as id",
-        "m.conversation_id as conversation_id",
-        // A saved report shows a question, never analyses it: the words a person reads of it.
-        visibleQuestionColumns("m.content", "m.metadata_json").text.as("content"),
-        visibleQuestionColumns("m.content", "m.metadata_json").photoCount.as("photo_count"),
-        "m.role as role",
-        "m.source as source",
-        "c.source_channel as source_channel",
-      ])
-      .where("m.workspace_id", "=", input.workspaceId)
-      .where("m.id", "in", messageIds)
-      .execute() as RehydratedQuestionRow[];
+    const rows = await buildAudiencePulseQuestionsByIdQuery(this.db, {
+      workspaceId: input.workspaceId,
+      messageIds: input.references.map((reference) => reference.messageId),
+    }).execute() as RehydratedQuestionRow[];
     const rowBySource = new Map(rows.map((row) => [`${row.id}:${row.conversation_id}`, row]));
     const hydrated = new Map<string, AudiencePulseHydratedEvidence>();
     for (const reference of input.references) {
       const row = rowBySource.get(`${reference.messageId}:${reference.conversationId}`);
-      if (!row || row.role !== "user" || !isAudiencePulseCustomerSource(row.source) || !isAudiencePulseEndUserChannel(row.source_channel)) {
+      if (!row || !isShownAudiencePulseQuestion(row)) {
         continue;
       }
       hydrated.set(reference.evidenceId, {
@@ -628,6 +654,31 @@ export class PostgresAudiencePulseHistorySource implements AudiencePulseHistoryS
       });
     }
     return hydrated;
+  }
+
+  async readQuestions(input: {
+    workspaceId: string;
+    messageIds: readonly string[];
+    analysisEnd: Date;
+  }): Promise<Map<string, AudiencePulseQuestionRecord>> {
+    if (input.messageIds.length === 0) return new Map();
+    const rows = (await buildAudiencePulseQuestionsByIdQuery(this.db, input).execute() as RehydratedQuestionRow[])
+      .filter(isShownAudiencePulseQuestion);
+    if (rows.length === 0) return new Map();
+    const classifications = await this.classifyQuestions(input, rows);
+    return new Map(rows.map((row) => {
+      const { answerCoverage, ...classification } = classifications.get(row.id)!;
+      return [row.id, {
+        conversationId: row.conversation_id,
+        messageId: row.id,
+        question: row.content.slice(0, AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS),
+        questionPhotoCount: Number(row.photo_count),
+        askedAt: new Date(row.created_at),
+        ...classification,
+        // The verdict alone: a listed question never carries the request an assessment restates.
+        ...(answerCoverage ? { answerCoverage: textFreeAssessment(answerCoverage) } : {}),
+      }];
+    }));
   }
 
   async readEvidenceAnchor(input: {

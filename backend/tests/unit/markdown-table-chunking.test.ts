@@ -164,6 +164,68 @@ describe("Markdown tables in fixed-window chunking", () => {
   });
 });
 
+describe("Markdown tables inside a blockquote", () => {
+  const QUOTED_HEADER = "> | Vessel class | Harbour | Coastal |";
+  const QUOTED_SEPARATOR = "> | --- | --- | --- |";
+  const quotedRow = (index: number): string => `> | Vessel ${index} | Quick pulse ${index} | Long flash |`;
+  const figure = (rows: number): string => [
+    "<!-- figure 0123456789abcdef -->",
+    "> A workshop poster mapping vessel classes to beacon profiles.",
+    ">",
+    QUOTED_HEADER,
+    QUOTED_SEPARATOR,
+    ...Array.from({ length: rows }, (_, index) => quotedRow(index + 1)),
+    ">",
+    "> Beacons are tested every spring.",
+  ].join("\n");
+
+  it("finds a quoted table by its prefixed lines and stops at quoted text", () => {
+    const text = figure(2);
+
+    const [table, ...rest] = findMarkdownTables(text);
+
+    expect(rest).toEqual([]);
+    expect(table.headerBlock).toBe(`${QUOTED_HEADER}\n${QUOTED_SEPARATOR}`);
+    expect(table.rows.map((entry) => text.slice(entry.startOffset, entry.endOffset))).toEqual([quotedRow(1), quotedRow(2)]);
+    expect(text.slice(table.startOffset, table.endOffset)).toBe([QUOTED_HEADER, QUOTED_SEPARATOR, quotedRow(1), quotedRow(2)].join("\n"));
+  });
+
+  it("ends a quoted table at a line with a different or no prefix", () => {
+    for (const next of ["| Vessel 9 | x | y |", ">> | Vessel 9 | x | y |"]) {
+      const text = [QUOTED_HEADER, QUOTED_SEPARATOR, quotedRow(1), next].join("\n");
+      const [table] = findMarkdownTables(text);
+      expect(table.rows).toHaveLength(1);
+    }
+  });
+
+  it("keeps a quoted table that fits whole", async () => {
+    const text = figure(3);
+
+    const chunks = await chunk(text, 600);
+
+    expect(chunks.filter((entry) => entry.content.includes(QUOTED_HEADER))).toHaveLength(1);
+    expect(chunks.find((entry) => entry.content.includes(QUOTED_HEADER))?.content).toContain(quotedRow(3));
+  });
+
+  it("repeats the quoted header and separator on every continuation chunk", async () => {
+    const text = figure(40);
+
+    const chunks = await chunk(text, 300, 60);
+    const tableChunks = chunks.filter((entry) => entry.content.includes("| Vessel "));
+
+    expect(tableChunks.length).toBeGreaterThan(2);
+    for (const entry of tableChunks.slice(1)) {
+      expect(entry.content.startsWith(`${QUOTED_HEADER}\n${QUOTED_SEPARATOR}\n> | Vessel `)).toBe(true);
+      expect(entry.content.length).toBeLessThanOrEqual(300);
+    }
+    const seenRows = tableChunks.flatMap((entry) => entry.content.split("\n").filter((line) => /^> \| Vessel \d+ /.test(line)));
+    expect(seenRows).toEqual(Array.from({ length: 40 }, (_, index) => quotedRow(index + 1)));
+    expect(chunks.some((entry) => entry.content.includes("> Beacons are tested every spring."))).toBe(true);
+    expect(tableChunks.some((entry) => entry.content.split("\n").some((line) => line === "> Beacons are tested every spring."
+      && entry.content.indexOf(line) < entry.content.lastIndexOf("> | Vessel ")))).toBe(false);
+  });
+});
+
 describe("findMarkdownTables", () => {
   it("finds the header, separator, and rows of each table with their offsets", () => {
     const text = `Intro\n\n${tableOf(2)}\n\nOutro | with a pipe`;

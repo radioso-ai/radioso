@@ -54,6 +54,14 @@ const isSeparatorOf = (header: string, candidate: string): boolean => {
   return cells.length === splitCells(header).length && cells.every((cell) => SEPARATOR_CELL.test(cell));
 };
 
+const QUOTE_PREFIX = /^ {0,3}(?:> ?)+/;
+
+/** A line split into its blockquote depth (how many `>` open it) and the text after them. */
+const quoteParts = (line: string): { depth: number; body: string } => {
+  const prefix = QUOTE_PREFIX.exec(line)?.[0] ?? "";
+  return { depth: prefix.split(">").length - 1, body: line.slice(prefix.length) };
+};
+
 const splitLines = (text: string): Line[] => {
   const lines: Line[] = [];
   let startOffset = 0;
@@ -94,14 +102,27 @@ export const findMarkdownTables = (text: string): MarkdownTable[] => {
     }
 
     const separator = lines[index + 1];
-    if (!hasPipe(line.text) || !separator || !isSeparatorOf(line.text, separator.text)) {
+    const header = quoteParts(line.text);
+    const separatorParts = separator ? quoteParts(separator.text) : null;
+    if (
+      !hasPipe(header.body)
+      || !separator
+      || !separatorParts
+      || separatorParts.depth !== header.depth
+      || !isSeparatorOf(header.body, separatorParts.body)
+    ) {
       index += 1;
       continue;
     }
 
+    // A quoted table keeps its rows in the same blockquote: rows share its depth.
+    const isRow = (candidate: string): boolean => {
+      const parts = quoteParts(candidate);
+      return parts.depth === header.depth && parts.body.trim() !== "" && hasPipe(parts.body) && !BLOCK_OPENER.test(parts.body);
+    };
     const rows: MarkdownTableRow[] = [];
     let next = index + 2;
-    while (next < lines.length && lines[next].text.trim() !== "" && hasPipe(lines[next].text) && !BLOCK_OPENER.test(lines[next].text)) {
+    while (next < lines.length && isRow(lines[next].text)) {
       rows.push({ startOffset: lines[next].startOffset, endOffset: lines[next].endOffset });
       next += 1;
     }

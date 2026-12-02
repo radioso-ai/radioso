@@ -47,6 +47,7 @@ export const sanitizePageViewPathname = (pathname: string): string => {
     .replace(/^\/invite\/[^/]+/, '/invite/[token]')
     .replace(/^\/chat\/[^/]+/, '/chat/[token]')
     .replace(/^\/embed\/[^/]+/, '/embed/[token]')
+    .replace(/^\/pulse\/[^/]+/, '/pulse/[token]')
     .replace(/^\/account\/[^/]+/, '/account/[accountId]')
     .replace(/^\/w\/[^/]+/, '/w/[workspaceKey]')
 }

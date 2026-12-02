@@ -28,7 +28,7 @@ import {
 import type { AgentBrandingSettings } from '@/lib/api'
 import { disabledSendForeground } from '@/lib/public-chat-theme'
 
-const POWERED_BY_URL = 'https://radioso.ai'
+export const POWERED_BY_URL = 'https://radioso.ai'
 const POWERED_BY_LABEL = 'Radioso'
 
 const DEFAULT_ASSISTANT_AVATAR_URL = '/radioso-icon.svg'

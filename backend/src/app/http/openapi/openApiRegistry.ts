@@ -21,6 +21,7 @@ import { registerContextVariableSchemas } from "./schemas/contextVariableSchemas
 import { registerAgentWizardSchemas } from "./schemas/agentWizardSchemas.js";
 import { registerAgentStarterPackSchemas } from "./schemas/agentStarterPackSchemas.js";
 import { registerAudiencePulseSchemas } from "./schemas/audiencePulseSchemas.js";
+import { registerAudiencePulseShareSchemas } from "./schemas/audiencePulseShareSchemas.js";
 import { registerWorkspaceEventsSchemas } from "./schemas/workspaceEventsSchemas.js";
 
 type RouteParameterSchema = z.ZodObject | z.ZodPipe<z.ZodObject>;
@@ -279,6 +280,13 @@ export interface OpenApiSchemaCatalog {
   AudiencePulseRefreshStatusResponseSchema: z.ZodTypeAny;
   AudiencePulseTopicDraftLinkRequestSchema: z.ZodTypeAny;
   audiencePulseTopicParamsSchema: RouteParameterSchema;
+  AudiencePulseShareCreateRequestSchema: z.ZodTypeAny;
+  AudiencePulseShareCreateResponseSchema: z.ZodTypeAny;
+  AudiencePulseShareListResponseSchema: z.ZodTypeAny;
+  AudiencePulsePublicShareResponseSchema: z.ZodTypeAny;
+  AudiencePulsePublicShareQuerySchema: RouteParameterSchema;
+  AudiencePulsePublicShareParamsSchema: RouteParameterSchema;
+  audiencePulseShareParamsSchema: RouteParameterSchema;
   UsageTrendBucketSchema: z.ZodTypeAny;
   UsageTrendGranularitySchema: z.ZodTypeAny;
   UsageTrendsQuerySchema: RouteParameterSchema;
@@ -478,6 +486,7 @@ export const createOpenApiRegistry = () => {
   registerAgentWizardSchemas(registry, schemas);
   registerAgentStarterPackSchemas(registry, schemas);
   registerAudiencePulseSchemas(registry, schemas);
+  registerAudiencePulseShareSchemas(registry, schemas);
   registerWorkspaceEventsSchemas(registry, schemas);
 
   return {

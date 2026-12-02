@@ -130,6 +130,11 @@ const audiencePulseMaintenance = deferred(
 const audiencePulseQueueBookkeeping = permanent(
   "Permanent exclusion: operator UI bookkeeping for the Pulse queue. \"Not for us\" is the operator's own call on their audience, and a draft link is recorded by the dashboard after it creates a document; neither changes a count or the agent's behaviour.",
 );
+// Sharing a report publishes it outside the workspace. The disclosure is the operator's own call,
+// and the link's secret is shown once to its creator, so it must never pass through a transcript.
+const audiencePulseSharePublishing = permanent(
+  "Permanent exclusion: publishing a Pulse report outside the workspace is the operator's own disclosure decision, and the link's secret is shown once to its creator, so it must never pass through a Ray transcript; Ray reads the same figures through audience_topics.",
+);
 // `replay_eval_case` reaches this operation only through a case: it derives the snapshot from one
 // and never attaches the run. Replaying a bare snapshot, and replaying one *into* a case's record,
 // are still uncovered, so the operation stays on the ratchet rather than reading as done.
@@ -591,6 +596,11 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
     "restoreAudiencePulseTopic",
     "linkAudiencePulseTopicDraft",
   ], audiencePulseQueueBookkeeping),
+  ...coverage([
+    "createAudiencePulseShare",
+    "listAudiencePulseShares",
+    "revokeAudiencePulseShare",
+  ], audiencePulseSharePublishing),
   // Who is answerable to a waiting customer is the operator's decision. Ray reads the queue and
   // drafts a reply; the person holding the conversation claims and releases it.
   ...coverage([
@@ -634,6 +644,10 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
     // A reply block's image, loaded by the visitor's browser or a messaging provider from the
     // address on the block; the operator sees the same block in the conversation.
     "getPublicReplyImage",
+    // A shared Audience Pulse report and its brand logo, read unauthenticated by whoever holds
+    // the share link.
+    "getPublicAudiencePulseShare",
+    "getPublicAudiencePulseShareLogo",
   ], endUserSurface),
   createPublicVoiceSession: visitorVoiceSessionStart,
   reportPublicVoiceVendorConversation: visitorVoiceVendorConversationReport,

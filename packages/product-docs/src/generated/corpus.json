@@ -1,7 +1,7 @@
 {
   "generatedFrom": "docs-portal/content",
   "citationBase": "https://docs.radioso.ai",
-  "pageCount": 80,
+  "pageCount": 81,
   "pages": [
     {
       "slug": "api",
@@ -2289,6 +2289,47 @@
       ]
     },
     {
+      "slug": "operators/audience-pulse-sharing",
+      "url": "https://docs.radioso.ai/operators/audience-pulse-sharing",
+      "title": "Share an Audience Pulse report",
+      "description": "Create a public link to a frozen copy of an Audience Pulse report, choose how long it works, see who opened it, and turn it off.",
+      "section": "Operator guides",
+      "lastUpdated": "2026-12-02",
+      "intro": "A board, a client, or a teammate without a Radioso account sometimes needs to see what visitors are asking. Sharing turns the Audience Pulse report into a link anyone can open as a one-page report, with no sign-in.",
+      "sections": [
+        {
+          "id": "create-a-link",
+          "heading": "Create a link",
+          "body": "Owners and admins see a **Share** button on Audience Pulse once a report exists.\n\n1. Choose **Share**.\n2. Under **Link expires after**, pick 7, 30, or 90 days. 30 days is selected by default.\n3. Choose **Create link**, then copy the link.\n\nThe full link appears once. The dialog says \"Copy it now. The full link isn't shown again.\" After you close it, the list of active links shows only the last four characters of each link, so create a new link if you lose one.\n\nSharing publishes the latest saved report. It never starts a refresh, so the link shows the same figures you saw on screen."
+        },
+        {
+          "id": "what-a-visitor-to-the-link-sees",
+          "heading": "What a visitor to the link sees",
+          "body": "The link opens a read-only page titled Audience Pulse, with your agent's name and logo when it has one. It holds:\n\n* headline figures for the period;\n* the answer split;\n* **Top topics**, with each topic's question count, share, change, and trend;\n* **By channel**;\n* **Content to write**, listing topics by title with how many questions back them;\n* **How this is counted**, a short explanation with the coverage numbers;\n* a \"Made with Radioso\" footer, on every plan.\n\n**Save as PDF** at the top of the page opens the browser's print dialog with a print layout, so the report can be filed or emailed as a PDF. Pasting the link into a chat tool shows a preview card with the headline figures. Search engines are told not to index shared reports."
+        },
+        {
+          "id": "a-frozen-copy",
+          "heading": "A frozen copy",
+          "body": "A shared report is a copy of the report at the moment you created the link. Refreshing Audience Pulse afterwards does not change it. To share newer figures, create a new link.\n\nThe copy holds counts, topic names, and the written summary. It never holds visitor messages, example questions, or links to conversations.\n\nA privacy check reads the summary before it is shared. When the check flags the summary or cannot run, the link is created without it, and the dialog says \"The written summary was left out of this link.\" The figures and topics are unaffected."
+        },
+        {
+          "id": "manage-links",
+          "heading": "Manage links",
+          "body": "**Active links** in the Share dialog lists each live link with when it was created, when it expires, how many times it was opened, and when it was last opened. A workspace holds up to 20 active links; revoke one to make room for another.\n\nChoose **Revoke** next to a link and confirm to turn it off immediately. Anyone who opens a revoked or expired link sees \"This link has expired or was turned off\". Expired links drop out of the list on their own.\n\nViews count each time the report page loads. Link-preview fetches and the preview card image are not counted."
+        },
+        {
+          "id": "common-failure-modes",
+          "heading": "Common failure modes",
+          "body": "* **\"Refresh the report, then share it.\"** The saved report predates the topic grouping that sharing needs. Refresh Audience Pulse, then create the link.\n* **\"Too many links created. Try again later.\"** Link creation is limited to 10 per hour for each account in a workspace.\n* **No Share button.** The button shows for owners and admins, and only when a report is ready.\n* **A link shows \"expired or turned off\".** It passed its expiry date or someone revoked it. Create a new one."
+        },
+        {
+          "id": "read-next",
+          "heading": "Read next",
+          "body": "* [Deleting conversation data](https://docs.radioso.ai/operators/deleting-conversation-data) — what happens to shared reports when conversations are deleted.\n* [Visitor data](https://docs.radioso.ai/operators/visitor-data) — what Radioso stores about visitors."
+        }
+      ]
+    },
+    {
       "slug": "operators/billing-setup",
       "url": "https://docs.radioso.ai/operators/billing-setup",
       "title": "Billing setup",
@@ -2772,7 +2813,7 @@
         {
           "id": "what-is-kept",
           "heading": "What is kept",
-          "body": "A few records stay on purpose. None of them holds the conversation's content:\n\n* **A verified visitor's record.** It belongs to the customer, not to one conversation, so deleting their last conversation leaves it in place with a conversation count of zero. It stays the handle for a later [visitor deletion](#delete-a-visitor), which is what removes their customer-scoped context values.\n* **The billing ledger.** Usage events keep their token counts and lose the link to the conversation and its messages.\n* **The notice email cap.** The daily count of notice emails keeps its numbers, so deleting a conversation never hands its emails back to the day's budget.\n* **The Enterprise Edition reply quota.** The per-period counter keeps the conversation id and a count, so deleting conversations cannot reset a plan's quota.\n* **Routine consent records.** The proof of each consent a visitor gave or declined (the decision, the wording they saw, its language, the channel and the times) stays without the link to the message that carried it, so you can still show the consent was given or withdrawn. It follows the workspace's retention window from there.\n* **Operational audit events.** Events that name the conversation id with an outcome — a takeover, an approval, an email send — keep the id and the outcome codes.\n* **Audience Pulse topics.** Topic names and descriptions are written from many visitors' de-identified question summaries and checked for personal details, and topic sizes are counts. They stay. The Audience Pulse report itself quotes visitors' questions in its recommendations, so a report built on a deleted conversation is discarded; regenerate it from what remains.\n\nWhatsApp keeps one transport log per phone number, not per conversation, and the number's contact points at its latest conversation; a message after the conversation timeout starts a new conversation. Deleting a number's latest conversation therefore deletes the number's whole log, earlier conversations' entries included, and the [attribute values kept for the number](https://docs.radioso.ai/operators/context-variables#pushing-values). Deleting one of its earlier conversations leaves the log and the values until the latest one is deleted. Retention removes them the same way, when it removes the number's latest conversation. The log keeps each message for 90 days, and a [data subject request](https://docs.radioso.ai/operators/data-subject-requests#what-a-whatsapp-number-reaches) for the number erases the log and the values at once, with or without a conversation. For a photo the sender sent, the log keeps the message id, WhatsApp's media id and the caption; the photo itself is stored with the conversation and goes with it.\n\nTwo copies outside the conversation stay until their own lifecycle removes them:\n\n* A private test started with **Continue in test chat** holds its own copy of the thread. It goes when the agent or the workspace is deleted.\n* A Ray conversation that read the transcript keeps what Ray wrote about it until Ray's 90-day retention removes it."
+          "body": "A few records stay on purpose. None of them holds the conversation's content:\n\n* **A verified visitor's record.** It belongs to the customer, not to one conversation, so deleting their last conversation leaves it in place with a conversation count of zero. It stays the handle for a later [visitor deletion](#delete-a-visitor), which is what removes their customer-scoped context values.\n* **The billing ledger.** Usage events keep their token counts and lose the link to the conversation and its messages.\n* **The notice email cap.** The daily count of notice emails keeps its numbers, so deleting a conversation never hands its emails back to the day's budget.\n* **The Enterprise Edition reply quota.** The per-period counter keeps the conversation id and a count, so deleting conversations cannot reset a plan's quota.\n* **Routine consent records.** The proof of each consent a visitor gave or declined (the decision, the wording they saw, its language, the channel and the times) stays without the link to the message that carried it, so you can still show the consent was given or withdrawn. It follows the workspace's retention window from there.\n* **Operational audit events.** Events that name the conversation id with an outcome — a takeover, an approval, an email send — keep the id and the outcome codes.\n* **Audience Pulse topics.** Topic names and descriptions are written from many visitors' de-identified question summaries and checked for personal details, and topic sizes are counts. They stay. The Audience Pulse report itself quotes visitors' questions in its recommendations, so a report built on a deleted conversation is discarded; regenerate it from what remains. A [shared Audience Pulse report](https://docs.radioso.ai/operators/audience-pulse-sharing) holds only counts, topic names, and the summary, so deleting conversations does not change a shared copy. It stays until it expires or you revoke it.\n\nWhatsApp keeps one transport log per phone number, not per conversation, and the number's contact points at its latest conversation; a message after the conversation timeout starts a new conversation. Deleting a number's latest conversation therefore deletes the number's whole log, earlier conversations' entries included, and the [attribute values kept for the number](https://docs.radioso.ai/operators/context-variables#pushing-values). Deleting one of its earlier conversations leaves the log and the values until the latest one is deleted. Retention removes them the same way, when it removes the number's latest conversation. The log keeps each message for 90 days, and a [data subject request](https://docs.radioso.ai/operators/data-subject-requests#what-a-whatsapp-number-reaches) for the number erases the log and the values at once, with or without a conversation. For a photo the sender sent, the log keeps the message id, WhatsApp's media id and the caption; the photo itself is stored with the conversation and goes with it.\n\nTwo copies outside the conversation stay until their own lifecycle removes them:\n\n* A private test started with **Continue in test chat** holds its own copy of the thread. It goes when the agent or the workspace is deleted.\n* A Ray conversation that read the transcript keeps what Ray wrote about it until Ray's 90-day retention removes it."
         },
         {
           "id": "what-deletion-cannot-recall",

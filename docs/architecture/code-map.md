@@ -2089,7 +2089,25 @@ Primary internals:
   read from the stored upload and recorded under `embedded:<sha256>` keys or their
   linked address), `infra/documentImageCodec.ts`; wired by
   `backend/src/app/composition/documentImageCapture.ts`
-- `packages/document-parser/` — `parseDocument` for text, and `extractDocumentImages`
+- PDF page reading (brief under "PDF Page Reading" in the module README):
+  `services/documentPageReadingStage.ts` (the stage between parse and chunk),
+  `domain/pageReading/` (selection and plan, merge, figure markers, store port,
+  report), `infra/documentPageReadingRepository.ts` (`document_page_readings`),
+  `shared/domain/documentPageReading.ts` (the `DocumentPageReader` port),
+  `shared/infra/llm/modelDocumentPageReader.ts` with
+  `backend/prompts/ingestion/document-page-reading.md`; wired by
+  `backend/src/app/composition/documentPageReading.ts`; a run that runs out of
+  budget requeues its job through `requeueToContinue` in
+  `db/repositories/documentProcessingJobOutcomes.ts`. Tests:
+  `tests/unit/documents/document-page-reading-stage.test.ts`,
+  `document-page-reading-merge.test.ts`, `tests/unit/document-parser-pages.test.ts`,
+  `tests/unit/model-document-page-reader.test.ts`,
+  `tests/integration/document-page-reading.integration.test.ts`
+- `packages/document-parser/` — `parseDocument` for text; `readPdfPages` (per-page
+  text layer, text runs, embedded pictures with sha256 key, box and text offset, and
+  each ruled table's grid box: `parsers/pdfPages.js`, `pdfPageWalk.js`,
+  `pdfRuledTables.js`); `openPdfPageRenderer` (pdfjs-dist with @napi-rs/canvas, a PNG
+  or a JPEG past 3.5 MB: `parsers/pdfRender.js`); and `extractDocumentImages`
   for the pictures a file carries: `parsers/docxImages.js` (mammoth's document tree:
   `word/media` through each drawing's relationship, alt text, Word-styled captions),
   `parsers/pdfImages.js` (pdf.js from `pdf-parse`: decoded image XObjects as PNG

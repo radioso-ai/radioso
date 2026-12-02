@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 
-import { extractDocumentImages, parseDocument } from "@radioso/document-parser";
+import { extractDocumentImages, parseDocument, readPdfPages } from "@radioso/document-parser";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import type { DocumentProcessingJobRecord } from "../../../src/db/repositories/documentProcessingJobRepository.js";
+import { mergePageReadings } from "../../../src/modules/documents/domain/pageReading/pageReadingMerge.js";
 import { encodeDocumentImage } from "../../../src/modules/documents/infra/documentImageCodec.js";
 import {
   DocumentImageCaptureService,
@@ -94,6 +95,8 @@ const setup = async (options: {
   filename: string;
   mimeType: string;
   cutAt?: string;
+  /** The stored text, when the vectorize job stored something other than the parsed text (read pages). */
+  markdown?: string;
   responses?: Record<string, Buffer>;
   readImages?: ConstructorParameters<typeof UploadedFileImages>[0]["readImages"];
 }) => {
@@ -104,7 +107,7 @@ const setup = async (options: {
     workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, folder: "documents", filename: options.filename, mimeType: options.mimeType, buffer: options.file,
   });
   const parsed = await parseDocument({ buffer: options.file, filename: options.filename, mimeType: options.mimeType });
-  const text = parsed.markdown;
+  const text = options.markdown ?? parsed.markdown;
   const cut = options.cutAt ? text.indexOf(options.cutAt) : text.length;
   const chunks = [{ id: "chunk-a", startOffset: 0, endOffset: cut }, { id: "chunk-b", startOffset: cut, endOffset: text.length }];
   const document = {
@@ -219,6 +222,34 @@ describe("capturing the pictures an uploaded file carries", () => {
     expect(image).toMatchObject({ role: "inline", status: "stored", chunkId: "chunk-b", width: 400, height: 300 });
     expect(image?.sourceUrl).toMatch(/^embedded:[0-9a-f]{64}$/);
     expect(captured("stored", "pdf")).toBe(true);
+  });
+
+  it("anchors a picture whose page was read at its figure's description, and takes that description as its alt text", async () => {
+    const file = buildPdf([{
+      lines: [
+        { text: "Alpine flowers of the high meadows, a field guide", y: 720 },
+        { text: "Gentians open in June on the ridge", y: 380 },
+      ],
+      images: [{ width: 400, height: 300, filter: "DCTDecode", data: meadow, place: [300, 0, 0, 225, 72, 420] }],
+    }]);
+    const { pages } = await readPdfPages({ buffer: file, limits: { minShortSidePx: 200 } });
+    const [page] = pages;
+    const box = page.pictures[0].box;
+    const markdown = mergePageReadings({
+      pages,
+      readings: new Map([[1, [{
+        kind: "figure" as const,
+        box: { left: box.left / page.width, top: box.top / page.height, right: box.right / page.width, bottom: box.bottom / page.height },
+        description: "A meadow of blue gentians below the ridge.",
+        markdown: "Flower colour: blue",
+      }]]]),
+    });
+    const { service, rows } = await setup({ file, filename: "flowers.pdf", mimeType: "application/pdf", markdown, cutAt: "> A meadow of blue gentians" });
+
+    await service.capture(job);
+
+    const [image] = rows.forDocument(DOCUMENT_ID);
+    expect(image).toMatchObject({ role: "inline", status: "stored", chunkId: "chunk-b", alt: "A meadow of blue gentians below the ridge." });
   });
 
   it("fetches the images a markdown upload links, never a data URI", async () => {

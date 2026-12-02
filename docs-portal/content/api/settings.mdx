@@ -60,6 +60,7 @@ This payload includes fields such as:
 - `structuredMinChunkSize`
 - `structuredMaxChunkSize`
 - `documentEnrichmentEnabled`
+- `pdfPageReadingEnabled`
 
 Supported `chunkingStrategy` values are:
 
@@ -104,6 +105,8 @@ POST /api/v1/settings/ingestion/reprocess
 ```
 
 The override can be `on` or `off`. It applies only to the processing jobs created by that reprocess request.
+
+`pdfPageReadingEnabled` is enabled by default. When enabled, document processing reads the pages of uploaded PDFs that carry pictures (screenshots, diagrams, photos) or ruled tables with the workspace's chat model, when that model reads images, and adds what those figures and tables show to the document's searchable text. The PDF's own text is kept verbatim. Each page read counts against the plan's usage, at 0.3 of a conversation per page on Radioso Cloud plans. When disabled, only the PDF's text is indexed. Documents already processed change only when they are reprocessed.
 
 ## Document types
 

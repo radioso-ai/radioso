@@ -1174,6 +1174,9 @@ components:
           type: integer
         documentEnrichmentEnabled:
           type: boolean
+        pdfPageReadingEnabled:
+          type: boolean
+          description: Read PDF pages that carry pictures or ruled tables with the workspace chat model and add what they show to the document's searchable text. Each page read counts against plan usage.
         manualDocumentEnrichmentOverride:
           type: string
           enum:
@@ -1198,6 +1201,7 @@ components:
         - structuredMinChunkSize
         - structuredMaxChunkSize
         - documentEnrichmentEnabled
+        - pdfPageReadingEnabled
         - manualDocumentEnrichmentOverride
         - createdAt
         - updatedAt
@@ -1261,6 +1265,8 @@ components:
             - text-embedding-ada-002
             - gemini-embedding-001
         documentEnrichmentEnabled:
+          type: boolean
+        pdfPageReadingEnabled:
           type: boolean
         manualDocumentEnrichmentOverride:
           type: string
@@ -9275,6 +9281,48 @@ components:
           description: "`true` when the run applied the reply an earlier extraction got for the same title, text, and catalog instead of calling the model; `model` names the model that gave that reply."
       required:
         - status
+    DocumentPageReading:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum:
+            - read
+            - degraded
+            - skipped
+          description: "`read`: every page with a picture or a ruled table was read, and its figures and tables are in the document's text. `degraded`: some of those pages kept only their text, because reading them failed or the plan's usage ran out; reprocessing tries them again. `skipped`: no page was read; `reason` says why."
+        reason:
+          type:
+            - string
+            - "null"
+          enum:
+            - model_cannot_read
+            - layout_unreadable
+            - null
+          description: "Why no page was read: the workspace's chat model cannot read images, or the file's layout could not be read in time. Null unless `outcome` is `skipped`."
+        pagesSelected:
+          type: integer
+          minimum: 0
+          description: Pages that carry a picture or a ruled table.
+        pagesRead:
+          type: integer
+          minimum: 0
+        pagesFailed:
+          type: integer
+          minimum: 0
+          description: Pages whose reading failed twice and kept only their text.
+        pagesOverQuota:
+          type: integer
+          minimum: 0
+          description: Pages left unread because the plan's usage ran out.
+      required:
+        - outcome
+        - reason
+        - pagesSelected
+        - pagesRead
+        - pagesFailed
+        - pagesOverQuota
+      description: What reading the PDF's pages did for the document's current revision. Null when the document has no page with a picture or a ruled table, is not a PDF, or the workspace turned PDF page reading off.
     DocumentSummary:
       type: object
       properties:
@@ -9309,6 +9357,10 @@ components:
         enrichment:
           anyOf:
             - $ref: "#/components/schemas/DocumentEnrichment"
+            - type: "null"
+        pageReading:
+          anyOf:
+            - $ref: "#/components/schemas/DocumentPageReading"
             - type: "null"
         sourceId:
           type:

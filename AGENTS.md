@@ -265,7 +265,7 @@ radioso/
 |   |-- conversation-kit/       # composable wiring that assembles the engine into a standalone runtime
 |   |-- conversation-tools/     # tool adapters (local function, MCP, OpenAPI) for engine skill execution
 |   |-- crawler/                # website crawling core, persistence, and publishing used by the website connector
-|   |-- document-parser/        # local parser package
+|   |-- document-parser/        # local parser package, PDF page layout reader and renderer
 |   |-- edge-proof/             # generic HMAC envelope + request-facts schema shared by frontend and backend
 |   |-- integration-test-support/ # shared disposable integration-database policy
 |   |-- mcp-source-proof/       # signed source provenance shared by MCP edge and backend

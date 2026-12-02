@@ -27,6 +27,7 @@ const storedSettings = (overrides: Record<string, unknown> = {}) => ({
   embeddingModel: "text-embedding-3-small",
   pendingEmbeddingModel: null,
   documentEnrichmentEnabled: false,
+  pdfPageReadingEnabled: true,
   manualDocumentEnrichmentOverride: "inherit",
   updatedAt: new Date("2026-08-30T10:00:00.000Z"),
   ...overrides,
@@ -44,6 +45,7 @@ const settingsPorts = (settings = storedSettings()): SettingsPortMock => {
     structuredMinChunkSize: settings.structuredMinChunkSize,
     structuredMaxChunkSize: settings.structuredMaxChunkSize,
     documentEnrichmentEnabled: settings.documentEnrichmentEnabled,
+    pdfPageReadingEnabled: settings.pdfPageReadingEnabled,
     manualDocumentEnrichmentOverride: settings.manualDocumentEnrichmentOverride,
   });
   return {
@@ -184,6 +186,7 @@ describe("propose_ingestion_settings", () => {
           structuredMinChunkSize: 200,
           structuredMaxChunkSize: 2_000,
           documentEnrichmentEnabled: false,
+          pdfPageReadingEnabled: true,
           manualDocumentEnrichmentOverride: "inherit",
           summary: "Change ingestion fixedWindowChunkSize to 1500.",
         },

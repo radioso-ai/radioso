@@ -19,6 +19,7 @@ interface IngestionSettingsRow {
   embedding_model: IngestionSettingsRecord["embeddingModel"];
   pending_embedding_model: IngestionSettingsRecord["pendingEmbeddingModel"];
   document_enrichment_enabled: boolean;
+  pdf_page_reading_enabled: boolean;
   manual_document_enrichment_override: string;
   revision: string;
   created_at: Date;
@@ -35,6 +36,7 @@ const mapSettings = (row: IngestionSettingsRow): IngestionSettingsRecord => ({
   embeddingModel: row.embedding_model,
   pendingEmbeddingModel: row.pending_embedding_model,
   documentEnrichmentEnabled: row.document_enrichment_enabled,
+  pdfPageReadingEnabled: row.pdf_page_reading_enabled,
   // The column is plain text, so an unexpected persisted value degrades to the
   // inherit default instead of failing every settings read.
   manualDocumentEnrichmentOverride: isManualDocumentEnrichmentOverride(row.manual_document_enrichment_override)
@@ -54,6 +56,7 @@ const ingestionSettingsColumns = [
   "embedding_model",
   "pending_embedding_model",
   "document_enrichment_enabled",
+  "pdf_page_reading_enabled",
   "manual_document_enrichment_override",
   "revision",
   "created_at",
@@ -70,6 +73,7 @@ const settingsColumnValues = (input: ValidatedIngestionSettingsInput) => ({
   embedding_model: input.embeddingModel,
   pending_embedding_model: input.pendingEmbeddingModel,
   document_enrichment_enabled: input.documentEnrichmentEnabled,
+  pdf_page_reading_enabled: input.pdfPageReadingEnabled ?? true,
   manual_document_enrichment_override:
     input.manualDocumentEnrichmentOverride ?? MANUAL_DOCUMENT_ENRICHMENT_OVERRIDE_DEFAULT,
 });
@@ -132,6 +136,7 @@ export class IngestionSettingsRepository implements IngestionSettingsRepositoryP
         chunkingStrategy: "chunking_strategy", fixedWindowChunkSize: "fixed_window_chunk_size",
         fixedWindowChunkOverlap: "fixed_window_chunk_overlap", structuredMinChunkSize: "structured_min_chunk_size",
         structuredMaxChunkSize: "structured_max_chunk_size", documentEnrichmentEnabled: "document_enrichment_enabled",
+        pdfPageReadingEnabled: "pdf_page_reading_enabled",
         manualDocumentEnrichmentOverride: "manual_document_enrichment_override",
       } as const;
       const patch = Object.fromEntries(Object.keys(input.patch).flatMap((field) => {
@@ -189,6 +194,7 @@ export class IngestionSettingsRepository implements IngestionSettingsRepositoryP
           embedding_model: eb.ref("excluded.embedding_model"),
           pending_embedding_model: eb.ref("excluded.pending_embedding_model"),
           document_enrichment_enabled: eb.ref("excluded.document_enrichment_enabled"),
+          pdf_page_reading_enabled: eb.ref("excluded.pdf_page_reading_enabled"),
           manual_document_enrichment_override: eb.ref("excluded.manual_document_enrichment_override"),
           revision: eb("ingestion_settings.revision", "+", "1"),
           updated_at: currentTimestamp(),

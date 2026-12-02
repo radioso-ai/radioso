@@ -21,6 +21,7 @@ import {
   ProfileBoundEmbeddingPorts,
 } from "../../../modules/embeddingProfiles/public.js";
 import { resolveLlmConfig } from "../../../shared/infra/llm/providerConfig.js";
+import { createDocumentPageReading } from "../../composition/documentPageReading.js";
 import { PlatformAwareWorkspaceModelAvailability } from "../../composition/workspaceModelAvailability.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import { PgVectorAdapter, PostgresChunkCandidateHydrator, VectorIndexReconciler } from "../../../modules/retrieval/composition.js";
@@ -239,6 +240,15 @@ export const buildDocumentRetrievalGraph = (input: {
     workspaceTimeZones,
     metricsRegistry: infrastructure.metricsRegistry,
     workspaceEventDelivery: input.workspaceEventDelivery,
+    pageReadingStage: createDocumentPageReading({
+      db: infrastructure.database.kysely,
+      resolver: llmCapabilityResolver,
+      usageEventRecorder: infrastructure.usageEventRecorder,
+      usageLimitPolicy: infrastructure.usageLimitPolicy,
+      metrics: infrastructure.metricsRegistry,
+      telemetry: infrastructure.telemetryService,
+      logger,
+    }),
   });
   const retrievalDefaultsProvider = createSystemRetrievalDefaultsProvider();
   const skillSettingsResolver = createRetrievalSkillSettingsResolver();

@@ -133,7 +133,38 @@ export interface PdfPage {
   /** Text rendering mode 3, as OCR draws the text it lays over a scan. */
   invisibleText?: boolean;
   images?: PdfImage[];
+  /** Straight lines stroked from (`x1`, `y1`) to (`x2`, `y2`), as a table's grid. */
+  rules?: PdfRule[];
+  /** Rectangles filled (a thin one is how Word draws a table border) or stroked. */
+  boxes?: PdfBox[];
 }
+
+export interface PdfRule {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface PdfBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  paint: "fill" | "stroke";
+}
+
+/** The rules of a ruled table: `rows + 1` horizontal and `columns + 1` vertical lines over the given box. */
+export const tableGrid = (input: { x: number; y: number; width: number; height: number; rows: number; columns: number }): PdfRule[] => [
+  ...Array.from({ length: input.rows + 1 }, (_unused, row) => {
+    const y = input.y + (input.height * row) / input.rows;
+    return { x1: input.x, y1: y, x2: input.x + input.width, y2: y };
+  }),
+  ...Array.from({ length: input.columns + 1 }, (_unused, column) => {
+    const x = input.x + (input.width * column) / input.columns;
+    return { x1: x, y1: input.y, x2: x, y2: input.y + input.height };
+  }),
+];
 
 /** Deflated rows of one colour, as a `FlateDecode` RGB image stores them. */
 export const flatRgb = (width: number, height: number, value = 90): Buffer => deflateSync(Buffer.alloc(width * height * 3, value));
@@ -159,6 +190,8 @@ export const buildPdf = (pages: PdfPage[]): Buffer => {
       xobjects.push(`/${name} ${id} 0 R`);
       content += `q ${(image.place ?? [Math.min(image.width, 400), 0, 0, Math.min(image.height, 300), 72, 300]).join(" ")} cm /${name} Do Q\n`;
     });
+    for (const rule of page.rules ?? []) content += `${rule.x1} ${rule.y1} m ${rule.x2} ${rule.y2} l S\n`;
+    for (const box of page.boxes ?? []) content += `${box.x} ${box.y} ${box.width} ${box.height} re ${box.paint === "fill" ? "f" : "S"}\n`;
     const lines = [...(page.text ? [{ text: page.text, x: 72, y: 720 }] : []), ...(page.lines ?? [])];
     for (const line of lines) {
       const escaped = line.text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");

@@ -907,6 +907,17 @@ export interface DocumentImages {
   workspace_id: string;
 }
 
+export interface DocumentPageReadings {
+  blocks: Generated<Json>;
+  document_id: string;
+  document_revision: number;
+  input_key: string;
+  outcome: string;
+  page_number: number;
+  updated_at: Generated<Timestamp>;
+  workspace_id: string;
+}
+
 export interface DocumentProcessingJobs {
   attempt_count: Generated<number>;
   available_at: Generated<Timestamp>;
@@ -939,6 +950,7 @@ export interface Documents {
   id: string;
   markdown_content: string;
   metadata: Generated<Json>;
+  page_reading: Json | null;
   retrieval_enabled: Generated<boolean>;
   retrieval_expires_at: Timestamp | null;
   revision: Generated<number>;
@@ -1342,6 +1354,7 @@ export interface IngestionSettings {
   fixed_window_chunk_overlap: Generated<number>;
   fixed_window_chunk_size: Generated<number>;
   manual_document_enrichment_override: Generated<string>;
+  pdf_page_reading_enabled: Generated<boolean>;
   pending_embedding_model: string | null;
   revision: Generated<Int8>;
   structured_max_chunk_size: Generated<number>;
@@ -2485,6 +2498,7 @@ export interface DB {
   copilot_replay_evidence: CopilotReplayEvidence;
   directive_states: DirectiveStates;
   document_images: DocumentImages;
+  document_page_readings: DocumentPageReadings;
   document_processing_jobs: DocumentProcessingJobs;
   document_sources: DocumentSources;
   document_type_catalogs: DocumentTypeCatalogs;

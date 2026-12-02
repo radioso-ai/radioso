@@ -140,6 +140,19 @@ describe("OpenAI chat completions with images", () => {
     ]);
   });
 
+  it("asks for full resolution on an image that wants it", async () => {
+    createMock.mockResolvedValue({ id: "r", choices: [{ message: { content: "ok" } }] });
+
+    await new OpenAITextGenerationClient(openAIConfig).complete({
+      prompt: "Read the page.",
+      images: [{ mediaType: "image/png", base64Data: "UE5HLURFTU8=", detail: "high" }],
+    });
+
+    expect(createMock.mock.calls[0]?.[0].messages).toEqual([
+      { role: "user", content: [{ type: "text", text: "Read the page." }, { type: "image_url", image_url: { url: "data:image/png;base64,UE5HLURFTU8=", detail: "high" } }] },
+    ]);
+  });
+
   it("attaches the images in the user turn when streaming", async () => {
     createMock.mockResolvedValue(asyncIterableOf([]));
 

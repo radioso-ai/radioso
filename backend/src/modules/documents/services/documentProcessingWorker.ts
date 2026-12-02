@@ -433,7 +433,9 @@ export class DocumentProcessingWorker {
             : job.kind === "images"
               ? await this.requireImageCapture().capture(job)
               : await this.processingService.process(job);
-        if (outcome === "completed") {
+        if (outcome === "continue") {
+          await this.continueJob(job, Date.now() - startedAt);
+        } else if (outcome === "completed") {
           await this.markJobCompleted(job);
           // After completion, so a failure to queue capture can never send the vectorize job round again.
           if (job.kind === "vectorize") await this.imageCapture?.afterRevisionPublished(job);
@@ -458,6 +460,21 @@ export class DocumentProcessingWorker {
         await this.handleFailure(job, error, Date.now() - startedAt);
       }
     });
+  }
+
+  /**
+   * A vectorize run that spent its request's time with pages left to read goes back to the queue
+   * without spending an attempt, and is woken again at once; the document stays `processing`.
+   */
+  private async continueJob(job: DocumentProcessingJobRecord, durationMs: number): Promise<void> {
+    if (!(await this.jobRepository.requeueToContinue(job))) return;
+    await this.jobDispatcher.dispatch({
+      jobId: job.id,
+      documentId: job.documentId,
+      workspaceId: job.workspaceId,
+      revision: job.documentRevision,
+    });
+    await this.emitJobTelemetry("document.worker.job_continued", job, { durationMs, outcome: "continued" });
   }
 
   private async handleFailure(job: DocumentProcessingJobRecord, error: unknown, durationMs: number): Promise<void> {
@@ -867,11 +884,11 @@ export class DocumentProcessingWorker {
   }
 
   private async emitJobTelemetry(
-    eventType: "document.worker.job_completed" | "document.worker.job_failed" | "document.worker.job_skipped",
+    eventType: "document.worker.job_completed" | "document.worker.job_failed" | "document.worker.job_skipped" | "document.worker.job_continued",
     job: DocumentProcessingJobRecord,
     input: {
       durationMs: number;
-      outcome: "completed" | "stale" | "deleted" | "superseded" | "retry_scheduled" | "failed" | "failed_permanent";
+      outcome: "completed" | "continued" | "stale" | "deleted" | "superseded" | "retry_scheduled" | "failed" | "failed_permanent";
       reason?: string;
       embeddingProfileFailureKind?: EmbeddingProfileTerminalFailureKind;
     },

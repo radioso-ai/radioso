@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { ModelCallUsageContext } from "../../src/shared/domain/modelCallUsageContext.js";
+import { ModelDocumentPageReader } from "../../src/shared/infra/llm/modelDocumentPageReader.js";
+import type { ModelInferenceRequest } from "../../src/shared/infra/llm/modelInferencePipeline.js";
+
+const usage: ModelCallUsageContext = {
+  workspaceId: "ws-1",
+  surface: "documents",
+  operation: "document_page_read",
+  attemptKey: "document:doc-1:3:page:2:attempt:1",
+  documentId: "doc-1",
+  documentRevision: 3,
+};
+
+const replying = (text: string, stopReason?: "output_limit") => {
+  const complete = vi.fn(async (request: ModelInferenceRequest) => {
+    const result = { text, ...(stopReason ? { stopReason } : {}) };
+    request.validateResult?.(result);
+    return result;
+  });
+  return complete;
+};
+
+const created: Array<{ workspaceContext: unknown; modelCallContext: ModelCallUsageContext }> = [];
+
+const reader = (complete: ReturnType<typeof replying>, model: string | null = "openai:gpt-5.4-mini") =>
+  new ModelDocumentPageReader({
+    inference: {
+      create: async (input) => {
+        created.push(input);
+        return { metadata: { provider: "openai", model: "gpt-5.4-mini" }, complete, stream: vi.fn() } as never;
+      },
+    },
+    resolveModel: async () => model,
+  });
+
+describe("ModelDocumentPageReader", () => {
+  it("names its profile by the workspace's model and how it asks, and has none when the model cannot read images", async () => {
+    const complete = replying("{}");
+
+    const profile = await reader(complete).profileFor("ws-1");
+
+    expect(profile).toMatch(/^openai:gpt-5\.4-mini:[0-9a-f]{12}$/);
+    expect(await reader(complete, "openai:gpt-5.4").profileFor("ws-1")).not.toBe(profile);
+    expect(await reader(complete, null).profileFor("ws-1")).toBeNull();
+  });
+
+  it("sends the page at full resolution with its text layer, and reads back each block with its box as shares of the page", async () => {
+    const complete = replying(JSON.stringify({
+      blocks: [
+        { kind: "figure", box: { left: 100, top: 250, right: 600, bottom: 500 }, description: "The settings dialog.", markdown: "Speed: 19200 baud" },
+        // A box given corner to corner the wrong way round, and past the page's edge.
+        { kind: "table", box: { left: 900, top: 700, right: 100, bottom: 1200 }, description: "", markdown: "| A | B |\n| --- | --- |\n| 1 | 2 |" },
+        { kind: "figure", box: { left: 0, top: 0, right: 10, bottom: 10 }, description: " ", markdown: "" },
+      ],
+    }));
+
+    const blocks = await reader(complete).read({ pageImage: { data: Buffer.from("jpeg-bytes"), mediaType: "image/jpeg" }, textLayer: "Serial number format:  HL 204   B", usage });
+
+    expect(blocks).toEqual([
+      { kind: "figure", box: { left: 0.1, top: 0.25, right: 0.6, bottom: 0.5 }, description: "The settings dialog.", markdown: "Speed: 19200 baud" },
+      { kind: "table", box: { left: 0.1, top: 0.7, right: 0.9, bottom: 1 }, description: "", markdown: "| A | B |\n| --- | --- |\n| 1 | 2 |" },
+    ]);
+    const request = complete.mock.calls[0]?.[0];
+    expect(request?.images).toEqual([{ mediaType: "image/jpeg", base64Data: Buffer.from("jpeg-bytes").toString("base64"), detail: "high" }]);
+    expect(request?.prompt).toContain("<page-text-layer>\nSerial number format:  HL 204   B\n</page-text-layer>");
+    expect(request?.responseFormat).toMatchObject({ type: "json_schema", strict: true });
+    expect(created.at(-1)).toEqual({ workspaceContext: { workspaceId: "ws-1" }, modelCallContext: usage });
+    expect(request?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("returns no blocks for a page that shows nothing beyond its text", async () => {
+    expect(await reader(replying(JSON.stringify({ blocks: [] }))).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, textLayer: "", usage })).toEqual([]);
+  });
+
+  it("throws on a reply it cannot use, so the page is tried again or left to its text", async () => {
+    await expect(reader(replying("not json")).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, textLayer: "", usage })).rejects.toThrow();
+    await expect(reader(replying(JSON.stringify({ blocks: [{ kind: "chart" }] }))).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, textLayer: "", usage })).rejects.toThrow();
+    await expect(reader(replying(JSON.stringify({ blocks: [] }), "output_limit")).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, textLayer: "", usage })).rejects.toThrow();
+  });
+});

@@ -177,7 +177,7 @@ export type AnswerUsageKind =
   | "standalone_answer"
   | "greeting"
   | "copilot_turn"
-  | "test_run" | "pulse_report";
+  | "test_run" | "pulse_report" | "page_read";
 
 /**
  * Mirrors OSS's `DocumentCapacityUsage` (in `backend/src/shared/domain/usageLimitPolicy.ts`).

@@ -6075,6 +6075,8 @@ export interface components {
             structuredMinChunkSize: number;
             structuredMaxChunkSize: number;
             documentEnrichmentEnabled: boolean;
+            /** @description Read PDF pages that carry pictures or ruled tables with the workspace chat model and add what they show to the document's searchable text. Each page read counts against plan usage. */
+            pdfPageReadingEnabled: boolean;
             /**
              * @description Metadata extraction override for documents added by hand, which have no source of their own. 'inherit' follows documentEnrichmentEnabled.
              * @enum {string}
@@ -6108,6 +6110,7 @@ export interface components {
             /** @enum {string} */
             embeddingModel?: "text-embedding-3-small" | "text-embedding-3-large" | "text-embedding-ada-002" | "gemini-embedding-001";
             documentEnrichmentEnabled?: boolean;
+            pdfPageReadingEnabled?: boolean;
             /** @enum {string} */
             manualDocumentEnrichmentOverride?: "inherit" | "on" | "off";
         };
@@ -8694,6 +8697,26 @@ export interface components {
             /** @description `true` when the run applied the reply an earlier extraction got for the same title, text, and catalog instead of calling the model; `model` names the model that gave that reply. */
             reusedReply?: boolean;
         };
+        /** @description What reading the PDF's pages did for the document's current revision. Null when the document has no page with a picture or a ruled table, is not a PDF, or the workspace turned PDF page reading off. */
+        DocumentPageReading: {
+            /**
+             * @description `read`: every page with a picture or a ruled table was read, and its figures and tables are in the document's text. `degraded`: some of those pages kept only their text, because reading them failed or the plan's usage ran out; reprocessing tries them again. `skipped`: no page was read; `reason` says why.
+             * @enum {string}
+             */
+            outcome: "read" | "degraded" | "skipped";
+            /**
+             * @description Why no page was read: the workspace's chat model cannot read images, or the file's layout could not be read in time. Null unless `outcome` is `skipped`.
+             * @enum {string|null}
+             */
+            reason: "model_cannot_read" | "layout_unreadable" | null;
+            /** @description Pages that carry a picture or a ruled table. */
+            pagesSelected: number;
+            pagesRead: number;
+            /** @description Pages whose reading failed twice and kept only their text. */
+            pagesFailed: number;
+            /** @description Pages left unread because the plan's usage ran out. */
+            pagesOverQuota: number;
+        };
         DocumentSummary: {
             /** Format: uuid */
             id: string;
@@ -8710,6 +8733,7 @@ export interface components {
                 [key: string]: string | number | boolean | null;
             };
             enrichment?: components["schemas"]["DocumentEnrichment"] | null;
+            pageReading?: components["schemas"]["DocumentPageReading"] | null;
             /** Format: uuid */
             sourceId?: string | null;
             source?: components["schemas"]["DocumentSourceSummary"] | null;

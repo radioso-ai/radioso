@@ -69,6 +69,7 @@ import { conversationQualityDirectives } from "../tests/fixtures/conversation-qu
 import { replyBlockDocuments } from "../tests/fixtures/conversation-quality/replyBlockCases.js";
 import { refinementDocuments } from "../tests/fixtures/conversation-quality/refinementCases.js";
 import { conversationQualityRoutines } from "../tests/fixtures/conversation-quality/routines.js";
+import { pdfFigureDocuments, type ConversationQualityFileDocument } from "../tests/fixtures/conversation-quality/pdfFigureCases.js";
 import { sectionedPageDocuments } from "../tests/fixtures/conversation-quality/sectionedPageCases.js";
 import { VOICE_EVAL_FALLBACK_LINE } from "../tests/fixtures/voice-eval/agent.js";
 import { voiceEvalCases } from "../tests/fixtures/voice-eval/cases.js";
@@ -80,6 +81,7 @@ import {
   ensureReplyBlockTarget,
   needsPublishedAgent,
   partitionCasesByCorpus,
+  PDF_FIGURE_EVAL_WORKSPACE_NAME,
   needsVoiceSettings,
   readRunBaseline,
   registerDisposableAgent,
@@ -234,6 +236,37 @@ const ingestDocuments = async (
     } catch (error) {
       console.warn(`  seed: document "${document.title}" skipped — ${(error as Error).message}`);
     }
+  }
+  return documentIds;
+};
+
+/**
+ * Imports fixture files into a workspace as an operator's upload does (`DocumentImportService`),
+ * so the document worker processes them with every stage a PDF gets. A repeat run finds the
+ * workspace's earlier import by title and reuses it unless it failed, rather than reading the
+ * pages with the model again.
+ */
+const importFileDocuments = async (
+  deps: Deps,
+  workspaceId: string,
+  files: readonly ConversationQualityFileDocument[],
+): Promise<Map<string, string>> => {
+  const documentIds = new Map<string, string>();
+  const existing = (await deps.documentIngestionService.listForWorkspace(workspaceId, { limit: 100 })).documents;
+  for (const file of files) {
+    const earlier = existing.find((document) => document.title === file.title && document.status !== "failed");
+    if (earlier) {
+      documentIds.set(file.id, earlier.id);
+      continue;
+    }
+    const result = await deps.documentImportService.importDocument({
+      workspaceId,
+      filename: file.filename,
+      mimeType: file.mimeType,
+      buffer: await file.build(),
+      title: file.title,
+    });
+    documentIds.set(file.id, result.documentId);
   }
   return documentIds;
 };
@@ -580,6 +613,8 @@ const runReplyBlockCases = async (
 interface OwnCorpus {
   workspaceName: string;
   documents: ConversationQualityDocument[];
+  /** Uploaded files imported beside the documents; their pages are read as an upload's are. */
+  files?: ConversationQualityFileDocument[];
   /** What the seeding log line calls the documents. */
   label: string;
 }
@@ -604,8 +639,12 @@ const runOwnCorpusCases = async (
   );
   console.log(`Seeding the ${corpus.label} onto agent ${target.agentId} in workspace ${target.workspaceId}…`);
   const documentIds = await ingestDocuments(deps, target.workspaceId, corpus.documents);
+  for (const [fixtureId, documentId] of await importFileDocuments(deps, target.workspaceId, corpus.files ?? [])) {
+    documentIds.set(fixtureId, documentId);
+  }
   await seedDirectives(deps, target.workspaceId, target.agentId);
-  await waitForDocumentsReady(deps, target.workspaceId, documentIds);
+  // A PDF's page reading calls the chat model per selected page, so its import takes longer than text.
+  await waitForDocumentsReady(deps, target.workspaceId, documentIds, corpus.files?.length ? 300_000 : undefined);
 
   const agent = await deps.agentRepository.findByIdAndWorkspaceId(target.agentId, target.workspaceId);
   if (!agent) {
@@ -709,7 +748,7 @@ const runSeededSuite = async (deps: Deps, flags: Flags, run: SeededSuiteRun): Pr
   if (flags.samples > 1) {
     console.log(`Sampling each case ${flags.samples}× (pass threshold ${flags.passThreshold})…`);
   }
-  const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements } = partitionCasesByCorpus(run.cases);
+  const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements, pdfFigures } = partitionCasesByCorpus(run.cases);
   const parts: SuiteResult[] = [];
   if (shared.length > 0) {
     parts.push(await runSharedCases(deps, flags, { ...run, cases: shared }, suiteJudge?.judge));
@@ -735,6 +774,14 @@ const runSeededSuite = async (deps: Deps, flags: Flags, run: SeededSuiteRun): Pr
       workspaceName: REFINEMENT_EVAL_WORKSPACE_NAME,
       documents: refinementDocuments,
       label: "narrowing follow-up pages",
+    }));
+  }
+  if (pdfFigures.length > 0) {
+    parts.push(await runOwnCorpusCases(deps, flags, pdfFigures, suiteJudge?.judge, {
+      workspaceName: PDF_FIGURE_EVAL_WORKSPACE_NAME,
+      documents: [],
+      files: pdfFigureDocuments,
+      label: "PDF figure documents",
     }));
   }
   const reports = parts.flatMap((part) => part.reports);

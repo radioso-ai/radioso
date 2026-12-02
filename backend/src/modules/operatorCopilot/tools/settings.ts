@@ -42,6 +42,7 @@ export interface CopilotWorkspaceSettingsPort {
     embeddingModel: string;
     pendingEmbeddingModel: string | null;
     documentEnrichmentEnabled?: boolean;
+    pdfPageReadingEnabled?: boolean;
     manualDocumentEnrichmentOverride?: "inherit" | "on" | "off";
   }>;
   // How much of the workspace is actually reachable by semantic search. Answers the
@@ -140,6 +141,7 @@ const workspaceSettingsOutputSchema = z.object({
     embeddingModel: z.string(),
     pendingEmbeddingModel: z.string().nullable(),
     documentEnrichmentEnabled: z.boolean(),
+    pdfPageReadingEnabled: z.boolean(),
     manualDocumentEnrichmentOverride: z.enum(["inherit", "on", "off"]),
   }).strict(),
   embeddingCoverage: z.object({
@@ -293,6 +295,7 @@ export const createWorkspaceSettingsCopilotTools = (deps: {
             embeddingModel: ingestion.embeddingModel,
             pendingEmbeddingModel: ingestion.pendingEmbeddingModel,
             documentEnrichmentEnabled: ingestion.documentEnrichmentEnabled ?? false,
+            pdfPageReadingEnabled: ingestion.pdfPageReadingEnabled ?? true,
             manualDocumentEnrichmentOverride: ingestion.manualDocumentEnrichmentOverride ?? "inherit",
           },
           embeddingCoverage: {

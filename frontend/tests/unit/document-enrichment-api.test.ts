@@ -114,6 +114,7 @@ describe('document enrichment API adapters', () => {
       embeddingModel: 'text-embedding-3-small',
       pendingEmbeddingModel: null,
       documentEnrichmentEnabled: false,
+      pdfPageReadingEnabled: false,
       manualDocumentEnrichmentOverride: 'on',
       supportedEmbeddingModels: ['text-embedding-3-small'],
       createdAt: '2026-08-20T00:00:00.000Z',
@@ -128,6 +129,7 @@ describe('document enrichment API adapters', () => {
     expect(JSON.parse(requestInit.body)).toMatchObject({
       manualDocumentEnrichmentOverride: 'on',
       documentEnrichmentEnabled: false,
+      pdfPageReadingEnabled: false,
     })
   })
 })

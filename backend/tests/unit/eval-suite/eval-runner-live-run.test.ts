@@ -490,7 +490,7 @@ describe("live runner reply block corpus", () => {
   });
 
   it("runs the reply block and tool-card cases apart, and every committed case in exactly one part", () => {
-    const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements } =
+    const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements, pdfFigures } =
       partitionCasesByCorpus(conversationQualityCases);
 
     expect(replyBlocks.map((evalCase) => evalCase.id).sort()).toEqual([
@@ -521,13 +521,15 @@ describe("live runner reply block corpus", () => {
       "refinement-swaps-place-de",
       "refinement-swaps-plan-en",
     ]);
+    expect(pdfFigures.map((evalCase) => evalCase.id)).toEqual(["pdf-figure-answer-only-in-screenshot"]);
     expect(shared).toHaveLength(
       conversationQualityCases.length
         - replyBlocks.length
         - toolCards.length
         - routineCards.length
         - sectionedPages.length
-        - refinements.length,
+        - refinements.length
+        - pdfFigures.length,
     );
     expect(shared.some((evalCase) => evalCase.id.startsWith("reply-blocks-") || evalCase.id.startsWith("tool-cards-") || evalCase.id === "routine-property-flow")).toBe(false);
     expect(shared.some((evalCase) => evalCase.id === "retrieval-sectioned-page-later-section-figure")).toBe(false);

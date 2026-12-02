@@ -1239,7 +1239,8 @@ describe("staff console routes and guards", () => {
       email: "support@example.com",
       name: "Support",
       role: "support_read",
-      createdAt: new Date(Date.UTC(2026, 11, 2)),
+      // Listed oldest first, so the second staff user must be created after the owner, whatever today is.
+      createdAt: new Date(repositories.staff.createdAt.getTime() + 24 * 60 * 60 * 1_000),
     });
     const auditRecord = vi.fn(async () => undefined);
     const app = createApp(createDependencies({

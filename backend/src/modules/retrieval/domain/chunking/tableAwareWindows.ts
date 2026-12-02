@@ -28,18 +28,46 @@ export const keepTablesWhole = (text: string, windows: readonly Span[], maxChars
     return reindex(windows.map(plain));
   }
 
-  let remaining = windows.map((window) => ({ ...window }));
+  let remaining = windows.map((window) => ({ startOffset: window.startOffset, endOffset: window.endOffset }));
   for (const table of tables) {
     remaining = remaining.flatMap((window) => clipAround(text, window, table));
   }
+  remaining = dropCovered(remaining);
 
-  const pieces: Piece[] = remaining.map(plain);
+  const pieces: Piece[] = [];
   for (const table of tables) {
-    const held = remaining.some((window) => window.startOffset <= table.startOffset && window.endOffset >= table.endOffset);
-    if (!held) pieces.push(...tablePieces(text, table, maxChars));
+    if (remaining.some((window) => window.startOffset <= table.startOffset && window.endOffset >= table.endOffset)) continue;
+
+    // The text kept just before the table (a caption, a heading) travels with its first chunk when both fit.
+    const leadIndex = remaining.findIndex(
+      (window) => window.endOffset <= table.startOffset && text.slice(window.endOffset, table.startOffset).trim() === "",
+    );
+    const lead = leadIndex >= 0 ? remaining[leadIndex] : null;
+    const withLead = lead ? tablePieces(text, table, maxChars, table.startOffset - lead.startOffset) : null;
+    let [first, ...rest] = tablePieces(text, table, maxChars, 0);
+    if (lead && withLead && withLead[0].endOffset - lead.startOffset <= maxChars) {
+      [first, ...rest] = withLead;
+      remaining.splice(leadIndex, 1);
+      first = { ...first, startOffset: lead.startOffset, content: text.slice(lead.startOffset, first.endOffset) };
+    }
+    pieces.push(first);
+    pieces.push(...rest);
   }
 
+  pieces.push(...remaining.map(plain));
   return reindex(pieces.sort((left, right) => left.startOffset - right.startOffset || left.endOffset - right.endOffset));
+};
+
+/** Drops each span another span covers, so clipping never leaves a sliver of an overlap. */
+const dropCovered = (spans: Span[]): Span[] => {
+  const kept: Span[] = [];
+  let furthestEnd = -1;
+  for (const span of [...spans].sort((left, right) => left.startOffset - right.startOffset || right.endOffset - left.endOffset)) {
+    if (span.endOffset <= furthestEnd) continue;
+    kept.push(span);
+    furthestEnd = span.endOffset;
+  }
+  return kept;
 };
 
 const reindex = (pieces: Piece[]): ChunkOutput[] => pieces.map((piece, chunkIndex) => ({ chunkIndex, ...piece }));
@@ -63,7 +91,7 @@ const trimWhitespace = (text: string, span: Span): Span[] => {
   return startOffset < endOffset ? [{ startOffset, endOffset }] : [];
 };
 
-const tablePieces = (text: string, table: MarkdownTable, maxChars: number): Piece[] => {
+const tablePieces = (text: string, table: MarkdownTable, maxChars: number, leadChars: number): Piece[] => {
   if (table.endOffset - table.startOffset <= maxChars || table.rows.length === 0) {
     return [{ startOffset: table.startOffset, endOffset: table.endOffset, content: text.slice(table.startOffset, table.endOffset) }];
   }
@@ -75,7 +103,7 @@ const tablePieces = (text: string, table: MarkdownTable, maxChars: number): Piec
 
   while (rowIndex < table.rows.length) {
     // A first chunk starts at the table itself, so its header is the text's own.
-    const leading = first ? table.rows[0].startOffset - table.startOffset : headerCost;
+    const leading = first ? leadChars + table.rows[0].startOffset - table.startOffset : headerCost;
     const startOffset = table.rows[rowIndex].startOffset;
     let last = rowIndex;
     while (

@@ -68,7 +68,7 @@ Supported `chunkingStrategy` values are:
 - `structured_semantic`, which uses embedding similarity and format-aware preprocessing
 - `recursive_text`, which uses natural text boundaries and format-aware preprocessing
 
-For `structured_semantic` and `recursive_text`, Markdown and HTML tables use table-aware chunking with repeated headers. Fenced code blocks and source-code documents use code-aware chunking when parser support is available. Fixed-window chunking does not use table-aware or code-aware chunking.
+For `structured_semantic` and `recursive_text`, Markdown and HTML tables use table-aware chunking with repeated headers. Fenced code blocks and source-code documents use code-aware chunking when parser support is available. Fixed-window chunking keeps Markdown tables intact: a table that fits within a chunk is never split, and a larger table splits only between rows, with its header and separator rows repeated at the start of each following chunk. Fixed-window chunking does not use code-aware chunking.
 
 Code-aware chunking is attempted for these language hints and file extensions:
 

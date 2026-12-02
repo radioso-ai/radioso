@@ -46,7 +46,7 @@ describe("Markdown tables in fixed-window chunking", () => {
     const tableChunks = chunks.filter((entry) => entry.content.includes("| Widget "));
 
     expect(tableChunks.length).toBeGreaterThan(2);
-    for (const entry of tableChunks) {
+    for (const entry of tableChunks.slice(1)) {
       expect(entry.content.startsWith(`${HEADER}\n${SEPARATOR}\n| Widget `)).toBe(true);
       expect(entry.content.length).toBeLessThanOrEqual(300);
       for (const line of entry.content.split("\n").slice(2)) {
@@ -110,6 +110,46 @@ describe("Markdown tables in fixed-window chunking", () => {
     expect(chunks.length).toBeGreaterThan(3);
     for (const entry of chunks) {
       expect(entry.content).toBe(text.slice(entry.startOffset, entry.endOffset));
+    }
+  });
+
+  it("leaves no chunk inside another when overlap meets a table larger than a chunk", async () => {
+    const sentence = "The spring price list covers every widget we sell.";
+
+    for (const before of [3, 4, 5, 6]) {
+      for (const after of [2, 3, 4, 5]) {
+       for (const caption of [0, 10, 20, 30, 40, 50]) {
+        const text = `${Array(before).fill(sentence).join(" ")}\n${"c".repeat(caption)}\n${tableOf(40)}\n\n${Array(after).fill(sentence).join(" ")}`;
+
+        const chunks = await chunk(text, 300, 60);
+
+        for (const [index, entry] of chunks.entries()) {
+          for (const other of chunks.filter((_, otherIndex) => otherIndex !== index)) {
+            expect(other.startOffset <= entry.startOffset && entry.endOffset <= other.endOffset).toBe(false);
+          }
+        }
+       }
+      }
+    }
+  });
+
+  it("starts the table's first chunk at the caption before it when both fit", async () => {
+    const intro = "The spring price list covers every widget we sell and is revised each quarter. ".repeat(2).trim();
+    const text = `${intro}\n\nSpring prices\n${tableOf(40)}`;
+
+    const chunks = await chunk(text, 300, 60);
+
+    const first = chunks.find((entry) => entry.content.includes(HEADER));
+    expect(first?.content).toContain("Spring prices\n| Product");
+    expect(chunks.some((entry) => entry.content.endsWith("Spring prices"))).toBe(false);
+  });
+
+  it("ends a table at a line that opens another block", async () => {
+    const blocks = ["# Next | section", "```", "~~~", "- item | one", "1. item | one", "> quote | here"];
+    for (const opener of blocks) {
+      const text = `${tableOf(2)}\n${opener}`;
+      const [table] = findMarkdownTables(text);
+      expect(text.slice(table.startOffset, table.endOffset)).toBe(tableOf(2));
     }
   });
 

@@ -18,6 +18,8 @@ interface Line {
 }
 
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
+// Lines that open another block (heading, fence, quote, list item) end a table even when they hold a pipe.
+const BLOCK_OPENER = /^ {0,3}(?:#{1,6}(?:\s|$)|`{3,}|~{3,}|>|[-*+]\s|\d{1,9}[.)]\s)/;
 const SEPARATOR_CELL = /^\s*:?-+:?\s*$/;
 
 /** Cells of a pipe-delimited line; a pipe escaped with a backslash belongs to its cell. */
@@ -99,7 +101,7 @@ export const findMarkdownTables = (text: string): MarkdownTable[] => {
 
     const rows: MarkdownTableRow[] = [];
     let next = index + 2;
-    while (next < lines.length && lines[next].text.trim() !== "" && hasPipe(lines[next].text)) {
+    while (next < lines.length && lines[next].text.trim() !== "" && hasPipe(lines[next].text) && !BLOCK_OPENER.test(lines[next].text)) {
       rows.push({ startOffset: lines[next].startOffset, endOffset: lines[next].endOffset });
       next += 1;
     }

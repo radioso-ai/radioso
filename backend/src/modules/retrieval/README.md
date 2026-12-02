@@ -174,7 +174,7 @@ imports from `services/` or `infra/`.
   boundaries from `Intl.Segmenter`, overlap starting on a sentence or word).
   `domain/chunking/tableAwareWindows.ts` then reshapes those windows around
   Markdown pipe tables (`domain/chunking/markdownTables.ts`): a table that fits
-  a chunk is one chunk, a larger one splits only between rows, and each
+  a chunk is never split, a larger one splits only between rows, and each
   continuation chunk opens with the table's header and separator lines. A
   continuation chunk's `content` is therefore not a slice of the document; its
   `startOffset`/`endOffset` are the real span of its rows, which is what

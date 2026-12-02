@@ -90,6 +90,8 @@ describeIntegration("AudiencePulseService.refresh() (Postgres, real census)", ()
       auditService: { async record() {} },
       topicStateStore: new AudiencePulseTopicStateRepository(database.kysely),
       historyHorizon: new AudiencePulseHistoryHorizonRepository(database.kysely),
+      topicMembers: { async listTopicMembers() { throw new Error("refresh does not list a topic's questions"); } },
+      questionSource: { async readQuestions() { throw new Error("refresh does not list a topic's questions"); } },
       now: () => REFRESH_NOW,
     };
     return new AudiencePulseService(deps);

@@ -130,6 +130,11 @@ const audiencePulseMaintenance = deferred(
 const audiencePulseQueueBookkeeping = permanent(
   "Permanent exclusion: operator UI bookkeeping for the Pulse queue. \"Not for us\" is the operator's own call on their audience, and a draft link is recorded by the dashboard after it creates a document; neither changes a count or the agent's behaviour.",
 );
+// Paging a topic's questions is how the dashboard drills into a topic Ray already reads whole, and
+// each question is one more conversation Ray reads through its own transcript and search tools.
+const audiencePulseTopicDrillDown = permanent(
+  "Permanent exclusion: a dashboard drill-down behind a report topic. Ray reads the topics, their counts and examples through audience_topics, and any one conversation through conversation_history_search and conversation_transcript; paging a topic's visitor questions gives it no fact to act on that those leave out.",
+);
 // `replay_eval_case` reaches this operation only through a case: it derives the snapshot from one
 // and never attaches the run. Replaying a bare snapshot, and replaying one *into* a case's record,
 // are still uncovered, so the operation stays on the ratchet rather than reading as done.
@@ -591,6 +596,7 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
     "restoreAudiencePulseTopic",
     "linkAudiencePulseTopicDraft",
   ], audiencePulseQueueBookkeeping),
+  ...coverage(["listAudiencePulseTopicQuestions"], audiencePulseTopicDrillDown),
   // Who is answerable to a waiting customer is the operator's decision. Ray reads the queue and
   // drafts a reply; the person holding the conversation claims and releases it.
   ...coverage([

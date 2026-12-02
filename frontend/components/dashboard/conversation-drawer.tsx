@@ -215,7 +215,11 @@ interface ConversationDrawerProps {
   selectedItem: SelectedHistoryItem
   onSelectedItemChange: (item: SelectedHistoryItem) => void
   anchorMessageId?: string | null
-  /** True only for the transient Audience Pulse evidence handoff. */
+  /**
+   * True when Audience Pulse opens the drawer on one of a report's questions: the thread stays as of
+   * that question, with no live tail, and a question older than the recent window loads through the
+   * bounded Audience Pulse evidence window.
+   */
   isAudiencePulseEvidence?: boolean
   /**
    * Optional caller-owned context rendered below the drawer chrome and above

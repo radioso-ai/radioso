@@ -220,6 +220,8 @@ const declarations: readonly PolicyDeclaration[] = [
   sessionOnly("GET", "/api/v1/quality/audience-pulse", "workspace.quality.read"),
   sessionOnly("GET", "/api/v1/quality/audience-pulse/refresh-status", "workspace.quality.read"),
   sessionOnly("POST", "/api/v1/quality/audience-pulse/evidence-anchor", "workspace.history.read"),
+  // The route also requires workspace.history.read for the question text it returns.
+  sessionOnly("GET", "/api/v1/quality/audience-pulse/topics/:topicId/questions", "workspace.quality.read"),
   sessionOnly("POST", "/api/v1/quality/audience-pulse", "workspace.quality.read"),
   sessionOnly("PUT", "/api/v1/quality/audience-pulse/topics/:topicId/dismissal", "workspace.quality.manage"),
   sessionOnly("DELETE", "/api/v1/quality/audience-pulse/topics/:topicId/dismissal", "workspace.quality.manage"),

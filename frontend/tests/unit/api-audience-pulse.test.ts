@@ -216,6 +216,23 @@ describe('audiencePulseApi', () => {
     ])
   })
 
+  it("pages a topic's questions through a session-authorized GET that names the topic, its report, and the page", async () => {
+    const page = { questions: [], total: 0, nextOffset: null }
+    requestMock.mockResolvedValue(page)
+
+    const { audiencePulseApi } = await import('@/lib/api-audience-pulse')
+    const controller = new AbortController()
+    const reportGeneratedAt = '2026-07-31T00:00:05.000Z'
+    await expect(audiencePulseApi.listTopicQuestions({ topicId: 'topic/1', reportGeneratedAt, offset: 25, limit: 25, signal: controller.signal }))
+      .resolves.toEqual(page)
+    await audiencePulseApi.listTopicQuestions({ topicId: 'topic-1', reportGeneratedAt, offset: 0 })
+
+    expect(requestMock.mock.calls).toEqual([
+      ['/quality/audience-pulse/topics/topic%2F1/questions?reportGeneratedAt=2026-07-31T00%3A00%3A05.000Z&offset=25&limit=25', { method: 'GET', signal: controller.signal }, { withSession: true }],
+      ['/quality/audience-pulse/topics/topic-1/questions?reportGeneratedAt=2026-07-31T00%3A00%3A05.000Z&offset=0', { method: 'GET', signal: undefined }, { withSession: true }],
+    ])
+  })
+
   it('exposes error codes from ErrorResponse-shaped throws', async () => {
     const { getAudiencePulseErrorCode } = await import('@/lib/api-audience-pulse')
 
@@ -223,5 +240,17 @@ describe('audiencePulseApi', () => {
       .toBe('AUDIENCE_PULSE_REFRESH_IN_PROGRESS')
     expect(getAudiencePulseErrorCode(null)).toBeUndefined()
     expect(getAudiencePulseErrorCode(new Error('boom'))).toBeUndefined()
+  })
+})
+
+describe('evidenceAnchorContent', () => {
+  it('shows a visitor message as its typed words and photo count, and a reply as it is', async () => {
+    const { evidenceAnchorContent } = await import('@/lib/api-audience-pulse')
+
+    expect(evidenceAnchorContent({ content: 'Something like this', photoCount: 2 })).toBe('Something like this · 2 photos')
+    expect(evidenceAnchorContent({ content: '', photoCount: 1 })).toBe('1 photo')
+    expect(evidenceAnchorContent({ content: 'Which plan includes exports?', photoCount: 0 })).toBe('Which plan includes exports?')
+    expect(evidenceAnchorContent({ content: 'Which plan includes exports?' })).toBe('Which plan includes exports?')
+    expect(evidenceAnchorContent({ content: 'The Pro plan does.' })).toBe('The Pro plan does.')
   })
 })

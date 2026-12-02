@@ -18,7 +18,7 @@ const presentOf = (extension: ReturnType<typeof presentHeadSchemaExtension>): Pr
 describe("button labels on the present head", () => {
   it("leaves both heads exactly as the web is offered them unless the channel draws its buttons from the reply", () => {
     expect(presentHeadSchemaExtension()).toBe(presentHeadSchemaExtension({ buttonLabels: false }));
-    expect(Object.keys(presentOf(presentHeadSchemaExtension()).properties)).toEqual(["images", "caption", "selection"]);
+    expect(Object.keys(presentOf(presentHeadSchemaExtension()).properties)).toEqual(["subject", "images", "caption", "selection"]);
     expect(recordPresentHeadSchemaExtension()).toBe(recordPresentHeadSchemaExtension({ buttonLabels: false }));
     expect(Object.keys(presentOf(recordPresentHeadSchemaExtension()).properties)).toEqual(["records", "fields", "caption"]);
   });

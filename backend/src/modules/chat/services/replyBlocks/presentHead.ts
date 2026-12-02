@@ -11,15 +11,33 @@ export const PRESENT_FIELD = "present";
 export type PresentSelection = "none" | "single";
 
 /**
- * What the model returned in `present`: image handles in display order, a caption, whether one can
- * be picked, and the button labels where the turn asked for them.
+ * What the request is about, as the model reads it before it picks pictures: items or places
+ * themselves, or a policy or a procedure, which no main picture goes with.
+ */
+export type PresentSubject = "items_or_places" | "policy_or_procedure";
+
+/**
+ * What the model returned in `present`: what the request is about, image handles in display
+ * order, a caption, whether one can be picked, and the button labels where the turn asked for them.
  */
 export interface PresentHead {
+  /** Absent reads as `items_or_places`. */
+  subject?: PresentSubject;
   images: string[];
   caption: string;
   selection: PresentSelection;
   buttonLabels?: ReplyButtonLabels;
 }
+
+const PRESENT_SUBJECT_PROPERTY = {
+  type: "string",
+  enum: ["items_or_places", "policy_or_procedure"],
+  description: "First: policy_or_procedure when the request is about a policy, a procedure, opening hours or a price rule; items_or_places when it is about items or places themselves.",
+} as const;
+
+/** The model's `subject`, or `items_or_places` when it is missing or not one the schema offers. */
+const readPresentSubject = (value: unknown): PresentSubject =>
+  value === "policy_or_procedure" ? "policy_or_procedure" : "items_or_places";
 
 /** The `selection` field of the `present` head: whether the visitor can pick one of the pictures shown. */
 const PRESENT_SELECTION_PROPERTY = {
@@ -39,8 +57,9 @@ const PRESENT_HEAD_FIELDS = {
     [PRESENT_FIELD]: {
       type: "object",
       additionalProperties: false,
-      required: ["images", "caption", "selection"],
+      required: ["subject", "images", "caption", "selection"],
       properties: {
+        subject: PRESENT_SUBJECT_PROPERTY,
         images: {
           type: "array",
           description: "Before you write the answer: image handles from the Results' image lines, such as m3, in the order to show them. Empty to show none.",
@@ -83,10 +102,16 @@ export const readPresentHead = (extras: Record<string, unknown> | undefined): Pr
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
   }
-  const { images, caption, selection } = value as Record<string, unknown>;
+  const { subject, images, caption, selection } = value as Record<string, unknown>;
   if (!Array.isArray(images) || !images.every((image) => typeof image === "string") || typeof caption !== "string") {
     return null;
   }
   const buttonLabels = readButtonLabels(value as Record<string, unknown>);
-  return { images, caption: caption.trim(), selection: readPresentSelection(selection), ...(buttonLabels ? { buttonLabels } : {}) };
+  return {
+    images,
+    caption: caption.trim(),
+    selection: readPresentSelection(selection),
+    subject: readPresentSubject(subject),
+    ...(buttonLabels ? { buttonLabels } : {}),
+  };
 };

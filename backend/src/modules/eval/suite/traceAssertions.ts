@@ -122,6 +122,10 @@ export const isDeterministicOnlyByDefinition = (assertion: { type: string }): bo
 export const isDeterministicOnlyAssertion = (assertion: { type: string }): boolean =>
   "deterministicOnly" in assertion && assertion.deterministicOnly === true;
 
+/** The cards a reply's blocks show, by title, so a failure says which pictures came back. */
+const blockItemTitles = (blocks: ConversationQualityObservedOutput["replyBlocks"]): string =>
+  (blocks ?? []).flatMap((block) => block.items.map((item) => JSON.stringify(item.title))).join(", ");
+
 const TRACE_ASSERTION_TYPES = new Set<string>([
   "turn_route",
   "turn_uses_skill",
@@ -684,7 +688,7 @@ export const evaluateTraceAssertion = (
       const count = output.replyBlocks?.length ?? 0;
       return count === 0
         ? pass(assertion, "The reply carried no block.")
-        : fail(assertion, `The reply carried ${count} block(s); expected none.`);
+        : fail(assertion, `The reply carried ${count} block(s) (${blockItemTitles(output.replyBlocks)}); expected none.`);
     }
     case "reply_block_without_pictures": {
       const verdict = judgeNoPictures(output.replyBlocks);

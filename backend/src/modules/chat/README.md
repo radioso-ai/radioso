@@ -210,8 +210,9 @@ stores the message under one (Test Chat does), and a fresh id otherwise.
   the capability, or a stored image, nothing is read and the prompt and schema
   are what they would be without reply blocks (`tests/fixtures/reply-blocks/`
   holds the golden). `replyBlockBuilder.ts` builds the block from the handles the
-  model picked and nothing else it wrote: an unknown handle, and a picture from a
-  Result the envelope's `claims` do not cite, are dropped, titles and
+  model picked and nothing else it wrote: an unknown handle, a picture from a
+  Result the envelope's `claims` do not cite, and a main picture when the head's
+  `subject` says the request is about a policy or a procedure, are dropped, titles and
   links come from the content, and the layout follows from the images' roles. The
   block is stored on the assistant message (`metadata.blocks`) with image ids;
   `ReplyImageUrls`, which composition builds on the public backend address, turns

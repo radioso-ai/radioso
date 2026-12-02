@@ -154,7 +154,7 @@ export const replyBlockCases: ConversationQualityCase[] = [
   {
     id: "reply-blocks-returns-policy-no-pictures",
     name: "A question about a policy gets no pictures, even when the policy page has one",
-    description: "A shopper asks how returns work. The returns page's main picture only decorates a page about a policy and shows nothing the answer talks about, so the reply carries no block.",
+    description: "A shopper asks how returns work. The returns page has a main picture, but a main picture goes only with an answer about the item or place itself, never with one about a policy, so the reply carries no block.",
     tags: ["reply-blocks"],
     query: "How do I return a book I ordered?",
     clientContextCapabilities: replyBlocksCapabilities,

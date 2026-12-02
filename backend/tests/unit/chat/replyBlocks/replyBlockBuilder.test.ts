@@ -108,6 +108,26 @@ describe("buildReplyBlock", () => {
     expect(dropped).toEqual(["uncited_result"]);
   });
 
+  it("shows no main picture beside an answer about a policy or a procedure, and keeps a picture from its passage", () => {
+    const ledger = TurnImageLedger.fromEvidence([{
+      resultNumber: 1,
+      documentId: "doc-returns",
+      documentTitle: "Returns",
+      sourceUrl: "https://shop.example/help/returns",
+      images: [image("parcel"), image("label-form", { role: "inline", alt: "The return form's label field" })],
+    }]);
+
+    const { block, dropped } = buildReplyBlock({
+      head: { subject: "policy_or_procedure", images: ["m1", "m2"], caption: "Returns", selection: "none" },
+      ledger,
+      citedResults,
+      layouts: carouselAndGrid,
+    });
+
+    expect(block?.items.map((item) => item.key)).toEqual(["label-form"]);
+    expect(dropped).toEqual(["main_picture_off_subject"]);
+  });
+
   it("drops a repeated handle", () => {
     const ledger = TurnImageLedger.fromEvidence([product(1), product(2)]);
 

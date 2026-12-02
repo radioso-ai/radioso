@@ -172,7 +172,7 @@ describe("reply blocks on the grounded answer", () => {
     expect(presented.replyBlocks?.stored[0]).not.toHaveProperty("buttonLabels");
     const present = (inputs[0]?.generation?.responseFormat?.schema as { properties: Record<string, { properties: Record<string, unknown> }> })
       .properties.present;
-    expect(Object.keys(present?.properties ?? {})).toEqual(["images", "caption", "selection", "selectLabel", "openLabel"]);
+    expect(Object.keys(present?.properties ?? {})).toEqual(["subject", "images", "caption", "selection", "selectLabel", "openLabel"]);
     expect(inputs[0]?.prompt).toContain("Button labels");
   });
 

@@ -206,8 +206,8 @@ the full answer with the pictures that show its subject, unasked:
 expects the number in the answer and a block from the page's photos, and
 `reply-blocks-book-fact-shows-cover` asks how many pages one book has and expects the page count
 and a block with its cover. `reply-blocks-returns-policy-no-pictures` asks how to return a book,
-over the returns page, whose picture is its primary image, and expects `no_reply_block`: that
-picture only decorates a page about a policy.
+over the returns page, whose picture is its primary image, and expects `no_reply_block`: a main
+picture goes only with an answer about the item or place itself, never with one about a policy.
 `reply-blocks-unanswered-no-pictures` asks who wrote one of the books, over its product page,
 which has a cover but names no author, and expects an `unanswered` coverage verdict and
 `no_reply_block`: a decline carries no cards, so its text is the decline it would be without

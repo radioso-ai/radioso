@@ -171,8 +171,15 @@ imports from `services/` or `infra/`.
 - Chunk boundaries and what every chunk carries: `domain/chunking/` holds the
   strategies the documents worker runs. Fixed window splits through
   `domain/chunking/textBoundaryWindows.ts` (sentence, then space, then word
-  boundaries from `Intl.Segmenter`, overlap starting on a sentence or word);
-  recursive and semantic go through `infra/chonkieChunkingProvider.ts`.
+  boundaries from `Intl.Segmenter`, overlap starting on a sentence or word).
+  `domain/chunking/tableAwareWindows.ts` then reshapes those windows around
+  Markdown pipe tables (`domain/chunking/markdownTables.ts`): a table that fits
+  a chunk is one chunk, a larger one splits only between rows, and each
+  continuation chunk opens with the table's header and separator lines. A
+  continuation chunk's `content` is therefore not a slice of the document; its
+  `startOffset`/`endOffset` are the real span of its rows, which is what
+  `anchorChunk` and enrichment ranges read.
+  Recursive and semantic go through `infra/chonkieChunkingProvider.ts`.
   `domain/documentAttributes.ts` reads the front matter or leading
   `Label: value` block a document opens with, by structure only, and reports a
   bounded outcome (`extracted`, `none`, `rejected_*`); the worker stamps the

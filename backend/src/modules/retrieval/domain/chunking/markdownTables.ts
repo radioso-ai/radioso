@@ -1,0 +1,116 @@
+export interface MarkdownTableRow {
+  startOffset: number;
+  endOffset: number;
+}
+
+export interface MarkdownTable {
+  startOffset: number;
+  endOffset: number;
+  /** The header line and the separator line, joined by a newline, as the document writes them. */
+  headerBlock: string;
+  rows: MarkdownTableRow[];
+}
+
+interface Line {
+  text: string;
+  startOffset: number;
+  endOffset: number;
+}
+
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
+const SEPARATOR_CELL = /^\s*:?-+:?\s*$/;
+
+/** Cells of a pipe-delimited line; a pipe escaped with a backslash belongs to its cell. */
+const splitCells = (line: string): string[] => {
+  const cells: string[] = [];
+  let current = "";
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index];
+    if (character === "\\" && index + 1 < line.length) {
+      current += character + line[index + 1];
+      index += 1;
+    } else if (character === "|") {
+      cells.push(current);
+      current = "";
+    } else {
+      current += character;
+    }
+  }
+  cells.push(current);
+
+  const trimmed = line.trim();
+  if (trimmed.startsWith("|")) cells.shift();
+  if (cells.length > 0 && trimmed.endsWith("|") && !trimmed.endsWith("\\|")) cells.pop();
+  return cells;
+};
+
+const hasPipe = (line: string): boolean => line.replace(/\\./g, "").includes("|");
+
+const isSeparatorOf = (header: string, candidate: string): boolean => {
+  if (!hasPipe(candidate)) return false;
+  const cells = splitCells(candidate);
+  return cells.length === splitCells(header).length && cells.every((cell) => SEPARATOR_CELL.test(cell));
+};
+
+const splitLines = (text: string): Line[] => {
+  const lines: Line[] = [];
+  let startOffset = 0;
+  while (startOffset <= text.length) {
+    const newline = text.indexOf("\n", startOffset);
+    const lineEnd = newline === -1 ? text.length : newline;
+    const endOffset = lineEnd > startOffset && text[lineEnd - 1] === "\r" ? lineEnd - 1 : lineEnd;
+    lines.push({ text: text.slice(startOffset, endOffset), startOffset, endOffset });
+    if (newline === -1) break;
+    startOffset = newline + 1;
+  }
+  return lines;
+};
+
+/**
+ * GitHub-flavoured Markdown pipe tables: a header line with at least one pipe,
+ * then a separator line with the same number of cells, then rows up to the first
+ * blank line or line without a pipe. Tables inside code fences are code.
+ */
+export const findMarkdownTables = (text: string): MarkdownTable[] => {
+  const lines = splitLines(text);
+  const tables: MarkdownTable[] = [];
+  let fence: string | null = null;
+  let index = 0;
+
+  while (index < lines.length) {
+    const line = lines[index];
+    const fenceMarker = FENCE_LINE.exec(line.text)?.[1] ?? null;
+    if (fence !== null) {
+      if (fenceMarker && fenceMarker[0] === fence[0] && fenceMarker.length >= fence.length) fence = null;
+      index += 1;
+      continue;
+    }
+    if (fenceMarker) {
+      fence = fenceMarker;
+      index += 1;
+      continue;
+    }
+
+    const separator = lines[index + 1];
+    if (!hasPipe(line.text) || !separator || !isSeparatorOf(line.text, separator.text)) {
+      index += 1;
+      continue;
+    }
+
+    const rows: MarkdownTableRow[] = [];
+    let next = index + 2;
+    while (next < lines.length && lines[next].text.trim() !== "" && hasPipe(lines[next].text)) {
+      rows.push({ startOffset: lines[next].startOffset, endOffset: lines[next].endOffset });
+      next += 1;
+    }
+    tables.push({
+      startOffset: line.startOffset,
+      endOffset: rows.at(-1)?.endOffset ?? separator.endOffset,
+      headerBlock: `${line.text.trimEnd()}\n${separator.text.trimEnd()}`,
+      rows,
+    });
+    index = next;
+  }
+
+  return tables;
+};

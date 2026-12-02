@@ -2296,7 +2296,9 @@ Primary internals:
   part matches unless a heading of the chunk names the item
 - Chunking, run by the documents worker: `domain/chunking/` (the fixed-window
   strategy splits at sentence and word boundaries itself, in
-  `textBoundaryWindows.ts`; recursive and semantic go through
+  `textBoundaryWindows.ts`, then `tableAwareWindows.ts` keeps each Markdown
+  table (found by `markdownTables.ts`) whole or splits it between rows with its
+  header repeated; recursive and semantic go through
   `infra/chonkieChunkingProvider.ts`) and `domain/documentAttributes.ts` (the
   front matter or leading `Label: value` block a document opens with, stamped on
   every chunk's metadata as `documentAttributes` and rendered by

@@ -17,12 +17,12 @@ import type { RetrievalStrategy } from "../domain/retrievalStrategySelection.js"
 
 export type { RetrievalAnswerShapeSelection } from "../domain/retrievalPipelineTypes.js";
 
-export interface RetrievalShapeResolverInput {
+interface RetrievalShapeResolverInput {
   query: string;
   rewrittenQuery?: RewrittenRetrievalQuery;
 }
 
-export interface RetrievalAnswerSkillDiagnosticInput {
+interface RetrievalAnswerSkillDiagnosticInput {
   callerSurface: SkillCallerSurface;
   // The execution strategy the controller selected. `shapeName` (query kind)
   // and `strategy` (execution model) are distinct axes; defaults to the fixed
@@ -96,6 +96,10 @@ export const getContextSelectionClauses = (
   };
 };
 
+/** Whether the run's shape ranks the chunks holding every looked-up term first. */
+export const prefersLexicalMatches = (run: ResolvedSkillRun | undefined): boolean =>
+  getContextSelectionClauses(run).ranking.lexicalBias === "preferred";
+
 export const summarizeResolvedSteps = (run: ResolvedSkillRun | undefined): Array<Record<string, unknown>> =>
   run?.resolvedSteps.map((step) => ({
     name: step.name,
@@ -141,7 +145,7 @@ export const buildRetrievalAnswerSkillDiagnostic = (
     candidateSourceSummary: input.candidateCounts,
     ranking: {
       rerankStatus: input.rerankStatus,
-      lexicalPreferred: getContextSelectionClauses(selection.resolvedRun).ranking.lexicalBias === "preferred",
+      lexicalPreferred: prefersLexicalMatches(selection.resolvedRun),
     },
     resolvedSteps: summarizeResolvedSteps(selection.resolvedRun),
     evidenceStatus: input.candidateCounts.final > 0 ? "found" : "missing",

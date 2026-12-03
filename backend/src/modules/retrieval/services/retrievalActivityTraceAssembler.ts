@@ -424,6 +424,7 @@ export class ActivityTraceAssembler {
           normalizedCount: prompt.normalizedCandidates.length,
           mergedCount: prompt.mergedCandidates.length,
           scoredCount: prompt.scoredCandidates.length,
+          semanticBestLiftedCount: prompt.semanticBestLiftedCount ?? 0,
           usefulCandidateCount: prompt.scoredCandidates.filter(hasUsefulCandidateEvidence).length,
           temporalCandidateCount: temporalContexts.length,
           rangeCandidateCount: prompt.rangeCandidates?.length ?? 0,

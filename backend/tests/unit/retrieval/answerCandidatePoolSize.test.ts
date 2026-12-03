@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   answerCandidatePoolSize,
   dateRangeLookupDepth,
+  keepSemanticBest,
 } from "../../../src/modules/retrieval/domain/answerCandidatePool.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../src/shared/domain/behaviorConfig.js";
 
@@ -39,5 +40,71 @@ describe("dateRangeLookupDepth", () => {
     expect(dateRangeLookupDepth(5)).toBe(40);
     expect(dateRangeLookupDepth(45)).toBe(45);
     expect(dateRangeLookupDepth(80)).toBe(RETRIEVAL_BEHAVIOR.rerank.candidateLimit);
+  });
+});
+
+describe("keepSemanticBest", () => {
+  const candidate = (chunkId: string, semanticScore: number) => ({ chunkId, semanticScore });
+  const ids = (candidates: Array<{ chunkId: string }>) => candidates.map((entry) => entry.chunkId);
+
+  it("leaves an order alone when its best semantic matches are already within reach", () => {
+    const ordered = [
+      candidate("term-1", 0),
+      candidate("semantic-1", 0.8),
+      candidate("term-2", 0),
+      candidate("semantic-2", 0.7),
+      candidate("term-3", 0),
+    ];
+
+    const result = keepSemanticBest(ordered, { count: 2, within: 4 });
+
+    expect(ids(result.candidates)).toEqual(ids(ordered));
+    expect(result.liftedCount).toBe(0);
+  });
+
+  it("moves a best semantic match ranked past the reach to its end, and shifts only what it displaces", () => {
+    const ordered = [
+      candidate("term-1", 0),
+      candidate("semantic-2", 0.5),
+      candidate("term-2", 0),
+      candidate("term-3", 0),
+      candidate("term-4", 0),
+      candidate("semantic-1", 0.9),
+      candidate("semantic-3", 0.2),
+    ];
+
+    const result = keepSemanticBest(ordered, { count: 2, within: 4 });
+
+    expect(ids(result.candidates)).toEqual([
+      "term-1",
+      "semantic-2",
+      "term-2",
+      "semantic-1",
+      "term-3",
+      "term-4",
+      "semantic-3",
+    ]);
+    expect(result.liftedCount).toBe(1);
+  });
+
+  it("keeps the order of several lifted matches, and counts only candidates semantic search found", () => {
+    const ordered = [
+      ...Array.from({ length: 5 }, (_, index) => candidate(`term-${index + 1}`, 0)),
+      candidate("semantic-2", 0.6),
+      candidate("semantic-1", 0.7),
+    ];
+
+    const result = keepSemanticBest(ordered, { count: 3, within: 4 });
+
+    expect(ids(result.candidates)).toEqual([
+      "term-1",
+      "term-2",
+      "semantic-2",
+      "semantic-1",
+      "term-3",
+      "term-4",
+      "term-5",
+    ]);
+    expect(result.liftedCount).toBe(2);
   });
 });

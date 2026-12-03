@@ -19,8 +19,8 @@ import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { TelemetryService } from "../../../shared/observability/telemetry/telemetryService.js";
+import { isModelCallTimeout } from "../../../shared/infra/llm/modelCallTimeout.js";
 import { MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX } from "../contracts/documentImages.js";
-import { failedPageReadOutcome, type PageReadAttemptOutcome } from "../domain/pageReading/pageReadAttemptOutcome.js";
 import { mergePageReadings } from "../domain/pageReading/pageReadingMerge.js";
 import { pageReadingInputKey, selectPagesToRead } from "../domain/pageReading/pageReadingPlan.js";
 import type { DocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
@@ -86,6 +86,8 @@ const MAX_PICTURE_PAGE_SHARE = 0.6;
 const READING_METHOD = `page@${RENDER_SCALE}x;pictures:${MAX_PICTURES_PER_PAGE}@${PICTURE_PIXELS}px<=${MAX_PICTURE_PAGE_SHARE}`;
 const ATTEMPTS = 2;
 
+/** How one attempt to read a page ended, as a bounded metric label. */
+type PageReadAttemptOutcome = "read" | "timed_out" | "failed";
 type PageOutcome = "read" | "failed" | "over_quota" | "unfinished";
 
 interface PendingPage {
@@ -332,7 +334,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
         });
         this.observeAttempt("read", started);
       } catch (error) {
-        const outcome = failedPageReadOutcome(error);
+        const outcome: PageReadAttemptOutcome = isModelCallTimeout(error) ? "timed_out" : "failed";
         this.observeAttempt(outcome, started);
         this.deps.logger?.warn(
           { ...this.ids(input), pageNumber: page.pageNumber, attempt, outcome, errorClass: errorClassOf(error) },

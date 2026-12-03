@@ -9,6 +9,7 @@ import type { StoredPageReading } from "../../../src/modules/documents/domain/pa
 import { DocumentPageReadingStage, type DocumentPageReadingStageInput } from "../../../src/modules/documents/services/documentPageReadingStage.js";
 import type { DocumentPageReader, PageReadingBlock, PageReadingRequest } from "../../../src/shared/domain/documentPageReading.js";
 import { USAGE_LIMIT_EXCEEDED_CODE } from "../../../src/shared/domain/usageLimitPolicy.js";
+import { ProviderRequestTimeoutError } from "../../../src/shared/infra/llm/providerTimeouts.js";
 import { MetricsRegistry } from "../../../src/shared/observability/metrics/metricsRegistry.js";
 import { buildPdf, tableGrid, type PdfPage } from "../../support/documentFileFixtures.js";
 
@@ -349,9 +350,16 @@ describe("DocumentPageReadingStage", () => {
       expect(warnings[0]).toMatchObject({ errorClass: "TimeoutError", outcome: "timed_out" });
     });
 
-    it("records an abort as timed_out too", async () => {
-      const { metrics } = await runWith(() => new DOMException("aborted", "AbortError"), 5_000);
+    it("records a timeout a wrapper carries as timed_out", async () => {
+      const { metrics } = await runWith(() => new Error("wrapped", { cause: new ProviderRequestTimeoutError("page read", 60_000) }), 5_000);
       expect(durationSeries(metrics).find((line) => line.includes('outcome="timed_out"'))).toMatch(/ 2$/);
+    });
+
+    it("records an abort that is not a timeout as failed", async () => {
+      const { metrics } = await runWith(() => new DOMException("aborted", "AbortError"), 5_000);
+      const series = durationSeries(metrics);
+      expect(series.find((line) => line.includes('outcome="failed"'))).toMatch(/ 2$/);
+      expect(series.some((line) => line.includes('outcome="timed_out"'))).toBe(false);
     });
 
     it("records every attempt of a page whose reader threw as failed", async () => {

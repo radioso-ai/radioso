@@ -39,20 +39,30 @@ export const readFigureAnchors = (storedText: string): Map<string, FigureAnchor>
 export const figureAnchorFor = (anchors: ReadonlyMap<string, FigureAnchor>, pictureSha256: string): FigureAnchor | undefined =>
   anchors.get(pictureSha256.slice(0, FIGURE_KEY_LENGTH));
 
-const FIGURE_BLOCK = /^<!-- figure ([0-9a-f]{16}) -->(?:\n>[^\n]*)*/gm;
+const FIGURE_BLOCK = /^<!-- figure(?: ([0-9a-f]{16}))? -->(?:\n>[^\n]*)*/gm;
 
 export interface FigureSpan {
-  key: string;
+  /** The key of the embedded picture the figure describes; null for a figure drawn on the page. */
+  key: string | null;
   /** Offset of the marker line. */
   start: number;
   /** Offset just past the figure's last blockquoted line. */
   end: number;
+  /** The figure's first blockquoted line (its description, as the reading writes it) and where it starts. */
+  opening: { start: number; line: string } | null;
 }
 
 /**
- * Each keyed figure's block in a stored text: the marker line and the blockquoted lines after it
- * (the reading writes a bare `>` for a blank line, so a table or a paragraph break stays inside).
+ * Each figure's block in a stored text: the marker line and the blockquoted lines after it (the
+ * reading writes a bare `>` for a blank line, so a table or a paragraph break stays inside).
  */
 export const readFigureSpans = (storedText: string): FigureSpan[] =>
-  [...storedText.matchAll(FIGURE_BLOCK)].flatMap((match) =>
-    match[1] ? [{ key: match[1], start: match.index, end: match.index + match[0].length }] : []);
+  [...storedText.matchAll(FIGURE_BLOCK)].map((match) => {
+    const [marker = "", opening] = match[0].split("\n", 2);
+    return {
+      key: match[1] ?? null,
+      start: match.index,
+      end: match.index + match[0].length,
+      opening: opening === undefined ? null : { start: match.index + marker.length + 1, line: opening },
+    };
+  });

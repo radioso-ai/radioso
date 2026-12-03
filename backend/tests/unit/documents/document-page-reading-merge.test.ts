@@ -1,7 +1,7 @@
 import type { PdfPageLayout, PdfTextRun } from "@radioso/document-parser";
 import { describe, expect, it } from "vitest";
 
-import { readFigureAnchors } from "../../../src/modules/documents/domain/pageReading/figureMarkers.js";
+import { readFigureAnchors, readFigureSpans } from "../../../src/modules/documents/domain/pageReading/figureMarkers.js";
 import { mergePageReadings } from "../../../src/modules/documents/domain/pageReading/pageReadingMerge.js";
 import { pageReadingInputKey, selectPagesToRead } from "../../../src/modules/documents/domain/pageReading/pageReadingPlan.js";
 import type { PageReadingBlock } from "../../../src/shared/domain/documentPageReading.js";
@@ -162,5 +162,111 @@ describe("readFigureAnchors", () => {
 
   it("finds nothing in text without figure markers", () => {
     expect(readFigureAnchors("Plain text <!-- page 1 --> and > a quote").size).toBe(0);
+  });
+});
+
+describe("mergePageReadings, tables drawn inside a picture", () => {
+  const PICTURE_BOX = { left: 72, top: 100, right: 392, bottom: 300 };
+  const keyOf = (sha256: string) => sha256.slice(0, 16);
+  const quotedLines = (markdown: string) => markdown.split("\n").map((line) => `> ${line}`).join("\n");
+
+  /** A page with one picture between its second and third lines, drawn larger than the text around it. */
+  const pictured = (key: string, box = PICTURE_BOX): PdfPageLayout => {
+    const layout = page(1, ["Plant overview", "The picture below shows it.", "Read on for the details."]);
+    layout.runs[2] = { ...layout.runs[2], baseline: box.bottom + 40 };
+    layout.pictures = [{ key, box, textOffset: offsetOfLine(layout, "Read on") }];
+    return layout;
+  };
+
+  const shapes: Array<{ name: string; key: string; figure: PageReadingBlock; tables: PageReadingBlock[] }> = [
+    {
+      name: "a chart with its data table",
+      key: "d".repeat(64),
+      figure: { kind: "figure", box: share(70, 105, 395, 298), description: "A bar chart of output per quarter.", markdown: "Unit: tonnes" },
+      tables: [{ kind: "table", box: share(80, 220, 380, 295), description: "", markdown: "| Quarter | Tonnes |\n| --- | --- |\n| Q1 | 120 |\n| Q3 | 180 |" }],
+    },
+    {
+      name: "a wiring diagram with a legend table",
+      key: "e".repeat(64),
+      figure: { kind: "figure", box: share(72, 100, 392, 300), description: "Wiring of the pump relay.", markdown: "K1 -> pump motor\nK2 -> alarm lamp" },
+      tables: [{ kind: "table", box: share(300, 240, 392, 300), description: "", markdown: "| Colour | Wire |\n| --- | --- |\n| Brown | Live |\n| Blue | Neutral |" }],
+    },
+    {
+      name: "a scanned form with its field tables",
+      key: "f0".repeat(32),
+      figure: { kind: "figure", box: share(72, 100, 392, 300), description: "A scanned intake form.", markdown: "" },
+      tables: [
+        { kind: "table", box: share(80, 110, 380, 200), description: "", markdown: "| Field | Value |\n| --- | --- |\n| Name | A. Example |" },
+        { kind: "table", box: share(80, 210, 380, 290), description: "", markdown: "| Signature | Date |\n| --- | --- |\n| signed | 2026-01-05 |" },
+      ],
+    },
+  ];
+
+  it.each(shapes)("puts the tables of $name inside the figure's block, after its lines", ({ key, figure, tables }) => {
+    // The reading lists the tables first: what joins them is where they sit, not the order.
+    const merged = mergePageReadings({ pages: [pictured(key)], readings: new Map([[1, [...tables, figure]]]) });
+
+    const body = [figure.description, figure.markdown, ...tables.map((table) => table.markdown)].filter((part) => part.length > 0);
+    const block = [`<!-- figure ${keyOf(key)} -->`, body.map(quotedLines).join("\n>\n")].join("\n");
+    expect(merged).toContain(`The picture below shows it.\n\n${block}\n\nRead on for the details.`);
+    for (const table of tables) expect(merged.split(table.markdown.split("\n")[2] ?? "").length).toBe(2);
+    const [span] = readFigureSpans(merged);
+    expect(span?.key).toBe(keyOf(key));
+    expect(merged.slice(span?.start, span?.end)).toBe(block);
+  });
+
+  it("gives each picture on a page the tables that sit on it", () => {
+    const layout = page(1, ["Two pumps", "Pump A is on the left.", "Pump B is below it.", "Both run on 400 V."]);
+    layout.runs[2] = { ...layout.runs[2], baseline: 330 };
+    layout.runs[3] = { ...layout.runs[3], baseline: 620 };
+    const upper = "1".repeat(64);
+    const lower = "2".repeat(64);
+    layout.pictures = [
+      { key: upper, box: { left: 72, top: 100, right: 392, bottom: 300 }, textOffset: offsetOfLine(layout, "Pump B") },
+      { key: lower, box: { left: 72, top: 360, right: 392, bottom: 580 }, textOffset: offsetOfLine(layout, "Both run") },
+    ];
+    const figureA: PageReadingBlock = { kind: "figure", box: share(72, 100, 392, 300), description: "Pump A's nameplate.", markdown: "" };
+    const tableA: PageReadingBlock = { kind: "table", box: share(80, 150, 380, 290), description: "", markdown: "| Rating | Value |\n| --- | --- |\n| Flow | 40 l/min |" };
+    const figureB: PageReadingBlock = { kind: "figure", box: share(72, 360, 392, 580), description: "Pump B's nameplate.", markdown: "" };
+    const tableB: PageReadingBlock = { kind: "table", box: share(80, 400, 380, 570), description: "", markdown: "| Rating | Value |\n| --- | --- |\n| Flow | 65 l/min |" };
+
+    const merged = mergePageReadings({ pages: [layout], readings: new Map([[1, [tableB, figureA, tableA, figureB]]]) });
+
+    const spans = readFigureSpans(merged);
+    const blockOf = (key: string) => {
+      const span = spans.find((candidate) => candidate.key === keyOf(key));
+      return merged.slice(span?.start, span?.end);
+    };
+    expect(blockOf(upper)).toContain("> | Flow | 40 l/min |");
+    expect(blockOf(upper)).not.toContain("65 l/min");
+    expect(blockOf(lower)).toContain("> | Flow | 65 l/min |");
+    expect(blockOf(lower)).not.toContain("40 l/min");
+    expect(merged).not.toMatch(/^\| Flow/m);
+  });
+
+  it("leaves a table beside a picture, not on it, after the text inside its own box", () => {
+    const layout = page(1, ["Plant overview", "The picture below shows it.", "Valve Setting", "V1 Open", "Read on for the details."]);
+    layout.runs = layout.runs.map((run, index) => (index >= 2 ? { ...run, left: 420, right: 560, baseline: 120 + (index - 2) * 20 } : run));
+    layout.runs[4] = { ...layout.runs[4], left: 50, baseline: 340 };
+    layout.pictures = [{ key: "3".repeat(64), box: { left: 72, top: 100, right: 392, bottom: 300 }, textOffset: offsetOfLine(layout, "Valve Setting") }];
+    const figure: PageReadingBlock = { kind: "figure", box: share(72, 100, 392, 300), description: "The plant seen from above.", markdown: "" };
+    const table: PageReadingBlock = { kind: "table", box: share(415, 105, 565, 145), description: "", markdown: "| Valve | Setting |\n| --- | --- |\n| V1 | Open |" };
+
+    const merged = mergePageReadings({ pages: [layout], readings: new Map([[1, [figure, table]]]) });
+
+    expect(merged).toContain(`<!-- figure ${"3".repeat(16)} -->\n> The plant seen from above.\n\n`);
+    expect(merged).toContain("V1 Open\n\n| Valve | Setting |\n| --- | --- |\n| V1 | Open |\n\nRead on for the details.");
+  });
+
+  it("leaves a table on a picture no figure describes as it is", () => {
+    const layout = pictured("4".repeat(64));
+    const table: PageReadingBlock = { kind: "table", box: share(80, 150, 380, 290), description: "", markdown: "| Step | Time |\n| --- | --- |\n| Rinse | 5 min |" };
+    // A figure the reading found nothing in says nothing about the picture.
+    const empty: PageReadingBlock = { kind: "figure", box: share(72, 100, 392, 300), description: " ", markdown: "" };
+
+    const merged = mergePageReadings({ pages: [layout], readings: new Map([[1, [empty, table]]]) });
+
+    expect(merged).not.toContain("<!-- figure");
+    expect(merged).toContain("The picture below shows it.\n\n| Step | Time |\n| --- | --- |\n| Rinse | 5 min |\n\nRead on for the details.");
   });
 });

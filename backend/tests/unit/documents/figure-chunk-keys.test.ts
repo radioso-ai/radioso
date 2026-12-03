@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { readFigureSpans } from "../../../src/modules/documents/domain/pageReading/figureMarkers.js";
+import { withFigureOpening } from "../../../src/modules/documents/domain/pageReading/chunkFigureOpening.js";
 import {
   FIGURE_KEYS_METADATA_KEY,
   withChunkFigureKeys,
@@ -50,16 +51,29 @@ describe("readFigureSpans", () => {
     expect(span?.end).toBe(text.length);
   });
 
-  it("skips a figure no picture is named for, and a text without figures", () => {
-    expect(readFigureSpans("<!-- figure -->\n> Unmatched.")).toEqual([]);
+  it("reads a figure drawn on the page, which names no picture, without a key", () => {
+    const text = "Body.\n<!-- figure -->\n> A drawn arrow from mast to box.\n> Mast: M1";
+    const [span] = readFigureSpans(text);
+
+    expect(span?.key).toBeNull();
+    expect(text.slice(span?.start, span?.end)).toBe("<!-- figure -->\n> A drawn arrow from mast to box.\n> Mast: M1");
     expect(readFigureSpans("Plain text, no figures.")).toEqual([]);
+  });
+
+  it("names each figure's opening line, its description, and where it starts", () => {
+    const text = `Intro.\n<!-- figure ${KEY_A} -->\n> Harbour light controller wiring.\n> Terminal labels: T1, T2.`;
+    const [span] = readFigureSpans(text);
+
+    expect(span?.opening).toEqual({ start: text.indexOf("> Harbour"), line: "> Harbour light controller wiring." });
+    expect(readFigureSpans(`<!-- figure ${KEY_A} -->\nNot quoted.`)[0]?.opening).toBeNull();
   });
 });
 
 describe("withChunkFigureKeys", () => {
   const spans = [
-    { key: KEY_A, start: 100, end: 400 },
-    { key: KEY_B, start: 900, end: 950 },
+    { key: KEY_A, start: 100, end: 400, opening: null },
+    { key: null, start: 500, end: 600, opening: null },
+    { key: KEY_B, start: 900, end: 950, opening: null },
   ];
   const base = { author: "Ops" };
 
@@ -78,8 +92,12 @@ describe("withChunkFigureKeys", () => {
     expect(base).toEqual({ author: "Ops" });
   });
 
+  it("names no key for a figure drawn on the page", () => {
+    expect(withChunkFigureKeys(base, { startOffset: 450, endOffset: 650 }, spans)).toEqual({ author: "Ops" });
+  });
+
   it("lists a key once when it names the same picture twice", () => {
-    const twice = [{ key: KEY_A, start: 0, end: 10 }, { key: KEY_A, start: 20, end: 30 }];
+    const twice = [{ key: KEY_A, start: 0, end: 10, opening: null }, { key: KEY_A, start: 20, end: 30, opening: null }];
 
     expect(withChunkFigureKeys(base, { startOffset: 0, endOffset: 40 }, twice)[FIGURE_KEYS_METADATA_KEY]).toEqual([KEY_A]);
   });
@@ -90,5 +108,48 @@ describe("withoutFigureKeys", () => {
     expect(withoutFigureKeys({ author: "Ops", [FIGURE_KEYS_METADATA_KEY]: [KEY_A] })).toEqual({ author: "Ops" });
     const plain = { author: "Ops" };
     expect(withoutFigureKeys(plain)).toBe(plain);
+  });
+});
+
+describe("withFigureOpening", () => {
+  const text = [
+    "Intro paragraph.",
+    `<!-- figure ${KEY_A} -->`,
+    "> A calibration chart of the flow sensor.",
+    ">",
+    "> | Reading | Flow |",
+    "> | --- | --- |",
+    "> | 4 mA | 0 l/min |",
+    "> | 20 mA | 80 l/min |",
+    "",
+    "<!-- figure -->",
+    "> A drawn sketch of the sensor's mounting.",
+    "> Bracket: B2",
+    "> Screw: M4",
+    "",
+    "Closing paragraph.",
+  ].join("\n");
+  const figures = readFigureSpans(text);
+  const chunkFrom = (needle: string, until = text.length) => {
+    const startOffset = text.indexOf(needle);
+    return { startOffset, content: text.slice(startOffset, until) };
+  };
+
+  it("opens a chunk cut from inside a figure with the figure's description, as a line of the same quote", () => {
+    const rows = chunkFrom("> | 20 mA", text.indexOf("\n\n<!-- figure -->"));
+
+    expect(withFigureOpening(rows, figures)).toBe(`> A calibration chart of the flow sensor.\n>\n${rows.content}`);
+  });
+
+  it("does so for a figure without a table, and one drawn on the page rather than embedded", () => {
+    const labels = chunkFrom("> Screw: M4", text.indexOf("\n\nClosing"));
+
+    expect(withFigureOpening(labels, figures)).toBe(`> A drawn sketch of the sensor's mounting.\n>\n> Screw: M4`);
+  });
+
+  it("leaves a chunk that holds its figure's opening, or starts outside every figure, as it is", () => {
+    for (const chunk of [chunkFrom("Intro"), chunkFrom(`<!-- figure ${KEY_A}`), chunkFrom("> A calibration"), chunkFrom("Closing")]) {
+      expect(withFigureOpening(chunk, figures)).toBe(chunk.content);
+    }
   });
 });

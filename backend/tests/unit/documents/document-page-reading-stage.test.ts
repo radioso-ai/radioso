@@ -4,6 +4,7 @@ import { parseDocument, type PdfPageRenderer } from "@radioso/document-parser";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { readFigureSpans } from "../../../src/modules/documents/domain/pageReading/figureMarkers.js";
 import { pageReadingInputKey } from "../../../src/modules/documents/domain/pageReading/pageReadingPlan.js";
 import type { StoredPageReading } from "../../../src/modules/documents/domain/pageReading/pageReadingStore.js";
 import { DocumentPageReadingStage, type DocumentPageReadingStageInput } from "../../../src/modules/documents/services/documentPageReadingStage.js";
@@ -68,6 +69,7 @@ class FakeReader implements DocumentPageReader {
   readonly calls: PageReadingRequest[] = [];
   failing = new Set<number>();
   profile: string | null = "openai:gpt-5.4-mini:abc";
+  firstPage: PageReadingBlock[] = [figure];
   constructor(private readonly onRead?: () => void) {}
   async profileFor() {
     return this.profile;
@@ -77,7 +79,7 @@ class FakeReader implements DocumentPageReader {
     this.onRead?.();
     const page = Number(/page:(\d+)/.exec(request.usage.attemptKey)?.[1]);
     if (this.failing.has(page)) throw new Error("provider_timeout");
-    return page === 1 ? [figure] : [table];
+    return page === 1 ? this.firstPage : [table];
   }
 }
 
@@ -289,6 +291,29 @@ describe("DocumentPageReadingStage", () => {
     expect(again.reader.calls).toHaveLength(0);
     expect(again.ledger.reserved).toBe(0);
     expect(second).toEqual(first);
+  });
+
+  it("merges a reprocessed file again from the readings it stored, so the merge's rules reach it at no new cost", async () => {
+    const store = new InMemoryPageReadings();
+    const legend: PageReadingBlock = {
+      kind: "table",
+      box: { left: 0.15, top: 0.35, right: 0.6, bottom: 0.48 },
+      description: "",
+      markdown: "| Row | Speed |\n| --- | --- |\n| 1 | 9600 baud |",
+    };
+    const first = setup({ store });
+    first.reader.firstPage = [legend, figure];
+    await first.stage.run(input());
+    const again = setup({ store });
+
+    const second = await again.stage.run(input({ job: { id: "job-2", workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, documentRevision: 4 } }));
+
+    expect(again.reader.calls).toHaveLength(0);
+    expect(again.ledger.reserved).toBe(0);
+    const merged = second.kind === "merged" ? second.markdownContent : "";
+    const [span] = readFigureSpans(merged);
+    expect(merged.slice(span?.start, span?.end)).toContain("> The settings dialog with the speed row highlighted.\n>\n> Speed: 19200 baud\n>\n> | Row | Speed |");
+    expect(merged).not.toMatch(/^\| 1 \| 9600 baud \|/m);
   });
 
   it("tries a failing page twice, then keeps its text, marks the document degraded and gives the reservation back", async () => {

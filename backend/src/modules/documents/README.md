@@ -297,12 +297,17 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
 - `domain/pageReading/` is pure: page selection and the run plan (a picture
   repeated on 3+ pages or under 200 px on the short side is decoration), the
   merge into the document text (`<!-- page N -->` markers from page 2, figure
-  blocks at their picture's offset, tables after the text inside their grid,
-  vector figures in reading order), figure
-  markers (`readFigureSpans` gives each figure block's span), `chunkFigureKeys.ts`
-  (the `figureKeys` a chunk's metadata names for every figure it overlaps, so the
-  reply finds a picture from any chunk of its reading), the store port, and the
-  `pageReading` report.
+  blocks at their picture's offset, each holding the tables that sit on its
+  picture, by the same box overlap that matches a figure to its picture; other
+  tables after the text inside their grid, vector figures in reading order),
+  figure markers (`readFigureSpans` gives each figure block's span and opening
+  line, keyed or drawn), `chunkFigureKeys.ts` (the `figureKeys` a chunk's
+  metadata names for every figure it overlaps, so the reply finds a picture from
+  any chunk of its reading), `chunkFigureOpening.ts` (a chunk cut from inside a
+  figure block opens with the figure's description line; its offsets stay its
+  own span), the store port, and the `pageReading` report. The store keeps the
+  blocks, not the merged text, so a reprocess merges and chunks again with no
+  page read.
 - `infra/documentPageReadingRepository.ts` stores `document_page_readings`, one
   row per page, keyed by the file hash, page number, read profile (model plus a
   fingerprint of the prompt, schema and request settings) and the stage's

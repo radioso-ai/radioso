@@ -78,9 +78,14 @@ the program fills the arrival and departure dates and leaves the program for the
 step to ask.
 Each slot is judged on its own, so a description that says "leave this empty
 until they name one" governs only its own slot. The selector also sees which
-slots already hold a value from earlier turns (keys only), and it lists the
-values it extracts before it picks a condition, so a condition such as "the user
-provided {{slot.arrival}}" is judged against what it just captured.
+slots already hold a value from earlier turns and what each one holds, and it
+lists the values it extracts before it picks a condition, so a condition such as
+"the user provided {{slot.arrival}}" is judged against what it just captured,
+and a reply can refer to a held value: with the course held as
+`2026-10-30/2026-11-01`, "I leave when the course ends" fills the departure with
+`2026-11-01`. Each held value reads as quoted text cut to 200 characters, an
+`item` as its title, and a sensitive slot by its key alone. A held value is
+returned only when the latest message changes it.
 
 A value that could fill more than one slot goes only to the slot that the
 message, or the conversation before it, says it is for. After "When do you
@@ -108,7 +113,11 @@ else the workspace's, else UTC: `TurnContext.referenceTimeZone`; a routine resum
 approval click reads the zone of the visitor's last message before the workspace's), and a date given
 without a year resolves to its next occurrence, so "11 novembre" is stored as
 `2026-11-11`. An
-approximate time such as "mid-November" leaves the slot empty. A `number` or
+approximate time such as "mid-November" leaves the slot empty. A date given
+relative to another one that a held slot or the conversation states ("the last
+day of the course", "the day after it", in any language) counts as given and is
+stored as the date it resolves to; a reference that could mean more than one
+date leaves the slot empty, so the step asks for it. A `number` or
 `boolean` value the model writes as text is stored as its declared type, so `"2"`
 becomes `2`, and a null or blank value is ignored rather than counted as filled.
 A value that does not fit its slot's type is not stored at all; see

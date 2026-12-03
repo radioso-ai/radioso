@@ -1150,6 +1150,41 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
     ],
   },
+  // #1931: a departure given relative to the course resolves against the course's dates the
+  // routine holds. The dates step asked for both days without stating the edition's, so only
+  // the held course gives "a fine corso" its day: the departure is filled and the routine ends.
+  // Trace assertions read keys, never values, so that the departure is 2027-11-01 is checked
+  // by hand.
+  {
+    id: "routine-departure-relative-to-held-course-it",
+    name: "A departure given as the end of the course the routine holds fills the departure",
+    tags: ["routine", "slot-filling", "relative-date", "multilingual"],
+    history: [
+      { role: "user", content: "Vorrei prenotare il corso residenziale d'autunno." },
+      { role: "assistant", content: "Volentieri! In che giorno arrivi e in che giorno riparti?" },
+    ],
+    routineStartState: onOgnissantiDatesStep({ program: "Corso residenziale d'autunno, edizione 2027-10-30/2027-11-01" }),
+    query: "Arrivo il 30 ottobre e riparto a fine corso.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
+      { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
+    ],
+  },
+  {
+    id: "routine-departure-relative-to-held-course-en",
+    name: "A departure given as the end of the course the routine holds fills the departure, in English",
+    tags: ["routine", "slot-filling", "relative-date"],
+    history: [
+      { role: "user", content: "I'd like to book the autumn residential course." },
+      { role: "assistant", content: "Happy to help! On which day do you arrive, and on which day do you leave?" },
+    ],
+    routineStartState: onOgnissantiDatesStep({ program: "Autumn residential course, edition 2027-10-30/2027-11-01" }),
+    query: "I arrive on 30 October and leave when the course ends.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
+      { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
+    ],
+  },
   // A "yes" to a recap keeps the visitor's own words. The confirm step reads back the note the
   // visitor wrote and asks to confirm it; read as a proposal, the "sì" replaced the note with the
   // assistant's rewording. The routine moves on, and the selector returns no note.

@@ -1,7 +1,7 @@
 ---
 title: "Author a routine"
 description: "Build a multi-step flow your agent runs across turns in the dashboard routine editor, then test it and ship it with the agent."
-last_updated: 2026-11-30
+last_updated: 2026-12-03
 ---
 
 # Author a routine
@@ -157,6 +157,11 @@ A value is information the routine collects, such as an order number or email.
 In Document, type `@` in an instruction to add a value like `@order_number`.
 The routine waits at a step that asks for a value, stores the visitor's reply,
 then continues through the flow.
+
+A visitor can answer with a reference to something the routine already holds.
+With `@edition` holding the course's dates, `2026-10-30/2026-11-01`, "I leave
+when the course ends" fills `@departure` with 1 November, in any language. When
+a reference could mean more than one date, the step asks for the date again.
 
 Choose a type — `text`, `number`, `boolean`, `email`, or `date` — in
 **Information**, or `item` for a card the visitor picks (see [Show a skill's

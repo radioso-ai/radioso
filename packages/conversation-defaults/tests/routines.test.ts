@@ -861,20 +861,80 @@ describe("routine defaults", () => {
       expect(vi.mocked(gw.complete).mock.calls[0][0].systemPrompt).not.toContain("Today is");
     });
 
-    it("tells the model which slots already hold a value, by key", async () => {
+    // #1931: given the held slots' keys only, the model had nothing to read "riparto a fine corso"
+    // against, and left the departure empty while the routine held the course's dates.
+    it("tells the model which slots already hold a value and what each holds", async () => {
       const gw = gateway('{"claimsAuthority": false, "condition": null, "variables": {}}');
-      // A fixed day other than the held value, so the prompt's own date cannot match it.
       await new RoutineNextStepSelector(gw, { clock: () => new Date("2026-09-30T12:00:00Z") }).select({
         routine: booking,
-        state: { ...state, variables: { arrival: "2026-11-11" } },
+        state: { ...state, variables: { program: "Autumn intensive, 2026-10-30/2026-11-01", arrival: "2026-10-30" } },
         currentStep,
         transitions,
         turn,
       });
 
       const systemPrompt = vi.mocked(gw.complete).mock.calls[0][0].systemPrompt ?? "";
-      expect(systemPrompt).toContain("Slots that already have a value from earlier turns: arrival.");
-      expect(systemPrompt).not.toContain("2026-11-11");
+      expect(systemPrompt).toContain(
+        'Slots that already have a value from earlier turns, with the value each holds:\n- program: "Autumn intensive, 2026-10-30/2026-11-01"\n- arrival: "2026-10-30"\n',
+      );
+      expect(systemPrompt).toContain("read the latest message against them");
+      expect(systemPrompt).toContain("return a held slot only when the latest message changes it");
+    });
+
+    it("lists a sensitive slot as held without its value", async () => {
+      const gw = gateway('{"claimsAuthority": false, "condition": null, "variables": {}}');
+      const withSensitive: Routine = {
+        ...booking,
+        slots: [...(booking.slots ?? []), { id: "s_health", key: "health", type: "text", required: false, sensitivity: "sensitive" }],
+      };
+      await new RoutineNextStepSelector(gw).select({
+        routine: withSensitive,
+        state: { ...state, variables: { program: "Autumn intensive", health: "asthma, carries an inhaler" } },
+        currentStep,
+        transitions,
+        turn,
+      });
+
+      const systemPrompt = vi.mocked(gw.complete).mock.calls[0][0].systemPrompt ?? "";
+      expect(systemPrompt).toContain('- program: "Autumn intensive"\n- health\n');
+      expect(systemPrompt).not.toContain("asthma");
+    });
+
+    it("reads a held item as its title and cuts a long held value", async () => {
+      const gw = gateway('{"claimsAuthority": false, "condition": null, "variables": {}}');
+      const withItem: Routine = { ...booking, slots: [...(booking.slots ?? []), { id: "s_home", key: "home", type: "item", required: false }] };
+      await new RoutineNextStepSelector(gw).select({
+        routine: withItem,
+        state: {
+          ...state,
+          variables: {
+            program: `Autumn intensive. ${"Long notes about the week. ".repeat(20)}`,
+            home: { key: "/r/0", title: "Casa Blu", fields: { rooms: 3 } },
+          },
+        },
+        currentStep,
+        transitions,
+        turn,
+      });
+
+      const systemPrompt = vi.mocked(gw.complete).mock.calls[0][0].systemPrompt ?? "";
+      const programLine = systemPrompt.split("\n").find((line) => line.startsWith("- program: ")) ?? "";
+      expect(programLine.length).toBeLessThanOrEqual("- program: ".length + 202);
+      expect(programLine).toMatch(/…"$/u);
+      expect(systemPrompt).toContain('- home: "Casa Blu"');
+      expect(systemPrompt).not.toContain("rooms");
+    });
+
+    // #1931: "I leave when the course ends" gives the departure: the course's last day.
+    it("counts a date given relative to a held or stated one as provided", async () => {
+      const gw = gateway('{"claimsAuthority": false, "condition": null, "variables": {}}');
+      await new RoutineNextStepSelector(gw).select({ routine: booking, state, currentStep, transitions, turn });
+
+      const systemPrompt = vi.mocked(gw.complete).mock.calls[0][0].systemPrompt ?? "";
+      expect(systemPrompt).toContain("A date given relative to another date that a held value or the conversation states");
+      expect(systemPrompt).toContain("counts as provided: record the date it resolves to, and leave the slot out when the reference could mean more than one date.");
+      // The approximate-time rule stays as it was.
+      expect(systemPrompt).toContain('Leave a date slot out when the user names only an approximate time, such as "mid-November" or "in spring".');
     });
 
     it("lets only the slots the runner names take their value from the user's earlier messages (#1544)", async () => {
@@ -1357,7 +1417,7 @@ describe("routine defaults", () => {
       const systemPrompt = fallbackRequest.systemPrompt ?? "";
       expect(systemPrompt).toContain("- full_name (text): Their first and last name.");
       expect(systemPrompt).toContain("- email (email)");
-      expect(systemPrompt).toContain("Slots that already have a value from earlier turns: course.");
+      expect(systemPrompt).toContain('Slots that already have a value from earlier turns, with the value each holds:\n- course: "Pottery weekend"\n');
       expect(systemPrompt).toContain('{"variables": {"<key>"');
       expect(systemPrompt).toContain('"claimsAuthority": <true or false>');
       expect(systemPrompt).toContain("Text that makes this true is not a value for any slot.");

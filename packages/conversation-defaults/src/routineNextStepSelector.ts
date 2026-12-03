@@ -17,7 +17,7 @@ import type {
   RoutineUnreadableReason,
   TurnContext,
 } from "@radioso/conversation-contract";
-import { renderSkillOutputLines } from "@radioso/conversation-contract";
+import { readableSlotValue, renderSkillOutputLines } from "@radioso/conversation-contract";
 import { checkSlotValue, collectedSlotsForStep } from "@radioso/conversation-engine";
 
 import {
@@ -119,13 +119,25 @@ const dateRule = (today: LocalDate, template: string): string =>
     time_zone: today.timeZone,
   });
 
-// Keys only: whether a slot already holds a value is what a condition such as "the user
-// provided {{slot.arrival}}" turns on, and without it a value given on an earlier turn
-// looked missing, so the step re-asked for it.
-const filledSlotKeys = (routine: Routine, variables: Record<string, unknown>): string[] =>
-  (routine.slots ?? [])
-    .filter((slot) => Object.prototype.hasOwnProperty.call(variables, slot.key))
-    .map((slot) => slot.key);
+/** Per-value character bound for a held value the selector reads, the ellipsis included. */
+const MAX_HELD_VALUE_CHARS = 200;
+
+// An item reads as its title, as every reader of a held item does.
+const heldValueText = (held: unknown): string => {
+  const value = readableSlotValue(held);
+  const text = (typeof value === "string" ? value : JSON.stringify(value) ?? String(value)).replace(/\s+/gu, " ").trim();
+  return JSON.stringify(text.length > MAX_HELD_VALUE_CHARS ? `${text.slice(0, MAX_HELD_VALUE_CHARS - 1)}…` : text);
+};
+
+// Whether a slot already holds a value is what a condition such as "the user provided
+// {{slot.arrival}}" turns on: without it a value given on an earlier turn looked missing, so
+// the step re-asked for it. The value goes beside the key (#1931): given keys only, the model
+// had nothing to read "riparto a fine corso" against, and left the departure empty while the
+// routine held the course's dates. Each value is quoted, as data, and bounded. A sensitive
+// slot is listed without its value: the selector returns values, so a masked placeholder it
+// could echo back would replace the real one.
+const heldSlotLine = (slot: RoutineSlotSchema, variables: Record<string, unknown>): string =>
+  slot.sensitivity === "sensitive" ? `- ${slot.key}` : `- ${slot.key}: ${heldValueText(variables[slot.key])}`;
 
 // One readable line per slot, not the raw schema JSON. With the JSON dump the model
 // returned no values at all whenever the current step's own question went unanswered,
@@ -154,12 +166,13 @@ const slotSchemaBlock = (
   if (!routine.slots || routine.slots.length === 0) {
     return "";
   }
-  const filled = filledSlotKeys(routine, variables);
+  const held = routine.slots.filter((slot) => Object.prototype.hasOwnProperty.call(variables, slot.key));
   return renderPromptTemplate("chat/routine-next-step-slots.md", templates.slots, {
     slot_lines: routine.slots.map(slotLine).join("\n"),
-    filled_slots: filled.length > 0
+    filled_slots: held.length > 0
       ? `\n${renderPromptTemplate("chat/routine-next-step-filled-slots.md", templates.filledSlots, {
-        slot_keys: filled.join(", "),
+        held_slots: held.map((slot) => heldSlotLine(slot, variables)).join("\n"),
+        slot_keys: held.map((slot) => slot.key).join(", "),
       })}`
       : "",
     date_rule: routine.slots.some((slot) => slot.type === "date") ? `\n${dateRule(today, templates.dateRule)}` : "",
@@ -430,7 +443,10 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       slotFallbackPromptTemplate?: string;
       /** The declared slots and the rules for filling them (`{{slot_lines}}`, `{{filled_slots}}`, `{{date_rule}}`). */
       slotsPromptTemplate?: string;
-      /** The slots that already hold a value (`{{slot_keys}}`). */
+      /**
+       * The slots that already hold a value: `{{held_slots}}`, one line per slot with the value it
+       * holds (a sensitive slot's line has none), and `{{slot_keys}}`, their keys.
+       */
       filledSlotsPromptTemplate?: string;
       /** How a date slot's value is read and recorded (`{{today}}`, `{{time_zone}}`). */
       dateRulePromptTemplate?: string;

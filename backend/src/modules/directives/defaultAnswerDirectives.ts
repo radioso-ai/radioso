@@ -32,14 +32,15 @@ export const conciseReadableFormattingDirective: Directive = {
   ].join(" "),
 };
 
-// How the answer speaks, never what it says. At priority 80 it renders above most
-// authored directives, and the earlier rule wins a genuine conflict, so an action that asked for
-// content (such as stating supported facts) would outrank an authored directive that withholds
-// them (#1743). Dropping the framing entirely lets answers drift to "the page says…".
+// How the answer speaks, never what it says. Before writing, the answer commits to each rule in
+// listed order, and the earlier rule wins a genuine conflict. Ranked below the authored default
+// (50), an operator rule at the default or above lists first, and steering gives it any conflict
+// with this rule's commitment (#1743, #1959). Dropping the framing entirely lets answers drift to
+// "the page says…".
 export const representOrganizationDirective: Directive = {
   name: "represent-organization",
   condition: { kind: "always" },
-  priority: 80,
+  priority: 40,
   description: "Speak as the represented organization for grounded retrieval answers.",
   action: "Speak as the organization in its own voice, never attributing what you say to a page, document, or retrieved material.",
 };

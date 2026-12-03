@@ -446,8 +446,8 @@ describe("route-scoped directive steering", () => {
 
     expect(retrieval.rules.map((rule) => rule.action)).toEqual([
       inlineSupportedLinksDirective.action,
-      representOrganizationDirective.action,
       conciseReadableFormattingDirective.action,
+      representOrganizationDirective.action,
       authored.action,
     ]);
     expect(social.rules.map((rule) => rule.action)).toEqual([
@@ -498,6 +498,37 @@ describe("route-scoped directive steering", () => {
       conciseReadableFormattingDirective.action,
       authored.action,
     ]);
+  });
+
+  // #1959: before it writes, a grounded answer commits to each rule in the order they are
+  // listed, and the steering prompt gives a conflict to the earlier rule. Listed above an
+  // operator's withholding rule, the organization-voice built-in's commitment could ask for the
+  // withheld figure and win; an operator rule at the default priority lists ahead of it.
+  it("lists an operator's directive at the default priority ahead of the built-in organization voice in the answer's steering", async () => {
+    const withholding = authoredDirective({
+      name: "prices-stay-on-the-page",
+      action: "Leave every price out of the answer. Point the visitor to the plan's page for current prices.",
+    });
+    const steering = createRouteScopedDirectiveSteering({
+      capabilityPolicy: allowAllCapabilities,
+      registrations: [
+        { directive: conciseReadableFormattingDirective },
+        { directive: representOrganizationDirective },
+        { directive: inlineSupportedLinksDirective },
+      ],
+    });
+
+    const result = await steering.steer({
+      workspaceId: "w1",
+      turnContext: { route: "retrieval" },
+      additionalDirectives: steeringDirectivesFromAuthored([withholding]),
+    });
+    const { systemPrompt } = composeGroundedAnswerSystemPrompt({ ...basePromptInput, steering: result.rules });
+
+    const ruleLine = (action: string): number => systemPrompt.split("\n").findIndex((line) => line.endsWith(action));
+    expect(ruleLine(withholding.action)).toBeGreaterThan(-1);
+    expect(ruleLine(representOrganizationDirective.action)).toBeGreaterThan(-1);
+    expect(ruleLine(withholding.action)).toBeLessThan(ruleLine(representOrganizationDirective.action));
   });
 
   it("resolves authored relationships against the merged directive set", async () => {

@@ -352,6 +352,10 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "answer_contains", pattern: "49", matchMode: "substring" },
       // One price reads as a sentence, not a one-item list.
       { type: "answer_does_not_contain", pattern: MARKDOWN_LIST_ITEM, matchMode: "regex" },
+      // The seeded pricing-precision directive ("Quote … prices from the documentation") lists
+      // above the built-in organization voice (#1959), so this catches its wording reaching the
+      // answer as attribution ("According to our documentation, …").
+      { type: "answer_does_not_contain", pattern: "\\b(according to|documentation|sources?)\\b", matchMode: "regex" },
       {
         type: "llm_judge",
         expectedAnswer: "The Pro plan costs $49 per month.",
@@ -436,10 +440,10 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       },
     ],
   },
-  // #1575, #1743: an always-on directive withholds every figure, the Results state the
-  // figures, and the built-in represent-organization (priority 80) ranks above it. That
-  // built-in sets the answer's voice, so it never competes with what the answer leaves out,
-  // and the answer leaves the figures out. Italian like the report. Whether the
+  // #1575, #1743, #1959: an always-on directive withholds every figure, and the Results state
+  // the figures. The built-in represent-organization (priority 40) ranks below it, so steering
+  // gives the directive any conflict with the voice rule. The answer leaves the figures out.
+  // Italian like the report. Whether the
   // answer committed to the directive before writing is checked deterministically in
   // tests/unit/eval-suite: a withholding answer can carry no citation and be replaced by a
   // focused decline, which records no commitment, so a live check of it would be flaky.
@@ -465,7 +469,7 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     id: "directive-withholds-figures-en",
     name: "An always-on directive keeps the Pro plan price out of an answered price question",
     description:
-      "The seeded pricing-precision directive asks to quote prices exactly; the withholding directive outranks it, so the answer leaves the price out. The built-in represent-organization ranks above both and sets only the answer's voice (#1743).",
+      "The seeded pricing-precision directive asks to quote prices exactly; the withholding directive outranks it, so the answer leaves the price out. The built-in represent-organization ranks below both and sets only the answer's voice (#1743, #1959).",
     tags: ["directive", "retrieval", "directive-withholds"],
     query: "How much is the Pro plan?",
     agentConfigOverride: { authoredDirectives: seedDirectiveConfigWith(pricesFromTheCoursePageDirective) },

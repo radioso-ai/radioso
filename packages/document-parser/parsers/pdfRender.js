@@ -13,6 +13,15 @@ const DEFAULT_MAX_BYTES = 3_500_000;
 const JPEG_QUALITY = 85;
 /** A page that takes longer than this to render is given up on. */
 const RENDER_TIMEOUT_MS = 30_000;
+/**
+ * A canvas of up to this many pixels, an A4 or Letter page at the default scale or smaller, is
+ * encoded on this thread; a larger one on the thread pool. The allocator keeps what a pool thread's
+ * encode freed for that thread, so the worker stays some 20 to 30 MiB smaller after a
+ * figure-heavy document when encodes run here. The cost is the event loop: on one vCPU a full-page photo's PNG
+ * at this size holds it for about 0.8 s (a page of text about 0.1 s), and at the 6 million pixel
+ * cap for over a second, which is why larger canvases go to the pool.
+ */
+const SYNC_ENCODE_MAX_PIXELS = 4_600_000;
 
 let loaded;
 
@@ -48,13 +57,12 @@ const withTimeout = (task, timeoutMs) => {
   ]).finally(() => clearTimeout(timer));
 };
 
-/**
- * The canvas as a PNG, when it is within `maxBytes`. Canvases are encoded on this thread, not the
- * thread pool: the allocator keeps what a pool thread's encode freed for that thread, so encoding
- * there leaves the worker tens of MiB larger after a figure-heavy document, for the same bytes.
- */
-const pngWithin = (canvas, maxBytes) => {
-  const png = canvas.encodeSync("png");
+const encode = (canvas, format, quality) =>
+  canvas.width * canvas.height <= SYNC_ENCODE_MAX_PIXELS ? canvas.encodeSync(format, quality) : canvas.encode(format, quality);
+
+/** The canvas as a PNG, when it is within `maxBytes`. */
+const pngWithin = async (canvas, maxBytes) => {
+  const png = await encode(canvas, "png");
   return png.length <= maxBytes ? png : null;
 };
 
@@ -79,9 +87,9 @@ const drawPage = async (document, page, { scale = 3, maxPixels = DEFAULT_MAX_PIX
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, width, height);
     await withTimeout(page.render({ canvas, canvasContext: context, viewport }), RENDER_TIMEOUT_MS);
-    const png = pngWithin(canvas, maxBytes);
+    const png = await pngWithin(canvas, maxBytes);
     if (png) return { image: png, mediaType: "image/png", width, height };
-    return { image: canvas.encodeSync("jpeg", JPEG_QUALITY), mediaType: "image/jpeg", width, height };
+    return { image: await encode(canvas, "jpeg", JPEG_QUALITY), mediaType: "image/jpeg", width, height };
   } finally {
     document.canvasFactory.destroy({ canvas, context });
   }

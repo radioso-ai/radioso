@@ -313,8 +313,12 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   waits for its drawing turn while the reads in flight hold 8 MiB of images or
   more (each read holds its images about five times over until its call ends:
   as they are, as base64, and in the request's JSON and bytes). The renderer
-  encodes a drawing on the worker's own thread, not the thread pool, where the
-  allocator keeps what each pool thread frees for that thread. The parser
+  encodes a canvas of up to 4.6 million pixels (an A4 or Letter page at the
+  default scale, or a picture drawn closer) on the worker's own thread, since
+  the allocator keeps what each pool thread frees for that thread; this holds
+  the event loop for up to about 0.8 s on one vCPU (a full-page photo). A larger
+  canvas, up to the 6 million pixel cap, is encoded on the thread pool, since
+  its PNG would hold the loop for over a second. The parser
   deflates a picture's PNG a batch of rows at a time and joins its bytes only
   for a picture capture holds, so a picture's key costs no copy of its pixels.
   `pnpm run measure:page-reading-memory` (see "Measuring Memory" below) reads
@@ -351,8 +355,12 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   committed on a read, released on a failure; a page past the plan's usage is
   `pagesOverQuota`.
 - A run has a budget inside the 300 s request (layout 45 s, reading 120 s,
-  merge-by 150 s; up to 4 pages read at once while their images stay under
-  8 MiB, `PageImagesInFlight`). Pages left over end the run with the
+  merge-by 150 s; up to 4 pages read at once, and a page waits to be drawn
+  while the reads in flight hold 8 MiB of images or more, `PageImagesInFlight`).
+  A page whose drawing turn comes, or whose drawing ends, past the reading
+  deadline is left over, so no page is read without the pictures it is drawn
+  with; the run's first page is drawn whole and read whatever the time, so
+  every run reads at least one. Pages left over end the run with the
   `continued` outcome: `requeueToContinue` sets the job back to `queued` with
   `attempt_count - 1` and dispatches it again with the same payload, so the
   queue message is unchanged. The document stays `processing` until every page

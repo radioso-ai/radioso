@@ -2099,7 +2099,8 @@ Primary internals:
   `backend/src/app/composition/documentImageCapture.ts`
 - PDF page reading (brief under "PDF Page Reading" in the module README):
   `services/documentPageReadingStage.ts` (the stage between parse and chunk;
-  `services/pageImagesInFlight.ts` bounds the images its reads in flight hold),
+  `services/pageImagesInFlight.ts` gives pages their drawing turns and holds a page back while the reads
+  in flight hold 8 MiB of images or more),
   `domain/pageReading/` (selection and plan, merge, figure markers and spans, `chunkFigureKeys.ts`, `chunkFigureOpening.ts`, store port,
   report), `infra/documentPageReadingRepository.ts` (`document_page_readings`),
   `shared/domain/documentPageReading.ts` (the `DocumentPageReader` port),

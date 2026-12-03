@@ -27,7 +27,7 @@ type Phase = (typeof PHASES)[number];
 
 /**
  * What a phase may add to the worker's resident set, at the median of the runs. On one vCPU,
- * reading this manual's pages adds about 245 to 310 MiB (median about 265) and capturing its
+ * reading this manual's pages adds about 245 to 310 MiB (median about 270) and capturing its
  * pictures, three copies each, about 265 to 300; drawing four pages at once, each picture region
  * decoded anew, adds about 370 to 400 and fails the worker at 512 MiB. Allocator fragmentation
  * moves a single run by some 30 MiB either way, so the ceiling leaves room for that above the
@@ -70,12 +70,22 @@ const runPhase = (phase: Phase, file: string): Promise<PhaseMeasurement> =>
 
 const median = (values: number[]): number => {
   const sorted = [...values].sort((left, right) => left - right);
-  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+  const middle = sorted[Math.floor(sorted.length / 2)];
+  if (middle === undefined) throw new Error("No run measured: there is no median to check");
+  return middle;
+};
+
+/** `--runs N`, a whole number from 1; anything else stops the measurement rather than measuring nothing. */
+const runsWanted = (): number => {
+  const at = process.argv.indexOf("--runs");
+  if (at < 0) return DEFAULT_RUNS;
+  const runs = Number(process.argv[at + 1]);
+  if (!Number.isInteger(runs) || runs < 1) throw new Error(`--runs takes a whole number from 1, not ${process.argv[at + 1] ?? "nothing"}`);
+  return runs;
 };
 
 const main = async (): Promise<void> => {
-  const runsAt = process.argv.indexOf("--runs");
-  const runs = runsAt >= 0 ? Math.max(1, Number(process.argv[runsAt + 1])) : DEFAULT_RUNS;
+  const runs = runsWanted();
   const directory = mkdtempSync(join(tmpdir(), "page-reading-memory-"));
   try {
     const manual = join(directory, "manual.pdf");

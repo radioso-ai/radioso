@@ -297,17 +297,22 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
 - `domain/pageReading/` is pure: page selection and the run plan (a picture
   repeated on 3+ pages or under 200 px on the short side is decoration), the
   merge into the document text (`<!-- page N -->` markers from page 2, figure
-  blocks at their picture's offset, each holding the tables that sit on its
-  picture, by the same box overlap that matches a figure to its picture; other
-  tables after the text inside their grid, vector figures in reading order),
-  figure markers (`readFigureSpans` gives each figure block's span and opening
-  line, keyed or drawn), `chunkFigureKeys.ts` (the `figureKeys` a chunk's
+  blocks at their picture's offset, each opening with its description line, bare
+  when the reading gave none, and holding the tables drawn inside its picture:
+  no parser grid of their own, and at least `MIN_OVERLAP` of the table's own box
+  on the part of the picture the figure covers; other tables after the text
+  inside their grid, vector figures in reading order). Decoration never reaches
+  the merge: `readPdfPages` leaves pictures repeated on three or more pages,
+  under the size floor, or a scan under OCR text out of `page.pictures`. Figure
+  markers: `readFigureSpans` gives each figure block's span and description
+  line, keyed or drawn. `chunkFigureKeys.ts` (the `figureKeys` a chunk's
   metadata names for every figure it overlaps, so the reply finds a picture from
-  any chunk of its reading), `chunkFigureOpening.ts` (a chunk cut from inside a
-  figure block opens with the figure's description line; its offsets stay its
-  own span), the store port, and the `pageReading` report. The store keeps the
-  blocks, not the merged text, so a reprocess merges and chunks again with no
-  page read.
+  any chunk of its reading) and `chunkFigureOpening.ts` (a chunk cut from inside
+  a figure block, past its description line, opens with that line; its offsets
+  stay its own span) apply only to a text this run's merge wrote, read trimmed
+  as the chunkers read it. Also the store port and the `pageReading` report. The
+  store keeps the blocks, not the merged text, so a reprocess merges and chunks
+  again with no page read.
 - `infra/documentPageReadingRepository.ts` stores `document_page_readings`, one
   row per page, keyed by the file hash, page number, read profile (model plus a
   fingerprint of the prompt, schema and request settings) and the stage's

@@ -358,7 +358,9 @@ export class DocumentProcessingService {
           return "stale";
         }
       }
-      const figureSpans = readFigureSpans(documentWithContent.markdownContent);
+      // Figure blocks exist only in a text the page-reading merge wrote, read at the offsets the
+      // chunkers cut, which is the text trimmed.
+      const figureSpans = pageReading.kind === "merged" ? readFigureSpans(normalizeMarkdown(documentWithContent.markdownContent)) : [];
       const enrichedChunks = chunks.map((chunk) => {
         // A figure's reading can span several chunks: each names the pictures it covers, and
         // one cut from inside a figure opens with the figure's description.

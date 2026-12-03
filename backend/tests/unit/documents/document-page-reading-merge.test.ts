@@ -258,6 +258,73 @@ describe("mergePageReadings, tables drawn inside a picture", () => {
     expect(merged).toContain("V1 Open\n\n| Valve | Setting |\n| --- | --- |\n| V1 | Open |\n\nRead on for the details.");
   });
 
+  it("leaves a table whose cell holds a photo as the page's table, not the photo's", () => {
+    const layout = page(1, ["Pump range", "Each model with its photo.", "Prices exclude delivery."]);
+    layout.runs[2] = { ...layout.runs[2], baseline: 440 };
+    const photo = "6".repeat(64);
+    layout.pictures = [{ key: photo, box: { left: 400, top: 150, right: 500, bottom: 230 }, textOffset: offsetOfLine(layout, "Prices") }];
+    const figure: PageReadingBlock = { kind: "figure", box: share(400, 150, 500, 230), description: "A photo of the P-40 pump.", markdown: "" };
+    const specs: PageReadingBlock = { kind: "table", box: share(72, 100, 520, 400), description: "", markdown: "| Model | Flow | Photo |\n| --- | --- | --- |\n| P-40 | 40 l/min | (photo) |" };
+
+    const merged = mergePageReadings({ pages: [layout], readings: new Map([[1, [specs, figure]]]) });
+
+    const [span] = readFigureSpans(merged);
+    expect(merged.slice(span?.start, span?.end)).toBe(`<!-- figure ${keyOf(photo)} -->\n> A photo of the P-40 pump.`);
+    expect(merged).toMatch(/^\| P-40 \| 40 l\/min \| \(photo\) \|$/m);
+  });
+
+  describe("a full-page scan", () => {
+    const SCAN = "7".repeat(64);
+    const scanned = (): PdfPageLayout => {
+      const layout = page(1, ["Delivery note"]);
+      layout.pictures = [{ key: SCAN, box: { left: 0, top: 0, right: WIDTH, bottom: HEIGHT }, textOffset: layout.text.length }];
+      return layout;
+    };
+    const items: PageReadingBlock = { kind: "table", box: share(72, 420, 520, 600), description: "", markdown: "| Item | Qty |\n| --- | --- |\n| Filter cartridge | 4 |" };
+
+    it("leaves its tables to the page when its figure is a photo printed on part of it", () => {
+      const photo: PageReadingBlock = { kind: "figure", box: share(72, 100, 300, 250), description: "A photo of the delivered crate.", markdown: "" };
+
+      const merged = mergePageReadings({ pages: [scanned()], readings: new Map([[1, [photo, items]]]) });
+
+      const [span] = readFigureSpans(merged);
+      expect(merged.slice(span?.start, span?.end)).toBe(`<!-- figure ${keyOf(SCAN)} -->\n> A photo of the delivered crate.`);
+      expect(merged).toMatch(/^\| Filter cartridge \| 4 \|$/m);
+    });
+
+    it("puts its tables in its figure when the figure describes the whole scan", () => {
+      const note: PageReadingBlock = { kind: "figure", box: share(0, 0, WIDTH, HEIGHT), description: "A scanned delivery note.", markdown: "Supplier: Example Supplies" };
+
+      const merged = mergePageReadings({ pages: [scanned()], readings: new Map([[1, [note, items]]]) });
+
+      const [span] = readFigureSpans(merged);
+      expect(merged.slice(span?.start, span?.end)).toContain("> Supplier: Example Supplies\n>\n> | Item | Qty |\n> | --- | --- |\n> | Filter cartridge | 4 |");
+    });
+  });
+
+  it("leaves a table the page rules with a grid of its own as the page's, even over a picture", () => {
+    const layout = pictured("8".repeat(64));
+    layout.tables = [{ left: 100, top: 180, right: 360, bottom: 260 }];
+    const figure: PageReadingBlock = { kind: "figure", box: share(72, 100, 392, 300), description: "A floor plan of the plant room.", markdown: "" };
+    const ruled: PageReadingBlock = { kind: "table", box: share(95, 175, 365, 265), description: "", markdown: "| Room | Area |\n| --- | --- |\n| Pumps | 12 m2 |" };
+
+    const merged = mergePageReadings({ pages: [layout], readings: new Map([[1, [figure, ruled]]]) });
+
+    expect(merged).toContain(`<!-- figure ${"8".repeat(16)} -->\n> A floor plan of the plant room.\n\n`);
+    expect(merged).toMatch(/^\| Pumps \| 12 m2 \|$/m);
+  });
+
+  it("opens a figure's block with a bare quote line when the reading gave the figure no description", () => {
+    const key = "9".repeat(64);
+    const figure: PageReadingBlock = { kind: "figure", box: share(72, 100, 392, 300), description: " ", markdown: "Speed: 19200 baud" };
+    const table: PageReadingBlock = { kind: "table", box: share(80, 200, 380, 290), description: "", markdown: "| Port | Use |\n| --- | --- |\n| A | Sensor |" };
+
+    const merged = mergePageReadings({ pages: [pictured(key)], readings: new Map([[1, [figure, table]]]) });
+
+    expect(merged).toContain(`<!-- figure ${keyOf(key)} -->\n>\n> Speed: 19200 baud\n>\n> | Port | Use |`);
+    expect(readFigureAnchors(merged).size).toBe(0);
+  });
+
   it("leaves a table on a picture no figure describes as it is", () => {
     const layout = pictured("4".repeat(64));
     const table: PageReadingBlock = { kind: "table", box: share(80, 150, 380, 290), description: "", markdown: "| Step | Time |\n| --- | --- |\n| Rinse | 5 min |" };

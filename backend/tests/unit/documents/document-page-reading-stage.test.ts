@@ -12,7 +12,9 @@ import type { DocumentPageReader, PageReadingBlock, PageReadingRequest } from ".
 import { USAGE_LIMIT_EXCEEDED_CODE } from "../../../src/shared/domain/usageLimitPolicy.js";
 import { ProviderRequestTimeoutError } from "../../../src/shared/infra/llm/providerTimeouts.js";
 import { MetricsRegistry } from "../../../src/shared/observability/metrics/metricsRegistry.js";
-import { buildPdf, tableGrid, type PdfPage } from "../../support/documentFileFixtures.js";
+import { buildPdf, flatRgb, tableGrid, type PdfImage, type PdfPage } from "../../support/documentFileFixtures.js";
+
+type PdfPlacement = NonNullable<PdfImage["place"]>;
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const DOCUMENT_ID = "22222222-2222-4222-8222-222222222222";
@@ -314,6 +316,29 @@ describe("DocumentPageReadingStage", () => {
     const [span] = readFigureSpans(merged);
     expect(merged.slice(span?.start, span?.end)).toContain("> The settings dialog with the speed row highlighted.\n>\n> Speed: 19200 baud\n>\n> | Row | Speed |");
     expect(merged).not.toMatch(/^\| 1 \| 9600 baud \|/m);
+  });
+
+  it("leaves a background painted on every page out of the figures, so a figure describing it holds no table", async () => {
+    // The same picture behind three pages is the brochure's backdrop, not a picture of the page's content.
+    const backdrop = { width: 600, height: 780, data: flatRgb(600, 780, 200), filter: "FlateDecode" as const, place: [612, 0, 0, 792, 0, 0] as PdfPlacement };
+    const brochure = buildPdf([
+      // A ruled grid of its own gets the first page read.
+      { text: "Harbour cruises", lines: [{ text: "Prices per person", y: 600 }], images: [backdrop], rules: tableGrid({ x: 72, y: 100, width: 320, height: 66, rows: 2, columns: 2 }) },
+      { text: "Timetable", images: [backdrop] },
+      { text: "Contact", images: [backdrop] },
+    ]);
+    const brochureText = (await parseDocument({ buffer: brochure, filename: "brochure.pdf", mimeType: "application/pdf" })).text;
+    const { stage, reader } = setup();
+    reader.firstPage = [
+      { kind: "figure", box: { left: 0, top: 0, right: 1, bottom: 1 }, description: "The harbour at dusk, behind the page.", markdown: "" },
+      { kind: "table", box: { left: 0.1, top: 0.25, right: 0.7, bottom: 0.45 }, description: "", markdown: "| Cruise | Price |\n| --- | --- |\n| Sunset | 30 |" },
+    ];
+
+    const result = await stage.run(input({ file: { buffer: brochure, fileType: "pdf" }, textLayer: brochureText }));
+
+    const merged = result.kind === "merged" ? result.markdownContent : "";
+    expect(merged).toContain("<!-- figure -->\n> The harbour at dusk, behind the page.");
+    expect(merged).toMatch(/^\| Sunset \| 30 \|$/m);
   });
 
   it("tries a failing page twice, then keeps its text, marks the document degraded and gives the reservation back", async () => {

@@ -4,6 +4,7 @@ import type { PdfPageLayout } from "@radioso/document-parser";
 
 import { readFigureSpans } from "../../src/modules/documents/domain/pageReading/figureMarkers.js";
 import { mergePageReadings } from "../../src/modules/documents/domain/pageReading/pageReadingMerge.js";
+import type { DocumentPageReadingStagePort } from "../../src/modules/documents/services/documentPageReadingStage.js";
 import { DocumentProcessingService } from "../../src/modules/documents/services/documentProcessingService.js";
 import type { ChunkingStrategy } from "../../src/modules/retrieval/domain/chunking/chunkingStrategy.js";
 import { FixedWindowChunkingStrategy } from "../../src/modules/retrieval/domain/chunking/fixedWindowChunkingStrategy.js";
@@ -31,11 +32,24 @@ const TEXT = [
   "Closing paragraph about maintenance.",
 ].join("\n");
 
-/** Processes a stored text through the document pipeline with the given chunking strategy; the chunks it published. */
+/** A page-reading stage that hands back `markdownContent` as the document's merged text. */
+const mergedBy = (markdownContent: string): DocumentPageReadingStagePort => ({
+  run: async () => ({
+    kind: "merged",
+    markdownContent,
+    report: { outcome: "read", reason: null, pagesSelected: 1, pagesRead: 1, pagesFailed: 0, pagesOverQuota: 0 },
+  }),
+});
+
+/**
+ * Processes a stored text through the document pipeline with the given chunking strategy; the
+ * chunks it published. `pageReading` stands in for the stage, as for a PDF whose pages were read.
+ */
 const processText = async (
   text: string,
   strategy: ChunkingStrategy,
   settings: Partial<IngestionSettingsRecord> = {},
+  pageReading?: DocumentPageReadingStagePort,
 ) => {
   const documentRepository = new InMemoryDocumentRepository();
   const chunkRepository = new InMemoryChunkRepository(documentRepository);
@@ -85,6 +99,17 @@ const processText = async (
       },
     },
     new ChunkingStrategyRegistry([strategy]),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    pageReading,
   );
 
   await service.process({
@@ -107,22 +132,38 @@ const processText = async (
 };
 
 describe("figure keys on chunk metadata", () => {
+  const at = (needle: string) => TEXT.indexOf(needle);
+  // Offsets into the text as the chunkers read it, trimmed.
+  const strategy: ChunkingStrategy = {
+    id: "structured_semantic",
+    async chunk() {
+      return [
+        { chunkIndex: 0, content: "intro", startOffset: 0, endOffset: at("<!-- figure") },
+        { chunkIndex: 1, content: "figure head", startOffset: at("<!-- figure"), endOffset: at("> | Code") },
+        { chunkIndex: 2, content: "figure table", startOffset: at("> | Code"), endOffset: at("Closing") },
+        { chunkIndex: 3, content: "closing", startOffset: at("Closing"), endOffset: TEXT.length },
+      ];
+    },
+  };
+
   it("names a figure on every chunk its reading covers, and on no other chunk", async () => {
-    const at = (needle: string) => TEXT.indexOf(needle);
-    const strategy: ChunkingStrategy = {
-      id: "structured_semantic",
-      async chunk() {
-        return [
-          { chunkIndex: 0, content: "intro", startOffset: 0, endOffset: at("<!-- figure") },
-          { chunkIndex: 1, content: "figure head", startOffset: at("<!-- figure"), endOffset: at("> | Code") },
-          { chunkIndex: 2, content: "figure table", startOffset: at("> | Code"), endOffset: at("Closing") },
-          { chunkIndex: 3, content: "closing", startOffset: at("Closing"), endOffset: TEXT.length },
-        ];
-      },
-    };
-    const stored = await processText(TEXT, strategy);
+    const stored = await processText(TEXT, strategy, {}, mergedBy(TEXT));
     expect(stored.map((chunk) => chunk.metadata.figureKeys)).toEqual([undefined, [KEY], [KEY], undefined]);
     expect(stored.every((chunk) => chunk.metadata.author === "Ops")).toBe(true);
+  });
+
+  it("reads figures at the offsets the chunkers use, when the merged text opens with blank lines", async () => {
+    const stored = await processText(TEXT, strategy, {}, mergedBy(`\n\n\n\n${TEXT}`));
+
+    expect(stored.map((chunk) => chunk.metadata.figureKeys)).toEqual([undefined, [KEY], [KEY], undefined]);
+    expect(stored[3]?.content).toBe("closing");
+  });
+
+  it("reads no figure in a text page reading did not merge, whatever comments it carries", async () => {
+    const stored = await processText(TEXT, strategy);
+
+    expect(stored.map((chunk) => chunk.metadata.figureKeys)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(stored.map((chunk) => chunk.content)).toEqual(["intro", "figure head", "figure table", "closing"]);
   });
 });
 
@@ -179,7 +220,7 @@ describe("a figure's reading across chunks", () => {
   const startsInside = (text: string) => {
     const [span] = readFigureSpans(text);
     return (chunk: { startOffset: number }) =>
-      Boolean(span?.opening && span.opening.start < chunk.startOffset && chunk.startOffset < span.end);
+      Boolean(span?.opening && span.opening.end <= chunk.startOffset && chunk.startOffset < span.end);
   };
 
   it("names the figure's picture on every chunk of its table, and opens each chunk cut from inside it with its description", async () => {
@@ -187,7 +228,7 @@ describe("a figure's reading across chunks", () => {
     const inside = startsInside(text);
     const [span] = readFigureSpans(text);
 
-    const stored = await processText(text, new FixedWindowChunkingStrategy(), SMALL_WINDOWS);
+    const stored = await processText(text, new FixedWindowChunkingStrategy(), SMALL_WINDOWS, mergedBy(text));
 
     const overFigure = stored.filter((chunk) => span && chunk.startOffset < span.end && span.start < chunk.endOffset);
     const continued = stored.filter(inside);
@@ -207,7 +248,7 @@ describe("a figure's reading across chunks", () => {
     const labels = Array.from({ length: 14 }, (_, index) => `Valve V${index + 1}: open ${index + 1} turns for the line it feeds`).join("\n");
     const text = storedText([figure(labels)]);
 
-    const stored = await processText(text, new FixedWindowChunkingStrategy(), SMALL_WINDOWS);
+    const stored = await processText(text, new FixedWindowChunkingStrategy(), SMALL_WINDOWS, mergedBy(text));
 
     const continued = stored.filter(startsInside(text));
     expect(continued.length).toBeGreaterThanOrEqual(1);
@@ -224,7 +265,7 @@ describe("a figure's reading across chunks", () => {
       config: { ...SMALL_WINDOWS, structuredMinChunkSize: 24, structuredMaxChunkSize: 220 },
     });
 
-    const stored = await processText(text, strategy, SMALL_WINDOWS);
+    const stored = await processText(text, strategy, SMALL_WINDOWS, mergedBy(text));
 
     const inside = startsInside(text);
     expect(stored.map((chunk) => [chunk.startOffset, chunk.endOffset])).toEqual(cut.map((chunk) => [chunk.startOffset, chunk.endOffset]));

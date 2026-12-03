@@ -48,8 +48,11 @@ export interface FigureSpan {
   start: number;
   /** Offset just past the figure's last blockquoted line. */
   end: number;
-  /** The figure's first blockquoted line (its description, as the reading writes it) and where it starts. */
-  opening: { start: number; line: string } | null;
+  /**
+   * The figure's description line, the first line after its marker, and the offset just past it;
+   * null when the reading gave the figure no description (the merge writes that line bare).
+   */
+  opening: { line: string; end: number } | null;
 }
 
 /**
@@ -63,6 +66,8 @@ export const readFigureSpans = (storedText: string): FigureSpan[] =>
       key: match[1] ?? null,
       start: match.index,
       end: match.index + match[0].length,
-      opening: opening === undefined ? null : { start: match.index + marker.length + 1, line: opening },
+      opening: opening?.startsWith("> ") && opening.trim().length > 1
+        ? { line: opening, end: match.index + marker.length + 1 + opening.length }
+        : null,
     };
   });

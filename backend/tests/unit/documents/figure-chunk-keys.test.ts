@@ -64,8 +64,15 @@ describe("readFigureSpans", () => {
     const text = `Intro.\n<!-- figure ${KEY_A} -->\n> Harbour light controller wiring.\n> Terminal labels: T1, T2.`;
     const [span] = readFigureSpans(text);
 
-    expect(span?.opening).toEqual({ start: text.indexOf("> Harbour"), line: "> Harbour light controller wiring." });
+    const line = "> Harbour light controller wiring.";
+    expect(span?.opening).toEqual({ line, end: text.indexOf(line) + line.length });
     expect(readFigureSpans(`<!-- figure ${KEY_A} -->\nNot quoted.`)[0]?.opening).toBeNull();
+  });
+
+  it("names no opening for a figure the reading gave no description, whose first line is bare", () => {
+    const [span] = readFigureSpans(`<!-- figure ${KEY_A} -->\n>\n> Speed: 19200 baud\n>\n> | Port | Use |`);
+
+    expect(span?.opening).toBeNull();
   });
 });
 
@@ -147,8 +154,9 @@ describe("withFigureOpening", () => {
     expect(withFigureOpening(labels, figures)).toBe(`> A drawn sketch of the sensor's mounting.\n>\n> Screw: M4`);
   });
 
-  it("leaves a chunk that holds its figure's opening, or starts outside every figure, as it is", () => {
-    for (const chunk of [chunkFrom("Intro"), chunkFrom(`<!-- figure ${KEY_A}`), chunkFrom("> A calibration"), chunkFrom("Closing")]) {
+  it("leaves a chunk that holds its figure's opening, or part of it, or starts outside every figure, as it is", () => {
+    const chunks = [chunkFrom("Intro"), chunkFrom(`<!-- figure ${KEY_A}`), chunkFrom("> A calibration"), chunkFrom("chart of the flow"), chunkFrom("Closing")];
+    for (const chunk of chunks) {
       expect(withFigureOpening(chunk, figures)).toBe(chunk.content);
     }
   });

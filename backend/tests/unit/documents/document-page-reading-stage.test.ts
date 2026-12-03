@@ -9,6 +9,7 @@ import type { StoredPageReading } from "../../../src/modules/documents/domain/pa
 import { DocumentPageReadingStage, type DocumentPageReadingStageInput } from "../../../src/modules/documents/services/documentPageReadingStage.js";
 import type { DocumentPageReader, PageReadingBlock, PageReadingRequest } from "../../../src/shared/domain/documentPageReading.js";
 import { USAGE_LIMIT_EXCEEDED_CODE } from "../../../src/shared/domain/usageLimitPolicy.js";
+import { ProviderRequestTimeoutError } from "../../../src/shared/infra/llm/providerTimeouts.js";
 import { MetricsRegistry } from "../../../src/shared/observability/metrics/metricsRegistry.js";
 import { buildPdf, tableGrid, type PdfPage } from "../../support/documentFileFixtures.js";
 
@@ -302,6 +303,72 @@ describe("DocumentPageReadingStage", () => {
     expect(result.kind === "merged" && result.markdownContent.includes("<!-- figure")).toBe(false);
     expect(store.rows.get(1)).toMatchObject({ outcome: "failed", documentRevision: 3 });
     expect(ledger).toEqual({ reserved: 2, committed: 1, released: 1 });
+  });
+
+  describe("page read duration by outcome", () => {
+    const durationSeries = (metrics: MetricsRegistry) =>
+      metrics.renderPrometheus().split("\n").filter((line) => line.startsWith("radioso_document_page_reading_page_duration_seconds_count"));
+
+    const runWith = async (failure: (() => Error) | null, advanceMs: number) => {
+      let clock = 1_000_000;
+      const warnings: Array<Record<string, unknown>> = [];
+      const reader = new FakeReader(() => { clock += advanceMs; });
+      const read = reader.read.bind(reader);
+      reader.read = async (request) => {
+        if (failure && /page:1:/.test(request.usage.attemptKey)) {
+          reader.calls.push(request);
+          clock += advanceMs;
+          throw failure();
+        }
+        return read(request);
+      };
+      const store = new InMemoryPageReadings();
+      const metrics = new MetricsRegistry();
+      const stage = new DocumentPageReadingStage({
+        reader, store, openRenderer: fakeRenderer, metrics, now: () => clock,
+        logger: { info: () => undefined, warn: ((fields: Record<string, unknown>, message: string) => { if (message === "document_page_read_failed") warnings.push(fields); }) as never },
+      });
+      await stage.run(input());
+      return { metrics, warnings };
+    };
+
+    it("records a read page's duration as read", async () => {
+      const { metrics, warnings } = await runWith(null, 3_000);
+      const series = durationSeries(metrics);
+      expect(series).toHaveLength(1);
+      expect(series[0]).toContain('outcome="read"');
+      expect(series[0]).toMatch(/ 2$/); // the two pages worth reading, one attempt each
+      expect(warnings).toHaveLength(0);
+    });
+
+    it("records every attempt of a page that timed out as timed_out, and names the outcome in the log", async () => {
+      const { metrics, warnings } = await runWith(() => new DOMException("The operation was aborted due to timeout", "TimeoutError"), 20_000);
+      const series = durationSeries(metrics);
+      expect(series.find((line) => line.includes('outcome="timed_out"'))).toMatch(/ 2$/);
+      expect(series.find((line) => line.includes('outcome="read"'))).toMatch(/ 1$/);
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toMatchObject({ errorClass: "TimeoutError", outcome: "timed_out" });
+    });
+
+    it("records a timeout a wrapper carries as timed_out", async () => {
+      const { metrics } = await runWith(() => new Error("wrapped", { cause: new ProviderRequestTimeoutError("page read", 60_000) }), 5_000);
+      expect(durationSeries(metrics).find((line) => line.includes('outcome="timed_out"'))).toMatch(/ 2$/);
+    });
+
+    it("records an abort that is not a timeout as failed", async () => {
+      const { metrics } = await runWith(() => new DOMException("aborted", "AbortError"), 5_000);
+      const series = durationSeries(metrics);
+      expect(series.find((line) => line.includes('outcome="failed"'))).toMatch(/ 2$/);
+      expect(series.some((line) => line.includes('outcome="timed_out"'))).toBe(false);
+    });
+
+    it("records every attempt of a page whose reader threw as failed", async () => {
+      const { metrics, warnings } = await runWith(() => new Error("provider_unavailable"), 4_000);
+      const series = durationSeries(metrics);
+      expect(series.find((line) => line.includes('outcome="failed"'))).toMatch(/ 2$/);
+      expect(series.some((line) => line.includes('outcome="timed_out"'))).toBe(false);
+      expect(warnings[0]).toMatchObject({ outcome: "failed" });
+    });
   });
 
   it("does not try a failed page again within its revision, and does on the next", async () => {

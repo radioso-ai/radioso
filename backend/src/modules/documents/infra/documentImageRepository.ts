@@ -201,7 +201,6 @@ export class DocumentImageRepository implements
     documentId: string;
     images: readonly PlacedDocumentImage[];
     complete?: boolean;
-    retrySkipped?: boolean;
   }): Promise<{ captureNeeded: boolean }> {
     return this.db.transaction().execute(async (trx) => {
       const existing = await trx
@@ -213,12 +212,8 @@ export class DocumentImageRepository implements
       const byUrl = new Map(existing.map((row) => [row.source_url, row]));
       // An image the document keeps that is still pending (its fetch timed out, the codec was busy, the
       // job ran out of time, or its row was written after the job ran) is captured on this sync too.
-      const retried = new Set(input.retrySkipped
-        ? input.images.flatMap((image) => byUrl.get(image.sourceUrl)?.status === "skipped" ? [byUrl.get(image.sourceUrl)?.id ?? ""] : [])
-        : []);
       const keptStatuses = input.images.map((image) => {
-        const row = byUrl.get(image.sourceUrl);
-        const status = row !== undefined && retried.has(row.id) ? "pending" : row?.status;
+        const status = byUrl.get(image.sourceUrl)?.status;
         return { position: image.position, status: status !== undefined && isStatus(status) ? status : "pending" as const };
       });
       const named = new Set(input.images.map((image) => image.sourceUrl));
@@ -229,9 +224,6 @@ export class DocumentImageRepository implements
           .set({ document_id: null, updated_at: currentTimestamp() })
           .where("id", "in", released)
           .execute();
-      }
-      if (retried.size > 0) {
-        await trx.updateTable("document_images").set({ status: "pending", updated_at: currentTimestamp() }).where("id", "in", [...retried]).execute();
       }
       let captureNeeded = hasPendingKeptImage(keptStatuses);
       for (const image of input.images) {

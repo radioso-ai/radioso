@@ -54,10 +54,8 @@ export class InMemoryDocumentImageRows implements DocumentImageCandidateWriter, 
     return [...this.rows.values()].find((row) => row.sourceUrl === sourceUrl);
   }
 
-  async recordCandidates(input: { workspaceId: string; documentId: string; images: readonly PlacedDocumentImage[]; complete?: boolean; retrySkipped?: boolean }) {
+  async recordCandidates(input: { workspaceId: string; documentId: string; images: readonly PlacedDocumentImage[]; complete?: boolean }) {
     const existing = this.forDocument(input.documentId);
-    const kept = new Set(input.images.map((image) => image.sourceUrl));
-    if (input.retrySkipped) for (const row of existing) if (row.status === "skipped" && kept.has(row.sourceUrl)) row.status = "pending";
     const named = new Set(input.images.map((image) => image.sourceUrl));
     for (const row of existing) {
       if (input.complete !== false && !named.has(row.sourceUrl)) row.documentId = null;

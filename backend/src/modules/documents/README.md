@@ -180,12 +180,11 @@ Ingestion records the images a document's content names; the worker captures the
   document that names any image or of an upload whose type carries pictures
   (`uploadedImageSource`), and at once when an unchanged page names a new
   one or still has one it keeps pending (`hasPendingKeptImage`: the first
-  `MAX_STORED_IMAGES_PER_DOCUMENT` that are not skipped). A page's sync passes
-  `retrySkipped` to `recordCandidates`, which puts the kept images capture
-  skipped back to `pending`, so every sync of a page, changed or not, tries
-  them again. For an upload whose type carries pictures, each published
-  revision first puts its skipped images back to `pending` (`resetSkipped`), so
-  a reprocess judges them again; a read of the file does not.
+  `MAX_STORED_IMAGES_PER_DOCUMENT` that are not skipped), so a timeout, a busy
+  codec or a spent budget is retried on the next sync.
+  For an upload whose type carries pictures, each published revision first
+  puts its skipped images back to `pending` (`resetSkipped`), so a reprocess
+  judges them again; a page's skipped images stay skipped.
 - `services/documentImageCaptureService.ts` runs the `images` job: for an
   upload it first records the file's pictures, then it fetches each image
   through `fetchPublicBytes` (public addresses only, every redirect re-checked,
@@ -196,8 +195,7 @@ Ingestion records the images a document's content names; the worker captures the
   stores the WebP copies as `document-image-<id>-w<width>` under the
   workspace's documents folder, and anchors an inline image to the chunk whose
   offsets hold it. Images under 200 px on the short side, unreadable types and
-  refused addresses are `skipped`; a timeout leaves the row `pending` until the
-  job settles it (see below). A
+  refused addresses are `skipped`; a timeout leaves the row `pending`. A
   stored embedded picture is reused without its bytes, since its key is their
   hash. A document keeps at most `MAX_STORED_IMAGES_PER_DOCUMENT` (500)
   images: walking them in document order, capture fetches an image while
@@ -210,17 +208,15 @@ Ingestion records the images a document's content names; the worker captures the
   never fails the job. `recordCandidates` writes only the rows whose role,
   place, alt text or caption changed, since a file read run after run names its
   pictures as it did.
-- A picture is never left `pending` once its job ends. A page's image this run
-  tried and could not fetch (timeout, unreachable, busy codec) is `skipped`
-  under its own outcome, and the page's next sync tries it again; one the 150 s
-  budget never reached continues in another run while this one made progress
-  (`settlePage`). A job that fails terminally never reaches its own settling
-  step, for instance a worker that dies on the last attempt so that
-  `releaseOrFailExpiredClaim` reports the claim exhausted: `failJobTerminally`
-  calls `DocumentImageCaptureStage.settleAfterFailure`, which skips the
-  document's `unfinishedKeptImages` (outcome `out_of_attempts`). Skipped rows
-  carry no stored reason; the outcome is the counter label and the log line.
-  An upload has no next sync, so when a
+- A page's picture that failed to fetch waits, pending, for the page's next
+  sync (on a source with no schedule, the next manual sync); a page's skipped
+  pictures are not reset by a sync. A job that fails terminally never reaches
+  its own settling step, for instance a worker that dies on the last attempt so
+  that `releaseOrFailExpiredClaim` reports the claim exhausted:
+  `failJobTerminally` calls `DocumentImageCaptureStage.settleAfterFailure`,
+  which skips the document's `unfinishedKeptImages` (outcome `out_of_attempts`).
+  Skipped rows carry no stored reason; the outcome is the counter label and the
+  log line. An upload has no next sync, so when a
   run leaves one of the images its document keeps pending
   (`unfinishedKeptImages`: past the read's 32 MB, a timeout, a busy codec, a
   file it could not read, or the 150 s budget), capture answers `continue` if

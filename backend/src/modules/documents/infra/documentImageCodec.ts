@@ -53,12 +53,13 @@ export const encodeDocumentImage: DocumentImageEncoder = async (bytes, options):
       if (Math.min(width, height) < options.minShortSidePx) {
         return { kind: "refused", reason: "too_small" };
       }
-      const renditions = await encodeWebpRenditions(open, { widthsPx: DOCUMENT_IMAGE_RENDITION_WIDTHS });
+      const widths = options.widths ?? DOCUMENT_IMAGE_RENDITION_WIDTHS;
+      const renditions = await encodeWebpRenditions(open, { widthsPx: widths });
       return {
         kind: "encoded",
         width,
         height,
-        renditions: renditions.map((rendition, index) => ({ ...rendition, slotWidth: DOCUMENT_IMAGE_RENDITION_WIDTHS[index] ?? rendition.width })),
+        renditions: renditions.map((rendition, index) => ({ ...rendition, slotWidth: widths[index] ?? rendition.width })),
       };
     },
   );

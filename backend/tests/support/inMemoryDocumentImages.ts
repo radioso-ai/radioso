@@ -1,3 +1,4 @@
+import { widestRenditionWithin } from "../../src/shared/domain/widestRenditionWithin.js";
 import type {
   DocumentImageEvidenceReader,
   DocumentImageObjectLookup,
@@ -65,7 +66,7 @@ export class InMemoryDocumentImages implements DocumentImageEvidenceReader, Docu
   }
 
   async findServable(input: { imageId: string; width: number }) {
-    const rendition = this.images.get(input.imageId)?.renditions.find((entry) => entry.width === input.width);
+    const rendition = widestRenditionWithin(this.images.get(input.imageId)?.renditions ?? [], input.width);
     return rendition
       ? { bucket: rendition.bucket, objectPath: rendition.objectPath, generation: rendition.generation, sizeBytes: rendition.sizeBytes }
       : null;

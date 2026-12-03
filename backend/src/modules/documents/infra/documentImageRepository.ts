@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 
+import { widestRenditionWithin } from "../../../shared/domain/widestRenditionWithin.js";
 import { currentTimestamp, toJsonb } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
 import type {
@@ -190,7 +191,7 @@ export class DocumentImageRepository implements
       .where("status", "=", "stored")
       .where("document_id", "is not", null)
       .executeTakeFirst();
-    const rendition = readRenditions(row?.renditions).find((entry) => entry.width === input.width);
+    const rendition = widestRenditionWithin(readRenditions(row?.renditions), input.width);
     return rendition
       ? { bucket: rendition.bucket, objectPath: rendition.objectPath, generation: rendition.generation, sizeBytes: rendition.sizeBytes }
       : null;
@@ -392,6 +393,29 @@ export class DocumentImageRepository implements
       .where("document_id", "is not", null)
       .executeTakeFirst();
     return Number(result.numUpdatedRows) > 0;
+  }
+
+  async addMissingRenditions(input: { id: string; sha256: string; renditions: readonly DocumentImageRendition[] }): Promise<DocumentImageRendition[]> {
+    return this.db.transaction().execute(async (trx) => {
+      const row = await trx
+        .selectFrom("document_images")
+        .select(["renditions", "sha256"])
+        .where("id", "=", input.id)
+        .where("status", "=", "stored")
+        .where("document_id", "is not", null)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!row || row.sha256 !== input.sha256) return [...input.renditions];
+      const existing = readRenditions(row.renditions);
+      const appended = input.renditions.filter((rendition) => !existing.some((entry) => entry.width === rendition.width));
+      if (appended.length === 0) return [...input.renditions];
+      await trx
+        .updateTable("document_images")
+        .set({ renditions: toJsonb([...existing, ...appended].sort((left, right) => left.width - right.width)), updated_at: currentTimestamp() })
+        .where("id", "=", input.id)
+        .execute();
+      return input.renditions.filter((rendition) => !appended.includes(rendition));
+    });
   }
 
   async reanchor(input: { id: string; chunkId: string | null }): Promise<void> {

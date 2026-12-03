@@ -118,6 +118,14 @@ export class InMemoryDocumentImageRows implements DocumentImageCandidateWriter, 
     return true;
   }
 
+  async addMissingRenditions(input: { id: string; sha256: string; renditions: readonly DocumentImageRendition[] }): Promise<DocumentImageRendition[]> {
+    const row = this.rows.get(input.id);
+    if (!row || row.documentId === null || row.status !== "stored" || row.sha256 !== input.sha256) return [...input.renditions];
+    const appended = input.renditions.filter((rendition) => !row.renditions.some((entry) => entry.width === rendition.width));
+    row.renditions = [...row.renditions, ...appended].sort((left, right) => left.width - right.width);
+    return input.renditions.filter((rendition) => !appended.includes(rendition));
+  }
+
   async reanchor(input: { id: string; chunkId: string | null }): Promise<void> {
     const row = this.rows.get(input.id);
     if (row && row.documentId !== null) row.chunkId = input.chunkId;

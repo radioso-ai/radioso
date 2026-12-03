@@ -320,7 +320,7 @@ repeats its structured content as JSON, the reply is written from the records
 alone.
 
 A card's picture is copied for the conversation that showed it: fetched once
-from its address, with an 8 MB cap, re-encoded to WebP at 320 and 640 pixels
+from its address, with an 8 MB cap, re-encoded to WebP at 320, 640 and 2048 pixels
 wide, and served from `/api/v1/public/reply-images/{imageId}/{width}` like the
 pictures of an answer's documents. A job copies the pictures a few seconds after
 the reply is stored, within 20 seconds each. A browser that asks for a picture

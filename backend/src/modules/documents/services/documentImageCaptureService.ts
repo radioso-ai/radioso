@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import type { DocumentProcessingJobRecord } from "../../../db/repositories/documentProcessingJobRepository.js";
 import type { PublicBytesFetchResult } from "../../../shared/infra/http/publicBytesFetch.js";
@@ -9,6 +9,7 @@ import { traceOperation } from "../../../shared/observability/tracing/operations
 import type { ChunkRepositoryPort, ChunkSummary } from "../contracts/documentContracts.js";
 import {
   MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX,
+  missingRenditionWidths,
   type CapturableDocumentImage,
   type DocumentImageCaptureStore,
   type DocumentImageRendition,
@@ -39,7 +40,11 @@ export type EncodedDocumentImage =
   | { kind: "refused"; reason: "too_small" | "unsupported_type" | "too_large" | "decode_error" | "busy" };
 
 /** Decodes under the codec's guard and re-encodes to the stored widths, refusing an image under the floor. */
-export type DocumentImageEncoder = (bytes: Buffer, options: { minShortSidePx: number }) => Promise<EncodedDocumentImage>;
+export type DocumentImageEncoder = (
+  bytes: Buffer,
+  /** `widths`: only these slots are encoded, in this order; absent, every rendition width. */
+  options: { minShortSidePx: number; widths?: readonly number[] },
+) => Promise<EncodedDocumentImage>;
 
 /**
  * What became of one image. `timeout`, `unreachable` and `busy` leave it pending for the next
@@ -313,17 +318,20 @@ export class DocumentImageCaptureService {
       await this.deps.images.reanchor({ id: image.id, chunkId });
       return { outcome, status: "stored" };
     };
+    // A picture stored before the full-size copy existed gets that copy from its source, whatever the source says about having changed.
+    const missingWidths = image.status === "stored" ? missingRenditionWidths(image.renditions) : [];
+    const staleCopies = missingWidths.length > 0;
     let fetched: PublicBytesFetchResult;
     if (isEmbeddedImageSource(image.sourceUrl)) {
-      // The key is the hash of the picture's bytes: a stored one under it is the same picture, whatever this run read.
-      if (image.status === "stored") return keepStored("reused");
       const bytes = upload?.embedded.get(image.sourceUrl);
+      // The key is the hash of the picture's bytes: a stored one under it is the same picture, whatever this run read.
+      if (image.status === "stored" && !(staleCopies && bytes)) return keepStored("reused");
       // One the read listed without its bytes is past the byte budget: it waits, uncounted, for the next run.
       // One the read never reached, the file unreadable or the read cut short, is left as it is.
       if (!bytes) return upload?.listed.has(image.sourceUrl) ? { outcome: "deferred", status: image.status } : this.refuse(image, "unreachable");
       fetched = { kind: "fetched", bytes, contentType: null, url: image.sourceUrl };
     } else {
-      fetched = await this.deps.fetchImage(image.sourceUrl, { ifNoneMatch: image.status === "stored" ? image.sourceEtag : null });
+      fetched = await this.deps.fetchImage(image.sourceUrl, { ifNoneMatch: image.status === "stored" && !staleCopies ? image.sourceEtag : null });
     }
     if (fetched.kind === "not_modified") return keepStored("reused");
     if (fetched.kind === "failed") {
@@ -333,7 +341,9 @@ export class DocumentImageCaptureService {
       return this.refuse(image, outcome);
     }
     const sha256 = createHash("sha256").update(fetched.bytes).digest("hex");
-    if (image.status === "stored" && image.sha256 === sha256) return keepStored("reused");
+    if (image.status === "stored" && image.sha256 === sha256) {
+      return staleCopies ? this.addMissingCopies(job, image, { bytes: fetched.bytes, sha256, widths: missingWidths }, keepStored) : keepStored("reused");
+    }
     const encoded = await this.deps.encodeImage(fetched.bytes, { minShortSidePx: MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX });
     if (encoded.kind === "refused") {
       if (image.status === "stored" && encoded.reason === "busy") return keepStored("busy");
@@ -361,7 +371,40 @@ export class DocumentImageCaptureService {
       renditions,
     });
     if (!marked) await this.deleteCopies(renditions);
+    // A copy an earlier run added under a name of its own is not overwritten by these, so it goes once the row lists them.
+    else await this.deleteCopies(image.renditions.filter((old) => !renditions.some((copy) => copy.objectPath === old.objectPath)));
     return { outcome: "stored", status: "stored" };
+  }
+
+  /**
+   * Encodes only the widths a stored picture lacks and appends them to its row, under names of their
+   * own: the copies it lists are never rewritten, so a visitor is served throughout. A copy the row
+   * did not take, because another run appended that width first, is deleted.
+   */
+  private async addMissingCopies(
+    job: DocumentProcessingJobRecord,
+    image: CapturableDocumentImage,
+    source: { bytes: Buffer; sha256: string; widths: readonly number[] },
+    keepStored: (outcome: CaptureOutcome) => Promise<CaptureResult>,
+  ): Promise<CaptureResult> {
+    const encoded = await this.deps.encodeImage(source.bytes, { minShortSidePx: MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX, widths: source.widths });
+    // The copies it lists stay valid whatever this run could not make of the bytes.
+    if (encoded.kind === "refused") return keepStored(encoded.reason);
+    const tag = randomBytes(6).toString("hex");
+    const added: DocumentImageRendition[] = [];
+    for (const rendition of encoded.renditions) {
+      const stored = await this.deps.storage.upload({
+        workspaceId: job.workspaceId,
+        documentId: `${objectLeaf(image.id, rendition.slotWidth)}-${tag}`,
+        folder: "documents",
+        filename: "image.webp",
+        mimeType: "image/webp",
+        buffer: rendition.webp,
+      });
+      added.push({ ...stored, generation: stored.generation ?? null, width: rendition.slotWidth, height: rendition.height });
+    }
+    await this.deleteCopies(await this.deps.images.addMissingRenditions({ id: image.id, sha256: source.sha256, renditions: added }));
+    return keepStored("stored");
   }
 
   /** A refusal that may pass next time leaves the image as it is; any other marks it skipped and drops its copies. */

@@ -51,12 +51,11 @@ interface IngestInput {
   images?: ConnectorIngestImage[];
 }
 
-/** The widest copy Radioso keeps of an image; a smaller WordPress size than this would be enlarged. */
+/** The width of the copy a card shows; a smaller WordPress size than this would be enlarged. */
 const STORED_IMAGE_WIDTH = 640;
 
 /**
- * The featured image's address: the smallest generated size at least as wide as the widest stored
- * copy, so the fetch stays small, else the original upload.
+ * The featured image's address: the smallest generated size at least as wide as the copy a card shows, so the fetch stays small, else the original upload.
  */
 const featuredMediaUrl = (media: WordpressRestMedia | undefined): string | null => {
   const wideEnough = Object.values(media?.media_details?.sizes ?? {})

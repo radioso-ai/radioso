@@ -279,8 +279,8 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
       siteWide: z.boolean().openapi({
         description: "A stored picture that more than five documents in the workspace carry in the same role, such as a site banner or a logo on every upload: answers never show it as this document's own.",
       }),
-      src: z.string().optional().openapi({ description: "The stored copy at its widest width, served by `GET /api/v1/public/reply-images/{imageId}/{width}`; present once stored." }),
-      srcSet: z.string().optional().openapi({ description: "Every stored width as an `srcset`; present once stored." }),
+      src: z.string().optional().openapi({ description: "The stored copy at its default width of 640 pixels, served by `GET /api/v1/public/reply-images/{imageId}/{width}`; present once stored." }),
+      srcSet: z.string().optional().openapi({ description: "The card widths as an `srcset`; present once stored." }),
     }),
   );
 

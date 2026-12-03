@@ -89,6 +89,16 @@ describe("public reply image route", () => {
     }
   });
 
+  it("answers the full-size address of a picture stored before it existed with its widest copy, and nothing wider than asked", async () => {
+    const { app, imageId } = await servedImage();
+
+    const served = await request(app).get(`/api/v1/public/reply-images/${imageId}/2048`).expect(200);
+
+    expect(Buffer.from(served.body as Buffer).equals(webpBytes)).toBe(true);
+    // The picture's only copy is 640 wide: nothing narrower is made from it.
+    await request(app).get(`/api/v1/public/reply-images/${imageId}/320`).expect(404);
+  });
+
   it("answers a source past its budget of public reads with 429, before any lookup", async () => {
     const documentImages = new InMemoryDocumentImages();
     const findServable = vi.spyOn(documentImages, "findServable");
@@ -102,12 +112,14 @@ describe("public reply image route", () => {
     expect(findServable).toHaveBeenCalledTimes(2);
   });
 
-  it("answers 404 for an unknown image, a deleted one, and any width other than 320 or 640, spelled exactly", async () => {
+  it("answers 404 for an unknown image, a deleted one, and any width other than 320, 640 or 2048, spelled exactly", async () => {
     const { app, documentImages, imageId } = await servedImage();
 
     await request(app).get(`/api/v1/public/reply-images/${randomUUID()}/640`).expect(404);
     await request(app).get(`/api/v1/public/reply-images/${imageId}/320`).expect(404);
     await request(app).get(`/api/v1/public/reply-images/${imageId}/480`).expect(404);
+    await request(app).get(`/api/v1/public/reply-images/${imageId}/1280`).expect(404);
+    await request(app).get(`/api/v1/public/reply-images/${imageId}/4096`).expect(404);
     await request(app).get(`/api/v1/public/reply-images/${imageId}/640.webp`).expect(404);
     await request(app).get("/api/v1/public/reply-images/not-a-uuid/640").expect(404);
     for (const alias of ["0640", "6.4e2", "640.0", "+640", "%20640"]) {
@@ -156,6 +168,9 @@ describe("public reply image route", () => {
     expect(served.headers["content-type"]).toBe("image/webp");
     expect(Buffer.from(served.body as Buffer).subarray(8, 12).toString("latin1")).toBe("WEBP");
     await request(app).get(`/api/v1/public/reply-images/${waiting}/320`).expect(200);
+    // The capture is not repeated for the full-size address: the widest copy no wider than asked answers it.
+    await request(app).get(`/api/v1/public/reply-images/${waiting}/2048`).expect(200);
+    expect(store.rows.get(waiting)?.renditions.map((rendition) => rendition.width)).toEqual([...DOCUMENT_IMAGE_RENDITION_WIDTHS]);
 
     await request(app).get(`/api/v1/public/reply-images/${expired}/640`).expect(404);
     expect(store.rows.get(expired)?.status).toBe("failed");

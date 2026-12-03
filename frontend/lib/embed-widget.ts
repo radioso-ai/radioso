@@ -92,6 +92,20 @@ export interface WebsiteEmbedCopy {
   publicChatWithheldMessageLabel: string
   /** The button under a reply's card that picks it; the card's title follows it for screen readers. */
   publicChatSelectItemLabel: string
+  /** The button on a reply picture shown smaller than it is, which opens it full size; the picture's title follows it for screen readers. */
+  publicChatPictureExpandLabel: string
+  /** Closes the full-size picture viewer. */
+  publicChatPictureCloseLabel: string
+  /** Switches the viewer to the picture's actual pixels. */
+  publicChatPictureActualSizeLabel: string
+  /** Switches the viewer back to fitting the picture on screen. */
+  publicChatPictureFitLabel: string
+  /** Opens the full-size picture in a new tab. */
+  publicChatPictureOriginalLabel: string
+  /** Shows the previous picture in the viewer. */
+  publicChatPicturePreviousLabel: string
+  /** Shows the next picture in the viewer. */
+  publicChatPictureNextLabel: string
 }
 
 export interface WebsiteEmbedTheme {
@@ -184,6 +198,13 @@ export const DEFAULT_WEBSITE_EMBED_COPY: WebsiteEmbedCopy = {
   publicChatImageLimitTemplate: 'You can send up to {count} photos at once.',
   publicChatWithheldMessageLabel: 'Withheld after consent was withdrawn',
   publicChatSelectItemLabel: 'Select',
+  publicChatPictureExpandLabel: 'Enlarge picture',
+  publicChatPictureCloseLabel: 'Close',
+  publicChatPictureActualSizeLabel: 'View at actual size',
+  publicChatPictureFitLabel: 'Fit to screen',
+  publicChatPictureOriginalLabel: 'Open original',
+  publicChatPicturePreviousLabel: 'Previous picture',
+  publicChatPictureNextLabel: 'Next picture',
 }
 const DEFAULT_WEBSITE_EMBED_THEME: WebsiteEmbedTheme = {
   launcherBackground: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
@@ -264,6 +285,13 @@ export const COPY_OVERRIDE_KEYS = [
   'publicChatImageLimitTemplate',
   'publicChatWithheldMessageLabel',
   'publicChatSelectItemLabel',
+  'publicChatPictureExpandLabel',
+  'publicChatPictureCloseLabel',
+  'publicChatPictureActualSizeLabel',
+  'publicChatPictureFitLabel',
+  'publicChatPictureOriginalLabel',
+  'publicChatPicturePreviousLabel',
+  'publicChatPictureNextLabel',
 ] as const satisfies readonly (keyof WebsiteEmbedCopy)[]
 
 const THEME_OVERRIDE_KEYS = [

@@ -99,6 +99,7 @@ const setup = async (options: {
   /** The stored text, when the vectorize job stored something other than the parsed text (read pages). */
   markdown?: string;
   responses?: Record<string, Buffer>;
+  maxHeldBytes?: number;
   readImages?: ConstructorParameters<typeof UploadedFileImages>[0]["readImages"];
   encodeImage?: DocumentImageEncoder;
   now?: () => number;
@@ -142,7 +143,7 @@ const setup = async (options: {
     storage,
     fetchImage,
     encodeImage: options.encodeImage ?? encodeDocumentImage,
-    uploadedFiles: new UploadedFileImages({ storage, images: rows, readImages: options.readImages }),
+    uploadedFiles: new UploadedFileImages({ storage, images: rows, readImages: options.readImages, maxHeldBytes: options.maxHeldBytes }),
     metrics,
     now: options.now,
   });
@@ -201,7 +202,7 @@ describe("capturing the pictures an uploaded file carries", () => {
       { sourceUrl: `embedded:${sha256(ledge)}`, role: "inline", status: "stored", chunkId: "chunk-b", alt: "Edelweiss on a ledge", caption: null, width: 640 },
     ]);
     // Only the WebP copies are written: the uploaded file is the one copy of the original bytes.
-    expect(imageObjects()).toHaveLength(4);
+    expect(imageObjects()).toHaveLength(6);
     expect(captured("stored", "docx")).toBe(true);
   });
 
@@ -225,6 +226,52 @@ describe("capturing the pictures an uploaded file carries", () => {
     expect(rows.forDocument(DOCUMENT_ID).map((row) => [row.id, row.status])).toEqual([[kept?.id, "stored"]]);
     expect(rows.byUrl(`embedded:${sha256(ledge)}`)?.documentId).toBeNull();
     expect(imageObjects()).toEqual(before);
+  });
+
+  it("adds only the missing width to a stored picture from the file, and leaves a complete one alone", async () => {
+    const { service, rows, storage, imageObjects } = await setup({
+      file: guide({ "media/image1.png": ridge, "media/image2.jpeg": ledge }),
+      filename: "guide.docx", mimeType: DOCX, cutAt: "Edelweiss grows",
+    });
+    await service.capture(job, { lastAttempt: false });
+    const [older, current] = rows.forDocument(DOCUMENT_ID);
+    const kept = older?.renditions.filter((rendition) => rendition.width !== 2048) ?? [];
+    const complete = current?.renditions.map((rendition) => rendition.objectPath);
+    for (const rendition of older?.renditions ?? []) if (rendition.width === 2048) await storage.delete(rendition);
+    if (older) older.renditions = kept;
+
+    await service.capture(job, { lastAttempt: false });
+
+    const after = rows.rows.get(older?.id ?? "")?.renditions ?? [];
+    expect(after.map((rendition) => rendition.width)).toEqual([320, 640, 2048]);
+    expect(after.slice(0, 2)).toEqual(kept);
+    expect(rows.rows.get(current?.id ?? "")?.renditions.map((rendition) => rendition.objectPath)).toEqual(complete);
+    expect(imageObjects()).toHaveLength(6);
+  });
+
+  it("never spends a run's byte budget on an upgrade ahead of a pending picture, and upgrades on a later run", async () => {
+    const { service, rows } = await setup({
+      file: guide({ "media/image1.png": ridge, "media/image2.jpeg": ledge }),
+      filename: "guide.docx", mimeType: DOCX, cutAt: "Edelweiss grows",
+      // A budget that holds one picture at a time.
+      maxHeldBytes: Math.max(ridge.length, ledge.length) + 1,
+    });
+    await service.capture(job, { lastAttempt: false });
+    await service.capture(job, { lastAttempt: false });
+    const [first, second] = rows.forDocument(DOCUMENT_ID);
+    if (!first || !second) throw new Error("two pictures expected");
+    // The first picture in reading order is stored without its full-size copy; the second is pending.
+    first.renditions = first.renditions.filter((rendition) => rendition.width !== 2048);
+    Object.assign(second, { status: "pending", renditions: [], sha256: null, width: null, height: null });
+
+    await service.capture(job, { lastAttempt: false });
+
+    expect(rows.rows.get(second.id)?.status).toBe("stored");
+    expect(rows.rows.get(first.id)?.renditions.map((rendition) => rendition.width)).toEqual([320, 640]);
+
+    await service.capture(job, { lastAttempt: false });
+
+    expect(rows.rows.get(first.id)?.renditions.map((rendition) => rendition.width)).toEqual([320, 640, 2048]);
   });
 
   it("does not keep a malformed or oversized picture, and the document still completes", async () => {

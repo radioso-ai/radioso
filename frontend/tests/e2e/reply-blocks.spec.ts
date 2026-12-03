@@ -1,6 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-import type { components } from "../../../typescript-sdk/src/generated/types";
 import {
   defaultAgentId,
   installDashboardApiMocks,
@@ -9,18 +8,15 @@ import {
   workspaceId,
   workspaceKey,
 } from "./dashboard-fixtures";
+import { ask, conversationId, conversationMessages, mockPublicChat, publicToken, type ReplyBlock } from "./reply-blocks-fixtures";
 
 // Reply blocks in the chat (#1763): an answer that presents items shows them under its text as
 // picture cards, each opening its page, and the cards come back with the conversation's history,
 // for the visitor and for the operator. The backend picks the items and serves their pictures; the
 // mocks stand in with invented guides and rooms.
 
-type ReplyBlock = components["schemas"]["ReplyBlock"];
 
-const publicToken = "public-token-reply-blocks";
-const conversationId = "conversation-reply-blocks";
 const imageBase = "https://app.example/backend/api/v1/public/reply-images";
-const theme = { brand: "#14532d", brandText: "#f0fdf4", surface: "#ffffff", text: "#0f172a" };
 
 const picture = (imageId: string, alt: string, width: number, height: number) => ({
   src: `${imageBase}/${imageId}/640`,
@@ -89,7 +85,7 @@ const huts: ReplyBlock = {
     {
       key: "7a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c82",
       title: "Saddle hut",
-      image: picture("7a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c82", "A wooden hut on the saddle", 640, 480),
+      image: picture("7a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c82", "A wooden hut on the saddle", 120, 90),
       actions: [],
     },
   ],
@@ -129,97 +125,6 @@ const serveShopPages = (context: BrowserContext) =>
   context.route("https://shop.example/**", (route) =>
     route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Guide</title><h1>Guide</h1>" }));
 
-const conversationMessages = (question: string, answer: string, blocks: ReplyBlock[]) => [
-  { id: "user-message-1", role: "user" as const, source: "customer" as const, content: question, createdAt: nowIso },
-  { id: "assistant-message-1", role: "assistant" as const, source: "ai_agent" as const, content: answer, createdAt: nowIso, blocks },
-];
-
-/** The public chat as the backend serves it: one question, answered with blocks, then read back. */
-const mockPublicChat = async (page: Page, reply: { question: string; answer: string; blocks: ReplyBlock[] }) => {
-  const sentBodies: Array<Record<string, unknown>> = [];
-  let answered = false;
-  const conversationList = () => ({
-    workspaceName: "Trail Books",
-    assistantAvatarUrl: null,
-    assistantLinkUtmEnabled: false,
-    citationDisplayEnabled: true,
-    theme,
-    branding: { hidePoweredBy: false, privacyPolicyUrl: null },
-    intakeActions: [],
-    assistantBootstrapActive: false,
-    conversations: answered
-      ? [{
-          id: conversationId, agentId: defaultAgentId, agentName: "Wren", agentInternalName: null,
-          sourceChannel: "anonymous", callerKind: "human", sourceOrigin: null, channelContext: null,
-          anonymousSessionId: null, entryPageUrl: null, visitorCountry: null, title: null,
-          createdAt: nowIso, updatedAt: nowIso, messageCount: 2, userMessageCount: 1, assistantMessageCount: 1,
-          preview: reply.question,
-        }]
-      : [],
-    total: answered ? 1 : 0,
-    nextCursor: null,
-    hasMore: false,
-  });
-  await page.route(`**/backend/api/v1/public/chat/${publicToken}**`, async (route) => {
-    const request = route.request();
-    const pathname = new URL(request.url()).pathname;
-    if (pathname.endsWith("/sessions") && request.method() === "POST") {
-      await route.fulfill({
-        json: {
-          agentId: defaultAgentId, agentName: "Wren", assistantLinkUtmEnabled: false, workspaceName: "Trail Books",
-          publicChatToken: publicToken, publicSessionId: "11111111-1111-4111-8111-111111111111",
-          publicSessionToken: "public-session-token", resumeToken: "resume-token", assistantBootstrapActive: false,
-          assistantAvatarUrl: null, theme, branding: { hidePoweredBy: false, privacyPolicyUrl: null }, intakeActions: [],
-        },
-      });
-      return;
-    }
-    if (pathname.includes("/history/")) {
-      await route.fulfill({
-        json: {
-          conversationId, workspaceId, agentId: defaultAgentId, sourceChannel: "anonymous", callerKind: "human",
-          sourceOrigin: null, channelContext: null, title: null, createdAt: nowIso, updatedAt: nowIso,
-          messageCount: 2, userMessageCount: 1, assistantMessageCount: 1, messagesTotal: 2,
-          messageWindowOffset: 0, messageWindowLimit: 10, hasOlderMessages: false, nextCursor: null,
-          tailCursor: "assistant-message-1-cursor",
-          messages: conversationMessages(reply.question, reply.answer, reply.blocks),
-        },
-      });
-      return;
-    }
-    if (pathname.includes("/tail/")) {
-      await route.fulfill({ json: { messages: [], cursor: null } });
-      return;
-    }
-    if (request.method() === "GET") {
-      await route.fulfill({ json: conversationList() });
-      return;
-    }
-    await route.continue();
-  });
-  await page.route(`**/api/public/chat/${publicToken}`, async (route) => {
-    sentBodies.push(JSON.parse(route.request().postData() ?? "{}") as Record<string, unknown>);
-    answered = true;
-    const done = { conversationId, assistantMessageId: "assistant-message-1", answer: reply.answer, blocks: reply.blocks };
-    await route.fulfill({
-      status: 200,
-      contentType: "text/event-stream",
-      body: [
-        `event: conversation\ndata: ${JSON.stringify({ conversationId })}\n\n`,
-        `event: chunk\ndata: ${JSON.stringify({ text: reply.answer })}\n\n`,
-        ...reply.blocks.map((block) =>
-          `event: block\ndata: ${JSON.stringify({ conversationId, assistantMessageId: done.assistantMessageId, block })}\n\n`),
-        `event: done\ndata: ${JSON.stringify(done)}\n\n`,
-      ].join(""),
-    });
-  });
-  return { sentBodies };
-};
-
-const ask = async (page: Page, question: string) => {
-  await page.getByPlaceholder("Ask a question...").fill(question);
-  await page.getByRole("button", { name: "Send message" }).click();
-};
 
 test("a visitor sees the guides an answer presents as cards that open their pages, and finds them again after a reload", async ({ page, context }) => {
   await servePictures(page);
@@ -240,7 +145,8 @@ test("a visitor sees the guides an answer presents as cards that open their page
 
   // A card opens its page in a new tab and leaves the chat where it was.
   const opened = page.waitForEvent("popup");
-  await cards.getByRole("link", { name: "Ridge Walks of the Northern Valleys" }).click();
+  // The title opens the page; the picture above it opens the viewer.
+  await cards.getByText("Ridge Walks of the Northern Valleys", { exact: true }).click();
   const shopPage = await opened;
   await shopPage.waitForLoadState();
   expect(shopPage.url()).toBe("https://shop.example/books/ridge-walks");
@@ -280,7 +186,7 @@ test("a card's link is named by its title, or by its picture without one, and a 
 
   const strip = page.getByRole("list", { name: "Huts on the ridge" });
   await expect(strip.getByRole("link")).toHaveAccessibleName("A stone hut under the ridge");
-  // Tabbing passes over the saddle hut, which has no page, so the strip takes focus to scroll to it.
+  // Tabbing passes over the saddle hut, which has no page and a picture too small to enlarge, so the strip takes focus to scroll to it.
   await strip.focus();
   await expect(strip).toBeFocused();
 

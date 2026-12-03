@@ -449,6 +449,17 @@ describe("tool image lookup", () => {
       .toEqual({ kind: "miss", reason: "failed", retryable: false });
   });
 
+  it("answers a width wider than any stored copy with the widest copy no wider, without capturing again", async () => {
+    const { store, capture } = harness(() => fetched(photo));
+    await capture.capture(IMAGE_ID, "job");
+    const spy = vi.spyOn(capture, "capture");
+
+    const served = await new ToolImageLookup({ store, capture }).find({ imageId: IMAGE_ID, width: 2048 });
+
+    expect(served).toMatchObject({ kind: "found", object: { objectPath: expect.stringContaining(`${IMAGE_ID}-w640-`) } });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it("waits within its budget for a capture another request holds", async () => {
     const { store, row, capture } = harness(() => fetched(photo));
     row.status = "capturing";

@@ -91,3 +91,37 @@ export const itemOpenUrl = (item: ReplyItem): string | null => {
   }
   return null
 }
+
+type ReplyImage = NonNullable<ReplyItem['image']>
+
+/** The address a picture's viewer and Open original load: its full-size copy, or `src` when it has none. */
+export const fullSizePictureUrl = (image: Pick<ReplyImage, 'src' | 'fullSizeSrc'>): string => image.fullSizeSrc ?? image.src
+
+interface Box {
+  width: number
+  height: number
+}
+
+const isPositive = (value: number) => Number.isFinite(value) && value > 0
+
+/**
+ * Whether a picture, fitted by `object-contain` into a box, is drawn smaller than its real size.
+ * An unmeasured box or picture is not: nothing is offered that cannot be known to help.
+ */
+export const isShownSmaller = (natural: Box, box: Box): boolean =>
+  isPositive(natural.width) && isPositive(natural.height) && isPositive(box.width) && isPositive(box.height)
+  && Math.min(box.width / natural.width, box.height / natural.height) < 0.98
+
+/**
+ * Where to scroll a picture shown at its real size so the point that was under the pointer stays
+ * there: `fraction` is the point's place across the fitted picture (0 to 1), `pointer` its offset
+ * in the scrolling container.
+ */
+export const zoomScrollOffset = (
+  fraction: { x: number; y: number },
+  pointer: { x: number; y: number },
+  natural: Box,
+): { left: number; top: number } => ({
+  left: Math.max(0, fraction.x * natural.width - pointer.x),
+  top: Math.max(0, fraction.y * natural.height - pointer.y),
+})

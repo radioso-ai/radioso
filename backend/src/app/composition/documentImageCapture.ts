@@ -76,6 +76,12 @@ export const createDocumentImageCapture = (input: {
   };
 };
 
+/** The detail lists the card sizes only: the full-size address is a reply image's. */
+const documentImageAddress = (imageUrls: ReplyImageUrls, imageId: string): { src: string; srcSet: string } => {
+  const { src, srcSet } = imageUrls.forImage(imageId);
+  return { src, srcSet };
+};
+
 /**
  * A document's images, each stored one with the address the public image route serves its copy at,
  * and each picture judged by retrieval's site-banner rule, as an answer would judge it.
@@ -89,7 +95,7 @@ export const addressedDocumentImageListing = (
     return images.map(({ sharedDocumentCount, ...image }) => ({
       ...image,
       siteWide: image.status === "stored" && isSiteBanner({ sharedDocumentCount }),
-      ...(image.status === "stored" ? imageUrls.forImage(image.id) : {}),
+      ...(image.status === "stored" ? documentImageAddress(imageUrls, image.id) : {}),
     }));
   },
 });

@@ -94,8 +94,12 @@ const setup = (options: {
 /** Re-encodes nothing: every image comes out 800 by 600, its copies a few bytes, so hundreds capture quickly. */
 const quickEncoder: DocumentImageEncoder = async () => ({
   kind: "encoded", width: 800, height: 600,
-  renditions: [320, 640].map((slotWidth) => ({ slotWidth, width: slotWidth, height: (slotWidth * 3) / 4, webp: Buffer.from("webp") })),
+  renditions: [320, 640, 2048].map((slotWidth) => ({ slotWidth, width: slotWidth, height: (slotWidth * 3) / 4, webp: Buffer.from("webp") })),
 });
+
+/** The copies of a picture stored at every current width, as capture keeps them. */
+const completeRenditions = (objectPath = "p") =>
+  [320, 640, 2048].map((width) => ({ width, height: Math.round(width * 0.75), bucket: "b", objectPath: `${objectPath}-${width}`, generation: "1", sizeBytes: 10 }));
 
 const times = <T>(count: number, value: T): T[] => Array.from({ length: count }, () => value);
 
@@ -114,13 +118,15 @@ describe("DocumentImageCaptureService", () => {
     await expect(service.capture(job(), { lastAttempt: false })).resolves.toBe("completed");
 
     expect(rows.rows.get(primary.id)).toMatchObject({ status: "stored", width: 1200, height: 900, sourceEtag: '"cover-v1"', chunkId: null });
-    expect(rows.rows.get(primary.id)?.renditions.map((rendition) => [rendition.width, rendition.height])).toEqual([[320, 240], [640, 480]]);
+    expect(rows.rows.get(primary.id)?.renditions.map((rendition) => [rendition.width, rendition.height])).toEqual([[320, 240], [640, 480], [2048, 900]]);
     expect(rows.rows.get(inline.id)).toMatchObject({ status: "stored", chunkId: "chunk-b", width: 800, height: 600 });
     expect([...storage.objects.keys()].sort()).toEqual([
       `workspaces/${WORKSPACE_ID}/documents/document-image-${primary.id}-w320`,
       `workspaces/${WORKSPACE_ID}/documents/document-image-${primary.id}-w640`,
+      `workspaces/${WORKSPACE_ID}/documents/document-image-${primary.id}-w2048`,
       `workspaces/${WORKSPACE_ID}/documents/document-image-${inline.id}-w320`,
       `workspaces/${WORKSPACE_ID}/documents/document-image-${inline.id}-w640`,
+      `workspaces/${WORKSPACE_ID}/documents/document-image-${inline.id}-w2048`,
     ].sort());
     const stored = storage.objects.get(`workspaces/${WORKSPACE_ID}/documents/document-image-${primary.id}-w640`);
     expect((await sharp(stored?.buffer).metadata()).format).toBe("webp");
@@ -172,7 +178,7 @@ describe("DocumentImageCaptureService", () => {
     });
     const stored = seed("https://cdn.shop.example/ridge.png", "inline", {
       status: "stored", sourceEtag: '"r1"', sha256: "sha-ridge", textOffset: 40, chunkId: "chunk-old", width: 800, height: 600,
-      renditions: [{ width: 640, height: 480, bucket: "b", objectPath: "p", generation: "1", sizeBytes: 10 }],
+      renditions: completeRenditions(),
     });
 
     await service.capture(job(), { lastAttempt: false });
@@ -188,13 +194,118 @@ describe("DocumentImageCaptureService", () => {
     const { service, storage, seed, captured } = setup({ responses: { "https://cdn.shop.example/cover.jpg": fetched(cover) } });
     seed("https://cdn.shop.example/cover.jpg", "primary", {
       status: "stored", sha256: createHash("sha256").update(cover).digest("hex"), width: 1200, height: 900,
-      renditions: [{ width: 640, height: 480, bucket: "b", objectPath: "p", generation: "1", sizeBytes: 10 }],
+      renditions: completeRenditions(),
     });
 
     await service.capture(job(), { lastAttempt: false });
 
     expect(storage.objects.size).toBe(0);
     expect(captured("reused")).toBe(true);
+  });
+
+  describe("a picture stored before the full-size width existed", () => {
+    const narrow = [{ width: 320, height: 240, bucket: "b", objectPath: "old-320", generation: "1", sizeBytes: 10 }, { width: 640, height: 480, bucket: "b", objectPath: "old-640", generation: "1", sizeBytes: 10 }];
+    const shaOf = async (bytes: Buffer) => (await import("node:crypto")).createHash("sha256").update(bytes).digest("hex");
+
+    it("gets only its missing width, fetched without the conditional header, and its copies are never rewritten", async () => {
+      const encoded: number[][] = [];
+      const { service, rows, storage, asked, seed, captured } = setup({
+        responses: { "https://cdn.shop.example/cover.jpg": fetched(cover, '"c1"') },
+        encodeImage: async (bytes, options) => {
+          encoded.push([...(options.widths ?? [])]);
+          return encodeDocumentImage(bytes, options);
+        },
+      });
+      const stored = seed("https://cdn.shop.example/cover.jpg", "primary", {
+        status: "stored", sourceEtag: '"c1"', sha256: await shaOf(cover), width: 1200, height: 900, renditions: narrow,
+      });
+
+      await service.capture(job(), { lastAttempt: false });
+
+      expect(asked).toEqual([{ url: "https://cdn.shop.example/cover.jpg", ifNoneMatch: null }]);
+      expect(encoded).toEqual([[2048]]);
+      const after = rows.rows.get(stored.id)?.renditions ?? [];
+      expect(after.map((rendition) => rendition.width)).toEqual([320, 640, 2048]);
+      expect(after.slice(0, 2)).toEqual(narrow);
+      expect([...storage.objects.keys()]).toHaveLength(1);
+      expect([...storage.objects.keys()][0]).toContain(`document-image-${stored.id}-w2048`);
+      expect(captured("stored")).toBe(true);
+    });
+
+    it("is encoded in full when its bytes changed", async () => {
+      const { service, rows, storage, seed } = setup({ responses: { "https://cdn.shop.example/cover.jpg": fetched(cover) } });
+      const stored = seed("https://cdn.shop.example/cover.jpg", "primary", { status: "stored", sha256: "other", width: 1200, height: 900, renditions: narrow });
+
+      await service.capture(job(), { lastAttempt: false });
+
+      expect(rows.rows.get(stored.id)?.renditions.map((rendition) => rendition.width)).toEqual([320, 640, 2048]);
+      expect(storage.objects.size).toBe(3);
+    });
+
+    it("deletes a full-size copy stored under its own name once a changed picture is encoded in full", async () => {
+      const { service, rows, storage, seed } = setup({ responses: { "https://cdn.shop.example/cover.jpg": fetched(cover) } });
+      const tagged = { width: 2048, height: 900, bucket: "test-document-imports", objectPath: "tagged-2048", generation: "9", sizeBytes: 10 };
+      storage.objects.set(tagged.objectPath, { buffer: Buffer.from("old"), generation: tagged.generation, sizeBytes: 10 });
+      const stored = seed("https://cdn.shop.example/cover.jpg", "primary", { status: "stored", sha256: "other", width: 1200, height: 900, renditions: [...narrow, tagged] });
+
+      await service.capture(job(), { lastAttempt: false });
+
+      expect(rows.rows.get(stored.id)?.renditions.map((rendition) => rendition.objectPath)).not.toContain(tagged.objectPath);
+      expect(storage.objects.has(tagged.objectPath)).toBe(false);
+      expect(storage.objects.size).toBe(3);
+    });
+
+    it("keeps its copies when its source cannot be read this run", async () => {
+      const { service, rows, seed, captured } = setup({ responses: {} });
+      const stored = seed("https://cdn.shop.example/cover.jpg", "primary", { status: "stored", sha256: "x", width: 1200, height: 900, renditions: narrow });
+
+      await service.capture(job(), { lastAttempt: false });
+
+      expect(rows.rows.get(stored.id)).toMatchObject({ status: "stored", renditions: narrow });
+      expect(captured("unreachable")).toBe(true);
+    });
+
+    it("deletes the copy it wrote when another run added that width first, and keeps the other's", async () => {
+      const holder: { rows: InMemoryDocumentImageRows | null; imageId: string } = { rows: null, imageId: "" };
+      const other = { width: 2048, height: 900, bucket: "b", objectPath: "other-run-2048", generation: "7", sizeBytes: 10 };
+      const { service, rows, storage, seed } = setup({
+        responses: { "https://cdn.shop.example/cover.jpg": fetched(cover) },
+        encodeImage: async (bytes, options) => {
+          const result = await encodeDocumentImage(bytes, options);
+          // The other run lands its copy while this one is still encoding.
+          const row = holder.rows?.rows.get(holder.imageId);
+          if (row) row.renditions = [...row.renditions, other];
+          return result;
+        },
+      });
+      holder.rows = rows;
+      const stored = seed("https://cdn.shop.example/cover.jpg", "primary", { status: "stored", sha256: await shaOf(cover), width: 1200, height: 900, renditions: narrow });
+      holder.imageId = stored.id;
+
+      await service.capture(job(), { lastAttempt: false });
+
+      expect(rows.rows.get(stored.id)?.renditions.map((rendition) => rendition.objectPath)).toEqual(["old-320", "old-640", "other-run-2048"]);
+      expect(storage.objects.size).toBe(0);
+    });
+
+    it("is kept as it is when an uploaded file's read holds no bytes for it", async () => {
+      const rows = new InMemoryDocumentImageRows();
+      const storage = new InMemoryDocumentStorage();
+      const service = new DocumentImageCaptureService({
+        images: rows,
+        documents: { findByIdAndWorkspaceId: async () => ({ id: DOCUMENT_ID, revision: 3, sourceKind: "uploaded_file", sourceFilename: "field-guide.pdf", sourceMimeType: "application/pdf" }) },
+        chunks: { listSummariesForDocument: async () => [] },
+        storage,
+        fetchImage: async () => ({ kind: "failed", reason: "unreachable" }),
+        encodeImage: encodeDocumentImage,
+        uploadedFiles: { record: async () => ({ source: "pdf", embedded: new Map(), listed: new Set(["embedded:abc"]) }) },
+      });
+      const stored = rows.seed({ workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, sourceUrl: "embedded:abc", role: "inline", status: "stored", sha256: "x", width: 800, height: 600, renditions: narrow });
+
+      await service.capture(job(), { lastAttempt: false });
+
+      expect(rows.rows.get(stored.id)?.renditions).toEqual(narrow);
+    });
   });
 
   it("keeps at most fifty images per document, in document order, without fetching the rest, and lists those as over the limit", async () => {
@@ -220,7 +331,7 @@ describe("DocumentImageCaptureService", () => {
       index < 2 ? { kind: "failed", reason: "timeout" } : index < 7 ? { kind: "not_modified", url } : fetched(ridge)]));
     const { service, rows, seed } = setup({ responses, encodeImage: quickEncoder });
     urls.forEach((url, position) => seed(url, "inline", position >= 2 && position < 7
-      ? { position, status: "stored", sourceEtag: '"m"', sha256: `sha-${position}`, width: 800, height: 600, renditions: [{ width: 640, height: 480, bucket: "b", objectPath: `p${position}`, generation: "1", sizeBytes: 10 }] }
+      ? { position, status: "stored", sourceEtag: '"m"', sha256: `sha-${position}`, width: 800, height: 600, renditions: completeRenditions(`p${position}`) }
       : { position }));
     const listed = async () => (await rows.listForDocument({ workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, sharedDocumentCountLimit: 6 }))
       .map((image) => image.status);

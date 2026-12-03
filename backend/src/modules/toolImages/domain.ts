@@ -115,7 +115,7 @@ export interface ToolImageStore {
    * objects this claim may have written go to the deletion job either way.
    */
   release(input: { image: ClaimedToolImage; reason: ToolImageCaptureOutcome; leftovers: readonly ToolImageObject[] }): Promise<void>;
-  /** The rendition at `width` of a stored row, or null. */
+  /** The widest rendition of a stored row no wider than `width`, or null. */
   findRendition(input: { imageId: string; width: number }): Promise<ToolImageRendition | null>;
   /** Fails the rows among `imageIds` still waiting for a capture, once no attempt is left. */
   failPending(input: { imageIds: readonly string[]; reason: "retries_exhausted" }): Promise<void>;

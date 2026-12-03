@@ -80,9 +80,12 @@ export type StoredReplyBlockOrigin =
 /** A reply block as `messages.metadata_json.blocks` keeps it, without the button labels a channel was sent. */
 export type StoredReplyBlock = Omit<ItemListBlock, "items" | "buttonLabels"> & { items: StoredReplyItem[]; origin?: StoredReplyBlockOrigin };
 
-/** Builds the served addresses of a stored image: `src` at the larger width, `srcSet` at both. */
+/**
+ * Builds the served addresses of a stored image: `src` at the default width, `srcSet` at the card
+ * widths, and `fullSizeSrc` at the full-size width.
+ */
 export interface ReplyImageUrls {
-  forImage(imageId: string): Required<Pick<ReplyImage, "src" | "srcSet">>;
+  forImage(imageId: string): Required<Pick<ReplyImage, "src" | "srcSet">> & Pick<ReplyImage, "fullSizeSrc">;
 }
 
 const replyActionSchema = z.discriminatedUnion("type", [
@@ -115,6 +118,7 @@ const replyImageSchema = z.object({
   width: z.number().int().positive(),
   height: z.number().int().positive(),
   srcSet: z.string().optional(),
+  fullSizeSrc: z.string().url().optional().describe("The full-size copy, 2048 pixels wide at most, for a viewer that opens the picture; `srcSet` holds only the sizes a card shows."),
 });
 
 const storedReplyImageSchema = z.object({

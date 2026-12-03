@@ -232,7 +232,7 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     await expect(repository.listStoredForEvidence({ workspaceId, documentIds: [], chunkIds: [], sharedDocumentCountLimit: 6 })).resolves.toEqual([]);
   });
 
-  it("finds the stored rendition for a width, and nothing for a pending image or another width", async () => {
+  it("finds the widest stored rendition no wider than the width, and nothing for a pending image or a width below every copy", async () => {
     const stored = await insertImage({ documentId, workspaceId, role: "primary", status: "stored", position: 0, sourceUrl: "https://shop.example/cover.jpg" });
     const pending = await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 1, chunkId, sourceUrl: "https://shop.example/pending.jpg" });
 
@@ -242,9 +242,25 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
       generation: null,
       sizeBytes: 1640,
     });
-    await expect(repository.findServable({ imageId: stored, width: 480 })).resolves.toBeNull();
+    await expect(repository.findServable({ imageId: stored, width: 2048 })).resolves.toMatchObject({ objectPath: "workspaces/w/document-image-640" });
+    await expect(repository.findServable({ imageId: stored, width: 480 })).resolves.toMatchObject({ objectPath: "workspaces/w/document-image-320" });
+    await expect(repository.findServable({ imageId: stored, width: 200 })).resolves.toBeNull();
     await expect(repository.findServable({ imageId: pending, width: 640 })).resolves.toBeNull();
     await expect(repository.findServable({ imageId: randomUUID(), width: 640 })).resolves.toBeNull();
+  });
+
+  it("appends a missing width once, never rewriting a listed copy, and refuses it for changed bytes or a width another run added", async () => {
+    const url = "https://shop.example/append.jpg";
+    const id = await insertImage({ documentId, workspaceId, role: "primary", status: "stored", position: 0, sourceUrl: url });
+    const added = { ...rendition(2048), objectPath: "workspaces/w/document-image-2048-aaaa" };
+    const raced = { ...rendition(2048), objectPath: "workspaces/w/document-image-2048-bbbb" };
+
+    await expect(repository.addMissingRenditions({ id, sha256: "sha-other", renditions: [added] })).resolves.toEqual([added]);
+    await expect(repository.addMissingRenditions({ id, sha256: `sha-${url}`, renditions: [added] })).resolves.toEqual([]);
+    await expect(repository.addMissingRenditions({ id, sha256: `sha-${url}`, renditions: [raced] })).resolves.toEqual([raced]);
+
+    await expect(repository.findServable({ imageId: id, width: 2048 })).resolves.toMatchObject({ objectPath: added.objectPath });
+    await expect(repository.findServable({ imageId: id, width: 640 })).resolves.toMatchObject({ objectPath: "workspaces/w/document-image-640" });
   });
 
   it("releases a deleted document's images: no longer served, listed for the sweep until it deletes them", async () => {

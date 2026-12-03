@@ -63,6 +63,8 @@ export interface ReplyImage {
   height: number;
   /** Responsive candidates for `src`, in the HTML `srcset` syntax. */
   srcSet?: string;
+  /** The full-size copy, for a viewer that opens the picture; `srcSet` holds only the sizes a card shows. */
+  fullSizeSrc?: string;
 }
 
 export type ReplyAction = { type: "open"; url: string } | { type: "select" };

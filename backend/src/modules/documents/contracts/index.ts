@@ -52,6 +52,9 @@ export type {
 } from "./storage.js";
 export { isCanonicalWorkspaceId } from "./storage.js";
 export {
+  DOCUMENT_IMAGE_CARD_WIDTHS,
+  DOCUMENT_IMAGE_DEFAULT_WIDTH,
+  DOCUMENT_IMAGE_FULL_SIZE_WIDTH,
   DOCUMENT_IMAGE_RENDITION_WIDTHS,
   MAX_STORED_IMAGES_PER_DOCUMENT,
   type CapturableDocumentImage,

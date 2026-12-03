@@ -1,6 +1,7 @@
 import type { Kysely } from "kysely";
 
 import type { BackgroundJobRequest, BackgroundJobWriter } from "../../../shared/background-jobs/index.js";
+import { widestRenditionWithin } from "../../../shared/domain/widestRenditionWithin.js";
 import { anyOf } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { DB, Db } from "../../../shared/infra/kysely/types.js";
 import type { ToolImagePreviewRecorder, ToolImageRowWriter, ToolImageSource } from "../contracts/index.js";
@@ -179,8 +180,10 @@ export class PostgresToolImageStore implements ToolImageStore, ToolImageRowWrite
       .where("status", "=", "stored")
       .executeTakeFirst();
     const renditions: unknown = row?.renditions;
-    return (Array.isArray(renditions) ? renditions.map(renditionFrom) : [])
-      .find((rendition): rendition is ToolImageRendition => rendition?.width === input.width) ?? null;
+    return widestRenditionWithin(
+      (Array.isArray(renditions) ? renditions.map(renditionFrom) : []).filter((rendition): rendition is ToolImageRendition => rendition !== null),
+      input.width,
+    );
   }
 
   async failPending(input: { imageIds: readonly string[]; reason: "retries_exhausted" }): Promise<void> {

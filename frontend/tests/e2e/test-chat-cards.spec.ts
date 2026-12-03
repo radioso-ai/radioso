@@ -103,7 +103,7 @@ test("an operator picks a routine step's card in Test Chat, and the pick goes to
   await page.getByPlaceholder("Ask a question...").fill("Flats in Mitte?");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const cards = page.getByRole("list", { name: "Flats in Mitte" });
-  await cards.getByRole("button", { name: /Garden flat on Linienstrasse/ }).click();
+  await cards.getByRole("button", { name: /^Select Garden flat on Linienstrasse/ }).click();
 
   await expect(page.getByText("Thanks, the garden flat it is.")).toBeVisible();
   expect(sent[1]).toMatchObject({
@@ -112,6 +112,6 @@ test("an operator picks a routine step's card in Test Chat, and the pick goes to
   });
   expect(sent[1]).not.toHaveProperty("imageIds");
   // The reply was picked from: the picked card shows pressed, and none can be picked again.
-  await expect(cards.getByRole("button", { name: /Garden flat on Linienstrasse/ })).toHaveAttribute("aria-pressed", "true");
-  await expect(cards.getByRole("button", { name: /Loft on Torstrasse/ })).toBeDisabled();
+  await expect(cards.getByRole("button", { name: /^Select Garden flat on Linienstrasse/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(cards.getByRole("button", { name: /^Select Loft on Torstrasse/ })).toBeDisabled();
 });

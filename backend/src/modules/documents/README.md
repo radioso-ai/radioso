@@ -88,7 +88,8 @@ imports from `services/` or `infra/`.
   the `document_images` rows, the pictures a document's content carries. A
   `primary` image is the one its metadata names; an `inline` one sits in its text,
   anchored to a chunk. A row is `pending` until its renditions, re-encoded at each
-  of `DOCUMENT_IMAGE_RENDITION_WIDTHS`, are written, then `stored`; `skipped` is
+  of `DOCUMENT_IMAGE_RENDITION_WIDTHS` (320, 640 and a full-size 2048; a narrower
+  source keeps its own width in a slot), are written, then `stored`; `skipped` is
   one capture will not keep. `listForDocument` lists a pending row met once 50
   stored ones come before it as `over_limit` (`listedImageStatuses`), so a
   listed `pending` is always one capture will fetch. Only stored rows of a live
@@ -96,7 +97,11 @@ imports from `services/` or `infra/`.
   `listStoredForEvidence` gives retrieval the stored images of an answer's
   documents and chunks, with how many documents in the workspace share each
   primary, never where the bytes live; `findServable` gives the public image
-  route the stored rendition at a width. Rows own their objects' paths.
+  route the widest stored rendition no wider than a width
+  (`shared/domain/widestRenditionWithin.ts`, also used for tool images), so a
+  picture stored before the 2048 copy answers its 2048 address with its 640
+  copy. `DOCUMENT_IMAGE_DEFAULT_WIDTH` (640) is the copy a card's `src` and a
+  messaging channel use. Rows own their objects' paths.
 - `services/documentJobMessage.ts`: durable job message shape.
 - `services/documentJobDispatcher.ts` and `services/documentJobConsumer.ts`:
   dispatch and consume ports.
@@ -197,7 +202,15 @@ Ingestion records the images a document's content names; the worker captures the
   offsets hold it. Images under 200 px on the short side, unreadable types and
   refused addresses are `skipped`; a timeout leaves the row `pending`. A
   stored embedded picture is reused without its bytes, since its key is their
-  hash. A document keeps at most `MAX_STORED_IMAGES_PER_DOCUMENT` (50)
+  hash. A stored picture lacking a current width (stored before the 2048 copy) is
+  not reused: its bytes are fetched without the conditional header (an embedded
+  picture's are read from the file again, after the pending pictures have theirs
+  within the run's byte budget), and when they are unchanged only the missing
+  widths are encoded and appended under names of their own
+  (`addMissingRenditions`, which appends a width only while it is still missing,
+  so overlapping runs cannot overwrite each other), never rewriting a listed
+  copy. Changed bytes are encoded in full. A recrawl of an unchanged page queues
+  no capture, so reprocessing the document is what upgrades it. A document keeps at most `MAX_STORED_IMAGES_PER_DOCUMENT` (50)
   images: walking them in document order, capture fetches an image while
   fewer than 50 are stored, and leaves every one after that `pending` and
   unfetched (outcome `over_limit`, counted on every run), until one of the 50

@@ -235,10 +235,20 @@ describe("DirectiveSteeringService", () => {
 });
 
 describe("default answer directives", () => {
+  it("leaves a procedure's steps and a table's rows to the answer layout instead of trimming them", () => {
+    // The question's shape picks the layout (`retrieval.answer`'s prompt_assembly clause); an
+    // always-on rule that forbids tables or asks for short paragraphs cut a procedure, its
+    // settings table, and its part numbers down to two sentences.
+    expect(conciseReadableFormattingDirective.action).not.toMatch(/short paragraphs/i);
+    expect(conciseReadableFormattingDirective.action).not.toMatch(/tables/i);
+    // Still how the answer reads, never what it says: a built-in that asks for content
+    // outranks an authored directive that withholds it (#1743).
+    expect(conciseReadableFormattingDirective.action).not.toMatch(/\b(every|all)\b/i);
+  });
+
   it("preserves the extracted formatting and link behavior from answer prompts", () => {
-    expect(conciseReadableFormattingDirective.action).toContain("Prefer short paragraphs");
     expect(conciseReadableFormattingDirective.action).toContain("Do not add headings unless");
-    expect(conciseReadableFormattingDirective.action).toContain("Do not use tables unless");
+    expect(conciseReadableFormattingDirective.action).toContain("Keep simple answers in plain prose");
     expect(inlineSupportedLinksDirective.action).toContain("link it inline with Markdown");
     expect(inlineSupportedLinksDirective.action).toContain("within the sentence that mentions it");
     // #1751: a name only becomes a link to an address the model was given.

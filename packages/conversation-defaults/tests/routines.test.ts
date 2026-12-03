@@ -931,8 +931,9 @@ describe("routine defaults", () => {
       await new RoutineNextStepSelector(gw).select({ routine: booking, state, currentStep, transitions, turn });
 
       const systemPrompt = vi.mocked(gw.complete).mock.calls[0][0].systemPrompt ?? "";
-      expect(systemPrompt).toContain("A date given relative to another date that a held value or the conversation states");
-      expect(systemPrompt).toContain("counts as provided: record the date it resolves to, and leave the slot out when the reference could mean more than one date.");
+      expect(systemPrompt).toContain("A date given relative to a date or period that a held value or the conversation states is exact, not approximate");
+      expect(systemPrompt).toContain("the end of a held period, such as a course's dates, is its last day");
+      expect(systemPrompt).toContain("leave the slot out only when the held and stated dates do not settle which day it is.");
       // The approximate-time rule stays as it was.
       expect(systemPrompt).toContain('Leave a date slot out when the user names only an approximate time, such as "mid-November" or "in spring".');
     });

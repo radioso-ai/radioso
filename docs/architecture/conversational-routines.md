@@ -114,10 +114,11 @@ approval click reads the zone of the visitor's last message before the workspace
 without a year resolves to its next occurrence, so "11 novembre" is stored as
 `2026-11-11`. An
 approximate time such as "mid-November" leaves the slot empty. A date given
-relative to another one that a held slot or the conversation states ("the last
-day of the course", "the day after it", in any language) counts as given and is
-stored as the date it resolves to; a reference that could mean more than one
-date leaves the slot empty, so the step asks for it. A `number` or
+relative to a date or period that a held slot or the conversation states is
+exact: the end of a held course is its last day, its start its first day, and
+"the day after it" the day that follows, in any language. It is stored as the
+date it resolves to; when the held and stated dates do not settle which day it
+is, the slot stays empty and the step asks for it. A `number` or
 `boolean` value the model writes as text is stored as its declared type, so `"2"`
 becomes `2`, and a null or blank value is ignored rather than counted as filled.
 A value that does not fit its slot's type is not stored at all; see
@@ -1249,6 +1250,7 @@ produced a measured failure on gpt-5.4-mini:
 | The selector quotes the step's instruction in a `<current_step>` block, as the instruction the assistant follows when it writes to the user, and is told it never writes to the user itself. | Spliced in as plain text, a step instruction that scripts a greeting and a question was carried out on the routine's opening turn, where no assistant message precedes the visitor's: the selector answered the visitor in a short prose reply instead of a decision on 9 of 10 opening turns, and 4 of 10 stayed unreadable after the retry, so the opening message filled no slot. Quoted, 0 of 10. |
 | The selector is told only not to write the message the step's instruction describes; the instruction itself stays in force for reading the reply. | Told "do not carry it out", and in its last rule to return the JSON "whatever the step's instruction asks for", the selector took a "Sì, confermo" to dates the step had offered through the exit but returned neither date in 5 of 8 runs (0 of 8 without those words): the instruction's `{{slot.arrival}}` and `{{slot.departure}}` are what tie the offered dates to their slots. |
 | Slots reach the selector one per line (`- key (type): description`), never as a JSON dump. | With the JSON dump the model returned no values whenever the current step's own question went unanswered: stated dates were kept in 0 of 20 runs. |
+| The selector sees what each held slot holds, beside its key, and the date rule calls a date given relative to a held or stated period exact: its end is its last day. | With held keys only, a visitor who said "Arrivo il 30 ottobre e riparto a fine corso" or "I leave when the course ends" while the routine held the course as `2027-10-30/2027-11-01` kept an empty departure in 6 of 6 runs. With the values and a rule that only called such a date "provided" and left the slot out when it "could mean more than one date", the English reply filled it 3 of 3 times and the Italian 0 of 3. With the rule as it stands, 6 of 6 stored `2027-11-01`. |
 | An output format is never part of a slot's type label; the date rule says how to *record* a value. | Labelled `date, YYYY-MM-DD`, the model treated the format as what the visitor must type: it re-asked dates it had captured, asked visitors for "the format YYYY-MM-DD", and read "11-14 Nov" as month 11, day 14. |
 | `variables` comes before `condition` in the selector's JSON shape. | With `condition` first the model decided "stay" before extracting, and kept a complete answer on the same step. Listing values first raises blank completions from about 0.2% to 2%; `RoutineChatModelGateway` retries a blank once. |
 | Slot descriptions go to the selector only; the reply gets missing slot keys. | Given the description, the reply repeated extractor guidance to visitors ("a general stay isn't enough") in 81 of 280 re-asks. |

@@ -287,6 +287,16 @@
       "passRate": 1,
       "samples": 5
     },
+    "routine-departure-relative-to-held-course-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routine-departure-relative-to-held-course-en": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
     "routine-accepted-recap-keeps-visitor-words": {
       "status": "pass",
       "passRate": 1,

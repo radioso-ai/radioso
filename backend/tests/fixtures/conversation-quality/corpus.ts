@@ -22,6 +22,7 @@ export const BREATH_COURSE_DOC_ID = "22222222-2222-4222-8222-222222222205";
 export const ARTS_WEEKEND_DOC_ID = "22222222-2222-4222-8222-222222222206";
 export const ONLINE_YOGA_DOC_ID = "22222222-2222-4222-8222-222222222207";
 export const MOUNTAIN_COURSE_DOC_ID = "22222222-2222-4222-8222-222222222208";
+export const PUMP_RECOVERY_DOC_ID = "22222222-2222-4222-8222-222222222209";
 
 export const conversationQualityCorpus: ConversationQualityDocument[] = [
   {
@@ -118,6 +119,38 @@ export const conversationQualityCorpus: ConversationQualityDocument[] = [
       "La quota del programma è di 345 €.",
       "Le camere si pagano a parte: singola 310 €, doppia 255 € a persona, dormitorio 195 € a persona.",
       "Per prenotare scrivi alla reception.",
+    ].join("\n"),
+  },
+  {
+    // A general procedure beside a table row for one pump model under one condition, so the
+    // answer must follow the row the question names rather than the general steps. The model,
+    // its part number and the figures appear nowhere else in the corpus.
+    id: PUMP_RECOVERY_DOC_ID,
+    title: "Tidemark pump recovery guide",
+    content: [
+      "Tidemark pump recovery guide",
+      "",
+      "Scope",
+      "",
+      "This guide covers recovery of Tidemark pumps in marine and farm installations. Read the safety notes in the installation guide before opening any pump housing. Keep the service log up to date after every recovery.",
+      "",
+      "General recovery procedure",
+      "",
+      "To recover a Tidemark pump that stops after a fault, including one that froze: 1. Switch the pump off at the isolator and wait one minute. 2. Let a frozen pump thaw indoors for 1 hour. 3. Run the 10-minute rinse cycle from the service menu so no debris stays in the line. 4. Replace the inlet filter with a new one from the spares box. 5. Switch the pump on and confirm the green light. 6. Record the fault code and the date in the service log.",
+      "",
+      "Fault codes",
+      "",
+      "Code F1 means the inlet is blocked. Code F2 means the motor is overheating. Code F3 means the housing temperature fell below freezing. A pump that shows F3 or F2 needs the steps for its model in the table below.",
+      "",
+      "Recovery by model and condition",
+      "",
+      "| Model | Condition | Steps |",
+      "| --- | --- | --- |",
+      "| TM-100 | Overheated | Let the pump cool for 30 minutes, then follow the general procedure. |",
+      "| TM-100 | Frozen | Thaw indoors for 3 hours, then follow the general procedure. |",
+      "| TM-200 | Overheated | Let the pump cool for 45 minutes, then follow the general procedure. |",
+      "| TM-200 | Frozen | Thaw indoors for 2 hours; fit gasket kit GK-9; hold the purge button for 5 seconds. |",
+      "| TM-300 | Frozen | Thaw indoors for 4 hours, then follow the general procedure. |",
     ].join("\n"),
   },
 ];

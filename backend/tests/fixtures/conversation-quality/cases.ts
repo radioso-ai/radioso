@@ -10,6 +10,7 @@ import { toolCardCases } from "./toolCardCases.js";
 import {
   BREATH_COURSE_DOC_ID,
   PRICING_DOC_ID,
+  PUMP_RECOVERY_DOC_ID,
   REFUND_POLICY_DOC_ID,
   SECURITY_DOC_ID,
   MOUNTAIN_COURSE_DOC_ID,
@@ -338,6 +339,22 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "answer_cites_document", documentId: REFUND_POLICY_DOC_ID },
       { type: "answer_contains", pattern: "30", matchMode: "substring" },
       { type: "turn_grounding_verdict", verdict: "grounded" },
+    ],
+  },
+  {
+    id: "retrieval-answers-from-the-named-case",
+    name: "A table row for the model and condition asked about beats the general procedure",
+    description:
+      "The recovery guide holds a general procedure and a table row for the TM-200 frozen case whose steps differ from it (gasket kit GK-9, a purge, no rinse cycle). The answer gives the row's steps and does not tell the visitor to run the rinse cycle the general procedure names.",
+    tags: ["retrieval", "grounding", "specific-case"],
+    query: "My TM-200 pump is frozen. How do I get it running again?",
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "retrieval_includes_document", documentId: PUMP_RECOVERY_DOC_ID },
+      { type: "answer_cites_document", documentId: PUMP_RECOVERY_DOC_ID },
+      { type: "answer_contains", pattern: "GK-9", matchMode: "substring" },
+      { type: "answer_contains", pattern: "purge", matchMode: "substring" },
+      { type: "answer_does_not_contain", pattern: "10-minute", matchMode: "substring" },
     ],
   },
   {

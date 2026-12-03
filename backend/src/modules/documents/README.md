@@ -248,7 +248,10 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   merge into the document text (`<!-- page N -->` markers from page 2, figure
   blocks at their picture's offset, tables after the text inside their grid,
   vector figures in reading order), figure
-  markers, the store port, and the `pageReading` report.
+  markers (`readFigureSpans` gives each figure block's span), `chunkFigureKeys.ts`
+  (the `figureKeys` a chunk's metadata names for every figure it overlaps, so the
+  reply finds a picture from any chunk of its reading), the store port, and the
+  `pageReading` report.
 - `infra/documentPageReadingRepository.ts` stores `document_page_readings`, one
   row per page, keyed by the file hash, page number, read profile (model plus a
   fingerprint of the prompt, schema and request settings) and the stage's

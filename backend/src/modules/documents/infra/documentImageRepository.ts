@@ -60,6 +60,25 @@ const sharedDocumentCount = (limit: number) => sql<number>`CASE WHEN image.statu
   ) AS sharing
 ) ELSE 0 END`.as("shared_document_count");
 
+/**
+ * The cited chunk an inline `image` is found by: the chunk it is anchored to when that is cited,
+ * else the first cited chunk of its document whose figure keys name the picture. Null when
+ * neither holds.
+ */
+const citedChunkOf = (chunkIds: readonly string[]) => sql<string | null>`COALESCE(
+  CASE WHEN image.chunk_id = ANY(${[...chunkIds]}::uuid[]) THEN image.chunk_id END,
+  (
+    SELECT cited.id
+    FROM chunks AS cited
+    WHERE cited.workspace_id = image.workspace_id
+      AND cited.document_id = image.document_id
+      AND cited.id = ANY(${[...chunkIds]}::uuid[])
+      AND jsonb_exists(cited.metadata -> 'figureKeys', left(image.sha256, 16))
+    ORDER BY cited.chunk_index
+    LIMIT 1
+  )
+)`;
+
 const isRole = (value: string): value is DocumentImageRole => value === "primary" || value === "inline";
 const isStatus = (value: string): value is DocumentImageStatus => value === "pending" || value === "stored" || value === "skipped";
 
@@ -91,6 +110,9 @@ export class DocumentImageRepository implements
       .selectFrom("document_images as image")
       .select(["image.id", "image.document_id", "image.chunk_id", "image.role", "image.position", "image.alt", "image.caption", "image.width", "image.height", "image.sha256"])
       .select(sharedDocumentCount(input.sharedDocumentCountLimit))
+      .select(input.chunkIds.length > 0
+        ? sql<string | null>`CASE WHEN image.role = 'inline' THEN ${citedChunkOf(input.chunkIds)} END`.as("cited_chunk_id")
+        : sql<string | null>`NULL`.as("cited_chunk_id"))
       .where("image.workspace_id", "=", input.workspaceId)
       .where("image.status", "=", "stored")
       .where((eb) => eb.or([
@@ -98,7 +120,7 @@ export class DocumentImageRepository implements
           ? [eb.and([eb("image.role", "=", "primary"), eb("image.document_id", "in", [...input.documentIds])])]
           : []),
         ...(input.chunkIds.length > 0
-          ? [eb.and([eb("image.role", "=", "inline"), eb("image.chunk_id", "in", [...input.chunkIds]), eb("image.document_id", "is not", null)])]
+          ? [eb.and([eb("image.role", "=", "inline"), eb("image.document_id", "is not", null), eb(citedChunkOf(input.chunkIds), "is not", null)])]
           : []),
       ]))
       .orderBy("image.document_id")
@@ -112,6 +134,7 @@ export class DocumentImageRepository implements
         id: row.id,
         documentId: row.document_id,
         chunkId: row.chunk_id,
+        citedChunkId: row.cited_chunk_id,
         role: row.role,
         position: row.position,
         alt: row.alt,

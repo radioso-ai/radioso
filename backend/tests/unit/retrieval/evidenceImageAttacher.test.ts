@@ -21,6 +21,7 @@ const image = (overrides: Partial<StoredDocumentImageRef> & Pick<StoredDocumentI
   sha256: `sha-${overrides.id}`,
   sharedDocumentCount: overrides.role === "inline" ? 0 : 1,
   ...overrides,
+  citedChunkId: overrides.citedChunkId ?? (overrides.role === "inline" ? (overrides.chunkId ?? null) : null),
 });
 
 const attacherReading = (rows: StoredDocumentImageRef[]) => {
@@ -46,6 +47,19 @@ describe("EvidenceImageAttacher", () => {
       // One more than the banner threshold: enough to tell, and the count stops there.
       sharedDocumentCountLimit: 6,
     });
+  });
+
+  it("carries an inline image on the cited chunk it was found by, not the chunk it is anchored to", async () => {
+    const { attacher } = attacherReading([
+      image({ id: "img-figure", documentId: "doc-1", role: "inline", chunkId: "chunk-1", citedChunkId: "chunk-3", position: 1 }),
+    ]);
+
+    const items = await attacher.attach("workspace-1", [
+      context("doc-1", "chunk-2", "Controller Manual"),
+      context("doc-1", "chunk-3", "Controller Manual"),
+    ]);
+
+    expect(items.map((item) => [item.resultNumber, item.images.map((entry) => entry.imageId)])).toEqual([[2, ["img-figure"]]]);
   });
 
   it("reads nothing for empty evidence", async () => {

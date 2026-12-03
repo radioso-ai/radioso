@@ -44,6 +44,8 @@ Fixed-window chunking cuts windows of at most the configured size, overlapping b
 
 ### Embed and publish chunks
 
+A chunk whose text overlaps a figure block of a page reading also lists the figure's picture key under `figureKeys` in its metadata, so a long reading that spans several chunks leads every one of them to its picture.
+
 Each chunk carries an embedding and a metadata map of its own. That map is the document's metadata layered over the tags configured on its source — `{ ...sourceDocumentMetadata, ...documentOwnMetadata }` — so a key the document sets wins over the same key on the source. The document record keeps its own metadata only; source tags reach retrieval through the chunks.
 
 The facts a document states at its top join that map on every chunk, under `documentAttributes`, as a list of `{ label, value }` pairs. They come from YAML front matter (its top-level scalar keys, when every line between the fences reads as YAML) and from a leading block of two or more `Label: value` lines under the title — bullets, bold labels, and the full-width colon `：` included. Detection reads only structure, never the words in a label, so a block in any language qualifies:

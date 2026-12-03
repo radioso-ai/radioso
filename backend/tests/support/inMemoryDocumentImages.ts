@@ -13,7 +13,7 @@ interface StoredRendition {
 }
 
 /** A stored image as a test seeds it: the share count is derived, as the database derives it. */
-type SeededImage = Omit<StoredDocumentImageRef, "sharedDocumentCount">;
+type SeededImage = Omit<StoredDocumentImageRef, "sharedDocumentCount" | "citedChunkId">;
 
 /** Stored document images held in memory: what an answer's evidence reads, and what the image route serves. */
 export class InMemoryDocumentImages implements DocumentImageEvidenceReader, DocumentImageObjectLookup {
@@ -42,7 +42,7 @@ export class InMemoryDocumentImages implements DocumentImageEvidenceReader, Docu
       .filter(({ ref }) =>
         (ref.role === "primary" && input.documentIds.includes(ref.documentId))
         || (ref.role === "inline" && ref.chunkId !== null && input.chunkIds.includes(ref.chunkId)))
-      .map(({ ref }) => ({ ...ref, sharedDocumentCount: counted(ref) }));
+      .map(({ ref }) => ({ ...ref, citedChunkId: ref.role === "inline" ? ref.chunkId : null, sharedDocumentCount: counted(ref) }));
   }
 
   async findServable(input: { imageId: string; width: number }) {

@@ -62,6 +62,8 @@ import type {
 import { NoopDocumentJobDispatcher, type DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import type { MaterializedDocumentContent } from "./documentSourceContentService.js";
 import type { DocumentPageReadingStagePort } from "./documentPageReadingStage.js";
+import { withChunkFigureKeys } from "../domain/pageReading/chunkFigureKeys.js";
+import { readFigureSpans } from "../domain/pageReading/figureMarkers.js";
 import { sameDocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
 import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
 
@@ -355,6 +357,7 @@ export class DocumentProcessingService {
           return "stale";
         }
       }
+      const figureSpans = readFigureSpans(documentWithContent.markdownContent);
       const enrichedChunks = chunks.map((chunk) => {
         // Every chunk stores the document's full set; its embedded text carries only a
         // share of the chunk's own length, so a short chunk still reads as itself.
@@ -363,7 +366,8 @@ export class DocumentProcessingService {
         });
         return {
           ...chunk,
-          metadata: chunkMetadata,
+          // A figure's reading can span several chunks; each names the pictures it covers.
+          metadata: withChunkFigureKeys(chunkMetadata, chunk, figureSpans),
           searchText: renderSearchText({
             title: documentWithContent.title,
             subjectLabel: documentSubject,

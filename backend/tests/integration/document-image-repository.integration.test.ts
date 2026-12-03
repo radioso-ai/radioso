@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { DocumentImageRepository } from "../../src/modules/documents/composition.js";
 import { Database } from "../../src/shared/infra/database.js";
@@ -116,6 +116,7 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
       id: primary,
       documentId,
       chunkId: null,
+      citedChunkId: null,
       role: "primary",
       position: 0,
       alt: "Gentians on the ridge",
@@ -126,6 +127,87 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
       sharedDocumentCount: 1,
     });
     expect(rows.find((row) => row.id === inline)?.chunkId).toBe(chunkId);
+    expect(rows.find((row) => row.id === inline)?.citedChunkId).toBe(chunkId);
+  });
+
+  describe("a figure whose reading spans several chunks", () => {
+    const figureSha = `${"c0ffee1234567890"}${"0".repeat(48)}`;
+    const figureKey = figureSha.slice(0, 16);
+    const insertChunk = async (id: string, document: string, workspace: string, index: number, metadata: Record<string, unknown>) => {
+      await database.query(
+        `INSERT INTO chunks (id, document_id, workspace_id, chunk_index, content, search_text, start_offset, end_offset, metadata)
+         VALUES ($1, $2, $3, $4, 'Harbour light controller manual', 'Harbour light controller manual', 0, 10, $5::jsonb)`,
+        [id, document, workspace, index, JSON.stringify(metadata)],
+      );
+    };
+    const insertFigure = async (document: string, workspace: string, anchor: string | null) => {
+      const id = await insertImage({ documentId: document, workspaceId: workspace, role: "inline", status: "stored", position: 1, chunkId: anchor, sourceUrl: `embedded:${figureSha}` });
+      await database.query("UPDATE document_images SET sha256 = $2 WHERE id = $1", [id, figureSha]);
+      return id;
+    };
+    const read = (chunkIds: string[]) =>
+      repository.listStoredForEvidence({ workspaceId, documentIds: [documentId], chunkIds, sharedDocumentCountLimit: 6 });
+    const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()];
+
+    beforeEach(async () => {
+      await insertChunk(first, documentId, workspaceId, 0, { figureKeys: [figureKey] });
+      await insertChunk(second, documentId, workspaceId, 1, { figureKeys: [figureKey] });
+      await insertChunk(third, documentId, workspaceId, 2, { figureKeys: [figureKey] });
+    });
+
+    it("returns the picture for the cited chunk it continues into, though it is anchored to the first", async () => {
+      const figure = await insertFigure(documentId, workspaceId, first);
+
+      const rows = await read([third]);
+
+      expect(rows.map((row) => [row.id, row.chunkId, row.citedChunkId])).toEqual([[figure, first, third]]);
+    });
+
+    it("returns the picture once, named for its anchor, when several chunks of the reading are cited", async () => {
+      const figure = await insertFigure(documentId, workspaceId, first);
+
+      const rows = await read([third, first]);
+
+      expect(rows.map((row) => [row.id, row.citedChunkId])).toEqual([[figure, first]]);
+    });
+
+    it("names the earliest cited chunk of the reading when the anchor is not cited", async () => {
+      const figure = await insertFigure(documentId, workspaceId, first);
+
+      const rows = await read([third, second]);
+
+      expect(rows.map((row) => [row.id, row.citedChunkId])).toEqual([[figure, second]]);
+    });
+
+    it("finds a picture with no anchor through the chunks that name it", async () => {
+      const figure = await insertFigure(documentId, workspaceId, null);
+
+      expect((await read([second])).map((row) => [row.id, row.citedChunkId])).toEqual([[figure, second]]);
+    });
+
+    it("does not return a picture of another document that has the same key", async () => {
+      const elsewhere = randomUUID();
+      await insertDocument(elsewhere, workspaceId);
+      await insertFigure(elsewhere, workspaceId, null);
+
+      expect(await read([third])).toEqual([]);
+    });
+
+    it("does not return the picture for a cited chunk outside its reading", async () => {
+      const outside = randomUUID();
+      await insertChunk(outside, documentId, workspaceId, 3, {});
+      await insertFigure(documentId, workspaceId, first);
+
+      expect(await read([outside])).toEqual([]);
+    });
+
+    it("keeps finding a picture through its anchor when the chunks carry no figure keys", async () => {
+      const legacy = randomUUID();
+      await insertChunk(legacy, documentId, workspaceId, 4, {});
+      const figure = await insertFigure(documentId, workspaceId, legacy);
+
+      expect((await read([legacy])).map((row) => [row.id, row.citedChunkId])).toEqual([[figure, legacy]]);
+    });
   });
 
   it("never reads another workspace's images", async () => {

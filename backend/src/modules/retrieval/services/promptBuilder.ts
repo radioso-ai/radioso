@@ -5,8 +5,15 @@ import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.j
 import type { FinalPromptContext, ResponseLanguagePolicy } from "../domain/retrievalPipelineTypes.js";
 import type { RequestedDateRange } from "../domain/temporal/requestedDateRange.js";
 import { resolveContextSourceUrl } from "../domain/contextSourceUrl.js";
+import { type AnswerLayout, DEFAULT_WRITTEN_ANSWER_LAYOUT } from "../domain/answerLayout.js";
 import { renderPromptAttributeLine } from "./searchTextRenderer.js";
 import { SharedAnswerInstructionBuilder } from "./sharedAnswerInstructionBuilder.js";
+
+const ANSWER_LAYOUT_TEMPLATES: Record<AnswerLayout, string> = {
+  written: "retrieval/answer-layout-written.md",
+  procedure: "retrieval/answer-layout-procedure.md",
+  spoken: "retrieval/answer-layout-spoken.md",
+};
 
 export interface PromptBuildResult {
   systemPrompt: string;
@@ -29,8 +36,8 @@ export class PromptBuilder {
     requestedDateRange?: RequestedDateRange;
     /** The zone today's date is read in. */
     timeZone: string;
-    /** The caller hears the answer rather than reads it, so it is laid out for speech. */
-    spokenReply?: boolean;
+    /** How the answer is laid out; the written layout when absent. */
+    answerLayout?: AnswerLayout;
     settings: {
       responseIdentity?: ResponseIdentity | null;
       customInstruction?: string;
@@ -74,9 +81,7 @@ export class PromptBuilder {
         conversation_mode_instruction_block: "",
         response_language_instruction: answerInstructionBlocks.responseLanguageInstruction,
         today: formatPromptDate(this.clock(), input.timeZone),
-        layout_block: loadPromptTemplate(
-          input.spokenReply ? "retrieval/answer-layout-spoken.md" : "retrieval/answer-layout-written.md",
-        ),
+        layout_block: loadPromptTemplate(ANSWER_LAYOUT_TEMPLATES[input.answerLayout ?? DEFAULT_WRITTEN_ANSWER_LAYOUT]),
         // The grounded answer prompt answers or declines inline; it carries only the
         // compact guard-case essentials. The full decline ruleset stays scoped to the
         // dedicated focused-miss path (#863 split-by-turn-type).

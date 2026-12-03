@@ -528,6 +528,24 @@ describe("grounded answer prompt contract", () => {
     expect(envelope).toMatch(/follow-up questions/i);
   });
 
+  it("lays a procedure out one line per step or case, keeps its identifiers, and allows its table", () => {
+    const procedure = loadPromptTemplate("retrieval/answer-layout-procedure.md");
+
+    expect(procedure).toMatch(/^Layout$/m);
+    // A how-to answer lost its settings table and its part numbers to a two-sentence summary.
+    expect(procedure).toMatch(/one line per step or per case, in the findings' order/i);
+    expect(procedure).toMatch(/identifier, part number, setting, and value/i);
+    expect(procedure).toMatch(/compact Markdown table/i);
+    expect(procedure).toMatch(/spans several rows of a table/i);
+    // A single fact stays a sentence or two, as in the written layout.
+    expect(procedure).toMatch(/one or two plain sentences/i);
+    expect(procedure).toMatch(/No headings or nested lists/i);
+
+    // The other layouts keep their limits: a written answer and a spoken one draw no tables.
+    expect(loadPromptTemplate("retrieval/answer-layout-written.md")).toMatch(/No headings, nested lists, or tables/);
+    expect(loadPromptTemplate("retrieval/answer-layout-spoken.md")).toMatch(/no lists, numbering, headings, or tables/);
+  });
+
   it("decides answer support from findings or an admitted page excerpt, never wording or instructions", () => {
     const prompt = loadPromptTemplate("retrieval/answer.md");
 
@@ -591,6 +609,12 @@ describe("grounded answer prompt contract", () => {
     expect(groundedBase).toBeLessThanOrEqual(980);
     expect(countWords(loadPromptTemplate("retrieval/answer-layout-spoken.md")))
       .toBeLessThanOrEqual(countWords(loadPromptTemplate("retrieval/answer-layout-written.md")));
+    // A procedural question's answer takes the procedure layout in place of the written one, so
+    // the grounded base holds the same budget whichever of the two renders.
+    const groundedProcedureBase = groundedBase
+      - countWords(loadPromptTemplate("retrieval/answer-layout-written.md"))
+      + countWords(loadPromptTemplate("retrieval/answer-layout-procedure.md"));
+    expect(groundedProcedureBase).toBeLessThanOrEqual(980);
     expect(countWords(loadPromptTemplate("chat/grounded-miss.md")) + countWords(loadPromptTemplate("chat/grounded-decline-rules.md"))).toBeGreaterThanOrEqual(300);
     // Widened in #946: the focused decline also returns a decline classification.
     expect(countWords(loadPromptTemplate("chat/grounded-miss.md")) + countWords(loadPromptTemplate("chat/grounded-decline-rules.md"))).toBeLessThanOrEqual(460);
@@ -627,6 +651,12 @@ describe("grounded answer prompt contract", () => {
     // Widened with the layout rule above (three or more items become a Markdown list),
     // in #1815 with the attributes-as-data rule, and with the specific-case-entry rule.
     expect(groundedWithSuggestions).toBeLessThanOrEqual(2430);
+    // A procedural question's sheet swaps the procedure layout in for the written one.
+    expect(
+      groundedWithSuggestions
+        - countWords(loadPromptTemplate("retrieval/answer-layout-written.md"))
+        + countWords(loadPromptTemplate("retrieval/answer-layout-procedure.md")),
+    ).toBeLessThanOrEqual(2430);
 
     // Grounded answer, suggestions disabled. Widened in #1575 with the sheet above.
     const groundedNoSuggestions = stack(

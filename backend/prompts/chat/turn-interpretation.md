@@ -52,7 +52,7 @@ For exact phrases, preserve the phrase words in the relevant lexicalQuery value.
 queryShape: use the semantic definitions below. Apply them by meaning in every language, not by matching words.
 - definition_lookup: identification or one discrete fact or attribute about a named entity, term, acronym, product, plan, or concept, including its meaning, price, or included feature.
 - event_date_lookup: the date, time, schedule, or ordering of an event.
-- policy_answer: a procedural, compliance, eligibility, or support-policy question.
+- policy_answer: a procedural, compliance, eligibility, or support-policy question, including how to install, set up, or configure something and which setting applies to which case.
 - exploratory_summary: a broad overview, synthesis, or comparison across material.
 - follow_up_grounding: a follow-up whose subject must be resolved from conversation context and that does not fit a more specific shape.
 - general_grounding: a grounded answer that does not fit a specialized shape. Use default_hybrid only when the default retrieval strategy itself is the intended shape.

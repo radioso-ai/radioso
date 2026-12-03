@@ -5,7 +5,7 @@ import type { AgenticRetrievalRunResult, AgenticRetrievalRunner } from "../../sr
 import { PromptBuilder } from "../../src/modules/retrieval/services/promptBuilder.js";
 import type { RegisteredChunk } from "../../src/modules/retrieval/services/agenticTools/index.js";
 import { REWRITE_STATUS } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
-import type { ActivityTrace } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
+import type { ActivityTrace, RetrievalQueryShape } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
 import { defaultRetrievalSettings } from "../../src/modules/settings/contracts/retrieval.js";
 import type {
   RetrievalPipelineInterpretationResult,
@@ -28,6 +28,7 @@ const buildInterpretation = (
   overrides: {
     semanticQuery?: string;
     retrievalEligible?: boolean;
+    queryShape?: RetrievalQueryShape;
   } = {},
 ): RetrievalPipelineInterpretationResult => ({
   request,
@@ -59,6 +60,18 @@ const buildInterpretation = (
         retrievalEligible: overrides.retrievalEligible ?? true,
         status: REWRITE_STATUS.APPLIED,
         confidence: 0.9,
+        ...(overrides.queryShape
+          ? {
+              structuredResult: {
+                rewrittenQuery: overrides.semanticQuery ?? request.query,
+                queryShape: overrides.queryShape,
+                turnKind: "fresh_subject" as const,
+                relatedEntities: [],
+                unresolved: false,
+                confidence: 0.9,
+              },
+            }
+          : {}),
       },
       activeQuery: overrides.semanticQuery ?? request.query,
       activeParsedQuery: { semanticQuery: request.query, lexicalQuery: request.query },
@@ -233,6 +246,33 @@ describe("AgenticRetrievalPipelineService", () => {
     const result = await service.run(buildRequest({ spokenReply: true }));
 
     expect(result.systemPrompt).toMatch(/read aloud/i);
+  });
+
+  it("lays a procedural question's answer out one line per step or case, and speaks it when the caller hears it", async () => {
+    const detState: StubDeterministicState = { interpretCalls: 0, runWithoutRetrievalCalls: 0, lastRunWithoutRetrievalInput: null };
+    const service = new AgenticRetrievalPipelineService({
+      deterministic: stubDeterministic(detState),
+      runner: stubRunner({
+        selectedChunks: [stubChunk("c1")],
+        rationale: null,
+        trace: emptyTrace(),
+        terminatedReason: "completed",
+        stepsTaken: 1,
+      }),
+      promptBuilder: new PromptBuilder(),
+      systemPrompt: "agentic system",
+    });
+
+    const written = await service.runInterpreted(buildInterpretation(buildRequest(), { queryShape: "policy_answer" }));
+    const spoken = await service.runInterpreted(
+      buildInterpretation(buildRequest({ spokenReply: true }), { queryShape: "policy_answer" }),
+    );
+    const lookup = await service.runInterpreted(buildInterpretation(buildRequest(), { queryShape: "definition_lookup" }));
+
+    expect(written.systemPrompt).toMatch(/one line per step or per case/i);
+    expect(spoken.systemPrompt).toMatch(/read aloud/i);
+    expect(spoken.systemPrompt).not.toMatch(/one line per step or per case/i);
+    expect(lookup.systemPrompt).toMatch(/three or more/i);
   });
 
   it("interpret() and runWithoutRetrieval() delegate cleanly to the deterministic instance", async () => {

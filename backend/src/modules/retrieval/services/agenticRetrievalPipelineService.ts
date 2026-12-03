@@ -12,6 +12,7 @@ import type {
   RetrievalPipelineResult,
 } from "./retrievalPipelineService.js";
 import { runTimeZone, type RetrievalPipelineRequest } from "./retrievalPipelineStages.js";
+import { answerLayoutFor, selectRetrievalAnswerShape } from "./retrievalShapeResolver.js";
 
 const APPROX_TOKEN_BYTES = 4;
 const AGENT_RETRIEVAL_SOURCE: RetrievalSource = "semantic_rewritten";
@@ -83,7 +84,11 @@ export class AgenticRetrievalPipelineService implements RetrievalPipelinePort {
         ? { requestedDateRange: rewrittenQuery.structuredResult.requestedDateRange }
         : {}),
       timeZone: runTimeZone(input.request),
-      spokenReply: input.request.spokenReply,
+      // The agent picks the evidence; the question's shape still picks how the answer reads.
+      answerLayout: answerLayoutFor(
+        selectRetrievalAnswerShape({ query: input.request.query, rewrittenQuery }).resolvedRun,
+        { spokenReply: input.request.spokenReply },
+      ),
       settings: {
         responseIdentity: input.request.responseIdentity,
         customInstruction: responseBehavior?.customInstruction ?? settings.customInstruction,

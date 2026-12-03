@@ -14,6 +14,7 @@ import type {
   RewrittenRetrievalQuery,
 } from "../domain/retrievalPipelineTypes.js";
 import type { RetrievalStrategy } from "../domain/retrievalStrategySelection.js";
+import { type AnswerLayout, DEFAULT_WRITTEN_ANSWER_LAYOUT, isWrittenAnswerLayout } from "../domain/answerLayout.js";
 
 export type { RetrievalAnswerShapeSelection } from "../domain/retrievalPipelineTypes.js";
 
@@ -94,6 +95,22 @@ export const getContextSelectionClauses = (
       lexicalBias: typeof ranking.lexicalBias === "string" ? ranking.lexicalBias : "normal",
     },
   };
+};
+
+/**
+ * The layout the answer is written in. A spoken reply is laid out for listening whatever the
+ * question; a written one takes the layout the run's shape gives its prompt assembly, and the
+ * written layout when the shape names none it knows.
+ */
+export const answerLayoutFor = (
+  run: ResolvedSkillRun | undefined,
+  options: { spokenReply?: boolean },
+): AnswerLayout => {
+  if (options.spokenReply) {
+    return "spoken";
+  }
+  const layout = run?.resolvedSteps.find((step) => step.name === "prompt_assembly")?.clauses.answerLayout;
+  return isWrittenAnswerLayout(layout) ? layout : DEFAULT_WRITTEN_ANSWER_LAYOUT;
 };
 
 /** Whether the run's shape ranks the chunks holding every looked-up term first. */

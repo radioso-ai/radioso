@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FinalPromptContext } from "../../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
+import type { AnswerLayout } from "../../../src/modules/retrieval/domain/answerLayout.js";
 import { PromptBuilder } from "../../../src/modules/retrieval/services/promptBuilder.js";
 
 const wordpressContext = (metadata: Record<string, unknown>): FinalPromptContext =>
@@ -106,14 +107,14 @@ describe("PromptBuilder dates", () => {
 });
 
 describe("PromptBuilder answer layout", () => {
-  const systemPromptFor = (spokenReply?: boolean) =>
+  const systemPromptFor = (answerLayout?: AnswerLayout) =>
     new PromptBuilder().build({
       timeZone: "UTC",
       query: "Which retreats run in February?",
       history: [],
       contexts: [],
       settings: {},
-      ...(spokenReply === undefined ? {} : { spokenReply }),
+      ...(answerLayout === undefined ? {} : { answerLayout }),
     }).systemPrompt;
 
   it("lays a written answer covering three or more items out as a Markdown list", () => {
@@ -122,13 +123,25 @@ describe("PromptBuilder answer layout", () => {
     expect(prompt).toMatch(/three or more/i);
     expect(prompt).toMatch(/Markdown list/i);
     expect(prompt).not.toMatch(/read aloud/i);
+    expect(systemPromptFor("written")).toBe(prompt);
+  });
+
+  it("lays a procedure out one line per step or case, keeping its identifiers, and allows its table", () => {
+    const prompt = systemPromptFor("procedure");
+
+    expect(prompt).toMatch(/one line per step or per case/i);
+    expect(prompt).toMatch(/part number/i);
+    expect(prompt).toMatch(/Markdown table/i);
+    expect(prompt).not.toMatch(/three or more/i);
+    expect(prompt).not.toMatch(/read aloud/i);
   });
 
   it("lays a spoken answer out for a caller: a few items named, the rest offered, never a list", () => {
-    const prompt = systemPromptFor(true);
+    const prompt = systemPromptFor("spoken");
 
     expect(prompt).toMatch(/read aloud/i);
     expect(prompt).toMatch(/how many others/i);
     expect(prompt).not.toMatch(/Markdown list/i);
+    expect(prompt).not.toMatch(/Markdown table/i);
   });
 });

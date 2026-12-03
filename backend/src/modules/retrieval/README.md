@@ -128,8 +128,17 @@ imports from `services/` or `infra/`.
   `rerankService.ts`.
 - Context and prompt shape: `contextSelectionStage.ts`,
   `promptAssemblyStage.ts`, `promptBuilder.ts`. `promptBuilder.ts` renders the
-  answer's layout from `prompts/retrieval/answer-layout-written.md`, or
-  `answer-layout-spoken.md` when the request sets `spokenReply`.
+  answer's layout (`domain/answerLayout.ts`) from
+  `prompts/retrieval/answer-layout-<layout>.md`. The question's shape picks a
+  written layout through the `retrieval.answer` skill's `prompt_assembly`
+  clause `answerLayout` (`answerLayoutFor` in `retrievalShapeResolver.ts`): the
+  `policy_answer` shape takes `procedure`, one line per step or per case with
+  every identifier and setting the findings give for the asked case and a
+  compact table when the question spans several rows of one, and every other
+  shape takes `written`. A request that sets `spokenReply` takes `spoken`
+  whatever its shape. The agentic pipeline picks its layout the same way. The
+  prompt-assembly trace stage records the layout as `settings.answerLayout`,
+  and its span as `retrieval.assembly.answer_layout`.
   `domain/answerCandidatePool.ts`
   holds the one answer-candidate pool size formula (raised by `rerankTopK`,
   floored by the answer's passage target, `finalContextTopK` or

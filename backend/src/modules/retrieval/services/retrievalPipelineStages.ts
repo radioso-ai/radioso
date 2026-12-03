@@ -23,6 +23,7 @@ import { isSomeTermsLexicalMatch, type RetrievedChunk } from "../domain/vectorSe
 import type { LexicalSomeTermsPassReport } from "../domain/lexicalSomeTermsMatch.js";
 import { type RequestedDateRange, requestedDateRangeDays } from "../domain/temporal/requestedDateRange.js";
 import type { PromptBuildResult } from "./promptBuilder.js";
+import type { AnswerLayout } from "../domain/answerLayout.js";
 
 export interface RetrievalPipelineRequest {
   workspaceId: string;
@@ -196,6 +197,8 @@ export interface ContextSelectionStageResult extends CandidatePreparationStageRe
 export interface PromptAssemblyStageResult extends ContextSelectionStageResult {
   systemPrompt: string;
   prompt: string;
+  /** The layout the system prompt asks the answer to take. */
+  answerLayout: AnswerLayout;
   citations: PromptBuildResult["citations"];
   responseSettings: {
     citationDisplayEnabled: boolean;
@@ -314,6 +317,7 @@ type TraceContextSelectionInput = TraceCandidatePreparationInput & {
 
 type TracePromptAssemblyInput = TraceContextSelectionInput & {
   citations?: Array<unknown>;
+  answerLayout?: AnswerLayout;
   responseSettings?: {
     citationDisplayEnabled?: unknown;
     suggestedQuestionsEnabled?: unknown;
@@ -468,6 +472,7 @@ export const buildPromptAssemblyTraceAttributes = (result: TracePromptAssemblyIn
   compactTraceAttributes({
     ...buildContextSelectionTraceAttributes(result),
     "retrieval.assembly.citation.count": boundedTraceCount(result.citations?.length),
+    "retrieval.assembly.answer_layout": result.answerLayout,
     "retrieval.response.citation_display.enabled": result.responseSettings?.citationDisplayEnabled,
     "retrieval.response.suggested_questions.enabled": result.responseSettings?.suggestedQuestionsEnabled,
     "retrieval.response.suggested_questions.count": boundedTraceCount(result.responseSettings?.suggestedQuestionsCount),

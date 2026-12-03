@@ -171,7 +171,7 @@ stores the message under one (Test Chat does), and a fresh id otherwise.
   channel, on `MessageRepository`: `OperatorReplySpeechClaims`.
   `ChatSessionPreparer` reads the same predicate into the retrieval request's
   `spokenReply`, so the grounded answer prompt takes the spoken layout
-  (`retrieval/answer-layout-spoken.md`) instead of the written one.
+  (`retrieval/answer-layout-spoken.md`) whatever the question's shape.
   `claimPendingOperatorReplies` claims and reads the conversation's pending
   teammate replies, oldest first, in one UPDATE ... RETURNING (`claimed`,
   with `claimedAt` and `claimTurnId`); `markOperatorRepliesSpoken`,

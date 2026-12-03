@@ -120,7 +120,19 @@ imports from `services/` or `infra/`.
   referential turn's resolved subject to the retrieval queries, and joins a
   narrowing follow-up's earlier subject to each query, or each `OR`
   alternative, that names none of its words; a relaxation keeps its own words
-  and follows its joined sibling's terms). Turn routing is supplied to the conversation
+  and follows its joined sibling's terms). A `definition_lookup` searches its
+  resolved subject (`proposedActiveSubject`) as its lexical query, so a lexical
+  query that repeats the question's request wording never reaches search
+  (`selectResolvedSubjectLexicalQuery` in `queryRewriteService.ts`). The model's own
+  lexical query stays when the question names the subject itself and the query is
+  that subject with the words the question uses to pick out which case of it
+  applies (a model, a year range): one search holding every word of the subject and
+  more, all of them words of the question, with fewer words of three letters or
+  more than the question. A follow-up that refers back to the subject searches it
+  alone. The subject alone holds on every
+  passage that mentions it, such as a long manual's contents pages, so those words
+  keep the passages about the case ahead of them. A narrowing follow-up keeps the
+  model's query too. Turn routing is supplied to the conversation
   engine by chat's interpretation adapter; retrieval rewrite should only reshape
   retrieval queries. Trigger analysis is a separate retrieval-only stage so it can
   run alongside candidate retrieval after interpretation.

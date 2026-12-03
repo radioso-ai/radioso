@@ -175,6 +175,27 @@ describe("settings and chunking", () => {
     expect(validateRetrievalSettings({ ...baseInput, customInstruction: "a".repeat(2000) })).toBeDefined();
   });
 
+  // The settings form shows the defaults, so an operator who saves them unchanged must pass.
+  it("accepts the default rewrite instructions as an operator's own", () => {
+    const saved = validateRetrievalSettings({
+      queryRewriteEnabled: true,
+      semanticRewriteInstructions: DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS,
+      lexicalRewriteInstructions: DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS,
+      suggestedQuestionsEnabled: true,
+      suggestedQuestionsCount: 3,
+      rerankEnabled: false,
+      vectorTopK: 15,
+      similarityThreshold: 0.2,
+      rerankTopK: 5,
+      metadataRules: [],
+      customInstruction: "",
+    });
+
+    const asSaved = (text: string) => text.trim().replace(/\s+/g, " ");
+    expect(saved.semanticRewriteInstructions).toBe(asSaved(DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS));
+    expect(saved.lexicalRewriteInstructions).toBe(asSaved(DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS));
+  });
+
   it("falls back to safe rewrite instructions when blank values are provided", () => {
     const normalized = validateRetrievalSettings({
       queryRewriteEnabled: true,

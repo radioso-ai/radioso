@@ -157,6 +157,7 @@ export class QueryRewriteService {
           })
         : undefined);
     const modelLexicalQuery = this.selectResolvedSubjectLexicalQuery({
+      question: input.query,
       queryShape: normalizedStructuredResult.queryShape,
       turnKind: normalizedStructuredResult.turnKind,
       lexicalQuery,
@@ -559,8 +560,13 @@ export class QueryRewriteService {
   }
 
   // A one-fact lookup searches its subject alone, except on a narrowing follow-up, where the
-  // subject alone is the earlier question's search and the addition is what the turn asks.
+  // subject alone is the earlier question's search and the addition is what the turn asks, and
+  // when the question names the subject itself and the model's search is that subject with the
+  // words the question uses to pick out which case of it applies (a model, a year range). The
+  // subject alone also holds on every passage that mentions it, a long manual's contents pages
+  // among them. A follow-up that refers back to the subject searches it alone.
   private selectResolvedSubjectLexicalQuery(input: {
+    question: string;
     queryShape?: RetrievalQueryShape;
     turnKind: RewriteTurnKind;
     lexicalQuery: string;
@@ -571,7 +577,25 @@ export class QueryRewriteService {
       return input.lexicalQuery;
     }
 
-    return subject;
+    return this.namesSubjectCase(input.question, subject, input.lexicalQuery) ? input.lexicalQuery : subject;
+  }
+
+  /**
+   * Whether a lexical rewrite is the subject and words the question picks its case out with: one
+   * search holding every word of the subject and more, all of them words the question itself
+   * holds, and narrower than the question, so it is no copy of the request's own wording.
+   */
+  private namesSubjectCase(question: string, subject: string, lexicalQuery: string): boolean {
+    if (lexicalQuery === question || deriveLexicalAlternatives(lexicalQuery).length !== 1) {
+      return false;
+    }
+    const searched = new Set(lexicalTermsOf(lexicalQuery));
+    const subjectTerms = new Set(lexicalTermsOf(subject));
+    const questionTerms = new Set(lexicalTermsOf(question));
+    return [...subjectTerms].every((term) => searched.has(term))
+      && searched.size > subjectTerms.size
+      && [...searched].every((term) => questionTerms.has(term))
+      && new Set(focusTermsOf(lexicalQuery)).size < new Set(focusTermsOf(question)).size;
   }
 
   /**

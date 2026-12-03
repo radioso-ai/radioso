@@ -89,7 +89,7 @@ imports from `services/` or `infra/`.
   `primary` image is the one its metadata names; an `inline` one sits in its text,
   anchored to a chunk. A row is `pending` until its renditions, re-encoded at each
   of `DOCUMENT_IMAGE_RENDITION_WIDTHS`, are written, then `stored`; `skipped` is
-  one capture will not keep. `listForDocument` lists a pending row met once 500
+  one capture will not keep. `listForDocument` lists a pending row met once 50
   stored ones come before it as `over_limit` (`listedImageStatuses`), so a
   listed `pending` is always one capture will fetch. Only stored rows of a live
   document are read.
@@ -146,15 +146,15 @@ Ingestion records the images a document's content names; the worker captures the
   WordPress featured image. `domain/documentImageCandidates.ts` keeps valid
   http(s) addresses once each, at most 3 primary and 24 inline addresses
   (for a page, a connector's document or an uploaded Markdown file; an
-  uploaded file's own pictures count apart, up to `MAX_FILE_IMAGES`, 1,000),
+  uploaded file's own pictures count apart, up to `MAX_FILE_IMAGES`, 100),
   and moves each
   inline image's offset from the ingested text into the stored text the chunks
   index. `images` absent leaves a document's images alone; an empty list says
   the content names none.
 - An uploaded DOCX, PDF or Markdown file names its pictures in the `images`
   job instead: `services/uploadedFileImages.ts` reads the stored upload through
-  `@radioso/document-parser`'s `extractDocumentImages` (bounded: 1,000
-  pictures, 2,000 PDF images decoded, 90 seconds) and records them through the
+  `@radioso/document-parser`'s `extractDocumentImages` (bounded: 100
+  pictures, 200 PDF images decoded, 45 seconds) and records them through the
   same `DocumentImageCandidateWriter`; a read a budget cut short passes
   `complete: false`, so it releases none of the rows past the cut. The read
   lists every picture it reaches by the SHA-256 of its bytes and holds the
@@ -166,8 +166,8 @@ Ingestion records the images a document's content names; the worker captures the
   `unreachable`. A PDF is read in two passes: it lists every page first, then
   reads again only the pages of the pictures it holds, so a picture painted
   on many pages, which the read leaves out, never spends the budget; listing
-  leaves a quarter of the 90 seconds to holding. That keeps a 10 MB PDF of
-  500 photographs within a 512 MB worker. An embedded picture's source key is
+  leaves a quarter of the 45 seconds to holding. That keeps a 10 MB PDF of
+  50 photographs within a 512 MB worker. An embedded picture's source key is
   `embedded:<sha256 of its bytes>` (`embeddedImageSource`); only this reader may
   name one (`placeDocumentImages({ embedded: true })`), and capture takes its
   bytes from the file it read rather than a fetch. Markdown's linked images
@@ -197,10 +197,10 @@ Ingestion records the images a document's content names; the worker captures the
   offsets hold it. Images under 200 px on the short side, unreadable types and
   refused addresses are `skipped`; a timeout leaves the row `pending`. A
   stored embedded picture is reused without its bytes, since its key is their
-  hash. A document keeps at most `MAX_STORED_IMAGES_PER_DOCUMENT` (500)
+  hash. A document keeps at most `MAX_STORED_IMAGES_PER_DOCUMENT` (50)
   images: walking them in document order, capture fetches an image while
-  fewer than 500 are stored, and leaves every one after that `pending` and
-  unfetched (outcome `over_limit`, counted on every run), until one of the 500
+  fewer than 50 are stored, and leaves every one after that `pending` and
+  unfetched (outcome `over_limit`, counted on every run), until one of the 50
   is released or skipped. `imageLimitWalk` in
   `domain/documentImageCandidates.ts` is that walk, one image at a time as
   capture settles them; `imageLimitPlaces` walks a whole list for
@@ -208,7 +208,17 @@ Ingestion records the images a document's content names; the worker captures the
   never fails the job. `recordCandidates` writes only the rows whose role,
   place, alt text or caption changed, since a file read run after run names its
   pictures as it did.
-- A page's pending image waits for the next sync. An upload has none, so when a
+- A page's picture that failed to fetch waits, pending, for the page's next
+  sync (on a source with no schedule, the next manual sync); a page's skipped
+  pictures are not reset by a sync. A job that fails terminally never reaches
+  its own settling step, for instance a worker that dies on the last attempt so
+  that `releaseOrFailExpiredClaim` reports the claim exhausted:
+  `failJobTerminally` calls `DocumentImageCaptureStage.settleAfterFailure`,
+  which skips an upload's `unfinishedKeptImages` (outcome `out_of_attempts`) in
+  one update fenced on `status = 'pending'` (`skipPending`), so a picture a live
+  run stored meanwhile is never touched; reprocessing the upload tries them
+  again. A page's pending pictures stay pending for its next sync. Skipped rows
+  carry no stored reason; the outcome is the counter label and the log line. An upload has no next sync, so when a
   run leaves one of the images its document keeps pending
   (`unfinishedKeptImages`: past the read's 32 MB, a timeout, a busy codec, a
   file it could not read, or the 150 s budget), capture answers `continue` if
@@ -226,7 +236,7 @@ Ingestion records the images a document's content names; the worker captures the
   file captured under an earlier, lower limit, or a revision whose capture could
   not be queued. `listUploadCaptureCandidates` is the cheap first cut, 20
   published uploads per sweep by document id after the last one examined, each
-  with a pending image, fewer than 500 stored, and a capture job for its
+  with a pending image, fewer than 50 stored, and a capture job for its
   revision that completed or was never queued. A candidate is queued only when
   its type is one capture reads pictures from and `uploadHasImageToCapture`, the
   limit walk over its rows within the placement caps, says capture would fetch
@@ -314,7 +324,8 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   pagesRead, pagesFailed, pagesOverQuota }`, null when the document has no such
   page, is not a PDF, or the setting is off.
 - Observability: `document_page_reading_pages_total{outcome}` (`read`, `reused`,
-  `failed`, `over_quota`), `document_page_reading_page_duration_seconds`, the
+  `failed`, `over_quota`), `document_page_reading_page_duration_seconds{outcome}` (every
+  attempt's duration, as `read`, `timed_out` or `failed`), the
   `document.worker.page_reading_completed` (outcome `read`, `degraded`,
   `skipped`, `continued`) and `document.worker.job_continued` telemetry events,
   and the `document.processing.page_reading` span. Logs carry ids and counts,

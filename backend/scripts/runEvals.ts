@@ -69,6 +69,7 @@ import { conversationQualityCorpus, type ConversationQualityDocument } from "../
 import { conversationQualityDirectives } from "../tests/fixtures/conversation-quality/directives.js";
 import { replyBlockDocuments } from "../tests/fixtures/conversation-quality/replyBlockCases.js";
 import { refinementDocuments } from "../tests/fixtures/conversation-quality/refinementCases.js";
+import { specificCaseDocuments } from "../tests/fixtures/conversation-quality/specificCaseCases.js";
 import { conversationQualityRoutines } from "../tests/fixtures/conversation-quality/routines.js";
 import { pdfFigureDocuments, type ConversationQualityFileDocument } from "../tests/fixtures/conversation-quality/pdfFigureCases.js";
 import { sectionedPageDocuments } from "../tests/fixtures/conversation-quality/sectionedPageCases.js";
@@ -94,6 +95,7 @@ import {
   seedReplyBlockImages,
   seedVoiceSettings,
   REFINEMENT_EVAL_WORKSPACE_NAME,
+  SPECIFIC_CASE_EVAL_WORKSPACE_NAME,
   ROUTINE_CARD_EVAL_WORKSPACE_NAME,
   SECTIONED_PAGE_EVAL_WORKSPACE_NAME,
   TOOL_CARD_EVAL_WORKSPACE_NAME,
@@ -772,7 +774,7 @@ const runSeededSuite = async (deps: Deps, flags: Flags, run: SeededSuiteRun): Pr
   if (flags.samples > 1) {
     console.log(`Sampling each case ${flags.samples}× (pass threshold ${flags.passThreshold})…`);
   }
-  const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements, pdfFigures } = partitionCasesByCorpus(run.cases);
+  const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements, pdfFigures, specificCases } = partitionCasesByCorpus(run.cases);
   const parts: SuiteResult[] = [];
   if (shared.length > 0) {
     parts.push(await runSharedCases(deps, flags, { ...run, cases: shared }, suiteJudge?.judge));
@@ -806,6 +808,13 @@ const runSeededSuite = async (deps: Deps, flags: Flags, run: SeededSuiteRun): Pr
       documents: [],
       files: pdfFigureDocuments,
       label: "PDF figure documents",
+    }));
+  }
+  if (specificCases.length > 0) {
+    parts.push(await runOwnCorpusCases(deps, flags, specificCases, suiteJudge?.judge, {
+      workspaceName: SPECIFIC_CASE_EVAL_WORKSPACE_NAME,
+      documents: specificCaseDocuments,
+      label: "specific-case pages",
     }));
   }
   const reports = parts.flatMap((part) => part.reports);

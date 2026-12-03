@@ -4,8 +4,8 @@ export class ProviderRequestTimeoutError extends Error {
   readonly operation: string;
   readonly timeoutMs: number;
 
-  constructor(operation: string, timeoutMs: number) {
-    super(`${operation} timed out after ${timeoutMs}ms`);
+  constructor(operation: string, timeoutMs: number, options?: { cause?: unknown }) {
+    super(`${operation} timed out after ${timeoutMs}ms`, options);
     this.name = "ProviderRequestTimeoutError";
     this.operation = operation;
     this.timeoutMs = timeoutMs;

@@ -394,7 +394,7 @@ describeIntegration("document events in the workspace event log (Postgres)", () 
     const worker = buildWorker({
       processingService: { process: (claimed: DocumentProcessingJobRecord) => processing.process(claimed), processEnrichment: async () => "completed" },
       embeddingProfileJobs: { process: async () => "completed" },
-      imageCapture: { capture: async () => "completed", afterRevisionPublished: async () => undefined, sweepReleased: async () => undefined, requeueAwaitingUploads: async () => 0 },
+      imageCapture: { capture: async () => "completed", afterRevisionPublished: async () => undefined, sweepReleased: async () => undefined, requeueAwaitingUploads: async () => 0, settleAfterFailure: async () => undefined },
     });
     expect(await worker.runJobById(job.id, aMinuteAhead())).toBe("processed");
     const revision = { documentId, workspaceId: seeded.workspaceId, documentRevision: 1 };

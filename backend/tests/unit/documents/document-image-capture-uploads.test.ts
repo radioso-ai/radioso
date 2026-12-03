@@ -426,7 +426,7 @@ describe("capturing the pictures an uploaded file carries", () => {
     const { service, rows } = await setup({
       file: meadows(1),
       filename: "meadows.pdf", mimeType: "application/pdf",
-      readImages: manyPictures(502),
+      readImages: manyPictures(52),
       encodeImage: quickEncoder(pictureBytes(0)),
       // Once late, each reading of the clock after the start is past the job's capture budget.
       now: () => (late ? (clock += 200_000) : clock),
@@ -437,18 +437,18 @@ describe("capturing the pictures an uploaded file carries", () => {
     await expect(service.capture({ ...job, attemptCount: 3 }, { lastAttempt: true })).resolves.toBe("completed");
 
     const listed = await rows.listForDocument({ workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, sharedDocumentCountLimit: 6 });
-    expect(listed.map((image) => image.status)).toEqual(["skipped", ...times(500, "stored"), "over_limit"]);
+    expect(listed.map((image) => image.status)).toEqual(["skipped", ...times(50, "stored"), "over_limit"]);
   });
 
-  it("keeps five hundred of a file's pictures and lists the ones after them as over the limit", async () => {
+  it("keeps fifty of a file's pictures and lists the ones after them as over the limit", async () => {
     const { service, rows, captured } = await setup({
-      file: meadows(1), filename: "meadows.pdf", mimeType: "application/pdf", readImages: manyPictures(503), encodeImage: quickEncoder(),
+      file: meadows(1), filename: "meadows.pdf", mimeType: "application/pdf", readImages: manyPictures(53), encodeImage: quickEncoder(),
     });
 
     await expect(service.capture(job, { lastAttempt: false })).resolves.toBe("completed");
 
     const listed = await rows.listForDocument({ workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, sharedDocumentCountLimit: 6 });
-    expect(listed.map((image) => image.status)).toEqual([...times(500, "stored"), ...times(3, "over_limit")]);
+    expect(listed.map((image) => image.status)).toEqual([...times(50, "stored"), ...times(3, "over_limit")]);
     expect(captured("over_limit", "pdf")).toBe(true);
   });
 

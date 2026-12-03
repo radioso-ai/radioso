@@ -5,6 +5,8 @@ import { z } from "zod";
 import type { DocumentPageReader, PageReadingBlock, PageReadingBox, PageReadingRequest } from "../../domain/documentPageReading.js";
 import { loadPromptTemplate, renderPromptTemplate } from "../prompts/promptLoader.js";
 import type { ContextualStructuredInferenceFactory } from "./contextualGateways.js";
+import { signalTimedOut } from "./modelCallTimeout.js";
+import { ProviderRequestTimeoutError } from "./providerTimeouts.js";
 import type { JsonSchemaResponseFormat, TextGenerationResult } from "./providerTypes.js";
 
 const PROMPT = "ingestion/document-page-reading.md";
@@ -140,17 +142,22 @@ export class ModelDocumentPageReader implements DocumentPageReader {
       modelCallContext: request.usage,
     });
     const images = [request.pageImage, ...request.pictures.map((picture) => picture.image)];
+    const timeoutMs = this.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const signal = AbortSignal.timeout(timeoutMs);
     const result = await inference.complete({
       prompt: renderPromptTemplate(PROMPT, { pictures: pictureList(request.pictures), textLayer: request.textLayer }),
       images: images.map((image) => ({ mediaType: image.mediaType, base64Data: image.data.toString("base64"), detail: ASKING.detail })),
       responseFormat: RESPONSE_FORMAT,
       maxOutputTokens: ASKING.maxOutputTokens,
       reasoningEffort: ASKING.reasoningEffort,
-      signal: AbortSignal.timeout(this.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      signal,
       operation: request.usage,
       validateResult: (completion) => {
         readReply(completion);
       },
+    }).catch((error: unknown) => {
+      // The provider SDK reports a caller's aborted signal as a user abort, whichever way it aborted.
+      throw signalTimedOut(signal) ? new ProviderRequestTimeoutError("Page read", timeoutMs, { cause: error }) : error;
     });
     return readReply(result);
   }

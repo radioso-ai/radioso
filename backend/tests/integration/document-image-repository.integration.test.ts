@@ -337,7 +337,7 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     expect(await touched()).toEqual([["embedded:ridge", true], ["embedded:ledge", false]]);
   });
 
-  it("lists as capture candidates the published uploads with a pending picture, fewer than 500 stored and no unfinished capture job, by id after the one given", async () => {
+  it("lists as capture candidates the published uploads with a pending picture, fewer than 50 stored and no unfinished capture job, by id after the one given", async () => {
     const key = (index: number) => `embedded:${index.toString(16).padStart(64, "0")}`;
     const upload = async (status = "ready") => {
       const id = randomUUID();
@@ -438,6 +438,19 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     expect(again).toMatchObject({ id, status: "pending", renditions: [] });
     const [untouched] = await repository.listForCapture({ workspaceId: otherWorkspaceId, documentId: otherDocumentId });
     expect(untouched).toMatchObject({ id: otherSkipped, status: "skipped" });
+  });
+
+  it("skips only the pending rows it is given, in one update, and never touches a stored one", async () => {
+    const pending = await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 0, sourceUrl: "embedded:a" });
+    const racing = await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 1, sourceUrl: "embedded:b" });
+    const other = await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 2, sourceUrl: "embedded:c" });
+    await repository.markStored({ id: racing, chunkId, width: 800, height: 600, sha256: "sha-b", sourceEtag: null, renditions: [rendition(320)] });
+
+    await repository.skipPending({ workspaceId, documentId, ids: [pending, racing] });
+
+    const rows = await repository.listForCapture({ workspaceId, documentId });
+    expect(rows.map((row) => [row.id, row.status])).toEqual([[pending, "skipped"], [racing, "stored"], [other, "pending"]]);
+    expect(rows[1]?.renditions).toHaveLength(1);
   });
 
   it("never stores or re-anchors an image its document released, and sends a released one it could not sweep to the back", async () => {

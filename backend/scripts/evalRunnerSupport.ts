@@ -21,6 +21,7 @@ import { isMissingFile } from "../src/shared/infra/fileErrors.js";
 import { CREATE_RETURN_TICKET_SKILL } from "../tests/fixtures/conversation-quality/routines.js";
 import { pdfFigureCases } from "../tests/fixtures/conversation-quality/pdfFigureCases.js";
 import { refinementCases } from "../tests/fixtures/conversation-quality/refinementCases.js";
+import { specificCaseCases } from "../tests/fixtures/conversation-quality/specificCaseCases.js";
 import { replyBlockCases, replyBlockImages } from "../tests/fixtures/conversation-quality/replyBlockCases.js";
 import { routineCardCases } from "../tests/fixtures/conversation-quality/routineCardCases.js";
 import { sectionedPageCases } from "../tests/fixtures/conversation-quality/sectionedPageCases.js";
@@ -317,6 +318,7 @@ export const partitionCasesByCorpus = (
   sectionedPages: ConversationQualityCase[];
   refinements: ConversationQualityCase[];
   pdfFigures: ConversationQualityCase[];
+  specificCases: ConversationQualityCase[];
 } => {
   const replyBlockIds = new Set(replyBlockCases.map((evalCase) => evalCase.id));
   // The tool-card cases bind every turn of their agent to a search, so they need an agent of their own.
@@ -327,13 +329,16 @@ export const partitionCasesByCorpus = (
   const refinementIds = new Set(refinementCases.map((evalCase) => evalCase.id));
   // The PDF figure case needs its one uploaded PDF alone, so no other document answers its question.
   const pdfFigureIds = new Set(pdfFigureCases.map((evalCase) => evalCase.id));
+  // The specific-case page needs its guide alone, so no shared document answers the question.
+  const specificCaseIds = new Set(specificCaseCases.map((evalCase) => evalCase.id));
   const apart = (evalCase: ConversationQualityCase) =>
     replyBlockIds.has(evalCase.id)
     || toolCardIds.has(evalCase.id)
     || routineCardIds.has(evalCase.id)
     || sectionedPageIds.has(evalCase.id)
     || refinementIds.has(evalCase.id)
-    || pdfFigureIds.has(evalCase.id);
+    || pdfFigureIds.has(evalCase.id)
+    || specificCaseIds.has(evalCase.id);
   return {
     shared: cases.filter((evalCase) => !apart(evalCase)),
     replyBlocks: cases.filter((evalCase) => replyBlockIds.has(evalCase.id)),
@@ -342,6 +347,7 @@ export const partitionCasesByCorpus = (
     sectionedPages: cases.filter((evalCase) => sectionedPageIds.has(evalCase.id)),
     refinements: cases.filter((evalCase) => refinementIds.has(evalCase.id)),
     pdfFigures: cases.filter((evalCase) => pdfFigureIds.has(evalCase.id)),
+    specificCases: cases.filter((evalCase) => specificCaseIds.has(evalCase.id)),
   };
 };
 
@@ -358,6 +364,9 @@ export const ROUTINE_CARD_EVAL_WORKSPACE_NAME = "Conversation-quality routine ca
 export const SECTIONED_PAGE_EVAL_WORKSPACE_NAME = "Conversation-quality sectioned pages";
 
 /** The name of the workspace the narrowing follow-up cases run in. */
+/** The name of the workspace the specific-case cases run in. */
+export const SPECIFIC_CASE_EVAL_WORKSPACE_NAME = "Conversation-quality specific cases";
+
 export const REFINEMENT_EVAL_WORKSPACE_NAME = "Conversation-quality narrowing follow-ups";
 
 /** The name of the workspace the PDF figure case runs in. */

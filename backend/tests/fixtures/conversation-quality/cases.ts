@@ -3,6 +3,7 @@ import { renderVisitorImageTurn } from "../../../src/modules/visitorImages/publi
 import { seedDirectiveConfigWith } from "./agent.js";
 import { pdfFigureCases } from "./pdfFigureCases.js";
 import { refinementCases } from "./refinementCases.js";
+import { specificCaseCases } from "./specificCaseCases.js";
 import { replyBlockCases } from "./replyBlockCases.js";
 import { routineCardCases } from "./routineCardCases.js";
 import { sectionedPageCases } from "./sectionedPageCases.js";
@@ -1548,5 +1549,6 @@ export const conversationQualityCases: ConversationQualityCase[] = [
   ...routineCardCases,
   ...sectionedPageCases,
   ...refinementCases,
+  ...specificCaseCases,
   ...pdfFigureCases,
 ];

@@ -112,6 +112,7 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
       afterRevisionPublished: (job) => queue.afterRevisionPublished(job),
       sweepReleased: () => capture.sweepReleased(),
       requeueAwaitingUploads: () => queue.requeueAwaitingUploads(),
+      settleAfterFailure: (failed) => capture.settleAfterFailure(failed),
     },
   );
   let guide: Buffer;
@@ -213,12 +214,12 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
 
   const times = <T>(count: number, value: T): T[] => Array.from({ length: count }, () => value);
 
-  it("keeps five hundred of a PDF's 502 pictures and lists the other two as over the limit, not pending", async () => {
-    const { documentId } = await imports.importDocument({ workspaceId, filename: "field-guide.pdf", mimeType: "application/pdf", buffer: fieldGuide(502) });
+  it("keeps fifty of a PDF's 52 pictures and lists the other two as over the limit, not pending", async () => {
+    const { documentId } = await imports.importDocument({ workspaceId, filename: "field-guide.pdf", mimeType: "application/pdf", buffer: fieldGuide(52) });
     await drainJobs();
 
     const listed = await images.listForDocument({ workspaceId, documentId, sharedDocumentCountLimit: 6 });
-    expect(listed.map((image) => image.status)).toEqual([...times(500, "stored"), "over_limit", "over_limit"]);
+    expect(listed.map((image) => image.status)).toEqual([...times(50, "stored"), "over_limit", "over_limit"]);
     expect(listed.every((image) => /^embedded:[0-9a-f]{64}$/.test(image.sourceUrl))).toBe(true);
     expect(await jobOf(documentId)).toEqual([{ status: "completed", attempt_count: 1 }]);
   }, 60_000);

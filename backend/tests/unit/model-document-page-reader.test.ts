@@ -1,6 +1,8 @@
+import OpenAI from "openai";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ModelCallUsageContext } from "../../src/shared/domain/modelCallUsageContext.js";
+import { isModelCallTimeout } from "../../src/shared/infra/llm/modelCallTimeout.js";
 import { ModelDocumentPageReader } from "../../src/shared/infra/llm/modelDocumentPageReader.js";
 import type { ModelInferenceRequest } from "../../src/shared/infra/llm/modelInferencePipeline.js";
 
@@ -101,5 +103,36 @@ describe("ModelDocumentPageReader", () => {
     await expect(reader(replying("not json")).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, pictures: [], textLayer: "", usage })).rejects.toThrow();
     await expect(reader(replying(JSON.stringify({ blocks: [{ kind: "chart" }] }))).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, pictures: [], textLayer: "", usage })).rejects.toThrow();
     await expect(reader(replying(JSON.stringify({ blocks: [] }), "output_limit")).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, pictures: [], textLayer: "", usage })).rejects.toThrow();
+  });
+
+  describe("when the call does not come back", () => {
+    const request = { pageImage: { data: Buffer.from("jpeg-bytes"), mediaType: "image/jpeg" as const }, pictures: [], textLayer: "t", usage };
+    // The provider SDK reports its caller's aborted signal as a user abort, whatever aborted it.
+    const abortedWith = (message: string) => vi.fn(async (call: ModelInferenceRequest) => {
+      await new Promise<void>((resolve) => call.signal?.addEventListener("abort", () => resolve()));
+      throw new OpenAI.APIUserAbortError({ message });
+    });
+    const withTimeout = (complete: ReturnType<typeof abortedWith>, timeoutMs: number) =>
+      new ModelDocumentPageReader({
+        inference: { create: async () => ({ metadata: { provider: "openai", model: "m" }, complete, stream: vi.fn() }) as never },
+        resolveModel: async () => "openai:m",
+        timeoutMs,
+      });
+
+    it("raises a timeout the stage can tell from a cancellation, when its own time ran out", async () => {
+      const error = await withTimeout(abortedWith("Request was aborted."), 5).read(request).catch((thrown: unknown) => thrown);
+
+      expect(error).toBeInstanceOf(Error);
+      expect(isModelCallTimeout(error)).toBe(true);
+    });
+
+    it("leaves any other failure as it was", async () => {
+      const complete = vi.fn(async () => { throw new OpenAI.APIUserAbortError(); });
+
+      const error = await withTimeout(complete as never, 60_000).read(request).catch((thrown: unknown) => thrown);
+
+      expect(error).toBeInstanceOf(OpenAI.APIUserAbortError);
+      expect(isModelCallTimeout(error)).toBe(false);
+    });
   });
 });

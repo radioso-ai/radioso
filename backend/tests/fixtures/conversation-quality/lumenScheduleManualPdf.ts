@@ -108,7 +108,7 @@ const poster = (): string => {
 
 /** Each vessel class box on the left, the route of its line and the box the line ends at. */
 const DIAGRAM_LINES: Array<{ label: string; colour: string; y: number; route: string; to: string }> = [
-  { label: "C3 Dredger up to 2017", colour: "#d97706", y: 200, route: "400,200 860,200", to: "Firmware update LX-5.3" },
+  { label: "C3 Dredger up to 2016", colour: "#d97706", y: 200, route: "400,200 860,200", to: "Firmware update LX-5.3" },
   { label: "C3 Dredger 2017-2021", colour: "#dc2626", y: 270, route: "400,270 860,270", to: "Firmware update LX-6.0" },
   { label: "D4 Patrol launch", colour: "#0284c7", y: 350, route: "400,350 900,350 900,302", to: "Firmware update LX-6.0" },
   { label: "C3 Buoy tender", colour: "#16a34a", y: 440, route: "400,440 860,440", to: "New lamp driver LD-12" },
@@ -121,7 +121,7 @@ const ACTION_BOXES = [
 ];
 
 const CONSOLE_PORTS = [
-  { label: "C3 Dredger up to 2017", port: "RS-485" },
+  { label: "C3 Dredger up to 2016", port: "RS-485" },
   { label: "C3 Dredger 2017-2021", port: "CAN bus" },
   { label: "D4 Patrol launch", port: "CAN bus" },
   { label: "C3 Buoy tender", port: "RS-485" },

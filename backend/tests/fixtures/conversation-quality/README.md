@@ -348,7 +348,9 @@ page reading turns into markdown too. The case checks the answer quotes 38400 an
 with `buildPdf`). The runner imports it through `DocumentImportService.importDocument` as an
 operator's upload does, not as ingested text, in a workspace beside the target named
 `Conversation-quality PDF figures` (`partitionCasesByCorpus`, `runOwnCorpusCases`), so no other
-case grounds against it. A repeat run finds the earlier import by title and reuses it. The runner
+case grounds against it. A repeat run reuses the earlier import under the same title when its
+stored file has the bytes the fixture builds now, compared by sha256 (`pickFileImport`); an import
+of other bytes, a failed one, or a second copy is removed, and a changed fixture is imported again. The runner
 waits for it to reach `ready`, up to 5 minutes, since page reading calls the model for each page
 it selects. Until its entry is recorded (`--tag pdf-figure --update-baseline`), a gating run reports it as a new case.
 
@@ -361,13 +363,14 @@ the field's value. `pdf-figure-sparse-table-in-poster` asks which beacon pattern
 uses: a poster in small print maps vessel classes to profiles with one filled cell per row, each
 in a different column from its neighbours, so a reading that slides values one row down answers
 with a neighbour's pattern.
-`pdf-figure-diagram-path-to-update` asks which firmware update a dredger built up to 2017 needs.
+`pdf-figure-diagram-path-to-update` asks which firmware update a dredger built up to 2016 needs.
 Page 3 of the same PDF is a retrofit diagram: a coloured line joins each vessel class box, two of
 them through an adapter harness, to the firmware update or lamp driver it needs, and a table in
 the same picture repeats the class labels with their console ports. Only the line links a class
 to its update, so the answer gives LX-5.3, with an `answered` coverage verdict, only when the
 reading keeps each line as a path from the class to its update rather than listing the labels
-one per line.
+one per line. The answer must not name LX-6.0, the update of the 2017-2021 dredger beside it, so
+a reply that hedges between the two fails.
 
 ```bash
 pnpm run evals -- --tag pdf-figure --samples 2

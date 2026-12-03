@@ -2098,15 +2098,16 @@ Primary internals:
 - PDF page reading (brief under "PDF Page Reading" in the module README):
   `services/documentPageReadingStage.ts` (the stage between parse and chunk),
   `domain/pageReading/` (selection and plan, merge, figure markers and spans, `chunkFigureKeys.ts`, store port,
-  report), `infra/documentPageReadingRepository.ts` (`document_page_readings`),
+  report, `pageReadingStructure.ts` for the bare-label-list check that reads a page a second time, `pageBoxes.ts`),
+  `infra/documentPageReadingRepository.ts` (`document_page_readings`),
   `shared/domain/documentPageReading.ts` (the `DocumentPageReader` port),
   `shared/infra/llm/modelDocumentPageReader.ts` with
-  `backend/prompts/ingestion/document-page-reading.md`; wired by
+  `backend/prompts/ingestion/document-page-reading.md` (and `document-page-rereading.md` for a second read); wired by
   `backend/src/app/composition/documentPageReading.ts`; a run that runs out of
   budget requeues its job through `requeueToContinue` in
   `db/repositories/documentProcessingJobOutcomes.ts`. Tests:
   `tests/unit/documents/document-page-reading-stage.test.ts`,
-  `document-page-reading-merge.test.ts`, `tests/unit/document-parser-pages.test.ts`,
+  `document-page-reading-merge.test.ts`, `page-reading-structure.test.ts`, `tests/unit/document-parser-pages.test.ts`,
   `tests/unit/model-document-page-reader.test.ts`,
   `tests/integration/document-page-reading.integration.test.ts`
 - `packages/document-parser/` — `parseDocument` for text; `readPdfPages` (per-page

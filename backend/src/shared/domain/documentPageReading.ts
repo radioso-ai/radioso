@@ -44,6 +44,11 @@ export interface PageReadingRequest {
   pictures: PageReadingPicture[];
   /** The page's text layer, which a reading never repeats. */
   textLayer: string;
+  /**
+   * Set when the page is read a second time because its first reading wrote a large figure as a
+   * bare list of labels, with no table row and no path: the reader asks for the rows and paths.
+   */
+  rereadOf?: "bare_label_list";
   usage: ModelCallUsageContext;
 }
 

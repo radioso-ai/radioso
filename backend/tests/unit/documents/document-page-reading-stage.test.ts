@@ -531,6 +531,182 @@ describe("DocumentPageReadingStage", () => {
     expect(reader.calls).toHaveLength(0);
   });
 
+  describe("a large figure read back as a bare label list", () => {
+    let posterPdf: Buffer;
+    let posterText: string;
+
+    beforeAll(async () => {
+      const board = await sharp({ create: { width: 640, height: 400, channels: 3, background: { r: 200, g: 40, b: 40 } } }).jpeg().toBuffer();
+      // A poster covering about half of a letter page: x 71..541, y 142..642.
+      posterPdf = buildPdf([{ text: "Beacon profiles", images: [{ width: 640, height: 400, data: board, filter: "DCTDecode", place: [470, 0, 0, 500, 71, 150] }] }]);
+      posterText = (await parseDocument({ buffer: posterPdf, filename: "poster.pdf", mimeType: "application/pdf" })).text;
+    });
+
+    const onPoster = { left: 0.12, top: 0.18, right: 0.88, bottom: 0.81 };
+    const labels = (count: number) => Array.from({ length: count }, (_, index) => `Class B${index + 1}`).join("\n");
+    const bare: PageReadingBlock = { kind: "figure", box: onPoster, description: "A poster matching vessel classes to beacon profiles.", markdown: labels(30) };
+    const tabled: PageReadingBlock = { ...bare, markdown: "| Vessel class | Profile |\n| --- | --- |\n| B2 Ferry | Harbour (marked) |\n| B2 Tug | Coastal |" };
+
+    /** Answers each read with the next reply in line; the last one repeats. */
+    class ScriptedReader implements DocumentPageReader {
+      readonly calls: PageReadingRequest[] = [];
+      constructor(private readonly replies: Array<PageReadingBlock[] | Error>, private readonly onRead?: () => void) {}
+      async profileFor() {
+        return "openai:gpt-5.4-mini:abc";
+      }
+      async read(request: PageReadingRequest) {
+        this.calls.push(request);
+        this.onRead?.();
+        const reply = this.replies[Math.min(this.calls.length, this.replies.length) - 1];
+        if (reply instanceof Error) throw reply;
+        return reply ?? [];
+      }
+    }
+
+    const posterRun = (options: { reader: ScriptedReader; store?: InMemoryPageReadings; allowed?: number; now?: () => number; revision?: number }) => {
+      const store = options.store ?? new InMemoryPageReadings();
+      const limits = usageLimits(options.allowed);
+      const metrics = new MetricsRegistry();
+      const stage = new DocumentPageReadingStage({
+        reader: options.reader,
+        store,
+        usageLimits: limits,
+        metrics,
+        openRenderer: async () => ({ ...(await fakeRenderer()), pageCount: 1 }),
+        budget: { mergeByMs: 1_000_000 },
+        ...(options.now ? { now: options.now } : {}),
+      });
+      const revision = options.revision ?? 3;
+      const run = () => stage.run(input({
+        job: { id: `job-${revision}`, workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, documentRevision: revision },
+        file: { buffer: posterPdf, fileType: "pdf" },
+        textLayer: posterText,
+      }));
+      return { run, store, ledger: limits.ledger, metrics };
+    };
+
+    const counted = (metrics: MetricsRegistry, name: string, outcome: string): number => {
+      const line = metrics.renderPrometheus().split("\n").find((entry) => entry.startsWith(`radioso_${name}{`) && entry.includes(`outcome="${outcome}"`));
+      return line ? Number(line.split(" ").at(-1)) : 0;
+    };
+    const merged = (result: Awaited<ReturnType<DocumentPageReadingStage["run"]>>) => (result.kind === "merged" ? result.markdownContent : "");
+
+    it("reads the page once more, asking for its rows and paths, and keeps the better second reading", async () => {
+      const reader = new ScriptedReader([[bare], [tabled]]);
+      const { run, store, ledger, metrics } = posterRun({ reader });
+
+      const result = await run();
+
+      expect(reader.calls).toHaveLength(2);
+      expect(reader.calls[0]?.rereadOf).toBeUndefined();
+      expect(reader.calls[1]?.rereadOf).toBe("bare_label_list");
+      expect(reader.calls[1]?.pictures).toHaveLength(1);
+      expect(reader.calls[1]?.usage.attemptKey).not.toBe(reader.calls[0]?.usage.attemptKey);
+      expect(result).toMatchObject({ kind: "merged", report: { outcome: "read", pagesSelected: 1, pagesRead: 1, pagesFailed: 0 } });
+      expect(merged(result)).toContain("> | B2 Ferry | Harbour (marked) |");
+      expect(merged(result)).not.toContain("Class B30");
+      expect(store.rows.get(1)?.blocks).toEqual([tabled]);
+      // The second read is a page read like any other: reserved, committed and timed.
+      expect(ledger).toEqual({ reserved: 2, committed: 2, released: 0 });
+      expect(counted(metrics, "document_page_reading_page_duration_seconds_count", "read")).toBe(2);
+      expect(counted(metrics, "document_page_reading_rereads_total", "improved")).toBe(1);
+      expect(counted(metrics, "document_page_reading_pages_total", "read")).toBe(1);
+    });
+
+    it("keeps the first reading when the second is no better, and still meters the second read", async () => {
+      const reader = new ScriptedReader([[bare], [{ ...bare, markdown: labels(24) }]]);
+      const { run, store, ledger, metrics } = posterRun({ reader });
+
+      const result = await run();
+
+      expect(reader.calls).toHaveLength(2);
+      expect(merged(result)).toContain("> Class B30");
+      expect(store.rows.get(1)?.blocks).toEqual([bare]);
+      expect(ledger).toEqual({ reserved: 2, committed: 2, released: 0 });
+      expect(counted(metrics, "document_page_reading_rereads_total", "not_improved")).toBe(1);
+    });
+
+    it("keeps the first reading, and gives the reservation back, when the second read fails", async () => {
+      const reader = new ScriptedReader([[bare], new Error("provider_unavailable")]);
+      const { run, ledger, metrics } = posterRun({ reader });
+
+      const result = await run();
+
+      expect(reader.calls).toHaveLength(2);
+      expect(result).toMatchObject({ kind: "merged", report: { outcome: "read", pagesRead: 1, pagesFailed: 0 } });
+      expect(merged(result)).toContain("> Class B30");
+      expect(ledger).toEqual({ reserved: 2, committed: 1, released: 1 });
+      expect(counted(metrics, "document_page_reading_page_duration_seconds_count", "failed")).toBe(1);
+      expect(counted(metrics, "document_page_reading_rereads_total", "failed")).toBe(1);
+    });
+
+    it("reads no page a second time once the run's reading time is spent, and keeps the first reading", async () => {
+      let clock = 0;
+      const reader = new ScriptedReader([[bare], [tabled]], () => { clock += 200_000; });
+      const { run, store, ledger, metrics } = posterRun({ reader, now: () => clock });
+
+      const result = await run();
+
+      expect(reader.calls).toHaveLength(1);
+      expect(result).toMatchObject({ kind: "merged", report: { outcome: "read", pagesRead: 1 } });
+      expect(merged(result)).toContain("> Class B30");
+      expect(store.rows.get(1)?.blocks).toEqual([bare]);
+      expect(ledger).toEqual({ reserved: 1, committed: 1, released: 0 });
+      expect(counted(metrics, "document_page_reading_rereads_total", "skipped")).toBe(1);
+    });
+
+    it("reads no page a second time once the plan's usage is spent, and reports the page read", async () => {
+      const reader = new ScriptedReader([[bare], [tabled]]);
+      const { run, metrics } = posterRun({ reader, allowed: 1 });
+
+      const result = await run();
+
+      expect(reader.calls).toHaveLength(1);
+      expect(result).toMatchObject({ kind: "merged", report: { outcome: "read", pagesRead: 1, pagesOverQuota: 0 } });
+      expect(counted(metrics, "document_page_reading_rereads_total", "skipped")).toBe(1);
+    });
+
+    it("reads a page a second time at most once: a reprocess reuses whatever the second read left", async () => {
+      for (const second of [[tabled], [bare], new Error("provider_unavailable")]) {
+        const store = new InMemoryPageReadings();
+        const first = await posterRun({ reader: new ScriptedReader([[bare], second]), store }).run();
+        const reader = new ScriptedReader([[bare], [tabled]]);
+        const again = posterRun({ reader, store, revision: 4 });
+
+        const result = await again.run();
+
+        expect(reader.calls).toHaveLength(0);
+        expect(again.ledger.reserved).toBe(0);
+        expect(result).toEqual(first);
+      }
+    });
+
+    it("reads a stored bare reading again exactly once on reprocess", async () => {
+      // A reading stored with no second read, as every reading made before re-reads existed was.
+      let clock = 0;
+      const store = new InMemoryPageReadings();
+      await posterRun({ reader: new ScriptedReader([[bare]], () => { clock += 200_000; }), store, now: () => clock }).run();
+      expect(store.rows.get(1)?.blocks).toEqual([bare]);
+
+      const reader = new ScriptedReader([[tabled]]);
+      const reprocess = posterRun({ reader, store, revision: 4 });
+      const result = await reprocess.run();
+
+      expect(reader.calls).toHaveLength(1);
+      expect(reader.calls[0]?.rereadOf).toBe("bare_label_list");
+      expect(reader.calls[0]?.pictures).toHaveLength(1);
+      expect(result).toMatchObject({ kind: "merged", report: { outcome: "read", pagesRead: 1 } });
+      expect(merged(result)).toContain("> | B2 Ferry | Harbour (marked) |");
+      expect(reprocess.ledger).toEqual({ reserved: 1, committed: 1, released: 0 });
+      expect(counted(reprocess.metrics, "document_page_reading_pages_total", "reused")).toBe(1);
+      expect(counted(reprocess.metrics, "document_page_reading_rereads_total", "improved")).toBe(1);
+
+      const later = new ScriptedReader([[tabled]]);
+      expect(await posterRun({ reader: later, store, revision: 5 }).run()).toEqual(result);
+      expect(later.calls).toHaveLength(0);
+    });
+  });
+
   it("reads nothing when the file's layout does not give back the text parsing stored", async () => {
     const { stage, reader } = setup();
 

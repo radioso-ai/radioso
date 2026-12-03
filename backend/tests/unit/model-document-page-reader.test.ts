@@ -95,6 +95,21 @@ describe("ModelDocumentPageReader", () => {
     expect(request?.prompt).toContain("<page-pictures>\nPicture 1: box 100, 250, 600, 500\nPicture 2: box 500, 600, 900, 950\n</page-pictures>");
   });
 
+  it("asks a page read a second time for the rows and paths its first reading left out, after the page's own prompt", async () => {
+    const complete = replying(JSON.stringify({ blocks: [] }));
+    const page = { pageImage: { data: Buffer.from("page"), mediaType: "image/png" as const }, pictures: [], textLayer: "Beacon profiles", usage };
+
+    await reader(complete).read(page);
+    await reader(complete).read({ ...page, rereadOf: "bare_label_list" });
+
+    const [first, second] = complete.mock.calls.map(([request]) => request.prompt);
+    expect(second?.startsWith(first ?? "-")).toBe(true);
+    const note = second?.slice(first?.length ?? 0) ?? "";
+    expect(note).toContain("Markdown table");
+    expect(note).toContain("→");
+    expect(note).not.toContain("<page-text-layer>");
+  });
+
   it("returns no blocks for a page that shows nothing beyond its text", async () => {
     expect(await reader(replying(JSON.stringify({ blocks: [] }))).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, pictures: [], textLayer: "", usage })).toEqual([]);
   });

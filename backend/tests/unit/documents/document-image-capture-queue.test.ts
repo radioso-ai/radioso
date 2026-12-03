@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { MAX_STORED_IMAGES_PER_DOCUMENT } from "../../../src/modules/documents/contracts/index.js";
+import { MAX_STORED_IMAGES_PER_DOCUMENT, type UploadAwaitingCapture } from "../../../src/modules/documents/contracts/index.js";
 import { DocumentImageCaptureQueue } from "../../../src/modules/documents/services/documentImageCaptureQueue.js";
 import { InMemoryDocumentProcessingJobRepository, InMemoryDocumentRepository } from "../../support/fakes.js";
 import { InMemoryDocumentImageRows } from "../../support/inMemoryDocumentImageRows.js";
@@ -11,17 +11,56 @@ const DOCUMENT_ID = "22222222-2222-4222-8222-222222222222";
 const placed = (sourceUrl: string, position: number, role: "primary" | "inline" = "primary", textOffset: number | null = null) =>
   ({ sourceUrl, role, alt: "", caption: null, position, textOffset });
 
-const setup = () => {
+const setup = (awaiting: UploadAwaitingCapture[] | Error = []) => {
   const rows = new InMemoryDocumentImageRows();
   const jobs = new InMemoryDocumentProcessingJobRepository(new InMemoryDocumentRepository());
   const dispatcher = { dispatch: vi.fn().mockResolvedValue(undefined), dispatchMany: vi.fn().mockResolvedValue(undefined) };
-  const logger = { warn: vi.fn() };
-  const queue = new DocumentImageCaptureQueue({ images: rows, jobs, dispatcher, logger });
+  const logger = { warn: vi.fn(), info: vi.fn() };
+  const uploads = {
+    listUploadsAwaitingCapture: vi.fn(async (_input: { limit: number }) => {
+      if (awaiting instanceof Error) throw awaiting;
+      return awaiting;
+    }),
+  };
+  const queue = new DocumentImageCaptureQueue({ images: rows, jobs, dispatcher, logger, uploads });
   const captureJobs = () => [...jobs.items.values()].filter((job) => job.kind === "images");
-  return { queue, rows, jobs, dispatcher, logger, captureJobs };
+  return { queue, rows, jobs, dispatcher, logger, uploads, captureJobs };
 };
 
 describe("DocumentImageCaptureQueue", () => {
+  it("queues capture again, a bounded batch per sweep, for uploads whose pictures capture would still fetch and no job will", async () => {
+    const other = "33333333-3333-4333-8333-333333333333";
+    const { queue, jobs, dispatcher, uploads, logger, captureJobs } = setup([
+      { documentId: DOCUMENT_ID, workspaceId: WORKSPACE_ID, documentRevision: 2 },
+      { documentId: other, workspaceId: WORKSPACE_ID, documentRevision: 1 },
+    ]);
+    const finished = await jobs.ensureFollowUpJob({ kind: "images", documentId: DOCUMENT_ID, workspaceId: WORKSPACE_ID, documentRevision: 2 });
+    finished.status = "completed";
+    finished.attemptCount = 3;
+
+    await expect(queue.requeueAwaitingUploads()).resolves.toBe(2);
+
+    expect(uploads.listUploadsAwaitingCapture).toHaveBeenCalledWith({ limit: 20 });
+    expect(captureJobs().map((job) => [job.documentId, job.documentRevision, job.status, job.attemptCount])).toEqual([
+      [DOCUMENT_ID, 2, "queued", 0],
+      [other, 1, "queued", 0],
+    ]);
+    expect(dispatcher.dispatch).toHaveBeenCalledTimes(2);
+    expect(logger.info).toHaveBeenCalledWith(
+      { requeuedDocumentIds: [DOCUMENT_ID, other], requeuedCount: 2 },
+      expect.any(String),
+    );
+  });
+
+  it("queues nothing and never throws when finding the uploads fails", async () => {
+    const { queue, logger, captureJobs } = setup(new Error("database unavailable"));
+
+    await expect(queue.requeueAwaitingUploads()).resolves.toBe(0);
+
+    expect(captureJobs()).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
   it("records a new revision's images and leaves capture to the vectorize job that publishes it", async () => {
     const { queue, rows, captureJobs } = setup();
 

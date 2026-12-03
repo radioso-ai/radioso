@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   embeddedImageSource,
   hasPendingKeptImage,
+  imageLimitWalk,
   isEmbeddedImageSource,
   listedImageStatuses,
   placeDocumentImages,
@@ -141,6 +142,21 @@ describe("placeDocumentImages", () => {
       expect(placed.at(-1)).toMatchObject({ sourceUrl: candidates[999]?.sourceUrl, position: 999 });
     });
 
+    it("keeps an uploaded file's linked addresses to the twenty-four a page keeps, its own pictures counted apart", () => {
+      const linked = Array.from({ length: 30 }, (_value, index) => ({
+        sourceUrl: `https://cdn.shop.example/meadow-${index}.jpg`, role: "inline" as const, textOffset: 0,
+      }));
+      const own = Array.from({ length: 30 }, (_value, index) => ({
+        sourceUrl: embeddedImageSource(index.toString(16).padStart(64, "0")), role: "inline" as const, textOffset: 0,
+      }));
+
+      const placed = placeDocumentImages({ content: CONTENT, storedText: CONTENT, candidates: [...linked, ...own], embedded: true });
+
+      expect(placed.filter((image) => !isEmbeddedImageSource(image.sourceUrl)).map((image) => image.sourceUrl)).toEqual(linked.slice(0, 24).map((image) => image.sourceUrl));
+      expect(placed.filter((image) => isEmbeddedImageSource(image.sourceUrl))).toHaveLength(30);
+      expect(placed.map((image) => image.position)).toEqual(Array.from({ length: 54 }, (_value, index) => index));
+    });
+
     it("keeps an embedded picture's key only from the document's own file, never from a page or a connector", () => {
       const candidates = [{ sourceUrl: key, role: "inline" as const, textOffset: 0 }];
 
@@ -230,6 +246,27 @@ describe("the per-document image limit", () => {
       "pending", "pending", ...times(KEPT - 7, "stored"), ...times(7, "pending"),
     ]);
     expect(hasPendingKeptImage(images)).toBe(true);
+  });
+
+  it("places images one at a time as capture settles them, each judged on the ones settled before it", () => {
+    const walk = imageLimitWalk();
+    const settled = [...times(KEPT - 2, "stored" as const), "skipped" as const];
+    expect(settled.map((status) => {
+      const place = walk.place(status);
+      walk.settle(status);
+      return place;
+    })).toEqual([...times(KEPT - 2, "held"), "skipped"]);
+
+    // A stored image refused on its re-encode holds no place; a pending one captured holds the one it was admitted to.
+    expect(walk.place("stored")).toBe("held");
+    walk.settle("skipped");
+    expect(walk.place("pending")).toBe("admitted");
+    walk.settle("stored");
+    expect(walk.place("pending")).toBe("admitted");
+    walk.settle("stored");
+    expect(walk.place("stored")).toBe("over_limit");
+    expect(walk.place("pending")).toBe("over_limit");
+    expect(walk.place("skipped")).toBe("skipped");
   });
 
   it("finds the pending images a run left among those the document keeps, counting only stored ones before them", () => {

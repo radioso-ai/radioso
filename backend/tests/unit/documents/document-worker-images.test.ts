@@ -43,6 +43,7 @@ const setup = async (kind: "vectorize" | "enrich" | "images", processOutcome: "c
     capture: vi.fn(run),
     afterRevisionPublished: vi.fn().mockResolvedValue(undefined),
     sweepReleased: vi.fn().mockResolvedValue(undefined),
+    requeueAwaitingUploads: vi.fn().mockResolvedValue(0),
   };
   const worker = new DocumentProcessingWorker(
     documentRepository,
@@ -62,7 +63,7 @@ const setup = async (kind: "vectorize" | "enrich" | "images", processOutcome: "c
     createNoopWorkspaceInvalidationPublisher(),
     imageCapture,
   );
-  return { worker, job, jobRepository, imageCapture, processingService, dispatcher };
+  return { worker, job, document, jobRepository, imageCapture, processingService, dispatcher };
 };
 
 describe("the document worker's image stage", () => {
@@ -159,5 +160,21 @@ describe("the document worker's image stage", () => {
     await worker.runOnce(new Date(start.getTime() + 61_000));
 
     expect(imageCapture.sweepReleased).toHaveBeenCalledTimes(2);
+  });
+
+  it("repairs a queue with nothing to claim by queueing capture again for uploads with pictures still to fetch, and claims that job", async () => {
+    const { worker, job, document, jobRepository, imageCapture } = await setup("images");
+    document.status = "ready";
+    job.status = "completed";
+    vi.mocked(imageCapture.requeueAwaitingUploads).mockImplementationOnce(async () => {
+      job.status = "queued";
+      return 1;
+    });
+
+    await expect(worker.runOnce(new Date())).resolves.toBe(true);
+
+    expect(imageCapture.requeueAwaitingUploads).toHaveBeenCalledTimes(1);
+    expect(imageCapture.capture).toHaveBeenCalledWith(expect.objectContaining({ id: job.id }), { lastAttempt: false });
+    expect(jobRepository.items.get(job.id)?.status).toBe("completed");
   });
 });

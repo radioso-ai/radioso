@@ -144,8 +144,10 @@ Ingestion records the images a document's content names; the worker captures the
 - `DocumentIngestionPort.ingest({ images })` takes candidates by address: a
   website page's metadata picture and the images in its main content, a
   WordPress featured image. `domain/documentImageCandidates.ts` keeps valid
-  http(s) addresses once each, at most 3 primary and 24 inline for a page
-  (`MAX_FILE_IMAGES`, 1,000, for an uploaded file's own pictures), and moves each
+  http(s) addresses once each, at most 3 primary and 24 inline addresses
+  (for a page, a connector's document or an uploaded Markdown file; an
+  uploaded file's own pictures count apart, up to `MAX_FILE_IMAGES`, 1,000),
+  and moves each
   inline image's offset from the ingested text into the stored text the chunks
   index. `images` absent leaves a document's images alone; an empty list says
   the content names none.
@@ -157,9 +159,15 @@ Ingestion records the images a document's content names; the worker captures the
   `complete: false`, so it releases none of the rows past the cut. The read
   lists every picture it reaches by the SHA-256 of its bytes and holds the
   bytes only of the ones the document has not stored or skipped
-  (`knownImages`), in reading order, until 96 MB are held; a picture past
-  that has no bytes this run (outcome `deferred`, not counted) and waits for
-  the next. An embedded picture's source key is
+  (`knownImages`), in reading order, until 32 MB are held (the first one
+  still wanted whatever its size); a picture it listed past that has no bytes
+  this run (outcome `deferred`, not counted) and waits for the next, and one
+  it never reached, the file unreadable or the read cut short, is
+  `unreachable`. A PDF is read in two passes: it lists every page first, then
+  reads again only the pages of the pictures it holds, so a picture painted
+  on many pages, which the read leaves out, never spends the budget; listing
+  leaves a quarter of the 90 seconds to holding. That keeps a 10 MB PDF of
+  500 photographs within a 512 MB worker. An embedded picture's source key is
   `embedded:<sha256 of its bytes>` (`embeddedImageSource`); only this reader may
   name one (`placeDocumentImages({ embedded: true })`), and capture takes its
   bytes from the file it read rather than a fetch. Markdown's linked images
@@ -193,13 +201,16 @@ Ingestion records the images a document's content names; the worker captures the
   images: walking them in document order, capture fetches an image while
   fewer than 500 are stored, and leaves every one after that `pending` and
   unfetched (outcome `over_limit`, counted on every run), until one of the 500
-  is released or skipped. `imageLimitPlaces` in
-  `domain/documentImageCandidates.ts` is that walk; capture, `hasPendingKeptImage`,
-  `unfinishedKeptImages` and the listing all use it. A failed image never fails
-  the job.
+  is released or skipped. `imageLimitWalk` in
+  `domain/documentImageCandidates.ts` is that walk, one image at a time as
+  capture settles them; `imageLimitPlaces` walks a whole list for
+  `hasPendingKeptImage`, `unfinishedKeptImages` and the listing. A failed image
+  never fails the job. `recordCandidates` writes only the rows whose role,
+  place, alt text or caption changed, since a file read run after run names its
+  pictures as it did.
 - A page's pending image waits for the next sync. An upload has none, so when a
   run leaves one of the images its document keeps pending
-  (`unfinishedKeptImages`: past the read's 96 MB, a timeout, a busy codec, a
+  (`unfinishedKeptImages`: past the read's 32 MB, a timeout, a busy codec, a
   file it could not read, or the 150 s budget), capture answers `continue` if
   the run stored or skipped any pending image, and the worker requeues the job
   at once without spending the attempt (`requeueToContinue`); every continued
@@ -209,6 +220,14 @@ Ingestion records the images a document's content names; the worker captures the
   the job's last attempt (`lastAttempt`, the third); a run there that settled
   none skips what is still pending (outcome `out_of_attempts`), which frees its
   place for an image past the limit.
+- When the worker finds nothing to claim, its queue-gap repair also queues the
+  `images` job again for up to 20 published uploads that carry a pending picture
+  of their own with fewer than 500 stored, and whose revision's capture job
+  completed or was never queued (`listUploadsAwaitingCapture`,
+  `DocumentImageCaptureQueue.requeueAwaitingUploads`): a file captured under an
+  earlier, lower limit, or a revision whose capture could not be queued. A job
+  that ended failed is left alone, so a failing capture never loops. Each sweep
+  that queues any logs the document ids and the count.
 - A deleted document releases its images (`document_id` turns NULL), so they
   stop being served at once, and `markStored` and `reanchor` leave a released
   row alone (capture then deletes the copies it wrote). Once a minute, on the

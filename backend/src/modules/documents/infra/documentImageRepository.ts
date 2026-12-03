@@ -16,11 +16,14 @@ import type {
   PlacedDocumentImage,
   ReleasedDocumentImageStore,
   StoredDocumentImageRef,
+  UploadAwaitingCapture,
+  UploadsAwaitingCapture,
 } from "../contracts/documentImages.js";
+import { MAX_STORED_IMAGES_PER_DOCUMENT } from "../contracts/documentImages.js";
 import type { StoredDocumentObject } from "../contracts/storage.js";
 import { FIGURE_KEYS_METADATA_KEY } from "../domain/pageReading/chunkFigureKeys.js";
 import { FIGURE_KEY_LENGTH } from "../domain/pageReading/figureMarkers.js";
-import { hasPendingKeptImage, listedImageStatuses } from "../domain/documentImageCandidates.js";
+import { EMBEDDED_SOURCE_PREFIX, hasPendingKeptImage, listedImageStatuses } from "../domain/documentImageCandidates.js";
 
 const isRendition = (value: unknown): value is Record<string, unknown> & { width: number; bucket: string; objectPath: string; sizeBytes: number } => {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -137,7 +140,8 @@ export class DocumentImageRepository implements
   DocumentImageCandidateWriter,
   DocumentImageCaptureStore,
   DocumentImageRows,
-  ReleasedDocumentImageStore {
+  ReleasedDocumentImageStore,
+  UploadsAwaitingCapture {
   constructor(private readonly db: Db) {}
 
   async listStoredForEvidence(input: {
@@ -201,7 +205,7 @@ export class DocumentImageRepository implements
     return this.db.transaction().execute(async (trx) => {
       const existing = await trx
         .selectFrom("document_images")
-        .select(["id", "source_url", "role", "text_offset", "status"])
+        .select(["id", "source_url", "role", "position", "text_offset", "alt", "caption", "status"])
         .where("document_id", "=", input.documentId)
         .forUpdate()
         .execute();
@@ -244,6 +248,11 @@ export class DocumentImageRepository implements
         }
         // A kept image moves with its content: a new role or a new place in the text needs a new anchor.
         captureNeeded ||= kept.role !== image.role || (image.role === "inline" && kept.text_offset !== image.textOffset);
+        // A file read again run after run names its pictures as it did: a row it leaves as it is is not written.
+        if (
+          kept.role === image.role && kept.position === image.position && kept.text_offset === image.textOffset
+          && kept.alt === image.alt && kept.caption === image.caption
+        ) continue;
         await trx
           .updateTable("document_images")
           .set({
@@ -259,6 +268,40 @@ export class DocumentImageRepository implements
       }
       return { captureNeeded };
     });
+  }
+
+  async listUploadsAwaitingCapture(input: { limit: number }): Promise<UploadAwaitingCapture[]> {
+    const rows = await this.db
+      .selectFrom("documents as document")
+      .select(["document.id", "document.workspace_id", "document.revision"])
+      .where("document.source_kind", "=", "uploaded_file")
+      .where("document.status", "=", "ready")
+      // Only a file's own pictures: capture of a file never finishes with one of them it would still fetch.
+      .where(({ exists, selectFrom }) => exists(selectFrom("document_images as image")
+        .select("image.id")
+        .whereRef("image.document_id", "=", "document.id")
+        .where("image.status", "=", "pending")
+        .where("image.source_url", "like", `${EMBEDDED_SOURCE_PREFIX}%`)))
+      // With fewer stored than the limit, every pending picture has a place to be stored in.
+      .where((eb) => eb(
+        eb.selectFrom("document_images as image")
+          .select((count) => count.fn.countAll<number>().as("stored"))
+          .whereRef("image.document_id", "=", "document.id")
+          .where("image.status", "=", "stored"),
+        "<",
+        MAX_STORED_IMAGES_PER_DOCUMENT,
+      ))
+      .where(({ not, exists, selectFrom }) => not(exists(selectFrom("document_processing_jobs as job")
+        .select("job.id")
+        .whereRef("job.document_id", "=", "document.id")
+        .whereRef("job.document_revision", "=", "document.revision")
+        .where("job.kind", "=", "images")
+        .where("job.status", "!=", "completed"))))
+      .orderBy("document.updated_at", "asc")
+      .orderBy("document.id", "asc")
+      .limit(input.limit)
+      .execute();
+    return rows.map((row) => ({ documentId: row.id, workspaceId: row.workspace_id, documentRevision: row.revision }));
   }
 
   async listForDocument(input: { workspaceId: string; documentId: string; sharedDocumentCountLimit: number }): Promise<ListedDocumentImage[]> {

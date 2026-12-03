@@ -40,7 +40,9 @@ export interface DocumentImageExtractionLimits {
   maxImagesExamined: number;
   /**
    * Embedded bytes held at once. Once a picture would pass it, that picture and every later one are
-   * listed by their key alone, without their bytes, and reading goes on.
+   * listed by their key alone, without their bytes, and reading goes on. The first picture still
+   * wanted is held whatever its size. A PDF picture painted on many pages, which the read leaves
+   * out, never spends it.
    */
   maxTotalBytes: number;
   /** PDF: reading stops once this much time has passed. */
@@ -61,7 +63,7 @@ export interface EmbeddedDocumentImage extends ExtractedImagePlacement {
   kind: "embedded";
   /** The SHA-256 of the picture's bytes, hex: its key, whether or not this read holds them. */
   sha256: string;
-  /** Null when the caller named the picture in `knownImages`, or when holding it would pass `maxTotalBytes`. */
+  /** Null when the caller named the picture in `knownImages`, or when holding it would pass `maxTotalBytes`, or a PDF read's time ran out before it was held. */
   bytes: Buffer | null;
 }
 

@@ -2082,16 +2082,17 @@ Primary internals:
   `frontend/components/dashboard/documents/document-images-list.tsx`
 - Document images (brief under "Document Images" in the module README):
   `domain/documentImageCandidates.ts` (which candidates a document keeps, placed
-  in its stored text, and `imageLimitPlaces`, the 500-picture walk capture, the
+  in its stored text, and `imageLimitWalk`/`imageLimitPlaces`, the 500-picture walk capture, the
   listing's `over_limit` and the queue all share),
   `services/documentImageCaptureQueue.ts` (records them,
-  queues the `images` follow-up job, and gives a new upload revision's skipped
-  pictures a fresh chance), `services/documentImageCaptureService.ts`
+  queues the `images` follow-up job, gives a new upload revision's skipped
+  pictures a fresh chance, and, in the worker's queue-gap repair, queues capture again
+  for uploads with pictures still to capture, `requeueAwaitingUploads`), `services/documentImageCaptureService.ts`
   (the job: fetch, re-encode, store, anchor, an upload's `continue` after a run that
   settled a picture or `retry` within the job's three attempts, and the sweep of
   released images),
   `services/uploadedFileImages.ts` (an uploaded DOCX, PDF or Markdown file's pictures,
-  read from the stored upload, holding the bytes of at most 96 MB of unsettled ones per
+  read from the stored upload, holding the bytes of at most 32 MB of unsettled ones per
   run, and recorded under `embedded:<sha256>` keys or their linked address), `infra/documentImageCodec.ts`; wired by
   `backend/src/app/composition/documentImageCapture.ts`
 - PDF page reading (brief under "PDF Page Reading" in the module README):
@@ -2118,10 +2119,13 @@ Primary internals:
   `parsers/pdfImages.js` (pdf.js from `pdf-parse`: decoded image XObjects as PNG
   through `parsers/pngEncode.js`, bounded by a pixel cap, a count and a time budget,
   each placed among its page's text by `parsers/pdfPicturePlacement.js` from the
-  painted box and the text runs' positions),
+  painted box and the text runs' positions; it lists every page first, then reads again
+  only the pages of the pictures it holds, so a picture painted on many pages never
+  spends the byte budget),
   `parsers/markdownImages.js` (`![alt](https://…)`); each embedded picture is keyed by
-  its sha256, its bytes held only within the byte budget and never for a key the caller
-  passes in `knownImages` (`parsers/heldImageBytes.js`); offsets index the text
+  its sha256, its bytes held only within the byte budget (the first one still wanted
+  whatever its size) and never for a key the caller passes in `knownImages`
+  (`parsers/heldImageBytes.js`); offsets index the text
   `normalizeText.js` produces for both
 - `backend/src/db/repositories/documentProcessingJobRepository.ts`
   (`ensureFollowUpJob` for the `enrich` and `images` follow-ups) and

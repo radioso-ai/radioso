@@ -33,9 +33,10 @@ import {
 
 /**
  * The image stage of the worker: it captures a revision's images as their own `images` job, queues
- * that job once a vectorize job has published the chunks the images anchor to, and, once a minute on
- * the worker's tick, sweeps the stored copies of images whose document is gone. Queueing and
- * sweeping never throw. A capture that left pictures only another run can finish answers
+ * that job once a vectorize job has published the chunks the images anchor to, once a minute on the
+ * worker's tick sweeps the stored copies of images whose document is gone, and, when the queue has
+ * nothing to claim, queues capture again for uploads with pictures still to capture and no job to
+ * capture them. Queueing, sweeping and requeueing never throw. A capture that left pictures only another run can finish answers
  * `continue` when it settled some (the worker runs it again at once, giving its attempt back) or
  * `retry` when it settled none (the worker runs it again after the retry delay); told it is the
  * job's last attempt, a capture that settled none settles them instead.
@@ -44,6 +45,8 @@ export interface DocumentImageCaptureStage {
   capture(job: DocumentProcessingJobRecord, attempt: { lastAttempt: boolean }): Promise<"completed" | "continue" | "retry" | "stale" | "deleted">;
   afterRevisionPublished(job: DocumentProcessingJobRecord): Promise<void>;
   sweepReleased(): Promise<void>;
+  /** Part of the queue-gap repair: queues capture again for uploads with pictures still to capture and no job to capture them. */
+  requeueAwaitingUploads(): Promise<number>;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
@@ -801,6 +804,7 @@ export class DocumentProcessingWorker {
 
   private async repairQueueGaps(): Promise<number> {
     const repairedJobCount = await this.jobRepository.backfillMissingQueuedJobs();
+    const requeuedCaptureCount = await this.imageCapture?.requeueAwaitingUploads() ?? 0;
     if (repairedJobCount > 0) {
       this.logger.warn(
         {
@@ -821,7 +825,7 @@ export class DocumentProcessingWorker {
       });
     }
 
-    return repairedJobCount;
+    return repairedJobCount + requeuedCaptureCount;
   }
 
   /**

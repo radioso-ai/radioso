@@ -8,6 +8,7 @@ import type {
   DocumentImageCandidateWriter,
   DocumentImageCaptureStore,
   PlacedDocumentImage,
+  UploadsAwaitingCapture,
 } from "../contracts/documentImages.js";
 import type { DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import { uploadedImageSource, type UploadedDocumentFile } from "./uploadedFileImages.js";
@@ -23,8 +24,13 @@ interface QueueDependencies {
       documentIds: string[],
     ): Promise<Array<Pick<UploadedDocumentFile, "sourceKind" | "sourceFilename" | "sourceMimeType">>>;
   };
-  logger?: Pick<AppLogger, "warn">;
+  /** Absent, the queue-gap repair queues no upload's capture again. */
+  uploads?: UploadsAwaitingCapture;
+  logger?: Pick<AppLogger, "warn" | "info">;
 }
+
+/** Uploads one repair sweep queues capture for again: a sweep runs whenever the queue is empty, so a backlog drains over a few. */
+const REQUEUED_UPLOADS_PER_SWEEP = 20;
 
 /** What ingestion hands over: the images a document's content names, placed in its stored text. */
 export interface DocumentImageCandidatesPort {
@@ -87,6 +93,34 @@ export class DocumentImageCaptureQueue implements DocumentImageCandidatesPort {
         "Document image capture could not be queued; the next sync queues it again",
       );
     }
+  }
+
+  /**
+   * Queues capture again for uploads that still carry pictures capture would fetch and no job to
+   * fetch them, such as a file captured under an earlier, lower limit. Part of the worker's
+   * queue-gap repair; returns how many it queued, and never throws.
+   */
+  async requeueAwaitingUploads(): Promise<number> {
+    const requeued: string[] = [];
+    try {
+      const uploads = await this.deps.uploads?.listUploadsAwaitingCapture({ limit: REQUEUED_UPLOADS_PER_SWEEP }) ?? [];
+      for (const upload of uploads) {
+        await this.queueCapture(upload);
+        requeued.push(upload.documentId);
+      }
+    } catch (error) {
+      this.deps.logger?.warn(
+        { error: errorSummaryOf(error), requeuedCount: requeued.length },
+        "Uploads with pictures still to capture could not all be queued again; the next repair sweep tries again",
+      );
+    }
+    if (requeued.length > 0) {
+      this.deps.logger?.info(
+        { requeuedDocumentIds: requeued, requeuedCount: requeued.length },
+        "Picture capture was queued again for uploads with pictures still to capture and no job to capture them",
+      );
+    }
+    return requeued.length;
   }
 
   private async carriesPictures(job: Pick<DocumentProcessingJobRecord, "documentId" | "workspaceId">): Promise<boolean> {

@@ -10,15 +10,15 @@ import { figureAnchorFor, readFigureAnchors } from "./pageReading/figureMarkers.
 /** A document names one picture for itself; a few addresses leave room for one being a site banner. */
 const MAX_PRIMARY_IMAGES = 3;
 /**
- * The inline images a page or a connector's document keeps from the addresses it names: a page's
- * own pictures with room for the icons among them, which capture drops only once it has fetched
- * them. Far below the document limit, so a page keeps every one that is big enough.
+ * The inline images a page, a connector's document or an uploaded file keeps from the addresses it
+ * names: a page's own pictures with room for the icons among them, which capture drops only once it
+ * has fetched them. Far below the document limit, so a page keeps every one that is big enough.
  */
 const MAX_PAGE_INLINE_IMAGES = 24;
 /**
- * The pictures read from an uploaded file: twice what a document keeps, so a picture past the
- * limit is listed as over it, and a file's icons, which capture drops only once it has decoded
- * them, never crowd out its pictures.
+ * The pictures an uploaded file carries itself, the addresses it links aside: twice what a document
+ * keeps, so a picture past the limit is listed as over it, and a file's icons, which capture drops
+ * only once it has decoded them, never crowd out its pictures.
  */
 export const MAX_FILE_IMAGES = 2 * MAX_STORED_IMAGES_PER_DOCUMENT;
 /** The `document_images.source_url` bound. */
@@ -40,7 +40,7 @@ const cleanText = (value: unknown, max: number): string =>
  * SHA-256 of its bytes, so the same picture keeps its row across re-processing, and a picture used
  * twice in a file is one image.
  */
-const EMBEDDED_SOURCE_PREFIX = "embedded:";
+export const EMBEDDED_SOURCE_PREFIX = "embedded:";
 const EMBEDDED_SOURCE = /^embedded:[0-9a-f]{64}$/;
 
 /** The source key of a picture embedded in an uploaded file, from the SHA-256 of its bytes. */
@@ -140,9 +140,13 @@ export const placeDocumentImages = (input: {
   });
   const figures = input.embedded === true ? readFigureAnchors(input.storedText) : new Map();
   const primary = accepted.filter((candidate) => candidate.role === "primary").slice(0, MAX_PRIMARY_IMAGES);
-  const inline = accepted
-    .filter((candidate) => candidate.role === "inline")
-    .slice(0, input.embedded === true ? MAX_FILE_IMAGES : MAX_PAGE_INLINE_IMAGES);
+  // An uploaded file's own pictures are counted apart from the addresses it links, which a page's cap bounds wherever they are named.
+  const kept = { embedded: 0, linked: 0 };
+  const inline = accepted.filter((candidate) => {
+    if (candidate.role !== "inline") return false;
+    if (isEmbeddedImageSource(candidate.sourceUrl)) return (kept.embedded += 1) <= MAX_FILE_IMAGES;
+    return (kept.linked += 1) <= MAX_PAGE_INLINE_IMAGES;
+  });
   return [...primary, ...inline].map((candidate, position) => {
     const caption = cleanText(candidate.caption, MAX_CAPTION_LENGTH);
     const alt = cleanText(candidate.alt, MAX_ALT_LENGTH);
@@ -177,28 +181,43 @@ interface LimitedImage {
  */
 type ImageLimitPlace = "held" | "admitted" | "over_limit" | "skipped";
 
+/** The walk against the limit, one image at a time in document order. */
+interface ImageLimitWalk {
+  /** The place an image of this status takes, judged on the images settled before it. */
+  place(status: DocumentImageStatus): ImageLimitPlace;
+  /** Records the status an image settled at: a stored one holds a place while one is left. */
+  settle(status: DocumentImageStatus): void;
+}
+
 /**
- * Each image's place, in the order given, by the walk capture makes: in document order, a stored
- * image holds a place while fewer than `MAX_STORED_IMAGES_PER_DOCUMENT` are held, a pending one met
- * while a place is left is fetched, and every image met after that is over the limit. Capture walks
- * the statuses it has settled so far; a document's detail and the decision to queue capture walk the
- * rows as they are, so the three never disagree.
+ * The walk capture makes: in document order, a stored image holds a place while fewer than
+ * `MAX_STORED_IMAGES_PER_DOCUMENT` are held, a pending one met while a place is left is fetched,
+ * and every image met after that is over the limit. Capture settles each image before asking the
+ * next one's place; a document's detail and the decision to queue capture walk the rows as they
+ * are (`imageLimitPlaces`), so the three never disagree.
  */
-export const imageLimitPlaces = (images: readonly LimitedImage[]): ImageLimitPlace[] => {
-  const places = new Array<ImageLimitPlace>(images.length);
+export const imageLimitWalk = (): ImageLimitWalk => {
   let held = 0;
+  return {
+    place: (status) => {
+      if (status === "skipped") return "skipped";
+      if (held >= MAX_STORED_IMAGES_PER_DOCUMENT) return "over_limit";
+      return status === "stored" ? "held" : "admitted";
+    },
+    settle: (status) => {
+      if (status === "stored" && held < MAX_STORED_IMAGES_PER_DOCUMENT) held += 1;
+    },
+  };
+};
+
+/** Each image's place, in the order given, by the walk capture makes over the images as they are. */
+const imageLimitPlaces = (images: readonly LimitedImage[]): ImageLimitPlace[] => {
+  const places = new Array<ImageLimitPlace>(images.length);
+  const walk = imageLimitWalk();
   const inDocumentOrder = images.map((image, index) => ({ image, index })).sort((left, right) => left.image.position - right.image.position);
   for (const { image, index } of inDocumentOrder) {
-    if (image.status === "skipped") {
-      places[index] = "skipped";
-    } else if (held >= MAX_STORED_IMAGES_PER_DOCUMENT) {
-      places[index] = "over_limit";
-    } else if (image.status === "stored") {
-      held += 1;
-      places[index] = "held";
-    } else {
-      places[index] = "admitted";
-    }
+    places[index] = walk.place(image.status);
+    walk.settle(image.status);
   }
   return places;
 };

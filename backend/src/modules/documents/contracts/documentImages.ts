@@ -182,6 +182,23 @@ export interface DocumentImageCaptureStore {
   resetSkipped(input: { workspaceId: string; documentId: string }): Promise<void>;
 }
 
+/** The revision of an uploaded document whose capture the queue-gap repair queues again. */
+export interface UploadAwaitingCapture {
+  documentId: string;
+  workspaceId: string;
+  documentRevision: number;
+}
+
+/**
+ * Finds the published uploads that carry a picture of their own capture would still fetch (a
+ * pending one, with fewer than `MAX_STORED_IMAGES_PER_DOCUMENT` stored) and that no capture job
+ * will fetch: their revision's job finished, or none was queued. A file captured under an earlier,
+ * lower limit is one; a revision whose job ended failed is not, so a failing capture never loops.
+ */
+export interface UploadsAwaitingCapture {
+  listUploadsAwaitingCapture(input: { limit: number }): Promise<UploadAwaitingCapture[]>;
+}
+
 /**
  * A document's image as its detail lists it: what the content names and whether capture kept it,
  * with the address of its stored copy once it did.

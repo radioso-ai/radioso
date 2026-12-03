@@ -15,7 +15,7 @@ import {
 } from "../../../src/modules/documents/services/documentImageCaptureService.js";
 import { UploadedFileImages } from "../../../src/modules/documents/services/uploadedFileImages.js";
 import { MetricsRegistry } from "../../../src/shared/observability/metrics/metricsRegistry.js";
-import { buildDocx, buildPdf, flatRgb } from "../../support/documentFileFixtures.js";
+import { buildDocx, buildPdf, flatRgb, noisyRgb } from "../../support/documentFileFixtures.js";
 import { InMemoryDocumentStorage } from "../../support/fakes.js";
 import { InMemoryDocumentImageRows } from "../../support/inMemoryDocumentImageRows.js";
 
@@ -325,6 +325,27 @@ describe("capturing the pictures an uploaded file carries", () => {
     expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["stored", "stored"]);
   });
 
+  it("leaves a picture the read listed without its bytes to wait uncounted, and counts one a read cut short never reached as unreachable", async () => {
+    let cutShort = false;
+    const { service, rows, captured } = await setup({
+      file: guide({ "media/image1.png": ridge, "media/image2.jpeg": ledge }),
+      filename: "guide.docx", mimeType: DOCX,
+      readImages: async (input) => {
+        const read = await extractDocumentImages({ ...input, limits: { ...input.limits, maxTotalBytes: ridge.length } });
+        return cutShort ? { ...read, images: read.images.slice(0, 1), truncated: true } : read;
+      },
+    });
+
+    await expect(service.capture(job, { lastAttempt: false })).resolves.toBe("continue");
+    expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["stored", "pending"]);
+    expect(captured("unreachable", "docx")).toBe(false);
+
+    cutShort = true;
+    await expect(service.capture(job, { lastAttempt: false })).resolves.toBe("retry");
+    expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(["stored", "pending"]);
+    expect(captured("unreachable", "docx")).toBe(true);
+  });
+
   it("keeps a stored picture and asks for another attempt for a new one when the file cannot be read, then skips it on the last", async () => {
     const { service, rows, storage, document, captured } = await setup({
       file: guide({ "media/image1.png": ridge, "media/image2.jpeg": ledge }),
@@ -459,5 +480,25 @@ describe("capturing the pictures an uploaded file carries", () => {
     expect(captured("reused", "pdf")).toBe(true);
     // A picture past the budget waits for the next run; it is not counted as unreachable.
     expect(captured("unreachable", "pdf")).toBe(false);
+  });
+
+  it("captures every photograph of a file that paints two large backgrounds on every page, the backgrounds spending none of the byte budget", async () => {
+    const backgrounds = [1, 2].map((seed) => ({ width: 400, height: 300, data: noisyRgb(400, 300, seed), filter: "FlateDecode" as const }));
+    const file = buildPdf(Array.from({ length: 6 }, (_value, index) => ({
+      text: `Brochure page ${index + 1}, with a photograph of the harbour.`,
+      images: [...backgrounds, { width: 400, height: 300, data: flatRgb(400, 300, 20 + index * 15), filter: "FlateDecode" as const }],
+    })));
+    const { service, rows } = await setup({
+      file, filename: "brochure.pdf", mimeType: "application/pdf",
+      // Less than one background: a read that held a background's bytes would hold no photograph's.
+      readImages: (input) => extractDocumentImages({ ...input, limits: { ...input.limits, maxTotalBytes: 100_000 } }),
+      encodeImage: quickEncoder(),
+    });
+
+    const outcomes: string[] = [];
+    while (outcomes.length < 6 && outcomes.at(-1) !== "completed") outcomes.push(await service.capture(job, { lastAttempt: false }));
+
+    expect(outcomes.at(-1)).toBe("completed");
+    expect(rows.forDocument(DOCUMENT_ID).map((row) => row.status)).toEqual(times(6, "stored"));
   });
 });

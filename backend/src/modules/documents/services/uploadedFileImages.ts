@@ -45,14 +45,15 @@ type DocumentFileImageReader = (input: ExtractDocumentImagesInput) => Promise<Ex
 /**
  * Bounds on reading one file's pictures: the pictures a file's document records; the decodes a PDF
  * may spend on them; the embedded bytes one capture run holds at once before re-encoding them (the
- * pictures past them are listed by key and wait for the next run); and a PDF's share of the run's
- * 150 seconds, enough to list a long manual's photographs on one vCPU.
+ * pictures past them are listed by key and wait for the next run), small enough that a 10 MiB PDF
+ * of 500 photographs is captured within a 512 MiB worker; and a PDF's share of the run's 150
+ * seconds, enough to list a long manual's photographs on one vCPU.
  */
 const READ_LIMITS = {
   maxImages: MAX_FILE_IMAGES,
   minShortSidePx: MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX,
   maxImagesExamined: MAX_FILE_IMAGES * 2,
-  maxTotalBytes: 96 * 1024 * 1024,
+  maxTotalBytes: 32 * 1024 * 1024,
   timeBudgetMs: 90_000,
 } as const;
 
@@ -68,23 +69,27 @@ export const uploadedImageSource = (
   }
 };
 
-/** An upload's pictures as capture uses them: what the file is, whether it was read, and the bytes this run holds. */
+/** An upload's pictures as capture uses them: what the file is, the embedded pictures its read listed, and the bytes this run holds. */
 export interface UploadedFilePictures {
   source: UploadedImageSource;
-  /** False when the file could not be read: the document's embedded images then wait for the next capture. */
-  read: boolean;
   /**
-   * The bytes of the embedded pictures this run holds, by key: none of a picture already stored or
+   * The keys of the embedded pictures this run's read listed, with or without their bytes: none when
+   * the file could not be read, and none past the place a budget cut the read short.
+   */
+  listed: ReadonlySet<string>;
+  /**
+   * The bytes of the listed pictures this run holds, by key: none of a picture already stored or
    * skipped, and none past the read's byte budget, which waits for the next run.
    */
   embedded: ReadonlyMap<string, Buffer>;
 }
 
-const toCandidate = (image: ExtractedDocumentImages["images"][number], embedded: Map<string, Buffer>): DocumentImageCandidate => {
+const toCandidate = (image: ExtractedDocumentImages["images"][number], pictures: { listed: Set<string>; embedded: Map<string, Buffer> }): DocumentImageCandidate => {
   const placement = { role: "inline" as const, alt: image.alt, caption: image.caption, textOffset: image.textOffset };
   if (image.kind === "linked") return { sourceUrl: image.url, ...placement };
   const sourceUrl = embeddedImageSource(image.sha256);
-  if (image.bytes) embedded.set(sourceUrl, image.bytes);
+  pictures.listed.add(sourceUrl);
+  if (image.bytes) pictures.embedded.set(sourceUrl, image.bytes);
   return { sourceUrl, ...placement };
 };
 
@@ -125,8 +130,8 @@ export class UploadedFileImages {
         limits: READ_LIMITS,
         knownImages: await this.settledPictures(input),
       });
-      const embedded = new Map<string, Buffer>();
-      const candidates = read.images.map((image) => toCandidate(image, embedded));
+      const pictures = { listed: new Set<string>(), embedded: new Map<string, Buffer>() };
+      const candidates = read.images.map((image) => toCandidate(image, pictures));
       await this.deps.images.recordCandidates({
         workspaceId: input.workspaceId,
         documentId: input.documentId,
@@ -134,13 +139,13 @@ export class UploadedFileImages {
         // A read a budget cut short never saw the pictures past the cut, so it releases none of them.
         complete: !read.truncated,
       });
-      return { source, read: true, embedded };
+      return { source, ...pictures };
     } catch (error) {
       this.deps.logger?.warn(
         { error: errorSummaryOf(error), workspaceId: input.workspaceId, documentId: input.documentId },
         "An uploaded file's pictures could not be read; its images wait for the next capture",
       );
-      return { source, read: false, embedded: new Map() };
+      return { source, listed: new Set(), embedded: new Map() };
     }
   }
 

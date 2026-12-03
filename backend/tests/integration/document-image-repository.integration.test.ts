@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { DocumentImageRepository } from "../../src/modules/documents/composition.js";
+import { MAX_STORED_IMAGES_PER_DOCUMENT } from "../../src/modules/documents/contracts/index.js";
 import { Database } from "../../src/shared/infra/database.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
@@ -317,6 +318,87 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     expect((await repository.listReleased(500)).length).toBeGreaterThan(0);
     await expect(repository.hasImages(documentId)).resolves.toBe(true);
     await expect(repository.hasImages(otherDocumentId)).resolves.toBe(false);
+  });
+
+  it("writes nothing to a kept row whose role, place, alt text and caption are unchanged, and updates one that moved", async () => {
+    const place = (sourceUrl: string, position: number, alt = "") => ({ sourceUrl, role: "inline" as const, alt, caption: null, position, textOffset: position * 40 });
+    const named = [place("embedded:ridge", 0, "The ridge"), place("embedded:ledge", 1)];
+    await repository.recordCandidates({ workspaceId, documentId, images: named });
+    await database.query("UPDATE document_images SET updated_at = now() - interval '1 hour' WHERE document_id = $1", [documentId]);
+    const touched = async () => (await database.query<{ source_url: string; recent: boolean }>(
+      "SELECT source_url, updated_at > now() - interval '1 minute' AS recent FROM document_images WHERE document_id = $1 ORDER BY position",
+      [documentId],
+    )).map((row) => [row.source_url, row.recent]);
+
+    await repository.recordCandidates({ workspaceId, documentId, images: named });
+    expect(await touched()).toEqual([["embedded:ridge", false], ["embedded:ledge", false]]);
+
+    await repository.recordCandidates({ workspaceId, documentId, images: [place("embedded:ridge", 0, "The north ridge"), place("embedded:ledge", 1)] });
+    expect(await touched()).toEqual([["embedded:ridge", true], ["embedded:ledge", false]]);
+  });
+
+  it("lists the uploads with a picture of their own capture would still fetch and no unfinished capture job, within the limit asked for", async () => {
+    const key = (index: number) => `embedded:${index.toString(16).padStart(64, "0")}`;
+    const upload = async (status = "ready") => {
+      const id = randomUUID();
+      await database.query(
+        `INSERT INTO documents (id, workspace_id, title, source_content, markdown_content, status, revision, metadata, source_kind)
+         VALUES ($1, $2, 'Field Guide', 'content', 'content', $3, 2, '{}'::jsonb, 'uploaded_file')`,
+        [id, workspaceId, status],
+      );
+      return id;
+    };
+    const withPictures = async (id: string, statuses: Array<"pending" | "stored" | "skipped">, sourceUrl = key) => {
+      for (const [position, status] of statuses.entries()) {
+        await insertImage({ documentId: id, workspaceId, role: "inline", status, position, sourceUrl: sourceUrl(position) });
+      }
+    };
+    const captureJob = async (id: string, status: string, revision = 2) => {
+      await database.query(
+        `INSERT INTO document_processing_jobs (id, document_id, workspace_id, document_revision, kind, status)
+         VALUES ($1, $2, $3, $4, 'images', $5)`,
+        [randomUUID(), id, workspaceId, revision, status],
+      );
+    };
+
+    const neverQueued = await upload();
+    await withPictures(neverQueued, ["stored", "pending"]);
+    const capturedUnderLowerLimit = await upload();
+    await withPictures(capturedUnderLowerLimit, ["stored", "stored", "pending", "pending"]);
+    await captureJob(capturedUnderLowerLimit, "completed");
+    await captureJob(capturedUnderLowerLimit, "queued", 1);
+    const queued = await upload();
+    await withPictures(queued, ["pending"]);
+    await captureJob(queued, "queued");
+    const running = await upload();
+    await withPictures(running, ["pending"]);
+    await captureJob(running, "processing");
+    const failed = await upload();
+    await withPictures(failed, ["pending"]);
+    await captureJob(failed, "failed");
+    const settled = await upload();
+    await withPictures(settled, ["stored", "skipped"]);
+    const linkedOnly = await upload();
+    await withPictures(linkedOnly, ["pending"], (position) => `https://cdn.shop.example/meadow-${position}.jpg`);
+    const processing = await upload("processing");
+    await withPictures(processing, ["pending"]);
+    const full = await upload();
+    await database.query(
+      `INSERT INTO document_images (workspace_id, document_id, role, status, position, source_url, width, height, sha256, renditions)
+       SELECT $1, $2, 'inline', 'stored', n, 'embedded:' || lpad(to_hex(n), 64, '0'), 800, 600, 'sha-' || n, $3::jsonb
+       FROM generate_series(0, ${MAX_STORED_IMAGES_PER_DOCUMENT - 1}) AS n`,
+      [workspaceId, full, JSON.stringify([rendition(320)])],
+    );
+    await insertImage({ documentId: full, workspaceId, role: "inline", status: "pending", position: MAX_STORED_IMAGES_PER_DOCUMENT, sourceUrl: key(MAX_STORED_IMAGES_PER_DOCUMENT) });
+    await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 0, sourceUrl: "https://shop.example/ridge.jpg" });
+    const ours = new Set([neverQueued, capturedUnderLowerLimit, queued, running, failed, settled, linkedOnly, processing, full, documentId]);
+
+    const listed = (await repository.listUploadsAwaitingCapture({ limit: 1_000 })).filter((upload) => ours.has(upload.documentId));
+
+    expect(listed.sort((left, right) => left.documentId.localeCompare(right.documentId))).toEqual(
+      [neverQueued, capturedUnderLowerLimit].sort().map((id) => ({ documentId: id, workspaceId, documentRevision: 2 })),
+    );
+    await expect(repository.listUploadsAwaitingCapture({ limit: 1 })).resolves.toHaveLength(1);
   });
 
   it("releases nothing the list leaves out when the list is only what a cut-short read reached", async () => {

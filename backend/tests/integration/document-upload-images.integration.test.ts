@@ -81,7 +81,7 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
   const heldBytes: number[] = [];
   const dispatcher = new NoopDocumentJobDispatcher();
   const imports = new DocumentImportService(documents, createAuditService(), storage);
-  const queue = new DocumentImageCaptureQueue({ images, jobs, dispatcher, documents, logger });
+  const queue = new DocumentImageCaptureQueue({ images, jobs, dispatcher, documents, uploads: images, logger });
   const capture = new DocumentImageCaptureService({
     images,
     documents,
@@ -111,6 +111,7 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
       capture: (job, attempt) => capture.capture(job, attempt),
       afterRevisionPublished: (job) => queue.afterRevisionPublished(job),
       sweepReleased: () => capture.sweepReleased(),
+      requeueAwaitingUploads: () => queue.requeueAwaitingUploads(),
     },
   );
   let guide: Buffer;
@@ -239,6 +240,25 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
     } finally {
       byteBudget = null;
     }
+  });
+
+  it("captures the pictures an upload captured under an earlier, lower limit left pending, once the queue-gap repair finds it", async () => {
+    const { documentId } = await imports.importDocument({ workspaceId, filename: "field-guide.pdf", mimeType: "application/pdf", buffer: fieldGuide(4) });
+    await drainJobs();
+    // As a capture under a limit of two left it, long ago: two pictures stored, the rest pending, its job completed.
+    await database.query(
+      `UPDATE document_images SET status = 'pending', width = NULL, height = NULL, sha256 = NULL, renditions = '[]'::jsonb, chunk_id = NULL
+       WHERE document_id = $1 AND position >= 2`,
+      [documentId],
+    );
+    await database.query("UPDATE documents SET updated_at = '2000-01-01T00:00:00Z' WHERE id = $1", [documentId]);
+
+    await expect(queue.requeueAwaitingUploads()).resolves.toBeGreaterThanOrEqual(1);
+    await drainJobs();
+
+    expect((await images.listForCapture({ workspaceId, documentId })).map((row) => row.status)).toEqual(times(4, "stored"));
+    const [job] = await database.query<{ status: string }>("SELECT status FROM document_processing_jobs WHERE document_id = $1 AND kind = 'images'", [documentId]);
+    expect(job?.status).toBe("completed");
   });
 
   it("tries an upload's picture the codec is busy for again, skips it on the last attempt, and captures it when the file is processed again", async () => {

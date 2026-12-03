@@ -16,7 +16,7 @@ import {
   type ReleasedDocumentImageStore,
 } from "../contracts/documentImages.js";
 import type { DocumentStoragePort } from "../contracts/storage.js";
-import { imageLimitPlaces, isEmbeddedImageSource, unfinishedKeptImages } from "../domain/documentImageCandidates.js";
+import { imageLimitWalk, isEmbeddedImageSource, unfinishedKeptImages } from "../domain/documentImageCandidates.js";
 import type { UploadedDocumentFile, UploadedFileImages, UploadedFilePictures } from "./uploadedFileImages.js";
 
 /** One job's share of the worker's lease: images not reached by then wait for the next capture. */
@@ -193,11 +193,12 @@ export class DocumentImageCaptureService {
         labels: { source: captureSourceLabel(document.metadata, image, upload), outcome },
       });
     };
-    const settled = images.map((image) => ({ ...image }));
+    const settled = images.map((image) => ({ ...image })).sort((left, right) => left.position - right.position);
     const run: UploadRun = { settled: 0, deferred: 0 };
-    for (const [index, image] of settled.entries()) {
-      // Judged on what this run has settled before it, by the walk a document's detail lists them with.
-      const place = imageLimitPlaces(settled)[index];
+    // Each image is judged on what this run has settled before it, by the walk a document's detail lists them with.
+    const limit = imageLimitWalk();
+    for (const image of settled) {
+      const place = limit.place(image.status);
       if (place === "skipped") continue;
       if (place === "over_limit") {
         if (image.status === "stored") await this.deleteCopies(await this.deps.images.resetToPending(image.id));
@@ -209,6 +210,7 @@ export class DocumentImageCaptureService {
       const result = await this.captureImage(job, image, anchorChunk(chunks, image), upload);
       if (image.status === "pending" && result.status !== "pending") run.settled += 1;
       image.status = result.status;
+      limit.settle(image.status);
       if (result.outcome === "deferred") run.deferred += 1;
       else count(image, result.outcome);
     }
@@ -280,9 +282,9 @@ export class DocumentImageCaptureService {
       // The key is the hash of the picture's bytes: a stored one under it is the same picture, whatever this run read.
       if (image.status === "stored") return keepStored("reused");
       const bytes = upload?.embedded.get(image.sourceUrl);
-      // A read holding none of its bytes reached it past the byte budget: it waits, uncounted, for the next run.
-      // A file that could not be read leaves it as it is.
-      if (!bytes) return upload?.read ? { outcome: "deferred", status: image.status } : this.refuse(image, "unreachable");
+      // One the read listed without its bytes is past the byte budget: it waits, uncounted, for the next run.
+      // One the read never reached, the file unreadable or the read cut short, is left as it is.
+      if (!bytes) return upload?.listed.has(image.sourceUrl) ? { outcome: "deferred", status: image.status } : this.refuse(image, "unreachable");
       fetched = { kind: "fetched", bytes, contentType: null, url: image.sourceUrl };
     } else {
       fetched = await this.deps.fetchImage(image.sourceUrl, { ifNoneMatch: image.status === "stored" ? image.sourceEtag : null });

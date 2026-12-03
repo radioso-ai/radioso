@@ -4,7 +4,7 @@ import { extractDocumentImages, parseDocument, type EmbeddedDocumentImage } from
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { buildDocx, buildPdf, buildStoredZip, flatRgb, type PdfImage, type PdfPage } from "../support/documentFileFixtures.js";
+import { buildDocx, buildPdf, buildStoredZip, flatRgb, noisyRgb, type PdfImage, type PdfPage } from "../support/documentFileFixtures.js";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -256,6 +256,40 @@ describe("extractDocumentImages: PDF", () => {
     expect(listedOnly(read.images[1]).sha256).toBe(second?.sha256);
     expect(listedOnly(next.images[0]).sha256).toBe(first?.sha256);
     expect(embedded(next.images[1]).bytes.equals(second?.bytes ?? Buffer.alloc(0))).toBe(true);
+  });
+
+  it("holds the first picture still wanted even past the byte budget, so one large picture never stops the ones after it", async () => {
+    const pages = [
+      { text: "First page", images: [{ width: 400, height: 300, filter: "FlateDecode" as const, data: noisyRgb(400, 300, 1) }] },
+      { text: "Second page", images: [{ width: 230, height: 220, filter: "FlateDecode" as const, data: flatRgb(230, 220, 80) }] },
+    ];
+    const buffer = buildPdf(pages);
+    const limits = { minShortSidePx: 200, maxTotalBytes: 20_000 };
+
+    const read = await extractDocumentImages({ buffer, filename: "large.pdf", mimeType: "application/pdf", limits });
+    const large = embedded(read.images[0]);
+    expect(large.bytes.length).toBeGreaterThan(20_000);
+    listedOnly(read.images[1]);
+
+    const next = await extractDocumentImages({ buffer, filename: "large.pdf", mimeType: "application/pdf", limits, knownImages: new Set([large.sha256]) });
+    expect(listedOnly(next.images[0]).sha256).toBe(large.sha256);
+    embedded(next.images[1]);
+  });
+
+  it("spends none of the byte budget on a picture painted on many pages, so large backgrounds leave it to the photos", async () => {
+    const backgrounds = [1, 2].map((seed) => ({ width: 400, height: 300, filter: "FlateDecode" as const, data: noisyRgb(400, 300, seed) }));
+    const pages = Array.from({ length: 4 }, (_value, index) => ({
+      text: `Brochure page ${index + 1}`,
+      images: [...backgrounds, { width: 220 + index, height: 220, filter: "FlateDecode" as const, data: flatRgb(220 + index, 220, 40 + index * 30) }],
+    }));
+
+    const result = await extractDocumentImages({
+      buffer: buildPdf(pages), filename: "brochure.pdf", mimeType: "application/pdf", limits: { minShortSidePx: 200, maxTotalBytes: 20_000 },
+    });
+
+    expect(result.images).toHaveLength(4);
+    const photos = result.images.map(embedded);
+    expect(await Promise.all(photos.map(async (photo) => (await sharp(photo.bytes).metadata()).height))).toEqual([220, 220, 220, 220]);
   });
 
   it("stops reading when the time budget is spent, keeping what it read", async () => {

@@ -48,6 +48,7 @@ export const createDocumentImageCapture = (input: {
     jobs: input.jobs,
     dispatcher: input.dispatcher,
     documents: input.documents,
+    uploads: input.images,
     logger: input.logger,
   });
   const capture = new DocumentImageCaptureService({
@@ -68,6 +69,7 @@ export const createDocumentImageCapture = (input: {
       capture: (job, attempt) => capture.capture(job, attempt),
       afterRevisionPublished: (job) => queue.afterRevisionPublished(job),
       sweepReleased: () => capture.sweepReleased(),
+      requeueAwaitingUploads: () => queue.requeueAwaitingUploads(),
     },
     listing: addressedDocumentImageListing(input.images, input.imageUrls),
   };

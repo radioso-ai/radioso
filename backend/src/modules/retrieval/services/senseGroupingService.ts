@@ -7,6 +7,7 @@ import { pgVectorText } from "../../../shared/infra/kysely/pgVectorSql.js";
 import { anyOf } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
 import { withoutFigureKeys } from "../../documents/contracts/index.js";
+import { semanticBestOf } from "../domain/answerCandidatePool.js";
 import { withoutDocumentAttributes } from "../domain/documentAttributes.js";
 import type { RetrievedCandidate } from "../domain/retrievalPipelineTypes.js";
 import { holdsPrimaryEvidence } from "./candidateScoring.js";
@@ -15,6 +16,12 @@ export interface RetrievalSensePolicy {
   minGroupShare: number;
   separationThreshold: number;
   maxOptions: number;
+  /**
+   * How far, in semantic score, the question's closest match must lead the closest match in a set
+   * of documents before that set counts as leaving it out. Below it the two match about as closely,
+   * so a reading that leaves the closest match out still answers the question as well.
+   */
+  closestMatchLead: number;
 }
 
 export interface SenseGroupDocument {
@@ -76,6 +83,12 @@ export type RetrievalSenseClarificationCandidate = ClarificationCandidate & {
   labelStatus: "generated" | "missing";
   /** Set only when the gateway judges the whole candidate set complementary facets. */
   relationship?: SenseRelationship;
+  /**
+   * Set on every reading, left unlabeled, when the readings are no choice to offer: the question's
+   * closest match lies in a document that is none of them, by the policy's lead, so picking any
+   * reading would scope that document out of the answer.
+   */
+  unclarified?: "closest_match_outside_readings";
 };
 
 export interface SenseEmbeddingReader {
@@ -85,19 +98,30 @@ export interface SenseEmbeddingReader {
   }): Promise<Map<string, number[]>>;
 }
 
-export const documentScopeFromClarificationCandidate = (
-  candidate: ClarificationCandidate,
-): string[] | undefined => {
+const payloadDocumentIds = (candidate: ClarificationCandidate, key: string): string[] | undefined => {
   const payload = candidate.payload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return undefined;
   }
-  const documentIds = (payload as { documentIds?: unknown }).documentIds;
+  const documentIds = (payload as Record<string, unknown>)[key];
   if (!Array.isArray(documentIds) || documentIds.some((id) => typeof id !== "string")) {
     return undefined;
   }
   return [...new Set(documentIds)];
 };
+
+/** The documents a reading scopes the answer to when the visitor chooses it. */
+export const documentScopeFromClarificationCandidate = (
+  candidate: ClarificationCandidate,
+): string[] | undefined => payloadDocumentIds(candidate, "documentIds");
+
+/**
+ * The documents a reading scopes the answer to when Radioso picks it without the visitor: an
+ * auto-pick, an offer, or a fallback. A reading that leaves out the question's closest match, by
+ * the policy's lead, keeps that match's document too, so a pick never scopes the answer away from it.
+ */
+export const documentScopeForPick = (candidate: ClarificationCandidate): string[] | undefined =>
+  payloadDocumentIds(candidate, "pickDocumentIds") ?? documentScopeFromClarificationCandidate(candidate);
 
 export class PostgresSenseEmbeddingReader implements SenseEmbeddingReader {
   constructor(private readonly db: Db) {}
@@ -209,7 +233,8 @@ export class SenseGroupingService {
     // never leads, so its document is no second reading of the question. It carries no
     // semantic score to be judged on, so left in it would tie the document the question
     // matches and turn into a "which one do you mean?".
-    const groups = this.qualifyingDocumentGroups(input.rankedCandidates.filter(holdsPrimaryEvidence));
+    const primaryEvidence = input.rankedCandidates.filter(holdsPrimaryEvidence);
+    const groups = this.qualifyingDocumentGroups(primaryEvidence);
     if (groups.length < 2) {
       return [];
     }
@@ -232,6 +257,24 @@ export class SenseGroupingService {
     if (separated.length < 2) {
       return [];
     }
+    const bestAverageSemanticScore = Math.max(0, ...separated.map((group) => group.averageSemanticScore ?? 0));
+    const confidenceOf = (group: (typeof separated)[number]) =>
+      confidenceFor(group.share, group.separation, group.averageSemanticScore, bestAverageSemanticScore);
+    const { closestMatchLead } = this.options.policy;
+    // Every reading scopes the answer to its own document. When the document the question matches
+    // best is none of them (too small a share of the candidates, not separated, or past the cap),
+    // whichever reading is chosen drops it, so the readings are no choice to offer: the answer
+    // reads every retrieved document.
+    if (clearClosestMatchOutside(primaryEvidence, separated.map((group) => group.documentId), closestMatchLead)) {
+      return separated.map((group) => ({
+        id: group.documentId,
+        label: "",
+        labelStatus: "missing",
+        unclarified: "closest_match_outside_readings",
+        confidence: confidenceOf(group),
+        payload: { documentIds: [group.documentId] },
+      }));
+    }
 
     const labelGroups: SenseLabelGroup[] = separated.map((group) => ({
       id: group.documentId,
@@ -250,7 +293,6 @@ export class SenseGroupingService {
       share: group.share,
       separation: group.separation,
     }));
-    const bestAverageSemanticScore = Math.max(0, ...separated.map((group) => group.averageSemanticScore ?? 0));
     const labelResults = await this.options.labelGateway.label({
       question: input.question,
       groups: labelGroups,
@@ -284,8 +326,8 @@ export class SenseGroupingService {
         // mix complementary and redundant groups); only the presence of any
         // exclusive/missing member suppresses tagging for the whole set.
         ...(allNonExclusive ? { relationship: label!.relationship } : {}),
-        confidence: confidenceFor(group.share, group.separation, group.averageSemanticScore, bestAverageSemanticScore),
-        payload: { documentIds: [group.documentId] },
+        confidence: confidenceOf(group),
+        payload: pickPayload(group.documentId, primaryEvidence, closestMatchLead),
       };
     });
   }
@@ -420,6 +462,41 @@ const minimumSeparation = (
   // No measurable neighbour ⇒ 0, which falls below any positive separation
   // threshold, so an unmeasurable group is dropped rather than clarified on.
   return distances.length > 0 ? Math.min(...distances) : 0;
+};
+
+/**
+ * The candidate closest in meaning to the question, when it lies in none of `documentIds` and leads
+ * the closest match among their own candidates by at least `lead`. Only semantic scores count: a
+ * keyword-only hit carries none, so it is never this match.
+ */
+const clearClosestMatchOutside = (
+  candidates: readonly RetrievedCandidate[],
+  documentIds: readonly string[],
+  lead: number,
+): RetrievedCandidate | undefined => {
+  const [closest] = semanticBestOf(candidates, 1);
+  if (!closest || documentIds.includes(closest.documentId)) {
+    return undefined;
+  }
+  const [closestInside] = semanticBestOf(candidates.filter((candidate) => documentIds.includes(candidate.documentId)), 1);
+  return closest.semanticScore - (closestInside?.semanticScore ?? 0) >= lead ? closest : undefined;
+};
+
+/**
+ * A reading's payload. A visitor who chooses it scopes the answer to its document; Radioso's own
+ * pick of it also keeps the document of the question's closest match when the reading leaves that
+ * match out by the policy's lead (`documentScopeForPick`).
+ */
+const pickPayload = (
+  documentId: string,
+  candidates: readonly RetrievedCandidate[],
+  lead: number,
+): { documentIds: string[]; pickDocumentIds?: string[] } => {
+  const closest = clearClosestMatchOutside(candidates, [documentId], lead);
+  return {
+    documentIds: [documentId],
+    ...(closest ? { pickDocumentIds: [documentId, closest.documentId] } : {}),
+  };
 };
 
 const confidenceFor = (

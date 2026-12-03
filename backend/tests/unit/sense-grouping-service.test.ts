@@ -23,6 +23,7 @@ const policy = {
   minGroupShare: 0.3,
   separationThreshold: 0.4,
   maxOptions: 4,
+  closestMatchLead: 0.05,
 };
 
 type LabelInput = {
@@ -671,6 +672,231 @@ describe("SenseGroupingService", () => {
 
     expect(embeddingReader.readChunkEmbeddings).not.toHaveBeenCalled();
     expect(labelGateway.label).not.toHaveBeenCalled();
+  });
+
+  describe("the question's closest match", () => {
+    let promptPosition = 0;
+    const scored = (chunkId: string, documentId: string, title: string, semanticScore: number) => ({
+      ...candidate({ chunkId, documentId, title, similarity: semanticScore, semanticScore }),
+      relevanceScore: semanticScore,
+      rerankPosition: promptPosition,
+      promptPosition: promptPosition++,
+      estimatedTokenCost: 120,
+    });
+    const exclusiveLabels = (labels: Readonly<Record<string, string | undefined>>) => ({
+      label: vi.fn<(input: LabelInput) => LabelOutput>(async (input) => input.groups.map((group) => ({
+        id: group.id,
+        label: labels[group.id] ?? group.id,
+        relationship: "exclusive" as const,
+      }))),
+    });
+    const evaluate = (input: {
+      detector: SenseGroupingService;
+      rankedCandidates: ReturnType<typeof scored>[];
+      question: string;
+      decisionPolicy?: { floor: number; margin: number; askMargin: number; maxOptions: number };
+    }) => evaluateRetrievalSenseClarification({
+      detector: input.detector,
+      workspaceId: "workspace-1",
+      rankedCandidates: input.rankedCandidates,
+      conversationId: "conversation-1",
+      messageId: "message-1",
+      originalQuery: input.question,
+      conversationLanguage: "en",
+      policy: input.decisionPolicy ?? { floor: 0, margin: 0.15, askMargin: 0.01, maxOptions: 4 },
+      suppressAsk: false,
+      expiresAt: new Date("2099-01-01T00:00:00.000Z"),
+    });
+
+    it("answers over every document, and traces why, when a short document that is no reading holds the clear closest match", async () => {
+      // A small knowledge base returns every chunk it has. The one-chunk hours page holds the
+      // answer and the closest match, but is too small a share of the candidates to be a reading
+      // of its own, while two longer pages each fill two places. Offering a choice between those
+      // two would scope the answer to one of them and drop the page the question is about.
+      const labelGateway = exclusiveLabels({ "doc-returns": "Returns and order changes", "doc-shipping": "Shipping" });
+      const embeddingReader = {
+        readChunkEmbeddings: vi.fn(async () => new Map([
+          ["returns-1", [1, 0]],
+          ["returns-2", [1, 0.1]],
+          ["shipping-1", [0, 1]],
+          ["shipping-2", [0.1, 1]],
+        ])),
+      };
+      const detector = new SenseGroupingService({ policy, embeddingReader, labelGateway });
+
+      const effect = await evaluate({
+        detector,
+        question: "Is your customer care team available on Saturdays? If so, at what times?",
+        rankedCandidates: [
+          scored("hours-1", "doc-hours", "Customer care and opening hours", 0.62),
+          scored("returns-1", "doc-returns", "Returns, refunds and order changes", 0.41),
+          scored("shipping-1", "doc-shipping", "Shipping policy", 0.33),
+          scored("returns-2", "doc-returns", "Returns, refunds and order changes", 0.3),
+          scored("shipping-2", "doc-shipping", "Shipping policy", 0.28),
+        ],
+      });
+
+      expect(effect).toMatchObject({ kind: "proceed" });
+      expect(effect).not.toHaveProperty("documentScope");
+      expect(effect?.stage?.outputs).toMatchObject({
+        surface: "retrieval_sense",
+        decision: "none",
+        reason: "closest_match_outside_readings",
+        candidates: [
+          expect.objectContaining({ id: "doc-returns" }),
+          expect.objectContaining({ id: "doc-shipping" }),
+        ],
+      });
+      // The readings were found and measured, and no label was asked for: nothing is offered.
+      expect(embeddingReader.readChunkEmbeddings).toHaveBeenCalledTimes(1);
+      expect(labelGateway.label).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {
+        name: "still asks when the document outside the readings matches the question only as closely as one of them",
+        faqScore: 0.711,
+        expected: "ask",
+      },
+      {
+        name: "answers over every document when the document outside the readings leads them by the policy's lead",
+        faqScore: 0.78,
+        expected: "proceed",
+      },
+    ])("$name", async ({ faqScore, expected }) => {
+      // "Which Pro plan?" has two real readings, a team plan and a personal one. A
+      // question-shaped FAQ entry that matches as closely as the team plan's own page is no
+      // reason to stop asking which plan is meant; only a clear lead is.
+      const labelGateway = exclusiveLabels({
+        "doc-pro-team": "The Pro plan for teams",
+        "doc-pro-personal": "The Pro plan for one person",
+      });
+      const embeddingReader = {
+        readChunkEmbeddings: vi.fn(async () => new Map([
+          ["team-1", [1, 0]],
+          ["team-2", [1, 0.1]],
+          ["personal-1", [0, 1]],
+          ["personal-2", [0.1, 1]],
+        ])),
+      };
+      const detector = new SenseGroupingService({ policy, embeddingReader, labelGateway });
+
+      const effect = await evaluate({
+        detector,
+        question: "How much is the Pro plan?",
+        rankedCandidates: [
+          scored("faq-1", "doc-faq", "Plans FAQ", faqScore),
+          scored("team-1", "doc-pro-team", "Pro for teams", 0.71),
+          scored("personal-1", "doc-pro-personal", "Pro for one person", 0.705),
+          scored("team-2", "doc-pro-team", "Pro for teams", 0.52),
+          scored("personal-2", "doc-pro-personal", "Pro for one person", 0.52),
+        ],
+      });
+
+      expect(effect?.kind).toBe(expected);
+      if (expected === "ask") {
+        expect(effect).toMatchObject({
+          candidates: [
+            expect.objectContaining({ id: "doc-pro-team" }),
+            expect.objectContaining({ id: "doc-pro-personal" }),
+          ],
+        });
+        expect(labelGateway.label).toHaveBeenCalledTimes(1);
+      } else {
+        expect(effect?.stage?.outputs).toMatchObject({ decision: "none", reason: "closest_match_outside_readings" });
+        expect(labelGateway.label).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each([
+      {
+        name: "an offer",
+        labels: { "doc-returns": "Returning an item", "doc-hours": "Customer care hours" },
+        decisionPolicy: { floor: 0, margin: 0.15, askMargin: 0.01, maxOptions: 4 },
+        expected: { kind: "offer", decision: "offered" },
+      },
+      {
+        name: "an auto-pick",
+        labels: { "doc-returns": "Returning an item", "doc-hours": "Customer care hours" },
+        decisionPolicy: { floor: 0, margin: 0.1, askMargin: 0.01, maxOptions: 4 },
+        expected: { kind: "proceed", decision: "auto_picked" },
+      },
+      {
+        name: "a pick on missing labels",
+        labels: {},
+        decisionPolicy: { floor: 0, margin: 0.15, askMargin: 0.01, maxOptions: 4 },
+        expected: { kind: "proceed", decision: "auto_picked" },
+      },
+    ])("keeps the closest match's document in the answer when $name takes a longer reading", async ({ labels, decisionPolicy, expected }) => {
+      // The hours page is a reading, and its first chunk is the question's closest match by a
+      // clear lead. The returns page fills more places, so the confidence pick goes its way;
+      // scoping the answer to the returns page alone would drop the page that answers.
+      const labelGateway = Object.keys(labels).length > 0
+        ? exclusiveLabels(labels)
+        : { label: vi.fn<(input: LabelInput) => LabelOutput>(async () => []) };
+      const embeddingReader = {
+        readChunkEmbeddings: vi.fn(async () => new Map([
+          ["hours-1", [0, 1]],
+          ["hours-2", [0.1, 1]],
+          ["hours-3", [0, 0.9]],
+          ["returns-1", [1, 0]],
+          ["returns-2", [1, 0.1]],
+          ["returns-3", [0.9, 0]],
+          ["returns-4", [1, 0.05]],
+          ["returns-5", [0.95, 0]],
+        ])),
+      };
+      const detector = new SenseGroupingService({ policy, embeddingReader, labelGateway });
+
+      const effect = await evaluate({
+        detector,
+        decisionPolicy,
+        question: "When can I reach customer care about a return?",
+        rankedCandidates: [
+          scored("hours-1", "doc-hours", "Customer care and opening hours", 0.62),
+          scored("returns-1", "doc-returns", "Returns and refunds", 0.45),
+          scored("returns-2", "doc-returns", "Returns and refunds", 0.42),
+          scored("returns-3", "doc-returns", "Returns and refunds", 0.4),
+          scored("returns-4", "doc-returns", "Returns and refunds", 0.38),
+          scored("returns-5", "doc-returns", "Returns and refunds", 0.35),
+          scored("hours-2", "doc-hours", "Customer care and opening hours", 0.25),
+          scored("hours-3", "doc-hours", "Customer care and opening hours", 0.22),
+        ],
+      });
+
+      expect(effect?.kind).toBe(expected.kind);
+      expect(effect?.stage?.outputs).toMatchObject({ decision: expected.decision, chosenCandidateId: "doc-returns" });
+      expect(effect && "documentScope" in effect ? effect.documentScope : undefined).toEqual(["doc-returns", "doc-hours"]);
+    });
+
+    it("scopes a pick to its own document when that document holds a match about as close as any", async () => {
+      const labelGateway = exclusiveLabels({ "doc-returns": "Returning an item", "doc-hours": "Customer care hours" });
+      const embeddingReader = {
+        readChunkEmbeddings: vi.fn(async () => new Map([
+          ["hours-1", [0, 1]],
+          ["hours-2", [0.1, 1]],
+          ["returns-1", [1, 0]],
+          ["returns-2", [1, 0.1]],
+          ["returns-3", [0.9, 0]],
+        ])),
+      };
+      const detector = new SenseGroupingService({ policy, embeddingReader, labelGateway });
+
+      const effect = await evaluate({
+        detector,
+        decisionPolicy: { floor: 0, margin: 0.1, askMargin: 0.01, maxOptions: 4 },
+        question: "When can I reach customer care about a return?",
+        rankedCandidates: [
+          scored("hours-1", "doc-hours", "Customer care and opening hours", 0.62),
+          scored("returns-1", "doc-returns", "Returns and refunds", 0.6),
+          scored("returns-2", "doc-returns", "Returns and refunds", 0.58),
+          scored("returns-3", "doc-returns", "Returns and refunds", 0.55),
+          scored("hours-2", "doc-hours", "Customer care and opening hours", 0.3),
+        ],
+      });
+
+      expect(effect).toMatchObject({ kind: "proceed", documentScope: ["doc-returns"] });
+    });
   });
 
   it("marks missing LLM labels without falling back to document titles", async () => {
@@ -1349,6 +1575,18 @@ describe("phraseRetrievalSenseAsk", () => {
     });
     expect(result.kind).toBe("fallback");
     expect(result.kind === "fallback" && result.documentScope).toEqual(["doc-left"]);
+  });
+
+  it("keeps the closest match's document in the answer when it falls back to a reading that leaves it out", async () => {
+    const result = await phraseRetrievalSenseAsk({
+      candidates: [
+        { ...presentable[0], payload: { documentIds: ["doc-left"], pickDocumentIds: ["doc-left", "doc-faq"] } },
+        presentable[1],
+      ],
+      askStage,
+      phraseQuestion: async () => "Posture practice",
+    });
+    expect(result.kind === "fallback" && result.documentScope).toEqual(["doc-left", "doc-faq"]);
   });
 
   it("falls back when fewer than two options survive the presentable guard", async () => {

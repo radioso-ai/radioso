@@ -46,15 +46,15 @@ type DocumentFileImageReader = (input: ExtractDocumentImagesInput) => Promise<Ex
  * Bounds on reading one file's pictures: the pictures a file's document records; the decodes a PDF
  * may spend on them; the embedded bytes one capture run holds at once before re-encoding them (the
  * pictures past them are listed by key and wait for the next run), small enough that a 10 MiB PDF
- * of 500 photographs is captured within a 512 MiB worker; and a PDF's share of the run's 150
- * seconds, enough to list a long manual's photographs on one vCPU.
+ * of 50 photographs is captured within a 512 MiB worker; and a PDF's share of the run's 150
+ * seconds, enough to list the at most 200 pictures it decodes on one vCPU.
  */
 const READ_LIMITS = {
   maxImages: MAX_FILE_IMAGES,
   minShortSidePx: MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX,
   maxImagesExamined: MAX_FILE_IMAGES * 2,
   maxTotalBytes: 32 * 1024 * 1024,
-  timeBudgetMs: 90_000,
+  timeBudgetMs: 45_000,
 } as const;
 
 /** The kind of upload a document is, when its type carries pictures: null for any other document. */

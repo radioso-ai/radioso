@@ -2082,7 +2082,7 @@ Primary internals:
   `frontend/components/dashboard/documents/document-images-list.tsx`
 - Document images (brief under "Document Images" in the module README):
   `domain/documentImageCandidates.ts` (which candidates a document keeps, placed
-  in its stored text, and `imageLimitWalk`/`imageLimitPlaces`, the 500-picture walk capture, the
+  in its stored text, and `imageLimitWalk`/`imageLimitPlaces`, the 50-picture walk capture, the
   listing's `over_limit` and the queue all share),
   `services/documentImageCaptureQueue.ts` (records them,
   queues the `images` follow-up job, gives a new upload revision's skipped

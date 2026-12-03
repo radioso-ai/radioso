@@ -131,15 +131,15 @@ describe("placeDocumentImages", () => {
   describe("pictures embedded in an uploaded file", () => {
     const key = embeddedImageSource("ab".repeat(32));
 
-    it("keeps up to a thousand of the file's own pictures, twice the five hundred a document keeps, so the ones past the limit are listed", () => {
-      const candidates = Array.from({ length: 1_001 }, (_value, index) => ({
+    it("keeps up to a hundred of the file's own pictures, twice the fifty a document keeps, so the ones past the limit are listed", () => {
+      const candidates = Array.from({ length: 101 }, (_value, index) => ({
         sourceUrl: embeddedImageSource(index.toString(16).padStart(64, "0")), role: "inline" as const, textOffset: 0,
       }));
 
       const placed = placeDocumentImages({ content: CONTENT, storedText: CONTENT, candidates, embedded: true });
 
-      expect(placed).toHaveLength(1_000);
-      expect(placed.at(-1)).toMatchObject({ sourceUrl: candidates[999]?.sourceUrl, position: 999 });
+      expect(placed).toHaveLength(100);
+      expect(placed.at(-1)).toMatchObject({ sourceUrl: candidates[99]?.sourceUrl, position: 99 });
     });
 
     it("keeps an uploaded file's linked addresses to the twenty-four a page keeps, its own pictures counted apart", () => {
@@ -207,12 +207,12 @@ describe("placeDocumentImages", () => {
 
 describe("the per-document image limit", () => {
   /** The pictures a document keeps. */
-  const KEPT = 500;
+  const KEPT = 50;
   const imagesWith = (statuses: Array<"pending" | "stored" | "skipped">) =>
     statuses.map((status, position) => ({ id: `image-${position}`, position, status }));
   const times = <T>(count: number, value: T): T[] => Array.from({ length: count }, () => value);
 
-  it("keeps five hundred pictures per document: the next pending one is fetched below the limit and over it once five hundred are stored", () => {
+  it("keeps fifty pictures per document: the next pending one is fetched below the limit and over it once fifty are stored", () => {
     expect(listedImageStatuses(imagesWith([...times(KEPT - 1, "stored" as const), "pending"])).at(-1)?.status).toBe("pending");
     expect(hasPendingKeptImage(imagesWith([...times(KEPT - 1, "stored" as const), "pending"]))).toBe(true);
     expect(listedImageStatuses(imagesWith([...times(KEPT, "stored" as const), "pending"])).at(-1)?.status).toBe("over_limit");

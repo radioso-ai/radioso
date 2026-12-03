@@ -197,8 +197,8 @@ describe("DocumentImageCaptureService", () => {
     expect(captured("reused")).toBe(true);
   });
 
-  it("keeps at most five hundred images per document, in document order, without fetching the rest, and lists those as over the limit", async () => {
-    const urls = Array.from({ length: 502 }, (_value, index) => `https://cdn.shop.example/g${index}.png`);
+  it("keeps at most fifty images per document, in document order, without fetching the rest, and lists those as over the limit", async () => {
+    const urls = Array.from({ length: 52 }, (_value, index) => `https://cdn.shop.example/g${index}.png`);
     const { service, rows, asked, seed, captured } = setup({
       responses: Object.fromEntries(urls.map((url) => [url, fetched(ridge)])), encodeImage: quickEncoder,
     });
@@ -206,16 +206,16 @@ describe("DocumentImageCaptureService", () => {
 
     await expect(service.capture(job(), { lastAttempt: false })).resolves.toBe("completed");
 
-    expect(rows.forDocument(DOCUMENT_ID).filter((row) => row.status === "stored")).toHaveLength(500);
-    expect(rows.byUrl(urls[500] ?? "")?.status).toBe("pending");
-    expect(asked.map((entry) => entry.url)).toEqual(urls.slice(0, 500));
+    expect(rows.forDocument(DOCUMENT_ID).filter((row) => row.status === "stored")).toHaveLength(50);
+    expect(rows.byUrl(urls[50] ?? "")?.status).toBe("pending");
+    expect(asked.map((entry) => entry.url)).toEqual(urls.slice(0, 50));
     const listed = await rows.listForDocument({ workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, sharedDocumentCountLimit: 6 });
-    expect(listed.map((image) => image.status)).toEqual([...times(500, "stored"), "over_limit", "over_limit"]);
+    expect(listed.map((image) => image.status)).toEqual([...times(50, "stored"), "over_limit", "over_limit"]);
     expect(captured("over_limit", "crawler_inline")).toBe(true);
   });
 
-  it("lists as pending, and fetches, the pictures past the five hundredth while the ones before them still wait", async () => {
-    const urls = Array.from({ length: 502 }, (_value, index) => `https://cdn.shop.example/m${index + 1}.png`);
+  it("lists as pending, and fetches, the pictures past the fiftieth while the ones before them still wait", async () => {
+    const urls = Array.from({ length: 52 }, (_value, index) => `https://cdn.shop.example/m${index + 1}.png`);
     const responses: Record<string, PublicBytesFetchResult> = Object.fromEntries(urls.map((url, index) => [url,
       index < 2 ? { kind: "failed", reason: "timeout" } : index < 7 ? { kind: "not_modified", url } : fetched(ridge)]));
     const { service, rows, seed } = setup({ responses, encodeImage: quickEncoder });
@@ -229,7 +229,7 @@ describe("DocumentImageCaptureService", () => {
 
     await service.capture(job(), { lastAttempt: false });
 
-    expect(await listed()).toEqual(["pending", "pending", ...times(500, "stored")]);
+    expect(await listed()).toEqual(["pending", "pending", ...times(50, "stored")]);
   });
 
   it("leaves a page's picture that timed out pending for the next sync, even on the job's last attempt", async () => {

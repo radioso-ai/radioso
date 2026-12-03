@@ -245,26 +245,20 @@ describe("ModelEmailReplyCompleteness", () => {
     expect(prompt).toContain("sends the customer elsewhere to get it done");
   });
 
-  it("reads what customers say they will do themselves as asking how, answered by a reply that tells them", async () => {
-    // "I'd like to return it. How long do I have to send it back?" asks nothing only the business can
-    // do: the customer sends the item back. A reply that gives the return window answers the mail, so
-    // reading the wish as a request the reply left undone would hold every such answer. Only a step
-    // the business has to take first, as its passages describe it, is a request for something done.
-    const model = stubModel(JSON.stringify({ completeness: "complete", unanswered_asks: 0 }));
+  it("reads a stated wish as an ask that is self-service only where the passages show the customer completes it alone", async () => {
+    // The check sees only the passages the reply drew on, so a wish whose steps they do not show
+    // reads as a request for the business to act and holds the reply. The behaviour is the model's;
+    // the held cases in the email behaviour suite are its evidence.
+    const model = stubModel(JSON.stringify({ completeness: "not_answered", unanswered_asks: 1 }));
     const { check } = completeness(model, {
-      messages: [{ author: "customer", text: "I bought a teapot last week and I'd like to return it. It's unused. How long do I have to send it back?" }],
+      messages: [{ author: "customer", text: "I want to return order #4411, it doesn't fit." }],
     });
 
-    await check.assess({
-      ...subject,
-      draft: { text: "You can return teaware within 30 days of delivery if it is unused and in its original packaging.", presentation: {} },
-    });
+    await check.assess({ ...subject, draft: { text: "Items can be returned within 30 days of delivery.", presentation: {} } });
 
     const prompt = (model.requests[0]?.prompt ?? "").replace(/\s+/gu, " ");
-    expect(prompt).toContain("What customers say they want to do themselves, such as return an item they bought, is background to the questions they ask about doing it");
-    expect(prompt).toContain("An ask for something to be done is a request for something only the business can do");
-    expect(prompt).toContain("A wish customers carry out themselves, such as returning an item they bought by sending it back, is no such request");
-    expect(prompt).toContain("Where `context` shows that the business has to act first, such as by issuing a return label, that step is an ask for something to be done");
+    expect(prompt).toContain("A stated wish is always an ask, never background");
+    expect(prompt).toContain("A stated wish is self-service only when `context` shows that the customer completes it on their own");
   });
 
   /** The input the completeness check sent the model, parsed from its envelope. */

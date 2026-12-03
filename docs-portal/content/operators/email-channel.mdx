@@ -65,7 +65,7 @@ Sending or discarding never takes the conversation over — it stays with the ag
 
 Once a mailbox's drafts have earned your trust, you can let the agent send the easy ones itself. On an `auto` mailbox the agent drafts exactly as in `draft` mode, and a reply goes straight to the customer only when the turn is grounded in your documents, answers the whole question, asks for no person, and needed no action that couldn't run. It's sent with `Auto-Submitted: auto-generated` and the usual delivery states.
 
-Replies are sent automatically only when they answer everything asked. Right before a reply would go out, a check reads the customer's email and the draft reply together; one that leaves any part of the question unanswered waits for you instead, labelled Partly answered or Not answered so you know what's missing.
+Replies are sent automatically only when they answer everything asked. Right before a reply would go out, a check reads the customer's unanswered email, the draft reply, and the passages from your documents that the reply drew on. Those passages are all it knows about your business, so when they don't settle whether an ask is answered, the ask counts as unanswered. A reply that leaves any part of the question unanswered waits for you instead, labelled Partly answered or Not answered so you know what's missing.
 
 To turn it on, choose **Automatic** under the mailbox's **Mode**. The card asks you to confirm, naming the limit it runs within and what happens to drafts already waiting — "The agent sends grounded replies on its own, up to 3 per thread until an operator replies. Applies to new mail only; pending drafts are discarded." Nothing switches to automatic without that confirmation. Through the API, send `"autoOptIn": true` alongside `"engagementMode": "auto"`; without it the change is refused with `auto_opt_in_required`. The switch applies to mail that arrives afterwards.
 
@@ -75,7 +75,7 @@ Before you switch, run the mailbox in `draft` long enough to read real drafts, a
 
 - a partial answer, no matching documents, an out-of-scope question, or a request for a person;
 - an answer that depended on an action that didn't run;
-- an answer the completeness check found left part of the question unanswered, including a request for something only you can do, such as cancelling an order, that the reply only explains the policy for or sends the customer elsewhere to get done. Something customers do themselves, such as sending back an item they bought, counts as answered when the reply tells them how or what they asked about it, unless your documents say you have to act first, such as by issuing a return label;
+- an answer the completeness check found left part of the question unanswered. A request for you to act, such as cancelling an order, refunding, exchanging an item, or issuing a return label, counts as answered only when the reply says it's done, however the customer words it and in any language; a reply that explains the policy or sends the customer to write to someone leaves it unanswered. Something the customer wants to do themselves, such as returning an item, counts as answered only when the passages the reply drew on show the customer can do it without you, and the reply gives them the steps. Anything else they want done waits like a request for you to act;
 - a thread that has used up its send budget;
 - a mailbox whose sending domain isn't verified.
 

@@ -3,8 +3,14 @@
 ## Returns
 
 - Unopened tea can be returned within 30 days of delivery. For food-safety reasons we cannot take back tea once its seal is broken.
-- Teaware can be returned within 30 days of delivery if it is unused and in its original packaging.
+- Teaware, such as teapots and cups, can be returned within 30 days of delivery if it is unused and in its original packaging.
 - The customer pays for return shipping, unless the item arrived damaged or we sent the wrong item.
+
+To return tea or teaware, send it with any parcel service to Fernhill Tea Co. Returns, Lagerweg 8, 1110 Vienna, Austria, with a note of your order number inside the parcel. You do not need to contact us first: we refund the item once it arrives.
+
+Electric kettles and other electrical appliances can be returned within 30 days of delivery too, but only with a prepaid return label that our customer care team issues for that order. Write to us with your order number and a team member emails you the label. We cannot accept an appliance parcel sent without one.
+
+We do not exchange items. To get a different item, return the one you have and place a new order.
 
 ## Refunds
 

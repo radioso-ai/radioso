@@ -47,6 +47,8 @@ export interface DocumentImageCaptureStage {
   sweepReleased(): Promise<void>;
   /** Queues capture again for uploads with pictures still to capture and no job to capture them; returns how many. */
   requeueAwaitingUploads(): Promise<number>;
+  /** After an `images` job fails terminally: skips the document's pictures still pending, so none waits for a job that will not run. */
+  settleAfterFailure(job: DocumentProcessingJobRecord): Promise<void>;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
@@ -627,6 +629,7 @@ export class DocumentProcessingWorker {
         if (!stillProcessing) {
           return;
         }
+        if (job.kind === "images") await this.imageCapture?.settleAfterFailure(job);
         if (job.kind === "embedding_profile") {
           if (!terminalProfileFailureKind) {
             throw new Error(

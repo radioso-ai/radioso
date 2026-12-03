@@ -131,6 +131,12 @@ export class InMemoryDocumentImageRows implements DocumentImageCandidateWriter, 
     return this.clear(id, "pending");
   }
 
+  async skipPending(input: { workspaceId: string; documentId: string; ids: readonly string[] }): Promise<void> {
+    for (const row of this.forDocument(input.documentId)) {
+      if (row.workspaceId === input.workspaceId && row.status === "pending" && input.ids.includes(row.id)) row.status = "skipped";
+    }
+  }
+
   async resetSkipped(input: { workspaceId: string; documentId: string }): Promise<void> {
     for (const row of this.forDocument(input.documentId)) {
       if (row.workspaceId === input.workspaceId && row.status === "skipped") row.status = "pending";

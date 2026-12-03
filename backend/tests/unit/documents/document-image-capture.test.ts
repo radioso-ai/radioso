@@ -61,7 +61,7 @@ const fetched = (bytes: Buffer, etag?: string): PublicBytesFetchResult =>
 
 const setup = (options: {
   responses: Record<string, PublicBytesFetchResult>;
-  document?: { revision: number; metadata?: Record<string, unknown> } | null;
+  document?: { revision: number; metadata?: Record<string, unknown>; sourceKind?: string; sourceFilename?: string; sourceMimeType?: string } | null;
   chunks?: Array<{ id: string; startOffset: number; endOffset: number }>;
   encodeImage?: DocumentImageEncoder;
 }) => {
@@ -240,6 +240,72 @@ describe("DocumentImageCaptureService", () => {
     await expect(service.capture(job({ attemptCount: 3 }), { lastAttempt: true })).resolves.toBe("completed");
 
     expect(rows.rows.get(slow.id)?.status).toBe("pending");
+  });
+
+  it("fetches a page's picture that timed out again on the page's next sync", async () => {
+    const url = "https://cdn.shop.example/slow.jpg";
+    const responses: Record<string, PublicBytesFetchResult> = { [url]: { kind: "failed", reason: "timeout" } };
+    const { service, rows, seed, asked } = setup({ responses });
+    const slow = seed(url, "primary");
+
+    await service.capture(job(), { lastAttempt: false });
+    expect(rows.rows.get(slow.id)?.status).toBe("pending");
+
+    await rows.recordCandidates({
+      workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID,
+      images: [{ sourceUrl: url, role: "primary", alt: "", caption: null, position: 0, textOffset: null }],
+    });
+    responses[url] = fetched(ridge);
+    await service.capture(job(), { lastAttempt: false });
+    expect(asked).toHaveLength(2);
+    expect(rows.rows.get(slow.id)?.status).toBe("stored");
+  });
+
+  describe("settling a failed capture job", () => {
+    const upload = { revision: 3, sourceKind: "uploaded_file", sourceFilename: "field-guide.pdf", sourceMimeType: "application/pdf" };
+
+    it("skips an upload's pending pictures, counted out of attempts, leaving stored and skipped ones and a newer revision alone", async () => {
+      const { service, rows, seed, captured } = setup({ responses: {}, document: upload });
+      const pending = seed("embedded:a", "inline", { position: 0 });
+      const stored = seed("embedded:b", "inline", { position: 1, status: "stored", width: 800, height: 600, sha256: "x", renditions: [{ bucket: "b", objectPath: "p", generation: null, width: 320, height: 240, sizeBytes: 10 }] });
+      const refused = seed("embedded:c", "inline", { position: 2, status: "skipped" });
+
+      await service.settleAfterFailure(job({ documentRevision: 9 }));
+      expect(rows.rows.get(pending.id)?.status).toBe("pending");
+      await service.settleAfterFailure(job({ attemptCount: 3 }));
+
+      expect(rows.rows.get(pending.id)?.status).toBe("skipped");
+      expect(rows.rows.get(stored.id)?.status).toBe("stored");
+      expect(rows.rows.get(refused.id)?.status).toBe("skipped");
+      expect(captured("out_of_attempts", "pdf")).toBe(true);
+    });
+
+    it("leaves a page's pending pictures pending for its next sync", async () => {
+      const { service, rows, seed } = setup({ responses: {} });
+      const pending = seed("https://cdn.shop.example/a.jpg", "primary");
+
+      await service.settleAfterFailure(job({ attemptCount: 3 }));
+
+      expect(rows.rows.get(pending.id)?.status).toBe("pending");
+    });
+
+    it("never touches a picture the live run stored between the read and the settle, nor deletes its copies", async () => {
+      const { service, rows, storage, seed } = setup({ responses: {}, document: upload });
+      const racing = seed("embedded:a", "inline", { position: 0 });
+      const copy = await storage.upload({ workspaceId: WORKSPACE_ID, documentId: "copy", folder: "documents", filename: "image.webp", mimeType: "image/webp", buffer: Buffer.from("webp") });
+      const read = rows.listForCapture.bind(rows);
+      rows.listForCapture = async (input) => {
+        const listed = await read(input);
+        await rows.markStored({ id: racing.id, chunkId: null, width: 800, height: 600, sha256: "s", sourceEtag: null, renditions: [{ ...copy, generation: copy.generation ?? null, width: 320, height: 240 }] });
+        return listed;
+      };
+
+      await service.settleAfterFailure(job({ attemptCount: 3 }));
+
+      expect(rows.rows.get(racing.id)).toMatchObject({ status: "stored" });
+      expect(rows.rows.get(racing.id)?.renditions).toHaveLength(1);
+      expect(storage.objects.size).toBe(1);
+    });
   });
 
   it("does nothing for a document that is gone or has moved to a newer revision", async () => {

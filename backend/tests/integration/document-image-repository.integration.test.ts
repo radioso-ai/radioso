@@ -440,6 +440,19 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     expect(untouched).toMatchObject({ id: otherSkipped, status: "skipped" });
   });
 
+  it("skips only the pending rows it is given, in one update, and never touches a stored one", async () => {
+    const pending = await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 0, sourceUrl: "embedded:a" });
+    const racing = await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 1, sourceUrl: "embedded:b" });
+    const other = await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 2, sourceUrl: "embedded:c" });
+    await repository.markStored({ id: racing, chunkId, width: 800, height: 600, sha256: "sha-b", sourceEtag: null, renditions: [rendition(320)] });
+
+    await repository.skipPending({ workspaceId, documentId, ids: [pending, racing] });
+
+    const rows = await repository.listForCapture({ workspaceId, documentId });
+    expect(rows.map((row) => [row.id, row.status])).toEqual([[pending, "skipped"], [racing, "stored"], [other, "pending"]]);
+    expect(rows[1]?.renditions).toHaveLength(1);
+  });
+
   it("never stores or re-anchors an image its document released, and sends a released one it could not sweep to the back", async () => {
     const released = await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 0, sourceUrl: "https://shop.example/a.jpg" });
     const later = await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 1, sourceUrl: "https://shop.example/b.jpg" });

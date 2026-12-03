@@ -112,6 +112,7 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
       afterRevisionPublished: (job) => queue.afterRevisionPublished(job),
       sweepReleased: () => capture.sweepReleased(),
       requeueAwaitingUploads: () => queue.requeueAwaitingUploads(),
+      settleAfterFailure: (failed) => capture.settleAfterFailure(failed),
     },
   );
   let guide: Buffer;

@@ -89,7 +89,7 @@ imports from `services/` or `infra/`.
   `primary` image is the one its metadata names; an `inline` one sits in its text,
   anchored to a chunk. A row is `pending` until its renditions, re-encoded at each
   of `DOCUMENT_IMAGE_RENDITION_WIDTHS`, are written, then `stored`; `skipped` is
-  one capture will not keep. `listForDocument` lists a pending row met once 500
+  one capture will not keep. `listForDocument` lists a pending row met once 50
   stored ones come before it as `over_limit` (`listedImageStatuses`), so a
   listed `pending` is always one capture will fetch. Only stored rows of a live
   document are read.
@@ -208,7 +208,17 @@ Ingestion records the images a document's content names; the worker captures the
   never fails the job. `recordCandidates` writes only the rows whose role,
   place, alt text or caption changed, since a file read run after run names its
   pictures as it did.
-- A page's pending image waits for the next sync. An upload has none, so when a
+- A page's picture that failed to fetch waits, pending, for the page's next
+  sync (on a source with no schedule, the next manual sync); a page's skipped
+  pictures are not reset by a sync. A job that fails terminally never reaches
+  its own settling step, for instance a worker that dies on the last attempt so
+  that `releaseOrFailExpiredClaim` reports the claim exhausted:
+  `failJobTerminally` calls `DocumentImageCaptureStage.settleAfterFailure`,
+  which skips an upload's `unfinishedKeptImages` (outcome `out_of_attempts`) in
+  one update fenced on `status = 'pending'` (`skipPending`), so a picture a live
+  run stored meanwhile is never touched; reprocessing the upload tries them
+  again. A page's pending pictures stay pending for its next sync. Skipped rows
+  carry no stored reason; the outcome is the counter label and the log line. An upload has no next sync, so when a
   run leaves one of the images its document keeps pending
   (`unfinishedKeptImages`: past the read's 32 MB, a timeout, a busy codec, a
   file it could not read, or the 150 s budget), capture answers `continue` if

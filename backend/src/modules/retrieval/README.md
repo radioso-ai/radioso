@@ -179,7 +179,11 @@ imports from `services/` or `infra/`.
   continuation chunk opens with the table's header and separator lines. A
   continuation chunk's `content` is therefore not a slice of the document; its
   `startOffset`/`endOffset` are the real span of its rows, which is what
-  `anchorChunk` and enrichment ranges read.
+  `anchorChunk` and enrichment ranges read. Both of those files read fenced
+  code through `domain/chunking/codeFences.ts`, which follows fences at the top
+  level and inside blockquotes: a quoted fence closes on a matching closer
+  (same character, at least as long) at its own quote depth, or when its quote
+  ends, and pipe lines inside a fence are code, never a table.
   Recursive and semantic go through `infra/chonkieChunkingProvider.ts`.
   `domain/documentAttributes.ts` reads the front matter or leading
   `Label: value` block a document opens with, by structure only, and reports a

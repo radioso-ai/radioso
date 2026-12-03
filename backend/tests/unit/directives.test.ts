@@ -12,6 +12,12 @@ import {
   type DirectiveMatch,
   type DirectiveMatcherPort,
 } from "../../src/modules/directives/public.js";
+import {
+  buildAssistantReplyPrompt,
+  buildSkillResultReplyPrompt,
+} from "../../src/modules/chat/services/assistantReplyPromptBuilder.js";
+import { CHAT_TURN_ROUTE } from "../../src/shared/domain/chatTurnRoute.js";
+import { loadPromptTemplate } from "../../src/shared/infra/prompts/promptLoader.js";
 
 const directive = (overrides: Partial<Directive> & Pick<Directive, "name" | "action">): Directive => ({
   condition: { kind: "always" },
@@ -235,15 +241,41 @@ describe("DirectiveSteeringService", () => {
 });
 
 describe("default answer directives", () => {
-  it("leaves a procedure's steps and a table's rows to the answer layout instead of trimming them", () => {
+  it("defers lists, tables, and length to the grounded answer's Layout section", () => {
     // The question's shape picks the layout (`retrieval.answer`'s prompt_assembly clause); an
-    // always-on rule that forbids tables or asks for short paragraphs cut a procedure, its
-    // settings table, and its part numbers down to two sentences.
-    expect(conciseReadableFormattingDirective.action).not.toMatch(/short paragraphs/i);
-    expect(conciseReadableFormattingDirective.action).not.toMatch(/tables/i);
+    // always-on rule that forbade tables or asked for short paragraphs over it cut a procedure,
+    // its settings table, and its part numbers down to two sentences.
+    expect(conciseReadableFormattingDirective.action).toMatch(
+      /When your instructions include a Layout section, follow it for lists, tables, and length\./,
+    );
+    for (const layout of ["written", "procedure", "procedure-without-tables", "spoken"]) {
+      expect(loadPromptTemplate(`retrieval/answer-layout-${layout}.md`)).toMatch(/^Layout$/m);
+    }
     // Still how the answer reads, never what it says: a built-in that asks for content
     // outranks an authored directive that withholds it (#1743).
     expect(conciseReadableFormattingDirective.action).not.toMatch(/\b(every|all)\b/i);
+  });
+
+  it("keeps short paragraphs and no tables, unless a comparison is asked for, on a reply with no Layout section", () => {
+    const steering = [directiveToSteeringRule({
+      directive: conciseReadableFormattingDirective,
+      selectionMode: "deterministic",
+      selectionReason: "always",
+    })];
+    const reply = { answerInstructionBlock: "", history: [], query: "Can I change my plan?", steering };
+    // A direct reply, a reply from a skill's result, and a routine step's reply carry no layout.
+    const prompts = [
+      buildAssistantReplyPrompt({ route: CHAT_TURN_ROUTE.DIRECT, ...reply }),
+      buildSkillResultReplyPrompt({ route: CHAT_TURN_ROUTE.RETRIEVAL, ...reply }, "Plan changes take effect next month."),
+      loadPromptTemplate("chat/routine-step-reply.md"),
+    ];
+
+    for (const prompt of prompts) {
+      expect(prompt).not.toMatch(/^Layout$/m);
+    }
+    for (const prompt of prompts.slice(0, 2)) {
+      expect(prompt).toContain("Otherwise prefer short paragraphs, and do not use tables unless the user asks for a comparison.");
+    }
   });
 
   it("preserves the extracted formatting and link behavior from answer prompts", () => {

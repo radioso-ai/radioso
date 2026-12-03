@@ -526,6 +526,11 @@
       "status": "pass",
       "passRate": 1,
       "samples": 3
+    },
+    "retrieval-answers-from-the-named-case": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
     }
   }
 }

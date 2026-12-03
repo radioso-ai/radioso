@@ -100,6 +100,10 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT",
   },
   {
+    source: "routine-next-step-held-slot-returns.md",
+    exportName: "DEFAULT_ROUTINE_NEXT_STEP_HELD_SLOT_RETURNS_PROMPT",
+  },
+  {
     source: "routine-next-step-earlier-slots.md",
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT",
   },

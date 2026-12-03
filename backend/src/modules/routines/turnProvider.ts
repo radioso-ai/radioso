@@ -525,6 +525,7 @@ export const createRoutineTurnProvider = (
         promptTemplate: loadPromptTemplate("chat/routine-next-step.md"),
         slotsPromptTemplate: loadPromptTemplate("chat/routine-next-step-slots.md"),
         filledSlotsPromptTemplate: loadPromptTemplate("chat/routine-next-step-filled-slots.md"),
+        heldSlotReturnsPromptTemplate: loadPromptTemplate("chat/routine-next-step-held-slot-returns.md"),
         dateRulePromptTemplate: loadPromptTemplate("chat/routine-next-step-date-rule.md"),
         itemRulePromptTemplate: loadPromptTemplate("chat/routine-next-step-item-rule.md"),
         earlierSlotsPromptTemplate: loadPromptTemplate("chat/routine-next-step-earlier-slots.md"),

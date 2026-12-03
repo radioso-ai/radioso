@@ -1094,7 +1094,7 @@ export interface ConversationRoutineNextStepSelector {
     skillResult?: RoutineSkillResult;
     /** False when the message is a structured call that states no slot values: only the exit is kept. */
     messageStatesSlotValues?: boolean;
-  } & RoutineConsentSelectorInput): Promise<RoutineNextStepDecision>;
+  } & RoutineConsentSelectorInput & Pick<ConversationRoutineResumeInput, "activationTurn">): Promise<RoutineNextStepDecision>;
 }
 
 /**

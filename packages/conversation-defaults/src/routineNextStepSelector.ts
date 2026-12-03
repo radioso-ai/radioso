@@ -24,6 +24,7 @@ import {
   DEFAULT_ROUTINE_NEXT_STEP_DATE_RULE_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT,
+  DEFAULT_ROUTINE_NEXT_STEP_HELD_SLOT_RETURNS_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_SLOT_FALLBACK_PROMPT,
@@ -102,6 +103,8 @@ const shownItemLines = (routine: Routine, step: RoutineStep, turn: TurnContext):
 interface SlotRuleTemplates {
   slots: string;
   filledSlots: string;
+  /** When a held slot is returned; left out on the turn that starts the routine. */
+  heldSlotReturns: string;
   dateRule: string;
   /** How an `item` slot is read from text (#1763): only an item the assistant listed by name. */
   itemRule: string;
@@ -119,21 +122,44 @@ const dateRule = (today: LocalDate, template: string): string =>
     time_zone: today.timeZone,
   });
 
-/** Per-value character bound for a held value the selector reads, the ellipsis included. */
+/** Per-value character bound for a held value the selector reads, the cut marker included. */
 const MAX_HELD_VALUE_CHARS = 200;
+const CUT_MARKER = "…";
+
+const collapsedText = (text: string): string => text.replace(/\s+/gu, " ").trim();
 
 // An item reads as its title, as every reader of a held item does.
-const heldValueText = (held: unknown): string => {
+const heldText = (held: unknown): string => {
   const value = readableSlotValue(held);
-  const text = (typeof value === "string" ? value : JSON.stringify(value) ?? String(value)).replace(/\s+/gu, " ").trim();
-  return JSON.stringify(text.length > MAX_HELD_VALUE_CHARS ? `${text.slice(0, MAX_HELD_VALUE_CHARS - 1)}…` : text);
+  return collapsedText(typeof value === "string" ? value : JSON.stringify(value) ?? String(value));
+};
+
+const heldValueText = (held: unknown): string => {
+  const text = heldText(held);
+  return JSON.stringify(text.length > MAX_HELD_VALUE_CHARS ? `${text.slice(0, MAX_HELD_VALUE_CHARS - 1)}${CUT_MARKER}` : text);
+};
+
+// The selector is shown a copy of each held value, collapsed and cut, and returning that copy is
+// not a change: kept, it would replace the full value it was cut from, so a confirming "yes"
+// stored a long message as its first 200 characters. A copy echoed with its cut marker, or with
+// "..." in its place, is a prefix of the held text.
+const echoesHeldCopy = (returned: string, held: unknown): boolean => {
+  const text = heldText(held);
+  const echoed = collapsedText(returned);
+  if (echoed === text) {
+    return true;
+  }
+  const marker = [CUT_MARKER, "..."].find((candidate) => echoed.endsWith(candidate));
+  const prefix = marker ? echoed.slice(0, -marker.length).trimEnd() : "";
+  return prefix.length > 0 && text.startsWith(prefix);
 };
 
 // Whether a slot already holds a value is what a condition such as "the user provided
 // {{slot.arrival}}" turns on: without it a value given on an earlier turn looked missing, so
 // the step re-asked for it. The value goes beside the key (#1931): given keys only, the model
 // had nothing to read "riparto a fine corso" against, and left the departure empty while the
-// routine held the course's dates. Each value is quoted, as data, and bounded. A sensitive
+// routine held the course's dates. Each value is quoted and bounded, inside a block the prompt
+// frames as data: a held value can be a tool's or an item's text. A sensitive
 // slot is listed without its value: the selector returns values, so a masked placeholder it
 // could echo back would replace the real one.
 const heldSlotLine = (slot: RoutineSlotSchema, variables: Record<string, unknown>): string =>
@@ -162,6 +188,11 @@ const slotSchemaBlock = (
   earlierMessageSlotKeys: readonly string[],
   /** The items the current step showed, numbered, when it binds an item slot (#1763). */
   shownItems: string,
+  /**
+   * Whether the held values were read from this same message, on the turn that starts the
+   * routine: then no rule limits which of them the selector returns, since none was given earlier.
+   */
+  heldFromThisMessage: boolean,
 ): string => {
   if (!routine.slots || routine.slots.length === 0) {
     return "";
@@ -173,6 +204,9 @@ const slotSchemaBlock = (
       ? `\n${renderPromptTemplate("chat/routine-next-step-filled-slots.md", templates.filledSlots, {
         held_slots: held.map((slot) => heldSlotLine(slot, variables)).join("\n"),
         slot_keys: held.map((slot) => slot.key).join(", "),
+        held_slot_returns: heldFromThisMessage
+          ? ""
+          : `\n${renderPromptTemplate("chat/routine-next-step-held-slot-returns.md", templates.heldSlotReturns, {})}`,
       })}`
       : "",
     date_rule: routine.slots.some((slot) => slot.type === "date") ? `\n${dateRule(today, templates.dateRule)}` : "",
@@ -351,17 +385,19 @@ const PLACEHOLDER_KEY_PATTERN = /^<.*>$/;
  * from the prompt example, and — when the routine declares a slot schema — restricts
  * capture to declared slot keys so a bundled off-topic request cannot smuggle arbitrary
  * keys (or free-form turn text) into the action payload. Schema-less routines keep their
- * legacy free-form capture, minus placeholder echoes.
+ * legacy free-form capture, minus placeholder echoes. A returned value that echoes the copy of a
+ * held value the prompt showed is dropped as no change.
  */
 const sanitizeVariables = (
   variables: Record<string, unknown>,
   routine: Routine,
+  held: Record<string, unknown>,
 ): { captured: Record<string, unknown>; undeclaredKeyCount: number } => {
-  const slotTypes = new Map((routine.slots ?? []).map((slot) => [slot.key, slot.type]));
+  const slots = new Map((routine.slots ?? []).map((slot) => [slot.key, slot]));
   const captured: Record<string, unknown> = {};
   let undeclaredKeyCount = 0;
   for (const [key, value] of Object.entries(variables)) {
-    if (PLACEHOLDER_KEY_PATTERN.test(key) || (slotTypes.size > 0 && !slotTypes.has(key))) {
+    if (PLACEHOLDER_KEY_PATTERN.test(key) || (slots.size > 0 && !slots.has(key))) {
       undeclaredKeyCount += 1;
       continue;
     }
@@ -369,7 +405,13 @@ const sanitizeVariables = (
     if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) {
       continue;
     }
-    captured[key] = coerceToSlotType(value, slotTypes.get(key));
+    const slot = slots.get(key);
+    const coerced = coerceToSlotType(value, slot?.type);
+    const shownHeld = slot && slot.sensitivity !== "sensitive" && Object.prototype.hasOwnProperty.call(held, key);
+    if (shownHeld && typeof coerced === "string" && coerced !== held[key] && echoesHeldCopy(coerced, held[key])) {
+      continue;
+    }
+    captured[key] = coerced;
   }
   return { captured, undeclaredKeyCount };
 };
@@ -445,9 +487,12 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       slotsPromptTemplate?: string;
       /**
        * The slots that already hold a value: `{{held_slots}}`, one line per slot with the value it
-       * holds (a sensitive slot's line has none), and `{{slot_keys}}`, their keys.
+       * holds (a sensitive slot's line has none), `{{slot_keys}}`, their keys, and
+       * `{{held_slot_returns}}`, the rule for returning one (empty on the turn that starts the routine).
        */
       filledSlotsPromptTemplate?: string;
+      /** When a held slot is returned, on every turn after the one that starts the routine. */
+      heldSlotReturnsPromptTemplate?: string;
       /** How a date slot's value is read and recorded (`{{today}}`, `{{time_zone}}`). */
       dateRulePromptTemplate?: string;
       /** How an item slot is read from text (#1763). */
@@ -463,6 +508,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     this.slotRuleTemplates = {
       slots: options.slotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_SLOTS_PROMPT,
       filledSlots: options.filledSlotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT,
+      heldSlotReturns: options.heldSlotReturnsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_HELD_SLOT_RETURNS_PROMPT,
       dateRule: options.dateRulePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_DATE_RULE_PROMPT,
       itemRule: options.itemRulePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT,
       earlierSlots: options.earlierSlotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT,
@@ -480,6 +526,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     skillResult?: RoutineSkillResult;
     messageStatesSlotValues?: boolean;
     earlierMessageSlotKeys?: readonly string[];
+    activationTurn?: boolean;
   }): Promise<RoutineNextStepDecision> {
     // No outgoing edges → nowhere to advance; stay on the current step.
     if (input.transitions.length === 0) {
@@ -497,6 +544,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       // A structured call states no values, so no earlier message is read for one either.
       input.messageStatesSlotValues === false ? [] : input.earlierMessageSlotKeys ?? [],
       shownItemLines(input.routine, input.currentStep, input.turn),
+      input.activationTurn === true,
     );
     const systemPrompt = renderPromptTemplate("chat/routine-next-step.md", this.promptTemplate, {
       currentStep: currentStepBlock(input.currentStep, input.skillResult),
@@ -559,7 +607,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
 
     const conditionMatched =
       decision.condition !== null && decision.condition >= 1 && decision.condition <= input.transitions.length;
-    const sanitized = sanitizeVariables(slotReading?.variables ?? decision.variables, input.routine);
+    const sanitized = sanitizeVariables(slotReading?.variables ?? decision.variables, input.routine, input.state.variables);
     const variables = sanitized.captured;
     const selection = selectionTrace(decision, conditionMatched, sanitized, retried, slotReading && slotFallbackOutcome(slotReading));
 

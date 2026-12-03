@@ -1185,6 +1185,25 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
     ],
   },
+  // #1931: a departure given only as "towards the end" of the held course names no one day of a
+  // week-long edition, so the departure stays empty and the dates step asks again; the arrival the
+  // message states is kept.
+  {
+    id: "routine-vague-departure-relative-to-held-course-it",
+    name: "A departure given only as towards the end of the course the routine holds stays empty",
+    tags: ["routine", "slot-filling", "relative-date", "multilingual"],
+    history: [
+      { role: "user", content: "Vorrei prenotare il corso residenziale d'autunno." },
+      { role: "assistant", content: "Volentieri! In che giorno arrivi e in che giorno riparti?" },
+    ],
+    routineStartState: onOgnissantiDatesStep({ program: "Corso residenziale d'autunno, edizione 2027-10-25/2027-11-01" }),
+    query: "Arrivo il 25 ottobre e riparto verso la fine del corso.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["arrival"] },
+      { type: "routine_slots_unfilled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["departure"] },
+      { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "dates" },
+    ],
+  },
   // A "yes" to a recap keeps the visitor's own words. The confirm step reads back the note the
   // visitor wrote and asks to confirm it; read as a proposal, the "sì" replaced the note with the
   // assistant's rewording. The routine moves on, and the selector returns no note.

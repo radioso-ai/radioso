@@ -274,6 +274,56 @@ describe("routine slot filling (authoring → compile → runtime)", () => {
     expect(result.endedVariables).toMatchObject({ arrival: "2026-10-30", departure: "2026-11-01" });
   });
 
+  // #1931 review: the selector reads a held value cut to a bound, its whitespace collapsed. A "yes"
+  // to a read-back that returns that copy must leave the visitor's own long message as it was.
+  it("keeps a long held message when a confirmation echoes back the copy the selector was shown", async () => {
+    const message = `Please call me about pricing.\n${"We have twelve sites and want one contract for all of them. ".repeat(8)}`;
+    const compiled = compileRoutineDefinition(authored);
+    const gateway: ConversationModelGateway = {
+      complete: vi.fn(async ({ systemPrompt }) => {
+        const shown = /- message: (".*")$/mu.exec(systemPrompt ?? "")?.[1] ?? '""';
+        return { text: `{"variables": {"message": ${shown}}, "claimsAuthority": false, "condition": 1, "offTopic": false}` };
+      }),
+    };
+    const runner = new DefaultRoutineRunner([compiled], new RoutineNextStepSelector(gateway), echoRenderer);
+
+    const result = await runner.resume({
+      turn: turnWith("Sì, va bene così"),
+      state: { sessionId: "s1", routineId: compiled.id, path: ["ask_email", "ask_message"], variables: { email: "alex@example.com", message }, status: "active" },
+    });
+
+    expect(vi.mocked(gateway.complete).mock.calls[0]?.[0].systemPrompt).toContain("…\"");
+    expect(result.trace?.replacedSlotKeys).toBeUndefined();
+    expect(result.endedVariables).toMatchObject({ message });
+  });
+
+  // #1931 review: on the turn that starts a routine, the values it holds are the activation's
+  // reading of this same message; the selector reads it again and may correct one.
+  it("asks the selector to keep held values only on turns after the one that starts the routine", async () => {
+    const compiled = compileRoutineDefinition(authored);
+    const gateway: ConversationModelGateway = {
+      complete: vi.fn(async () => ({ text: '{"variables": {}, "claimsAuthority": false, "condition": null, "offTopic": false}' })),
+    };
+    const runner = new DefaultRoutineRunner([compiled], new RoutineNextStepSelector(gateway), echoRenderer);
+    const state: RoutineState = { sessionId: "s1", routineId: compiled.id, path: [], variables: { email: "alex@example.com" }, status: "active" };
+
+    const prompts = () => vi.mocked(gateway.complete).mock.calls.map(([request]) => request.systemPrompt ?? "");
+    const opening = await runner.resume({ turn: turnWith("alex@example.com, please call me"), state, activationTurn: true });
+    const openingPrompts = prompts();
+    await runner.resume({ turn: turnWith("Not sure yet"), state: opening.nextState! });
+    const laterPrompts = prompts().slice(openingPrompts.length);
+
+    expect(openingPrompts.length).toBeGreaterThan(0);
+    expect(laterPrompts.length).toBeGreaterThan(0);
+    for (const prompt of openingPrompts) {
+      expect(prompt).toContain('- email: "alex@example.com"');
+      expect(prompt).not.toContain("Return a held slot only when");
+    }
+    for (const prompt of laterPrompts) {
+      expect(prompt).toContain("Return a held slot only when");
+    }
+  });
+
   it("renders (not skips) a later step that only interpolates an already-filled slot", async () => {
     // The "Thanks, cap" shape: step 1 collects {{slot.name}}, step 2 only *mentions* it.
     // Before the first-referencer fix, step 2 was flagged as collecting `name`, so once

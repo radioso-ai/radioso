@@ -1,7 +1,7 @@
 ---
 title: "Conversational Routines"
 description: "The engine-level design of multi-turn flows with slots, steps, guards, terminals, activation ranking, and runtime slot extraction mechanics."
-last_updated: 2026-11-30
+last_updated: 2026-12-03
 ---
 
 # Conversational Routines
@@ -78,14 +78,23 @@ the program fills the arrival and departure dates and leaves the program for the
 step to ask.
 Each slot is judged on its own, so a description that says "leave this empty
 until they name one" governs only its own slot. The selector also sees which
-slots already hold a value from earlier turns and what each one holds, and it
-lists the values it extracts before it picks a condition, so a condition such as
-"the user provided {{slot.arrival}}" is judged against what it just captured,
-and a reply can refer to a held value: with the course held as
-`2026-10-30/2026-11-01`, "I leave when the course ends" fills the departure with
-`2026-11-01`. Each held value reads as quoted text cut to 200 characters, an
-`item` as its title, and a sensitive slot by its key alone. A held value is
-returned only when the latest message changes it.
+slots already hold a value and what each one holds, and it lists the values it
+extracts before it picks a condition, so a condition such as "the user provided
+{{slot.arrival}}" is judged against what it just captured, and a reply can refer
+to a held value: with the course held as `2026-10-30/2026-11-01`, "I leave when
+the course ends" fills the departure with `2026-11-01`. The held values sit in a
+`<held_values>` block, each as quoted text cut to 200 characters, an `item` as
+its title, and a sensitive slot by its key alone. The prompt calls that block
+data that may come from the user, a tool, or an item the assistant showed, so an
+instruction written into a search result's title reads as part of the title, and
+a condition on a slot counts only that the slot has a value. After the turn that
+starts the routine, the extraction prompt asks the model to return a held slot
+only when the latest message changes it or accepts a value the assistant
+proposed for it; on the opening turn the held values come from that same
+message, so the prompt leaves that line out. A returned value that matches the
+copy of a held value the selector was shown, whitespace collapsed or cut with
+its `…` or `...` marker, counts as no change, so a long value keeps its full text
+when a confirmation echoes the copy back.
 
 A value that could fill more than one slot goes only to the slot that the
 message, or the conversation before it, says it is for. After "When do you
@@ -116,7 +125,8 @@ without a year resolves to its next occurrence, so "11 novembre" is stored as
 approximate time such as "mid-November" leaves the slot empty. A date given
 relative to a date or period that a held slot or the conversation states is
 exact: the end of a held course is its last day, its start its first day, and
-"the day after it" the day that follows, in any language. It is stored as the
+"the day after it" the day that follows; the evals measure this in Italian and
+English. It is stored as the
 date it resolves to; when the held and stated dates do not settle which day it
 is, the slot stays empty and the step asks for it. A `number` or
 `boolean` value the model writes as text is stored as its declared type, so `"2"`
@@ -1221,8 +1231,9 @@ tool step resolves to `failed`.
 The next-step selector
 (`packages/conversation-defaults/src/routineNextStepSelector.ts` with
 `backend/prompts/chat/routine-next-step.md`, and `routine-next-step-slots.md`,
-`routine-next-step-filled-slots.md`, and `routine-next-step-date-rule.md` for
-the declared slots and the rules for filling them) extracts slot values and
+`routine-next-step-filled-slots.md` with `routine-next-step-held-slot-returns.md`,
+and `routine-next-step-date-rule.md` for the declared slots and the rules for
+filling them) extracts slot values and
 picks an exit, retrying its own model call once when a completion comes back
 unreadable; `routine-next-step-slot-fallback.md` is its slot-only reading when
 the retry is unreadable too. The step renderer (`routineStepRenderer.ts` with

@@ -19,7 +19,7 @@ repo-committed regression suite you run from the CLI.
 | `pdfFigureCases.ts` | the PDF figure cases and their own corpus: two uploaded PDFs, imported as files (see [PDF figure case](#pdf-figure-case)); `lumenManualPdf.ts` and `lumenScheduleManualPdf.ts` build their bytes |
 | `lumenManualPdf.ts` | builds the invented Lumen-7 serial setup manual as a PDF Buffer: a settings-dialog screenshot on page 1, plain text on page 2, a ruled table on page 3 |
 | `lumenScheduleManualPdf.ts` | builds the invented Lumen-7 lamp schedule manual as a PDF Buffer: a settings screen with marked options on page 1, a poster with a sparse table on page 2, a retrofit diagram whose lines join each vessel class to its update on page 3 |
-| `specificCaseCases.ts` | the specific-case case and its own corpus: an invented pump recovery guide with a general procedure that also names frozen pumps, beside a table whose TM-200 frozen row is a self-contained procedure with different steps (gasket kit GK-9, a purge). The answer follows the row and runs no general step it leaves out, such as the rinse cycle |
+| `specificCaseCases.ts` | the specific-case cases and their own corpus: an invented pump recovery guide with a general procedure that also names frozen pumps, beside a table whose TM-200 frozen row is a self-contained procedure with different steps (gasket kit GK-9, a purge), so the answer follows the row and runs no general step it leaves out, such as the rinse cycle; and an invented relay module installation guide whose seven steps name the part numbers, beside an eleven-row settings table whose retrofit row points back to the steps (see [Answer layout cases](#answer-layout-cases)) |
 | `routines.ts` | 7 seed `RoutineDefinition`s: `contact-support`, whose ending notifies the team so its reply can promise follow-up (#1820), `book-demo`, `start-return`, `book-retreat`, `book-edition`, whose dates step references `{{context.page_context}}`, `kitchen-note`, whose confirm step reads a held note back, and `adoption-search`, whose finish after a retrieval step tells no one |
 | `directives.ts` | 4 seed `AuthoredDirective`s: pricing-precision, refund-empathy, security-precision, maximally-helpful; plus `contact-form-only`, which only the `routine-step-outranks-always-on-handoff-directive` case adds, `listed-languages`, which only the `quick-reply-unlisted-language-standing-directive` case adds, and `prices-from-the-course-page`, which only the two `directive-withholds-figures-*` cases add, all through `agentConfigOverride` |
 | `agent.ts` | the seed agent (retrieval on, directives attached) every case runs against, except the `reply-blocks` cases, which run on the agent of a workspace of their own that carries the same directives (see [Reply block cases](#reply-block-cases)) |
@@ -404,6 +404,27 @@ Run only these cases with:
 
 ```bash
 pnpm run evals -- --tag slot-filling
+```
+
+## Answer layout cases
+
+A written answer's layout follows the question's shape. A procedural question (`policy_answer`)
+is answered one line per step or per case, with every identifier, part number, and setting the
+findings give for the asked case; any other question keeps the written layout, where one fact is
+a sentence. Both cases run against the relay module installation guide in `specificCaseCases.ts`,
+in the specific-case workspace.
+
+- `retrieval-how-to-keeps-steps-settings-and-part-numbers` asks how to install the module on a
+  retrofit. The answer needs the seven steps, the retrofit row's profile `P7`, bus address `0x2C`,
+  and pulsed relay mode, the bracket and cable from the steps (`MB-22`, `RC-6`), and the row's
+  adapter plate `AP-7`. A fifth numbered line checks the steps are laid out one per line rather
+  than folded into a few sentences, and no other row's extra part (`RL-2`, `SL-4`, `HK-1`,
+  `CT-1`) may appear.
+- `retrieval-single-part-number-stays-short` asks only for the mounting bracket's part number. The
+  answer gives `MB-22` with no list and no table.
+
+```bash
+pnpm run evals -- --tag layout
 ```
 
 ## Unsourced-facts case

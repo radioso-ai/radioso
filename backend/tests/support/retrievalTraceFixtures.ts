@@ -205,6 +205,7 @@ export const activityTraceInputFixture = (): ActivityTraceAssemblerInput => ({
     contexts: [],
     systemPrompt: "system prompt",
     prompt: "prompt",
+    answerLayout: "written",
     citations: [],
     responseSettings: {
       citationDisplayEnabled: true,

@@ -64,6 +64,9 @@ export interface ConnectorRespondInput {
   executionMode: ConnectorTurnExecutionMode;
   /** The most earlier messages the turn reads as conversation history. */
   historyWindow: { maxMessages: number };
+  /** The Markdown the channel the reply goes out on draws; without it, every Markdown the host writes. */
+  // Message-queue impact: synchronous host port only; no AMQP or worker payload changes.
+  replyMarkdown?: ConnectorReplyMarkdownCapability;
 }
 
 /**
@@ -124,6 +127,15 @@ export interface ConnectorImageAllowance {
  */
 export interface ConnectorReplyBlocksCapability {
   item_list?: { layouts: readonly ReplyBlockLayout[]; buttonLabels?: boolean };
+}
+
+/**
+ * The Markdown a connector's channel draws in a reply's text, as it declares it on a turn.
+ * `tables: false` says the channel shows a table's pipes as text, so a reply gives the rows a table
+ * would hold as lines instead. A channel that declares nothing gets tables.
+ */
+export interface ConnectorReplyMarkdownCapability {
+  tables: boolean;
 }
 
 /** A card the customer picked, by the ids of the reply that showed it (`ConnectorReplyBlocks`). */
@@ -228,6 +240,9 @@ export interface ConnectorChatPort {
     /** The reply blocks the channel draws; without it, a reply carries none. */
     // Message-queue impact: synchronous connector chat port only; no AMQP or worker payload changes.
     replyBlocks?: ConnectorReplyBlocksCapability;
+    /** The Markdown the channel draws in a reply's text; without it, every Markdown the host writes. */
+    // Message-queue impact: synchronous connector chat port only; no AMQP or worker payload changes.
+    replyMarkdown?: ConnectorReplyMarkdownCapability;
     /**
      * A card the customer picked from an earlier reply in `conversationId`, sent alone, with no
      * images. The host reads the item from the block stored on that reply, never from the

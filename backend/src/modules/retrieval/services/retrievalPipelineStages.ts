@@ -23,6 +23,7 @@ import { isSomeTermsLexicalMatch, type RetrievedChunk } from "../domain/vectorSe
 import type { LexicalSomeTermsPassReport } from "../domain/lexicalSomeTermsMatch.js";
 import { type RequestedDateRange, requestedDateRangeDays } from "../domain/temporal/requestedDateRange.js";
 import type { PromptBuildResult } from "./promptBuilder.js";
+import type { AnswerLayout } from "../domain/answerLayout.js";
 
 export interface RetrievalPipelineRequest {
   workspaceId: string;
@@ -35,6 +36,11 @@ export interface RetrievalPipelineRequest {
   responseLanguage?: string;
   /** The caller hears the answer rather than reads it, so it is laid out for speech. */
   spokenReply?: boolean;
+  /**
+   * Whether the reader's channel draws Markdown tables. False where it shows a table's pipes as
+   * text, and a procedure then gives its table rows as lines. Drawn when absent.
+   */
+  markdownTables?: boolean;
   metadataFilter?: Record<string, unknown>;
   documentScope?: string[];
   sourceScope?: RetrievalSourceScope;
@@ -196,6 +202,8 @@ export interface ContextSelectionStageResult extends CandidatePreparationStageRe
 export interface PromptAssemblyStageResult extends ContextSelectionStageResult {
   systemPrompt: string;
   prompt: string;
+  /** The layout the system prompt asks the answer to take. */
+  answerLayout: AnswerLayout;
   citations: PromptBuildResult["citations"];
   responseSettings: {
     citationDisplayEnabled: boolean;
@@ -314,6 +322,7 @@ type TraceContextSelectionInput = TraceCandidatePreparationInput & {
 
 type TracePromptAssemblyInput = TraceContextSelectionInput & {
   citations?: Array<unknown>;
+  answerLayout?: AnswerLayout;
   responseSettings?: {
     citationDisplayEnabled?: unknown;
     suggestedQuestionsEnabled?: unknown;
@@ -468,6 +477,7 @@ export const buildPromptAssemblyTraceAttributes = (result: TracePromptAssemblyIn
   compactTraceAttributes({
     ...buildContextSelectionTraceAttributes(result),
     "retrieval.assembly.citation.count": boundedTraceCount(result.citations?.length),
+    "retrieval.assembly.answer_layout": result.answerLayout,
     "retrieval.response.citation_display.enabled": result.responseSettings?.citationDisplayEnabled,
     "retrieval.response.suggested_questions.enabled": result.responseSettings?.suggestedQuestionsEnabled,
     "retrieval.response.suggested_questions.count": boundedTraceCount(result.responseSettings?.suggestedQuestionsCount),

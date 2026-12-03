@@ -531,7 +531,11 @@ describe("live runner reply block corpus", () => {
       "pdf-figure-sparse-table-in-poster",
       "pdf-figure-diagram-path-to-update",
     ]);
-    expect(specificCases.map((evalCase) => evalCase.id)).toEqual(["retrieval-answers-from-the-named-case"]);
+    expect(specificCases.map((evalCase) => evalCase.id)).toEqual([
+      "retrieval-answers-from-the-named-case",
+      "retrieval-how-to-keeps-steps-settings-and-part-numbers",
+      "retrieval-single-part-number-stays-short",
+    ]);
     expect(shared).toHaveLength(
       conversationQualityCases.length
         - replyBlocks.length

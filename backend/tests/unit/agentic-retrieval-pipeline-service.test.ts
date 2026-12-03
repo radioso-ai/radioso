@@ -5,7 +5,7 @@ import type { AgenticRetrievalRunResult, AgenticRetrievalRunner } from "../../sr
 import { PromptBuilder } from "../../src/modules/retrieval/services/promptBuilder.js";
 import type { RegisteredChunk } from "../../src/modules/retrieval/services/agenticTools/index.js";
 import { REWRITE_STATUS } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
-import type { ActivityTrace } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
+import type { ActivityTrace, RetrievalQueryShape } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
 import { defaultRetrievalSettings } from "../../src/modules/settings/contracts/retrieval.js";
 import type {
   RetrievalPipelineInterpretationResult,
@@ -28,6 +28,7 @@ const buildInterpretation = (
   overrides: {
     semanticQuery?: string;
     retrievalEligible?: boolean;
+    queryShape?: RetrievalQueryShape;
   } = {},
 ): RetrievalPipelineInterpretationResult => ({
   request,
@@ -59,6 +60,18 @@ const buildInterpretation = (
         retrievalEligible: overrides.retrievalEligible ?? true,
         status: REWRITE_STATUS.APPLIED,
         confidence: 0.9,
+        ...(overrides.queryShape
+          ? {
+              structuredResult: {
+                rewrittenQuery: overrides.semanticQuery ?? request.query,
+                queryShape: overrides.queryShape,
+                turnKind: "fresh_subject" as const,
+                relatedEntities: [],
+                unresolved: false,
+                confidence: 0.9,
+              },
+            }
+          : {}),
       },
       activeQuery: overrides.semanticQuery ?? request.query,
       activeParsedQuery: { semanticQuery: request.query, lexicalQuery: request.query },
@@ -233,6 +246,73 @@ describe("AgenticRetrievalPipelineService", () => {
     const result = await service.run(buildRequest({ spokenReply: true }));
 
     expect(result.systemPrompt).toMatch(/read aloud/i);
+  });
+
+  describe("answer layout", () => {
+    const ASSISTANT_RETRIEVAL = { surface: "assistant", path: "assistant_retrieval", retrievalInvoked: true } as const;
+    const layoutService = () => new AgenticRetrievalPipelineService({
+      deterministic: stubDeterministic({ interpretCalls: 0, runWithoutRetrievalCalls: 0, lastRunWithoutRetrievalInput: null }),
+      runner: stubRunner({
+        selectedChunks: [stubChunk("c1")],
+        rationale: null,
+        trace: emptyTrace(),
+        terminatedReason: "completed",
+        stepsTaken: 1,
+      }),
+      promptBuilder: new PromptBuilder(),
+      systemPrompt: "agentic system",
+    });
+    const answerLayoutOf = (result: RetrievalPipelineResult) =>
+      result.trace.stages.find((stage) => stage.kind === "prompt_assembly")?.settings?.answerLayout;
+
+    it("lays a procedural question's answer out one line per step or case, and speaks it when the caller hears it", async () => {
+      const service = layoutService();
+
+      const written = await service.runInterpreted(
+        buildInterpretation(buildRequest({ execution: ASSISTANT_RETRIEVAL }), { queryShape: "policy_answer" }),
+      );
+      const spoken = await service.runInterpreted(
+        buildInterpretation(buildRequest({ execution: ASSISTANT_RETRIEVAL, spokenReply: true }), { queryShape: "policy_answer" }),
+      );
+      const lookup = await service.runInterpreted(
+        buildInterpretation(buildRequest({ execution: ASSISTANT_RETRIEVAL }), { queryShape: "definition_lookup" }),
+      );
+
+      expect(written.systemPrompt).toMatch(/one numbered line per step/i);
+      expect(spoken.systemPrompt).toMatch(/read aloud/i);
+      expect(spoken.systemPrompt).not.toMatch(/one numbered line per step/i);
+      expect(lookup.systemPrompt).toMatch(/three or more parallel items/i);
+      // The trace records the layout the agent's answer took, as the deterministic pipeline's does.
+      expect(answerLayoutOf(written)).toBe("procedure");
+      expect(answerLayoutOf(spoken)).toBe("spoken");
+      expect(answerLayoutOf(lookup)).toBe("written");
+    });
+
+    it("gives a procedure's table rows as lines where the reader's channel draws no tables", async () => {
+      const result = await layoutService().runInterpreted(buildInterpretation(
+        buildRequest({ execution: ASSISTANT_RETRIEVAL, markdownTables: false }),
+        { queryShape: "policy_answer" },
+      ));
+
+      expect(result.systemPrompt).toContain("Several cases asked at once: one such bullet per case.");
+      expect(result.systemPrompt).not.toMatch(/Markdown table/i);
+      expect(answerLayoutOf(result)).toBe("procedure_without_tables");
+    });
+
+    it("takes the question's shape only on the paths the deterministic pipeline takes it on", async () => {
+      const service = layoutService();
+
+      const search = await service.runInterpreted(buildInterpretation(
+        buildRequest({ execution: { surface: "retrieval", path: "retrieval_search", retrievalInvoked: true } }),
+        { queryShape: "policy_answer" },
+      ));
+      const unstated = await service.runInterpreted(buildInterpretation(buildRequest(), { queryShape: "policy_answer" }));
+
+      for (const result of [search, unstated]) {
+        expect(result.systemPrompt).not.toMatch(/one numbered line per step/i);
+        expect(answerLayoutOf(result)).toBe("written");
+      }
+    });
   });
 
   it("interpret() and runWithoutRetrieval() delegate cleanly to the deterministic instance", async () => {
@@ -447,8 +527,10 @@ describe("AgenticRetrievalPipelineService", () => {
 
     const result = await service.run(buildRequest());
 
-    expect(result.trace).toBe(trace);
+    expect(result.trace).toMatchObject({ traceId: trace.traceId, summary: trace.summary });
     expect(result.trace.summary?.agentic?.finalRationale).toBe("covers it");
+    // The agent's steps, then the answer prompt it fed.
+    expect(result.trace.stages.map((stage) => stage.kind)).toEqual([...trace.stages.map((stage) => stage.kind), "prompt_assembly"]);
   });
 
   it("reports real candidate counts and rerank status in diagnostics from the agent's searchStats", async () => {

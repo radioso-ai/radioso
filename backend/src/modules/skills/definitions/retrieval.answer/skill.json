@@ -172,7 +172,8 @@
       "displayName": "Prompt assembly",
       "clauses": {
         "citations": "settings_default",
-        "languagePolicy": "match_user_question"
+        "languagePolicy": "match_user_question",
+        "answerLayout": "written"
       },
       "trace": { "expose": true }
     },
@@ -220,7 +221,11 @@
       "name": "policy_answer",
       "displayName": "Policy answer",
       "description": "Procedural, compliance, or support answers.",
-      "stepOverrides": {}
+      "stepOverrides": {
+        "prompt_assembly": {
+          "answerLayout": "procedure"
+        }
+      }
     },
     {
       "name": "exploratory_summary",

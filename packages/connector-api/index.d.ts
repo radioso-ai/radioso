@@ -27,6 +27,7 @@ export type {
   ConnectorRegisteredSource,
   ConnectorReplyBlocks,
   ConnectorReplyBlocksCapability,
+  ConnectorReplyMarkdownCapability,
   ConnectorReplyDraft,
   ConnectorRespondInput,
   ConnectorSourceDescriptor,

@@ -456,6 +456,7 @@ export class ActivityTraceAssembler {
       }),
       buildStage("prompt", "prompt_assembly", "Prompt assembly", "applied", timings.promptAssembly, {
         settings: {
+          answerLayout: prompt.answerLayout,
           citationDisplayEnabled: prompt.responseSettings.citationDisplayEnabled,
           responseLanguagePolicy: prompt.responseSettings.responseLanguagePolicy,
           responseLanguage: prompt.responseSettings.responseLanguage,

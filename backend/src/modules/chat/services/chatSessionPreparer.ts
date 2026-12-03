@@ -60,12 +60,11 @@ import type {
   AgentRevisionSnapshot,
   AgentService,
 } from "../../agents/public.js";
-import { applyAgentRevisionSnapshot } from "../../agents/public.js";
 import { sensitiveSlotsAwaited } from "../../routines/public.js";
 import { isMessageOf, storeTurnUserMessage, type ExistingUserMessage } from "./turnUserMessage.js";
 import { findTurnConversation } from "./turnConversation.js";
 import type { SelectedItem } from "./replyBlocks/itemSelection.js";
-import { isAgentRetrievalEnabled, isPrivacyNoticeVersionOf } from "../../agents/public.js";
+import { applyAgentRevisionSnapshot, isAgentRetrievalEnabled, isPrivacyNoticeVersionOf } from "../../agents/public.js";
 import { legacyAgentForWorkspace, legacyAgentWithoutWorkspace } from "./legacyWorkspaceAgent.js";
 import { resolveTurnReferenceTimeZone } from "./turnReferenceTimeZone.js";
 import type { ReferenceTimeZone } from "../../../shared/domain/referenceTimeZone.js";
@@ -1038,6 +1037,7 @@ export class ChatSessionPreparer {
       responseLanguage: turn.responseLanguage,
       referenceTimeZone: turn.referenceTimeZone,
       spokenReply: conversation ? repliesAreSpoken(conversation) : false,
+      markdownTables: input.clientContextCapabilities?.["reply.markdown"]?.tables ?? true,
       responseBehaviorEnabled: true,
       agentSkillSettings: agent.skillSettings,
       agenticToolFactories: input.agenticToolFactories,

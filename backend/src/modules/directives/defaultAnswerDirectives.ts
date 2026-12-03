@@ -16,11 +16,17 @@ export const conciseReadableFormattingDirective: Directive = {
   condition: { kind: "always" },
   priority: 60,
   description: "Default readable answer formatting for public assistant replies.",
+  // How the answer reads, never what it says. A grounded answer's prompt carries a Layout section
+  // the question's shape picks, which gives a procedure a line per step or a table; this rule
+  // defers to it there, since forbidding tables or asking for short paragraphs would trim a
+  // procedure and its settings to a few sentences. Every other reply has no Layout section and
+  // keeps the short-paragraph, no-table rule.
   action: [
-    "Prefer short paragraphs and answer directly.",
+    "When your instructions include a Layout section, follow it for lists, tables, and length.",
+    "Otherwise prefer short paragraphs, and do not use tables unless the user asks for a comparison.",
+    "Answer directly.",
     "Use bullets for options or steps and bold inline labels only when they aid scanning.",
     "Do not add headings unless the user asks for a structured report.",
-    "Do not use tables unless the user asks for a comparison.",
     "Keep simple answers in plain prose.",
     "When supported and the turn remains open, end with one focused question or one step the user can take themselves.",
   ].join(" "),

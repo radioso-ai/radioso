@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FinalPromptContext } from "../../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
+import type { AnswerLayout } from "../../../src/modules/retrieval/domain/answerLayout.js";
 import { PromptBuilder } from "../../../src/modules/retrieval/services/promptBuilder.js";
 
 const wordpressContext = (metadata: Record<string, unknown>): FinalPromptContext =>
@@ -106,14 +107,14 @@ describe("PromptBuilder dates", () => {
 });
 
 describe("PromptBuilder answer layout", () => {
-  const systemPromptFor = (spokenReply?: boolean) =>
+  const systemPromptFor = (answerLayout?: AnswerLayout) =>
     new PromptBuilder().build({
       timeZone: "UTC",
       query: "Which retreats run in February?",
       history: [],
       contexts: [],
       settings: {},
-      ...(spokenReply === undefined ? {} : { spokenReply }),
+      ...(answerLayout === undefined ? {} : { answerLayout }),
     }).systemPrompt;
 
   it("lays a written answer covering three or more items out as a Markdown list", () => {
@@ -122,13 +123,46 @@ describe("PromptBuilder answer layout", () => {
     expect(prompt).toMatch(/three or more/i);
     expect(prompt).toMatch(/Markdown list/i);
     expect(prompt).not.toMatch(/read aloud/i);
+    expect(systemPromptFor("written")).toBe(prompt);
   });
 
+  it("lays a procedure out one line per step or case, keeping its identifiers, and allows its table", () => {
+    const prompt = systemPromptFor("procedure");
+
+    expect(prompt).toMatch(/one numbered line per step/i);
+    expect(prompt).toMatch(/Before you finish, check the answer against the findings/);
+    expect(prompt).toMatch(/part number/i);
+    expect(prompt).toMatch(/Markdown table/i);
+    // A policy question that lists plans rather than steps keeps the written layout's list rule.
+    expect(prompt).toMatch(/three or more other parallel items/i);
+    expect(prompt).not.toMatch(/read aloud/i);
+  });
+
+  it("gives a procedure's table rows as lines for a channel that draws no tables", () => {
+    const prompt = systemPromptFor("procedure_without_tables");
+
+    expect(prompt).toMatch(/one numbered line per step/i);
+    expect(prompt).toMatch(/part number/i);
+    expect(prompt).toContain('"<case>: <column> <value>, <column> <value>"');
+    expect(prompt).toContain("Several cases asked at once: one such bullet per case.");
+    expect(prompt).not.toMatch(/Markdown table/i);
+    expect(prompt).toMatch(/No headings, nested lists, or tables/);
+  });
+
+  it.each<AnswerLayout>(["written", "procedure", "procedure_without_tables", "spoken"])(
+    "keeps the %s layout's last rule apart from the next section's heading",
+    (answerLayout) => {
+      // The layout's last sentence once ran into the heading after it ("…tables.Visibility").
+      expect(systemPromptFor(answerLayout)).toMatch(/\.\nVisibility\n/);
+    },
+  );
+
   it("lays a spoken answer out for a caller: a few items named, the rest offered, never a list", () => {
-    const prompt = systemPromptFor(true);
+    const prompt = systemPromptFor("spoken");
 
     expect(prompt).toMatch(/read aloud/i);
     expect(prompt).toMatch(/how many others/i);
     expect(prompt).not.toMatch(/Markdown list/i);
+    expect(prompt).not.toMatch(/Markdown table/i);
   });
 });

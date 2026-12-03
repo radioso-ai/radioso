@@ -9,6 +9,12 @@ import { DefaultRoutineRunner } from "@radioso/conversation-engine";
 import type { Routine } from "@radioso/conversation-contract";
 import { PromptBuilder } from "../../src/modules/retrieval/services/promptBuilder.js";
 
+/** The procedure layouts: with its table rows as a table, and as lines for a channel that draws no tables. */
+const PROCEDURE_LAYOUTS = [
+  "retrieval/answer-layout-procedure.md",
+  "retrieval/answer-layout-procedure-without-tables.md",
+];
+
 const conversationIntentSnapshot = {
   recentTurns: [],
   activeSubject: undefined,
@@ -528,6 +534,57 @@ describe("grounded answer prompt contract", () => {
     expect(envelope).toMatch(/follow-up questions/i);
   });
 
+  it.each(PROCEDURE_LAYOUTS)("lays a procedure out step by step and checks it against the findings before it finishes (%s)", (file) => {
+    const procedure = loadPromptTemplate(file);
+    const lines = procedure.split("\n");
+
+    expect(lines[0]).toBe("Layout");
+    // A small model kept a procedure to a summary sentence and a few items, under the brevity
+    // the rest of the sheet asks for and the one-sentence envelope examples. The layout says
+    // first that it decides length here.
+    expect(lines[1]).toBe(
+      "This layout sets the answer's completeness and length, ahead of any call to be brief; the output envelope's examples show only its fields.",
+    );
+    // A single fact stays a sentence or two, and is the first branch the model reads.
+    expect(lines[2]).toBe("A single fact, such as one part number or one value: one or two plain sentences.");
+    expect(procedure).toMatch(/each with every identifier, part number, and value the findings give for it, exactly as written/);
+    expect(procedure).toMatch(/Steps: one numbered line per step, in the findings' order/);
+    // An entry that points back to the general procedure takes every general step.
+    expect(procedure).toMatch(/plus every general step when its entry points back to the general procedure/);
+    // The asked row's settings by column, so a column the steps never mention is kept too.
+    expect(procedure).toContain('a bullet "<case>: <column> <value>, <column> <value>" naming every column of its row with its value');
+    expect(procedure).toMatch(/Leave out the rows of cases the question does not ask about/);
+    // A completeness check the model can run line by line, after the rules it checks.
+    const check = "Before you finish, check the answer against the findings: every step has its own numbered line, and every column of the asked case's row appears with its value. Add whatever is missing.";
+    expect(lines).toContain(check);
+    expect(procedure.indexOf(check)).toBeGreaterThan(procedure.indexOf("Several cases asked at once"));
+    expect(procedure).not.toMatch(/however long/i);
+    // A policy question that lists plans or prices, not steps, keeps the written layout's list rule.
+    expect(procedure).toMatch(/Three or more other parallel items/);
+    expect(procedure).toMatch(/linked only to an address you were given/);
+    expect(procedure).toMatch(/at most three short facts/);
+    expect(procedure).toMatch(/End each line/);
+  });
+
+  it("draws several asked cases as a table only where the channel draws tables", () => {
+    const withTables = loadPromptTemplate("retrieval/answer-layout-procedure.md");
+    const withoutTables = loadPromptTemplate("retrieval/answer-layout-procedure-without-tables.md");
+
+    expect(withTables).toContain("- Several cases asked at once: their rows as a compact Markdown table with the table's column names.");
+    expect(withTables).toMatch(/No headings or nested lists\.$/);
+    // Email, Slack, and WhatsApp show a table's pipes as text: each case goes out as its own bullet.
+    expect(withoutTables).toContain("- Several cases asked at once: one such bullet per case.");
+    expect(withoutTables).not.toMatch(/Markdown table/i);
+    expect(withoutTables).toMatch(/No headings, nested lists, or tables\.$/);
+    // The two differ only in those two lines.
+    const differing = (text: string) => text.split("\n").filter((line) => !line.startsWith("- Several cases") && !line.startsWith("End each line"));
+    expect(differing(withTables)).toEqual(differing(withoutTables));
+
+    // The other layouts keep their limits: a written answer and a spoken one draw no tables.
+    expect(loadPromptTemplate("retrieval/answer-layout-written.md")).toMatch(/No headings, nested lists, or tables/);
+    expect(loadPromptTemplate("retrieval/answer-layout-spoken.md")).toMatch(/no lists, numbering, headings, or tables/);
+  });
+
   it("decides answer support from findings or an admitted page excerpt, never wording or instructions", () => {
     const prompt = loadPromptTemplate("retrieval/answer.md");
 
@@ -591,6 +648,19 @@ describe("grounded answer prompt contract", () => {
     expect(groundedBase).toBeLessThanOrEqual(980);
     expect(countWords(loadPromptTemplate("retrieval/answer-layout-spoken.md")))
       .toBeLessThanOrEqual(countWords(loadPromptTemplate("retrieval/answer-layout-written.md")));
+    // A procedural question's answer takes a procedure layout in place of the written one, and
+    // runs past the written base by what a small model needed to keep a procedure whole: the
+    // written layout's rule for three or more parallel items (a policy question may list plans),
+    // a rule per kind of line (steps, the asked case's row by column, several cases), the line
+    // that sets this layout's length ahead of the sheet's calls to be brief, and a completeness
+    // check to run before finishing. Live, the layout without these kept a procedure to a
+    // summary sentence and a few items, and dropped a setting of the asked row.
+    for (const procedureLayout of PROCEDURE_LAYOUTS) {
+      const groundedProcedureBase = groundedBase
+        - countWords(loadPromptTemplate("retrieval/answer-layout-written.md"))
+        + countWords(loadPromptTemplate(procedureLayout));
+      expect(groundedProcedureBase).toBeLessThanOrEqual(1100);
+    }
     expect(countWords(loadPromptTemplate("chat/grounded-miss.md")) + countWords(loadPromptTemplate("chat/grounded-decline-rules.md"))).toBeGreaterThanOrEqual(300);
     // Widened in #946: the focused decline also returns a decline classification.
     expect(countWords(loadPromptTemplate("chat/grounded-miss.md")) + countWords(loadPromptTemplate("chat/grounded-decline-rules.md"))).toBeLessThanOrEqual(460);
@@ -627,6 +697,15 @@ describe("grounded answer prompt contract", () => {
     // Widened with the layout rule above (three or more items become a Markdown list),
     // in #1815 with the attributes-as-data rule, and with the specific-case-entry rule.
     expect(groundedWithSuggestions).toBeLessThanOrEqual(2430);
+    // A procedural question's sheet swaps a procedure layout in for the written one, which runs
+    // longer by the rules that keep a procedure whole (see the grounded base budget above).
+    for (const procedureLayout of PROCEDURE_LAYOUTS) {
+      expect(
+        groundedWithSuggestions
+          - countWords(loadPromptTemplate("retrieval/answer-layout-written.md"))
+          + countWords(loadPromptTemplate(procedureLayout)),
+      ).toBeLessThanOrEqual(2540);
+    }
 
     // Grounded answer, suggestions disabled. Widened in #1575 with the sheet above.
     const groundedNoSuggestions = stack(

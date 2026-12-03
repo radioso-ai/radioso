@@ -12,6 +12,12 @@ import {
   type DirectiveMatch,
   type DirectiveMatcherPort,
 } from "../../src/modules/directives/public.js";
+import {
+  buildAssistantReplyPrompt,
+  buildSkillResultReplyPrompt,
+} from "../../src/modules/chat/services/assistantReplyPromptBuilder.js";
+import { CHAT_TURN_ROUTE } from "../../src/shared/domain/chatTurnRoute.js";
+import { loadPromptTemplate } from "../../src/shared/infra/prompts/promptLoader.js";
 
 const directive = (overrides: Partial<Directive> & Pick<Directive, "name" | "action">): Directive => ({
   condition: { kind: "always" },
@@ -235,10 +241,46 @@ describe("DirectiveSteeringService", () => {
 });
 
 describe("default answer directives", () => {
+  it("defers lists, tables, and length to the grounded answer's Layout section", () => {
+    // The question's shape picks the layout (`retrieval.answer`'s prompt_assembly clause); an
+    // always-on rule that forbade tables or asked for short paragraphs over it cut a procedure,
+    // its settings table, and its part numbers down to two sentences.
+    expect(conciseReadableFormattingDirective.action).toMatch(
+      /When your instructions include a Layout section, follow it for lists, tables, and length\./,
+    );
+    for (const layout of ["written", "procedure", "procedure-without-tables", "spoken"]) {
+      expect(loadPromptTemplate(`retrieval/answer-layout-${layout}.md`)).toMatch(/^Layout$/m);
+    }
+    // Still how the answer reads, never what it says: a built-in that asks for content
+    // outranks an authored directive that withholds it (#1743).
+    expect(conciseReadableFormattingDirective.action).not.toMatch(/\b(every|all)\b/i);
+  });
+
+  it("keeps short paragraphs and no tables, unless a comparison is asked for, on a reply with no Layout section", () => {
+    const steering = [directiveToSteeringRule({
+      directive: conciseReadableFormattingDirective,
+      selectionMode: "deterministic",
+      selectionReason: "always",
+    })];
+    const reply = { answerInstructionBlock: "", history: [], query: "Can I change my plan?", steering };
+    // A direct reply, a reply from a skill's result, and a routine step's reply carry no layout.
+    const prompts = [
+      buildAssistantReplyPrompt({ route: CHAT_TURN_ROUTE.DIRECT, ...reply }),
+      buildSkillResultReplyPrompt({ route: CHAT_TURN_ROUTE.RETRIEVAL, ...reply }, "Plan changes take effect next month."),
+      loadPromptTemplate("chat/routine-step-reply.md"),
+    ];
+
+    for (const prompt of prompts) {
+      expect(prompt).not.toMatch(/^Layout$/m);
+    }
+    for (const prompt of prompts.slice(0, 2)) {
+      expect(prompt).toContain("Otherwise prefer short paragraphs, and do not use tables unless the user asks for a comparison.");
+    }
+  });
+
   it("preserves the extracted formatting and link behavior from answer prompts", () => {
-    expect(conciseReadableFormattingDirective.action).toContain("Prefer short paragraphs");
     expect(conciseReadableFormattingDirective.action).toContain("Do not add headings unless");
-    expect(conciseReadableFormattingDirective.action).toContain("Do not use tables unless");
+    expect(conciseReadableFormattingDirective.action).toContain("Keep simple answers in plain prose");
     expect(inlineSupportedLinksDirective.action).toContain("link it inline with Markdown");
     expect(inlineSupportedLinksDirective.action).toContain("within the sentence that mentions it");
     // #1751: a name only becomes a link to an address the model was given.

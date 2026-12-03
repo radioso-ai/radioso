@@ -6,6 +6,7 @@ import type {
   ConnectorLogger,
   ConnectorReplyBlocks,
   ConnectorReplyBlocksCapability,
+  ConnectorReplyMarkdownCapability,
   ConnectorStatePort,
   ConnectorStoredImage,
 } from "@radioso/connector-api";
@@ -49,6 +50,9 @@ interface WhatsAppMessageHandlerOptions {
 const WHATSAPP_REPLY_BLOCKS: ConnectorReplyBlocksCapability = {
   item_list: { layouts: ["carousel", "grid", "list"], buttonLabels: true },
 };
+
+/** WhatsApp shows a Markdown table's pipes as text, so a reply gives table rows as lines. */
+const WHATSAPP_REPLY_MARKDOWN: ConnectorReplyMarkdownCapability = { tables: false };
 
 export interface WhatsAppInboundMessage {
   workspaceId: string;
@@ -759,6 +763,7 @@ export class WhatsAppMessageHandler {
             await this.persistence.keepStoredTurn(input.storedForWamids, { conversationId, messageId });
           },
           replyBlocks: WHATSAPP_REPLY_BLOCKS,
+          replyMarkdown: WHATSAPP_REPLY_MARKDOWN,
           ...(input.selection ? { selection: input.selection } : {}),
           ...(images.length > 0 ? { images, onImagesStored: (stored) => this.keepPhotoReceipts(stored) } : {}),
         });

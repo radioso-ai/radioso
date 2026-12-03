@@ -128,8 +128,30 @@ imports from `services/` or `infra/`.
   `rerankService.ts`.
 - Context and prompt shape: `contextSelectionStage.ts`,
   `promptAssemblyStage.ts`, `promptBuilder.ts`. `promptBuilder.ts` renders the
-  answer's layout from `prompts/retrieval/answer-layout-written.md`, or
-  `answer-layout-spoken.md` when the request sets `spokenReply`.
+  answer's layout (`domain/answerLayout.ts`) from
+  `prompts/retrieval/answer-layout-<layout>.md` (`_` becomes `-`). The
+  question's shape picks a written layout through the `retrieval.answer`
+  skill's `prompt_assembly` clause `answerLayout` (`answerLayoutFor` in
+  `retrievalShapeResolver.ts`): the `policy_answer` shape takes `procedure`,
+  and every other shape takes `written`. The procedure layout opens by setting
+  the answer's completeness and length ahead of the sheet's calls to be brief,
+  keeps a single fact to a sentence or two, and gives a procedure one numbered
+  line per step (every general step too when the asked case's entry points back
+  to the general procedure), the asked case's row as one bullet naming every
+  column with its value, several asked cases as a compact table, and three or
+  more other parallel items as the written layout does. It carries a check the
+  model runs before finishing: every step has its line and every column of the
+  asked row its value. A request that sets `markdownTables: false`, for a
+  channel that shows a table's pipes as text, takes `procedure_without_tables`
+  in place of `procedure`, which gives several asked cases one bullet each. A request that sets `spokenReply` takes `spoken`
+  whatever its shape. Shape selection runs only on the paths
+  `answerShapeApplies` names (`assistant_retrieval`, `retrieval_answer`,
+  `mcp_grounded_answer`); elsewhere the answer takes `written`. The
+  deterministic and the agentic pipeline read the same gate and pick their
+  layout the same way. The prompt-assembly trace stage records the layout as
+  `settings.answerLayout` on both pipelines (the agentic trace ends with that
+  stage after the agent's steps), and the deterministic span as
+  `retrieval.assembly.answer_layout`.
   `domain/answerCandidatePool.ts`
   holds the one answer-candidate pool size formula (raised by `rerankTopK`,
   floored by the answer's passage target, `finalContextTopK` or

@@ -44,6 +44,7 @@ const setup = async (kind: "vectorize" | "enrich" | "images", processOutcome: "c
     afterRevisionPublished: vi.fn().mockResolvedValue(undefined),
     sweepReleased: vi.fn().mockResolvedValue(undefined),
     requeueAwaitingUploads: vi.fn().mockResolvedValue(0),
+    settleAfterFailure: vi.fn().mockResolvedValue(undefined),
   };
   const worker = new DocumentProcessingWorker(
     documentRepository,
@@ -129,6 +130,42 @@ describe("the document worker's image stage", () => {
 
     expect(jobRepository.items.get(job.id)).toMatchObject({ status: "processing", attemptCount: 2 });
     expect(dispatcher.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("settles an images job's pictures when its claim expires on the last attempt, whether the worker or a sweep finds it", async () => {
+    const { worker, job, jobRepository, imageCapture } = await setup("images");
+    const stuck = jobRepository.items.get(job.id)!;
+    Object.assign(stuck, { status: "processing", attemptCount: 3, claimedAt: new Date(Date.now() - 3_600_000) });
+
+    await expect(worker.runJobById(job.id)).resolves.toBe("noop");
+
+    expect(jobRepository.items.get(job.id)).toMatchObject({ status: "failed", lastError: "claim_expired_attempts_exhausted" });
+    expect(imageCapture.settleAfterFailure).toHaveBeenCalledTimes(1);
+    expect(imageCapture.settleAfterFailure).toHaveBeenCalledWith(expect.objectContaining({ id: job.id, kind: "images" }));
+  });
+
+  it("settles an images job's pictures when its capture throws on the last attempt, and not while attempts remain", async () => {
+    const { worker, job, jobRepository, imageCapture } = await setup("images", new Error("storage unavailable"));
+
+    await worker.runJobById(job.id);
+    expect(imageCapture.settleAfterFailure).not.toHaveBeenCalled();
+    expect(jobRepository.items.get(job.id)?.status).toBe("queued");
+
+    Object.assign(jobRepository.items.get(job.id)!, { attemptCount: 2, availableAt: new Date(0) });
+    await worker.runJobById(job.id);
+
+    expect(jobRepository.items.get(job.id)?.status).toBe("failed");
+    expect(imageCapture.settleAfterFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("settles no pictures when a job of another kind fails", async () => {
+    const { worker, job, jobRepository, imageCapture } = await setup("enrich", new Error("provider unavailable"));
+    Object.assign(jobRepository.items.get(job.id)!, { attemptCount: 2 });
+
+    await worker.runJobById(job.id);
+
+    expect(jobRepository.items.get(job.id)?.status).toBe("failed");
+    expect(imageCapture.settleAfterFailure).not.toHaveBeenCalled();
   });
 
   it("queues capture once a vectorize job has published the revision, and only then", async () => {

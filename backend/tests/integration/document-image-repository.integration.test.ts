@@ -320,6 +320,19 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     await expect(repository.hasImages(otherDocumentId)).resolves.toBe(false);
   });
 
+  it("puts a kept skipped picture back to pending for a page's sync only, leaving an upload's read as it was", async () => {
+    const named = [{ sourceUrl: "https://shop.example/slow.jpg", role: "primary" as const, alt: "", caption: null, position: 0, textOffset: null }];
+    await repository.recordCandidates({ workspaceId, documentId, images: named });
+    const [row] = await repository.listForCapture({ workspaceId, documentId });
+    await repository.markSkipped(row.id);
+
+    const upload = await repository.recordCandidates({ workspaceId, documentId, images: named });
+    expect([upload.captureNeeded, (await repository.listForCapture({ workspaceId, documentId }))[0]?.status]).toEqual([false, "skipped"]);
+
+    const page = await repository.recordCandidates({ workspaceId, documentId, images: named, retrySkipped: true });
+    expect([page.captureNeeded, (await repository.listForCapture({ workspaceId, documentId }))[0]?.status]).toEqual([true, "pending"]);
+  });
+
   it("writes nothing to a kept row whose role, place, alt text and caption are unchanged, and updates one that moved", async () => {
     const place = (sourceUrl: string, position: number, alt = "") => ({ sourceUrl, role: "inline" as const, alt, caption: null, position, textOffset: position * 40 });
     const named = [place("embedded:ridge", 0, "The ridge"), place("embedded:ledge", 1)];

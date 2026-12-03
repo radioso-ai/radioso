@@ -120,6 +120,11 @@ export interface DocumentImageCandidateWriter {
      * are kept as they are rather than released. Absent means the list is the whole content's.
      */
     complete?: boolean;
+    /**
+     * True for a page's sync: a kept image capture skipped goes back to pending, to be fetched
+     * again. Absent for an upload, whose skipped pictures are judged again with a new revision.
+     */
+    retrySkipped?: boolean;
   }): Promise<{ captureNeeded: boolean }>;
 }
 

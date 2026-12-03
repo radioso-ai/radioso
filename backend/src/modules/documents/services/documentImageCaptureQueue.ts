@@ -72,7 +72,7 @@ export class DocumentImageCaptureQueue implements DocumentImageCandidatesPort {
     images: readonly PlacedDocumentImage[];
   }): Promise<void> {
     try {
-      const { captureNeeded } = await this.deps.images.recordCandidates(input);
+      const { captureNeeded } = await this.deps.images.recordCandidates({ ...input, retrySkipped: true });
       if (input.published && captureNeeded) {
         await this.queueCapture({ documentId: input.documentId, workspaceId: input.workspaceId, documentRevision: input.revision });
       }

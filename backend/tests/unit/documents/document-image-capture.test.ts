@@ -128,7 +128,7 @@ describe("DocumentImageCaptureService", () => {
     expect(captured("stored", "crawler_inline")).toBe(true);
   });
 
-  it("skips what it will not keep, leaves what may work next time pending, and never fails the job", async () => {
+  it("skips what it will not keep or could not fetch, and never fails the job", async () => {
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900"></svg>');
     const truncatedPng = Buffer.concat([ridge.subarray(0, 64), Buffer.alloc(64)]);
     const { service, rows, storage, seed, captured } = setup({
@@ -158,7 +158,7 @@ describe("DocumentImageCaptureService", () => {
     expect(statusOf("https://cdn.shop.example/broken.png")).toBe("skipped");
     expect(statusOf("https://cdn.shop.example/huge.jpg")).toBe("skipped");
     expect(statusOf("https://intranet.shop.example/a.jpg")).toBe("skipped");
-    expect(statusOf("https://cdn.shop.example/slow.jpg")).toBe("pending");
+    expect(statusOf("https://cdn.shop.example/slow.jpg")).toBe("skipped");
     expect(storage.objects.size).toBe(0);
     for (const outcome of ["too_small", "unsupported_type", "decode_error", "too_large", "blocked_address", "timeout"]) {
       expect(captured(outcome), outcome).toBe(true);
@@ -214,7 +214,7 @@ describe("DocumentImageCaptureService", () => {
     expect(captured("over_limit", "crawler_inline")).toBe(true);
   });
 
-  it("lists as pending, and fetches, the pictures past the five hundredth while the ones before them still wait", async () => {
+  it("fetches the pictures past the five hundredth once the ones before them timed out and were skipped", async () => {
     const urls = Array.from({ length: 502 }, (_value, index) => `https://cdn.shop.example/m${index + 1}.png`);
     const responses: Record<string, PublicBytesFetchResult> = Object.fromEntries(urls.map((url, index) => [url,
       index < 2 ? { kind: "failed", reason: "timeout" } : index < 7 ? { kind: "not_modified", url } : fetched(ridge)]));
@@ -229,17 +229,47 @@ describe("DocumentImageCaptureService", () => {
 
     await service.capture(job(), { lastAttempt: false });
 
-    expect(await listed()).toEqual(["pending", "pending", ...times(500, "stored")]);
+    expect(await listed()).toEqual(["skipped", "skipped", ...times(500, "stored")]);
   });
 
-  it("leaves a page's picture that timed out pending for the next sync, even on the job's last attempt", async () => {
-    const { service, rows, seed } = setup({ responses: { "https://cdn.shop.example/slow.jpg": { kind: "failed", reason: "timeout" } } });
-    const slow = seed("https://cdn.shop.example/slow.jpg", "primary");
+  it("skips a page's picture that timed out, under its own outcome, and fetches it again on the page's next sync", async () => {
+    const url = "https://cdn.shop.example/slow.jpg";
+    const responses: Record<string, PublicBytesFetchResult> = { [url]: { kind: "failed", reason: "timeout" } };
+    const { service, rows, seed, asked, captured } = setup({ responses });
+    const slow = seed(url, "primary");
 
     await expect(service.capture(job(), { lastAttempt: false })).resolves.toBe("completed");
-    await expect(service.capture(job({ attemptCount: 3 }), { lastAttempt: true })).resolves.toBe("completed");
 
+    expect(rows.rows.get(slow.id)?.status).toBe("skipped");
+    expect(captured("timeout")).toBe(true);
+
+    await rows.recordCandidates({
+      workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, retrySkipped: true,
+      images: [{ sourceUrl: url, role: "primary", alt: "", caption: null, position: 0, textOffset: null }],
+    });
     expect(rows.rows.get(slow.id)?.status).toBe("pending");
+    responses[url] = fetched(ridge);
+    await service.capture(job(), { lastAttempt: false });
+
+    expect(asked).toHaveLength(2);
+    expect(rows.rows.get(slow.id)?.status).toBe("stored");
+  });
+
+  it("settles a failed capture job's pending pictures as skipped, counted out of attempts, and leaves stored ones and a newer revision alone", async () => {
+    const { service, rows, seed, captured } = setup({ responses: {} });
+    const pending = seed("https://cdn.shop.example/a.jpg", "primary", { position: 0 });
+    const stored = seed("https://cdn.shop.example/b.jpg", "inline", { position: 1, status: "stored", width: 800, height: 600, sha256: "x", renditions: [{ bucket: "b", objectPath: "p", generation: null, width: 320, height: 240, sizeBytes: 10 }] });
+    const refused = seed("https://cdn.shop.example/c.jpg", "inline", { position: 2, status: "skipped" });
+
+    await service.settleAfterFailure(job({ documentRevision: 9 }));
+    expect(rows.rows.get(pending.id)?.status).toBe("pending");
+
+    await service.settleAfterFailure(job({ attemptCount: 3 }));
+
+    expect(rows.rows.get(pending.id)?.status).toBe("skipped");
+    expect(rows.rows.get(stored.id)?.status).toBe("stored");
+    expect(rows.rows.get(refused.id)?.status).toBe("skipped");
+    expect(captured("out_of_attempts")).toBe(true);
   });
 
   it("does nothing for a document that is gone or has moved to a newer revision", async () => {

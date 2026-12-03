@@ -245,7 +245,7 @@ describe("DocumentImageCaptureQueue", () => {
       .toEqual(["flowers.pdf", "guide.docx", "notes.md"]);
   });
 
-  it("gives an upload's skipped pictures a fresh chance with each new revision, and leaves a page's skipped ones alone", async () => {
+  it("gives an upload's skipped pictures a fresh chance with each new revision, and tries a page's skipped ones again only when the page syncs", async () => {
     const uploadId = "33333333-3333-4333-8333-333333333336";
     const summaries: Record<string, { sourceKind: string; sourceFilename: string; sourceMimeType: string | null }> = {
       [uploadId]: { sourceKind: "uploaded_file", sourceFilename: "meadows.pdf", sourceMimeType: "application/pdf" },
@@ -269,6 +269,12 @@ describe("DocumentImageCaptureQueue", () => {
     expect(rows.rows.get(kept.id)?.status).toBe("stored");
     expect(rows.rows.get(crawled.id)?.status).toBe("skipped");
     expect([...jobs.items.values()].filter((job) => job.kind === "images")).toHaveLength(2);
+
+    await queue.recordCandidates({
+      workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, revision: 2, published: true,
+      images: [placed("https://cdn.shop.example/pixel.gif", 0, "inline", 3)],
+    });
+    expect(rows.rows.get(crawled.id)?.status).toBe("pending");
   });
 
   it("never fails the caller when recording or queueing does", async () => {

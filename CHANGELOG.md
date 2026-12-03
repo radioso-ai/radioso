@@ -9,6 +9,30 @@ Cut a release with the **Cut Release** workflow. It reads the commits since the 
 tag, writes the entry above this line, tags the commit, and publishes a GitHub Release. A
 deploy then ships a release that already exists; it never mints one.
 
+## [1.39.0] - 2026-12-03
+
+### Added
+
+- **documents:** record every page read's duration with its outcome ([#1949](https://github.com/radioso-ai/radioso/pull/1949))
+
+### Fixed
+
+- **documents:** keep a table drawn inside a picture in its figure's block ([#1958](https://github.com/radioso-ai/radioso/pull/1958))
+- **chat:** pick the answer layout from the question's shape ([#1956](https://github.com/radioso-ai/radioso/pull/1956))
+- **retrieval:** keep the best semantic matches in the answer pool ([#1953](https://github.com/radioso-ai/radioso/pull/1953))
+- **documents:** keep a diagram's connections when reading PDF pages ([#1954](https://github.com/radioso-ai/radioso/pull/1954))
+- **chat:** answer from the entry for the case the question names ([#1952](https://github.com/radioso-ai/radioso/pull/1952))
+- **documents:** settle an upload's pictures when their capture job fails ([#1951](https://github.com/radioso-ai/radioso/pull/1951))
+- **retrieval:** see code blocks inside quotes when chunking ([#1950](https://github.com/radioso-ai/radioso/pull/1950))
+- **documents:** keep up to 50 pictures per document ([#1948](https://github.com/radioso-ai/radioso/pull/1948))
+- **documents:** keep up to 500 pictures per document ([#1947](https://github.com/radioso-ai/radioso/pull/1947))
+- **chat:** show a figure's picture with every chunk of its reading ([#1946](https://github.com/radioso-ai/radioso/pull/1946))
+- **documents:** keep a Markdown table's header with every chunk of it ([#1943](https://github.com/radioso-ai/radioso/pull/1943))
+- **documents:** read marked options and poster tables in PDF pages correctly ([#1945](https://github.com/radioso-ai/radioso/pull/1945))
+- **documents:** never leave a document picture pending forever ([#1944](https://github.com/radioso-ai/radioso/pull/1944))
+
+[1.39.0]: https://github.com/radioso-ai/radioso/compare/v1.38.0...v1.39.0
+
 ## [1.38.0] - 2026-12-02
 
 ### Added

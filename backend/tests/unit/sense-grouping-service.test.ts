@@ -673,6 +673,60 @@ describe("SenseGroupingService", () => {
     expect(labelGateway.label).not.toHaveBeenCalled();
   });
 
+  it("answers from a short document that holds the question's closest match, instead of scoping the answer to a longer one", async () => {
+    // A small knowledge base returns every chunk it has. The one-chunk hours page holds the
+    // answer and the closest match, but is too small a share of the candidates to be a reading
+    // of its own, while two longer pages each fill two places. Offering a choice between those
+    // two would scope the answer to one of them and drop the page the question is about.
+    const labelGateway = {
+      label: vi.fn<(input: LabelInput) => LabelOutput>(async (input) => input.groups.map((group) => ({
+        id: group.id,
+        label: group.id === "doc-returns" ? "Returns and order changes" : "Shipping",
+        relationship: "exclusive" as const,
+      }))),
+    };
+    const embeddingReader = {
+      readChunkEmbeddings: vi.fn(async () => new Map([
+        ["hours-1", [0.7, 0.7]],
+        ["returns-1", [1, 0]],
+        ["returns-2", [1, 0.1]],
+        ["shipping-1", [0, 1]],
+        ["shipping-2", [0.1, 1]],
+      ])),
+    };
+    const detector = new SenseGroupingService({ policy, embeddingReader, labelGateway });
+    let promptPosition = 0;
+    const scored = (chunkId: string, documentId: string, title: string, semanticScore: number) => ({
+      ...candidate({ chunkId, documentId, title, similarity: semanticScore, semanticScore }),
+      relevanceScore: semanticScore,
+      rerankPosition: promptPosition,
+      promptPosition: promptPosition++,
+      estimatedTokenCost: 120,
+    });
+
+    const effect = await evaluateRetrievalSenseClarification({
+      detector,
+      workspaceId: "workspace-1",
+      rankedCandidates: [
+        scored("hours-1", "doc-hours", "Customer care and opening hours", 0.62),
+        scored("returns-1", "doc-returns", "Returns, refunds and order changes", 0.41),
+        scored("shipping-1", "doc-shipping", "Shipping policy", 0.33),
+        scored("returns-2", "doc-returns", "Returns, refunds and order changes", 0.3),
+        scored("shipping-2", "doc-shipping", "Shipping policy", 0.28),
+      ],
+      conversationId: "conversation-1",
+      messageId: "message-1",
+      originalQuery: "Is your customer care team available on Saturdays? If so, at what times?",
+      conversationLanguage: "en",
+      policy: { floor: 0, margin: 0.15, askMargin: 0.01, maxOptions: 4 },
+      suppressAsk: false,
+      expiresAt: new Date("2099-01-01T00:00:00.000Z"),
+    });
+
+    expect(effect).toBeNull();
+    expect(labelGateway.label).not.toHaveBeenCalled();
+  });
+
   it("marks missing LLM labels without falling back to document titles", async () => {
     const labelGateway = {
       label: vi.fn<(input: LabelInput) => LabelOutput>(async () => [

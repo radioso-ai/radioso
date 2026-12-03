@@ -7,6 +7,7 @@ import { pgVectorText } from "../../../shared/infra/kysely/pgVectorSql.js";
 import { anyOf } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
 import { withoutFigureKeys } from "../../documents/contracts/index.js";
+import { semanticBestOf } from "../domain/answerCandidatePool.js";
 import { withoutDocumentAttributes } from "../domain/documentAttributes.js";
 import type { RetrievedCandidate } from "../domain/retrievalPipelineTypes.js";
 import { holdsPrimaryEvidence } from "./candidateScoring.js";
@@ -209,8 +210,13 @@ export class SenseGroupingService {
     // never leads, so its document is no second reading of the question. It carries no
     // semantic score to be judged on, so left in it would tie the document the question
     // matches and turn into a "which one do you mean?".
-    const groups = this.qualifyingDocumentGroups(input.rankedCandidates.filter(holdsPrimaryEvidence));
-    if (groups.length < 2) {
+    const primaryEvidence = input.rankedCandidates.filter(holdsPrimaryEvidence);
+    const groups = this.qualifyingDocumentGroups(primaryEvidence);
+    // Every reading offered scopes the answer to its own document. When the document the
+    // question matches best is no reading — too small a share of the candidates here, or, below,
+    // not separated or past the cap — whichever reading is picked drops it, so there is nothing
+    // to clarify: the answer reads every retrieved document.
+    if (groups.length < 2 || !offersClosestMatch(groups, primaryEvidence)) {
       return [];
     }
 
@@ -229,7 +235,7 @@ export class SenseGroupingService {
       }))
       .filter((group) => group.separation >= this.options.policy.separationThreshold)
       .slice(0, this.options.policy.maxOptions);
-    if (separated.length < 2) {
+    if (separated.length < 2 || !offersClosestMatch(separated, primaryEvidence)) {
       return [];
     }
 
@@ -420,6 +426,18 @@ const minimumSeparation = (
   // No measurable neighbour ⇒ 0, which falls below any positive separation
   // threshold, so an unmeasurable group is dropped rather than clarified on.
   return distances.length > 0 ? Math.min(...distances) : 0;
+};
+
+/**
+ * Whether the readings include the document of the candidate closest in meaning to the question.
+ * With no semantic score among the candidates there is no closest match to keep, so any set does.
+ */
+const offersClosestMatch = (
+  readings: readonly { documentId: string }[],
+  candidates: readonly RetrievedCandidate[],
+): boolean => {
+  const [closest] = semanticBestOf(candidates, 1);
+  return closest === undefined || readings.some((reading) => reading.documentId === closest.documentId);
 };
 
 const confidenceFor = (

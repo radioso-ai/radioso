@@ -31,4 +31,20 @@ describe("findFencedCodeRanges", () => {
   it("ends a nested quoted fence when a line leaves the inner quote", () => {
     expect(rangesOf("> > ```\n> > code\n> outer\nend")).toEqual(["> > ```\n> > code"]);
   });
+
+  it("closes a fence only on a closer with nothing but whitespace after the marker", () => {
+    expect(rangesOf("```\n```python\ncode\n```  \nafter")).toEqual(["```\n```python\ncode\n```  "]);
+    expect(rangesOf("> ```\n> ```python\n> ```\nafter")).toEqual(["> ```\n> ```python\n> ```"]);
+  });
+
+  it("reads a quote prefix with spaces before each marker, and a space or a tab after it", () => {
+    expect(rangesOf(">  > ```\n>  > code\n>  > ```\nafter")).toEqual([">  > ```\n>  > code\n>  > ```"]);
+    expect(rangesOf(">\t```\n>\tcode\n>\t```\nafter")).toEqual([">\t```\n>\tcode\n>\t```"]);
+  });
+
+  it("does not open a backtick fence whose info string holds a backtick", () => {
+    expect(rangesOf("```a`b\ncode")).toEqual([]);
+    expect(rangesOf("> ```a`b\n> code")).toEqual([]);
+    expect(rangesOf("~~~a`b\ncode\n~~~")).toEqual(["~~~a`b\ncode\n~~~"]);
+  });
 });

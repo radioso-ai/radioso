@@ -281,4 +281,13 @@ describe("Markdown tables and code fences inside a blockquote", () => {
     // A fence opened inside a quote does not swallow a top-level table after the quote.
     expect(findMarkdownTables(`> \`\`\`\n${tableOf(2)}`)).toHaveLength(1);
   });
+
+  it("keeps a fence open past a line that only starts like a closer", () => {
+    expect(findMarkdownTables(`\`\`\`\n\`\`\`python\n${tableOf(2)}\n\`\`\``)).toEqual([]);
+    expect(findMarkdownTables(quoted(`\`\`\`\n\`\`\`python\n${tableOf(2)}\n\`\`\``))).toEqual([]);
+  });
+
+  it("finds a table after a line that looks like a fence opener but is not one", () => {
+    expect(findMarkdownTables(`\`\`\`a\`b\n${tableOf(2)}`)).toHaveLength(1);
+  });
 });

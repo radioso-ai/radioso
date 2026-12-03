@@ -5,6 +5,7 @@ import type { DocumentProcessingJobRecord } from "../../../src/db/repositories/d
 import { encodeDocumentImage } from "../../../src/modules/documents/infra/documentImageCodec.js";
 import {
   DocumentImageCaptureService,
+  type DocumentImageEncoder,
   type DocumentImageFetcher,
 } from "../../../src/modules/documents/services/documentImageCaptureService.js";
 import type { PublicBytesFetchResult } from "../../../src/shared/infra/http/publicBytesFetch.js";
@@ -62,6 +63,7 @@ const setup = (options: {
   responses: Record<string, PublicBytesFetchResult>;
   document?: { revision: number; metadata?: Record<string, unknown> } | null;
   chunks?: Array<{ id: string; startOffset: number; endOffset: number }>;
+  encodeImage?: DocumentImageEncoder;
 }) => {
   const rows = new InMemoryDocumentImageRows();
   const storage = new InMemoryDocumentStorage();
@@ -78,7 +80,7 @@ const setup = (options: {
     },
     storage,
     fetchImage,
-    encodeImage: encodeDocumentImage,
+    encodeImage: options.encodeImage ?? encodeDocumentImage,
     metrics,
   });
   const seed = (sourceUrl: string, role: "primary" | "inline", extra: Partial<Parameters<InMemoryDocumentImageRows["seed"]>[0]> = {}) =>
@@ -88,6 +90,14 @@ const setup = (options: {
       || metrics.renderPrometheus().includes(`document_image_capture_total{source="${source}",outcome="${outcome}"}`);
   return { service, rows, storage, metrics, asked, seed, captured };
 };
+
+/** Re-encodes nothing: every image comes out 800 by 600, its copies a few bytes, so hundreds capture quickly. */
+const quickEncoder: DocumentImageEncoder = async () => ({
+  kind: "encoded", width: 800, height: 600,
+  renditions: [320, 640].map((slotWidth) => ({ slotWidth, width: slotWidth, height: (slotWidth * 3) / 4, webp: Buffer.from("webp") })),
+});
+
+const times = <T>(count: number, value: T): T[] => Array.from({ length: count }, () => value);
 
 describe("DocumentImageCaptureService", () => {
   it("stores each named image as WebP at every rendition width and anchors an inline image to its chunk", async () => {
@@ -187,26 +197,28 @@ describe("DocumentImageCaptureService", () => {
     expect(captured("reused")).toBe(true);
   });
 
-  it("keeps at most twelve images per document, in document order, without fetching the rest, and lists those as over the limit", async () => {
-    const urls = Array.from({ length: 14 }, (_value, index) => `https://cdn.shop.example/g${index}.png`);
-    const { service, rows, asked, seed, captured } = setup({ responses: Object.fromEntries(urls.map((url) => [url, fetched(ridge)])) });
+  it("keeps at most five hundred images per document, in document order, without fetching the rest, and lists those as over the limit", async () => {
+    const urls = Array.from({ length: 502 }, (_value, index) => `https://cdn.shop.example/g${index}.png`);
+    const { service, rows, asked, seed, captured } = setup({
+      responses: Object.fromEntries(urls.map((url) => [url, fetched(ridge)])), encodeImage: quickEncoder,
+    });
     urls.forEach((url, position) => seed(url, "inline", { position, textOffset: 0 }));
 
     await expect(service.capture(job(), { lastAttempt: false })).resolves.toBe("completed");
 
-    expect(rows.forDocument(DOCUMENT_ID).filter((row) => row.status === "stored")).toHaveLength(12);
-    expect(rows.byUrl(urls[12] ?? "")?.status).toBe("pending");
-    expect(asked.map((entry) => entry.url)).toEqual(urls.slice(0, 12));
+    expect(rows.forDocument(DOCUMENT_ID).filter((row) => row.status === "stored")).toHaveLength(500);
+    expect(rows.byUrl(urls[500] ?? "")?.status).toBe("pending");
+    expect(asked.map((entry) => entry.url)).toEqual(urls.slice(0, 500));
     const listed = await rows.listForDocument({ workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID, sharedDocumentCountLimit: 6 });
-    expect(listed.map((image) => image.status)).toEqual([...Array.from({ length: 12 }, () => "stored"), "over_limit", "over_limit"]);
+    expect(listed.map((image) => image.status)).toEqual([...times(500, "stored"), "over_limit", "over_limit"]);
     expect(captured("over_limit", "crawler_inline")).toBe(true);
   });
 
-  it("lists as pending, and fetches, the pictures past the twelfth while the ones before them still wait", async () => {
-    const urls = Array.from({ length: 14 }, (_value, index) => `https://cdn.shop.example/m${index + 1}.png`);
+  it("lists as pending, and fetches, the pictures past the five hundredth while the ones before them still wait", async () => {
+    const urls = Array.from({ length: 502 }, (_value, index) => `https://cdn.shop.example/m${index + 1}.png`);
     const responses: Record<string, PublicBytesFetchResult> = Object.fromEntries(urls.map((url, index) => [url,
       index < 2 ? { kind: "failed", reason: "timeout" } : index < 7 ? { kind: "not_modified", url } : fetched(ridge)]));
-    const { service, rows, seed } = setup({ responses });
+    const { service, rows, seed } = setup({ responses, encodeImage: quickEncoder });
     urls.forEach((url, position) => seed(url, "inline", position >= 2 && position < 7
       ? { position, status: "stored", sourceEtag: '"m"', sha256: `sha-${position}`, width: 800, height: 600, renditions: [{ width: 640, height: 480, bucket: "b", objectPath: `p${position}`, generation: "1", sizeBytes: 10 }] }
       : { position }));
@@ -217,7 +229,7 @@ describe("DocumentImageCaptureService", () => {
 
     await service.capture(job(), { lastAttempt: false });
 
-    expect(await listed()).toEqual(["pending", "pending", ...Array.from({ length: 12 }, () => "stored")]);
+    expect(await listed()).toEqual(["pending", "pending", ...times(500, "stored")]);
   });
 
   it("leaves a page's picture that timed out pending for the next sync, even on the job's last attempt", async () => {

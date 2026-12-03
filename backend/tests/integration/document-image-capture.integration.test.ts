@@ -119,6 +119,7 @@ describeIntegration("document image capture, from a crawled page to an answer's 
       capture: (job, attempt) => capture.capture(job, attempt),
       afterRevisionPublished: (job) => queue.afterRevisionPublished(job),
       sweepReleased: () => capture.sweepReleased(),
+      requeueAwaitingUploads: () => queue.requeueAwaitingUploads(),
     },
   );
 

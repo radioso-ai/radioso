@@ -89,7 +89,7 @@ imports from `services/` or `infra/`.
   `primary` image is the one its metadata names; an `inline` one sits in its text,
   anchored to a chunk. A row is `pending` until its renditions, re-encoded at each
   of `DOCUMENT_IMAGE_RENDITION_WIDTHS`, are written, then `stored`; `skipped` is
-  one capture will not keep. `listForDocument` lists a pending row met once 12
+  one capture will not keep. `listForDocument` lists a pending row met once 500
   stored ones come before it as `over_limit` (`listedImageStatuses`), so a
   listed `pending` is always one capture will fetch. Only stored rows of a live
   document are read.
@@ -144,16 +144,30 @@ Ingestion records the images a document's content names; the worker captures the
 - `DocumentIngestionPort.ingest({ images })` takes candidates by address: a
   website page's metadata picture and the images in its main content, a
   WordPress featured image. `domain/documentImageCandidates.ts` keeps valid
-  http(s) addresses once each, at most 3 primary and 24 inline, and moves each
+  http(s) addresses once each, at most 3 primary and 24 inline addresses
+  (for a page, a connector's document or an uploaded Markdown file; an
+  uploaded file's own pictures count apart, up to `MAX_FILE_IMAGES`, 1,000),
+  and moves each
   inline image's offset from the ingested text into the stored text the chunks
   index. `images` absent leaves a document's images alone; an empty list says
   the content names none.
 - An uploaded DOCX, PDF or Markdown file names its pictures in the `images`
   job instead: `services/uploadedFileImages.ts` reads the stored upload through
-  `@radioso/document-parser`'s `extractDocumentImages` (bounded: 24 pictures,
-  48 PDF images decoded, 96 MB held, 45 seconds) and records them through the
+  `@radioso/document-parser`'s `extractDocumentImages` (bounded: 1,000
+  pictures, 2,000 PDF images decoded, 90 seconds) and records them through the
   same `DocumentImageCandidateWriter`; a read a budget cut short passes
-  `complete: false`, so it releases none of the rows past the cut. An embedded picture's source key is
+  `complete: false`, so it releases none of the rows past the cut. The read
+  lists every picture it reaches by the SHA-256 of its bytes and holds the
+  bytes only of the ones the document has not stored or skipped
+  (`knownImages`), in reading order, until 32 MB are held (the first one
+  still wanted whatever its size); a picture it listed past that has no bytes
+  this run (outcome `deferred`, not counted) and waits for the next, and one
+  it never reached, the file unreadable or the read cut short, is
+  `unreachable`. A PDF is read in two passes: it lists every page first, then
+  reads again only the pages of the pictures it holds, so a picture painted
+  on many pages, which the read leaves out, never spends the budget; listing
+  leaves a quarter of the 90 seconds to holding. That keeps a 10 MB PDF of
+  500 photographs within a 512 MB worker. An embedded picture's source key is
   `embedded:<sha256 of its bytes>` (`embeddedImageSource`); only this reader may
   name one (`placeDocumentImages({ embedded: true })`), and capture takes its
   bytes from the file it read rather than a fetch. Markdown's linked images
@@ -182,21 +196,43 @@ Ingestion records the images a document's content names; the worker captures the
   workspace's documents folder, and anchors an inline image to the chunk whose
   offsets hold it. Images under 200 px on the short side, unreadable types and
   refused addresses are `skipped`; a timeout leaves the row `pending`. A
-  document keeps at most 12 images: walking them in document order, capture
-  fetches an image while fewer than 12 are stored, and leaves every one after
-  that `pending` and unfetched (outcome `over_limit`, counted on every run), until
-  one of the 12 is released or skipped. `imageLimitPlaces` in
-  `domain/documentImageCandidates.ts` is that walk; capture, `hasPendingKeptImage`,
-  `unfinishedKeptImages` and the listing all use it. A failed image never fails
-  the job.
+  stored embedded picture is reused without its bytes, since its key is their
+  hash. A document keeps at most `MAX_STORED_IMAGES_PER_DOCUMENT` (500)
+  images: walking them in document order, capture fetches an image while
+  fewer than 500 are stored, and leaves every one after that `pending` and
+  unfetched (outcome `over_limit`, counted on every run), until one of the 500
+  is released or skipped. `imageLimitWalk` in
+  `domain/documentImageCandidates.ts` is that walk, one image at a time as
+  capture settles them; `imageLimitPlaces` walks a whole list for
+  `hasPendingKeptImage`, `unfinishedKeptImages` and the listing. A failed image
+  never fails the job. `recordCandidates` writes only the rows whose role,
+  place, alt text or caption changed, since a file read run after run names its
+  pictures as it did.
 - A page's pending image waits for the next sync. An upload has none, so when a
   run leaves one of the images its document keeps pending
-  (`unfinishedKeptImages`: a timeout, a busy codec, a file it could not read,
-  or the 150 s budget) capture answers `retry`, and the worker reschedules the
-  job with its retry delays (1 s, then 5 s), spending the attempt. The worker
-  tells capture when a run is the job's last attempt (`lastAttempt`, the third);
-  that run skips what is still pending (outcome `out_of_attempts`), which frees
-  its place for an image past the limit.
+  (`unfinishedKeptImages`: past the read's 32 MB, a timeout, a busy codec, a
+  file it could not read, or the 150 s budget), capture answers `continue` if
+  the run stored or skipped any pending image, and the worker requeues the job
+  at once without spending the attempt (`requeueToContinue`); every continued
+  run settles at least one image, so the runs end. A run that settled none
+  answers `retry`, and the worker reschedules the job with its retry delays
+  (1 s, then 5 s), spending the attempt. The worker tells capture when a run is
+  the job's last attempt (`lastAttempt`, the third); a run there that settled
+  none skips what is still pending (outcome `out_of_attempts`), which frees its
+  place for an image past the limit.
+- At start, and then at most every ten minutes on its tick, the worker queues
+  the `images` job again for uploads that still have pictures to capture and no
+  job to capture them (`DocumentImageCaptureQueue.requeueAwaitingUploads`): a
+  file captured under an earlier, lower limit, or a revision whose capture could
+  not be queued. `listUploadCaptureCandidates` is the cheap first cut, 20
+  published uploads per sweep by document id after the last one examined, each
+  with a pending image, fewer than 500 stored, and a capture job for its
+  revision that completed or was never queued. A candidate is queued only when
+  its type is one capture reads pictures from and `uploadHasImageToCapture`, the
+  limit walk over its rows within the placement caps, says capture would fetch
+  one. A settled upload is therefore never queued again, and a job that ended
+  failed is left alone. Each sweep that queues any logs the document ids and the
+  count.
 - A deleted document releases its images (`document_id` turns NULL), so they
   stop being served at once, and `markStored` and `reanchor` leave a released
   row alone (capture then deletes the copies it wrote). Once a minute, on the
@@ -223,10 +259,12 @@ Ingestion records the images a document's content names; the worker captures the
   `wordpress_inline`, `docx`, `pdf` or `markdown`; `outcome` includes
   `over_limit`, counted on every capture run, and `out_of_attempts`),
   `document_image_capture_duration_seconds`, the `document.images.capture`
-  span under `document.worker.job` (outcome `completed`, `retry`, `stale` or
-  `deleted`), the `document.worker.job_retry_scheduled` telemetry event, and a
+  span under `document.worker.job` (outcome `completed`, `continue`, `retry`,
+  `stale` or `deleted`), the `document.worker.job_continued` and
+  `document.worker.job_retry_scheduled` telemetry events, an info line with the
+  counts (settled, deferred, unfinished, stored) on every continued run, and a
   warning with the count when a last attempt skips an upload's images. Logs
-  carry ids only, never addresses, alt text or bytes.
+  carry ids and counts only, never addresses, alt text or bytes.
 
 ## PDF Page Reading
 

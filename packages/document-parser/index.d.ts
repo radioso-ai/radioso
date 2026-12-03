@@ -38,7 +38,12 @@ export interface DocumentImageExtractionLimits {
   minShortSidePx: number;
   /** PDF: images decoded, kept or not, before reading stops. */
   maxImagesExamined: number;
-  /** Embedded bytes held at once, before reading stops. */
+  /**
+   * Embedded bytes held at once. Once a picture would pass it, that picture and every later one are
+   * listed by their key alone, without their bytes, and reading goes on. The first picture still
+   * wanted is held whatever its size. A PDF picture painted on many pages, which the read leaves
+   * out, never spends it.
+   */
   maxTotalBytes: number;
   /** PDF: reading stops once this much time has passed. */
   timeBudgetMs: number;
@@ -56,7 +61,10 @@ interface ExtractedImagePlacement {
 /** A picture the file holds: a DOCX's image file as it is, a PDF's image decoded and wrapped as a PNG. */
 export interface EmbeddedDocumentImage extends ExtractedImagePlacement {
   kind: "embedded";
-  bytes: Buffer;
+  /** The SHA-256 of the picture's bytes, hex: its key, whether or not this read holds them. */
+  sha256: string;
+  /** Null when the caller named the picture in `knownImages`, or when holding it would pass `maxTotalBytes`, or a PDF read's time ran out before it was held. */
+  bytes: Buffer | null;
 }
 
 /** A picture the file names by an absolute http(s) address. */
@@ -78,6 +86,8 @@ export interface ExtractedDocumentImages {
 
 export interface ExtractDocumentImagesInput extends ParseDocumentInput {
   limits?: Partial<DocumentImageExtractionLimits>;
+  /** The SHA-256 keys of pictures the caller already has: listed, their bytes neither held nor counted. */
+  knownImages?: ReadonlySet<string>;
 }
 
 export declare function extractDocumentImages(input: ExtractDocumentImagesInput): Promise<ExtractedDocumentImages>;

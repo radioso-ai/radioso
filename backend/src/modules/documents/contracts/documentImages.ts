@@ -6,9 +6,10 @@ export const DOCUMENT_IMAGE_RENDITION_WIDTHS = [320, 640] as const;
 /**
  * A document keeps at most this many images, stored in the order its content names them; once this
  * many are stored, the images after them wait, pending and unfetched, for a place to free up, and
- * its detail lists them as `over_limit` (`imageLimitPlaces`).
+ * its detail lists them as `over_limit` (`imageLimitPlaces`). High enough for a long illustrated
+ * manual; a web page names far fewer (`placeDocumentImages`).
  */
-export const MAX_STORED_IMAGES_PER_DOCUMENT = 12;
+export const MAX_STORED_IMAGES_PER_DOCUMENT = 500;
 
 /** Icons, spacers and tracking pixels are smaller than this on their short side; no document keeps one. */
 export const MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX = 200;
@@ -179,6 +180,25 @@ export interface DocumentImageCaptureStore {
   resetToPending(id: string): Promise<DocumentImageRendition[]>;
   /** Puts the document's skipped images back to pending, for the next capture to judge again. */
   resetSkipped(input: { workspaceId: string; documentId: string }): Promise<void>;
+}
+
+/** A published upload the sweep for uploads awaiting capture examines, with what tells its type. */
+export interface UploadCaptureCandidate {
+  documentId: string;
+  workspaceId: string;
+  documentRevision: number;
+  sourceFilename: string | null;
+  sourceMimeType: string | null;
+}
+
+/**
+ * The cheap first cut of the sweep that queues capture again for uploads: published uploads with a
+ * pending image, fewer than `MAX_STORED_IMAGES_PER_DOCUMENT` stored, and no capture job for their
+ * revision that is still to run or ended failed, by document id after `afterDocumentId`. The limit
+ * walk over each one's rows decides whether capture would fetch anything.
+ */
+export interface UploadCaptureCandidates {
+  listUploadCaptureCandidates(input: { limit: number; afterDocumentId: string | null }): Promise<UploadCaptureCandidate[]>;
 }
 
 /**

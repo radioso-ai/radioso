@@ -73,21 +73,21 @@ describe("document detail images", () => {
     expect(response.body.images).toEqual([expect.objectContaining({ role: "primary", status: "stored", siteWide: true })]);
   });
 
-  it("lists a pending picture after twelve stored ones as over the limit, and one before them as pending", async () => {
+  it("lists a pending picture after five hundred stored ones as over the limit, and one before them as pending", async () => {
     const documentImageRows = new InMemoryDocumentImageRows();
     const { app, repositories } = createTestApp({ documentImageRows });
     const session = await issueTestSession(app, "document-images-limit@example.com");
     const created = await request(app)
       .post("/api/v1/document/")
       .set(adminSessionHeaders(session))
-      .send({ title: "A Field Guide to Alpine Meadows", content: "Fourteen meadows, one picture each." })
+      .send({ title: "A Field Guide to Alpine Meadows", content: "Five hundred and two meadows, one picture each." })
       .expect(202);
     const documentId = created.body.documentId as string;
     const workspaceId = repositories.documentRepository.items.get(documentId)?.workspaceId ?? "";
-    for (const position of Array.from({ length: 14 }, (_unused, index) => index)) {
+    for (const position of Array.from({ length: 502 }, (_unused, index) => index)) {
       documentImageRows.seed({
         workspaceId, documentId, sourceUrl: `https://cdn.shop.example/meadow-${position}.jpg`, role: "inline", position,
-        ...(position !== 11 && position !== 13
+        ...(position !== 499 && position !== 501
           ? { status: "stored" as const, width: 800, height: 600, sha256: `sha-${position}`, renditions: [{ width: 640, height: 480, bucket: "b", objectPath: `p${position}`, generation: null, sizeBytes: 10 }] }
           : {}),
       });
@@ -96,7 +96,7 @@ describe("document detail images", () => {
     const response = await request(app).get(`/api/v1/document/${documentId}`).set(adminSessionHeaders(session)).expect(200);
 
     expect((response.body.images as Array<{ status: string }>).map((image) => image.status)).toEqual([
-      ...Array.from({ length: 11 }, () => "stored"), "pending", "stored", "over_limit",
+      ...Array.from({ length: 499 }, () => "stored"), "pending", "stored", "over_limit",
     ]);
   });
 });

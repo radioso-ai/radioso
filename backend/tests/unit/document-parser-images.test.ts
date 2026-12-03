@@ -1,10 +1,14 @@
+import { createHash } from "node:crypto";
+
 import { extractDocumentImages, parseDocument, type EmbeddedDocumentImage } from "@radioso/document-parser";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { buildDocx, buildPdf, buildStoredZip, flatRgb, type PdfImage, type PdfPage } from "../support/documentFileFixtures.js";
+import { buildDocx, buildPdf, buildStoredZip, flatRgb, noisyRgb, type PdfImage, type PdfPage } from "../support/documentFileFixtures.js";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 const solid = (width: number, height: number, format: "png" | "jpeg") =>
   sharp({ create: { width, height, channels: 3, background: { r: 60, g: 130, b: 90 } } })[format]().toBuffer();
@@ -19,8 +23,17 @@ beforeAll(async () => {
   meadow = await solid(400, 300, "jpeg");
 });
 
-const embedded = (image: unknown): EmbeddedDocumentImage => {
-  expect(image).toMatchObject({ kind: "embedded" });
+/** An embedded picture whose bytes the read holds, keyed by their SHA-256. */
+const embedded = (image: unknown): EmbeddedDocumentImage & { bytes: Buffer } => {
+  expect(image).toMatchObject({ kind: "embedded", bytes: expect.any(Buffer) });
+  const held = image as EmbeddedDocumentImage & { bytes: Buffer };
+  expect(held.sha256).toBe(sha256(held.bytes));
+  return held;
+};
+
+/** An embedded picture the read lists by its key alone. */
+const listedOnly = (image: unknown): EmbeddedDocumentImage => {
+  expect(image).toMatchObject({ kind: "embedded", bytes: null, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
   return image as EmbeddedDocumentImage;
 };
 
@@ -91,6 +104,24 @@ describe("extractDocumentImages: DOCX", () => {
 
     expect(result.images.map((image) => embedded(image).bytes.length)).toEqual([ridge.length, ledge.length]);
     expect(result.truncated).toBe(true);
+  });
+
+  it("holds a picture's bytes while the byte budget lasts, lists every later one by its key alone, and holds none the caller already has", async () => {
+    const buffer = twoPictures();
+
+    const first = await extractDocumentImages({ buffer, filename: "guide.docx", mimeType: DOCX, limits: { maxTotalBytes: ridge.length } });
+
+    expect(first.truncated).toBe(false);
+    expect(embedded(first.images[0]).bytes.equals(ridge)).toBe(true);
+    expect(listedOnly(first.images[1]).sha256).toBe(sha256(ledge));
+    expect(first.images[1]).toMatchObject({ alt: "Edelweiss on a ledge" });
+
+    const next = await extractDocumentImages({
+      buffer, filename: "guide.docx", mimeType: DOCX, limits: { maxTotalBytes: ridge.length }, knownImages: new Set([sha256(ridge)]),
+    });
+
+    expect(listedOnly(next.images[0]).sha256).toBe(sha256(ridge));
+    expect(embedded(next.images[1]).bytes.equals(ledge)).toBe(true);
   });
 
   it("refuses an archive past the office limits before reading a picture", async () => {
@@ -188,7 +219,7 @@ describe("extractDocumentImages: PDF", () => {
     expect(result.truncated).toBe(false);
   });
 
-  it("stops reading at the byte budget, keeping no later picture that would still fit", async () => {
+  it("holds bytes until the byte budget is spent, then lists every later picture by its key alone and reads on", async () => {
     const noise = await sharp(Buffer.from(Array.from({ length: 400 * 300 * 3 }, (_, index) => (index * 7919) % 251)), { raw: { width: 400, height: 300, channels: 3 } }).jpeg().toBuffer();
     const pages = [
       { text: "First page", images: [{ width: 220, height: 220, filter: "FlateDecode" as const, data: flatRgb(220, 220, 40) }] },
@@ -201,8 +232,64 @@ describe("extractDocumentImages: PDF", () => {
       limits: { minShortSidePx: 200, maxTotalBytes: 20_000 },
     });
 
-    expect(result.images.map((image) => embedded(image).textOffset)).toEqual([result.text.indexOf("First page") + "First page".length]);
-    expect(result.truncated).toBe(true);
+    expect(result.truncated).toBe(false);
+    expect(result.images.map((image) => image.textOffset)).toEqual(["First page", "Second page", "Third page"].map((text) => result.text.indexOf(text) + text.length));
+    embedded(result.images[0]);
+    // The third would still fit, but a picture past one the budget turned away waits with it, so pictures are held in reading order.
+    expect(new Set([listedOnly(result.images[1]).sha256, listedOnly(result.images[2]).sha256, embedded(result.images[0]).sha256]).size).toBe(3);
+  });
+
+  it("holds no bytes for a picture the caller already has, and gives its share of the byte budget to the next", async () => {
+    const pages = [
+      { text: "First page", images: [{ width: 220, height: 220, filter: "FlateDecode" as const, data: flatRgb(220, 220, 40) }] },
+      { text: "Second page", images: [{ width: 230, height: 220, filter: "FlateDecode" as const, data: flatRgb(230, 220, 80) }] },
+    ];
+    const buffer = buildPdf(pages);
+    const whole = await extractDocumentImages({ buffer, filename: "meadows.pdf", mimeType: "application/pdf", limits: { minShortSidePx: 200 } });
+    const [first, second] = whole.images.map(embedded);
+    const limits = { minShortSidePx: 200, maxTotalBytes: Math.max(first?.bytes.length ?? 0, second?.bytes.length ?? 0) };
+
+    const read = await extractDocumentImages({ buffer, filename: "meadows.pdf", mimeType: "application/pdf", limits });
+    const next = await extractDocumentImages({ buffer, filename: "meadows.pdf", mimeType: "application/pdf", limits, knownImages: new Set([first?.sha256 ?? ""]) });
+
+    expect(embedded(read.images[0]).sha256).toBe(first?.sha256);
+    expect(listedOnly(read.images[1]).sha256).toBe(second?.sha256);
+    expect(listedOnly(next.images[0]).sha256).toBe(first?.sha256);
+    expect(embedded(next.images[1]).bytes.equals(second?.bytes ?? Buffer.alloc(0))).toBe(true);
+  });
+
+  it("holds the first picture still wanted even past the byte budget, so one large picture never stops the ones after it", async () => {
+    const pages = [
+      { text: "First page", images: [{ width: 400, height: 300, filter: "FlateDecode" as const, data: noisyRgb(400, 300, 1) }] },
+      { text: "Second page", images: [{ width: 230, height: 220, filter: "FlateDecode" as const, data: flatRgb(230, 220, 80) }] },
+    ];
+    const buffer = buildPdf(pages);
+    const limits = { minShortSidePx: 200, maxTotalBytes: 20_000 };
+
+    const read = await extractDocumentImages({ buffer, filename: "large.pdf", mimeType: "application/pdf", limits });
+    const large = embedded(read.images[0]);
+    expect(large.bytes.length).toBeGreaterThan(20_000);
+    listedOnly(read.images[1]);
+
+    const next = await extractDocumentImages({ buffer, filename: "large.pdf", mimeType: "application/pdf", limits, knownImages: new Set([large.sha256]) });
+    expect(listedOnly(next.images[0]).sha256).toBe(large.sha256);
+    embedded(next.images[1]);
+  });
+
+  it("spends none of the byte budget on a picture painted on many pages, so large backgrounds leave it to the photos", async () => {
+    const backgrounds = [1, 2].map((seed) => ({ width: 400, height: 300, filter: "FlateDecode" as const, data: noisyRgb(400, 300, seed) }));
+    const pages = Array.from({ length: 4 }, (_value, index) => ({
+      text: `Brochure page ${index + 1}`,
+      images: [...backgrounds, { width: 220 + index, height: 220, filter: "FlateDecode" as const, data: flatRgb(220 + index, 220, 40 + index * 30) }],
+    }));
+
+    const result = await extractDocumentImages({
+      buffer: buildPdf(pages), filename: "brochure.pdf", mimeType: "application/pdf", limits: { minShortSidePx: 200, maxTotalBytes: 20_000 },
+    });
+
+    expect(result.images).toHaveLength(4);
+    const photos = result.images.map(embedded);
+    expect(await Promise.all(photos.map(async (photo) => (await sharp(photo.bytes).metadata()).height))).toEqual([220, 220, 220, 220]);
   });
 
   it("stops reading when the time budget is spent, keeping what it read", async () => {

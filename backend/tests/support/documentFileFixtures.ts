@@ -169,6 +169,17 @@ export const tableGrid = (input: { x: number; y: number; width: number; height: 
 /** Deflated rows of one colour, as a `FlateDecode` RGB image stores them. */
 export const flatRgb = (width: number, height: number, value = 90): Buffer => deflateSync(Buffer.alloc(width * height * 3, value));
 
+/** Deflated rows of pixels that do not compress, as a `FlateDecode` RGB image stores them: a PNG about as large as its pixels once decoded. */
+export const noisyRgb = (width: number, height: number, seed: number): Buffer => {
+  let state = seed;
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let index = 0; index < pixels.length; index += 1) {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    pixels[index] = state >>> 24;
+  }
+  return deflateSync(pixels);
+};
+
 /** A minimal PDF of US Letter pages: Helvetica text and image XObjects, with a correct cross-reference table. */
 export const buildPdf = (pages: PdfPage[]): Buffer => {
   const objects: Array<Buffer | string | null> = [];

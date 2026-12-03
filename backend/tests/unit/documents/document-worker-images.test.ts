@@ -43,6 +43,7 @@ const setup = async (kind: "vectorize" | "enrich" | "images", processOutcome: "c
     capture: vi.fn(run),
     afterRevisionPublished: vi.fn().mockResolvedValue(undefined),
     sweepReleased: vi.fn().mockResolvedValue(undefined),
+    requeueAwaitingUploads: vi.fn().mockResolvedValue(0),
   };
   const worker = new DocumentProcessingWorker(
     documentRepository,
@@ -62,7 +63,7 @@ const setup = async (kind: "vectorize" | "enrich" | "images", processOutcome: "c
     createNoopWorkspaceInvalidationPublisher(),
     imageCapture,
   );
-  return { worker, job, jobRepository, imageCapture, processingService, dispatcher };
+  return { worker, job, document, jobRepository, imageCapture, processingService, dispatcher };
 };
 
 describe("the document worker's image stage", () => {
@@ -95,6 +96,25 @@ describe("the document worker's image stage", () => {
       { lastAttempt: false }, { lastAttempt: false }, { lastAttempt: true },
     ]);
     expect(jobRepository.items.get(job.id)?.status).toBe("completed");
+  });
+
+  it("puts an images job whose capture continues back in the queue at once, giving back the attempt it used", async () => {
+    const { worker, job, jobRepository, imageCapture, dispatcher } = await setup("images");
+    vi.mocked(imageCapture.capture).mockResolvedValueOnce("continue").mockResolvedValueOnce("continue").mockResolvedValueOnce("completed");
+
+    await worker.runJobById(job.id);
+
+    expect(jobRepository.items.get(job.id)).toMatchObject({ status: "queued", attemptCount: 0 });
+    expect(dispatcher.dispatch).toHaveBeenCalledWith(expect.objectContaining({ jobId: job.id }));
+    expect(dispatcher.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ scheduleAt: expect.anything() }));
+
+    await worker.runJobById(job.id);
+    await worker.runJobById(job.id);
+
+    expect(vi.mocked(imageCapture.capture).mock.calls.map(([, attempt]) => attempt)).toEqual([
+      { lastAttempt: false }, { lastAttempt: false }, { lastAttempt: false },
+    ]);
+    expect(jobRepository.items.get(job.id)).toMatchObject({ status: "completed", attemptCount: 1 });
   });
 
   it("leaves an images job alone when its capture asks for another attempt after the run lost its claim", async () => {
@@ -140,5 +160,29 @@ describe("the document worker's image stage", () => {
     await worker.runOnce(new Date(start.getTime() + 61_000));
 
     expect(imageCapture.sweepReleased).toHaveBeenCalledTimes(2);
+  });
+
+  it("queues capture again for uploads at start, then at most once every ten minutes on its tick, and claims the job it queued", async () => {
+    const { worker, job, document, jobRepository, imageCapture } = await setup("images");
+    document.status = "ready";
+    job.status = "completed";
+
+    await worker.start();
+    await worker.stop();
+    expect(imageCapture.requeueAwaitingUploads).toHaveBeenCalledTimes(1);
+
+    const start = Date.now();
+    vi.mocked(imageCapture.requeueAwaitingUploads).mockImplementationOnce(async () => {
+      job.status = "queued";
+      return 1;
+    });
+    await expect(worker.runOnce(new Date(start + 60_000))).resolves.toBe(false);
+    await expect(worker.runOnce(new Date(start + 5 * 60_000))).resolves.toBe(false);
+    expect(imageCapture.requeueAwaitingUploads).toHaveBeenCalledTimes(1);
+
+    await expect(worker.runOnce(new Date(start + 11 * 60_000))).resolves.toBe(true);
+    expect(imageCapture.requeueAwaitingUploads).toHaveBeenCalledTimes(2);
+    expect(imageCapture.capture).toHaveBeenCalledWith(expect.objectContaining({ id: job.id }), { lastAttempt: false });
+    expect(jobRepository.items.get(job.id)?.status).toBe("completed");
   });
 });

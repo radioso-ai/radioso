@@ -33,22 +33,27 @@ import {
 
 /**
  * The image stage of the worker: it captures a revision's images as their own `images` job, queues
- * that job once a vectorize job has published the chunks the images anchor to, and, once a minute on
- * the worker's tick, sweeps the stored copies of images whose document is gone. Queueing and
- * sweeping never throw. A capture that left pictures only another run can finish answers `retry`,
- * and the worker runs it again after the retry delay; told it is the job's last attempt, it settles
- * them instead.
+ * that job once a vectorize job has published the chunks the images anchor to, once a minute on the
+ * worker's tick sweeps the stored copies of images whose document is gone, and, at start and then
+ * every ten minutes on the tick, queues capture again for uploads with pictures still to capture and
+ * no job to capture them. Queueing, sweeping and requeueing never throw. A capture that left
+ * pictures only another run can finish answers `continue` when it settled some (the worker runs it again at once, giving its attempt back) or
+ * `retry` when it settled none (the worker runs it again after the retry delay); told it is the
+ * job's last attempt, a capture that settled none settles them instead.
  */
 export interface DocumentImageCaptureStage {
-  capture(job: DocumentProcessingJobRecord, attempt: { lastAttempt: boolean }): Promise<"completed" | "retry" | "stale" | "deleted">;
+  capture(job: DocumentProcessingJobRecord, attempt: { lastAttempt: boolean }): Promise<"completed" | "continue" | "retry" | "stale" | "deleted">;
   afterRevisionPublished(job: DocumentProcessingJobRecord): Promise<void>;
   sweepReleased(): Promise<void>;
+  /** Queues capture again for uploads with pictures still to capture and no job to capture them; returns how many. */
+  requeueAwaitingUploads(): Promise<number>;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
 const DEFAULT_JOB_LEASE_MS = 300_000;
 const EMBEDDING_CLEANUP_INTERVAL_MS = 60_000;
 const RELEASED_IMAGE_SWEEP_INTERVAL_MS = 60_000;
+const UPLOAD_CAPTURE_REQUEUE_INTERVAL_MS = 600_000;
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAYS_MS = [1_000, 5_000, 15_000] as const;
 const retryDelayMs = (attemptCount: number, fallbackMs: number): number =>
@@ -96,6 +101,7 @@ export class DocumentProcessingWorker {
   private lastActivityState: "idle" | "processing" | null = null;
   private lastEmbeddingCleanupAt = 0;
   private lastReleasedImageSweepAt = 0;
+  private lastUploadCaptureRequeueAt = 0;
 
   constructor(
     private readonly documentRepository: DocumentRepositoryPort,
@@ -168,6 +174,7 @@ export class DocumentProcessingWorker {
     const inFlightJobs = await this.jobRepository.listProcessingJobs();
     await Promise.all(inFlightJobs.map((job) => this.reconcileInFlightJobAtStartupSafely(job)));
     await this.repairQueueGaps();
+    await this.requeueAwaitingUploadsIfDue(new Date());
     await this.logQueueState("Document processing worker started", "document.worker.started", "started");
     this.scheduleNextTick(0);
   }
@@ -278,6 +285,7 @@ export class DocumentProcessingWorker {
   async runOnce(now: Date = new Date()): Promise<boolean> {
     await this.runEmbeddingCleanupIfDue(now);
     await this.sweepReleasedImagesIfDue(now);
+    await this.requeueAwaitingUploadsIfDue(now);
     await this.releaseStaleClaims(now);
     const job = await this.claimNextAvailableJob(now);
     if (!job) {
@@ -472,8 +480,10 @@ export class DocumentProcessingWorker {
   }
 
   /**
-   * A vectorize run that spent its request's time with pages left to read goes back to the queue
-   * without spending an attempt, and is woken again at once; the document stays `processing`.
+   * A run with work left that it could not reach goes back to the queue without spending an
+   * attempt, and is woken again at once: a vectorize run that spent its request's time with pages
+   * left to read (the document stays `processing`), or an images run that stored some of an
+   * uploaded file's pictures with more still pending.
    */
   private async continueJob(job: DocumentProcessingJobRecord, durationMs: number): Promise<void> {
     if (!(await this.jobRepository.requeueToContinue(job))) return;
@@ -832,6 +842,19 @@ export class DocumentProcessingWorker {
     }
     this.lastReleasedImageSweepAt = now.getTime();
     await this.imageCapture.sweepReleased();
+  }
+
+  /**
+   * Queues capture again for uploads with pictures still to capture and no job to capture them: at
+   * start, then at most every ten minutes on the worker's tick, idle or not, since each sweep reads
+   * every published upload's image counts.
+   */
+  private async requeueAwaitingUploadsIfDue(now: Date): Promise<void> {
+    if (!this.imageCapture || now.getTime() - this.lastUploadCaptureRequeueAt < UPLOAD_CAPTURE_REQUEUE_INTERVAL_MS) {
+      return;
+    }
+    this.lastUploadCaptureRequeueAt = now.getTime();
+    await this.imageCapture.requeueAwaitingUploads();
   }
 
   private async runEmbeddingCleanupIfDue(now: Date): Promise<void> {

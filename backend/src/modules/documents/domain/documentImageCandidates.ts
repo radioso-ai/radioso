@@ -9,8 +9,18 @@ import { figureAnchorFor, readFigureAnchors } from "./pageReading/figureMarkers.
 
 /** A document names one picture for itself; a few addresses leave room for one being a site banner. */
 const MAX_PRIMARY_IMAGES = 3;
-/** More than capture keeps, because capture drops small images only once it has decoded them. */
-export const MAX_INLINE_IMAGES = 24;
+/**
+ * The inline images a page, a connector's document or an uploaded file keeps from the addresses it
+ * names: a page's own pictures with room for the icons among them, which capture drops only once it
+ * has fetched them. Far below the document limit, so a page keeps every one that is big enough.
+ */
+const MAX_PAGE_INLINE_IMAGES = 24;
+/**
+ * The pictures an uploaded file carries itself, the addresses it links aside: twice what a document
+ * keeps, so a picture past the limit is listed as over it, and a file's icons, which capture drops
+ * only once it has decoded them, never crowd out its pictures.
+ */
+export const MAX_FILE_IMAGES = 2 * MAX_STORED_IMAGES_PER_DOCUMENT;
 /** The `document_images.source_url` bound. */
 const MAX_SOURCE_URL_LENGTH = 2048;
 const MAX_ALT_LENGTH = 300;
@@ -38,6 +48,10 @@ export const embeddedImageSource = (sha256: string): string => `${EMBEDDED_SOURC
 
 /** Whether a row's source names a picture embedded in its document's file rather than an address. */
 export const isEmbeddedImageSource = (sourceUrl: string): boolean => sourceUrl.startsWith(EMBEDDED_SOURCE_PREFIX);
+
+/** The SHA-256 an embedded picture's source key carries; null for an address. */
+export const embeddedImageDigest = (sourceUrl: string): string | null =>
+  EMBEDDED_SOURCE.test(sourceUrl) ? sourceUrl.slice(EMBEDDED_SOURCE_PREFIX.length) : null;
 
 /**
  * An absolute http(s) address within the column's bound that is not an SVG file, or, where the
@@ -101,13 +115,26 @@ const placeInStoredText = (content: string, offset: number, storedText: string):
 
 /**
  * The images a document keeps from what its source named: valid addresses only, each once,
- * metadata images first, both kinds capped, alt text and captions cleaned, and each inline image's
+ * metadata images first, both kinds capped (inline ones by the page's cap, or the file's when the
+ * candidates come from it), alt text and captions cleaned, and each inline image's
  * offset moved from the ingested content into the stored text the chunks are cut from. An embedded
  * picture's key is kept only when `embedded` says the candidates come from the document's own
  * file: a page or a connector can never name one. An embedded picture a page reading described is
  * anchored at its figure's description in the stored text, which becomes its alt text when the
  * file gave it none.
  */
+/**
+ * The inline images a document keeps, in the order given: an uploaded file's own pictures up to
+ * `MAX_FILE_IMAGES`, counted apart from the addresses it links, which the page cap bounds wherever
+ * they are named.
+ */
+const withinInlineCaps = <T extends { sourceUrl: string }>(images: readonly T[]): T[] => {
+  const kept = { embedded: 0, linked: 0 };
+  return images.filter((image) => isEmbeddedImageSource(image.sourceUrl)
+    ? (kept.embedded += 1) <= MAX_FILE_IMAGES
+    : (kept.linked += 1) <= MAX_PAGE_INLINE_IMAGES);
+};
+
 export const placeDocumentImages = (input: {
   candidates: readonly DocumentImageCandidate[];
   content: string;
@@ -125,7 +152,7 @@ export const placeDocumentImages = (input: {
   });
   const figures = input.embedded === true ? readFigureAnchors(input.storedText) : new Map();
   const primary = accepted.filter((candidate) => candidate.role === "primary").slice(0, MAX_PRIMARY_IMAGES);
-  const inline = accepted.filter((candidate) => candidate.role === "inline").slice(0, MAX_INLINE_IMAGES);
+  const inline = withinInlineCaps(accepted.filter((candidate) => candidate.role === "inline"));
   return [...primary, ...inline].map((candidate, position) => {
     const caption = cleanText(candidate.caption, MAX_CAPTION_LENGTH);
     const alt = cleanText(candidate.alt, MAX_ALT_LENGTH);
@@ -160,28 +187,43 @@ interface LimitedImage {
  */
 type ImageLimitPlace = "held" | "admitted" | "over_limit" | "skipped";
 
+/** The walk against the limit, one image at a time in document order. */
+interface ImageLimitWalk {
+  /** The place an image of this status takes, judged on the images settled before it. */
+  place(status: DocumentImageStatus): ImageLimitPlace;
+  /** Records the status an image settled at: a stored one holds a place while one is left. */
+  settle(status: DocumentImageStatus): void;
+}
+
 /**
- * Each image's place, in the order given, by the walk capture makes: in document order, a stored
- * image holds a place while fewer than `MAX_STORED_IMAGES_PER_DOCUMENT` are held, a pending one met
- * while a place is left is fetched, and every image met after that is over the limit. Capture walks
- * the statuses it has settled so far; a document's detail and the decision to queue capture walk the
- * rows as they are, so the three never disagree.
+ * The walk capture makes: in document order, a stored image holds a place while fewer than
+ * `MAX_STORED_IMAGES_PER_DOCUMENT` are held, a pending one met while a place is left is fetched,
+ * and every image met after that is over the limit. Capture settles each image before asking the
+ * next one's place; a document's detail and the decision to queue capture walk the rows as they
+ * are (`imageLimitPlaces`), so the three never disagree.
  */
-export const imageLimitPlaces = (images: readonly LimitedImage[]): ImageLimitPlace[] => {
-  const places = new Array<ImageLimitPlace>(images.length);
+export const imageLimitWalk = (): ImageLimitWalk => {
   let held = 0;
+  return {
+    place: (status) => {
+      if (status === "skipped") return "skipped";
+      if (held >= MAX_STORED_IMAGES_PER_DOCUMENT) return "over_limit";
+      return status === "stored" ? "held" : "admitted";
+    },
+    settle: (status) => {
+      if (status === "stored" && held < MAX_STORED_IMAGES_PER_DOCUMENT) held += 1;
+    },
+  };
+};
+
+/** Each image's place, in the order given, by the walk capture makes over the images as they are. */
+const imageLimitPlaces = (images: readonly LimitedImage[]): ImageLimitPlace[] => {
+  const places = new Array<ImageLimitPlace>(images.length);
+  const walk = imageLimitWalk();
   const inDocumentOrder = images.map((image, index) => ({ image, index })).sort((left, right) => left.image.position - right.image.position);
   for (const { image, index } of inDocumentOrder) {
-    if (image.status === "skipped") {
-      places[index] = "skipped";
-    } else if (held >= MAX_STORED_IMAGES_PER_DOCUMENT) {
-      places[index] = "over_limit";
-    } else if (image.status === "stored") {
-      held += 1;
-      places[index] = "held";
-    } else {
-      places[index] = "admitted";
-    }
+    places[index] = walk.place(image.status);
+    walk.settle(image.status);
   }
   return places;
 };
@@ -191,6 +233,20 @@ export const imageLimitPlaces = (images: readonly LimitedImage[]): ImageLimitPla
  * it is new, its last fetch timed out, the codec was busy, or the job's budget ran out first.
  */
 export const hasPendingKeptImage = (images: readonly LimitedImage[]): boolean => imageLimitPlaces(images).includes("admitted");
+
+/**
+ * Whether a capture of an uploaded file would fetch any of the images recorded for it: the walk
+ * against the limit over the rows its placement keeps, as capture records the file again before it
+ * walks them. False once a capture has settled them, so an upload is queued again only while it
+ * has work.
+ */
+export const uploadHasImageToCapture = (images: readonly (LimitedImage & { sourceUrl: string; role: string })[]): boolean => {
+  const inDocumentOrder = [...images].sort((left, right) => left.position - right.position);
+  return hasPendingKeptImage([
+    ...inDocumentOrder.filter((image) => image.role !== "inline"),
+    ...withinInlineCaps(inDocumentOrder.filter((image) => image.role === "inline")),
+  ]);
+};
 
 /**
  * Each image with its status as a document's detail lists it, in the order given: a pending image

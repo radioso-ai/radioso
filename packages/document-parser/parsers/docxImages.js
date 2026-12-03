@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { heldImageBytes } from "./heldImageBytes.js";
 import { loadDependency } from "./loadDependency.js";
 import { enforceOfficeZipLimits } from "./officeZipLimits.js";
 
@@ -73,12 +74,13 @@ const captionFor = (image, paragraphs, text, claimed) => {
 
 /**
  * The images a DOCX embeds in its body (`word/media`, through each drawing's relationship), in
- * document order, each once: its bytes as the file holds them, its alt text (`wp:docPr` `descr`,
- * else `title`), its caption, and the raw-text offset where it sits. The archive passes the same
- * limits as text extraction before anything is read. An image whose bytes cannot be read is left
- * out.
+ * document order, each once: the SHA-256 of its bytes as the file holds them, the bytes themselves
+ * while the byte budget lasts and the caller does not know the picture, its alt text (`wp:docPr`
+ * `descr`, else `title`), its caption, and the raw-text offset where it sits. The archive passes
+ * the same limits as text extraction before anything is read. An image whose bytes cannot be read
+ * is left out.
  */
-export const extractDocxImages = async ({ buffer, limits }) => {
+export const extractDocxImages = async ({ buffer, limits, knownImages }) => {
   enforceOfficeZipLimits(buffer);
 
   let tree = null;
@@ -94,7 +96,7 @@ export const extractDocxImages = async ({ buffer, limits }) => {
   const images = [];
   const seen = new Set();
   const claimed = new Set();
-  let totalBytes = 0;
+  const hold = heldImageBytes({ maxTotalBytes: limits.maxTotalBytes, knownImages });
   let truncated = false;
   for (const image of tree.images) {
     if (images.length >= limits.maxImages) {
@@ -110,14 +112,10 @@ export const extractDocxImages = async ({ buffer, limits }) => {
     const digest = createHash("sha256").update(bytes).digest("hex");
     if (seen.has(digest)) continue;
     seen.add(digest);
-    if (totalBytes + bytes.length > limits.maxTotalBytes) {
-      truncated = true;
-      break;
-    }
-    totalBytes += bytes.length;
     images.push({
       kind: "embedded",
-      bytes,
+      sha256: digest,
+      bytes: hold(digest, bytes),
       alt: image.element.altText ?? "",
       caption: captionFor(image, tree.paragraphs, tree.text, claimed),
       offset: image.offset,

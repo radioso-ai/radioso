@@ -105,12 +105,13 @@ const DEFAULT_IMAGE_EXTRACTION_LIMITS = {
 };
 
 /**
- * The pictures a file carries, in document order: the images a DOCX or a PDF embeds, with their
- * bytes, and the images a markdown file links, with their address. Each is placed by an offset
- * into `text`, the same text `parseDocument` returns for the file (or, when a limit stopped the
- * reading early, the start of it).
+ * The pictures a file carries, in document order: the images a DOCX or a PDF embeds, by the
+ * SHA-256 of their bytes and with the bytes while the byte budget lasts (never those of a picture
+ * in `knownImages`), and the images a markdown file links, with their address. Each is placed by
+ * an offset into `text`, the same text `parseDocument` returns for the file (or, when a limit
+ * stopped the reading early, the start of it).
  */
-export const extractDocumentImages = async ({ buffer, filename, mimeType, limits = {} }) => {
+export const extractDocumentImages = async ({ buffer, filename, mimeType, limits = {}, knownImages = new Set() }) => {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     throw new DocumentParserError("empty_file", "Uploaded file is empty");
   }
@@ -120,7 +121,7 @@ export const extractDocumentImages = async ({ buffer, filename, mimeType, limits
   if (!reader) {
     return { fileType, text: "", images: [], truncated: false };
   }
-  const read = await reader({ buffer, limits: { ...DEFAULT_IMAGE_EXTRACTION_LIMITS, ...limits } });
+  const read = await reader({ buffer, limits: { ...DEFAULT_IMAGE_EXTRACTION_LIMITS, ...limits }, knownImages });
   const normalized = normalizeTextWithOffsets(read.text, read.images.map((image) => image.offset));
   return {
     fileType,

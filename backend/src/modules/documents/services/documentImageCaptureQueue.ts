@@ -8,12 +8,15 @@ import type {
   DocumentImageCandidateWriter,
   DocumentImageCaptureStore,
   PlacedDocumentImage,
+  UploadCaptureCandidate,
+  UploadCaptureCandidates,
 } from "../contracts/documentImages.js";
+import { uploadHasImageToCapture } from "../domain/documentImageCandidates.js";
 import type { DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import { uploadedImageSource, type UploadedDocumentFile } from "./uploadedFileImages.js";
 
 interface QueueDependencies {
-  images: DocumentImageCandidateWriter & Pick<DocumentImageCaptureStore, "hasImages" | "resetSkipped">;
+  images: DocumentImageCandidateWriter & Pick<DocumentImageCaptureStore, "hasImages" | "resetSkipped" | "listForCapture">;
   jobs: Pick<DocumentProcessingJobRepositoryPort, "ensureFollowUpJob">;
   dispatcher: DocumentJobDispatcherPort;
   /** Absent, only documents whose images are already recorded are captured. Reads no content. */
@@ -23,8 +26,13 @@ interface QueueDependencies {
       documentIds: string[],
     ): Promise<Array<Pick<UploadedDocumentFile, "sourceKind" | "sourceFilename" | "sourceMimeType">>>;
   };
-  logger?: Pick<AppLogger, "warn">;
+  /** Absent, no upload's capture is queued again. */
+  uploads?: UploadCaptureCandidates;
+  logger?: Pick<AppLogger, "warn" | "info">;
 }
+
+/** Candidates one sweep examines, each one's rows loaded: the next sweep goes on after them. */
+const UPLOAD_CANDIDATES_PER_SWEEP = 20;
 
 /** What ingestion hands over: the images a document's content names, placed in its stored text. */
 export interface DocumentImageCandidatesPort {
@@ -51,6 +59,9 @@ export interface DocumentImageCandidatesPort {
  * ones capture skipped a fresh chance; a page's skipped pictures stay skipped.
  */
 export class DocumentImageCaptureQueue implements DocumentImageCandidatesPort {
+  /** The last candidate the previous sweep examined; null starts over from the first. */
+  private uploadCursor: string | null = null;
+
   constructor(private readonly deps: QueueDependencies) {}
 
   async recordCandidates(input: {
@@ -87,6 +98,47 @@ export class DocumentImageCaptureQueue implements DocumentImageCandidatesPort {
         "Document image capture could not be queued; the next sync queues it again",
       );
     }
+  }
+
+  /**
+   * Queues capture again for uploads that still have pictures capture would fetch and no job to
+   * fetch them, such as a file captured under an earlier, lower limit. Each sweep examines the next
+   * candidates after the last one examined, starting over once it reaches the end, and queues one
+   * only when the limit walk over its rows says capture would fetch a picture, so an upload whose
+   * pictures are settled is never queued again. Returns how many it queued; never throws.
+   */
+  async requeueAwaitingUploads(): Promise<number> {
+    const requeued: string[] = [];
+    try {
+      const candidates = await this.deps.uploads?.listUploadCaptureCandidates({
+        limit: UPLOAD_CANDIDATES_PER_SWEEP,
+        afterDocumentId: this.uploadCursor,
+      }) ?? [];
+      this.uploadCursor = candidates.length < UPLOAD_CANDIDATES_PER_SWEEP ? null : candidates.at(-1)?.documentId ?? null;
+      for (const candidate of candidates) {
+        if (!await this.uploadHasImageToCapture(candidate)) continue;
+        await this.queueCapture(candidate);
+        requeued.push(candidate.documentId);
+      }
+    } catch (error) {
+      this.deps.logger?.warn(
+        { error: errorSummaryOf(error), requeuedCount: requeued.length },
+        "Uploads with pictures still to capture could not all be queued again; the next sweep tries again",
+      );
+    }
+    if (requeued.length > 0) {
+      this.deps.logger?.info(
+        { requeuedDocumentIds: requeued, requeuedCount: requeued.length },
+        "Picture capture was queued again for uploads with pictures still to capture and no job to capture them",
+      );
+    }
+    return requeued.length;
+  }
+
+  /** An upload of a type whose pictures capture reads from the file, with a recorded one capture would fetch. */
+  private async uploadHasImageToCapture(candidate: UploadCaptureCandidate): Promise<boolean> {
+    if (uploadedImageSource({ sourceKind: "uploaded_file", ...candidate }) === null) return false;
+    return uploadHasImageToCapture(await this.deps.images.listForCapture(candidate));
   }
 
   private async carriesPictures(job: Pick<DocumentProcessingJobRecord, "documentId" | "workspaceId">): Promise<boolean> {

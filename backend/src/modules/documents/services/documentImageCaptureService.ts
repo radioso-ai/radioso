@@ -16,7 +16,7 @@ import {
   type ReleasedDocumentImageStore,
 } from "../contracts/documentImages.js";
 import type { DocumentStoragePort } from "../contracts/storage.js";
-import { imageLimitPlaces, isEmbeddedImageSource, unfinishedKeptImages } from "../domain/documentImageCandidates.js";
+import { imageLimitWalk, isEmbeddedImageSource, unfinishedKeptImages } from "../domain/documentImageCandidates.js";
 import type { UploadedDocumentFile, UploadedFileImages, UploadedFilePictures } from "./uploadedFileImages.js";
 
 /** One job's share of the worker's lease: images not reached by then wait for the next capture. */
@@ -43,12 +43,14 @@ export type DocumentImageEncoder = (bytes: Buffer, options: { minShortSidePx: nu
 
 /**
  * What became of one image. `timeout`, `unreachable` and `busy` leave it pending for the next
- * capture; `over_limit` is one met once the document's places are all held, left unfetched;
- * `out_of_attempts` is an uploaded file's picture skipped because the job's last attempt still left
- * it pending.
+ * capture; `deferred` is an uploaded file's picture past the read's byte budget, left pending for
+ * the next run and not counted; `over_limit` is one met once the document's places are all held,
+ * left unfetched; `out_of_attempts` is an uploaded file's picture skipped because the job's last
+ * attempt still left it pending.
  */
 type CaptureOutcome =
   | "stored"
+  | "deferred"
   | "reused"
   | "too_small"
   | "unsupported_type"
@@ -92,7 +94,7 @@ interface CaptureDependencies {
   fetchImage: DocumentImageFetcher;
   encodeImage: DocumentImageEncoder;
   metrics?: Pick<MetricsRegistry, "incrementCounter" | "observeHistogram"> | null;
-  logger?: Pick<AppLogger, "warn">;
+  logger?: Pick<AppLogger, "warn" | "info">;
   now?: () => number;
   /** Reads and records the pictures an uploaded file carries; absent, only images with an address are captured. */
   uploadedFiles?: Pick<UploadedFileImages, "record">;
@@ -124,14 +126,14 @@ const anchorChunk = (chunks: readonly ChunkSummary[], image: CapturableDocumentI
 
 const objectLeaf = (imageId: string, slotWidth: number): string => `document-image-${imageId}-w${slotWidth}`;
 
-/**
- * An embedded picture's bytes come from its file, read once per job. A file that could not be read
- * this time leaves the picture as it is, for the next capture.
- */
-const embeddedBytes = (upload: UploadedFilePictures | null, sourceUrl: string): PublicBytesFetchResult => {
-  const bytes = upload?.embedded.get(sourceUrl);
-  return bytes ? { kind: "fetched", bytes, contentType: null, url: sourceUrl } : { kind: "failed", reason: "unreachable" };
-};
+/** The job's answer: `continue` and `retry` put it back in the queue, at once and keeping its attempt, or after a delay. */
+type CaptureJobOutcome = "completed" | "continue" | "retry" | "stale" | "deleted";
+
+/** How far one run got with an upload's pending pictures: the ones it stored or skipped, and the ones its read held no bytes for. */
+interface UploadRun {
+  settled: number;
+  deferred: number;
+}
 
 /**
  * The document worker's `images` job: fetches each image a document's content names (for an
@@ -140,17 +142,14 @@ const embeddedBytes = (upload: UploadedFilePictures | null, sourceUrl: string): 
  * chunks. A stored image whose
  * source has not changed is reused. A failed image never fails the job: an image capture will not
  * keep is marked skipped, one that may work next time stays pending. A page's pending picture waits
- * for the next sync; an uploaded file has none, so its job asks for another attempt (`retry`), and
- * on the last one skips what is still pending. It also sweeps the images that deleted documents and
- * re-syncs released.
+ * for the next sync; an uploaded file has none, so its job runs again (`continue` after a run that
+ * settled a picture, else `retry`), and on its last attempt skips what is still pending. It also
+ * sweeps the images that deleted documents and re-syncs released.
  */
 export class DocumentImageCaptureService {
   constructor(private readonly deps: CaptureDependencies) {}
 
-  async capture(
-    job: DocumentProcessingJobRecord,
-    attempt: { lastAttempt: boolean },
-  ): Promise<"completed" | "retry" | "stale" | "deleted"> {
+  async capture(job: DocumentProcessingJobRecord, attempt: { lastAttempt: boolean }): Promise<CaptureJobOutcome> {
     return traceOperation({
       name: "document.images.capture",
       attributes: { "radioso.workspace_id": job.workspaceId, "radioso.document_id": job.documentId, "document.revision": job.documentRevision },
@@ -177,10 +176,7 @@ export class DocumentImageCaptureService {
     }
   }
 
-  private async captureDocument(
-    job: DocumentProcessingJobRecord,
-    attempt: { lastAttempt: boolean },
-  ): Promise<"completed" | "retry" | "stale" | "deleted"> {
+  private async captureDocument(job: DocumentProcessingJobRecord, attempt: { lastAttempt: boolean }): Promise<CaptureJobOutcome> {
     const now = this.deps.now ?? Date.now;
     const startedAt = now();
     const document = await this.deps.documents.findByIdAndWorkspaceId(job.documentId, job.workspaceId);
@@ -197,10 +193,12 @@ export class DocumentImageCaptureService {
         labels: { source: captureSourceLabel(document.metadata, image, upload), outcome },
       });
     };
-    const settled = images.map((image) => ({ ...image }));
-    for (const [index, image] of settled.entries()) {
-      // Judged on what this run has settled before it, by the walk a document's detail lists them with.
-      const place = imageLimitPlaces(settled)[index];
+    const settled = images.map((image) => ({ ...image })).sort((left, right) => left.position - right.position);
+    const run: UploadRun = { settled: 0, deferred: 0 };
+    // Each image is judged on what this run has settled before it, by the walk a document's detail lists them with.
+    const limit = imageLimitWalk();
+    for (const image of settled) {
+      const place = limit.place(image.status);
       if (place === "skipped") continue;
       if (place === "over_limit") {
         if (image.status === "stored") await this.deleteCopies(await this.deps.images.resetToPending(image.id));
@@ -210,30 +208,53 @@ export class DocumentImageCaptureService {
       }
       if (now() - startedAt > CAPTURE_BUDGET_MS) break;
       const result = await this.captureImage(job, image, anchorChunk(chunks, image), upload);
+      if (image.status === "pending" && result.status !== "pending") run.settled += 1;
       image.status = result.status;
-      count(image, result.outcome);
+      limit.settle(image.status);
+      if (result.outcome === "deferred") run.deferred += 1;
+      else count(image, result.outcome);
     }
     this.deps.metrics?.observeHistogram("document_image_capture_duration_seconds", {
       help: "Time one document's image capture took, fetches and re-encoding included",
       value: (now() - startedAt) / 1000,
       buckets: [0.5, 1, 2.5, 5, 10, 30, 60, 150],
     });
-    return upload ? this.settleUpload(job, attempt, settled, count) : "completed";
+    return upload ? this.settleUpload(job, attempt, settled, run, count) : "completed";
   }
 
   /**
    * An upload's pictures are captured once per published revision, so no later sync comes for one
-   * this run left pending among those the document keeps: the job asks for another attempt, and on
-   * its last one skips it, which also frees its place for a picture past the limit next time.
+   * this run left pending among those the document keeps. A run that stored or skipped any of them
+   * gives its attempt back and the job continues at once: a file of many large pictures is captured
+   * a byte budget's worth per run without spending its attempts, and every continued run settles
+   * at least one pending picture, so the runs end. A run that settled none asks for another attempt,
+   * and on the last one skips what is still pending, which also frees its place for a picture past
+   * the limit next time.
    */
   private async settleUpload(
     job: DocumentProcessingJobRecord,
     attempt: { lastAttempt: boolean },
     images: readonly CapturableDocumentImage[],
+    run: UploadRun,
     count: (image: CapturableDocumentImage, outcome: CaptureOutcome) => void,
-  ): Promise<"completed" | "retry"> {
+  ): Promise<"completed" | "continue" | "retry"> {
     const unfinished = unfinishedKeptImages(images);
     if (unfinished.length === 0) return "completed";
+    if (run.settled > 0) {
+      this.deps.logger?.info(
+        {
+          workspaceId: job.workspaceId,
+          documentId: job.documentId,
+          jobId: job.id,
+          settledImageCount: run.settled,
+          deferredImageCount: run.deferred,
+          unfinishedImageCount: unfinished.length,
+          storedImageCount: images.filter((image) => image.status === "stored").length,
+        },
+        "An uploaded file's picture capture continues in another run: this run settled some of its pictures and others are still pending",
+      );
+      return "continue";
+    }
     if (!attempt.lastAttempt) return "retry";
     for (const image of unfinished) {
       await this.deleteCopies(await this.deps.images.markSkipped(image.id));
@@ -256,9 +277,18 @@ export class DocumentImageCaptureService {
       await this.deps.images.reanchor({ id: image.id, chunkId });
       return { outcome, status: "stored" };
     };
-    const fetched = isEmbeddedImageSource(image.sourceUrl)
-      ? embeddedBytes(upload, image.sourceUrl)
-      : await this.deps.fetchImage(image.sourceUrl, { ifNoneMatch: image.status === "stored" ? image.sourceEtag : null });
+    let fetched: PublicBytesFetchResult;
+    if (isEmbeddedImageSource(image.sourceUrl)) {
+      // The key is the hash of the picture's bytes: a stored one under it is the same picture, whatever this run read.
+      if (image.status === "stored") return keepStored("reused");
+      const bytes = upload?.embedded.get(image.sourceUrl);
+      // One the read listed without its bytes is past the byte budget: it waits, uncounted, for the next run.
+      // One the read never reached, the file unreadable or the read cut short, is left as it is.
+      if (!bytes) return upload?.listed.has(image.sourceUrl) ? { outcome: "deferred", status: image.status } : this.refuse(image, "unreachable");
+      fetched = { kind: "fetched", bytes, contentType: null, url: image.sourceUrl };
+    } else {
+      fetched = await this.deps.fetchImage(image.sourceUrl, { ifNoneMatch: image.status === "stored" ? image.sourceEtag : null });
+    }
     if (fetched.kind === "not_modified") return keepStored("reused");
     if (fetched.kind === "failed") {
       const outcome = FETCH_FAILURE_OUTCOMES[fetched.reason];

@@ -68,6 +68,7 @@ export {
   type PlacedDocumentImage,
   type ReleasedDocumentImageStore,
   type StoredDocumentImageRef,
+  type UploadCaptureCandidate,
 } from "./documentImages.js";
 export { withoutFigureKeys } from "../domain/pageReading/chunkFigureKeys.js";
 export { MANUALLY_ADDED_DOCUMENTS_SOURCE_ID, documentSourceIdSchema } from "../domain/sourceConstants.js";

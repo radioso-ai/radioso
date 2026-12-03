@@ -583,6 +583,115 @@ describe("query rewrite subqueries", () => {
   });
 });
 
+// A one-fact lookup names its subject and, often, the case of it the question is about: a model,
+// a year range. The subject alone also holds on every passage that mentions it, such as a long
+// manual's contents pages, so the words that pick out the case stay in the search.
+describe("a one-fact lookup's lexical query", () => {
+  const lookUp = async (input: {
+    query: string;
+    lexicalQuery: string;
+    subject: string;
+    history?: MessageRecord[];
+    turnKind?: "fresh_subject" | "referential_followup";
+  }) => {
+    const service = new QueryRewriteService({
+      async rewrite() {
+        return {
+          rewrittenQuery: input.query,
+          semanticQuery: `${input.subject}: ${input.query}`,
+          lexicalQuery: input.lexicalQuery,
+          responseLanguagePolicy: "match_user_question",
+          turnKind: input.turnKind ?? "fresh_subject",
+          queryShape: "definition_lookup",
+          proposedActiveSubject: input.subject,
+          relatedEntities: [],
+          unresolved: false,
+          confidence: 0.9,
+        };
+      },
+    });
+    const history = input.history ?? [];
+    return service.rewrite({
+      query: input.query,
+      contextWindow: {
+        selectedMessages: history,
+        truncated: false,
+        selectionReason: history.length > 0 ? "recent-history" : "no-history",
+      },
+      enabled: true,
+      semanticRewriteInstructions: "",
+      lexicalRewriteInstructions: "",
+    });
+  };
+
+  it("keeps the words the question uses to pick out the case beside the subject", async () => {
+    const result = await lookUp({
+      query: "Which fuse does the Arlo dimmer take on 2019–2021 Kestrel models?",
+      lexicalQuery: "Arlo dimmer Kestrel 2019–2021",
+      subject: "Arlo dimmer",
+    });
+
+    expect(result.status).toBe("applied");
+    expect(result.lexicalQuery).toBe("Arlo dimmer Kestrel 2019–2021");
+    expect(result.structuredResult?.lexicalQuery).toBe("Arlo dimmer Kestrel 2019–2021");
+    expect(result.retrievalSubqueries).toBeUndefined();
+  });
+
+  it("keeps them in any language", async () => {
+    const result = await lookUp({
+      query: "Quale fusibile monta il dimmer Arlo sui modelli Kestrel 2019–2021?",
+      lexicalQuery: "dimmer Arlo Kestrel 2019–2021",
+      subject: "dimmer Arlo",
+    });
+
+    expect(result.lexicalQuery).toBe("dimmer Arlo Kestrel 2019–2021");
+  });
+
+  it("keeps them beside a subject the conversation resolved", async () => {
+    const result = await lookUp({
+      query: "Which fuse does it take on the 2020 Kestrel?",
+      lexicalQuery: "Arlo dimmer Kestrel 2020",
+      subject: "Arlo dimmer",
+      history: [message("Tell me about the Arlo dimmer"), message("The Arlo dimmer is a wall dimmer.", "assistant")],
+      turnKind: "referential_followup",
+    });
+
+    expect(result.lexicalQuery).toBe("Arlo dimmer Kestrel 2020");
+    expect(result.retrievalSubqueries?.map((subquery) => subquery.lexicalQuery)).toContain("Arlo dimmer Kestrel 2020");
+  });
+
+  it("searches the subject alone when the model's search adds words the question never used", async () => {
+    const result = await lookUp({
+      query: "Which fuse does the Arlo dimmer take on 2019–2021 Kestrel models?",
+      lexicalQuery: "Arlo dimmer fuse rating",
+      subject: "Arlo dimmer",
+    });
+
+    expect(result.lexicalQuery).toBe("Arlo dimmer");
+  });
+
+  it("searches the subject alone when the model's search is the question's own wording", async () => {
+    const result = await lookUp({
+      query: "Hi, who is Arya Cheng?",
+      lexicalQuery: "who is Arya Cheng",
+      subject: "Arya Cheng",
+      history: [message("Hello"), message("Hi! How can I help?", "assistant")],
+    });
+
+    expect(result.lexicalQuery).toBe("Arya Cheng");
+  });
+
+  it("searches the subject alone when the model's search leaves part of it out", async () => {
+    const result = await lookUp({
+      query: "Which fuse does the Arlo dimmer take on 2019–2021 Kestrel models?",
+      lexicalQuery: "Arlo Kestrel 2019–2021",
+      subject: "Arlo dimmer",
+    });
+
+    expect(result.lexicalQuery).toBe("Arlo dimmer");
+  });
+});
+
 describe("query rewrite referential subject", () => {
   const SUBJECT = "Le soluzioni super coscienti";
   const QUERY = "Mi mandi un completo preventivo compreso di pernottamento per l'evento";

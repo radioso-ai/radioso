@@ -243,3 +243,42 @@ describe("findMarkdownTables", () => {
     expect(findMarkdownTables("| a | b |\n| 1 | 2 |")).toEqual([]);
   });
 });
+
+describe("Markdown tables and code fences inside a blockquote", () => {
+  const quoted = (text: string): string => text.split("\n").map((line) => `> ${line}`).join("\n");
+  const quotedCode = (fence: string): string => quoted(`${fence}\n${tableOf(3)}\n${fence}`);
+
+  it("does not treat pipe lines inside a quoted code fence as a table", () => {
+    expect(findMarkdownTables(quotedCode("```"))).toEqual([]);
+    expect(findMarkdownTables(quotedCode("~~~"))).toEqual([]);
+    expect(findMarkdownTables(`> > \`\`\`\n${quoted(quoted(tableOf(2)))}\n> > \`\`\``)).toEqual([]);
+  });
+
+  it("still finds a quoted table after a closed quoted fence", () => {
+    const text = `${quotedCode("```")}\n>\n${quoted(tableOf(2))}`;
+    const tables = findMarkdownTables(text);
+    expect(tables).toHaveLength(1);
+    expect(text.slice(tables[0].startOffset, tables[0].endOffset)).toBe(quoted(tableOf(2)));
+  });
+
+  it("keeps a quoted fence open past a shorter or different closer, and past a closer at another depth", () => {
+    const text = quoted(`\`\`\`\`\n\`\`\`\n${tableOf(2)}\n~~~\n\`\`\`\``);
+    expect(findMarkdownTables(text)).toEqual([]);
+    expect(findMarkdownTables(`> \`\`\`\n> > \`\`\`\n${quoted(quoted(tableOf(2)))}`)).toEqual([]);
+  });
+
+  it("ends an unclosed quoted fence with its quote", () => {
+    const text = `> \`\`\`\n> code | here\n\n${tableOf(2)}`;
+    const tables = findMarkdownTables(text);
+    expect(tables).toHaveLength(1);
+    expect(text.slice(tables[0].startOffset, tables[0].endOffset)).toBe(tableOf(2));
+  });
+
+  it("keeps top-level fences as they were", () => {
+    expect(findMarkdownTables(`\`\`\`\n${tableOf(2)}\n\`\`\``)).toEqual([]);
+    expect(findMarkdownTables(`\`\`\`\`\n\`\`\`\n${tableOf(2)}\n\`\`\`\n\`\`\`\``)).toEqual([]);
+    expect(findMarkdownTables(`\`\`\`\ncode\n\`\`\`\n${tableOf(2)}`)).toHaveLength(1);
+    // A fence opened inside a quote does not swallow a top-level table after the quote.
+    expect(findMarkdownTables(`> \`\`\`\n${tableOf(2)}`)).toHaveLength(1);
+  });
+});

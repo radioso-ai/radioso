@@ -1,3 +1,5 @@
+import { FenceTracker, quoteParts } from "./codeFences.js";
+
 export interface MarkdownTableRow {
   startOffset: number;
   endOffset: number;
@@ -17,7 +19,6 @@ interface Line {
   endOffset: number;
 }
 
-const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
 // Lines that open another block (heading, fence, quote, list item) end a table even when they hold a pipe.
 const BLOCK_OPENER = /^ {0,3}(?:#{1,6}(?:\s|$)|`{3,}|~{3,}|>|[-*+]\s|\d{1,9}[.)]\s)/;
 const SEPARATOR_CELL = /^\s*:?-+:?\s*$/;
@@ -54,14 +55,6 @@ const isSeparatorOf = (header: string, candidate: string): boolean => {
   return cells.length === splitCells(header).length && cells.every((cell) => SEPARATOR_CELL.test(cell));
 };
 
-const QUOTE_PREFIX = /^ {0,3}(?:> ?)+/;
-
-/** A line split into its blockquote depth (how many `>` open it) and the text after them. */
-const quoteParts = (line: string): { depth: number; body: string } => {
-  const prefix = QUOTE_PREFIX.exec(line)?.[0] ?? "";
-  return { depth: prefix.split(">").length - 1, body: line.slice(prefix.length) };
-};
-
 const splitLines = (text: string): Line[] => {
   const lines: Line[] = [];
   let startOffset = 0;
@@ -84,19 +77,12 @@ const splitLines = (text: string): Line[] => {
 export const findMarkdownTables = (text: string): MarkdownTable[] => {
   const lines = splitLines(text);
   const tables: MarkdownTable[] = [];
-  let fence: string | null = null;
+  const fences = new FenceTracker();
   let index = 0;
 
   while (index < lines.length) {
     const line = lines[index];
-    const fenceMarker = FENCE_LINE.exec(line.text)?.[1] ?? null;
-    if (fence !== null) {
-      if (fenceMarker && fenceMarker[0] === fence[0] && fenceMarker.length >= fence.length) fence = null;
-      index += 1;
-      continue;
-    }
-    if (fenceMarker) {
-      fence = fenceMarker;
+    if (fences.feed(line.text).code) {
       index += 1;
       continue;
     }

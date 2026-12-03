@@ -59,6 +59,11 @@ export interface DocumentPageReader {
    * images.
    */
   profileFor(workspaceId: string): Promise<string | null>;
+  /**
+   * How a page read a second time is asked beyond its profile (the second-read note), as a stable
+   * string: a change to it reads again only the pages already read twice.
+   */
+  rereadFingerprint(): string;
   /** The page's tables and figures; none when the page shows nothing its text layer lacks. Throws when the page could not be read. */
   read(request: PageReadingRequest): Promise<PageReadingBlock[]>;
 }

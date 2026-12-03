@@ -25,7 +25,7 @@ import { mergePageReadings } from "../domain/pageReading/pageReadingMerge.js";
 import { pageReadingInputKey, selectPagesToRead } from "../domain/pageReading/pageReadingPlan.js";
 import type { DocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
 import type { PageReadingStore } from "../domain/pageReading/pageReadingStore.js";
-import { leavesLargeFigureBare, readsBetter } from "../domain/pageReading/pageReadingStructure.js";
+import { BARE_LABEL_LIST_RULE, leavesLargeFigureBare, withSecondReading } from "../domain/pageReading/pageReadingStructure.js";
 
 /**
  * What the stage did to a document's text: left it as parsed (with what to report, if anything),
@@ -86,11 +86,13 @@ const MAX_PICTURE_PAGE_SHARE = 0.6;
 /** How pages are drawn for reading: part of every reading's key, so a change reads pages again. */
 const READING_METHOD = `page@${RENDER_SCALE}x;pictures:${MAX_PICTURES_PER_PAGE}@${PICTURE_PIXELS}px<=${MAX_PICTURE_PAGE_SHARE}`;
 /**
- * A page whose reading left a large figure bare is read once more, and the better of its two
- * readings is stored under this method's key, so later runs reuse it and never read the page a
- * third time. Every other page keeps its first key.
+ * A page whose reading left a large figure bare is read once more, and what it keeps is stored
+ * under this method's key, so later runs reuse it and never read the page a third time. The key
+ * names the second-read note and the check's thresholds, so a change to either reads again only
+ * the pages read twice; every other page keeps its first key.
  */
-const REREAD_METHOD = `${READING_METHOD};reread`;
+const rereadMethod = (noteFingerprint: string): string =>
+  `${READING_METHOD};reread:${createHash("sha256").update(`${noteFingerprint}\u0000${BARE_LABEL_LIST_RULE}`).digest("hex").slice(0, 12)}`;
 const ATTEMPTS = 2;
 
 /** How one attempt to read a page ended, as a bounded metric label. */
@@ -114,11 +116,16 @@ interface PendingPage {
   firstReading?: PageReadingBlock[];
 }
 
-/** What reading one queued page did: its outcome (none for a second read alone), whether it asked the model a second time, and whether the plan's usage ran out. */
+/**
+ * What reading one queued page did: its outcome (none for a second read), whether it asked the
+ * model a second time, whether the plan's usage ran out, and the page to read a second time, which
+ * goes to the back of the queue so every unread page is read first.
+ */
 interface PageWork {
   outcome: PageOutcome | null;
   reread: boolean;
   quotaSpent: boolean;
+  readAgain?: PendingPage;
 }
 
 const sha256 = (buffer: Buffer): string => createHash("sha256").update(buffer).digest("hex");
@@ -202,6 +209,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     if (!profile) return skipped("model_cannot_read");
 
     const fileSha256 = sha256(buffer);
+    const rereadKeyMethod = rereadMethod(this.deps.reader.rereadFingerprint());
     const stored = new Map((await this.deps.store.listForDocument({ workspaceId: input.job.workspaceId, documentId: input.job.documentId }))
       .map((reading) => [reading.pageNumber, reading]));
     const readings = new Map<number, PageReadingBlock[]>();
@@ -214,7 +222,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
       const pendingPage: PendingPage = {
         pageNumber: page.pageNumber,
         inputKey: keyFor(READING_METHOD),
-        rereadKey: keyFor(REREAD_METHOD),
+        rereadKey: keyFor(rereadKeyMethod),
         textLayer: page.text,
         pictures: picturesToDrawCloser(page),
         layout: page,
@@ -231,7 +239,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     const reused = readings.size;
     this.count("reused", reused);
 
-    // Pages never read go first; a stored reading read again only improves a page that has one.
+    // Pages never read go first; a second read only improves a page that has a reading.
     const outcomes = await this.readPages(input, { buffer, pageCount: layout.pages.length }, [...pending, ...rereads], readings, runStartedAt);
     failed += outcomes.failed;
     const modelReads = outcomes.read + outcomes.reread;
@@ -302,6 +310,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
           const work = await this.readPage(input, renderer, page, deadline, readings);
           if (work.quotaSpent) quotaSpent = true;
           if (work.reread) tally.reread += 1;
+          if (work.readAgain) queue.push(work.readAgain);
           if (work.outcome === "over_quota") tally.overQuota += 1;
           else if (work.outcome) tally[work.outcome] += 1;
         }
@@ -317,7 +326,8 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
       await renderer.close();
     }
     // Pages never started: past the plan's usage they keep their text; past the deadline the next
-    // run reads them. A stored reading never read again keeps its key, so a later run reads it again.
+    // run reads them. A page left unread a second time keeps its first key, so a later run reads it
+    // a second time.
     const unread = queue.filter((page) => !page.firstReading).length;
     if (quotaSpent) tally.overQuota += unread;
     else tally.unfinished += unread;
@@ -333,7 +343,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     deadline: number,
     readings: Map<number, PageReadingBlock[]>,
   ): Promise<PageWork> {
-    if (page.firstReading) return { outcome: null, ...(await this.readAgain(input, renderer, page, page.firstReading, null, deadline, readings)) };
+    if (page.firstReading) return { outcome: null, ...(await this.readAgain(input, renderer, page, page.firstReading, deadline, readings)) };
     const { job } = input;
     const reservation = await this.reserve(input);
     if (reservation === "over_quota") return { outcome: "over_quota", reread: false, quotaSpent: true };
@@ -354,8 +364,8 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
       readings.set(page.pageNumber, blocks);
       await reservation?.commit();
       this.count("read", 1);
-      if (!leavesLargeFigureBare(page.layout, blocks)) return { outcome: "read", reread: false, quotaSpent: false };
-      return { outcome: "read", ...(await this.readAgain(input, renderer, page, blocks, images, deadline, readings)) };
+      const readAgain = leavesLargeFigureBare(page.layout, blocks) ? { ...page, firstReading: blocks } : undefined;
+      return { outcome: "read", reread: false, quotaSpent: false, ...(readAgain ? { readAgain } : {}) };
     }
     await reservation?.release();
     await this.save(input, { pageNumber: page.pageNumber, inputKey: page.inputKey, outcome: "failed", documentRevision: job.documentRevision, blocks: [] });
@@ -365,18 +375,18 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
 
   /**
    * Reads a page whose reading wrote a large figure as a bare list of labels once more, asking for
-   * its rows and paths, and keeps the better of the two readings. The second read is a page read
-   * like the first: reserved, timed and committed, or released when it fails. Whatever comes of
-   * it, the kept reading is stored under the page's re-read key, so no later run reads the page a
-   * third time. A second read that would start past the run's reading deadline, or past the plan's
-   * usage, is not made: the first reading stays under its own key for a later run to read again.
+   * its rows and paths, and puts the second reading's figure in place of the bare one when it has
+   * more structure. The second read is a page read like the first: reserved, timed and committed,
+   * or released when it fails. A second reading, kept or not, is stored under the page's re-read
+   * key, so no later run reads the page a third time. A second read that fails, or would start past
+   * the run's reading deadline or the plan's usage, leaves the first reading under its own key for
+   * a later run to try again, once per run.
    */
   private async readAgain(
     input: DocumentPageReadingStageInput,
     renderer: PdfPageRenderer,
     page: PendingPage,
     first: PageReadingBlock[],
-    drawn: PageImages | null,
     deadline: number,
     readings: Map<number, PageReadingBlock[]>,
   ): Promise<Omit<PageWork, "outcome">> {
@@ -387,18 +397,21 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     if (this.now() >= deadline) return skipped(false);
     const reservation = await this.reserve(input);
     if (reservation === "over_quota") return skipped(true);
-    const images = drawn ?? await this.draw(input, renderer, page, deadline);
+    const images = await this.draw(input, renderer, page, deadline);
     const second = images
       ? await this.attemptRead(input, page, { ...images, textLayer: page.textLayer, rereadOf: "bare_label_list", usage: this.usage(input, page, "reread") }, "document_page_reread_failed")
       : null;
-    const improved = second !== null && readsBetter(second, first);
-    const kept = second && improved ? second : first;
-    await this.save(input, { pageNumber: page.pageNumber, inputKey: page.rereadKey, outcome: "read", documentRevision: input.job.documentRevision, blocks: kept });
-    readings.set(page.pageNumber, kept);
-    if (second) await reservation?.commit();
-    else await reservation?.release();
-    this.countReread(second === null ? "failed" : improved ? "improved" : "not_improved");
-    return { reread: images !== null, quotaSpent: false };
+    if (!second) {
+      await reservation?.release();
+      this.countReread("failed");
+      return { reread: images !== null, quotaSpent: false };
+    }
+    const { blocks, improved } = withSecondReading(page.layout, first, second);
+    await this.save(input, { pageNumber: page.pageNumber, inputKey: page.rereadKey, outcome: "read", documentRevision: input.job.documentRevision, blocks });
+    readings.set(page.pageNumber, blocks);
+    await reservation?.commit();
+    this.countReread(improved ? "improved" : "not_improved");
+    return { reread: true, quotaSpent: false };
   }
 
   /** A page read reserved against the plan's usage; `over_quota` when the plan has none left. */
@@ -509,7 +522,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
   private count(outcome: "read" | "reused" | "failed" | "over_quota", value: number): void {
     if (value <= 0) return;
     this.deps.metrics?.incrementCounter("document_page_reading_pages_total", {
-      help: "PDF pages the page-reading stage handled, by outcome: read by the model, reused from an earlier reading, failed twice, or left unread past the plan's usage.",
+      help: "PDF pages the page-reading stage handled, once each, by outcome: read by the model, reused from an earlier reading (a stored reading then read a second time included), failed twice, or left unread past the plan's usage. Second reads are counted in document_page_reading_rereads_total.",
       labels: { outcome },
       value,
     });

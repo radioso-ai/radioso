@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { leavesLargeFigureBare, readsBetter } from "../../../src/modules/documents/domain/pageReading/pageReadingStructure.js";
+import { leavesLargeFigureBare, withSecondReading } from "../../../src/modules/documents/domain/pageReading/pageReadingStructure.js";
 import type { PageReadingBlock } from "../../../src/shared/domain/documentPageReading.js";
 
 /** A letter page in points, with a workshop poster covering about a third of it and a small photo below. */
@@ -46,8 +46,24 @@ describe("leavesLargeFigureBare", () => {
     expect(leavesLargeFigureBare(page, [figure(`${labels(30)}\n${table}`)])).toBe(false);
   });
 
-  it("leaves a large figure whose reading writes its connections as paths alone", () => {
-    expect(leavesLargeFigureBare(page, [figure(`${labels(30)}\nClass B2 → Adapter harness → Update 4.2`)])).toBe(false);
+  it("leaves a large figure whose reading writes its connections as paths alone, whichever arrow it draws", () => {
+    for (const arrow of ["→", "->", "=>"]) {
+      expect(leavesLargeFigureBare(page, [figure(`${labels(30)}\nClass B2 ${arrow} Adapter harness ${arrow} Update 4.2`)])).toBe(false);
+    }
+  });
+
+  it("leaves a large settings screen read as one field and its value per line alone", () => {
+    const fields = Array.from({ length: 24 }, (_, index) => `Parameter ${index + 1}: Option ${index % 3} (other choices: Off, On)`).join("\n");
+
+    expect(leavesLargeFigureBare(page, [figure(fields)])).toBe(false);
+    // A page in a language written with the full-width colon reads the same.
+    expect(leavesLargeFigureBare(page, [figure(Array.from({ length: 24 }, (_, index) => `参数${index + 1}：开`).join("\n"))])).toBe(false);
+  });
+
+  it("does not take a clock time or an address for a field", () => {
+    const times = Array.from({ length: 24 }, (_, index) => `${10 + (index % 10)}:30 https://lights.example/${index}`).join("\n");
+
+    expect(leavesLargeFigureBare(page, [figure(times)])).toBe(true);
   });
 
   it("leaves a small picture alone, however many labels its reading lists", () => {
@@ -72,28 +88,41 @@ describe("leavesLargeFigureBare", () => {
   });
 });
 
-describe("readsBetter", () => {
-  const bare = [figure(labels(30))];
-  const withTable = [figure("| Class | Profile |\n| --- | --- |\n| B2 Ferry | Harbour |\n| B2 Tug | Coastal |")];
-  const withPaths = [figure("Class B2 → Update 4.2\nClass A1 → Adapter harness → Lamp driver\nClass B3 → Update 4.2")];
+describe("withSecondReading", () => {
+  const bare = figure(labels(30));
+  const paths = figure("Class B2 → Update 4.2\nClass A1 -> Adapter harness -> Lamp driver\nClass B3 → Update 4.2");
+  const cableTable: PageReadingBlock = { kind: "table", box: share(PHOTO), description: "", markdown: "| Model | Length |\n| --- | --- |\n| HL-1 | 12 m |" };
+  const photo = figure("Lamp\nMast", share(PHOTO));
 
-  it("prefers the reading with more table rows and path lines, however long the other is", () => {
-    expect(readsBetter(withTable, bare)).toBe(true);
-    expect(readsBetter(withPaths, bare)).toBe(true);
-    expect(readsBetter(bare, withTable)).toBe(false);
+  it("puts the second reading's figure on the same picture in place of the bare one, and keeps every other block of the first", () => {
+    const result = withSecondReading(page, [cableTable, bare, photo], [paths]);
+
+    expect(result).toEqual({ improved: true, blocks: [cableTable, paths, photo] });
   });
 
-  it("counts table rows and path lines alike, leaving out a table's separator row", () => {
-    // Three rows against three paths: a tie on structure, settled by length, and the paths run longer.
-    expect(withPaths[0]?.markdown.length).toBeGreaterThan(withTable[0]?.markdown.length ?? 0);
-    expect(readsBetter(withTable, withPaths)).toBe(false);
-    expect(readsBetter(withPaths, withTable)).toBe(true);
+  it("takes the second reading's figure by the bare figure's own box when it misses the picture", () => {
+    // The bare figure's box runs from the poster's middle to well below it; the second sits in its lower part.
+    const reaching = figure(labels(30), { left: 72 / 612, top: 0.3, right: 540 / 612, bottom: 0.75 });
+    const below = { ...paths, box: { left: 0.2, top: 0.56, right: 0.8, bottom: 0.74 } };
+
+    expect(withSecondReading(page, [reaching], [below])).toEqual({ improved: true, blocks: [below] });
   });
 
-  it("settles a tie on structure by length, and keeps the first of two equal readings", () => {
-    expect(readsBetter([figure(labels(31))], bare)).toBe(true);
-    expect(readsBetter([figure(labels(12))], bare)).toBe(false);
-    expect(readsBetter(bare, bare)).toBe(false);
-    expect(readsBetter([], bare)).toBe(false);
+  it("keeps the first reading when the second's figure has no more structure, however long it is", () => {
+    expect(withSecondReading(page, [bare], [figure(labels(45))])).toEqual({ improved: false, blocks: [bare] });
+    expect(withSecondReading(page, [bare], [])).toEqual({ improved: false, blocks: [bare] });
+  });
+
+  it("never takes a figure from another picture, or a table block, for the bare figure", () => {
+    const elsewhere = figure("Lamp → Mast", share(PHOTO));
+    const table: PageReadingBlock = { ...cableTable, box: share(POSTER) };
+
+    expect(withSecondReading(page, [bare], [elsewhere, table])).toEqual({ improved: false, blocks: [bare] });
+  });
+
+  it("takes the most structured of the second reading's figures on the picture", () => {
+    const fewer = figure("Class B2 → Update 4.2");
+
+    expect(withSecondReading(page, [bare], [fewer, paths]).blocks).toEqual([paths]);
   });
 });

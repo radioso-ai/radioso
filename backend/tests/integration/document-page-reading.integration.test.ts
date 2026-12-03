@@ -50,6 +50,9 @@ class FakePageReader implements DocumentPageReader {
   async profileFor() {
     return this.options.profile === undefined ? "openai:gpt-5.4-mini:000000000000" : this.options.profile;
   }
+  rereadFingerprint() {
+    return "000000000000";
+  }
   async read(request: PageReadingRequest) {
     const page = Number(/:page:(\d+):/.exec(request.usage.attemptKey)?.[1]);
     this.pagesRead.push(page);
@@ -201,6 +204,7 @@ describeIntegration("reading a PDF's figures and tables through the document wor
     // Each page read moves the clock past the reading budget, so a run reads one page and requeues.
     const advancing: DocumentPageReader = {
       profileFor: () => reader.profileFor(),
+      rereadFingerprint: () => reader.rereadFingerprint(),
       read: async (request) => {
         clock += 60_000;
         return reader.read(request);
@@ -266,6 +270,7 @@ describeIntegration("reading a PDF's figures and tables through the document wor
     const calls: PageReadingRequest[] = [];
     const reader: DocumentPageReader = {
       profileFor: async () => "openai:gpt-5.4-mini:000000000000",
+      rereadFingerprint: () => "000000000000",
       read: async (request) => {
         calls.push(request);
         return request.rereadOf ? [tabled] : [bare];

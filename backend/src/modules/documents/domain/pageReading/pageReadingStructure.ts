@@ -4,18 +4,19 @@ import type { PageReadingBlock } from "../../../../shared/domain/documentPageRea
 import { blockBoxOnPage, boxArea, MIN_OVERLAP, overlapShare } from "./pageBoxes.js";
 
 /**
- * How much structure a page's reading kept, read from Markdown syntax and the prompt's own path
- * arrow alone, never from words, so it holds for every language. The prompt writes a figure's
- * labels one per line, its case-to-settings mappings as Markdown table rows, and each line joining
- * its labels as a path (`<start> → <next> → <end>`). A reading of a large figure that comes back as
- * many lines with neither lost what the figure says: which case goes with which setting, and where
- * each line leads. It happens by chance, so reading the page again usually brings them back.
+ * How much structure a page's reading kept, read from the formats the prompt asks for alone, never
+ * from words, so it holds for every language. The prompt writes a figure's labels one per line, a
+ * form's fields as `<field>: <value>`, its case-to-settings mappings as Markdown table rows, and
+ * each line joining its labels as a path (`<start> → <next> → <end>`). A reading of a large figure
+ * that comes back as many lines in none of those formats lost what the figure says: which case goes
+ * with which setting, and where each line leads. It happens by chance, so reading the page again
+ * usually brings them back.
  */
 
 /**
  * A figure written in at least this many lines lists more than a picture's callouts. One label per
  * line, an 11-row table of cases and settings read cell by cell comes to 22 lines before the
- * diagram beside it adds any, while a settings screen's fields or a photo's callouts stay under 20.
+ * diagram beside it adds any, while a photo's callouts stay under 20.
  */
 const MIN_BARE_LIST_LINES = 20;
 
@@ -25,23 +26,34 @@ const MIN_BARE_LIST_LINES = 20;
  */
 const MIN_LARGE_PICTURE_PAGE_SHARE = 0.25;
 
-const PATH_ARROW = "→";
+/** The check's thresholds as a stable string: part of the key a page read twice is stored under. */
+export const BARE_LABEL_LIST_RULE = `lines>=${MIN_BARE_LIST_LINES};picture>=${MIN_LARGE_PICTURE_PAGE_SHARE}`;
+
+/** The prompt's path arrow, and the two a model writes in its place. */
+const PATH_ARROWS = ["→", "->", "=>"];
 /** A Markdown table's separator row: pipes, dashes, colons and spaces only. */
 const TABLE_SEPARATOR = /^[\s|:-]*-[\s|:-]*$/;
+/**
+ * `<field>: <value>`: a label, a colon and a value, with a space after an ASCII colon (so a clock
+ * time or an address is not a field) or none after a full-width one.
+ */
+const FIELD_LINE = /^[^:：]+(?::\s+|：\s*)\S/;
 
 const linesOf = (markdown: string): string[] => markdown.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
 
-const isTableRow = (line: string): boolean => line.includes("|") && !TABLE_SEPARATOR.test(line);
+const isStructured = (line: string): boolean =>
+  (line.includes("|") && !TABLE_SEPARATOR.test(line)) || PATH_ARROWS.some((arrow) => line.includes(arrow)) || FIELD_LINE.test(line);
 
-/** Table rows (header and body, not the separator) plus path lines. */
-const structuredLines = (markdown: string): number =>
-  linesOf(markdown).filter((line) => isTableRow(line) || line.includes(PATH_ARROW)).length;
+/** Table rows (header and body, not the separator), path lines and field lines. */
+const structuredLines = (block: PageReadingBlock): number => linesOf(block.markdown).filter(isStructured).length;
 
 const isBareLabelList = (block: PageReadingBlock): boolean =>
-  block.kind === "figure" && linesOf(block.markdown).length >= MIN_BARE_LIST_LINES && structuredLines(block.markdown) === 0;
+  block.kind === "figure" && linesOf(block.markdown).length >= MIN_BARE_LIST_LINES && structuredLines(block) === 0;
+
+type Page = Pick<PdfPageLayout, "width" | "height" | "pictures">;
 
 /** The page's pictures covering at least the large share of it, each clipped to the page. */
-const largePictures = (page: Pick<PdfPageLayout, "width" | "height" | "pictures">): PdfPageBox[] =>
+const largePictures = (page: Page): PdfPageBox[] =>
   page.pictures
     .map(({ box }) => ({
       left: Math.max(0, box.left),
@@ -51,30 +63,53 @@ const largePictures = (page: Pick<PdfPageLayout, "width" | "height" | "pictures"
     }))
     .filter((box) => boxArea(box) >= page.width * page.height * MIN_LARGE_PICTURE_PAGE_SHARE);
 
-/**
- * Whether a page's reading wrote a figure sitting on one of the page's large pictures as a bare
- * list of labels: many lines, no table row and no path. A small picture, or a figure with a few
- * labels, is left as read.
- */
-export const leavesLargeFigureBare = (
-  page: Pick<PdfPageLayout, "width" | "height" | "pictures">,
-  blocks: readonly PageReadingBlock[],
-): boolean => {
+/** Each bare label list in a reading, with the large picture it sits on (the one it overlaps most). */
+const bareFigures = (page: Page, blocks: readonly PageReadingBlock[]): Array<{ block: PageReadingBlock; picture: PdfPageBox }> => {
   const large = largePictures(page);
-  return large.length > 0 && blocks.some((block) =>
-    isBareLabelList(block) && large.some((picture) => overlapShare(blockBoxOnPage(block, page), picture) >= MIN_OVERLAP));
+  return blocks.flatMap((block) => {
+    if (large.length === 0 || !isBareLabelList(block)) return [];
+    const box = blockBoxOnPage(block, page);
+    const [picture] = large
+      .map((candidate) => ({ candidate, share: overlapShare(box, candidate) }))
+      .filter(({ share }) => share >= MIN_OVERLAP)
+      .sort((left, right) => right.share - left.share);
+    return picture ? [{ block, picture: picture.candidate }] : [];
+  });
 };
 
-const score = (blocks: readonly PageReadingBlock[]) => ({
-  structured: blocks.reduce((total, block) => total + structuredLines(block.markdown), 0),
-  length: blocks.reduce((total, block) => total + block.description.length + block.markdown.length, 0),
-});
+/**
+ * Whether a page's reading wrote a figure sitting on one of the page's large pictures as a bare
+ * list of labels: many lines, none of them a table row, a path or a field. A small picture, or a
+ * figure with a few labels, is left as read.
+ */
+export const leavesLargeFigureBare = (page: Page, blocks: readonly PageReadingBlock[]): boolean => bareFigures(page, blocks).length > 0;
 
 /**
- * Whether `candidate` is the better of two readings of the same page: more table rows and path
- * lines, or as many and longer. Equal readings keep the incumbent.
+ * The first reading of a page with each bare figure replaced by the second reading's figure on the
+ * same picture (or over the bare figure's own box), when that figure has more structured lines;
+ * every other block of the first reading stays as it was. `improved` says whether any figure was
+ * replaced: a second reading with as much structure, however long, leaves the first.
  */
-export const readsBetter = (candidate: readonly PageReadingBlock[], incumbent: readonly PageReadingBlock[]): boolean => {
-  const [next, current] = [score(candidate), score(incumbent)];
-  return next.structured > current.structured || (next.structured === current.structured && next.length > current.length);
+export const withSecondReading = (
+  page: Page,
+  first: readonly PageReadingBlock[],
+  second: readonly PageReadingBlock[],
+): { blocks: PageReadingBlock[]; improved: boolean } => {
+  const replacements = new Map<PageReadingBlock, PageReadingBlock>();
+  const taken = new Set<PageReadingBlock>();
+  for (const { block, picture } of bareFigures(page, first)) {
+    const bareBox = blockBoxOnPage(block, page);
+    const [best] = second
+      .filter((candidate) => {
+        if (candidate.kind !== "figure" || taken.has(candidate)) return false;
+        const box = blockBoxOnPage(candidate, page);
+        return overlapShare(box, picture) >= MIN_OVERLAP || overlapShare(box, bareBox) >= MIN_OVERLAP;
+      })
+      .sort((left, right) => structuredLines(right) - structuredLines(left));
+    if (best && structuredLines(best) > structuredLines(block)) {
+      replacements.set(block, best);
+      taken.add(best);
+    }
+  }
+  return { blocks: first.map((block) => replacements.get(block) ?? block), improved: replacements.size > 0 };
 };

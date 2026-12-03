@@ -110,6 +110,16 @@ describe("ModelDocumentPageReader", () => {
     expect(note).not.toContain("<page-text-layer>");
   });
 
+  it("names the second-read note by a fingerprint of its own, apart from the profile", async () => {
+    const complete = replying("{}");
+
+    const fingerprint = reader(complete).rereadFingerprint();
+
+    expect(fingerprint).toMatch(/^[0-9a-f]{12}$/);
+    expect(reader(complete, "openai:gpt-5.4").rereadFingerprint()).toBe(fingerprint);
+    expect(await reader(complete).profileFor("ws-1")).not.toContain(fingerprint);
+  });
+
   it("returns no blocks for a page that shows nothing beyond its text", async () => {
     expect(await reader(replying(JSON.stringify({ blocks: [] }))).read({ pageImage: { data: Buffer.from("x"), mediaType: "image/png" }, pictures: [], textLayer: "", usage })).toEqual([]);
   });

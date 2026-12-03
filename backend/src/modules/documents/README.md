@@ -311,7 +311,8 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   pagesRead, pagesFailed, pagesOverQuota }`, null when the document has no such
   page, is not a PDF, or the setting is off.
 - Observability: `document_page_reading_pages_total{outcome}` (`read`, `reused`,
-  `failed`, `over_quota`), `document_page_reading_page_duration_seconds`, the
+  `failed`, `over_quota`), `document_page_reading_page_duration_seconds{outcome}` (every
+  attempt's duration, as `read`, `timed_out` or `failed`), the
   `document.worker.page_reading_completed` (outcome `read`, `degraded`,
   `skipped`, `continued`) and `document.worker.job_continued` telemetry events,
   and the `document.processing.page_reading` span. Logs carry ids and counts,

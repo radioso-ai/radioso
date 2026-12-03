@@ -218,28 +218,26 @@ export class DocumentImageCaptureService {
   }
 
   /**
-   * A job that failed terminally, or lost its claim on its last attempt, never reached its own
-   * settling step: its document's pictures that capture would still fetch are skipped, so none
-   * stays pending with nothing left to fetch it. A re-sync or a new revision judges them again.
-   * Never throws.
+   * A capture job that fails for good never reaches its own settling step. An uploaded file has no
+   * next sync, so its pictures still pending are skipped, and processing the file again tries them
+   * again; a page's wait for its next sync. One conditional update skips only rows still pending,
+   * since the run that lost its claim may be alive and storing a picture. Never throws.
    */
   async settleAfterFailure(job: DocumentProcessingJobRecord): Promise<void> {
     try {
       const document = await this.deps.documents.findByIdAndWorkspaceId(job.documentId, job.workspaceId);
       if (!document || document.revision !== job.documentRevision) return;
+      const source = uploadedImageSource(document);
+      if (!source) return;
       const images = await this.deps.images.listForCapture({ workspaceId: job.workspaceId, documentId: job.documentId });
       const unfinished = unfinishedKeptImages(images);
-      const source = uploadedImageSource(document);
-      for (const image of unfinished) {
-        await this.deleteCopies(await this.deps.images.markSkipped(image.id));
-        this.countOutcome(document, image, source ? { source } : null, "out_of_attempts");
-      }
-      if (unfinished.length > 0) {
-        this.deps.logger?.warn(
-          { workspaceId: job.workspaceId, documentId: job.documentId, jobId: job.id, skippedImageCount: unfinished.length },
-          "A document's picture capture job failed with pictures still pending; they are skipped",
-        );
-      }
+      if (unfinished.length === 0) return;
+      await this.deps.images.skipPending({ workspaceId: job.workspaceId, documentId: job.documentId, ids: unfinished.map((image) => image.id) });
+      for (const image of unfinished) this.countOutcome(document, image, { source }, "out_of_attempts");
+      this.deps.logger?.warn(
+        { workspaceId: job.workspaceId, documentId: job.documentId, jobId: job.id, skippedImageCount: unfinished.length },
+        "An uploaded file's picture capture job failed with pictures still pending; they are skipped",
+      );
     } catch (error) {
       this.deps.logger?.warn(
         { error: errorSummaryOf(error), workspaceId: job.workspaceId, documentId: job.documentId, jobId: job.id },

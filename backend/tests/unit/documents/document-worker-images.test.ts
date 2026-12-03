@@ -132,7 +132,7 @@ describe("the document worker's image stage", () => {
     expect(dispatcher.dispatch).not.toHaveBeenCalled();
   });
 
-  it("settles an images job's pictures when its claim expires on the last attempt, whether the worker or a sweep finds it", async () => {
+  it("settles an images job's pictures when its claim expires on the last attempt and a push-worker recovery finds it", async () => {
     const { worker, job, jobRepository, imageCapture } = await setup("images");
     const stuck = jobRepository.items.get(job.id)!;
     Object.assign(stuck, { status: "processing", attemptCount: 3, claimedAt: new Date(Date.now() - 3_600_000) });
@@ -141,6 +141,16 @@ describe("the document worker's image stage", () => {
 
     expect(jobRepository.items.get(job.id)).toMatchObject({ status: "failed", lastError: "claim_expired_attempts_exhausted" });
     expect(imageCapture.settleAfterFailure).toHaveBeenCalledTimes(1);
+    expect(imageCapture.settleAfterFailure).toHaveBeenCalledWith(expect.objectContaining({ id: job.id, kind: "images" }));
+  });
+
+  it("settles an images job's pictures when the stale-claim sweep finds its claim expired on the last attempt", async () => {
+    const { worker, job, jobRepository, imageCapture } = await setup("images");
+    Object.assign(jobRepository.items.get(job.id)!, { status: "processing", attemptCount: 3, claimedAt: new Date(Date.now() - 3_600_000) });
+
+    await worker.runOnce(new Date());
+
+    expect(jobRepository.items.get(job.id)).toMatchObject({ status: "failed", lastError: "claim_expired_attempts_exhausted" });
     expect(imageCapture.settleAfterFailure).toHaveBeenCalledWith(expect.objectContaining({ id: job.id, kind: "images" }));
   });
 

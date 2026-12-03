@@ -214,9 +214,11 @@ Ingestion records the images a document's content names; the worker captures the
   its own settling step, for instance a worker that dies on the last attempt so
   that `releaseOrFailExpiredClaim` reports the claim exhausted:
   `failJobTerminally` calls `DocumentImageCaptureStage.settleAfterFailure`,
-  which skips the document's `unfinishedKeptImages` (outcome `out_of_attempts`).
-  Skipped rows carry no stored reason; the outcome is the counter label and the
-  log line. An upload has no next sync, so when a
+  which skips an upload's `unfinishedKeptImages` (outcome `out_of_attempts`) in
+  one update fenced on `status = 'pending'` (`skipPending`), so a picture a live
+  run stored meanwhile is never touched; reprocessing the upload tries them
+  again. A page's pending pictures stay pending for its next sync. Skipped rows
+  carry no stored reason; the outcome is the counter label and the log line. An upload has no next sync, so when a
   run leaves one of the images its document keeps pending
   (`unfinishedKeptImages`: past the read's 32 MB, a timeout, a busy codec, a
   file it could not read, or the 150 s budget), capture answers `continue` if

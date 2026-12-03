@@ -162,18 +162,26 @@ describe("the document worker's image stage", () => {
     expect(imageCapture.sweepReleased).toHaveBeenCalledTimes(2);
   });
 
-  it("repairs a queue with nothing to claim by queueing capture again for uploads with pictures still to fetch, and claims that job", async () => {
+  it("queues capture again for uploads at start, then at most once every ten minutes on its tick, and claims the job it queued", async () => {
     const { worker, job, document, jobRepository, imageCapture } = await setup("images");
     document.status = "ready";
     job.status = "completed";
+
+    await worker.start();
+    await worker.stop();
+    expect(imageCapture.requeueAwaitingUploads).toHaveBeenCalledTimes(1);
+
+    const start = Date.now();
     vi.mocked(imageCapture.requeueAwaitingUploads).mockImplementationOnce(async () => {
       job.status = "queued";
       return 1;
     });
-
-    await expect(worker.runOnce(new Date())).resolves.toBe(true);
-
+    await expect(worker.runOnce(new Date(start + 60_000))).resolves.toBe(false);
+    await expect(worker.runOnce(new Date(start + 5 * 60_000))).resolves.toBe(false);
     expect(imageCapture.requeueAwaitingUploads).toHaveBeenCalledTimes(1);
+
+    await expect(worker.runOnce(new Date(start + 11 * 60_000))).resolves.toBe(true);
+    expect(imageCapture.requeueAwaitingUploads).toHaveBeenCalledTimes(2);
     expect(imageCapture.capture).toHaveBeenCalledWith(expect.objectContaining({ id: job.id }), { lastAttempt: false });
     expect(jobRepository.items.get(job.id)?.status).toBe("completed");
   });

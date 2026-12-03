@@ -182,21 +182,23 @@ export interface DocumentImageCaptureStore {
   resetSkipped(input: { workspaceId: string; documentId: string }): Promise<void>;
 }
 
-/** The revision of an uploaded document whose capture the queue-gap repair queues again. */
-export interface UploadAwaitingCapture {
+/** A published upload the sweep for uploads awaiting capture examines, with what tells its type. */
+export interface UploadCaptureCandidate {
   documentId: string;
   workspaceId: string;
   documentRevision: number;
+  sourceFilename: string | null;
+  sourceMimeType: string | null;
 }
 
 /**
- * Finds the published uploads that carry a picture of their own capture would still fetch (a
- * pending one, with fewer than `MAX_STORED_IMAGES_PER_DOCUMENT` stored) and that no capture job
- * will fetch: their revision's job finished, or none was queued. A file captured under an earlier,
- * lower limit is one; a revision whose job ended failed is not, so a failing capture never loops.
+ * The cheap first cut of the sweep that queues capture again for uploads: published uploads with a
+ * pending image, fewer than `MAX_STORED_IMAGES_PER_DOCUMENT` stored, and no capture job for their
+ * revision that is still to run or ended failed, by document id after `afterDocumentId`. The limit
+ * walk over each one's rows decides whether capture would fetch anything.
  */
-export interface UploadsAwaitingCapture {
-  listUploadsAwaitingCapture(input: { limit: number }): Promise<UploadAwaitingCapture[]>;
+export interface UploadCaptureCandidates {
+  listUploadCaptureCandidates(input: { limit: number; afterDocumentId: string | null }): Promise<UploadCaptureCandidate[]>;
 }
 
 /**

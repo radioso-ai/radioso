@@ -8,13 +8,15 @@ import type {
   DocumentImageCandidateWriter,
   DocumentImageCaptureStore,
   PlacedDocumentImage,
-  UploadsAwaitingCapture,
+  UploadCaptureCandidate,
+  UploadCaptureCandidates,
 } from "../contracts/documentImages.js";
+import { uploadHasImageToCapture } from "../domain/documentImageCandidates.js";
 import type { DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import { uploadedImageSource, type UploadedDocumentFile } from "./uploadedFileImages.js";
 
 interface QueueDependencies {
-  images: DocumentImageCandidateWriter & Pick<DocumentImageCaptureStore, "hasImages" | "resetSkipped">;
+  images: DocumentImageCandidateWriter & Pick<DocumentImageCaptureStore, "hasImages" | "resetSkipped" | "listForCapture">;
   jobs: Pick<DocumentProcessingJobRepositoryPort, "ensureFollowUpJob">;
   dispatcher: DocumentJobDispatcherPort;
   /** Absent, only documents whose images are already recorded are captured. Reads no content. */
@@ -24,13 +26,13 @@ interface QueueDependencies {
       documentIds: string[],
     ): Promise<Array<Pick<UploadedDocumentFile, "sourceKind" | "sourceFilename" | "sourceMimeType">>>;
   };
-  /** Absent, the queue-gap repair queues no upload's capture again. */
-  uploads?: UploadsAwaitingCapture;
+  /** Absent, no upload's capture is queued again. */
+  uploads?: UploadCaptureCandidates;
   logger?: Pick<AppLogger, "warn" | "info">;
 }
 
-/** Uploads one repair sweep queues capture for again: a sweep runs whenever the queue is empty, so a backlog drains over a few. */
-const REQUEUED_UPLOADS_PER_SWEEP = 20;
+/** Candidates one sweep examines, each one's rows loaded: the next sweep goes on after them. */
+const UPLOAD_CANDIDATES_PER_SWEEP = 20;
 
 /** What ingestion hands over: the images a document's content names, placed in its stored text. */
 export interface DocumentImageCandidatesPort {
@@ -57,6 +59,9 @@ export interface DocumentImageCandidatesPort {
  * ones capture skipped a fresh chance; a page's skipped pictures stay skipped.
  */
 export class DocumentImageCaptureQueue implements DocumentImageCandidatesPort {
+  /** The last candidate the previous sweep examined; null starts over from the first. */
+  private uploadCursor: string | null = null;
+
   constructor(private readonly deps: QueueDependencies) {}
 
   async recordCandidates(input: {
@@ -96,22 +101,29 @@ export class DocumentImageCaptureQueue implements DocumentImageCandidatesPort {
   }
 
   /**
-   * Queues capture again for uploads that still carry pictures capture would fetch and no job to
-   * fetch them, such as a file captured under an earlier, lower limit. Part of the worker's
-   * queue-gap repair; returns how many it queued, and never throws.
+   * Queues capture again for uploads that still have pictures capture would fetch and no job to
+   * fetch them, such as a file captured under an earlier, lower limit. Each sweep examines the next
+   * candidates after the last one examined, starting over once it reaches the end, and queues one
+   * only when the limit walk over its rows says capture would fetch a picture, so an upload whose
+   * pictures are settled is never queued again. Returns how many it queued; never throws.
    */
   async requeueAwaitingUploads(): Promise<number> {
     const requeued: string[] = [];
     try {
-      const uploads = await this.deps.uploads?.listUploadsAwaitingCapture({ limit: REQUEUED_UPLOADS_PER_SWEEP }) ?? [];
-      for (const upload of uploads) {
-        await this.queueCapture(upload);
-        requeued.push(upload.documentId);
+      const candidates = await this.deps.uploads?.listUploadCaptureCandidates({
+        limit: UPLOAD_CANDIDATES_PER_SWEEP,
+        afterDocumentId: this.uploadCursor,
+      }) ?? [];
+      this.uploadCursor = candidates.length < UPLOAD_CANDIDATES_PER_SWEEP ? null : candidates.at(-1)?.documentId ?? null;
+      for (const candidate of candidates) {
+        if (!await this.uploadHasImageToCapture(candidate)) continue;
+        await this.queueCapture(candidate);
+        requeued.push(candidate.documentId);
       }
     } catch (error) {
       this.deps.logger?.warn(
         { error: errorSummaryOf(error), requeuedCount: requeued.length },
-        "Uploads with pictures still to capture could not all be queued again; the next repair sweep tries again",
+        "Uploads with pictures still to capture could not all be queued again; the next sweep tries again",
       );
     }
     if (requeued.length > 0) {
@@ -121,6 +133,12 @@ export class DocumentImageCaptureQueue implements DocumentImageCandidatesPort {
       );
     }
     return requeued.length;
+  }
+
+  /** An upload of a type whose pictures capture reads from the file, with a recorded one capture would fetch. */
+  private async uploadHasImageToCapture(candidate: UploadCaptureCandidate): Promise<boolean> {
+    if (uploadedImageSource({ sourceKind: "uploaded_file", ...candidate }) === null) return false;
+    return uploadHasImageToCapture(await this.deps.images.listForCapture(candidate));
   }
 
   private async carriesPictures(job: Pick<DocumentProcessingJobRecord, "documentId" | "workspaceId">): Promise<boolean> {

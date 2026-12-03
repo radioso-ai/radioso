@@ -16,14 +16,14 @@ import type {
   PlacedDocumentImage,
   ReleasedDocumentImageStore,
   StoredDocumentImageRef,
-  UploadAwaitingCapture,
-  UploadsAwaitingCapture,
+  UploadCaptureCandidate,
+  UploadCaptureCandidates,
 } from "../contracts/documentImages.js";
 import { MAX_STORED_IMAGES_PER_DOCUMENT } from "../contracts/documentImages.js";
 import type { StoredDocumentObject } from "../contracts/storage.js";
 import { FIGURE_KEYS_METADATA_KEY } from "../domain/pageReading/chunkFigureKeys.js";
 import { FIGURE_KEY_LENGTH } from "../domain/pageReading/figureMarkers.js";
-import { EMBEDDED_SOURCE_PREFIX, hasPendingKeptImage, listedImageStatuses } from "../domain/documentImageCandidates.js";
+import { hasPendingKeptImage, listedImageStatuses } from "../domain/documentImageCandidates.js";
 
 const isRendition = (value: unknown): value is Record<string, unknown> & { width: number; bucket: string; objectPath: string; sizeBytes: number } => {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -141,7 +141,7 @@ export class DocumentImageRepository implements
   DocumentImageCaptureStore,
   DocumentImageRows,
   ReleasedDocumentImageStore,
-  UploadsAwaitingCapture {
+  UploadCaptureCandidates {
   constructor(private readonly db: Db) {}
 
   async listStoredForEvidence(input: {
@@ -270,19 +270,16 @@ export class DocumentImageRepository implements
     });
   }
 
-  async listUploadsAwaitingCapture(input: { limit: number }): Promise<UploadAwaitingCapture[]> {
-    const rows = await this.db
+  async listUploadCaptureCandidates(input: { limit: number; afterDocumentId: string | null }): Promise<UploadCaptureCandidate[]> {
+    let query = this.db
       .selectFrom("documents as document")
-      .select(["document.id", "document.workspace_id", "document.revision"])
+      .select(["document.id", "document.workspace_id", "document.revision", "document.source_filename", "document.source_mime_type"])
       .where("document.source_kind", "=", "uploaded_file")
       .where("document.status", "=", "ready")
-      // Only a file's own pictures: capture of a file never finishes with one of them it would still fetch.
       .where(({ exists, selectFrom }) => exists(selectFrom("document_images as image")
         .select("image.id")
         .whereRef("image.document_id", "=", "document.id")
-        .where("image.status", "=", "pending")
-        .where("image.source_url", "like", `${EMBEDDED_SOURCE_PREFIX}%`)))
-      // With fewer stored than the limit, every pending picture has a place to be stored in.
+        .where("image.status", "=", "pending")))
       .where((eb) => eb(
         eb.selectFrom("document_images as image")
           .select((count) => count.fn.countAll<number>().as("stored"))
@@ -291,17 +288,22 @@ export class DocumentImageRepository implements
         "<",
         MAX_STORED_IMAGES_PER_DOCUMENT,
       ))
+      // A revision whose capture is still to run needs none queued; one whose capture failed is left alone, so it never loops.
       .where(({ not, exists, selectFrom }) => not(exists(selectFrom("document_processing_jobs as job")
         .select("job.id")
         .whereRef("job.document_id", "=", "document.id")
         .whereRef("job.document_revision", "=", "document.revision")
         .where("job.kind", "=", "images")
-        .where("job.status", "!=", "completed"))))
-      .orderBy("document.updated_at", "asc")
-      .orderBy("document.id", "asc")
-      .limit(input.limit)
-      .execute();
-    return rows.map((row) => ({ documentId: row.id, workspaceId: row.workspace_id, documentRevision: row.revision }));
+        .where("job.status", "!=", "completed"))));
+    if (input.afterDocumentId) query = query.where("document.id", ">", input.afterDocumentId);
+    const rows = await query.orderBy("document.id", "asc").limit(input.limit).execute();
+    return rows.map((row) => ({
+      documentId: row.id,
+      workspaceId: row.workspace_id,
+      documentRevision: row.revision,
+      sourceFilename: row.source_filename,
+      sourceMimeType: row.source_mime_type,
+    }));
   }
 
   async listForDocument(input: { workspaceId: string; documentId: string; sharedDocumentCountLimit: number }): Promise<ListedDocumentImage[]> {

@@ -220,14 +220,19 @@ Ingestion records the images a document's content names; the worker captures the
   the job's last attempt (`lastAttempt`, the third); a run there that settled
   none skips what is still pending (outcome `out_of_attempts`), which frees its
   place for an image past the limit.
-- When the worker finds nothing to claim, its queue-gap repair also queues the
-  `images` job again for up to 20 published uploads that carry a pending picture
-  of their own with fewer than 500 stored, and whose revision's capture job
-  completed or was never queued (`listUploadsAwaitingCapture`,
-  `DocumentImageCaptureQueue.requeueAwaitingUploads`): a file captured under an
-  earlier, lower limit, or a revision whose capture could not be queued. A job
-  that ended failed is left alone, so a failing capture never loops. Each sweep
-  that queues any logs the document ids and the count.
+- At start, and then at most every ten minutes on its tick, the worker queues
+  the `images` job again for uploads that still have pictures to capture and no
+  job to capture them (`DocumentImageCaptureQueue.requeueAwaitingUploads`): a
+  file captured under an earlier, lower limit, or a revision whose capture could
+  not be queued. `listUploadCaptureCandidates` is the cheap first cut, 20
+  published uploads per sweep by document id after the last one examined, each
+  with a pending image, fewer than 500 stored, and a capture job for its
+  revision that completed or was never queued. A candidate is queued only when
+  its type is one capture reads pictures from and `uploadHasImageToCapture`, the
+  limit walk over its rows within the placement caps, says capture would fetch
+  one. A settled upload is therefore never queued again, and a job that ended
+  failed is left alone. Each sweep that queues any logs the document ids and the
+  count.
 - A deleted document releases its images (`document_id` turns NULL), so they
   stop being served at once, and `markStored` and `reanchor` leave a released
   row alone (capture then deletes the copies it wrote). Once a minute, on the

@@ -40,7 +40,7 @@ const cleanText = (value: unknown, max: number): string =>
  * SHA-256 of its bytes, so the same picture keeps its row across re-processing, and a picture used
  * twice in a file is one image.
  */
-export const EMBEDDED_SOURCE_PREFIX = "embedded:";
+const EMBEDDED_SOURCE_PREFIX = "embedded:";
 const EMBEDDED_SOURCE = /^embedded:[0-9a-f]{64}$/;
 
 /** The source key of a picture embedded in an uploaded file, from the SHA-256 of its bytes. */
@@ -123,6 +123,18 @@ const placeInStoredText = (content: string, offset: number, storedText: string):
  * anchored at its figure's description in the stored text, which becomes its alt text when the
  * file gave it none.
  */
+/**
+ * The inline images a document keeps, in the order given: an uploaded file's own pictures up to
+ * `MAX_FILE_IMAGES`, counted apart from the addresses it links, which the page cap bounds wherever
+ * they are named.
+ */
+const withinInlineCaps = <T extends { sourceUrl: string }>(images: readonly T[]): T[] => {
+  const kept = { embedded: 0, linked: 0 };
+  return images.filter((image) => isEmbeddedImageSource(image.sourceUrl)
+    ? (kept.embedded += 1) <= MAX_FILE_IMAGES
+    : (kept.linked += 1) <= MAX_PAGE_INLINE_IMAGES);
+};
+
 export const placeDocumentImages = (input: {
   candidates: readonly DocumentImageCandidate[];
   content: string;
@@ -140,13 +152,7 @@ export const placeDocumentImages = (input: {
   });
   const figures = input.embedded === true ? readFigureAnchors(input.storedText) : new Map();
   const primary = accepted.filter((candidate) => candidate.role === "primary").slice(0, MAX_PRIMARY_IMAGES);
-  // An uploaded file's own pictures are counted apart from the addresses it links, which a page's cap bounds wherever they are named.
-  const kept = { embedded: 0, linked: 0 };
-  const inline = accepted.filter((candidate) => {
-    if (candidate.role !== "inline") return false;
-    if (isEmbeddedImageSource(candidate.sourceUrl)) return (kept.embedded += 1) <= MAX_FILE_IMAGES;
-    return (kept.linked += 1) <= MAX_PAGE_INLINE_IMAGES;
-  });
+  const inline = withinInlineCaps(accepted.filter((candidate) => candidate.role === "inline"));
   return [...primary, ...inline].map((candidate, position) => {
     const caption = cleanText(candidate.caption, MAX_CAPTION_LENGTH);
     const alt = cleanText(candidate.alt, MAX_ALT_LENGTH);
@@ -227,6 +233,20 @@ const imageLimitPlaces = (images: readonly LimitedImage[]): ImageLimitPlace[] =>
  * it is new, its last fetch timed out, the codec was busy, or the job's budget ran out first.
  */
 export const hasPendingKeptImage = (images: readonly LimitedImage[]): boolean => imageLimitPlaces(images).includes("admitted");
+
+/**
+ * Whether a capture of an uploaded file would fetch any of the images recorded for it: the walk
+ * against the limit over the rows its placement keeps, as capture records the file again before it
+ * walks them. False once a capture has settled them, so an upload is queued again only while it
+ * has work.
+ */
+export const uploadHasImageToCapture = (images: readonly (LimitedImage & { sourceUrl: string; role: string })[]): boolean => {
+  const inDocumentOrder = [...images].sort((left, right) => left.position - right.position);
+  return hasPendingKeptImage([
+    ...inDocumentOrder.filter((image) => image.role !== "inline"),
+    ...withinInlineCaps(inDocumentOrder.filter((image) => image.role === "inline")),
+  ]);
+};
 
 /**
  * Each image with its status as a document's detail lists it, in the order given: a pending image

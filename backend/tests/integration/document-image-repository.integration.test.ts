@@ -337,7 +337,7 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     expect(await touched()).toEqual([["embedded:ridge", true], ["embedded:ledge", false]]);
   });
 
-  it("lists the uploads with a picture of their own capture would still fetch and no unfinished capture job, within the limit asked for", async () => {
+  it("lists as capture candidates the published uploads with a pending picture, fewer than 500 stored and no unfinished capture job, by id after the one given", async () => {
     const key = (index: number) => `embedded:${index.toString(16).padStart(64, "0")}`;
     const upload = async (status = "ready") => {
       const id = randomUUID();
@@ -393,12 +393,13 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     await insertImage({ documentId, workspaceId, role: "inline", status: "pending", position: 0, sourceUrl: "https://shop.example/ridge.jpg" });
     const ours = new Set([neverQueued, capturedUnderLowerLimit, queued, running, failed, settled, linkedOnly, processing, full, documentId]);
 
-    const listed = (await repository.listUploadsAwaitingCapture({ limit: 1_000 })).filter((upload) => ours.has(upload.documentId));
+    const candidates = (await repository.listUploadCaptureCandidates({ limit: 1_000, afterDocumentId: null })).filter((upload) => ours.has(upload.documentId));
 
-    expect(listed.sort((left, right) => left.documentId.localeCompare(right.documentId))).toEqual(
-      [neverQueued, capturedUnderLowerLimit].sort().map((id) => ({ documentId: id, workspaceId, documentRevision: 2 })),
-    );
-    await expect(repository.listUploadsAwaitingCapture({ limit: 1 })).resolves.toHaveLength(1);
+    const expected = [neverQueued, capturedUnderLowerLimit, linkedOnly].sort();
+    expect(candidates).toEqual(expected.map((id) => ({ documentId: id, workspaceId, documentRevision: 2, sourceFilename: null, sourceMimeType: null })));
+    await expect(repository.listUploadCaptureCandidates({ limit: 1, afterDocumentId: null })).resolves.toHaveLength(1);
+    const after = (await repository.listUploadCaptureCandidates({ limit: 1_000, afterDocumentId: expected[0] })).map((upload) => upload.documentId);
+    expect(after.filter((id) => ours.has(id))).toEqual(expected.slice(1));
   });
 
   it("releases nothing the list leaves out when the list is only what a cut-short read reached", async () => {

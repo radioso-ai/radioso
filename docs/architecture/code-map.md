@@ -2086,8 +2086,8 @@ Primary internals:
   listing's `over_limit` and the queue all share),
   `services/documentImageCaptureQueue.ts` (records them,
   queues the `images` follow-up job, gives a new upload revision's skipped
-  pictures a fresh chance, and, in the worker's queue-gap repair, queues capture again
-  for uploads with pictures still to capture, `requeueAwaitingUploads`), `services/documentImageCaptureService.ts`
+  pictures a fresh chance, and, at worker start and every ten minutes, queues capture
+  again for uploads with pictures still to capture, `requeueAwaitingUploads`), `services/documentImageCaptureService.ts`
   (the job: fetch, re-encode, store, anchor, an upload's `continue` after a run that
   settled a picture or `retry` within the job's three attempts, and the sweep of
   released images),

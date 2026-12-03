@@ -19,6 +19,7 @@ import {
   ensureReplyBlockTarget,
   loadBaseline,
   partitionCasesByCorpus,
+  pickFileImport,
   REPLY_BLOCK_EVAL_WORKSPACE_NAME,
   readRunBaseline,
   runThenClose,
@@ -528,6 +529,7 @@ describe("live runner reply block corpus", () => {
       "pdf-figure-answer-only-in-screenshot",
       "pdf-figure-marked-option-over-shown-value",
       "pdf-figure-sparse-table-in-poster",
+      "pdf-figure-diagram-path-to-update",
     ]);
     expect(specificCases.map((evalCase) => evalCase.id)).toEqual(["retrieval-answers-from-the-named-case"]);
     expect(shared).toHaveLength(
@@ -588,5 +590,41 @@ describe("live runner reply block corpus", () => {
     const { ports } = targetPorts([]);
 
     await expect(ensureReplyBlockTarget(ports, "missing-ws")).rejects.toThrow("Workspace missing-ws not found");
+  });
+});
+
+describe("live runner file imports", () => {
+  const FIXTURE_SHA = "a".repeat(64);
+  const stored = (shas: Record<string, string | null>) => async (document: { id: string }) => shas[document.id] ?? null;
+
+  it("reuses the earlier import whose stored file has the fixture's bytes, and leaves the rest under its title stale", async () => {
+    const earlier = [
+      { id: "older-bytes", status: "ready" },
+      { id: "same-bytes", status: "ready" },
+      { id: "same-bytes-again", status: "ready" },
+    ];
+
+    const picked = await pickFileImport(earlier, FIXTURE_SHA, stored({ "older-bytes": "b".repeat(64), "same-bytes": FIXTURE_SHA, "same-bytes-again": FIXTURE_SHA }));
+
+    expect(picked.reuse?.id).toBe("same-bytes");
+    expect(picked.stale.map((document) => document.id)).toEqual(["older-bytes", "same-bytes-again"]);
+  });
+
+  it("reuses nothing when the stored file differs from what the fixture builds now, so the run imports it again", async () => {
+    const picked = await pickFileImport([{ id: "two-page-version", status: "ready" }], FIXTURE_SHA, stored({ "two-page-version": "c".repeat(64) }));
+
+    expect(picked).toEqual({ reuse: null, stale: [{ id: "two-page-version", status: "ready" }] });
+  });
+
+  it("never reuses a failed import or one whose stored file cannot be read", async () => {
+    const earlier = [
+      { id: "failed", status: "failed" },
+      { id: "unreadable", status: "ready" },
+    ];
+
+    const picked = await pickFileImport(earlier, FIXTURE_SHA, stored({ failed: FIXTURE_SHA, unreadable: null }));
+
+    expect(picked.reuse).toBeNull();
+    expect(picked.stale.map((document) => document.id)).toEqual(["failed", "unreadable"]);
   });
 });

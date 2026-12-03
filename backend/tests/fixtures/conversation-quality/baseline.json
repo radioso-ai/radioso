@@ -531,6 +531,11 @@
       "status": "pass",
       "passRate": 1,
       "samples": 3
+    },
+    "pdf-figure-diagram-path-to-update": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
     }
   }
 }

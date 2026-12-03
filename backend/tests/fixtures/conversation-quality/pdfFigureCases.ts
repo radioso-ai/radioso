@@ -85,4 +85,20 @@ export const pdfFigureCases: ConversationQualityCase[] = [
       { type: "answer_contains", pattern: "long flash", matchMode: "substring", caseSensitive: false },
     ],
   },
+  {
+    id: "pdf-figure-diagram-path-to-update",
+    name: "A diagram's line from a case to its update is the answer",
+    description:
+      "The Lumen-7 retrofit diagram joins each vessel class box by a coloured line to the firmware update or lamp driver it needs, two lines through an adapter harness, and a table in the same picture repeats the class labels. A dredger built up to 2016 takes firmware update LX-5.3, while the 2017-2021 dredger beside it takes LX-6.0. Only the line links a class to its update, so the answer holds only when the page reading keeps each line as a path from the class to its update; an answer that offers LX-6.0 as well, hedging between the two, fails.",
+    tags: ["retrieval", "pdf-figure"],
+    query: "Which firmware update does a dredger built up to 2016 need for the Lumen-7?",
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "retrieval_includes_document", documentId: LUMEN_SCHEDULE_MANUAL_DOC_ID },
+      { type: "answer_cites_document", documentId: LUMEN_SCHEDULE_MANUAL_DOC_ID },
+      { type: "turn_answer_coverage", coverage: "answered" },
+      { type: "answer_contains", pattern: "LX-5.3", matchMode: "substring" },
+      { type: "answer_does_not_contain", pattern: "LX-6.0", matchMode: "substring" },
+    ],
+  },
 ];

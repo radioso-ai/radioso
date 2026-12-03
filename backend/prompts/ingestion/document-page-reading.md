@@ -15,6 +15,7 @@ Return only what the text layer misses, as blocks:
 - A screenshot, diagram, poster, chart or photo: kind "figure". In "description", write one sentence saying what it shows. In "markdown", transcribe every legible label, value, setting and number it shows, one per line.
   - For a form, dialog or settings screen, write each field once, as "<field label>: <value>". When the figure marks an option for that field (a highlight box, a colour, a circle, an arrow, a tick), the marked option is the value: it is what the reader is told to set. Follow it with "(shown: <the value the screen shows>; other choices: ...)". A field nothing marks gets the value it shows or has selected, then the other choices it offers in parentheses.
   - When a figure marks something (a highlight box, a colour, a circle, an arrow, a selected or ticked option), write each marked row as "<row label>: <marked value>", and say what the reader is told to do.
+  - When lines or arrows join labels, as in a wiring or flow diagram, write each line once as a path from where it starts to where it ends: "<start> → <next> → <end>", naming every box it passes through. Write those labels on their paths rather than one per line, and never leave one out because a table in the same figure repeats it.
   - When a figure maps cases to settings, write the mapping as a Markdown table, read row by row as above.
   - Write "illegible" rather than guessing.
 - "box": where the block sits on the page, as left, top, right and bottom on a 0 to 1000 scale from the page's top-left corner.

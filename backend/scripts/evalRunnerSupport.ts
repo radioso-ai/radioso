@@ -372,6 +372,27 @@ export const REFINEMENT_EVAL_WORKSPACE_NAME = "Conversation-quality narrowing fo
 /** The name of the workspace the PDF figure case runs in. */
 export const PDF_FIGURE_EVAL_WORKSPACE_NAME = "Conversation-quality PDF figures";
 
+/**
+ * Which earlier import of a fixture file a run reuses, out of those under the fixture's title: the
+ * first one not failed whose stored file has the fixture's bytes, by sha256. Every other one is
+ * stale, for the run to remove, so a fixture that changed is imported and read again and no
+ * answer grounds on a file the fixture no longer builds. A stored file that cannot be read counts
+ * as changed.
+ */
+export const pickFileImport = async <T extends { id: string; status: string }>(
+  earlier: readonly T[],
+  fixtureSha256: string,
+  storedSha256: (document: T) => Promise<string | null>,
+): Promise<{ reuse: T | null; stale: T[] }> => {
+  let reuse: T | null = null;
+  const stale: T[] = [];
+  for (const document of earlier) {
+    if (!reuse && document.status !== "failed" && (await storedSha256(document)) === fixtureSha256) reuse = document;
+    else stale.push(document);
+  }
+  return { reuse, stale };
+};
+
 /** The workspace reads and writes `ensureReplyBlockTarget` makes, narrowed so a test can hand it fakes. */
 interface ReplyBlockTargetPorts {
   workspaces: { findById(workspaceId: string): Promise<{ accountId: string } | null> };

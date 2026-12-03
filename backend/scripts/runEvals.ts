@@ -38,6 +38,7 @@
  */
 // First: Zod 4 gives `.openapi()` only to schemas built after this runs.
 import "../src/app/http/openapi/zodOpenApiExtension.js";
+import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,6 +84,7 @@ import {
   needsPublishedAgent,
   partitionCasesByCorpus,
   PDF_FIGURE_EVAL_WORKSPACE_NAME,
+  pickFileImport,
   needsVoiceSettings,
   readRunBaseline,
   registerDisposableAgent,
@@ -242,11 +244,24 @@ const ingestDocuments = async (
   return documentIds;
 };
 
+/** The sha256 of the file an uploaded document stored, or null when it has none or it cannot be read. */
+const storedFileSha256 = async (deps: Deps, workspaceId: string, documentId: string): Promise<string | null> => {
+  const document = await deps.documentRepository.findByIdAndWorkspaceId(documentId, workspaceId);
+  if (!document?.sourceStorageBucket || !document.sourceStorageObject) return null;
+  const bytes = await deps.documentStorage.read({
+    bucket: document.sourceStorageBucket,
+    objectPath: document.sourceStorageObject,
+    generation: document.sourceStorageGeneration ?? null,
+  }).catch(() => null);
+  return bytes ? createHash("sha256").update(bytes).digest("hex") : null;
+};
+
 /**
  * Imports fixture files into a workspace as an operator's upload does (`DocumentImportService`),
- * so the document worker processes them with every stage a PDF gets. A repeat run finds the
- * workspace's earlier import by title and reuses it unless it failed, rather than reading the
- * pages with the model again.
+ * so the document worker processes them with every stage a PDF gets. A repeat run reuses the
+ * workspace's earlier import of a file when it stored the bytes the fixture builds now, rather
+ * than reading the pages with the model again (`pickFileImport`); any other import under the
+ * fixture's title is removed first.
  */
 const importFileDocuments = async (
   deps: Deps,
@@ -256,16 +271,25 @@ const importFileDocuments = async (
   const documentIds = new Map<string, string>();
   const existing = (await deps.documentIngestionService.listForWorkspace(workspaceId, { limit: 100 })).documents;
   for (const file of files) {
-    const earlier = existing.find((document) => document.title === file.title && document.status !== "failed");
-    if (earlier) {
-      documentIds.set(file.id, earlier.id);
+    const buffer = await file.build();
+    const { reuse, stale } = await pickFileImport(
+      existing.filter((document) => document.title === file.title),
+      createHash("sha256").update(buffer).digest("hex"),
+      (document) => storedFileSha256(deps, workspaceId, document.id),
+    );
+    for (const document of stale) {
+      console.log(`  seed: removing the earlier import of "${file.title}" (${document.id}), which is not what the fixture builds now`);
+      await deps.documentDeletionService.delete({ workspaceId, documentId: document.id });
+    }
+    if (reuse) {
+      documentIds.set(file.id, reuse.id);
       continue;
     }
     const result = await deps.documentImportService.importDocument({
       workspaceId,
       filename: file.filename,
       mimeType: file.mimeType,
-      buffer: await file.build(),
+      buffer,
       title: file.title,
     });
     documentIds.set(file.id, result.documentId);

@@ -245,6 +245,28 @@ describe("ModelEmailReplyCompleteness", () => {
     expect(prompt).toContain("sends the customer elsewhere to get it done");
   });
 
+  it("reads what customers say they will do themselves as asking how, answered by a reply that tells them", async () => {
+    // "I'd like to return it. How long do I have to send it back?" asks nothing only the business can
+    // do: the customer sends the item back. A reply that gives the return window answers the mail, so
+    // reading the wish as a request the reply left undone would hold every such answer. Only a step
+    // the business has to take first, as its passages describe it, is a request for something done.
+    const model = stubModel(JSON.stringify({ completeness: "complete", unanswered_asks: 0 }));
+    const { check } = completeness(model, {
+      messages: [{ author: "customer", text: "I bought a teapot last week and I'd like to return it. It's unused. How long do I have to send it back?" }],
+    });
+
+    await check.assess({
+      ...subject,
+      draft: { text: "You can return teaware within 30 days of delivery if it is unused and in its original packaging.", presentation: {} },
+    });
+
+    const prompt = (model.requests[0]?.prompt ?? "").replace(/\s+/gu, " ");
+    expect(prompt).toContain("What customers say they want to do themselves, such as return an item they bought, is background to the questions they ask about doing it");
+    expect(prompt).toContain("An ask for something to be done is a request for something only the business can do");
+    expect(prompt).toContain("A wish customers carry out themselves, such as returning an item they bought by sending it back, is no such request");
+    expect(prompt).toContain("Where `context` shows that the business has to act first, such as by issuing a return label, that step is an ask for something to be done");
+  });
+
   /** The input the completeness check sent the model, parsed from its envelope. */
   const completenessInput = (request: ModelInferenceRequest | undefined) =>
     JSON.parse(request!.prompt.split("<email-reply-completeness-input>\n")[1].split("\n</email-reply-completeness-input>")[0]) as {

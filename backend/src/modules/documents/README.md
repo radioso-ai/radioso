@@ -294,11 +294,35 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   each line or arrow joining a diagram's labels as one path
   (`<start> → <next> → <end>`), so a case keeps its link to its action. A model
   that cannot read images skips the stage (`model_cannot_read`).
+- A reading can come back as a bare label list by chance: a figure on a large
+  picture (one covering at least a quarter of the page) written in 20 or more
+  lines, none of them a Markdown table row, a path (`→`, `->` or `=>`) or a
+  `<field>: <value>` line. `leavesLargeFigureBare` in
+  `domain/pageReading/pageReadingStructure.ts` finds it from those formats alone,
+  so it holds for every language. The page then goes to the back of the run's
+  queue, after every unread page, and is read once more with
+  `rereadOf: "bare_label_list"` on the request, which adds
+  `backend/prompts/ingestion/document-page-rereading.md` after the page's prompt.
+  `withSecondReading` puts the second reading's figure on the same picture (or
+  over the bare figure's box) in place of the bare one when it has more
+  structured lines, and keeps every other block of the first reading. A second
+  reading, kept or not, is stored under the page's re-read key: the reading
+  method plus `;reread:` and a fingerprint of the second-read note
+  (`DocumentPageReader.rereadFingerprint`) and the check's thresholds
+  (`BARE_LABEL_LIST_RULE`), so no later run reads the page a third time and a
+  change to either reads again only the pages read twice. A reprocess checks
+  every stored reading under the first key and reads a bare one once more the
+  same way; the note stays out of the read profile, so every other page keeps its
+  key and is reused. A second read that fails, or would start past the run's
+  reading deadline or the plan's usage, leaves the first reading under its own
+  key, and a later run or reprocess tries again, once per run.
 - `domain/pageReading/` is pure: page selection and the run plan (a picture
   repeated on 3+ pages or under 200 px on the short side is decoration), the
   merge into the document text (`<!-- page N -->` markers from page 2, figure
   blocks at their picture's offset, tables after the text inside their grid,
-  vector figures in reading order), figure
+  vector figures in reading order), the bare-label-list check and the second
+  reading's swap (`pageReadingStructure.ts`, sharing the overlap rule in
+  `pageBoxes.ts`), figure
   markers (`readFigureSpans` gives each figure block's span), `chunkFigureKeys.ts`
   (the `figureKeys` a chunk's metadata names for every figure it overlaps, so the
   reply finds a picture from any chunk of its reading), the store port, and the
@@ -306,14 +330,16 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
 - `infra/documentPageReadingRepository.ts` stores `document_page_readings`, one
   row per page, keyed by the file hash, page number, read profile (model plus a
   fingerprint of the prompt, schema and request settings) and the stage's
-  reading method (how the page and its pictures are drawn). An
-  unchanged key is reused without a call; a `failed` row is retried on the next
-  revision. Composition: `app/composition/documentPageReading.ts`.
+  reading method (how the page and its pictures are drawn, plus the `;reread:`
+  fingerprint once the page was read a second time). An unchanged key is reused without a call; a
+  `failed` row is retried on the next revision. Composition:
+  `app/composition/documentPageReading.ts`.
 - A page is tried twice, then keeps its text and the document is `degraded`;
-  the stage never fails the job. Each read is a `page_read` usage event
-  (`document_page_read` on surface `documents`), reserved before the call,
-  committed on a read, released on a failure; a page past the plan's usage is
-  `pagesOverQuota`.
+  the stage never fails the job. Each read, a second read included, is a
+  `page_read` usage event (`document_page_read` on surface `documents`), reserved
+  before the call, committed on a read, released on a failure; a page past the
+  plan's usage is `pagesOverQuota`. A second read is one attempt, and never makes
+  a page over quota or degraded.
 - A run has a budget inside the 300 s request (layout 45 s, reading 120 s,
   merge-by 150 s, 4 pages at once). Pages left over end the run with the
   `continued` outcome: `requeueToContinue` sets the job back to `queued` with
@@ -324,12 +350,16 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   pagesRead, pagesFailed, pagesOverQuota }`, null when the document has no such
   page, is not a PDF, or the setting is off.
 - Observability: `document_page_reading_pages_total{outcome}` (`read`, `reused`,
-  `failed`, `over_quota`), `document_page_reading_page_duration_seconds{outcome}` (every
-  attempt's duration, as `read`, `timed_out` or `failed`), the
-  `document.worker.page_reading_completed` (outcome `read`, `degraded`,
-  `skipped`, `continued`) and `document.worker.job_continued` telemetry events,
-  and the `document.processing.page_reading` span. Logs carry ids and counts,
-  never page content.
+  `failed`, `over_quota`; one count per page, by where its first reading came
+  from, so a stored reading read a second time counts as `reused`),
+  `document_page_reading_page_duration_seconds{outcome}` (every attempt's
+  duration, a second read's included, as `read`, `timed_out` or `failed`),
+  `document_page_reading_rereads_total{outcome}` (`improved`, `not_improved`,
+  `failed`, `skipped`), the `document.worker.page_reading_completed` (outcome
+  `read`, `degraded`, `skipped`, `continued`; `pagesReread` among its counts) and
+  `document.worker.job_continued` telemetry events, and the
+  `document.processing.page_reading` span. Logs carry ids and counts, never page
+  content.
 
 ## Stored Files Of Deleted Workspaces
 
@@ -399,7 +429,7 @@ Focused starting points:
   for placing, recording, capturing and sweeping document images.
 - `cd backend && pnpm exec vitest run tests/integration/document-image-repository.integration.test.ts tests/integration/document-image-capture.integration.test.ts`
   for the image rows, and a crawled page through the worker to an answer's offer.
-- `cd backend && pnpm exec vitest run tests/unit/documents/document-page-reading-stage.test.ts tests/unit/documents/document-page-reading-merge.test.ts tests/unit/document-parser-pages.test.ts tests/unit/model-document-page-reader.test.ts tests/integration/document-page-reading.integration.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/documents/document-page-reading-stage.test.ts tests/unit/documents/document-page-reading-merge.test.ts tests/unit/documents/page-reading-structure.test.ts tests/unit/document-parser-pages.test.ts tests/unit/model-document-page-reader.test.ts tests/integration/document-page-reading.integration.test.ts`
   for selecting, reading, merging, storing and resuming PDF page reading.
 - `cd backend && pnpm exec vitest run tests/integration/document-workspace-events.integration.test.ts`
   for `document.processed` and `document.failed`: once per revision across

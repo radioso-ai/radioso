@@ -50,6 +50,9 @@ class FakePageReader implements DocumentPageReader {
   async profileFor() {
     return this.options.profile === undefined ? "openai:gpt-5.4-mini:000000000000" : this.options.profile;
   }
+  rereadFingerprint() {
+    return "000000000000";
+  }
   async read(request: PageReadingRequest) {
     const page = Number(/:page:(\d+):/.exec(request.usage.attemptKey)?.[1]);
     this.pagesRead.push(page);
@@ -119,8 +122,8 @@ describeIntegration("reading a PDF's figures and tables through the document wor
     return runs;
   };
 
-  const upload = async (filename: string) =>
-    (await imports.importDocument({ workspaceId, filename, mimeType: "application/pdf", buffer: manual })).documentId;
+  const upload = async (filename: string, buffer: Buffer = manual) =>
+    (await imports.importDocument({ workspaceId, filename, mimeType: "application/pdf", buffer })).documentId;
 
   const chunkText = async (documentId: string) =>
     (await database.query<{ content: string }>("SELECT content FROM chunks WHERE document_id = $1 ORDER BY chunk_index", [documentId]))
@@ -201,6 +204,7 @@ describeIntegration("reading a PDF's figures and tables through the document wor
     // Each page read moves the clock past the reading budget, so a run reads one page and requeues.
     const advancing: DocumentPageReader = {
       profileFor: () => reader.profileFor(),
+      rereadFingerprint: () => reader.rereadFingerprint(),
       read: async (request) => {
         clock += 60_000;
         return reader.read(request);
@@ -251,6 +255,41 @@ describeIntegration("reading a PDF's figures and tables through the document wor
     expect(reader.pagesRead.filter((page) => page === 3)).toHaveLength(2);
     const failed = (await readings.listForDocument({ workspaceId, documentId })).find((reading) => reading.pageNumber === 3);
     expect(failed?.outcome).toBe("failed");
+  });
+
+  it("reads a page again once when its reading lists a large figure's labels bare, keeps the better reading, and reuses it on reprocess", async () => {
+    const board = await sharp({ create: { width: 640, height: 400, channels: 3, background: { r: 200, g: 40, b: 40 } } }).jpeg().toBuffer();
+    const poster = buildPdf([{ text: "Beacon profiles", images: [{ width: 640, height: 400, data: board, filter: "DCTDecode", place: [470, 0, 0, 500, 71, 150] }] }]);
+    const bare: PageReadingBlock = {
+      kind: "figure",
+      box: { left: 0.12, top: 0.18, right: 0.88, bottom: 0.81 },
+      description: "A poster matching vessel classes to beacon profiles.",
+      markdown: Array.from({ length: 30 }, (_, index) => `Class B${index + 1}`).join("\n"),
+    };
+    const tabled: PageReadingBlock = { ...bare, markdown: "| Vessel class | Profile |\n| --- | --- |\n| B2 Ferry | Harbour (marked) |" };
+    const calls: PageReadingRequest[] = [];
+    const reader: DocumentPageReader = {
+      profileFor: async () => "openai:gpt-5.4-mini:000000000000",
+      rereadFingerprint: () => "000000000000",
+      read: async (request) => {
+        calls.push(request);
+        return request.rereadOf ? [tabled] : [bare];
+      },
+    };
+    const worker = workerWith(stageWith(reader));
+    const documentId = await upload("beacon-poster.pdf", poster);
+
+    await drain(worker);
+
+    expect(calls.map((call) => call.rereadOf ?? "first")).toEqual(["first", "bare_label_list"]);
+    expect(await chunkText(documentId)).toContain("> | B2 Ferry | Harbour (marked) |");
+    expect((await readings.listForDocument({ workspaceId, documentId }))[0]?.blocks).toEqual([tabled]);
+
+    await documents.requeueAndQueue(documentId, workspaceId);
+    await drain(worker);
+
+    expect(calls).toHaveLength(2);
+    expect((await documents.findByIdAndWorkspaceId(documentId, workspaceId))?.pageReading).toMatchObject({ outcome: "read", pagesRead: 1 });
   });
 
   it("reports the stage skipped when the workspace's model cannot read images, and keeps the parsed text", async () => {

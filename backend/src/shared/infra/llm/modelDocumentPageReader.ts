@@ -10,6 +10,11 @@ import { ProviderRequestTimeoutError } from "./providerTimeouts.js";
 import type { JsonSchemaResponseFormat, TextGenerationResult } from "./providerTypes.js";
 
 const PROMPT = "ingestion/document-page-reading.md";
+/**
+ * Added after the page's prompt for a page read a second time. It stays out of the profile, so
+ * every page's stored reading keeps its key; `rereadFingerprint` names it for the pages read twice.
+ */
+const REREAD_NOTE = "ingestion/document-page-rereading.md";
 /** A dense page takes a vision model tens of seconds; past this the page is tried again or left to its text. */
 const DEFAULT_TIMEOUT_MS = 60_000;
 /** Reasoning and a full page of tables and figure transcriptions, with room to spare. */
@@ -136,6 +141,10 @@ export class ModelDocumentPageReader implements DocumentPageReader {
     return model ? `${model}:${askingFingerprint()}` : null;
   }
 
+  rereadFingerprint(): string {
+    return createHash("sha256").update(loadPromptTemplate(REREAD_NOTE)).digest("hex").slice(0, 12);
+  }
+
   async read(request: PageReadingRequest): Promise<PageReadingBlock[]> {
     const inference = await this.deps.inference.create({
       workspaceContext: { workspaceId: request.usage.workspaceId },
@@ -144,8 +153,9 @@ export class ModelDocumentPageReader implements DocumentPageReader {
     const images = [request.pageImage, ...request.pictures.map((picture) => picture.image)];
     const timeoutMs = this.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const signal = AbortSignal.timeout(timeoutMs);
+    const prompt = renderPromptTemplate(PROMPT, { pictures: pictureList(request.pictures), textLayer: request.textLayer });
     const result = await inference.complete({
-      prompt: renderPromptTemplate(PROMPT, { pictures: pictureList(request.pictures), textLayer: request.textLayer }),
+      prompt: request.rereadOf === "bare_label_list" ? `${prompt}\n\n${loadPromptTemplate(REREAD_NOTE)}` : prompt,
       images: images.map((image) => ({ mediaType: image.mediaType, base64Data: image.data.toString("base64"), detail: ASKING.detail })),
       responseFormat: RESPONSE_FORMAT,
       maxOutputTokens: ASKING.maxOutputTokens,

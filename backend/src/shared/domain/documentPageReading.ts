@@ -44,6 +44,11 @@ export interface PageReadingRequest {
   pictures: PageReadingPicture[];
   /** The page's text layer, which a reading never repeats. */
   textLayer: string;
+  /**
+   * Set when the page is read a second time because its first reading wrote a large figure as a
+   * bare list of labels, with no table row and no path: the reader asks for the rows and paths.
+   */
+  rereadOf?: "bare_label_list";
   usage: ModelCallUsageContext;
 }
 
@@ -54,6 +59,11 @@ export interface DocumentPageReader {
    * images.
    */
   profileFor(workspaceId: string): Promise<string | null>;
+  /**
+   * How a page read a second time is asked beyond its profile (the second-read note), as a stable
+   * string: a change to it reads again only the pages already read twice.
+   */
+  rereadFingerprint(): string;
   /** The page's tables and figures; none when the page shows nothing its text layer lacks. Throws when the page could not be read. */
   read(request: PageReadingRequest): Promise<PageReadingBlock[]>;
 }

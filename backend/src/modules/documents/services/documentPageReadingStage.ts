@@ -25,6 +25,7 @@ import { mergePageReadings } from "../domain/pageReading/pageReadingMerge.js";
 import { pageReadingInputKey, selectPagesToRead } from "../domain/pageReading/pageReadingPlan.js";
 import type { DocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
 import type { PageReadingStore } from "../domain/pageReading/pageReadingStore.js";
+import { BARE_LABEL_LIST_RULE, leavesLargeFigureBare, withSecondReading } from "../domain/pageReading/pageReadingStructure.js";
 
 /**
  * What the stage did to a document's text: left it as parsed (with what to report, if anything),
@@ -84,19 +85,47 @@ const MAX_PICTURES_PER_PAGE = 4;
 const MAX_PICTURE_PAGE_SHARE = 0.6;
 /** How pages are drawn for reading: part of every reading's key, so a change reads pages again. */
 const READING_METHOD = `page@${RENDER_SCALE}x;pictures:${MAX_PICTURES_PER_PAGE}@${PICTURE_PIXELS}px<=${MAX_PICTURE_PAGE_SHARE}`;
+/**
+ * A page whose reading left a large figure bare is read once more, and what it keeps is stored
+ * under this method's key, so later runs reuse it and never read the page a third time. The key
+ * names the second-read note and the check's thresholds, so a change to either reads again only
+ * the pages read twice; every other page keeps its first key.
+ */
+const rereadMethod = (noteFingerprint: string): string =>
+  `${READING_METHOD};reread:${createHash("sha256").update(`${noteFingerprint}\u0000${BARE_LABEL_LIST_RULE}`).digest("hex").slice(0, 12)}`;
 const ATTEMPTS = 2;
 
 /** How one attempt to read a page ended, as a bounded metric label. */
 type PageReadAttemptOutcome = "read" | "timed_out" | "failed";
 type PageOutcome = "read" | "failed" | "over_quota" | "unfinished";
+/** How a second read ended: its reading kept, the first kept, the read failed, or no time or usage was left for it. */
+type RereadOutcome = "improved" | "not_improved" | "failed" | "skipped";
+type PageImages = Pick<PageReadingRequest, "pageImage" | "pictures">;
+type Reservation = Awaited<ReturnType<UsageLimitPolicy["reserveAnswer"]>> | null;
 
 interface PendingPage {
   pageNumber: number;
   inputKey: string;
+  /** The key the page's reading is stored under once the page has been read a second time. */
+  rereadKey: string;
   textLayer: string;
   /** The pictures to draw closer, in reading order, at the scale each is drawn. */
   pictures: Array<{ box: PdfPageLayout["pictures"][number]["box"]; scale: number }>;
-  size: { width: number; height: number };
+  layout: Pick<PdfPageLayout, "width" | "height" | "pictures">;
+  /** A stored reading that left a large figure bare: the page is only read a second time. */
+  firstReading?: PageReadingBlock[];
+}
+
+/**
+ * What reading one queued page did: its outcome (none for a second read), whether it asked the
+ * model a second time, whether the plan's usage ran out, and the page to read a second time, which
+ * goes to the back of the queue so every unread page is read first.
+ */
+interface PageWork {
+  outcome: PageOutcome | null;
+  reread: boolean;
+  quotaSpent: boolean;
+  readAgain?: PendingPage;
 }
 
 const sha256 = (buffer: Buffer): string => createHash("sha256").update(buffer).digest("hex");
@@ -132,7 +161,8 @@ const picturesToDrawCloser = (page: Pick<PdfPageLayout, "pictures" | "width" | "
  * by what it was read from, so a run cut short by the worker's time budget resumes where it
  * stopped and a reprocess of an unchanged file pays for no page twice. Each page read is reserved
  * against the plan's usage first. A page is tried twice, then keeps only its text and the
- * document is marked degraded; the stage never fails a document.
+ * document is marked degraded; the stage never fails a document. A reading that writes a large
+ * figure as a bare list of labels has the page read once more, and keeps the better reading.
  */
 export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
   private readonly budget: PageReadingBudget;
@@ -167,7 +197,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     const selected = new Set(selectPagesToRead(layout.pages));
     const skipped = async (reason: NonNullable<DocumentPageReadingReport["reason"]>): Promise<DocumentPageReadingStageResult> => {
       const report = { outcome: "skipped" as const, reason, pagesSelected: selected.size, pagesRead: 0, pagesFailed: 0, pagesOverQuota: 0 };
-      await this.finish(input, report, { durationMs: this.now() - startedAt, read: 0, reused: 0 });
+      await this.finish(input, report, { durationMs: this.now() - startedAt, read: 0, reread: 0, reused: 0 });
       return { kind: "unchanged", report };
     };
     if (layout.truncated) return skipped("layout_unreadable");
@@ -179,38 +209,53 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     if (!profile) return skipped("model_cannot_read");
 
     const fileSha256 = sha256(buffer);
+    const rereadKeyMethod = rereadMethod(this.deps.reader.rereadFingerprint());
     const stored = new Map((await this.deps.store.listForDocument({ workspaceId: input.job.workspaceId, documentId: input.job.documentId }))
       .map((reading) => [reading.pageNumber, reading]));
     const readings = new Map<number, PageReadingBlock[]>();
     const pending: PendingPage[] = [];
+    const rereads: PendingPage[] = [];
     let failed = 0;
     for (const page of layout.pages) {
       if (!selected.has(page.pageNumber)) continue;
-      const inputKey = pageReadingInputKey({ fileSha256, pageNumber: page.pageNumber, profile, method: READING_METHOD });
+      const keyFor = (method: string) => pageReadingInputKey({ fileSha256, pageNumber: page.pageNumber, profile, method });
+      const pendingPage: PendingPage = {
+        pageNumber: page.pageNumber,
+        inputKey: keyFor(READING_METHOD),
+        rereadKey: keyFor(rereadKeyMethod),
+        textLayer: page.text,
+        pictures: picturesToDrawCloser(page),
+        layout: page,
+      };
       const known = stored.get(page.pageNumber);
-      if (known?.inputKey === inputKey && known.outcome === "read") readings.set(page.pageNumber, known.blocks);
-      else if (known?.inputKey === inputKey && known.documentRevision === input.job.documentRevision) failed += 1;
-      else {
-        pending.push({
-          pageNumber: page.pageNumber,
-          inputKey,
-          textLayer: page.text,
-          pictures: picturesToDrawCloser(page),
-          size: { width: page.width, height: page.height },
-        });
-      }
+      if (known?.outcome === "read" && known.inputKey === pendingPage.rereadKey) readings.set(page.pageNumber, known.blocks);
+      else if (known?.outcome === "read" && known.inputKey === pendingPage.inputKey) {
+        readings.set(page.pageNumber, known.blocks);
+        // Stored without a second read: before re-reads existed, or by a run whose time ran out.
+        if (leavesLargeFigureBare(page, known.blocks)) rereads.push({ ...pendingPage, firstReading: known.blocks });
+      } else if (known?.inputKey === pendingPage.inputKey && known.documentRevision === input.job.documentRevision) failed += 1;
+      else pending.push(pendingPage);
     }
     const reused = readings.size;
     this.count("reused", reused);
 
-    const outcomes = await this.readPages(input, { buffer, pageCount: layout.pages.length }, pending, readings, runStartedAt);
+    // Pages never read go first; a second read only improves a page that has a reading.
+    const outcomes = await this.readPages(input, { buffer, pageCount: layout.pages.length }, [...pending, ...rereads], readings, runStartedAt);
     failed += outcomes.failed;
-    if (outcomes.unfinished > 0 || (outcomes.read > 0 && this.now() - runStartedAt > this.budget.mergeByMs)) {
+    const modelReads = outcomes.read + outcomes.reread;
+    if (outcomes.unfinished > 0 || (modelReads > 0 && this.now() - runStartedAt > this.budget.mergeByMs)) {
       await this.deps.telemetry?.emit({
         eventType: "document.worker.page_reading_completed",
         severity: "info",
         correlation: { workspaceId: input.job.workspaceId, documentId: input.job.documentId, jobId: input.job.id },
-        metrics: { pagesSelected: selected.size, pagesRead: outcomes.read, pagesReused: reused, pagesLeft: outcomes.unfinished, durationMs: this.now() - startedAt },
+        metrics: {
+          pagesSelected: selected.size,
+          pagesRead: outcomes.read,
+          pagesReread: outcomes.reread,
+          pagesReused: reused,
+          pagesLeft: outcomes.unfinished,
+          durationMs: this.now() - startedAt,
+        },
         tags: { outcome: "continued" },
       });
       return { kind: "continue" };
@@ -224,7 +269,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
       pagesFailed: failed,
       pagesOverQuota: outcomes.overQuota,
     };
-    await this.finish(input, report, { durationMs: this.now() - startedAt, read: outcomes.read, reused });
+    await this.finish(input, report, { durationMs: this.now() - startedAt, read: outcomes.read, reread: outcomes.reread, reused });
     // Readings that found nothing past the text layer leave the text as parsing stored it.
     if ([...readings.values()].every((blocks) => blocks.length === 0)) return { kind: "unchanged", report };
     return { kind: "merged", markdownContent: mergePageReadings({ pages: layout.pages, readings }), report };
@@ -236,8 +281,8 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     pending: PendingPage[],
     readings: Map<number, PageReadingBlock[]>,
     runStartedAt: number,
-  ): Promise<{ read: number; failed: number; overQuota: number; unfinished: number }> {
-    const tally = { read: 0, failed: 0, overQuota: 0, unfinished: 0 };
+  ): Promise<{ read: number; reread: number; failed: number; overQuota: number; unfinished: number }> {
+    const tally = { read: 0, reread: 0, failed: 0, overQuota: 0, unfinished: 0 };
     if (pending.length === 0) return tally;
     const deadline = runStartedAt + this.budget.readingMs;
     const queue = [...pending];
@@ -251,8 +296,10 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     if (!renderer || renderer.pageCount !== file.pageCount) {
       if (renderer) this.deps.logger?.warn({ ...this.ids(input), layoutPages: file.pageCount, rendererPages: renderer.pageCount }, "document_page_count_mismatch");
       await renderer?.close();
-      tally.failed = pending.length;
-      this.count("failed", pending.length);
+      const unread = pending.filter((page) => !page.firstReading).length;
+      tally.failed = unread;
+      this.count("failed", unread);
+      this.countReread("skipped", pending.length - unread);
       return tally;
     }
     try {
@@ -260,15 +307,12 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
         while (queue.length > 0 && !quotaSpent && this.now() < deadline) {
           const page = queue.shift();
           if (!page) return;
-          const outcome = await this.readPage(input, renderer, page, deadline, readings);
-          if (outcome === "over_quota") {
-            quotaSpent = true;
-            tally.overQuota += 1;
-          } else if (outcome === "unfinished") {
-            tally.unfinished += 1;
-          } else {
-            tally[outcome] += 1;
-          }
+          const work = await this.readPage(input, renderer, page, deadline, readings);
+          if (work.quotaSpent) quotaSpent = true;
+          if (work.reread) tally.reread += 1;
+          if (work.readAgain) queue.push(work.readAgain);
+          if (work.outcome === "over_quota") tally.overQuota += 1;
+          else if (work.outcome) tally[work.outcome] += 1;
         }
       };
       // Every page in flight settles before the renderer closes; the first error is raised after.
@@ -281,9 +325,13 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     } finally {
       await renderer.close();
     }
-    // Pages never started: past the plan's usage they keep their text; past the deadline the next run reads them.
-    if (quotaSpent) tally.overQuota += queue.length;
-    else tally.unfinished += queue.length;
+    // Pages never started: past the plan's usage they keep their text; past the deadline the next
+    // run reads them. A page left unread a second time keeps its first key, so a later run reads it
+    // a second time.
+    const unread = queue.filter((page) => !page.firstReading).length;
+    if (quotaSpent) tally.overQuota += unread;
+    else tally.unfinished += unread;
+    this.countReread("skipped", queue.length - unread);
     this.count("over_quota", tally.overQuota);
     return tally;
   }
@@ -294,56 +342,19 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     page: PendingPage,
     deadline: number,
     readings: Map<number, PageReadingBlock[]>,
-  ): Promise<PageOutcome> {
+  ): Promise<PageWork> {
+    if (page.firstReading) return { outcome: null, ...(await this.readAgain(input, renderer, page, page.firstReading, deadline, readings)) };
     const { job } = input;
-    let reservation: Awaited<ReturnType<UsageLimitPolicy["reserveAnswer"]>> | null = null;
-    try {
-      reservation = (await this.deps.usageLimits?.reserveAnswer({
-        workspaceId: job.workspaceId,
-        surface: PAGE_READING_SURFACE,
-        usage: "page_read",
-      })) ?? null;
-    } catch (error) {
-      if (isUsageLimitExceededError(error)) return "over_quota";
-      throw error;
-    }
-    let pageImage: PageReadingRequest["pageImage"] | null = null;
-    try {
-      const rendered = await renderer.render(page.pageNumber, { scale: RENDER_SCALE });
-      pageImage = { data: rendered.image, mediaType: rendered.mediaType };
-    } catch (error) {
-      this.deps.logger?.warn({ ...this.ids(input), pageNumber: page.pageNumber, errorClass: errorClassOf(error) }, "document_page_render_failed");
-    }
-    const pictures = pageImage ? await this.drawPictures(input, renderer, page, deadline) : [];
+    const reservation = await this.reserve(input);
+    if (reservation === "over_quota") return { outcome: "over_quota", reread: false, quotaSpent: true };
+    const images = await this.draw(input, renderer, page, deadline);
     let blocks: PageReadingBlock[] | null = null;
-    for (let attempt = 1; pageImage && !blocks && attempt <= ATTEMPTS; attempt += 1) {
-      const started = this.now();
-      try {
-        blocks = await this.deps.reader.read({
-          pageImage,
-          pictures,
-          textLayer: page.textLayer,
-          usage: {
-            workspaceId: job.workspaceId,
-            documentId: job.documentId,
-            documentRevision: job.documentRevision,
-            surface: "documents",
-            operation: PAGE_READ_OPERATION,
-            attemptKey: `document:${job.documentId}:${job.documentRevision}:page:${page.pageNumber}:${page.inputKey.slice(0, 12)}:${job.id}:${attempt}`,
-          },
-        });
-        this.observeAttempt("read", started);
-      } catch (error) {
-        const outcome: PageReadAttemptOutcome = isModelCallTimeout(error) ? "timed_out" : "failed";
-        this.observeAttempt(outcome, started);
-        this.deps.logger?.warn(
-          { ...this.ids(input), pageNumber: page.pageNumber, attempt, outcome, errorClass: errorClassOf(error) },
-          "document_page_read_failed",
-        );
-        if (attempt < ATTEMPTS && this.now() >= deadline) {
-          await reservation?.release();
-          return "unfinished";
-        }
+    for (let attempt = 1; images && !blocks && attempt <= ATTEMPTS; attempt += 1) {
+      const request = { ...images, textLayer: page.textLayer, usage: this.usage(input, page, String(attempt)) };
+      blocks = await this.attemptRead(input, page, request, "document_page_read_failed", { attempt });
+      if (!blocks && attempt < ATTEMPTS && this.now() >= deadline) {
+        await reservation?.release();
+        return { outcome: "unfinished", reread: false, quotaSpent: false };
       }
     }
     if (blocks) {
@@ -353,12 +364,114 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
       readings.set(page.pageNumber, blocks);
       await reservation?.commit();
       this.count("read", 1);
-      return "read";
+      const readAgain = leavesLargeFigureBare(page.layout, blocks) ? { ...page, firstReading: blocks } : undefined;
+      return { outcome: "read", reread: false, quotaSpent: false, ...(readAgain ? { readAgain } : {}) };
     }
     await reservation?.release();
     await this.save(input, { pageNumber: page.pageNumber, inputKey: page.inputKey, outcome: "failed", documentRevision: job.documentRevision, blocks: [] });
     this.count("failed", 1);
-    return "failed";
+    return { outcome: "failed", reread: false, quotaSpent: false };
+  }
+
+  /**
+   * Reads a page whose reading wrote a large figure as a bare list of labels once more, asking for
+   * its rows and paths, and puts the second reading's figure in place of the bare one when it has
+   * more structure. The second read is a page read like the first: reserved, timed and committed,
+   * or released when it fails. A second reading, kept or not, is stored under the page's re-read
+   * key, so no later run reads the page a third time. A second read that fails, or would start past
+   * the run's reading deadline or the plan's usage, leaves the first reading under its own key for
+   * a later run to try again, once per run.
+   */
+  private async readAgain(
+    input: DocumentPageReadingStageInput,
+    renderer: PdfPageRenderer,
+    page: PendingPage,
+    first: PageReadingBlock[],
+    deadline: number,
+    readings: Map<number, PageReadingBlock[]>,
+  ): Promise<Omit<PageWork, "outcome">> {
+    const skipped = (quotaSpent: boolean) => {
+      this.countReread("skipped");
+      return { reread: false, quotaSpent };
+    };
+    if (this.now() >= deadline) return skipped(false);
+    const reservation = await this.reserve(input);
+    if (reservation === "over_quota") return skipped(true);
+    const images = await this.draw(input, renderer, page, deadline);
+    const second = images
+      ? await this.attemptRead(input, page, { ...images, textLayer: page.textLayer, rereadOf: "bare_label_list", usage: this.usage(input, page, "reread") }, "document_page_reread_failed")
+      : null;
+    if (!second) {
+      await reservation?.release();
+      this.countReread("failed");
+      return { reread: images !== null, quotaSpent: false };
+    }
+    const { blocks, improved } = withSecondReading(page.layout, first, second);
+    await this.save(input, { pageNumber: page.pageNumber, inputKey: page.rereadKey, outcome: "read", documentRevision: input.job.documentRevision, blocks });
+    readings.set(page.pageNumber, blocks);
+    await reservation?.commit();
+    this.countReread(improved ? "improved" : "not_improved");
+    return { reread: true, quotaSpent: false };
+  }
+
+  /** A page read reserved against the plan's usage; `over_quota` when the plan has none left. */
+  private async reserve(input: DocumentPageReadingStageInput): Promise<Reservation | "over_quota"> {
+    try {
+      return (await this.deps.usageLimits?.reserveAnswer({
+        workspaceId: input.job.workspaceId,
+        surface: PAGE_READING_SURFACE,
+        usage: "page_read",
+      })) ?? null;
+    } catch (error) {
+      if (isUsageLimitExceededError(error)) return "over_quota";
+      throw error;
+    }
+  }
+
+  /** The page drawn whole, then its pictures drawn closer; null when the page itself cannot be drawn. */
+  private async draw(input: DocumentPageReadingStageInput, renderer: PdfPageRenderer, page: PendingPage, deadline: number): Promise<PageImages | null> {
+    let pageImage: PageReadingRequest["pageImage"];
+    try {
+      const rendered = await renderer.render(page.pageNumber, { scale: RENDER_SCALE });
+      pageImage = { data: rendered.image, mediaType: rendered.mediaType };
+    } catch (error) {
+      this.deps.logger?.warn({ ...this.ids(input), pageNumber: page.pageNumber, errorClass: errorClassOf(error) }, "document_page_render_failed");
+      return null;
+    }
+    return { pageImage, pictures: await this.drawPictures(input, renderer, page, deadline) };
+  }
+
+  private usage(input: DocumentPageReadingStageInput, page: PendingPage, attempt: string): PageReadingRequest["usage"] {
+    const { job } = input;
+    return {
+      workspaceId: job.workspaceId,
+      documentId: job.documentId,
+      documentRevision: job.documentRevision,
+      surface: "documents",
+      operation: PAGE_READ_OPERATION,
+      attemptKey: `document:${job.documentId}:${job.documentRevision}:page:${page.pageNumber}:${page.inputKey.slice(0, 12)}:${job.id}:${attempt}`,
+    };
+  }
+
+  /** One timed call to the reader; null when it failed, which is logged under `message` with how it ended. */
+  private async attemptRead(
+    input: DocumentPageReadingStageInput,
+    page: PendingPage,
+    request: PageReadingRequest,
+    message: string,
+    fields: Record<string, number> = {},
+  ): Promise<PageReadingBlock[] | null> {
+    const started = this.now();
+    try {
+      const blocks = await this.deps.reader.read(request);
+      this.observeAttempt("read", started);
+      return blocks;
+    } catch (error) {
+      const outcome: PageReadAttemptOutcome = isModelCallTimeout(error) ? "timed_out" : "failed";
+      this.observeAttempt(outcome, started);
+      this.deps.logger?.warn({ ...this.ids(input), pageNumber: page.pageNumber, ...fields, outcome, errorClass: errorClassOf(error) }, message);
+      return null;
+    }
   }
 
   /** One attempt's duration, by how it ended, so how close reads come to the timeout, and how often they hit it, shows. */
@@ -386,10 +499,10 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
         drawn.push({
           image: { data: rendered.image, mediaType: rendered.mediaType },
           box: {
-            left: picture.box.left / page.size.width,
-            top: picture.box.top / page.size.height,
-            right: picture.box.right / page.size.width,
-            bottom: picture.box.bottom / page.size.height,
+            left: picture.box.left / page.layout.width,
+            top: picture.box.top / page.layout.height,
+            right: picture.box.right / page.layout.width,
+            bottom: picture.box.bottom / page.layout.height,
           },
         });
       } catch (error) {
@@ -409,7 +522,16 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
   private count(outcome: "read" | "reused" | "failed" | "over_quota", value: number): void {
     if (value <= 0) return;
     this.deps.metrics?.incrementCounter("document_page_reading_pages_total", {
-      help: "PDF pages the page-reading stage handled, by outcome: read by the model, reused from an earlier reading, failed twice, or left unread past the plan's usage.",
+      help: "PDF pages the page-reading stage handled, once each, by outcome: read by the model, reused from an earlier reading (a stored reading then read a second time included), failed twice, or left unread past the plan's usage. Second reads are counted in document_page_reading_rereads_total.",
+      labels: { outcome },
+      value,
+    });
+  }
+
+  private countReread(outcome: RereadOutcome, value = 1): void {
+    if (value <= 0) return;
+    this.deps.metrics?.incrementCounter("document_page_reading_rereads_total", {
+      help: "PDF pages read a second time because their reading wrote a large figure as a bare label list, by outcome: improved (the second reading kept), not_improved (the first kept), failed, or skipped (no reading time or plan usage left).",
       labels: { outcome },
       value,
     });
@@ -422,7 +544,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
   private async finish(
     input: DocumentPageReadingStageInput,
     report: DocumentPageReadingReport,
-    run: { durationMs: number; read: number; reused: number },
+    run: { durationMs: number; read: number; reread: number; reused: number },
   ): Promise<void> {
     this.deps.logger?.info({ ...this.ids(input), ...report, ...run }, "document_page_reading_completed");
     await this.deps.telemetry?.emit({
@@ -432,6 +554,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
       metrics: {
         pagesSelected: report.pagesSelected,
         pagesRead: run.read,
+        pagesReread: run.reread,
         pagesReused: run.reused,
         pagesFailed: report.pagesFailed,
         pagesOverQuota: report.pagesOverQuota,

@@ -89,7 +89,7 @@ imports from `services/` or `infra/`.
   `primary` image is the one its metadata names; an `inline` one sits in its text,
   anchored to a chunk. A row is `pending` until its renditions, re-encoded at each
   of `DOCUMENT_IMAGE_RENDITION_WIDTHS`, are written, then `stored`; `skipped` is
-  one capture will not keep. `listForDocument` lists a pending row met once 500
+  one capture will not keep. `listForDocument` lists a pending row met once 50
   stored ones come before it as `over_limit` (`listedImageStatuses`), so a
   listed `pending` is always one capture will fetch. Only stored rows of a live
   document are read.

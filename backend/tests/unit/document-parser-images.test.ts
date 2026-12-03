@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { crc32, deflateSync, inflateSync } from "node:zlib";
 
-import { extractDocumentImages, parseDocument, type EmbeddedDocumentImage } from "@radioso/document-parser";
+import { extractDocumentImages, parseDocument, readPdfPages, type EmbeddedDocumentImage } from "@radioso/document-parser";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -152,6 +153,38 @@ describe("extractDocumentImages: PDF", () => {
     expect(await sharp(image?.bytes).metadata()).toMatchObject({ format: "png", width: 400, height: 300 });
     expect(image?.textOffset).toBe(result.text.indexOf("Gentians open in June") + "Gentians open in June".length);
     expect(image).toMatchObject({ alt: "", caption: null });
+  });
+
+  it("keys a picture by its pixels' PNG byte for byte, unfiltered rows deflated at level 1, so a picture keeps its key from read to read", async () => {
+    const [width, height] = [700, 410];
+    const stored = noisyRgb(width, height, 7);
+    const pixels = inflateSync(stored);
+    const pngChunk = (type: string, data: Buffer) => {
+      const length = Buffer.alloc(4);
+      length.writeUInt32BE(data.length);
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type), data])) >>> 0);
+      return Buffer.concat([length, Buffer.from(type), data, crc]);
+    };
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(width, 0);
+    header.writeUInt32BE(height, 4);
+    header.set([8, 2], 8);
+    const rows = Buffer.concat(Array.from({ length: height }, (_unused, row) => [Buffer.from([0]), pixels.subarray(row * width * 3, (row + 1) * width * 3)]).flat());
+    const expected = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      pngChunk("IHDR", header),
+      pngChunk("IDAT", deflateSync(rows, { level: 1 })),
+      pngChunk("IEND", Buffer.alloc(0)),
+    ]);
+    const buffer = buildPdf([{ text: "A photograph", images: [{ width, height, filter: "FlateDecode", data: stored }] }]);
+
+    const [image] = (await extractDocumentImages({ buffer, filename: "photo.pdf", mimeType: "application/pdf" })).images.map(embedded);
+    const { pages } = await readPdfPages({ buffer });
+
+    expect(image?.bytes.equals(expected)).toBe(true);
+    expect(image?.sha256).toBe(sha256(expected));
+    expect(pages[0]?.pictures[0]?.key).toBe(sha256(expected));
   });
 
   it("never decodes an image past the pixel cap, and leaves out stencil masks and malformed streams", async () => {

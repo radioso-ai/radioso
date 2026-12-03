@@ -4,6 +4,7 @@ import {
   normalizeText,
   openPdfPageRenderer,
   readPdfPages,
+  type OpenPdfPage,
   type PdfPageLayout,
   type PdfPageRenderer,
 } from "@radioso/document-parser";
@@ -11,8 +12,8 @@ import {
 import type {
   DocumentPageReader,
   PageReadingBlock,
+  PageReadingImage,
   PageReadingPicture,
-  PageReadingRequest,
 } from "../../../shared/domain/documentPageReading.js";
 import { isUsageLimitExceededError, type UsageLimitPolicy } from "../../../shared/domain/usageLimitPolicy.js";
 import { errorClassOf } from "../../../shared/observability/errorClass.js";
@@ -25,6 +26,7 @@ import { mergePageReadings } from "../domain/pageReading/pageReadingMerge.js";
 import { pageReadingInputKey, selectPagesToRead } from "../domain/pageReading/pageReadingPlan.js";
 import type { DocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
 import type { PageReadingStore } from "../domain/pageReading/pageReadingStore.js";
+import { PageImagesInFlight } from "./pageImagesInFlight.js";
 
 /**
  * What the stage did to a document's text: left it as parsed (with what to report, if anything),
@@ -60,11 +62,26 @@ interface PageReadingBudget {
   readingMs: number;
   /** A run that read pages and is past this leaves chunking and embedding to a fresh run. */
   mergeByMs: number;
-  /** Pages read at once. */
+  /** Pages the model reads at once. The renderer draws one page at a time whatever this is. */
   concurrency: number;
+  /** The bytes of images the reads in flight may hold before the next page waits to be drawn. */
+  imageBytesInFlight: number;
 }
 
-const DEFAULT_BUDGET: PageReadingBudget = { layoutMs: 45_000, readingMs: 120_000, mergeByMs: 150_000, concurrency: 4 };
+/**
+ * Up to four pages are read at once, while their images stay under 8 MiB: a page of text with a
+ * screenshot draws to 1 to 3 MB, so four such pages are read together, while pages with posters
+ * and pictures drawn closer, 4 to 17 MB each, go two or one at a time. Each read holds its images
+ * about five times over until its call ends (as they are, as base64, and in the request's JSON and
+ * its bytes), so this keeps the requests in flight to a few tens of MiB.
+ */
+const DEFAULT_BUDGET: PageReadingBudget = {
+  layoutMs: 45_000,
+  readingMs: 120_000,
+  mergeByMs: 150_000,
+  concurrency: 4,
+  imageBytesInFlight: 8 * 1024 * 1024,
+};
 const PAGE_READING_SURFACE = "document_page_reading";
 const PAGE_READ_OPERATION = "document_page_read";
 /** ~216 dpi: small print in a screenshot stays legible (the provider's own PDF input does not reach it). */
@@ -241,6 +258,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     if (pending.length === 0) return tally;
     const deadline = runStartedAt + this.budget.readingMs;
     const queue = [...pending];
+    const imagesInFlight = new PageImagesInFlight(this.budget.imageBytesInFlight);
     let quotaSpent = false;
     const renderer = await (this.deps.openRenderer ?? openPdfPageRenderer)({ buffer: file.buffer }).catch((error: unknown) => {
       this.deps.logger?.warn({ ...this.ids(input), errorClass: errorClassOf(error) }, "document_page_renderer_unavailable");
@@ -260,7 +278,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
         while (queue.length > 0 && !quotaSpent && this.now() < deadline) {
           const page = queue.shift();
           if (!page) return;
-          const outcome = await this.readPage(input, renderer, page, deadline, readings);
+          const outcome = await this.readPage(input, { renderer, imagesInFlight }, page, deadline, readings);
           if (outcome === "over_quota") {
             quotaSpent = true;
             tally.overQuota += 1;
@@ -290,7 +308,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
 
   private async readPage(
     input: DocumentPageReadingStageInput,
-    renderer: PdfPageRenderer,
+    drawing: { renderer: PdfPageRenderer; imagesInFlight: PageImagesInFlight },
     page: PendingPage,
     deadline: number,
     readings: Map<number, PageReadingBlock[]>,
@@ -307,44 +325,41 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
       if (isUsageLimitExceededError(error)) return "over_quota";
       throw error;
     }
-    let pageImage: PageReadingRequest["pageImage"] | null = null;
-    try {
-      const rendered = await renderer.render(page.pageNumber, { scale: RENDER_SCALE });
-      pageImage = { data: rendered.image, mediaType: rendered.mediaType };
-    } catch (error) {
-      this.deps.logger?.warn({ ...this.ids(input), pageNumber: page.pageNumber, errorClass: errorClassOf(error) }, "document_page_render_failed");
-    }
-    const pictures = pageImage ? await this.drawPictures(input, renderer, page, deadline) : [];
+    const { pageImage, pictures, release } = await this.draw(input, drawing, page, deadline);
     let blocks: PageReadingBlock[] | null = null;
-    for (let attempt = 1; pageImage && !blocks && attempt <= ATTEMPTS; attempt += 1) {
-      const started = this.now();
-      try {
-        blocks = await this.deps.reader.read({
-          pageImage,
-          pictures,
-          textLayer: page.textLayer,
-          usage: {
-            workspaceId: job.workspaceId,
-            documentId: job.documentId,
-            documentRevision: job.documentRevision,
-            surface: "documents",
-            operation: PAGE_READ_OPERATION,
-            attemptKey: `document:${job.documentId}:${job.documentRevision}:page:${page.pageNumber}:${page.inputKey.slice(0, 12)}:${job.id}:${attempt}`,
-          },
-        });
-        this.observeAttempt("read", started);
-      } catch (error) {
-        const outcome: PageReadAttemptOutcome = isModelCallTimeout(error) ? "timed_out" : "failed";
-        this.observeAttempt(outcome, started);
-        this.deps.logger?.warn(
-          { ...this.ids(input), pageNumber: page.pageNumber, attempt, outcome, errorClass: errorClassOf(error) },
-          "document_page_read_failed",
-        );
-        if (attempt < ATTEMPTS && this.now() >= deadline) {
-          await reservation?.release();
-          return "unfinished";
+    try {
+      for (let attempt = 1; pageImage && !blocks && attempt <= ATTEMPTS; attempt += 1) {
+        const started = this.now();
+        try {
+          blocks = await this.deps.reader.read({
+            pageImage,
+            pictures,
+            textLayer: page.textLayer,
+            usage: {
+              workspaceId: job.workspaceId,
+              documentId: job.documentId,
+              documentRevision: job.documentRevision,
+              surface: "documents",
+              operation: PAGE_READ_OPERATION,
+              attemptKey: `document:${job.documentId}:${job.documentRevision}:page:${page.pageNumber}:${page.inputKey.slice(0, 12)}:${job.id}:${attempt}`,
+            },
+          });
+          this.observeAttempt("read", started);
+        } catch (error) {
+          const outcome: PageReadAttemptOutcome = isModelCallTimeout(error) ? "timed_out" : "failed";
+          this.observeAttempt(outcome, started);
+          this.deps.logger?.warn(
+            { ...this.ids(input), pageNumber: page.pageNumber, attempt, outcome, errorClass: errorClassOf(error) },
+            "document_page_read_failed",
+          );
+          if (attempt < ATTEMPTS && this.now() >= deadline) {
+            await reservation?.release();
+            return "unfinished";
+          }
         }
       }
+    } finally {
+      release();
     }
     if (blocks) {
       // Stored before the usage is committed: a commit that fails fails the job, and its retry
@@ -371,10 +386,39 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     });
   }
 
+  /**
+   * The page drawn whole, then its pictures drawn closer, while the renderer holds the page open
+   * once: pdf.js decodes the page's pictures once for all of them. The page waits in its turn for
+   * room among the images reads in flight hold, so the pages after it wait too, and its own images
+   * count from the moment they are drawn until `release`. The page is let go before the model
+   * reads the images, so a model call never holds what drawing it took. No page image when the
+   * page could not be drawn.
+   */
+  private async draw(
+    input: DocumentPageReadingStageInput,
+    { renderer, imagesInFlight }: { renderer: PdfPageRenderer; imagesInFlight: PageImagesInFlight },
+    page: PendingPage,
+    deadline: number,
+  ): Promise<{ pageImage: PageReadingImage | null; pictures: PageReadingPicture[]; release: () => void }> {
+    try {
+      return await renderer.withPage(page.pageNumber, async (open) => {
+        await imagesInFlight.room();
+        const rendered = await open.render({ scale: RENDER_SCALE });
+        const pageImage = { data: rendered.image, mediaType: rendered.mediaType };
+        const pictures = await this.drawPictures(input, open, page, deadline);
+        const bytes = pictures.reduce((total, picture) => total + picture.image.data.length, pageImage.data.length);
+        return { pageImage, pictures, release: imagesInFlight.hold(bytes) };
+      });
+    } catch (error) {
+      this.deps.logger?.warn({ ...this.ids(input), pageNumber: page.pageNumber, errorClass: errorClassOf(error) }, "document_page_render_failed");
+      return { pageImage: null, pictures: [], release: () => undefined };
+    }
+  }
+
   /** Each picture drawn closer; one that cannot be drawn, or any left past the run's deadline, is left to the page image. */
   private async drawPictures(
     input: DocumentPageReadingStageInput,
-    renderer: PdfPageRenderer,
+    open: OpenPdfPage,
     page: PendingPage,
     deadline: number,
   ): Promise<PageReadingPicture[]> {
@@ -382,7 +426,7 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     for (const picture of page.pictures) {
       if (this.now() >= deadline) break;
       try {
-        const rendered = await renderer.render(page.pageNumber, { scale: picture.scale, maxPixels: PICTURE_PIXELS, region: picture.box });
+        const rendered = await open.render({ scale: picture.scale, maxPixels: PICTURE_PIXELS, region: picture.box });
         drawn.push({
           image: { data: rendered.image, mediaType: rendered.mediaType },
           box: {

@@ -123,6 +123,8 @@ export interface PdfLine {
   text: string;
   x?: number;
   y: number;
+  /** In points; 12 unless given. */
+  fontSize?: number;
 }
 
 export interface PdfPage {
@@ -137,6 +139,8 @@ export interface PdfPage {
   rules?: PdfRule[];
   /** Rectangles filled (a thin one is how Word draws a table border) or stroked. */
   boxes?: PdfBox[];
+  /** Width and height in points; US Letter (612 by 792) unless given. */
+  size?: [number, number];
 }
 
 export interface PdfRule {
@@ -180,7 +184,7 @@ export const noisyRgb = (width: number, height: number, seed: number): Buffer =>
   return deflateSync(pixels);
 };
 
-/** A minimal PDF of US Letter pages: Helvetica text and image XObjects, with a correct cross-reference table. */
+/** A minimal PDF of pages (US Letter unless sized): Helvetica text and image XObjects, with a correct cross-reference table. */
 export const buildPdf = (pages: PdfPage[]): Buffer => {
   const objects: Array<Buffer | string | null> = [];
   const add = (body: Buffer | string): number => objects.push(body);
@@ -206,10 +210,10 @@ export const buildPdf = (pages: PdfPage[]): Buffer => {
     const lines = [...(page.text ? [{ text: page.text, x: 72, y: 720 }] : []), ...(page.lines ?? [])];
     for (const line of lines) {
       const escaped = line.text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-      content += `BT ${page.invisibleText ? "3 Tr " : ""}/F1 12 Tf ${line.x ?? 72} ${line.y} Td (${escaped}) Tj ET\n`;
+      content += `BT ${page.invisibleText ? "3 Tr " : ""}/F1 ${line.fontSize ?? 12} Tf ${line.x ?? 72} ${line.y} Td (${escaped}) Tj ET\n`;
     }
     const contentId = add(stream("", Buffer.from(content)));
-    return add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontId} 0 R >> /XObject << ${xobjects.join(" ")} >> >> /Contents ${contentId} 0 R >>`);
+    return add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${(page.size ?? [612, 792]).join(" ")}] /Resources << /Font << /F1 ${fontId} 0 R >> /XObject << ${xobjects.join(" ")} >> >> /Contents ${contentId} 0 R >>`);
   });
   objects[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`;
   const catalogId = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);

@@ -152,14 +152,35 @@ export interface RenderedPdfPage {
   height: number;
 }
 
+export interface PdfPageRenderOptions {
+  /** 1 is 72 dpi; 3 by default. */
+  scale?: number;
+  maxPixels?: number;
+  /** 3.5 MB by default. */
+  maxBytes?: number;
+  /** A box in the page's device space at scale 1. */
+  region?: PdfPageBox;
+}
+
+/** A page held open for drawing. */
+export interface OpenPdfPage {
+  /**
+   * The page, or only its `region`, drawn at `scale`, scaled down to fit `maxPixels`, as a PNG
+   * within `maxBytes` or else a JPEG.
+   */
+  render(options?: PdfPageRenderOptions): Promise<RenderedPdfPage>;
+}
+
 export interface PdfPageRenderer {
   pageCount: number;
+  /** The page drawn once: `withPage` with a single `render`. */
+  render(pageNumber: number, options?: PdfPageRenderOptions): Promise<RenderedPdfPage>;
   /**
-   * The page, or only its `region` (a box in the page's device space at scale 1), drawn at `scale`
-   * (1 is 72 dpi; 3 by default), scaled down to fit `maxPixels`, as a PNG within `maxBytes` (3.5 MB
-   * by default) or else a JPEG.
+   * Holds the page open for `draw`, which may draw it as many times as it needs, and lets it go
+   * when `draw` settles. One page is held at a time: a page asked for while another is held waits
+   * until that one is let go. `draw` should only draw, so no wait of its own holds the page.
    */
-  render(pageNumber: number, options?: { scale?: number; maxPixels?: number; maxBytes?: number; region?: PdfPageBox }): Promise<RenderedPdfPage>;
+  withPage<T>(pageNumber: number, draw: (page: OpenPdfPage) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 

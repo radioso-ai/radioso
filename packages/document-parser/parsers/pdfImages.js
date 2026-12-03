@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import { heldImageBytes } from "./heldImageBytes.js";
 import { paintedBox, pictureOffsetInPage } from "./pdfPicturePlacement.js";
 import {
@@ -21,7 +19,8 @@ const HOLDING_TIME_SHARE = 0.25;
 
 /**
  * The pictures a page paints that are large enough to keep, each decoded and wrapped in a PNG keyed
- * by its SHA-256, in paint order and one at a time. `mayDecode` is asked before each decode.
+ * by its SHA-256, in paint order and one at a time. `mayDecode` is asked before each decode. A
+ * PNG's bytes are joined only for the caller that keeps them.
  */
 async function* pagePictures({ page, limits, deadline, now, mayDecode }) {
   const operatorList = await beforeDeadline(page.getOperatorList(), deadline, now).catch(orElse(null));
@@ -36,7 +35,7 @@ async function* pagePictures({ page, limits, deadline, now, mayDecode }) {
     if (!image?.data || Math.min(image.width, image.height) < limits.minShortSidePx) continue;
     if (invisibleText && share >= PAGE_COVERING_SHARE) continue;
     const png = await encodePng({ width: image.width, height: image.height, layout: PIXEL_LAYOUTS[image.kind], pixels: image.data });
-    if (png) yield { sha256: createHash("sha256").update(png).digest("hex"), png, transform };
+    if (png) yield { png, transform };
   }
 }
 
@@ -80,7 +79,7 @@ const listPictures = async (document, limits, clock) => {
         const toDevice = page.getViewport(1).transform;
         const pageText = await readPageText(page, toDevice, clock.deadline, clock.now);
         text += pageText.text;
-        for await (const { sha256, transform } of pagePictures({ page, limits, ...clock, mayDecode })) {
+        for await (const { png: { sha256 }, transform } of pagePictures({ page, limits, ...clock, mayDecode })) {
           const known = found.get(sha256);
           if (known) {
             // A picture read on an earlier page (a letterhead, a logo) does not count against the budget again.
@@ -115,11 +114,10 @@ const holdPictures = async (document, pictures, { limits, clock, hold }) => {
     for (const [pageNumber, onPage] of Map.groupBy(pictures, (picture) => picture.pageNumber)) {
       const wanted = new Set(onPage.map((picture) => picture.sha256));
       await withPage(document, pageNumber, clock, async (page) => {
-        for await (const { sha256, png } of pagePictures({ page, limits, ...clock, mayDecode: () => true })) {
-          if (!wanted.has(sha256) || held.has(sha256)) continue;
-          const bytes = hold(sha256, png);
-          if (!bytes) return;
-          held.set(sha256, bytes);
+        for await (const { png } of pagePictures({ page, limits, ...clock, mayDecode: () => true })) {
+          if (!wanted.has(png.sha256) || held.has(png.sha256)) continue;
+          if (!hold(png.sha256, png.length)) return;
+          held.set(png.sha256, png.bytes());
         }
       });
       if (onPage.some((picture) => !held.has(picture.sha256))) break;

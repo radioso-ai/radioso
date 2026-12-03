@@ -63,6 +63,7 @@ import { NoopDocumentJobDispatcher, type DocumentJobDispatcherPort } from "./doc
 import type { MaterializedDocumentContent } from "./documentSourceContentService.js";
 import type { DocumentPageReadingStagePort } from "./documentPageReadingStage.js";
 import { withChunkFigureKeys } from "../domain/pageReading/chunkFigureKeys.js";
+import { withFigureOpening } from "../domain/pageReading/chunkFigureOpening.js";
 import { readFigureSpans } from "../domain/pageReading/figureMarkers.js";
 import { sameDocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
 import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
@@ -357,23 +358,28 @@ export class DocumentProcessingService {
           return "stale";
         }
       }
-      const figureSpans = readFigureSpans(documentWithContent.markdownContent);
+      // Figure blocks exist only in a text the page-reading merge wrote, read at the offsets the
+      // chunkers cut, which is the text trimmed.
+      const figureSpans = pageReading.kind === "merged" ? readFigureSpans(normalizeMarkdown(documentWithContent.markdownContent)) : [];
       const enrichedChunks = chunks.map((chunk) => {
+        // A figure's reading can span several chunks: each names the pictures it covers, and
+        // one cut from inside a figure opens with the figure's description.
+        const content = withFigureOpening(chunk, figureSpans);
         // Every chunk stores the document's full set; its embedded text carries only a
         // share of the chunk's own length, so a short chunk still reads as itself.
         const metadataSearchText = renderMetadataSearchText(chunkMetadata, {
-          documentAttributeChars: documentAttributeCharsForChunk(chunk.content),
+          documentAttributeChars: documentAttributeCharsForChunk(content),
         });
         return {
           ...chunk,
-          // A figure's reading can span several chunks; each names the pictures it covers.
+          content,
           metadata: withChunkFigureKeys(chunkMetadata, chunk, figureSpans),
           searchText: renderSearchText({
             title: documentWithContent.title,
             subjectLabel: documentSubject,
-            sectionPath: deriveChunkSection(chunk.content),
+            sectionPath: deriveChunkSection(content),
             attributeText: metadataSearchText,
-            content: chunk.content,
+            content,
           }),
         };
       });

@@ -329,7 +329,7 @@ export const partitionCasesByCorpus = (
   const refinementIds = new Set(refinementCases.map((evalCase) => evalCase.id));
   // The PDF figure case needs its one uploaded PDF alone, so no other document answers its question.
   const pdfFigureIds = new Set(pdfFigureCases.map((evalCase) => evalCase.id));
-  // The specific-case page needs its guide alone, so no shared document answers the question.
+  // The specific-case cases need their manuals alone, so no shared document answers their questions.
   const specificCaseIds = new Set(specificCaseCases.map((evalCase) => evalCase.id));
   const apart = (evalCase: ConversationQualityCase) =>
     replyBlockIds.has(evalCase.id)

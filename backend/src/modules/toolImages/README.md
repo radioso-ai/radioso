@@ -44,7 +44,7 @@ wrote without touching the copies the row names.
 
 It fetches the address through `fetchPublicBytes` (8 MB cap,
 `Accept: image/*`), decodes it with the shared codec in a slot pool of its own,
-writes WebP at 320 and 640 pixels wide, and marks the row `stored`, clearing its
+writes WebP at 320, 640 and 2048 pixels wide, and marks the row `stored`, clearing its
 address. One deadline covers all of it, the wait for a turn included: 20
 seconds for the job, 6 for a browser waiting on the picture. Before it waits for
 a turn, a capture reads the row without a lock: a picture already stored,

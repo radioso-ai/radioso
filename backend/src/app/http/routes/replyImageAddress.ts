@@ -1,7 +1,12 @@
 import { z } from "zod";
 
 import type { ReplyImageUrls } from "../../../modules/chat/contracts/index.js";
-import { DOCUMENT_IMAGE_RENDITION_WIDTHS } from "../../../modules/documents/contracts/index.js";
+import {
+  DOCUMENT_IMAGE_CARD_WIDTHS,
+  DOCUMENT_IMAGE_DEFAULT_WIDTH,
+  DOCUMENT_IMAGE_FULL_SIZE_WIDTH,
+  DOCUMENT_IMAGE_RENDITION_WIDTHS,
+} from "../../../modules/documents/contracts/index.js";
 import type { StoredDocumentObject } from "../../../modules/documents/contracts/storage.js";
 import type { ToolImageMiss } from "../../../modules/toolImages/contracts/index.js";
 
@@ -34,20 +39,21 @@ export const replyImageParamsSchema = z.object({
   width: z.enum(REPLY_IMAGE_WIDTHS),
 });
 
-const LARGEST_WIDTH = REPLY_IMAGE_WIDTHS[REPLY_IMAGE_WIDTHS.length - 1];
+const DEFAULT_WIDTH = String(DOCUMENT_IMAGE_DEFAULT_WIDTH);
 
 /**
  * The served addresses of a reply block's image under `publicBaseUrl`, the backend address a
- * browser loads cross-origin and a messaging provider fetches: `src` at the largest width, and
- * `srcSet` at every width.
+ * browser loads cross-origin and a messaging provider fetches: `src` at the default width,
+ * `srcSet` at the card widths, and `fullSizeSrc` at the full-size width.
  */
 export const createReplyImageUrls = (publicBaseUrl: string): ReplyImageUrls => {
   const at = (imageId: string, width: string) =>
     `${publicBaseUrl}${REPLY_IMAGE_ROUTE_PATH}/${encodeURIComponent(imageId)}/${width}`;
   return {
     forImage: (imageId) => ({
-      src: at(imageId, LARGEST_WIDTH),
-      srcSet: REPLY_IMAGE_WIDTHS.map((width) => `${at(imageId, width)} ${width}w`).join(", "),
+      src: at(imageId, DEFAULT_WIDTH),
+      srcSet: DOCUMENT_IMAGE_CARD_WIDTHS.map((width) => `${at(imageId, String(width))} ${width}w`).join(", "),
+      fullSizeSrc: at(imageId, String(DOCUMENT_IMAGE_FULL_SIZE_WIDTH)),
     }),
   };
 };

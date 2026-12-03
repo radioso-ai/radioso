@@ -19,6 +19,11 @@ export const isTypingControl = (element: EventTarget | null) => {
     return true
   }
 
+  // Keys inside an open dialog, such as the picture viewer, belong to it, not to the composer.
+  if (element.closest('[role="dialog"]')) {
+    return true
+  }
+
   const tagName = element.tagName.toLowerCase()
   return tagName === 'button' || tagName === 'a' || tagName === 'select'
 }

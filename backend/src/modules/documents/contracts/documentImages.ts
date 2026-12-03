@@ -1,7 +1,27 @@
 import type { StoredDocumentObject } from "./storage.js";
 
-/** The widths in pixels every stored document image is re-encoded at, smallest first. */
-export const DOCUMENT_IMAGE_RENDITION_WIDTHS = [320, 640] as const;
+/** The widths in pixels of the copies a card shows, smallest first; a reply image's `srcSet` lists them. */
+export const DOCUMENT_IMAGE_CARD_WIDTHS = [320, 640] as const;
+
+/** The width in pixels of the full-size copy, which a viewer opens: a reply image's `fullSizeSrc`. */
+export const DOCUMENT_IMAGE_FULL_SIZE_WIDTH = 2048 as const;
+
+/**
+ * The widths in pixels every stored document image is re-encoded at, smallest first: the card
+ * widths, then the full-size one. A source narrower than a width keeps its own width in that slot,
+ * and the row records the slot's width.
+ */
+export const DOCUMENT_IMAGE_RENDITION_WIDTHS = [...DOCUMENT_IMAGE_CARD_WIDTHS, DOCUMENT_IMAGE_FULL_SIZE_WIDTH] as const;
+
+/**
+ * The copy a client that picks no size shows, and the one a messaging channel sends: a card's
+ * `src`. One of the card widths.
+ */
+export const DOCUMENT_IMAGE_DEFAULT_WIDTH: (typeof DOCUMENT_IMAGE_CARD_WIDTHS)[number] = 640;
+
+/** The rendition widths a stored image's copies do not cover yet, smallest first; an older picture lacks the full-size one. */
+export const missingRenditionWidths = (renditions: readonly { readonly width: number }[]): number[] =>
+  DOCUMENT_IMAGE_RENDITION_WIDTHS.filter((width) => !renditions.some((rendition) => rendition.width === width));
 
 /**
  * A document keeps at most this many images, stored in the order its content names them; once this
@@ -71,7 +91,7 @@ export interface DocumentImageEvidenceReader {
 
 /** Finds the stored copy the public image route serves for an image id and width. */
 export interface DocumentImageObjectLookup {
-  /** The rendition at `width` of a stored image, or null when there is none to serve. */
+  /** The widest rendition of a stored image no wider than `width`, or null when there is none to serve. */
   findServable(input: { imageId: string; width: number }): Promise<StoredDocumentObject | null>;
 }
 
@@ -172,6 +192,13 @@ export interface DocumentImageCaptureStore {
     sourceEtag: string | null;
     renditions: readonly DocumentImageRendition[];
   }): Promise<boolean>;
+  /**
+   * Appends copies at widths a stored row lacks, when its bytes are still the ones they were
+   * encoded from (`sha256`) and the width is still missing: a copy another run added first, or
+   * of bytes that changed since, is not appended. Never rewrites a copy the row lists. Returns
+   * the copies not appended, for the caller to delete.
+   */
+  addMissingRenditions(input: { id: string; sha256: string; renditions: readonly DocumentImageRendition[] }): Promise<DocumentImageRendition[]>;
   /** A stored image whose source did not change keeps its copies; only its anchor moves. A released row is left alone. */
   reanchor(input: { id: string; chunkId: string | null }): Promise<void>;
   /** Never shown or fetched again. Returns the copies a formerly stored image listed, to delete. */
@@ -225,7 +252,7 @@ export interface DocumentImageSummary {
    * site's (a banner, a logo on every upload): answers never show it as this document's own.
    */
   siteWide: boolean;
-  /** The stored copy's address at its widest width, and every width as a `srcset`; present once stored. */
+  /** The address of the stored copy at the default width, and the card widths as a `srcset`; present once stored. */
   src?: string;
   srcSet?: string;
 }

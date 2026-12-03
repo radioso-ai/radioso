@@ -1,3 +1,4 @@
+import { widestRenditionWithin } from "../../src/shared/domain/widestRenditionWithin.js";
 import type {
   ClaimedToolImage,
   ToolImageCaptureOutcome,
@@ -87,7 +88,7 @@ export class InMemoryToolImageStore implements ToolImageStore {
 
   async findRendition(input: { imageId: string; width: number }): Promise<ToolImageRendition | null> {
     const row = this.rows.get(input.imageId);
-    return row?.status === "stored" ? row.renditions.find((rendition) => rendition.width === input.width) ?? null : null;
+    return row?.status === "stored" ? widestRenditionWithin(row.renditions, input.width) : null;
   }
 
   async failPending(input: { imageIds: readonly string[]; reason: "retries_exhausted" }): Promise<void> {

@@ -104,7 +104,9 @@ Primary paths:
   within each calling source's budget of public reads (`public.reply_image`);
   `replyImageAddress.ts` beside it owns the path, the served widths (spelled from
   the documents contract's `DOCUMENT_IMAGE_RENDITION_WIDTHS`), the URL builder and
-  the lookup port, which has the documents lookup's shape under the route's name
+  the lookup port, which has the documents lookup's shape under the route's name;
+  `src` names `DOCUMENT_IMAGE_DEFAULT_WIDTH`, `srcSet` the card widths, `fullSizeSrc` the full-size width, and a lookup answers a width with the widest
+  stored copy no wider (`backend/src/shared/domain/widestRenditionWithin.ts`)
 
 Useful searches:
 
@@ -1416,7 +1418,7 @@ Public surfaces and key files:
 - `backend/src/shared/infra/http/publicBytesFetch.ts` (`fetchPublicBytes`)
 - Codec callers: `backend/src/modules/visitorImages/services/imageNormalizer.ts` (visitor images),
   `backend/src/modules/documents/infra/documentImageCodec.ts` (document images: every
-  raster type, WebP at 320 and 640, one process slot, and the bounded fetch) and
+  raster type, WebP at 320, 640 and 2048, one process slot, and the bounded fetch) and
   `backend/src/modules/toolImages/services/toolImageCapture.ts` (copies of the pictures a
   skill's cards show, fetched through `fetchPublicBytes`)
 

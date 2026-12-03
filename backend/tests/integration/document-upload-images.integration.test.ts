@@ -173,8 +173,8 @@ describeIntegration("pictures embedded in an uploaded file, from the upload to a
       ["Gentians on the ridge above the village", "Figure 1: Gentians in June"],
       ["Edelweiss on a ledge", null],
     ]);
-    // The upload itself plus two WebP copies of each picture.
-    expect(storage.objects.size).toBe(5);
+    // The upload itself plus three WebP copies of each picture.
+    expect(storage.objects.size).toBe(7);
 
     const { turnFactory } = createReplyBlocksComposition({
       env: { APP_BASE_URL: "https://agents.shop.example", CONNECTOR_PUBLIC_BASE_URL: undefined, PORT: 8080 },

@@ -1,11 +1,12 @@
 'use client'
 
-import { useId, useState, type ReactNode } from 'react'
-import { Check, ExternalLink } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Check, ExternalLink, Maximize2 } from 'lucide-react'
 
 import type { ChatUserInputMetadata, ReplyBlock } from '@/lib/api-types'
 import {
   isSelectableItem,
+  isShownSmaller,
   itemOpenUrl,
   itemPickMessage,
   pictureFrameOf,
@@ -15,9 +16,19 @@ import {
   type ReplyItem,
   type ReplyPicks,
 } from '@/lib/reply-blocks'
+import { PictureViewer, type PictureViewerLabels } from '@/components/chat/picture-viewer'
 import { cn } from '@/lib/utils'
 
 type ReplyImage = NonNullable<ReplyItem['image']>
+
+/** A loaded picture's frame, in its card's positioned ancestor, and whether it is drawn smaller than it is. */
+interface PictureMeasure {
+  smaller: boolean
+  left: number
+  top: number
+  width: number
+  height: number
+}
 
 // The width each layout shows a picture at, so the browser loads the smallest sharp rendition.
 const IMAGE_SIZES: Record<ItemListLayout, string> = {
@@ -40,11 +51,41 @@ const FOCUS_RING = 'outline-none focus-visible:border-ring focus-visible:ring-[3
  * which can take a few seconds. A card without a picture, or whose picture fails to load (one
  * whose document was deleted, or that could not be copied), keeps its frame, plain and empty.
  */
-function ItemPicture({ image, layout, className }: { image?: ReplyImage; layout: ItemListLayout; className?: string }) {
+function ItemPicture({ image, layout, className, onMeasure }: {
+  image?: ReplyImage
+  layout: ItemListLayout
+  className?: string
+  /** Told where the loaded picture's frame is and whether it is drawn smaller than its real size, as either changes; null when there is no loaded picture. */
+  onMeasure?: (measure: PictureMeasure | null) => void
+}) {
   const [state, setState] = useState<'loading' | 'shown' | 'failed'>('loading')
+  const frame = useRef<HTMLSpanElement>(null)
+  const report = useRef(onMeasure)
+  useEffect(() => { report.current = onMeasure })
   const showing = image !== undefined && state !== 'failed'
+  const intrinsic = image ? { width: image.width, height: image.height } : null
+  const intrinsicWidth = intrinsic?.width
+  const intrinsicHeight = intrinsic?.height
+  useEffect(() => {
+    const element = frame.current
+    if (!element || state !== 'shown' || !intrinsicWidth || !intrinsicHeight || typeof ResizeObserver === 'undefined') {
+      report.current?.(null)
+      return
+    }
+    const measure = () => {
+      // Its place in the card's positioned ancestor, so the expand button can lie exactly over it.
+      const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = element
+      const box = { width: element.clientWidth, height: element.clientHeight }
+      report.current?.({ smaller: isShownSmaller({ width: intrinsicWidth, height: intrinsicHeight }, box), left, top, width, height })
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    // The frame moves without resizing when the card around it does, such as a row whose text wraps.
+    if (element.offsetParent) observer.observe(element.offsetParent)
+    return () => { observer.disconnect(); report.current?.(null) }
+  }, [state, intrinsicWidth, intrinsicHeight])
   return (
-    <span className={cn('flex items-center justify-center overflow-hidden bg-muted', showing && state === 'loading' && 'motion-safe:animate-pulse', className)}>
+    <span ref={frame} className={cn('flex items-center justify-center overflow-hidden bg-muted', showing && state === 'loading' && 'motion-safe:animate-pulse', className)}>
       {showing ? (
         // eslint-disable-next-line @next/next/no-img-element -- the server serves each picture at the widths in its srcSet
         <img
@@ -114,9 +155,10 @@ interface ItemViewProps {
   href: string | null
   frame: PictureFrame
   onOpen?: (href: string) => void
+  onMeasure: (measure: PictureMeasure | null) => void
 }
 
-function CarouselCard({ item, href, frame, onOpen }: ItemViewProps) {
+function CarouselCard({ item, href, frame, onOpen, onMeasure }: ItemViewProps) {
   const titleId = useId()
   return (
     <ItemLink
@@ -126,7 +168,7 @@ function CarouselCard({ item, href, frame, onOpen }: ItemViewProps) {
       onOpen={onOpen}
       className="flex h-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm transition-colors hover:bg-muted/50"
     >
-      <ItemPicture image={item.image} layout="carousel" className={cn('w-full border-b', FRAME_CLASSES[frame])} />
+      <ItemPicture image={item.image} layout="carousel" onMeasure={onMeasure} className={cn('w-full border-b', FRAME_CLASSES[frame])} />
       <span className="flex items-start gap-1 px-2.5 py-2 text-sm font-medium leading-snug">
         <span id={titleId} className="line-clamp-2 min-w-0 flex-1">{item.title}</span>
         {href ? <OpensPage /> : null}
@@ -135,12 +177,12 @@ function CarouselCard({ item, href, frame, onOpen }: ItemViewProps) {
   )
 }
 
-function GridTile({ item, href, frame, onOpen }: ItemViewProps) {
+function GridTile({ item, href, frame, onOpen, onMeasure }: ItemViewProps) {
   const titleId = useId()
   return (
     <ItemLink item={item} href={href} titleId={titleId} onOpen={onOpen} className="block rounded-lg border border-transparent">
       <figure className="flex flex-col gap-1">
-        <ItemPicture image={item.image} layout="grid" className={cn('w-full rounded-lg border', FRAME_CLASSES[frame])} />
+        <ItemPicture image={item.image} layout="grid" onMeasure={onMeasure} className={cn('w-full rounded-lg border', FRAME_CLASSES[frame])} />
         <figcaption className="flex items-start gap-1 text-xs leading-snug text-muted-foreground">
           <span id={titleId} className="line-clamp-2 min-w-0 flex-1">{item.title}</span>
           {href ? <OpensPage /> : null}
@@ -150,7 +192,7 @@ function GridTile({ item, href, frame, onOpen }: ItemViewProps) {
   )
 }
 
-function ListRow({ item, href, onOpen }: ItemViewProps) {
+function ListRow({ item, href, onOpen, onMeasure }: ItemViewProps) {
   const titleId = useId()
   const descriptionId = useId()
   return (
@@ -162,7 +204,7 @@ function ListRow({ item, href, onOpen }: ItemViewProps) {
       onOpen={onOpen}
       className="flex items-center gap-3 rounded-lg border bg-card p-2 text-card-foreground transition-colors hover:bg-muted/50"
     >
-      <ItemPicture image={item.image} layout="list" className="size-14 shrink-0 rounded-md" />
+      <ItemPicture image={item.image} layout="list" onMeasure={onMeasure} className="size-14 shrink-0 rounded-md" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span id={titleId} className="line-clamp-2 text-sm font-medium leading-snug">{item.title}</span>
         {item.description ? <span id={descriptionId} className="line-clamp-2 text-xs text-muted-foreground">{item.description}</span> : null}
@@ -181,9 +223,44 @@ const LIST_CLASSES: Record<ItemListLayout, string> = {
 }
 
 const LIST_ITEM_CLASSES: Record<ItemListLayout, string> = {
-  carousel: 'w-40 shrink-0 snap-start',
-  grid: 'min-w-0',
-  list: 'min-w-0',
+  carousel: 'relative w-40 shrink-0 snap-start',
+  grid: 'relative min-w-0',
+  list: 'relative min-w-0',
+}
+
+/**
+ * Opens a picture shown smaller than it is. It lies over the picture's measured frame and is never
+ * inside the card's link; the badge shows on hover and focus, and always where there is no hover.
+ */
+function ExpandPictureButton({ item, measure, label, onExpand, buttonRef }: {
+  item: ReplyItem
+  /** The picture's measure; nothing shows unless it is drawn smaller than it is. */
+  measure?: PictureMeasure
+  label: string
+  onExpand: () => void
+  buttonRef: (element: HTMLButtonElement | null) => void
+}) {
+  if (!measure?.smaller) return null
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      aria-label={`${label}: ${item.title || item.image?.alt || ''}`}
+      onClick={onExpand}
+      style={{ left: measure.left, top: measure.top, width: measure.width, height: measure.height }}
+      className="group/expand absolute z-10 cursor-zoom-in rounded-[inherit] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'absolute right-1 bottom-1 flex size-6 items-center justify-center rounded-full bg-black/60 text-white transition-opacity',
+          'opacity-0 group-hover/expand:opacity-100 group-focus-visible/expand:opacity-100 [@media(hover:none)]:opacity-100',
+        )}
+      >
+        <Maximize2 className="size-3.5" />
+      </span>
+    </button>
+  )
 }
 
 /** How a reply's cards are picked from: what this thread knows was picked, and how to pick. */
@@ -241,12 +318,14 @@ export function ItemListBlock({
   transformHref,
   onOpen,
   picking,
+  pictureLabels,
 }: {
   block: ReplyBlock
   /** Rewrites an item's link before it is shown, as the reply's own links are. */
   transformHref?: (href: string) => string
   onOpen?: (href: string) => void
   picking?: ItemPicking
+  pictureLabels: PictureViewerLabels
 }) {
   const layout = resolveReplyLayout(block.layout)
   const ItemView = ITEM_VIEWS[layout]
@@ -255,6 +334,28 @@ export function ItemListBlock({
     const url = itemOpenUrl(item)
     return { item, href: url ? transformHref?.(url) ?? url : null }
   })
+  const [measures, setMeasures] = useState<Record<string, PictureMeasure>>({})
+  const [viewing, setViewing] = useState<string | null>(null)
+  const expandButtons = useRef(new Map<string, HTMLButtonElement>())
+  const reportMeasure = useCallback((key: string, measure: PictureMeasure | null) => {
+    setMeasures((current) => {
+      const before = current[key]
+      if (!measure) {
+        if (!before) return current
+        const rest = { ...current }
+        delete rest[key]
+        return rest
+      }
+      const same = before && before.smaller === measure.smaller && before.left === measure.left && before.top === measure.top
+        && before.width === measure.width && before.height === measure.height
+      return same ? current : { ...current, [key]: measure }
+    })
+  }, [])
+  const expandable = (key: string) => measures[key]?.smaller === true
+  const viewable = items.flatMap(({ item }) => (item.image && expandable(item.key)
+    ? [{ key: item.key, image: item.image, caption: item.title.trim() || item.image.alt }]
+    : []))
+  const viewingIndex = viewing === null ? -1 : viewable.findIndex(({ key }) => key === viewing)
   // Tabbing reaches only the cards with links, so when any card has none, the strip itself takes
   // focus and scrolls with the arrow keys to bring every card into view.
   const stripTakesFocus = layout === 'carousel' && items.some(({ href }) => !href)
@@ -262,6 +363,7 @@ export function ItemListBlock({
   const pickedKey = pick?.blockId === block.id ? pick.itemKey : null
 
   return (
+    <>
     <div
       role="list"
       aria-label={block.caption || undefined}
@@ -270,7 +372,14 @@ export function ItemListBlock({
     >
       {items.map(({ item, href }) => (
         <div role="listitem" key={item.key} data-picked={item.key === pickedKey || undefined} className={LIST_ITEM_CLASSES[layout]}>
-          <ItemView item={item} href={href} frame={frame} onOpen={onOpen} />
+          <ItemView item={item} href={href} frame={frame} onOpen={onOpen} onMeasure={(measure) => reportMeasure(item.key, measure)} />
+          <ExpandPictureButton
+            item={item}
+            measure={measures[item.key]}
+            label={pictureLabels.expand}
+            onExpand={() => setViewing(item.key)}
+            buttonRef={(element) => { if (element) expandButtons.current.set(item.key, element); else expandButtons.current.delete(item.key) }}
+          />
           {picking && isSelectableItem(block, item) ? (
             <SelectItemButton
               item={item}
@@ -285,5 +394,22 @@ export function ItemListBlock({
         </div>
       ))}
     </div>
+    {viewingIndex >= 0 ? (
+      <PictureViewer
+        pictures={viewable}
+        index={viewingIndex}
+        labels={pictureLabels}
+        onIndexChange={(next) => setViewing(viewable[next]?.key ?? null)}
+        onClose={() => setViewing(null)}
+        onCloseAutoFocus={(event) => {
+          const button = viewing === null ? undefined : expandButtons.current.get(viewing)
+          if (button) {
+            event.preventDefault()
+            button.focus()
+          }
+        }}
+      />
+    ) : null}
+    </>
   )
 }

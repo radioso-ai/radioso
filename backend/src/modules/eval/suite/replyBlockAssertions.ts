@@ -89,10 +89,10 @@ export const judgeNoPictures = (blocks: readonly ReplyBlock[] | undefined): Verd
 const IMAGE_URL_PATTERN = /https?:\/\/\S+?\.(?:png|jpe?g|gif|webp|avif|svg)(?:[?#)\s"']|$)/iu;
 const HANDLE_PATTERN = /\[[mr]\d{1,3}\]/u;
 
-/** Every address the reply's blocks serve their images at: each `src`, and each URL in each `srcSet`. */
+/** Every address the reply's blocks serve their images at: each `src`, each `fullSizeSrc`, and each URL in each `srcSet`. */
 const servedImageAddresses = (blocks: readonly ReplyBlock[]): string[] =>
   blocks.flatMap((block) => block.items.flatMap((item) => item.image
-    ? [item.image.src, ...(item.image.srcSet ?? "").split(",").map((entry) => entry.trim().split(/\s+/u)[0] ?? "")]
+    ? [item.image.src, item.image.fullSizeSrc ?? "", ...(item.image.srcSet ?? "").split(",").map((entry) => entry.trim().split(/\s+/u)[0] ?? "")]
     : []))
     .filter((address) => address.length > 0);
 

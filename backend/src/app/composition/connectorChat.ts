@@ -3,7 +3,7 @@ import type { ConnectorChatPort } from "@radioso/connector-api";
 import { ReplyPictureReadiness } from "../../modules/chat/composition.js";
 import { WHATSAPP_CONNECTOR_ID } from "../../modules/connectors/plugins/index.js";
 import { createConnectorChatPort, createConnectorImageTurns } from "../../modules/connectors/services/public.js";
-import { DOCUMENT_IMAGE_RENDITION_WIDTHS } from "../../modules/documents/contracts/index.js";
+import { DOCUMENT_IMAGE_DEFAULT_WIDTH } from "../../modules/documents/contracts/index.js";
 import type { ChannelPersonKeyKind } from "../../shared/domain/channelPersonKey.js";
 import type { AppDependencies } from "../server/types.js";
 
@@ -52,6 +52,6 @@ export const composeConnectorChatPort = (
     replyPictures: new ReplyPictureReadiness({
       messages: dependencies.messageRepository,
       pictures: dependencies.replyImageObjectLookup,
-      width: Math.max(...DOCUMENT_IMAGE_RENDITION_WIDTHS),
+      width: DOCUMENT_IMAGE_DEFAULT_WIDTH,
     }),
   });

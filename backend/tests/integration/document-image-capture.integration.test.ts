@@ -185,7 +185,7 @@ describeIntegration("document image capture, from a crawled page to an answer's 
     const [firstChunk, secondChunk] = chunkRows;
     expect(rows.find((row) => row.sourceUrl === RIDGE_URL)?.chunkId).toBe(firstChunk?.id);
     expect(rows.find((row) => row.sourceUrl === LEDGE_URL)?.chunkId).toBe(secondChunk?.id);
-    expect(storage.objects.size).toBe(6);
+    expect(storage.objects.size).toBe(9);
 
     const { turnFactory } = createReplyBlocksComposition({
       env: { APP_BASE_URL: "https://agents.shop.example", CONNECTOR_PUBLIC_BASE_URL: undefined, PORT: 8080 },
@@ -234,6 +234,6 @@ describeIntegration("document image capture, from a crawled page to an answer's 
 
     await expect(database.query("SELECT id FROM document_images WHERE id = $1", [before[0]?.id])).resolves.toEqual([]);
     expect([...storage.objects.keys()].some((path) => path.includes(before[0]?.id ?? "missing"))).toBe(false);
-    expect(storage.objects.size).toBe(4);
+    expect(storage.objects.size).toBe(6);
   });
 });

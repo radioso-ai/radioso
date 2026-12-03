@@ -5705,7 +5705,7 @@ export interface paths {
         };
         /**
          * Read a reply block's image
-         * @description Unauthenticated: the image id is an unguessable capability, so a page embedding the chat loads it cross-origin and a messaging provider can fetch it. Clients take the address from a reply block's `image.src` or `image.srcSet` rather than building it. Responses are WebP, `Cache-Control: private`, and `Cross-Origin-Resource-Policy: cross-origin`. The picture on a card built from a skill's records is copied the first time it is asked for, so that request can take up to 6 seconds. Once the document the image came from is deleted, the image answers 404.
+         * @description Unauthenticated: the image id is an unguessable capability, so a page embedding the chat loads it cross-origin and a messaging provider can fetch it. Clients take the address from a reply block's `image.src`, `image.srcSet` or `image.fullSizeSrc` rather than building it. A width answers with the widest stored copy no wider than the one asked for, so a picture stored before the 2048-pixel copy existed answers that width with its 640-pixel copy. Responses are WebP, `Cache-Control: private`, and `Cross-Origin-Resource-Policy: cross-origin`. The picture on a card built from a skill's records is copied the first time it is asked for, so that request can take up to 6 seconds. Once the document the image came from is deleted, the image answers 404.
          */
         get: operations["getPublicReplyImage"];
         put?: never;
@@ -8886,9 +8886,9 @@ export interface components {
             sourceUrl: string;
             /** @description A stored picture that more than five documents in the workspace carry in the same role, such as a site banner or a logo on every upload: answers never show it as this document's own. */
             siteWide: boolean;
-            /** @description The stored copy at its widest width, served by `GET /api/v1/public/reply-images/{imageId}/{width}`; present once stored. */
+            /** @description The stored copy at its default width of 640 pixels, served by `GET /api/v1/public/reply-images/{imageId}/{width}`; present once stored. */
             src?: string;
-            /** @description Every stored width as an `srcset`; present once stored. */
+            /** @description The card widths as an `srcset`; present once stored. */
             srcSet?: string;
         };
         DocumentDetails: components["schemas"]["DocumentSummary"] & {
@@ -9369,7 +9369,7 @@ export interface components {
                 activityTrace: components["schemas"]["ActivityTrace"];
             };
         };
-        /** @description A structured part of an assistant reply that a client renders beside its text. `item_list` is a list of items, such as picture cards, laid out as `carousel`, `grid` or `list`; a client renders a layout it does not know as `list`. A server sends only the block kinds a client declared under `clientContextCapabilities["reply.blocks"]`, and only the layouts it declared, sending `list` in place of any other. Each item is built from the content the answer used: its `image.src` and `image.srcSet` are addresses this server serves, and an item's picture stops loading once the document it came from is deleted. */
+        /** @description A structured part of an assistant reply that a client renders beside its text. `item_list` is a list of items, such as picture cards, laid out as `carousel`, `grid` or `list`; a client renders a layout it does not know as `list`. A server sends only the block kinds a client declared under `clientContextCapabilities["reply.blocks"]`, and only the layouts it declared, sending `list` in place of any other. Each item is built from the content the answer used: its `image.src`, `image.srcSet` and `image.fullSizeSrc` are addresses this server serves, and an item's picture stops loading once the document it came from is deleted. */
         ReplyBlock: {
             /** @enum {string} */
             type: "item_list";
@@ -9390,6 +9390,11 @@ export interface components {
                     width: number;
                     height: number;
                     srcSet?: string;
+                    /**
+                     * Format: uri
+                     * @description The full-size copy, 2048 pixels wide at most, for a viewer that opens the picture; `srcSet` holds only the sizes a card shows.
+                     */
+                    fullSizeSrc?: string;
                 };
                 actions: ({
                     /** @enum {string} */
@@ -37340,8 +37345,8 @@ export interface operations {
             path: {
                 /** @description The image's id, from the `image.src` of a reply block item. */
                 imageId: string;
-                /** @description The rendition width in pixels, spelled exactly: 320 or 640. */
-                width: "320" | "640";
+                /** @description The rendition width in pixels, spelled exactly: 320 or 640 or 2048. The 2048-pixel copy is the full-size one. */
+                width: "320" | "640" | "2048";
             };
             cookie?: never;
         };
@@ -37356,7 +37361,7 @@ export interface operations {
                     "image/webp": string;
                 };
             };
-            /** @description Unknown image, an image whose document was deleted, a skill card's picture that could not be copied, or a width other than 320 or 640. A skill card's picture not copied within the request's time answers 404 too; a later request may serve it */
+            /** @description Unknown image, an image whose document was deleted, a skill card's picture that could not be copied, or a width other than 320 or 640 or 2048. A skill card's picture not copied within the request's time answers 404 too; a later request may serve it */
             404: {
                 headers: {
                     [name: string]: unknown;

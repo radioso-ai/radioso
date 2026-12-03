@@ -170,7 +170,7 @@ link, or one longer than 80 characters, is shown cut to its host and last path
 segment; the card still gets the whole address.
 
 A card's picture is the address a record names, copied for the conversation.
-Radioso fetches it once, with an 8 MB cap, re-encodes it to WebP at 320 and 640
+Radioso fetches it once, with an 8 MB cap, re-encodes it to WebP at 320, 640 and 2048
 pixels wide, and serves the copy from its own image route, so the card keeps its
 picture after a signed link expires. A job copies the pictures a few seconds
 after the reply is stored, within 20 seconds each; a browser that asks for a

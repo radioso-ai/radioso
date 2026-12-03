@@ -131,7 +131,7 @@ describe("public chat reply blocks", () => {
     expect(block?.assistantMessageId).toBe(done?.assistantMessageId);
     expect(done?.blocks).toEqual([block?.block]);
     expect(block?.block).toMatchObject({ type: "item_list", layout: "carousel", caption: "Two hiking guides" });
-    const items = (block?.block as { items: Array<{ title: string; actions: unknown[]; image: { src: string; srcSet: string } }> }).items;
+    const items = (block?.block as { items: Array<{ title: string; actions: unknown[]; image: { src: string; srcSet: string; fullSizeSrc: string } }> }).items;
     expect(items.map(({ title, actions }) => ({ title, actions })).sort((left, right) => left.title.localeCompare(right.title))).toEqual([
       { title: "Alpine Flowers", actions: [{ type: "open", url: "https://shop.example/books/0" }] },
       { title: "Trail Maps", actions: [{ type: "open", url: "https://shop.example/books/1" }] },
@@ -139,6 +139,8 @@ describe("public chat reply blocks", () => {
     for (const { image } of items) {
       expect(image.src).toMatch(/\/api\/v1\/public\/reply-images\/00000000-0000-4000-8000-00000000000[12]\/640$/);
       expect(image.srcSet).toContain("/320 320w");
+      expect(image.srcSet).not.toContain("2048");
+      expect(image.fullSizeSrc).toMatch(/\/api\/v1\/public\/reply-images\/[0-9a-f-]{36}\/2048$/);
     }
   });
 

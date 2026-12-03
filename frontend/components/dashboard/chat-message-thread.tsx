@@ -716,6 +716,15 @@ export function ChatMessageThread({
                             destinationUrl: href,
                             assistantMessageId: message.persistedAssistantMessageId ?? message.id,
                           })}
+                          pictureLabels={{
+                            expand: copy.publicChatPictureExpandLabel,
+                            close: copy.publicChatPictureCloseLabel,
+                            actualSize: copy.publicChatPictureActualSizeLabel,
+                            fit: copy.publicChatPictureFitLabel,
+                            original: copy.publicChatPictureOriginalLabel,
+                            previous: copy.publicChatPicturePreviousLabel,
+                            next: copy.publicChatPictureNextLabel,
+                          }}
                           picking={{
                             messageId: message.persistedAssistantMessageId ?? message.id,
                             picks: replyPicksByMessage,

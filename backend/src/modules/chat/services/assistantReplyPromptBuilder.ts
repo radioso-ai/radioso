@@ -1,7 +1,7 @@
 import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
 import type { RoutinePendingStep, SteeringRule } from "../../../shared/domain/steeringRule.js";
 import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";
-import { renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
+import { loadPromptTemplate, renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
 import type { ChatTurnRoute } from "../../../shared/domain/chatTurnRoute.js";
 import { appendRoutineLeadBack, appendSteeringBlock } from "../../../shared/infra/prompts/steeringPromptRenderer.js";
 import { renderConversationSummarySection } from "./summary/conversationSummarySection.js";
@@ -52,6 +52,12 @@ const turnSectionVariables = (input: AssistantReplyPromptInput): Record<string, 
 };
 
 /**
+ * The rule for a request to write the user's message. The grounded answer renders the same
+ * template, so every reply that can answer that request declines it the same way.
+ */
+const messageWritingRule = (): string => loadPromptTemplate("chat/message-writing-rule.md");
+
+/**
  * Closes a reply prompt with a photo turn's photo rules, the turn's steering and, when a routine
  * yielded the turn, the lead-back to its step.
  */
@@ -75,6 +81,7 @@ export const buildAssistantReplyPrompt = (input: AssistantReplyPromptInput): str
     capabilities_section: input.framing?.isIdentityQuestion && input.capabilities
       ? `\n${renderAgentCapabilities(input.capabilities)}\n`
       : "",
+    message_writing_rule: messageWritingRule(),
     ...turnSectionVariables(input),
   }), input);
 
@@ -99,5 +106,6 @@ const skillFindingsBlock = (skillFindings: string): string =>
 export const buildSkillResultReplyPrompt = (input: AssistantReplyPromptInput, skillFindings = ""): string =>
   withTurnSteering(renderPromptTemplate("chat/skill-result-answer.md", {
     ...turnSectionVariables(input),
+    message_writing_rule: messageWritingRule(),
     skill_findings_block: skillFindingsBlock(skillFindings),
   }), input);

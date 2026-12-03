@@ -1351,7 +1351,9 @@ imports from `services/`.
   `SKILL_RESULT_REPLY_CONFIG`: `prompts/chat/skill-result-answer.md` frames the skill's
   text as data in a `<skill_findings>` block (a tag forged inside it is broken up, the
   rest of its characters kept) beside the same answer instructions, visitor context,
-  summary, history, steering, and lead-back the direct prompt carries. The skill's text
+  summary, history, steering, and lead-back the direct prompt carries, and the same
+  rule for a request to write the user's message (`prompts/chat/message-writing-rule.md`,
+  shared with the direct reply and the grounded answer). The skill's text
   is capped at `CHAT_BEHAVIOR.skillResult.maxFindingsInputTokens` *estimated input tokens*
   (via `estimateTextGenerationInputTokens`, the same estimator
   `ModelInferencePipeline.enforceInputBudget` checks the whole prompt against) before it

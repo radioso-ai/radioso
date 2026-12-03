@@ -116,7 +116,9 @@ describe("edge cases", () => {
       contexts: [],
     });
 
-    expect(result.systemPrompt).toContain("Do not offer to draft, start, send");
+    expect(result.systemPrompt).toContain("Do not offer to start, send");
+    // Drafting an email for the user is the shared message-writing rule's alone.
+    expect(result.systemPrompt).toContain("Writing an email or other message for the user to send is never available");
     expect(result.systemPrompt).toContain("decline in the team's voice");
     expect(result.systemPrompt).toContain("Do not frame any decline around missing documents");
   });

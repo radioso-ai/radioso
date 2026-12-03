@@ -151,7 +151,12 @@ imports from `services/` or `infra/`.
   layout the same way. The prompt-assembly trace stage records the layout as
   `settings.answerLayout` on both pipelines (the agentic trace ends with that
   stage after the agent's steps), and the deterministic span as
-  `retrieval.assembly.answer_layout`.
+  `retrieval.assembly.answer_layout`. The answer's Actions section renders
+  `prompts/chat/message-writing-rule.md`, the one rule for a request to write the
+  user's message, which the direct and skill-result replies render too: writing it is
+  never available and nothing stands in its place, so the section's own "offer
+  information instead" for other actions never reaches it. Tests:
+  `tests/unit/message-writing-rule.test.ts` and the `offer-scope` eval cases.
   `domain/answerCandidatePool.ts`
   holds the one answer-candidate pool size formula (raised by `rerankTopK`,
   floored by the answer's passage target, `finalContextTopK` or

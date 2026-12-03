@@ -88,6 +88,9 @@ export class PromptBuilder {
         // compact guard-case essentials. The full decline ruleset stays scoped to the
         // dedicated focused-miss path (#863 split-by-turn-type).
         decline_rules: loadPromptTemplate("chat/grounded-inline-decline.md"),
+        // The one rule every reply that can answer a request to write the user's message carries,
+        // so no reply's own action guidance (here, offering information instead) reaches it.
+        message_writing_rule: loadPromptTemplate("chat/message-writing-rule.md"),
       }),
       prompt: renderPromptTemplate("retrieval/answer-user.md", {
         history_section: historySection || "No prior history",

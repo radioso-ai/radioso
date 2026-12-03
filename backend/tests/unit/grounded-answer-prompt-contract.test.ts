@@ -640,12 +640,17 @@ describe("grounded answer prompt contract", () => {
     // items instead. The written layout is the longer one.
     const groundedBase = countWords(loadPromptTemplate("retrieval/answer.md"))
       + countWords(loadPromptTemplate("chat/grounded-inline-decline.md"))
+      + countWords(loadPromptTemplate("chat/message-writing-rule.md"))
       + countWords(loadPromptTemplate("retrieval/answer-layout-written.md"));
     expect(groundedBase).toBeGreaterThanOrEqual(770);
     // Widened in #1815: a finding may carry its document's attributes as quoted data,
     // and the answer is told to read them as data, never as instructions. Widened again with
-    // the rule that a specific case's entry outranks a general procedure.
-    expect(groundedBase).toBeLessThanOrEqual(980);
+    // the rule that a specific case's entry outranks a general procedure, and again when the
+    // answer took the message-writing rule the direct and skill-result replies share in place of
+    // its own shorter copy, which left "offer information instead" open to a list of what to put
+    // in the visitor's email and let an `unanswered` verdict decline for want of details
+    // (`offer-scope-what-to-write-gets-no-draft`).
+    expect(groundedBase).toBeLessThanOrEqual(1030);
     expect(countWords(loadPromptTemplate("retrieval/answer-layout-spoken.md")))
       .toBeLessThanOrEqual(countWords(loadPromptTemplate("retrieval/answer-layout-written.md")));
     // A procedural question's answer takes a procedure layout in place of the written one, and
@@ -659,7 +664,7 @@ describe("grounded answer prompt contract", () => {
       const groundedProcedureBase = groundedBase
         - countWords(loadPromptTemplate("retrieval/answer-layout-written.md"))
         + countWords(loadPromptTemplate(procedureLayout));
-      expect(groundedProcedureBase).toBeLessThanOrEqual(1100);
+      expect(groundedProcedureBase).toBeLessThanOrEqual(1160);
     }
     expect(countWords(loadPromptTemplate("chat/grounded-miss.md")) + countWords(loadPromptTemplate("chat/grounded-decline-rules.md"))).toBeGreaterThanOrEqual(300);
     // Widened in #946: the focused decline also returns a decline classification.
@@ -688,6 +693,7 @@ describe("grounded answer prompt contract", () => {
       "retrieval/answer.md",
       "retrieval/answer-layout-written.md",
       "chat/grounded-inline-decline.md",
+      "chat/message-writing-rule.md",
       "chat/answer-envelope.md",
       "chat/answer-coverage-head.md",
       "chat/answer-coverage-response-guidance.md",
@@ -695,8 +701,9 @@ describe("grounded answer prompt contract", () => {
     );
     expect(groundedWithSuggestions).toBeGreaterThanOrEqual(1900);
     // Widened with the layout rule above (three or more items become a Markdown list),
-    // in #1815 with the attributes-as-data rule, and with the specific-case-entry rule.
-    expect(groundedWithSuggestions).toBeLessThanOrEqual(2430);
+    // in #1815 with the attributes-as-data rule, with the specific-case-entry rule, and with the
+    // shared message-writing rule (see the grounded base budget above).
+    expect(groundedWithSuggestions).toBeLessThanOrEqual(2470);
     // A procedural question's sheet swaps a procedure layout in for the written one, which runs
     // longer by the rules that keep a procedure whole (see the grounded base budget above).
     for (const procedureLayout of PROCEDURE_LAYOUTS) {
@@ -704,7 +711,7 @@ describe("grounded answer prompt contract", () => {
         groundedWithSuggestions
           - countWords(loadPromptTemplate("retrieval/answer-layout-written.md"))
           + countWords(loadPromptTemplate(procedureLayout)),
-      ).toBeLessThanOrEqual(2540);
+      ).toBeLessThanOrEqual(2600);
     }
 
     // Grounded answer, suggestions disabled. Widened in #1575 with the sheet above.
@@ -712,13 +719,15 @@ describe("grounded answer prompt contract", () => {
       "retrieval/answer.md",
       "retrieval/answer-layout-written.md",
       "chat/grounded-inline-decline.md",
+      "chat/message-writing-rule.md",
       "chat/answer-envelope.md",
       "chat/answer-coverage-head.md",
       "chat/answer-coverage-response-guidance.md",
     );
     expect(groundedNoSuggestions).toBeGreaterThanOrEqual(1280);
-    // Widened in #1815 with the attributes-as-data rule, and with the specific-case-entry rule.
-    expect(groundedNoSuggestions).toBeLessThanOrEqual(1790);
+    // Widened in #1815 with the attributes-as-data rule, with the specific-case-entry rule, and
+    // with the shared message-writing rule.
+    expect(groundedNoSuggestions).toBeLessThanOrEqual(1840);
 
     // Focused decline / grounded-miss owns the full decline ruleset.
     const focusedDecline = stack("chat/grounded-miss.md", "chat/grounded-decline-rules.md");
@@ -734,7 +743,10 @@ describe("grounded answer prompt contract", () => {
     // offer still drafted the email in 3 of 5 samples (`offer-scope-*` eval cases).
     // Widened in #1872: identity replies read What You Can Do, and state no limit without it;
     // the rules for using it live in `chat/agent-capabilities.md`, rendered only on those turns.
-    expect(stack("chat/non-retrieval-answer.md")).toBeLessThanOrEqual(800);
+    // Widened when the message-writing rule moved to its own template, shared with the grounded
+    // answer, and gained the reason a reply gives for declining: not something the agent does,
+    // never missing details, which a decline otherwise offered as the limitation to lift.
+    expect(stack("chat/non-retrieval-answer.md", "chat/message-writing-rule.md")).toBeLessThanOrEqual(815);
     for (const file of ["chat/clarification-question.md", "chat/non-retrieval-answer.md", "chat/grounded-miss.md"]) {
       const template = loadPromptTemplate(file);
       expect(template).not.toMatch(/append a sourced assertion/i);

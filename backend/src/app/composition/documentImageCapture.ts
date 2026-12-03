@@ -70,6 +70,7 @@ export const createDocumentImageCapture = (input: {
       afterRevisionPublished: (job) => queue.afterRevisionPublished(job),
       sweepReleased: () => capture.sweepReleased(),
       requeueAwaitingUploads: () => queue.requeueAwaitingUploads(),
+      settleAfterFailure: (job) => capture.settleAfterFailure(job),
     },
     listing: addressedDocumentImageListing(input.images, input.imageUrls),
   };

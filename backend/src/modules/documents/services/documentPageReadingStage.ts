@@ -19,6 +19,7 @@ import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { TelemetryService } from "../../../shared/observability/telemetry/telemetryService.js";
+import { isModelCallTimeout } from "../../../shared/infra/llm/modelCallTimeout.js";
 import { MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX } from "../contracts/documentImages.js";
 import { mergePageReadings } from "../domain/pageReading/pageReadingMerge.js";
 import { pageReadingInputKey, selectPagesToRead } from "../domain/pageReading/pageReadingPlan.js";
@@ -85,6 +86,8 @@ const MAX_PICTURE_PAGE_SHARE = 0.6;
 const READING_METHOD = `page@${RENDER_SCALE}x;pictures:${MAX_PICTURES_PER_PAGE}@${PICTURE_PIXELS}px<=${MAX_PICTURE_PAGE_SHARE}`;
 const ATTEMPTS = 2;
 
+/** How one attempt to read a page ended, as a bounded metric label. */
+type PageReadAttemptOutcome = "read" | "timed_out" | "failed";
 type PageOutcome = "read" | "failed" | "over_quota" | "unfinished";
 
 interface PendingPage {
@@ -329,14 +332,12 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
             attemptKey: `document:${job.documentId}:${job.documentRevision}:page:${page.pageNumber}:${page.inputKey.slice(0, 12)}:${job.id}:${attempt}`,
           },
         });
-        this.deps.metrics?.observeHistogram("document_page_reading_page_duration_seconds", {
-          help: "Time a model took to read one PDF page's tables and figures.",
-          value: (this.now() - started) / 1000,
-          buckets: [2, 5, 10, 15, 20, 30, 45, 60, 90],
-        });
+        this.observeAttempt("read", started);
       } catch (error) {
+        const outcome: PageReadAttemptOutcome = isModelCallTimeout(error) ? "timed_out" : "failed";
+        this.observeAttempt(outcome, started);
         this.deps.logger?.warn(
-          { ...this.ids(input), pageNumber: page.pageNumber, attempt, errorClass: errorClassOf(error) },
+          { ...this.ids(input), pageNumber: page.pageNumber, attempt, outcome, errorClass: errorClassOf(error) },
           "document_page_read_failed",
         );
         if (attempt < ATTEMPTS && this.now() >= deadline) {
@@ -358,6 +359,16 @@ export class DocumentPageReadingStage implements DocumentPageReadingStagePort {
     await this.save(input, { pageNumber: page.pageNumber, inputKey: page.inputKey, outcome: "failed", documentRevision: job.documentRevision, blocks: [] });
     this.count("failed", 1);
     return "failed";
+  }
+
+  /** One attempt's duration, by how it ended, so how close reads come to the timeout, and how often they hit it, shows. */
+  private observeAttempt(outcome: PageReadAttemptOutcome, startedAt: number): void {
+    this.deps.metrics?.observeHistogram("document_page_reading_page_duration_seconds", {
+      help: "Time a model took on one attempt to read a PDF page's tables and figures, by how the attempt ended: read, timed_out, or failed.",
+      labels: { outcome },
+      value: (this.now() - startedAt) / 1000,
+      buckets: [2, 5, 10, 15, 20, 30, 45, 60, 90],
+    });
   }
 
   /** Each picture drawn closer; one that cannot be drawn, or any left past the run's deadline, is left to the page image. */

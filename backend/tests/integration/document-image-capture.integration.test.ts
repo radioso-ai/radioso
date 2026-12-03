@@ -120,6 +120,7 @@ describeIntegration("document image capture, from a crawled page to an answer's 
       afterRevisionPublished: (job) => queue.afterRevisionPublished(job),
       sweepReleased: () => capture.sweepReleased(),
       requeueAwaitingUploads: () => queue.requeueAwaitingUploads(),
+      settleAfterFailure: (job) => capture.settleAfterFailure(job),
     },
   );
 

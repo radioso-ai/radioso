@@ -17,7 +17,7 @@ import {
 } from "../contracts/documentImages.js";
 import type { DocumentStoragePort } from "../contracts/storage.js";
 import { imageLimitWalk, isEmbeddedImageSource, unfinishedKeptImages } from "../domain/documentImageCandidates.js";
-import type { UploadedDocumentFile, UploadedFileImages, UploadedFilePictures } from "./uploadedFileImages.js";
+import { uploadedImageSource, type UploadedDocumentFile, type UploadedFileImages, type UploadedFilePictures } from "./uploadedFileImages.js";
 
 /** One job's share of the worker's lease: images not reached by then wait for the next capture. */
 const CAPTURE_BUDGET_MS = 150_000;
@@ -45,8 +45,8 @@ export type DocumentImageEncoder = (bytes: Buffer, options: { minShortSidePx: nu
  * What became of one image. `timeout`, `unreachable` and `busy` leave it pending for the next
  * capture; `deferred` is an uploaded file's picture past the read's byte budget, left pending for
  * the next run and not counted; `over_limit` is one met once the document's places are all held,
- * left unfetched; `out_of_attempts` is an uploaded file's picture skipped because the job's last
- * attempt still left it pending.
+ * left unfetched; `out_of_attempts` is a picture skipped because its capture job ended, on its
+ * last attempt or by failing, with the picture still pending.
  */
 type CaptureOutcome =
   | "stored"
@@ -108,7 +108,7 @@ interface CaptureDependencies {
 const captureSourceLabel = (
   metadata: Record<string, unknown> | null | undefined,
   image: CapturableDocumentImage,
-  upload: UploadedFilePictures | null,
+  upload: Pick<UploadedFilePictures, "source"> | null,
 ): string => {
   if (upload) return upload.source;
   if (metadata?.source === "wordpress") return image.role === "primary" ? "wordpress_featured" : "wordpress_inline";
@@ -187,12 +187,7 @@ export class DocumentImageCaptureService {
     const chunks = images.some((image) => image.role === "inline")
       ? await this.deps.chunks.listSummariesForDocument({ documentId: job.documentId, workspaceId: job.workspaceId })
       : [];
-    const count = (image: CapturableDocumentImage, outcome: CaptureOutcome): void => {
-      this.deps.metrics?.incrementCounter("document_image_capture_total", {
-        help: "Images named by documents' content that capture fetched, by where they came from and what became of them",
-        labels: { source: captureSourceLabel(document.metadata, image, upload), outcome },
-      });
-    };
+    const count = (image: CapturableDocumentImage, outcome: CaptureOutcome): void => this.countOutcome(document, image, upload, outcome);
     const settled = images.map((image) => ({ ...image })).sort((left, right) => left.position - right.position);
     const run: UploadRun = { settled: 0, deferred: 0 };
     // Each image is judged on what this run has settled before it, by the walk a document's detail lists them with.
@@ -220,6 +215,47 @@ export class DocumentImageCaptureService {
       buckets: [0.5, 1, 2.5, 5, 10, 30, 60, 150],
     });
     return upload ? this.settleUpload(job, attempt, settled, run, count) : "completed";
+  }
+
+  /**
+   * A capture job that fails for good never reaches its own settling step. An uploaded file has no
+   * next sync, so its pictures still pending are skipped, and processing the file again tries them
+   * again; a page's wait for its next sync. One conditional update skips only rows still pending,
+   * since the run that lost its claim may be alive and storing a picture. Never throws.
+   */
+  async settleAfterFailure(job: DocumentProcessingJobRecord): Promise<void> {
+    try {
+      const document = await this.deps.documents.findByIdAndWorkspaceId(job.documentId, job.workspaceId);
+      if (!document || document.revision !== job.documentRevision) return;
+      const source = uploadedImageSource(document);
+      if (!source) return;
+      const images = await this.deps.images.listForCapture({ workspaceId: job.workspaceId, documentId: job.documentId });
+      const unfinished = unfinishedKeptImages(images);
+      if (unfinished.length === 0) return;
+      await this.deps.images.skipPending({ workspaceId: job.workspaceId, documentId: job.documentId, ids: unfinished.map((image) => image.id) });
+      for (const image of unfinished) this.countOutcome(document, image, { source }, "out_of_attempts");
+      this.deps.logger?.warn(
+        { workspaceId: job.workspaceId, documentId: job.documentId, jobId: job.id, skippedImageCount: unfinished.length },
+        "An uploaded file's picture capture job failed with pictures still pending; they are skipped",
+      );
+    } catch (error) {
+      this.deps.logger?.warn(
+        { error: errorSummaryOf(error), workspaceId: job.workspaceId, documentId: job.documentId, jobId: job.id },
+        "A failed picture capture job's pending pictures could not be skipped",
+      );
+    }
+  }
+
+  private countOutcome(
+    document: Pick<CapturedDocument, "metadata">,
+    image: CapturableDocumentImage,
+    upload: Pick<UploadedFilePictures, "source"> | null,
+    outcome: CaptureOutcome,
+  ): void {
+    this.deps.metrics?.incrementCounter("document_image_capture_total", {
+      help: "Images named by documents' content that capture fetched, by where they came from and what became of them",
+      labels: { source: captureSourceLabel(document.metadata, image, upload), outcome },
+    });
   }
 
   /**

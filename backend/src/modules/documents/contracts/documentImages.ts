@@ -6,10 +6,10 @@ export const DOCUMENT_IMAGE_RENDITION_WIDTHS = [320, 640] as const;
 /**
  * A document keeps at most this many images, stored in the order its content names them; once this
  * many are stored, the images after them wait, pending and unfetched, for a place to free up, and
- * its detail lists them as `over_limit` (`imageLimitPlaces`). High enough for a long illustrated
+ * its detail lists them as `over_limit` (`imageLimitPlaces`). High enough for an illustrated
  * manual; a web page names far fewer (`placeDocumentImages`).
  */
-export const MAX_STORED_IMAGES_PER_DOCUMENT = 500;
+export const MAX_STORED_IMAGES_PER_DOCUMENT = 50;
 
 /** Icons, spacers and tracking pixels are smaller than this on their short side; no document keeps one. */
 export const MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX = 200;
@@ -178,6 +178,11 @@ export interface DocumentImageCaptureStore {
   markSkipped(id: string): Promise<DocumentImageRendition[]>;
   /** Back to pending without copies, as when an image falls beyond the per-document limit. Returns the copies to delete. */
   resetToPending(id: string): Promise<DocumentImageRendition[]>;
+  /**
+   * Skips these images in one update, only those still pending: a picture a live run stored meanwhile
+   * is never touched. Pending rows hold no copies, so none is returned to delete.
+   */
+  skipPending(input: { workspaceId: string; documentId: string; ids: readonly string[] }): Promise<void>;
   /** Puts the document's skipped images back to pending, for the next capture to judge again. */
   resetSkipped(input: { workspaceId: string; documentId: string }): Promise<void>;
 }

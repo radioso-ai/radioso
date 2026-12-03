@@ -411,6 +411,18 @@ export class DocumentImageRepository implements
     return this.clearCopies(id, "pending");
   }
 
+  async skipPending(input: { workspaceId: string; documentId: string; ids: readonly string[] }): Promise<void> {
+    if (input.ids.length === 0) return;
+    await this.db
+      .updateTable("document_images")
+      .set({ status: "skipped", updated_at: currentTimestamp() })
+      .where("workspace_id", "=", input.workspaceId)
+      .where("document_id", "=", input.documentId)
+      .where("status", "=", "pending")
+      .where("id", "in", [...input.ids])
+      .execute();
+  }
+
   async resetSkipped(input: { workspaceId: string; documentId: string }): Promise<void> {
     await this.db
       .updateTable("document_images")

@@ -1,3 +1,5 @@
+import { findFencedCodeRanges } from "./codeFences.js";
+
 interface TextSpan {
   startOffset: number;
   endOffset: number;
@@ -36,7 +38,6 @@ const NO_BREAK_SPACE = /[\u00A0\u2007\u202F]/;
 const MARKDOWN_HEADING_LINE = /^ {0,3}#{1,6}\s/;
 // Lines that stand as units: a table row, a list item, an indented code line.
 const LINE_UNIT = /^\s*\|.*\|\s*$|^\s*(?:[-*+]|\d{1,3}[.)])\s|^(?: {4}|\t)/;
-const CODE_FENCE_LINE = /^ {0,3}(?:`{3,}|~{3,})/;
 
 /**
  * Splits text into windows of at most `maxChars` that start and end at
@@ -94,7 +95,7 @@ class TextBoundaries {
       new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(text),
       (segment) => segment.index,
     );
-    this.fencedCode = findFencedCode(text);
+    this.fencedCode = findFencedCodeRanges(text);
   }
 
   /** The end of the window that starts at `start` and may run to `limit` (exclusive of the text past it). */
@@ -274,33 +275,6 @@ class TextBoundaries {
     return floor > 0 && this.text[floor - 1] === "\n" && floor < lineEnd ? floor : null;
   }
 }
-
-/** [start, end) offsets of the fenced code blocks in `text`; an unclosed fence runs to the end. */
-const findFencedCode = (text: string): Array<readonly [number, number]> => {
-  const blocks: Array<readonly [number, number]> = [];
-  let openedAt: number | null = null;
-  let lineStart = 0;
-  while (lineStart <= text.length) {
-    const newline = text.indexOf("\n", lineStart);
-    const lineEnd = newline < 0 ? text.length : newline;
-    if (CODE_FENCE_LINE.test(text.slice(lineStart, Math.min(lineEnd, lineStart + 8)))) {
-      if (openedAt === null) {
-        openedAt = lineStart;
-      } else {
-        blocks.push([openedAt, lineEnd]);
-        openedAt = null;
-      }
-    }
-    if (newline < 0) {
-      break;
-    }
-    lineStart = newline + 1;
-  }
-  if (openedAt !== null) {
-    blocks.push([openedAt, text.length]);
-  }
-  return blocks;
-};
 
 const skipWhitespace = (text: string, offset: number): number => {
   let index = offset;

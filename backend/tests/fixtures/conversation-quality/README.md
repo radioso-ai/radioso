@@ -16,8 +16,10 @@ repo-committed regression suite you run from the CLI.
 | `replyBlockCases.ts` | the `reply-blocks` cases and their own corpus: five bookshop product pages with covers, the bookshop's returns page with a picture, and a guest house page with photos in its text, and the images the runner seeds for them |
 | `sectionedPageCases.ts` | the sectioned page cases and their own corpus: invented products' markdown pricing pages with one heading per plan, in English and Italian, help pages that name the plans in passing, and the pages the counter-cases search past (see [Sectioned page cases](#sectioned-page-cases)) |
 | `refinementCases.ts` | the narrowing follow-up cases and their own corpus: an invented product's help centre in English, Italian, and German, with general pages about sensitive data, pages about building routines and their fields, two plan pages, two shipping pages, and two add-on pages per language (see [Narrowing follow-up cases](#narrowing-follow-up-cases)) |
-| `pdfFigureCases.ts` | the PDF figure case and its own corpus: one uploaded PDF, imported as a file (see [PDF figure case](#pdf-figure-case)); `lumenManualPdf.ts` builds its bytes |
+| `pdfFigureCases.ts` | the PDF figure cases and their own corpus: two uploaded PDFs, imported as files (see [PDF figure case](#pdf-figure-case)); `lumenManualPdf.ts` and `lumenScheduleManualPdf.ts` build their bytes |
 | `lumenManualPdf.ts` | builds the invented Lumen-7 serial setup manual as a PDF Buffer: a settings-dialog screenshot on page 1, plain text on page 2, a ruled table on page 3 |
+| `lumenScheduleManualPdf.ts` | builds the invented Lumen-7 lamp schedule manual as a PDF Buffer: a settings screen with marked options on page 1, a poster with a sparse table on page 2, a retrofit diagram whose lines join each vessel class to its update on page 3 |
+| `specificCaseCases.ts` | the specific-case case and its own corpus: an invented pump recovery guide with a general procedure that also names frozen pumps, beside a table whose TM-200 frozen row is a self-contained procedure with different steps (gasket kit GK-9, a purge). The answer follows the row and runs no general step it leaves out, such as the rinse cycle |
 | `routines.ts` | 7 seed `RoutineDefinition`s: `contact-support`, whose ending notifies the team so its reply can promise follow-up (#1820), `book-demo`, `start-return`, `book-retreat`, `book-edition`, whose dates step references `{{context.page_context}}`, `kitchen-note`, whose confirm step reads a held note back, and `adoption-search`, whose finish after a retrieval step tells no one |
 | `directives.ts` | 4 seed `AuthoredDirective`s: pricing-precision, refund-empathy, security-precision, maximally-helpful; plus `contact-form-only`, which only the `routine-step-outranks-always-on-handoff-directive` case adds, `listed-languages`, which only the `quick-reply-unlisted-language-standing-directive` case adds, and `prices-from-the-course-page`, which only the two `directive-withholds-figures-*` cases add, all through `agentConfigOverride` |
 | `agent.ts` | the seed agent (retrieval on, directives attached) every case runs against, except the `reply-blocks` cases, which run on the agent of a workspace of their own that carries the same directives (see [Reply block cases](#reply-block-cases)) |
@@ -347,11 +349,13 @@ page reading turns into markdown too. The case checks the answer quotes 38400 an
 with `buildPdf`). The runner imports it through `DocumentImportService.importDocument` as an
 operator's upload does, not as ingested text, in a workspace beside the target named
 `Conversation-quality PDF figures` (`partitionCasesByCorpus`, `runOwnCorpusCases`), so no other
-case grounds against it. A repeat run finds the earlier import by title and reuses it. The runner
+case grounds against it. A repeat run reuses the earlier import under the same title when its
+stored file has the bytes the fixture builds now, compared by sha256 (`pickFileImport`); an import
+of other bytes, a failed one, or a second copy is removed, and a changed fixture is imported again. The runner
 waits for it to reach `ready`, up to 5 minutes, since page reading calls the model for each page
 it selects. Until its entry is recorded (`--tag pdf-figure --update-baseline`), a gating run reports it as a new case.
 
-Two more cases read a second invented PDF, "Lumen-7 harbour light controller: lamp schedule and
+Three more cases read a second invented PDF, "Lumen-7 harbour light controller: lamp schedule and
 beacon profiles" (`lumenScheduleManualPdf.ts`), in the same workspace.
 `pdf-figure-marked-option-over-shown-value` asks what to set the schedule mode to: the settings
 screenshot's Setting column shows Manual while a green box marks Astronomical, and the page says
@@ -360,6 +364,14 @@ the field's value. `pdf-figure-sparse-table-in-poster` asks which beacon pattern
 uses: a poster in small print maps vessel classes to profiles with one filled cell per row, each
 in a different column from its neighbours, so a reading that slides values one row down answers
 with a neighbour's pattern.
+`pdf-figure-diagram-path-to-update` asks which firmware update a dredger built up to 2016 needs.
+Page 3 of the same PDF is a retrofit diagram: a coloured line joins each vessel class box, two of
+them through an adapter harness, to the firmware update or lamp driver it needs, and a table in
+the same picture repeats the class labels with their console ports. Only the line links a class
+to its update, so the answer gives LX-5.3, with an `answered` coverage verdict, only when the
+reading keeps each line as a path from the class to its update rather than listing the labels
+one per line. The answer must not name LX-6.0, the update of the 2017-2021 dredger beside it, so
+a reply that hedges between the two fails.
 
 ```bash
 pnpm run evals -- --tag pdf-figure --samples 2

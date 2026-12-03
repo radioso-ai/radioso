@@ -865,6 +865,7 @@ describe("retrieval pipeline stages", () => {
       normalizedCandidates: new Array(4).fill({}),
       mergedCandidates: new Array(5).fill({}),
       scoredCandidates: new Array(6).fill({}),
+      semanticBestLiftedCount: 2,
       appliedConstraints: new Array(7).fill({}),
       candidateFallbackApplied: true,
     };
@@ -872,6 +873,7 @@ describe("retrieval pipeline stages", () => {
       "retrieval.candidates.normalized.count": 4,
       "retrieval.candidates.merged.count": 5,
       "retrieval.candidates.scored.count": 6,
+      "retrieval.candidates.semantic_best_lifted.count": 2,
       "retrieval.constraint.count": 7,
       "retrieval.candidate_fallback.applied": true,
     });

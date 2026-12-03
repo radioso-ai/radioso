@@ -23,6 +23,7 @@ import {
   hasUsefulCandidateEvidence,
   holdsPrimaryEvidence,
 } from "./candidateScoring.js";
+import { keepSemanticBest } from "../domain/answerCandidatePool.js";
 
 export class CandidatePreparationStageService implements CandidatePreparationStageContract {
   constructor(
@@ -144,7 +145,14 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
       today,
       dateRange: input.temporalDateRange,
     });
-    const orderedCandidates = this.applyResolvedCandidateOrdering(input, boostedCandidates);
+    // The question's closest semantic matches stay within the answer's reach whatever the
+    // shape's ordering. Temporal placement below still leads an upcoming listing with its
+    // soonest events.
+    const semanticBest = keepSemanticBest(this.applyResolvedCandidateOrdering(input, boostedCandidates), {
+      count: RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer,
+      within: RETRIEVAL_BEHAVIOR.finalContextTopK,
+    });
+    const orderedCandidates = semanticBest.candidates;
     // Temporal candidates meet the same document scope and metadata rules as every ranked
     // candidate before they are merged or composed. The rules are applied here, not in the
     // lookup query: which match_turn rules hold is decided by trigger analysis and backoff,
@@ -176,6 +184,7 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
       normalizedCandidates,
       mergedCandidates,
       scoredCandidates: mergedCandidates,
+      semanticBestLiftedCount: semanticBest.liftedCount,
       ...(requestedRangeLookup ? { rangeCandidates: temporalCandidates.map(toTemporalCandidate) } : {}),
       appliedConstraints: triggerBackoffApplied
         ? [...selectedCandidates.appliedRules, ...relaxedConstraints]

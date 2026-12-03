@@ -395,6 +395,12 @@ export const RETRIEVAL_BEHAVIOR = {
     // fails, and the turn goes on with its semantic matches, with lexical recorded as degraded.
     lexicalAllTermsTimeoutMs: 1000,
     mergedCandidateCap: 50,
+    // The candidates semantic search ranks closest to the question that every ranked order
+    // keeps within its first `finalContextTopK` places. A lexical-preferred shape puts every
+    // chunk holding the looked-up terms first; when a short subject term also holds on a long
+    // document's contents pages, those hits would otherwise fill the answer ahead of the
+    // section that answers it.
+    semanticBestKeptInAnswer: 3,
     minimumUsefulCandidateCount: 3,
     hardFilterConfidenceThreshold: 0.85,
     attributeValueHardFilterConfidenceThreshold: 0.85,

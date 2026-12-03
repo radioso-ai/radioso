@@ -9,6 +9,9 @@ import type { CandidateRetrievalStageResult } from "../../src/modules/retrieval/
 import type { RetrievedChunk } from "../../src/modules/retrieval/public.js";
 import type { RetrievedCandidate } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
 import { answerCandidatePoolSize } from "../../src/modules/retrieval/domain/answerCandidatePool.js";
+import { ContextSelectionStageService } from "../../src/modules/retrieval/services/contextSelectionStage.js";
+import { PromptContextSelectorService } from "../../src/modules/retrieval/services/promptContextSelectorService.js";
+import { RerankService } from "../../src/modules/retrieval/services/rerankService.js";
 
 const semanticChunk = (index: number, overrides: Partial<RetrievedChunk> = {}): RetrievedChunk => ({
   chunkId: `chunk-${index}`,
@@ -1062,6 +1065,151 @@ describe("candidate preparation stage", () => {
         "chunk-3",
         "partial-1",
       ]);
+    });
+  });
+
+  // A short subject term in a long manual holds on its contents pages as well as in the
+  // section that answers the question, which semantic search ranks first.
+  describe("the closest semantic matches", () => {
+    const stage = () => new CandidatePreparationStageService(
+      new CandidatePreparationService(),
+      new MetadataRuleScoringService(),
+    );
+    const selection = () => new ContextSelectionStageService(
+      new RerankService(),
+      new PromptContextSelectorService(10_000),
+    );
+    const reach = RETRIEVAL_BEHAVIOR.finalContextTopK;
+    const defaultSettings = { ...buildInput([]).settings, rerankTopK: 5, metadataRules: [] };
+    const chunkIds = (candidates: Array<{ chunkId: string }>) => candidates.map((candidate) => candidate.chunkId);
+    const definitionLookup = (input: CandidateRetrievalStageResult): CandidateRetrievalStageResult => {
+      const rewrittenQuery = {
+        ...input.rewrittenQuery,
+        structuredResult: {
+          rewrittenQuery: "valve module flow limit",
+          queryShape: "definition_lookup" as const,
+          turnKind: "fresh_subject" as const,
+          relatedEntities: [],
+          unresolved: false,
+          confidence: 0.9,
+        },
+      };
+      return {
+        ...input,
+        rewrittenQuery,
+        shapeSelection: selectRetrievalAnswerShape({ query: "valve module flow limit", rewrittenQuery }),
+      };
+    };
+    const manualChunk = (chunkId: string, index: number, content: string, similarity: number): RetrievedChunk =>
+      semanticChunk(index, {
+        chunkId,
+        documentId: "irrigation-manual",
+        title: "Irrigation controller manual",
+        content,
+        searchText: content,
+        similarity,
+      });
+    const contentsHits = Array.from({ length: 13 }, (_, index) => ({
+      ...manualChunk(
+        `contents-${index + 1}`,
+        index + 1,
+        `Contents, part ${index + 1}: valve module wiring, valve module status lights, page ${index + 3}.`,
+        1 - index / 20,
+      ),
+      lexicalRankScore: 0.4 - index / 50,
+      lexicalTermCoverage: "all_terms" as const,
+    }));
+    const semanticHits = [
+      manualChunk("flow-limit", 40, "To set a valve module's flow limit, open Settings, then Valves, and enter litres per minute.", 0.667),
+      manualChunk("valve-overview", 41, "Each valve module drives up to four zones and reports its state to the controller.", 0.52),
+      manualChunk("pump-relay", 42, "The pump relay starts the pump whenever a valve module opens a zone.", 0.48),
+      manualChunk("winterizing", 43, "Before the first frost, drain every zone and close the main supply.", 0.3),
+    ];
+
+    it("keep their place in the answer when a lexical-preferred shape ranks thirteen term hits ahead of them", async () => {
+      const prepared = await stage().execute({
+        ...definitionLookup(buildInput(semanticHits)),
+        settings: defaultSettings,
+        lexicalContexts: contentsHits,
+      });
+
+      expect(chunkIds(prepared.scoredCandidates.slice(0, reach))).toEqual([
+        ...contentsHits.slice(0, reach - 3).map((hit) => hit.chunkId),
+        "flow-limit",
+        "valve-overview",
+        "pump-relay",
+      ]);
+      expect(chunkIds(prepared.scoredCandidates.slice(reach))).toEqual([
+        ...contentsHits.slice(reach - 3).map((hit) => hit.chunkId),
+        "winterizing",
+      ]);
+      expect(prepared.semanticBestLiftedCount).toBe(3);
+
+      const answer = await selection().execute(prepared);
+      expect(answer.rerankStatus).toBe("skipped");
+      expect(chunkIds(answer.contexts)).toContain("flow-limit");
+    });
+
+    it("keep their place even when the operator's rerank top K widens the pool past the answer", async () => {
+      const prepared = await stage().execute({
+        ...definitionLookup(buildInput(semanticHits)),
+        settings: { ...defaultSettings, rerankEnabled: true, rerankTopK: 30 },
+        lexicalContexts: contentsHits,
+      });
+
+      const answer = await selection().execute(prepared);
+
+      expect(answer.rerankStatus).toBe("skipped");
+      expect(answer.rerankedContexts.length).toBeGreaterThan(reach);
+      expect(chunkIds(answer.contexts)).toEqual(expect.arrayContaining(["flow-limit", "valve-overview", "pump-relay"]));
+    });
+
+    it("leave a rare name's lexical hit first in a lexical-preferred shape", async () => {
+      const semantic = Array.from({ length: 15 }, (_, index) => semanticChunk(index + 1, { similarity: 0.9 - index / 100 }));
+      const rareName = semanticChunk(99, {
+        chunkId: "rare-name",
+        documentId: "glossary",
+        title: "Glossary",
+        content: "QX-7: the controller's weekly watering budget, in litres.",
+        searchText: "QX-7: the controller's weekly watering budget, in litres.",
+        similarity: 1,
+        lexicalRankScore: 0.02,
+        lexicalTermCoverage: "all_terms",
+      });
+
+      const prepared = await stage().execute({
+        ...definitionLookup(buildInput(semantic)),
+        settings: defaultSettings,
+        lexicalContexts: [rareName],
+      });
+      const answer = await selection().execute(prepared);
+
+      expect(chunkIds(prepared.scoredCandidates.slice(0, 4))).toEqual(["rare-name", "chunk-1", "chunk-2", "chunk-3"]);
+      expect(prepared.semanticBestLiftedCount).toBe(0);
+      expect(answer.contexts[0]?.chunkId).toBe("rare-name");
+    });
+
+    it("keep their place in the answer whatever the lexical bias", async () => {
+      // Twelve pages found by both searches outrank a page only semantic search found.
+      const both = Array.from({ length: 12 }, (_, index) => semanticChunk(index + 1, { similarity: 0.6 - index / 100 }));
+      const best = semanticChunk(50, { chunkId: "semantic-best", documentId: "doc-best", similarity: 0.667 });
+      const lexical = both.map((chunk, index) => ({
+        ...chunk,
+        similarity: 1 - index / 20,
+        lexicalRankScore: 0.4 - index / 50,
+        lexicalTermCoverage: "all_terms" as const,
+      }));
+
+      const prepared = await stage().execute({
+        ...buildInput([...both, best]),
+        settings: defaultSettings,
+        lexicalContexts: lexical,
+      });
+      const answer = await selection().execute(prepared);
+
+      expect(prepared.scoredCandidates[0]?.chunkId).toBe("chunk-1");
+      expect(chunkIds(prepared.scoredCandidates.slice(0, reach))).toContain("semantic-best");
+      expect(chunkIds(answer.contexts)).toContain("semantic-best");
     });
   });
 });

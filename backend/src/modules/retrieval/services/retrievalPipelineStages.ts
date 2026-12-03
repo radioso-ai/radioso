@@ -168,6 +168,11 @@ export interface CandidatePreparationStageResult extends CandidateRetrievalStage
   mergedCandidates: import("../domain/retrievalPipelineTypes.js").RetrievedCandidate[];
   scoredCandidates: import("../domain/retrievalPipelineTypes.js").RetrievedCandidate[];
   /**
+   * How many of the question's closest semantic matches the ranked order had placed past the
+   * answer's reach, and candidate preparation moved back within it.
+   */
+  semanticBestLiftedCount?: number;
+  /**
    * A range lookup's candidates within the request's document scope and metadata rules, in the
    * lookup's order. Present only when a range lookup ran; they stay out of the ranked lists,
    * and context selection composes the answer from both.
@@ -293,6 +298,7 @@ type TraceCandidatePreparationInput = TraceCandidateRetrievalInput & {
   normalizedCandidates?: Array<unknown>;
   mergedCandidates?: Array<unknown>;
   scoredCandidates?: Array<unknown>;
+  semanticBestLiftedCount?: number;
   appliedConstraints?: Array<unknown>;
   candidateFallbackApplied?: unknown;
 };
@@ -442,6 +448,7 @@ export const buildCandidatePreparationTraceAttributes = (result: TraceCandidateP
     "retrieval.candidates.normalized.count": boundedTraceCount(result.normalizedCandidates?.length),
     "retrieval.candidates.merged.count": boundedTraceCount(result.mergedCandidates?.length),
     "retrieval.candidates.scored.count": boundedTraceCount(result.scoredCandidates?.length),
+    "retrieval.candidates.semantic_best_lifted.count": boundedTraceCount(result.semanticBestLiftedCount),
     "retrieval.constraint.count": boundedTraceCount(result.appliedConstraints?.length),
     "retrieval.candidate_fallback.applied": result.candidateFallbackApplied,
   });

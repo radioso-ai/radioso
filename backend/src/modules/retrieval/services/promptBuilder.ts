@@ -82,7 +82,8 @@ export class PromptBuilder {
         conversation_mode_instruction_block: "",
         response_language_instruction: answerInstructionBlocks.responseLanguageInstruction,
         today: formatPromptDate(this.clock(), input.timeZone),
-        layout_block: loadPromptTemplate(ANSWER_LAYOUT_TEMPLATES[input.answerLayout ?? DEFAULT_QUESTION_SHAPE_LAYOUT]),
+        // A loaded template drops its trailing newline; the layout's last rule ends its own line.
+        layout_block: `${loadPromptTemplate(ANSWER_LAYOUT_TEMPLATES[input.answerLayout ?? DEFAULT_QUESTION_SHAPE_LAYOUT])}\n`,
         // The grounded answer prompt answers or declines inline; it carries only the
         // compact guard-case essentials. The full decline ruleset stays scoped to the
         // dedicated focused-miss path (#863 split-by-turn-type).

@@ -133,13 +133,17 @@ imports from `services/` or `infra/`.
   question's shape picks a written layout through the `retrieval.answer`
   skill's `prompt_assembly` clause `answerLayout` (`answerLayoutFor` in
   `retrievalShapeResolver.ts`): the `policy_answer` shape takes `procedure`,
-  one line per step or per case with every identifier and setting the findings
-  give for the asked case or step, a compact table when the question spans
-  several rows of one, and the written layout's rule for three or more other
-  parallel items; every other shape takes `written`. A request that sets
-  `markdownTables: false`, for a channel that shows a table's pipes as text,
-  takes `procedure_without_tables` in place of `procedure`, which gives each
-  table row its own line. A request that sets `spokenReply` takes `spoken`
+  and every other shape takes `written`. The procedure layout opens by setting
+  the answer's completeness and length ahead of the sheet's calls to be brief,
+  keeps a single fact to a sentence or two, and gives a procedure one numbered
+  line per step (every general step too when the asked case's entry points back
+  to the general procedure), the asked case's row as one bullet naming every
+  column with its value, several asked cases as a compact table, and three or
+  more other parallel items as the written layout does. It carries a check the
+  model runs before finishing: every step has its line and every column of the
+  asked row its value. A request that sets `markdownTables: false`, for a
+  channel that shows a table's pipes as text, takes `procedure_without_tables`
+  in place of `procedure`, which gives several asked cases one bullet each. A request that sets `spokenReply` takes `spoken`
   whatever its shape. Shape selection runs only on the paths
   `answerShapeApplies` names (`assistant_retrieval`, `retrieval_answer`,
   `mcp_grounded_answer`); elsewhere the answer takes `written`. The

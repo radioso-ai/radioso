@@ -278,9 +278,9 @@ describe("AgenticRetrievalPipelineService", () => {
         buildInterpretation(buildRequest({ execution: ASSISTANT_RETRIEVAL }), { queryShape: "definition_lookup" }),
       );
 
-      expect(written.systemPrompt).toMatch(/one line per step or per case/i);
+      expect(written.systemPrompt).toMatch(/one numbered line per step/i);
       expect(spoken.systemPrompt).toMatch(/read aloud/i);
-      expect(spoken.systemPrompt).not.toMatch(/one line per step or per case/i);
+      expect(spoken.systemPrompt).not.toMatch(/one numbered line per step/i);
       expect(lookup.systemPrompt).toMatch(/three or more parallel items/i);
       // The trace records the layout the agent's answer took, as the deterministic pipeline's does.
       expect(answerLayoutOf(written)).toBe("procedure");
@@ -294,7 +294,7 @@ describe("AgenticRetrievalPipelineService", () => {
         { queryShape: "policy_answer" },
       ));
 
-      expect(result.systemPrompt).toContain('"<case>: <setting>, <setting>"');
+      expect(result.systemPrompt).toContain("Several cases asked at once: one such bullet per case.");
       expect(result.systemPrompt).not.toMatch(/Markdown table/i);
       expect(answerLayoutOf(result)).toBe("procedure_without_tables");
     });
@@ -309,7 +309,7 @@ describe("AgenticRetrievalPipelineService", () => {
       const unstated = await service.runInterpreted(buildInterpretation(buildRequest(), { queryShape: "policy_answer" }));
 
       for (const result of [search, unstated]) {
-        expect(result.systemPrompt).not.toMatch(/one line per step or per case/i);
+        expect(result.systemPrompt).not.toMatch(/one numbered line per step/i);
         expect(answerLayoutOf(result)).toBe("written");
       }
     });

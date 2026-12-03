@@ -129,7 +129,8 @@ describe("PromptBuilder answer layout", () => {
   it("lays a procedure out one line per step or case, keeping its identifiers, and allows its table", () => {
     const prompt = systemPromptFor("procedure");
 
-    expect(prompt).toMatch(/one line per step or per case/i);
+    expect(prompt).toMatch(/one numbered line per step/i);
+    expect(prompt).toMatch(/Before you finish, check the answer against the findings/);
     expect(prompt).toMatch(/part number/i);
     expect(prompt).toMatch(/Markdown table/i);
     // A policy question that lists plans rather than steps keeps the written layout's list rule.
@@ -140,12 +141,21 @@ describe("PromptBuilder answer layout", () => {
   it("gives a procedure's table rows as lines for a channel that draws no tables", () => {
     const prompt = systemPromptFor("procedure_without_tables");
 
-    expect(prompt).toMatch(/one line per step or per case/i);
+    expect(prompt).toMatch(/one numbered line per step/i);
     expect(prompt).toMatch(/part number/i);
-    expect(prompt).toContain('"<case>: <setting>, <setting>"');
+    expect(prompt).toContain('"<case>: <column> <value>, <column> <value>"');
+    expect(prompt).toContain("Several cases asked at once: one such bullet per case.");
     expect(prompt).not.toMatch(/Markdown table/i);
     expect(prompt).toMatch(/No headings, nested lists, or tables/);
   });
+
+  it.each<AnswerLayout>(["written", "procedure", "procedure_without_tables", "spoken"])(
+    "keeps the %s layout's last rule apart from the next section's heading",
+    (answerLayout) => {
+      // The layout's last sentence once ran into the heading after it ("…tables.Visibility").
+      expect(systemPromptFor(answerLayout)).toMatch(/\.\nVisibility\n/);
+    },
+  );
 
   it("lays a spoken answer out for a caller: a few items named, the rest offered, never a list", () => {
     const prompt = systemPromptFor("spoken");

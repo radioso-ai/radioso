@@ -15,7 +15,7 @@ export const withChunkFigureKeys = (
 ): Record<string, unknown> => {
   const keys = [...new Set(spans
     .filter((span) => chunk.startOffset < span.end && span.start < chunk.endOffset)
-    .map((span) => span.key))];
+    .flatMap((span) => (span.key ? [span.key] : [])))];
   return keys.length === 0 ? metadata : { ...metadata, [FIGURE_KEYS_METADATA_KEY]: keys };
 };
 

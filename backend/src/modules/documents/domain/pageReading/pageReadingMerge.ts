@@ -2,39 +2,13 @@ import { normalizeText, type PdfPageBox, type PdfPageLayout, type PdfTextRun } f
 
 import type { PageReadingBlock } from "../../../../shared/domain/documentPageReading.js";
 import { figureMarker, pageMarker } from "./figureMarkers.js";
-
-/**
- * A reading's block and a picture or a grid on the page are the same thing when this share of the
- * smaller of the two boxes overlaps: a model's box is rough, but it lands on what it describes.
- */
-const MIN_OVERLAP = 0.3;
+import { blockBoxOnPage as onPage, MIN_OVERLAP, overlapShare } from "./pageBoxes.js";
 
 interface Insertion {
   textOffset: number;
   top: number;
   text: string;
 }
-
-const area = (box: PdfPageBox): number => Math.max(0, box.right - box.left) * Math.max(0, box.bottom - box.top);
-
-const overlapShare = (left: PdfPageBox, right: PdfPageBox): number => {
-  const intersection = area({
-    left: Math.max(left.left, right.left),
-    top: Math.max(left.top, right.top),
-    right: Math.min(left.right, right.right),
-    bottom: Math.min(left.bottom, right.bottom),
-  });
-  const smaller = Math.min(area(left), area(right));
-  return smaller > 0 ? intersection / smaller : 0;
-};
-
-/** A reading's box, given as shares of the page, in the page's points. */
-const onPage = (block: PageReadingBlock, page: PdfPageLayout): PdfPageBox => ({
-  left: block.box.left * page.width,
-  top: block.box.top * page.height,
-  right: block.box.right * page.width,
-  bottom: block.box.bottom * page.height,
-});
 
 /**
  * Where a block covering `box` goes in its page's text: before the first run below the box, read

@@ -39,7 +39,8 @@ Do not include backend-specific query syntax.
 Use retrievalSubqueries when distinct entities, aliases, acronyms, or concrete options should stay separate.
 semanticQuery should capture answer intent and retrieval meaning.
 lexicalQuery should preserve exact surface forms that are likely to appear in source text. It keeps the question's words as written, in the question's language, and never translates them. It may join whole alternatives with OR when the lexical rewrite guidance asks for them; that is the only query syntax it takes.
-When you resolve a concrete proposedActiveSubject, make the relevant lexicalQuery the subject itself, not the surrounding request/action wording. Beside the subject, that lexicalQuery keeps, as written, the words the question uses to pick out which case of the subject it means: a model, version, variant, year or range of years, code, or category it names, in any language. Passages about that case name those words; the subject alone also matches every passage that merely mentions it. On a narrowing follow-up it keeps the addition beside the subject.
+When you resolve a concrete proposedActiveSubject, make the relevant lexicalQuery the subject itself, not the surrounding request/action wording; on a narrowing follow-up it keeps the addition beside the subject.
+When the current message itself names that subject, its lexicalQuery also keeps, as written beside the subject, the words the message uses to pick out which case of the subject it means: a model, version, variant, year or range of years, code, or category. The subject alone also matches every passage that merely mentions it. This holds only for a message that names its own subject; a follow-up that narrows the earlier question or refers back to its subject follows the rule above.
 For exact phrases, preserve the phrase words in the relevant lexicalQuery value.
 
 queryShape: use enum values only; use "general_grounding" when no specialized shape is clear.

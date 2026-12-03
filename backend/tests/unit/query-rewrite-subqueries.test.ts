@@ -647,7 +647,19 @@ describe("a one-fact lookup's lexical query", () => {
     expect(result.lexicalQuery).toBe("dimmer Arlo Kestrel 2019–2021");
   });
 
-  it("keeps them beside a subject the conversation resolved", async () => {
+  it("keeps them on a follow-up that names its subject itself", async () => {
+    const result = await lookUp({
+      query: "Which fuse does the Arlo dimmer take on the 2020 Kestrel?",
+      lexicalQuery: "Arlo dimmer Kestrel 2020",
+      subject: "Arlo dimmer",
+      history: [message("Tell me about the Arlo dimmer"), message("The Arlo dimmer is a wall dimmer.", "assistant")],
+      turnKind: "referential_followup",
+    });
+
+    expect(result.lexicalQuery).toBe("Arlo dimmer Kestrel 2020");
+  });
+
+  it("searches the subject alone on a follow-up that refers back to it", async () => {
     const result = await lookUp({
       query: "Which fuse does it take on the 2020 Kestrel?",
       lexicalQuery: "Arlo dimmer Kestrel 2020",
@@ -656,8 +668,7 @@ describe("a one-fact lookup's lexical query", () => {
       turnKind: "referential_followup",
     });
 
-    expect(result.lexicalQuery).toBe("Arlo dimmer Kestrel 2020");
-    expect(result.retrievalSubqueries?.map((subquery) => subquery.lexicalQuery)).toContain("Arlo dimmer Kestrel 2020");
+    expect(result.lexicalQuery).toBe("Arlo dimmer");
   });
 
   it("searches the subject alone when the model's search adds words the question never used", async () => {

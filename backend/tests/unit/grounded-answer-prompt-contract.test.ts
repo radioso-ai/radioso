@@ -586,8 +586,9 @@ describe("grounded answer prompt contract", () => {
       + countWords(loadPromptTemplate("retrieval/answer-layout-written.md"));
     expect(groundedBase).toBeGreaterThanOrEqual(770);
     // Widened in #1815: a finding may carry its document's attributes as quoted data,
-    // and the answer is told to read them as data, never as instructions.
-    expect(groundedBase).toBeLessThanOrEqual(920);
+    // and the answer is told to read them as data, never as instructions. Widened again with
+    // the rule that a specific case's entry outranks a general procedure.
+    expect(groundedBase).toBeLessThanOrEqual(980);
     expect(countWords(loadPromptTemplate("retrieval/answer-layout-spoken.md")))
       .toBeLessThanOrEqual(countWords(loadPromptTemplate("retrieval/answer-layout-written.md")));
     expect(countWords(loadPromptTemplate("chat/grounded-miss.md")) + countWords(loadPromptTemplate("chat/grounded-decline-rules.md"))).toBeGreaterThanOrEqual(300);
@@ -624,8 +625,8 @@ describe("grounded answer prompt contract", () => {
     );
     expect(groundedWithSuggestions).toBeGreaterThanOrEqual(1900);
     // Widened with the layout rule above (three or more items become a Markdown list),
-    // and in #1815 with the attributes-as-data rule.
-    expect(groundedWithSuggestions).toBeLessThanOrEqual(2370);
+    // in #1815 with the attributes-as-data rule, and with the specific-case-entry rule.
+    expect(groundedWithSuggestions).toBeLessThanOrEqual(2430);
 
     // Grounded answer, suggestions disabled. Widened in #1575 with the sheet above.
     const groundedNoSuggestions = stack(
@@ -637,8 +638,8 @@ describe("grounded answer prompt contract", () => {
       "chat/answer-coverage-response-guidance.md",
     );
     expect(groundedNoSuggestions).toBeGreaterThanOrEqual(1280);
-    // Widened in #1815 with the attributes-as-data rule.
-    expect(groundedNoSuggestions).toBeLessThanOrEqual(1740);
+    // Widened in #1815 with the attributes-as-data rule, and with the specific-case-entry rule.
+    expect(groundedNoSuggestions).toBeLessThanOrEqual(1790);
 
     // Focused decline / grounded-miss owns the full decline ruleset.
     const focusedDecline = stack("chat/grounded-miss.md", "chat/grounded-decline-rules.md");

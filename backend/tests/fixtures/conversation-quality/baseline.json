@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T19:12:49.389Z",
+  "generatedAt": "2026-12-03T18:27:44.874Z",
   "passThreshold": 1,
   "cases": {
     "directive-refund-empathy": {
@@ -533,6 +533,16 @@
       "samples": 3
     },
     "pdf-figure-diagram-path-to-update": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "retrieval-how-to-keeps-steps-settings-and-part-numbers": {
+      "status": "fail",
+      "passRate": 0.6666666666666666,
+      "samples": 3
+    },
+    "retrieval-single-part-number-stays-short": {
       "status": "pass",
       "passRate": 1,
       "samples": 3

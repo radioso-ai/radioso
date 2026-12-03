@@ -39,7 +39,7 @@ export const createDocumentImageCapture = (input: {
   dispatcher: DocumentJobDispatcherPort;
   storage: DocumentStoragePort;
   metrics?: Pick<MetricsRegistry, "incrementCounter" | "observeHistogram"> | null;
-  logger: Pick<AppLogger, "warn">;
+  logger: Pick<AppLogger, "warn" | "info">;
   /** Where the public image route serves a stored copy, so a document's detail can show it. */
   imageUrls: ReplyImageUrls;
 }): { candidates: DocumentImageCandidatesPort; stage: DocumentImageCaptureStage; listing: DocumentImageListing } => {

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { heldImageBytes } from "./heldImageBytes.js";
 import { paintedBox, pictureOffsetInPage } from "./pdfPicturePlacement.js";
 import {
   BudgetSpent,
@@ -16,14 +17,16 @@ import {
 import { encodePng } from "./pngEncode.js";
 
 /**
- * The raster images a PDF's pages paint, read through pdf.js, each decoded to pixels and handed on
- * as a PNG, anchored where it sits among its page's text: before the text below it, else after the
- * text above it, or at its page's start on a page with no text. Bounded: an image above the pixel
- * cap is never decoded, at most `maxImagesExamined` are decoded, at most `maxImages` are kept, and
- * reading stops when the time budget or the byte budget is spent. Images under `minShortSidePx`,
- * stencil masks, an OCR'd page's scan and an image repeated on many pages are left out.
+ * The raster images a PDF's pages paint, read through pdf.js, each decoded to pixels and keyed by
+ * the SHA-256 of it as a PNG, anchored where it sits among its page's text: before the text below
+ * it, else after the text above it, or at its page's start on a page with no text. Bounded: an
+ * image above the pixel cap is never decoded, at most `maxImagesExamined` are decoded, at most
+ * `maxImages` are kept, and reading stops when the time budget is spent. The PNG is held while the
+ * byte budget lasts and the caller does not know the picture; past that a picture is listed by its
+ * key alone. Images under `minShortSidePx`, stencil masks, an OCR'd page's scan and an image
+ * repeated on many pages are left out.
  */
-export const extractPdfImages = async ({ buffer, limits }) => {
+export const extractPdfImages = async ({ buffer, limits, knownImages }) => {
   const now = limits.now ?? Date.now;
   const deadline = now() + limits.timeBudgetMs;
   const document = await openPdf(buffer, deadline, now);
@@ -32,7 +35,7 @@ export const extractPdfImages = async ({ buffer, limits }) => {
   let text = "";
   const found = new Map();
   let examined = 0;
-  let totalBytes = 0;
+  const hold = heldImageBytes({ maxTotalBytes: limits.maxTotalBytes, knownImages });
   let truncated = false;
   try {
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
@@ -70,13 +73,12 @@ export const extractPdfImages = async ({ buffer, limits }) => {
             known.pages += 1;
             continue;
           }
-          if (found.size >= limits.maxImages || totalBytes + png.length > limits.maxTotalBytes) {
+          if (found.size >= limits.maxImages) {
             truncated = true;
             break;
           }
-          totalBytes += png.length;
           const placed = pictureOffsetInPage(paintedBox(transform, toDevice), pageText.runs);
-          found.set(digest, { bytes: png, offset: pageStart + (placed ?? 0), pages: 1 });
+          found.set(digest, { bytes: hold(digest, png), offset: pageStart + (placed ?? 0), pages: 1 });
         }
         if (truncated) break;
       } finally {
@@ -90,8 +92,8 @@ export const extractPdfImages = async ({ buffer, limits }) => {
     await document.destroy();
   }
 
-  const images = [...found.values()]
-    .filter((image) => image.pages < REPEATED_ON_PAGES)
-    .map((image) => ({ kind: "embedded", bytes: image.bytes, alt: "", caption: null, offset: image.offset }));
+  const images = [...found.entries()]
+    .filter(([, image]) => image.pages < REPEATED_ON_PAGES)
+    .map(([sha256, image]) => ({ kind: "embedded", sha256, bytes: image.bytes, alt: "", caption: null, offset: image.offset }));
   return { text, images, truncated };
 };

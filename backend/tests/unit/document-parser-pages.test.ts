@@ -68,7 +68,8 @@ describe("readPdfPages", () => {
 
     const [picture] = pages[0]?.pictures ?? [];
     expect(pages[0]?.pictures).toHaveLength(1);
-    expect(picture?.key).toBe(createHash("sha256").update(stored.bytes).digest("hex"));
+    expect(picture?.key).toBe(stored.sha256);
+    expect(stored.sha256).toBe(createHash("sha256").update(stored.bytes ?? "").digest("hex"));
     // Painted at x 72..392, y 400..600 in PDF space: device y grows down the page.
     expect(picture?.box).toEqual({ left: 72, right: 392, top: 192, bottom: 392 });
     const text = pages[0]?.text ?? "";

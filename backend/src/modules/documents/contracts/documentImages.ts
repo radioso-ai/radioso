@@ -6,9 +6,10 @@ export const DOCUMENT_IMAGE_RENDITION_WIDTHS = [320, 640] as const;
 /**
  * A document keeps at most this many images, stored in the order its content names them; once this
  * many are stored, the images after them wait, pending and unfetched, for a place to free up, and
- * its detail lists them as `over_limit` (`imageLimitPlaces`).
+ * its detail lists them as `over_limit` (`imageLimitPlaces`). High enough for a long illustrated
+ * manual; a web page names far fewer (`placeDocumentImages`).
  */
-export const MAX_STORED_IMAGES_PER_DOCUMENT = 12;
+export const MAX_STORED_IMAGES_PER_DOCUMENT = 500;
 
 /** Icons, spacers and tracking pixels are smaller than this on their short side; no document keeps one. */
 export const MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX = 200;

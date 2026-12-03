@@ -35,12 +35,13 @@ import {
  * The image stage of the worker: it captures a revision's images as their own `images` job, queues
  * that job once a vectorize job has published the chunks the images anchor to, and, once a minute on
  * the worker's tick, sweeps the stored copies of images whose document is gone. Queueing and
- * sweeping never throw. A capture that left pictures only another run can finish answers `retry`,
- * and the worker runs it again after the retry delay; told it is the job's last attempt, it settles
- * them instead.
+ * sweeping never throw. A capture that left pictures only another run can finish answers
+ * `continue` when it settled some (the worker runs it again at once, giving its attempt back) or
+ * `retry` when it settled none (the worker runs it again after the retry delay); told it is the
+ * job's last attempt, a capture that settled none settles them instead.
  */
 export interface DocumentImageCaptureStage {
-  capture(job: DocumentProcessingJobRecord, attempt: { lastAttempt: boolean }): Promise<"completed" | "retry" | "stale" | "deleted">;
+  capture(job: DocumentProcessingJobRecord, attempt: { lastAttempt: boolean }): Promise<"completed" | "continue" | "retry" | "stale" | "deleted">;
   afterRevisionPublished(job: DocumentProcessingJobRecord): Promise<void>;
   sweepReleased(): Promise<void>;
 }
@@ -472,8 +473,10 @@ export class DocumentProcessingWorker {
   }
 
   /**
-   * A vectorize run that spent its request's time with pages left to read goes back to the queue
-   * without spending an attempt, and is woken again at once; the document stays `processing`.
+   * A run with work left that it could not reach goes back to the queue without spending an
+   * attempt, and is woken again at once: a vectorize run that spent its request's time with pages
+   * left to read (the document stays `processing`), or an images run that stored some of an
+   * uploaded file's pictures with more still pending.
    */
   private async continueJob(job: DocumentProcessingJobRecord, durationMs: number): Promise<void> {
     if (!(await this.jobRepository.requeueToContinue(job))) return;

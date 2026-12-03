@@ -9,8 +9,18 @@ import { figureAnchorFor, readFigureAnchors } from "./pageReading/figureMarkers.
 
 /** A document names one picture for itself; a few addresses leave room for one being a site banner. */
 const MAX_PRIMARY_IMAGES = 3;
-/** More than capture keeps, because capture drops small images only once it has decoded them. */
-export const MAX_INLINE_IMAGES = 24;
+/**
+ * The inline images a page or a connector's document keeps from the addresses it names: a page's
+ * own pictures with room for the icons among them, which capture drops only once it has fetched
+ * them. Far below the document limit, so a page keeps every one that is big enough.
+ */
+const MAX_PAGE_INLINE_IMAGES = 24;
+/**
+ * The pictures read from an uploaded file: twice what a document keeps, so a picture past the
+ * limit is listed as over it, and a file's icons, which capture drops only once it has decoded
+ * them, never crowd out its pictures.
+ */
+export const MAX_FILE_IMAGES = 2 * MAX_STORED_IMAGES_PER_DOCUMENT;
 /** The `document_images.source_url` bound. */
 const MAX_SOURCE_URL_LENGTH = 2048;
 const MAX_ALT_LENGTH = 300;
@@ -38,6 +48,10 @@ export const embeddedImageSource = (sha256: string): string => `${EMBEDDED_SOURC
 
 /** Whether a row's source names a picture embedded in its document's file rather than an address. */
 export const isEmbeddedImageSource = (sourceUrl: string): boolean => sourceUrl.startsWith(EMBEDDED_SOURCE_PREFIX);
+
+/** The SHA-256 an embedded picture's source key carries; null for an address. */
+export const embeddedImageDigest = (sourceUrl: string): string | null =>
+  EMBEDDED_SOURCE.test(sourceUrl) ? sourceUrl.slice(EMBEDDED_SOURCE_PREFIX.length) : null;
 
 /**
  * An absolute http(s) address within the column's bound that is not an SVG file, or, where the
@@ -101,7 +115,8 @@ const placeInStoredText = (content: string, offset: number, storedText: string):
 
 /**
  * The images a document keeps from what its source named: valid addresses only, each once,
- * metadata images first, both kinds capped, alt text and captions cleaned, and each inline image's
+ * metadata images first, both kinds capped (inline ones by the page's cap, or the file's when the
+ * candidates come from it), alt text and captions cleaned, and each inline image's
  * offset moved from the ingested content into the stored text the chunks are cut from. An embedded
  * picture's key is kept only when `embedded` says the candidates come from the document's own
  * file: a page or a connector can never name one. An embedded picture a page reading described is
@@ -125,7 +140,9 @@ export const placeDocumentImages = (input: {
   });
   const figures = input.embedded === true ? readFigureAnchors(input.storedText) : new Map();
   const primary = accepted.filter((candidate) => candidate.role === "primary").slice(0, MAX_PRIMARY_IMAGES);
-  const inline = accepted.filter((candidate) => candidate.role === "inline").slice(0, MAX_INLINE_IMAGES);
+  const inline = accepted
+    .filter((candidate) => candidate.role === "inline")
+    .slice(0, input.embedded === true ? MAX_FILE_IMAGES : MAX_PAGE_INLINE_IMAGES);
   return [...primary, ...inline].map((candidate, position) => {
     const caption = cleanText(candidate.caption, MAX_CAPTION_LENGTH);
     const alt = cleanText(candidate.alt, MAX_ALT_LENGTH);

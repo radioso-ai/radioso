@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import {
   detectDocumentType,
   extractDocumentImages,
@@ -14,9 +12,15 @@ import {
   MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX,
   type DocumentImageCandidate,
   type DocumentImageCandidateWriter,
+  type DocumentImageCaptureStore,
 } from "../contracts/documentImages.js";
 import type { DocumentStoragePort } from "../contracts/storage.js";
-import { embeddedImageSource, MAX_INLINE_IMAGES, placeDocumentImages } from "../domain/documentImageCandidates.js";
+import {
+  embeddedImageDigest,
+  embeddedImageSource,
+  MAX_FILE_IMAGES,
+  placeDocumentImages,
+} from "../domain/documentImageCandidates.js";
 
 /** What the capture job reads about a document to find the pictures its uploaded file carries. */
 export interface UploadedDocumentFile {
@@ -39,16 +43,17 @@ const IMAGE_SOURCES: Partial<Record<SupportedDocumentType, UploadedImageSource>>
 type DocumentFileImageReader = (input: ExtractDocumentImagesInput) => Promise<ExtractedDocumentImages>;
 
 /**
- * Bounds on reading one file's pictures. More than a document keeps, since a picture under the size
- * floor is only known once decoded; a PDF's share of the capture job's time; and the embedded bytes
- * the job holds at once before re-encoding them.
+ * Bounds on reading one file's pictures: the pictures a file's document records; the decodes a PDF
+ * may spend on them; the embedded bytes one capture run holds at once before re-encoding them (the
+ * pictures past them are listed by key and wait for the next run); and a PDF's share of the run's
+ * 150 seconds, enough to list a long manual's photographs on one vCPU.
  */
 const READ_LIMITS = {
-  maxImages: MAX_INLINE_IMAGES,
+  maxImages: MAX_FILE_IMAGES,
   minShortSidePx: MIN_DOCUMENT_IMAGE_SHORT_SIDE_PX,
-  maxImagesExamined: MAX_INLINE_IMAGES * 2,
+  maxImagesExamined: MAX_FILE_IMAGES * 2,
   maxTotalBytes: 96 * 1024 * 1024,
-  timeBudgetMs: 45_000,
+  timeBudgetMs: 90_000,
 } as const;
 
 /** The kind of upload a document is, when its type carries pictures: null for any other document. */
@@ -63,18 +68,23 @@ export const uploadedImageSource = (
   }
 };
 
-/** An upload's pictures as capture uses them: what the file is, and the bytes of each embedded one by its key. */
+/** An upload's pictures as capture uses them: what the file is, whether it was read, and the bytes this run holds. */
 export interface UploadedFilePictures {
   source: UploadedImageSource;
-  /** Empty when the file could not be read: the document's embedded images then wait for the next capture. */
+  /** False when the file could not be read: the document's embedded images then wait for the next capture. */
+  read: boolean;
+  /**
+   * The bytes of the embedded pictures this run holds, by key: none of a picture already stored or
+   * skipped, and none past the read's byte budget, which waits for the next run.
+   */
   embedded: ReadonlyMap<string, Buffer>;
 }
 
 const toCandidate = (image: ExtractedDocumentImages["images"][number], embedded: Map<string, Buffer>): DocumentImageCandidate => {
   const placement = { role: "inline" as const, alt: image.alt, caption: image.caption, textOffset: image.textOffset };
   if (image.kind === "linked") return { sourceUrl: image.url, ...placement };
-  const sourceUrl = embeddedImageSource(createHash("sha256").update(image.bytes).digest("hex"));
-  embedded.set(sourceUrl, image.bytes);
+  const sourceUrl = embeddedImageSource(image.sha256);
+  if (image.bytes) embedded.set(sourceUrl, image.bytes);
   return { sourceUrl, ...placement };
 };
 
@@ -84,12 +94,14 @@ const toCandidate = (image: ExtractedDocumentImages["images"][number], embedded:
  * are ever written. Every capture records the file's pictures as the document's images, so a
  * re-processed file keeps the pictures it still carries (by the hash of their bytes, or the address
  * a markdown file links) and releases the rest, as a re-crawled page does. A read that a budget cut
- * short releases none: the pictures past the cut keep what an earlier capture stored.
+ * short releases none: the pictures past the cut keep what an earlier capture stored. A read holds
+ * the bytes only of the pictures capture has not settled yet, within its byte budget, so a file of
+ * many large pictures is captured over several runs, each holding a bounded share.
  */
 export class UploadedFileImages {
   constructor(private readonly deps: {
     storage: Pick<DocumentStoragePort, "read">;
-    images: DocumentImageCandidateWriter;
+    images: DocumentImageCandidateWriter & Pick<DocumentImageCaptureStore, "listForCapture">;
     readImages?: DocumentFileImageReader;
     logger?: Pick<AppLogger, "warn">;
   }) {}
@@ -111,6 +123,7 @@ export class UploadedFileImages {
         filename: document.sourceFilename,
         mimeType: document.sourceMimeType,
         limits: READ_LIMITS,
+        knownImages: await this.settledPictures(input),
       });
       const embedded = new Map<string, Buffer>();
       const candidates = read.images.map((image) => toCandidate(image, embedded));
@@ -121,13 +134,22 @@ export class UploadedFileImages {
         // A read a budget cut short never saw the pictures past the cut, so it releases none of them.
         complete: !read.truncated,
       });
-      return { source, embedded };
+      return { source, read: true, embedded };
     } catch (error) {
       this.deps.logger?.warn(
         { error: errorSummaryOf(error), workspaceId: input.workspaceId, documentId: input.documentId },
         "An uploaded file's pictures could not be read; its images wait for the next capture",
       );
-      return { source, embedded: new Map() };
+      return { source, read: false, embedded: new Map() };
     }
+  }
+
+  /** The keys of the document's embedded pictures capture has stored or skipped: their bytes are not needed again. */
+  private async settledPictures(input: { workspaceId: string; documentId: string }): Promise<Set<string>> {
+    const rows = await this.deps.images.listForCapture({ workspaceId: input.workspaceId, documentId: input.documentId });
+    return new Set(rows.flatMap((row) => {
+      const digest = row.status === "pending" ? null : embeddedImageDigest(row.sourceUrl);
+      return digest ? [digest] : [];
+    }));
   }
 }

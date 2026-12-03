@@ -97,6 +97,25 @@ describe("the document worker's image stage", () => {
     expect(jobRepository.items.get(job.id)?.status).toBe("completed");
   });
 
+  it("puts an images job whose capture continues back in the queue at once, giving back the attempt it used", async () => {
+    const { worker, job, jobRepository, imageCapture, dispatcher } = await setup("images");
+    vi.mocked(imageCapture.capture).mockResolvedValueOnce("continue").mockResolvedValueOnce("continue").mockResolvedValueOnce("completed");
+
+    await worker.runJobById(job.id);
+
+    expect(jobRepository.items.get(job.id)).toMatchObject({ status: "queued", attemptCount: 0 });
+    expect(dispatcher.dispatch).toHaveBeenCalledWith(expect.objectContaining({ jobId: job.id }));
+    expect(dispatcher.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ scheduleAt: expect.anything() }));
+
+    await worker.runJobById(job.id);
+    await worker.runJobById(job.id);
+
+    expect(vi.mocked(imageCapture.capture).mock.calls.map(([, attempt]) => attempt)).toEqual([
+      { lastAttempt: false }, { lastAttempt: false }, { lastAttempt: false },
+    ]);
+    expect(jobRepository.items.get(job.id)).toMatchObject({ status: "completed", attemptCount: 1 });
+  });
+
   it("leaves an images job alone when its capture asks for another attempt after the run lost its claim", async () => {
     const { worker, job, jobRepository, imageCapture, dispatcher } = await setup("images");
     vi.mocked(imageCapture.capture).mockImplementation(async (claimed) => {

@@ -337,7 +337,7 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
     expect(await touched()).toEqual([["embedded:ridge", true], ["embedded:ledge", false]]);
   });
 
-  it("lists as capture candidates the published uploads with a pending picture, fewer than 500 stored and no unfinished capture job, by id after the one given", async () => {
+  it("lists as capture candidates the published uploads with a pending picture, fewer than 50 stored and no unfinished capture job, by id after the one given", async () => {
     const key = (index: number) => `embedded:${index.toString(16).padStart(64, "0")}`;
     const upload = async (status = "ready") => {
       const id = randomUUID();

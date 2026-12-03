@@ -961,18 +961,17 @@ export class ChatService {
    * Internal: no HTTP route reaches it, and `answer()`'s contract is unchanged.
    */
   async review(input: ChatReviewInput): Promise<ChatReviewResult> {
-    const requestMessage = await this.chatSessionPreparer.loadExistingUserMessage({
-      workspaceId: input.workspaceId,
-      conversationId: input.conversationId,
-      messageId: input.existingUserMessageId,
-    });
+    const { workspaceId, agentId, conversationId, clientContextCapabilities } = input;
+    const requestMessage = await this.chatSessionPreparer.loadExistingUserMessage({ workspaceId, conversationId, messageId: input.existingUserMessageId });
     const turnInput: ChatTurnInput = {
-      workspaceId: input.workspaceId,
-      agentId: input.agentId,
-      conversationId: input.conversationId,
+      workspaceId,
+      agentId,
+      conversationId,
       query: requestMessage.content,
       stream: false,
       executionMode: "review",
+      // What the channel the draft goes out on draws, such as Markdown tables.
+      ...(clientContextCapabilities ? { clientContextCapabilities } : {}),
     };
     const turnLanguage = createTurnLanguageReport();
     const outcome = await this.runTurn(turnInput, {

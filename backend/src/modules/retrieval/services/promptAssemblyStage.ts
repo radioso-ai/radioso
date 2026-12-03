@@ -9,7 +9,7 @@ export class PromptAssemblyStageService implements PromptAssemblyStageContract {
     const includeResponseBehavior = input.request.responseBehaviorEnabled ?? input.request.responseIdentity !== null;
     const responseBehavior = input.request.responseBehavior;
     const customInstruction = responseBehavior?.customInstruction ?? input.settings.customInstruction;
-    const answerLayout = answerLayoutFor(input.shapeSelection?.resolvedRun, { spokenReply: input.request.spokenReply });
+    const answerLayout = answerLayoutFor(input.shapeSelection?.resolvedRun, input.request);
     const prompt = this.promptBuilder.build({
       query: input.request.query,
       retrievalQuery: input.activeQuery,

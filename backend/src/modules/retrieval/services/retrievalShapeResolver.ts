@@ -9,12 +9,13 @@ import {
 import type {
   RetrievalAnswerShapeName,
   RetrievalAnswerShapeSelection,
+  RetrievalExecutionMetadata,
   RetrievalQueryShape,
   RerankStatus,
   RewrittenRetrievalQuery,
 } from "../domain/retrievalPipelineTypes.js";
 import type { RetrievalStrategy } from "../domain/retrievalStrategySelection.js";
-import { type AnswerLayout, DEFAULT_WRITTEN_ANSWER_LAYOUT, isWrittenAnswerLayout } from "../domain/answerLayout.js";
+import { type AnswerLayout, DEFAULT_QUESTION_SHAPE_LAYOUT, isQuestionShapeLayout } from "../domain/answerLayout.js";
 
 export type { RetrievalAnswerShapeSelection } from "../domain/retrievalPipelineTypes.js";
 
@@ -98,19 +99,31 @@ export const getContextSelectionClauses = (
 };
 
 /**
+ * Whether a run answers in the shape its question takes: a grounded answer on the assistant,
+ * retrieval, or MCP path. The deterministic and the agentic pipeline both read it, so a path takes
+ * the same layout on either.
+ */
+export const answerShapeApplies = (execution: RetrievalExecutionMetadata | undefined): boolean =>
+  execution?.path === "retrieval_answer" ||
+  execution?.path === "mcp_grounded_answer" ||
+  execution?.path === "assistant_retrieval";
+
+/**
  * The layout the answer is written in. A spoken reply is laid out for listening whatever the
  * question; a written one takes the layout the run's shape gives its prompt assembly, and the
- * written layout when the shape names none it knows.
+ * written layout when the shape names none it knows. A procedure gives its table rows as lines
+ * when the reader's channel draws no Markdown tables.
  */
 export const answerLayoutFor = (
   run: ResolvedSkillRun | undefined,
-  options: { spokenReply?: boolean },
+  options: { spokenReply?: boolean; markdownTables?: boolean },
 ): AnswerLayout => {
   if (options.spokenReply) {
     return "spoken";
   }
-  const layout = run?.resolvedSteps.find((step) => step.name === "prompt_assembly")?.clauses.answerLayout;
-  return isWrittenAnswerLayout(layout) ? layout : DEFAULT_WRITTEN_ANSWER_LAYOUT;
+  const clause = run?.resolvedSteps.find((step) => step.name === "prompt_assembly")?.clauses.answerLayout;
+  const layout = isQuestionShapeLayout(clause) ? clause : DEFAULT_QUESTION_SHAPE_LAYOUT;
+  return layout === "procedure" && options.markdownTables === false ? "procedure_without_tables" : layout;
 };
 
 /** Whether the run's shape ranks the chunks holding every looked-up term first. */

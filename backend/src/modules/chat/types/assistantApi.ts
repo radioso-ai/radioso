@@ -49,9 +49,19 @@ export interface AssistantPageContext {
  */
 export type UserMessageStoredListener = (message: { conversationId: string; messageId: string }) => Promise<void>;
 
+/**
+ * `reply.markdown`: the Markdown the client draws in a reply's text. `tables: false` where it shows
+ * a table's pipes as text, so a grounded answer gives the rows a table would hold as lines. Only a
+ * connector declares it (no request schema accepts it); a client that declares nothing gets tables.
+ */
+export interface ReplyMarkdownCapability {
+  tables: boolean;
+}
+
 export interface AssistantClientContextCapabilities {
   "page.read"?: PageReadCapability;
   "reply.blocks"?: ReplyBlocksCapability;
+  "reply.markdown"?: ReplyMarkdownCapability;
 }
 
 export interface AssistantChatRequest {

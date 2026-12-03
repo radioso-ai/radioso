@@ -132,8 +132,19 @@ describe("PromptBuilder answer layout", () => {
     expect(prompt).toMatch(/one line per step or per case/i);
     expect(prompt).toMatch(/part number/i);
     expect(prompt).toMatch(/Markdown table/i);
-    expect(prompt).not.toMatch(/three or more/i);
+    // A policy question that lists plans rather than steps keeps the written layout's list rule.
+    expect(prompt).toMatch(/three or more other parallel items/i);
     expect(prompt).not.toMatch(/read aloud/i);
+  });
+
+  it("gives a procedure's table rows as lines for a channel that draws no tables", () => {
+    const prompt = systemPromptFor("procedure_without_tables");
+
+    expect(prompt).toMatch(/one line per step or per case/i);
+    expect(prompt).toMatch(/part number/i);
+    expect(prompt).toContain('"<case>: <setting>, <setting>"');
+    expect(prompt).not.toMatch(/Markdown table/i);
+    expect(prompt).toMatch(/No headings, nested lists, or tables/);
   });
 
   it("lays a spoken answer out for a caller: a few items named, the rest offered, never a list", () => {

@@ -5,13 +5,14 @@ import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.j
 import type { FinalPromptContext, ResponseLanguagePolicy } from "../domain/retrievalPipelineTypes.js";
 import type { RequestedDateRange } from "../domain/temporal/requestedDateRange.js";
 import { resolveContextSourceUrl } from "../domain/contextSourceUrl.js";
-import { type AnswerLayout, DEFAULT_WRITTEN_ANSWER_LAYOUT } from "../domain/answerLayout.js";
+import { type AnswerLayout, DEFAULT_QUESTION_SHAPE_LAYOUT } from "../domain/answerLayout.js";
 import { renderPromptAttributeLine } from "./searchTextRenderer.js";
 import { SharedAnswerInstructionBuilder } from "./sharedAnswerInstructionBuilder.js";
 
 const ANSWER_LAYOUT_TEMPLATES: Record<AnswerLayout, string> = {
   written: "retrieval/answer-layout-written.md",
   procedure: "retrieval/answer-layout-procedure.md",
+  procedure_without_tables: "retrieval/answer-layout-procedure-without-tables.md",
   spoken: "retrieval/answer-layout-spoken.md",
 };
 
@@ -81,7 +82,7 @@ export class PromptBuilder {
         conversation_mode_instruction_block: "",
         response_language_instruction: answerInstructionBlocks.responseLanguageInstruction,
         today: formatPromptDate(this.clock(), input.timeZone),
-        layout_block: loadPromptTemplate(ANSWER_LAYOUT_TEMPLATES[input.answerLayout ?? DEFAULT_WRITTEN_ANSWER_LAYOUT]),
+        layout_block: loadPromptTemplate(ANSWER_LAYOUT_TEMPLATES[input.answerLayout ?? DEFAULT_QUESTION_SHAPE_LAYOUT]),
         // The grounded answer prompt answers or declines inline; it carries only the
         // compact guard-case essentials. The full decline ruleset stays scoped to the
         // dedicated focused-miss path (#863 split-by-turn-type).

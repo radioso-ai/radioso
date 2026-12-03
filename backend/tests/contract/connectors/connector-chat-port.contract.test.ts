@@ -10,6 +10,7 @@ import type {
   ConnectorPersonKey,
   ConnectorReplyBlocks,
   ConnectorReplyBlocksCapability,
+  ConnectorReplyMarkdownCapability,
   ConnectorIngestInput,
   ConnectorStoredImage,
   ConnectorIngestResult,
@@ -72,6 +73,7 @@ describe("ConnectorChatPort contract", () => {
         onMessageStored?: (stored: { conversationId: string; messageId: string }) => Promise<void>;
         resumeMessageId?: string;
         replyBlocks?: ConnectorReplyBlocksCapability;
+        replyMarkdown?: ConnectorReplyMarkdownCapability;
         selection?: ConnectorItemSelection;
         personKey?: ConnectorPersonKey;
       }>();
@@ -90,6 +92,11 @@ describe("ConnectorChatPort contract", () => {
       }>();
       expectTypeOf<ConnectorReplyBlocks>().toEqualTypeOf<{ messageId: string; blocks: readonly ReplyBlock[] }>();
       expectTypeOf<ConnectorItemSelection>().toEqualTypeOf<{ messageId: string; blockId: string; itemKey: string }>();
+    });
+
+    it("keeps the shape a channel declares the Markdown it draws in", () => {
+      expectTypeOf<ConnectorReplyMarkdownCapability>().toEqualTypeOf<{ tables: boolean }>();
+      expectTypeOf<ConnectorRespondInput["replyMarkdown"]>().toEqualTypeOf<ConnectorReplyMarkdownCapability | undefined>();
     });
 
     it("keeps the shape a connector asks about photos in", async () => {

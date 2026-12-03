@@ -256,7 +256,7 @@ describe("retrieval pipeline stages", () => {
     expect(result.responseSettings.responseLanguagePolicy).toBe("match_user_question");
   });
 
-  it("lays the answer out from the selected shape, and for listening when the caller hears it", () => {
+  it("lays the answer out from the selected shape, the reader's channel, and for listening when the caller hears it", () => {
     const calls: Array<Parameters<PromptBuilder["build"]>[0]> = [];
     const promptBuilder = {
       build(input: Parameters<PromptBuilder["build"]>[0]) {
@@ -266,7 +266,7 @@ describe("retrieval pipeline stages", () => {
     } as unknown as PromptBuilder;
     const stage = new PromptAssemblyStageService(promptBuilder);
     const query = "How do I fit the relay module on a retrofit?";
-    const assemble = (queryShape: RetrievalQueryShape | undefined, spokenReply: boolean) => {
+    const assemble = (queryShape: RetrievalQueryShape | undefined, spokenReply: boolean, markdownTables?: boolean) => {
       const rewrittenQuery = {
         originalQuery: query,
         rewrittenQuery: query,
@@ -292,7 +292,14 @@ describe("retrieval pipeline stages", () => {
           : {}),
       };
       return stage.execute({
-        request: { workspaceId: "workspace-1", query, history: [], responseIdentity: null, spokenReply },
+        request: {
+          workspaceId: "workspace-1",
+          query,
+          history: [],
+          responseIdentity: null,
+          spokenReply,
+          ...(markdownTables === undefined ? {} : { markdownTables }),
+        },
         settings: { customInstruction: "", suggestedQuestionsEnabled: false, suggestedQuestionsCount: 0 },
         rewrittenQuery,
         ...(queryShape ? { shapeSelection: selectRetrievalAnswerShape({ query, rewrittenQuery }) } : {}),
@@ -309,6 +316,10 @@ describe("retrieval pipeline stages", () => {
     expect(assemble(undefined, false).answerLayout).toBe("written");
     expect(assemble("policy_answer", true).answerLayout).toBe("spoken");
     expect(calls.at(-1)?.answerLayout).toBe("spoken");
+    // A channel that draws no tables gets a procedure's table rows as lines.
+    expect(assemble("policy_answer", false, false).answerLayout).toBe("procedure_without_tables");
+    expect(calls.at(-1)?.answerLayout).toBe("procedure_without_tables");
+    expect(assemble("policy_answer", false, true).answerLayout).toBe("procedure");
     expect(buildPromptAssemblyTraceAttributes(assemble("policy_answer", false))).toMatchObject({
       "retrieval.assembly.answer_layout": "procedure",
     });

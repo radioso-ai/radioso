@@ -7,7 +7,12 @@ import {
   type ConversationIngestPort,
   type UserMessageStoredListener,
 } from "../../chat/contracts/index.js";
-import type { ConnectorChatPort, ConnectorPersonKey, ConnectorReplyBlocksCapability } from "@radioso/connector-api";
+import type {
+  ConnectorChatPort,
+  ConnectorPersonKey,
+  ConnectorReplyBlocksCapability,
+  ConnectorReplyMarkdownCapability,
+} from "@radioso/connector-api";
 import { channelPersonKeyId, type ChannelPersonKey, type ChannelPersonKeyKind } from "../../../shared/domain/channelPersonKey.js";
 import { AppError, badRequest, isStructuredAppError } from "../../../shared/domain/errors.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
@@ -28,12 +33,19 @@ interface ConnectorReplyPictures {
   awaitStored(input: { workspaceId: string; messageId: string; withinMs: number }): Promise<boolean>;
 }
 
-/** The capabilities a connector turn declares: the channel's reply blocks, or none. */
-const capabilitiesFor = (replyBlocks: ConnectorReplyBlocksCapability | undefined): AssistantClientContextCapabilities | undefined => {
-  const itemList = replyBlocks?.item_list;
-  return itemList
-    ? { "reply.blocks": { item_list: { layouts: [...itemList.layouts], ...(itemList.buttonLabels ? { buttonLabels: true } : {}) } } }
-    : undefined;
+/** The capabilities a connector turn declares: the channel's reply blocks and the Markdown it draws, or none. */
+const capabilitiesFor = (channel: {
+  replyBlocks?: ConnectorReplyBlocksCapability;
+  replyMarkdown?: ConnectorReplyMarkdownCapability;
+}): { clientContextCapabilities?: AssistantClientContextCapabilities } => {
+  const itemList = channel.replyBlocks?.item_list;
+  const capabilities: AssistantClientContextCapabilities = {
+    ...(itemList
+      ? { "reply.blocks": { item_list: { layouts: [...itemList.layouts], ...(itemList.buttonLabels ? { buttonLabels: true } : {}) } } }
+      : {}),
+    ...(channel.replyMarkdown ? { "reply.markdown": { tables: channel.replyMarkdown.tables } } : {}),
+  };
+  return Object.keys(capabilities).length > 0 ? { clientContextCapabilities: capabilities } : {};
 };
 
 /**
@@ -115,8 +127,7 @@ export const createConnectorChatPort = (
   ingest: (input) => conversationIngest.ingest(input),
   awaitReplyPictures: async (input) => (options.replyPictures ? options.replyPictures.awaitStored(input) : true),
   answer: async (input) => {
-    const clientContextCapabilities = capabilitiesFor(input.replyBlocks);
-    const capabilities = clientContextCapabilities ? { clientContextCapabilities } : {};
+    const capabilities = capabilitiesFor(input);
     const person = channelPersonKeyFor(options, input.personKey);
     const stored = storedMessageListener(input.onMessageStored);
     // A turn with photos or a pick stores its own message through its own door; resuming one here
@@ -205,5 +216,6 @@ export const createConnectorChatPort = (
     conversationId: input.conversationId,
     existingUserMessageId: input.respondToMessageId,
     historyWindow: input.historyWindow,
+    ...capabilitiesFor(input),
   })),
 });

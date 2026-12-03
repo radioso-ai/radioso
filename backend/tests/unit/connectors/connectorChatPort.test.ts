@@ -246,6 +246,30 @@ describe("createConnectorChatPort", () => {
       });
     });
 
+    it("declares that the channel draws no Markdown tables, beside its blocks", async () => {
+      const chatService = { answer: vi.fn(async () => reply) } as unknown as ChatAnswerPort;
+      const connectorChat = createConnectorChatPort(chatService, unusedIngest);
+
+      await connectorChat.answer({ workspaceId: "workspace-1", query: "Settings?", sourceChannel: "slack", replyMarkdown: { tables: false } });
+      await connectorChat.answer({
+        workspaceId: "workspace-1",
+        query: "Settings?",
+        sourceChannel: "whatsapp",
+        replyBlocks: WHATSAPP_BLOCKS,
+        replyMarkdown: { tables: false },
+      });
+
+      expect(chatService.answer).toHaveBeenNthCalledWith(1, expect.objectContaining({
+        clientContextCapabilities: { "reply.markdown": { tables: false } },
+      }));
+      expect(chatService.answer).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        clientContextCapabilities: {
+          "reply.blocks": { item_list: { layouts: ["carousel", "grid", "list"], buttonLabels: true } },
+          "reply.markdown": { tables: false },
+        },
+      }));
+    });
+
     it("runs a pick through the chat door, which reads the card from the stored reply", async () => {
       const chatService = { answer: vi.fn() } as unknown as ChatAnswerPort;
       const picks: ChatDoorPickTurnPort = { answer: vi.fn(async () => ({ ...reply, blocks: undefined, answer: "Casa Blu it is." })) };
@@ -503,6 +527,17 @@ describe("createConnectorChatPort", () => {
           citationCount: 2,
         },
       });
+    });
+
+    it("tells the review turn what Markdown the channel draws", async () => {
+      const { chatService, connectorChat } = portWithReview({ kind: "human_owned", conversationId: "conversation-1", ownershipVersion: 1 });
+
+      await connectorChat.respond({ ...respondInput, replyMarkdown: { tables: false } });
+
+      expect(chatService.review).toHaveBeenCalledWith(expect.objectContaining({
+        existingUserMessageId: "message-1",
+        clientContextCapabilities: { "reply.markdown": { tables: false } },
+      }));
     });
 
     it("maps no draft, asking for a person", async () => {

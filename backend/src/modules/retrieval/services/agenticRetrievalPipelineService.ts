@@ -12,7 +12,8 @@ import type {
   RetrievalPipelineResult,
 } from "./retrievalPipelineService.js";
 import { runTimeZone, type RetrievalPipelineRequest } from "./retrievalPipelineStages.js";
-import { answerLayoutFor, selectRetrievalAnswerShape } from "./retrievalShapeResolver.js";
+import { withPromptAssemblyStage } from "./agenticActivityTraceBuilder.js";
+import { answerLayoutFor, answerShapeApplies, selectRetrievalAnswerShape } from "./retrievalShapeResolver.js";
 
 const APPROX_TOKEN_BYTES = 4;
 const AGENT_RETRIEVAL_SOURCE: RetrievalSource = "semantic_rewritten";
@@ -75,6 +76,12 @@ export class AgenticRetrievalPipelineService implements RetrievalPipelinePort {
     });
 
     const contexts: FinalPromptContext[] = runResult.selectedChunks.map(toFinalPromptContext);
+    // The agent picks the evidence; the question's shape still picks how the answer reads, on the
+    // same paths as the deterministic pipeline.
+    const shapeSelection = answerShapeApplies(input.request.execution)
+      ? selectRetrievalAnswerShape({ query: input.request.query, rewrittenQuery })
+      : undefined;
+    const answerLayout = answerLayoutFor(shapeSelection?.resolvedRun, input.request);
     const promptResult = this.deps.promptBuilder.build({
       query: input.request.query,
       retrievalQuery: agentQuery,
@@ -84,11 +91,7 @@ export class AgenticRetrievalPipelineService implements RetrievalPipelinePort {
         ? { requestedDateRange: rewrittenQuery.structuredResult.requestedDateRange }
         : {}),
       timeZone: runTimeZone(input.request),
-      // The agent picks the evidence; the question's shape still picks how the answer reads.
-      answerLayout: answerLayoutFor(
-        selectRetrievalAnswerShape({ query: input.request.query, rewrittenQuery }).resolvedRun,
-        { spokenReply: input.request.spokenReply },
-      ),
+      answerLayout,
       settings: {
         responseIdentity: input.request.responseIdentity,
         customInstruction: responseBehavior?.customInstruction ?? settings.customInstruction,
@@ -148,7 +151,7 @@ export class AgenticRetrievalPipelineService implements RetrievalPipelinePort {
       responseIdentity: input.request.responseIdentity ?? null,
       responseSettings,
       diagnostics,
-      trace: runResult.trace,
+      trace: withPromptAssemblyStage(runResult.trace, { answerLayout, citationCount: promptResult.citations.length }),
     };
   }
 }

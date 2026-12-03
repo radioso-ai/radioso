@@ -15,6 +15,8 @@ import { InMemoryWhatsAppPersistence } from "./support/inMemoryWhatsAppPersisten
 
 /** What every WhatsApp turn declares it draws: cards still show only where the agent has them on. */
 const WHATSAPP_REPLY_BLOCKS = { item_list: { layouts: ["carousel", "grid", "list"], buttonLabels: true } };
+// WhatsApp shows a Markdown table's pipes as text, so every turn declares it draws none.
+const WHATSAPP_REPLY_MARKDOWN = { tables: false };
 
 const inbound = (overrides: Partial<WhatsAppInboundMessage> = {}): WhatsAppInboundMessage => ({
   workspaceId: "workspace-1",
@@ -733,6 +735,7 @@ describe("WhatsAppMessageHandler", () => {
         personKey: { id: "14155551234" },
         onMessageStored: expect.any(Function),
         replyBlocks: WHATSAPP_REPLY_BLOCKS,
+        replyMarkdown: WHATSAPP_REPLY_MARKDOWN,
         images: [{ key: "wamid-photo-1", bytes: PHOTO }],
         onImagesStored: expect.any(Function),
       });
@@ -902,6 +905,7 @@ describe("WhatsAppMessageHandler", () => {
         personKey: { id: "14155551234" },
         onMessageStored: expect.any(Function),
         replyBlocks: WHATSAPP_REPLY_BLOCKS,
+        replyMarkdown: WHATSAPP_REPLY_MARKDOWN,
       });
       expect(persistence.messageLogs.get("wamid-photo-1")?.status).toBe("replied");
     });
@@ -1197,6 +1201,7 @@ describe("WhatsAppMessageHandler", () => {
           personKey: { id: "14155551234" },
           onMessageStored: expect.any(Function),
           replyBlocks: WHATSAPP_REPLY_BLOCKS,
+          replyMarkdown: WHATSAPP_REPLY_MARKDOWN,
         });
         expect(client.sendTextMessage).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({ text: "Lovely place." }));
         expect(persistence.messageLogs.get("wamid-text-1")?.status).toBe("replied");

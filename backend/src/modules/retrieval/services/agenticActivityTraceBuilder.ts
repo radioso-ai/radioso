@@ -11,6 +11,7 @@ import type {
   ActivityTrace,
   AgenticTraceSummary,
 } from "../domain/retrievalPipelineTypes.js";
+import type { AnswerLayout } from "../domain/answerLayout.js";
 
 const AGENT_STAGE_KIND = "agent_tool_call";
 
@@ -25,7 +26,7 @@ interface PendingCall {
   rationaleHint: string | null;
 }
 
-export interface AgenticTraceInput {
+interface AgenticTraceInput {
   events: ReadonlyArray<AgentTraceEvent>;
   runResult: AgentRunResult;
   selectedChunkIds: ReadonlyArray<string>;
@@ -224,5 +225,31 @@ export const buildAgenticActivityTrace = (input: AgenticTraceInput): ActivityTra
     summary: {
       agentic: summaryAgentic,
     },
+  };
+};
+
+/**
+ * The agent's trace followed by the assembly of the answer prompt its chunks fed, with the layout
+ * that prompt gave the answer, as the deterministic pipeline records its own prompt assembly.
+ */
+export const withPromptAssemblyStage = (
+  trace: ActivityTrace,
+  prompt: { answerLayout: AnswerLayout; citationCount: number },
+): ActivityTrace => {
+  const stage: ActivityStage = {
+    stageId: "prompt",
+    kind: "prompt_assembly",
+    label: "Prompt assembly",
+    status: "applied",
+    settings: { answerLayout: prompt.answerLayout },
+    metrics: { citationCount: prompt.citationCount },
+  };
+  const previous = trace.stages.at(-1);
+  return {
+    ...trace,
+    stages: [...trace.stages, stage],
+    links: previous
+      ? [...trace.links, { fromStageId: previous.stageId, toStageId: stage.stageId, kind: "sequence" }]
+      : trace.links,
   };
 };

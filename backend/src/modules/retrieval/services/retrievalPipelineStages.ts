@@ -36,6 +36,11 @@ export interface RetrievalPipelineRequest {
   responseLanguage?: string;
   /** The caller hears the answer rather than reads it, so it is laid out for speech. */
   spokenReply?: boolean;
+  /**
+   * Whether the reader's channel draws Markdown tables. False where it shows a table's pipes as
+   * text, and a procedure then gives its table rows as lines. Drawn when absent.
+   */
+  markdownTables?: boolean;
   metadataFilter?: Record<string, unknown>;
   documentScope?: string[];
   sourceScope?: RetrievalSourceScope;

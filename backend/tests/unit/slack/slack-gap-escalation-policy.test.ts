@@ -385,6 +385,14 @@ describe("Slack gap escalation policy", () => {
     }));
   });
 
+  it("declares that Slack draws no Markdown tables, so a reply gives table rows as lines", async () => {
+    const { chat, handler } = makeHandler({ outcome: "answered", answer: "reply" });
+
+    await handler.handleMessageIm(event);
+
+    expect(chat.answer).toHaveBeenCalledWith(expect.objectContaining({ replyMarkdown: { tables: false } }));
+  });
+
   it("splits long direct Slack replies into bounded messages", async () => {
     const { handler, posted } = makeHandler({
       outcome: "answered",

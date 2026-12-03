@@ -171,7 +171,14 @@ stores the message under one (Test Chat does), and a fresh id otherwise.
   channel, on `MessageRepository`: `OperatorReplySpeechClaims`.
   `ChatSessionPreparer` reads the same predicate into the retrieval request's
   `spokenReply`, so the grounded answer prompt takes the spoken layout
-  (`retrieval/answer-layout-spoken.md`) whatever the question's shape.
+  (`retrieval/answer-layout-spoken.md`) whatever the question's shape. It
+  reads the turn's `clientContextCapabilities["reply.markdown"]` into the
+  request's `markdownTables` the same way: a channel that shows a table's pipes
+  as text declares `{ tables: false }`, and a procedure then gives its table
+  rows as lines. Only connectors declare it (`ConnectorChatPort.answer` and
+  `respond` take `replyMarkdown`; Slack, WhatsApp, and email declare no
+  tables), and `ChatService.review` carries it into the review turn; a turn
+  that declares nothing draws tables.
   `claimPendingOperatorReplies` claims and reads the conversation's pending
   teammate replies, oldest first, in one UPDATE ... RETURNING (`claimed`,
   with `claimedAt` and `claimTurnId`); `markOperatorRepliesSpoken`,

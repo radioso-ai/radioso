@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   answerLayoutFor,
+  answerShapeApplies,
   buildRetrievalAnswerSkillDiagnostic,
   selectRetrievalAnswerShape,
   type RetrievalAnswerShapeSelection,
@@ -279,6 +280,14 @@ describe("retrieval shape resolver", () => {
       expect(answerLayoutFor(selectRetrievalAnswerShape({ query: "question" }).resolvedRun, {})).toBe("written");
     });
 
+    it("gives a procedure's table rows as lines on a channel that draws no tables", () => {
+      expect(answerLayoutFor(selectionFor("policy_answer").resolvedRun, { markdownTables: false })).toBe("procedure_without_tables");
+      expect(answerLayoutFor(selectionFor("policy_answer").resolvedRun, { markdownTables: true })).toBe("procedure");
+      // The written layout draws no tables anywhere, so the channel leaves it as it is.
+      expect(answerLayoutFor(selectionFor("definition_lookup").resolvedRun, { markdownTables: false })).toBe("written");
+      expect(answerLayoutFor(selectionFor("policy_answer").resolvedRun, { spokenReply: true, markdownTables: false })).toBe("spoken");
+    });
+
     it("lays a spoken reply out for listening whatever the question's shape", () => {
       expect(answerLayoutFor(selectionFor("policy_answer").resolvedRun, { spokenReply: true })).toBe("spoken");
       expect(answerLayoutFor(selectionFor("definition_lookup").resolvedRun, { spokenReply: true })).toBe("spoken");
@@ -295,6 +304,22 @@ describe("retrieval shape resolver", () => {
       };
 
       expect(answerLayoutFor(unknownLayoutRun, { spokenReply: false })).toBe("written");
+    });
+  });
+
+  describe("where the question's shape shapes the answer", () => {
+    // One gate for the deterministic and the agentic pipeline, so a path never takes a layout on
+    // one pipeline and the written layout on the other.
+    it.each(["assistant_retrieval", "retrieval_answer", "mcp_grounded_answer"] as const)("on the %s path", (path) => {
+      expect(answerShapeApplies({ surface: "assistant", path, retrievalInvoked: true })).toBe(true);
+    });
+
+    it.each(["assistant_direct", "retrieval_search"] as const)("not on the %s path", (path) => {
+      expect(answerShapeApplies({ surface: "assistant", path, retrievalInvoked: false })).toBe(false);
+    });
+
+    it("not on a run that states no path", () => {
+      expect(answerShapeApplies(undefined)).toBe(false);
     });
   });
 });

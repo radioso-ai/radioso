@@ -107,3 +107,34 @@ describe("ChatSessionPreparer spoken replies", () => {
     expect(interpreted.at(-1)?.spokenReply).toBe(false);
   });
 });
+
+// A channel that shows a Markdown table's pipes as text declares so on the turn, and retrieval then
+// gives a procedure's table rows as lines.
+describe("ChatSessionPreparer reply tables", () => {
+  it("asks retrieval for no tables when the channel draws none", async () => {
+    const { preparer, agent, interpreted } = await setup();
+
+    await preparer.prepare({
+      workspaceId: "ws-1",
+      agentId: agent.id,
+      query: "Which setting does a retrofit take?",
+      sourceChannel: "whatsapp",
+      clientContextCapabilities: { "reply.markdown": { tables: false } },
+    });
+
+    expect(interpreted.at(-1)?.markdownTables).toBe(false);
+  });
+
+  it("draws tables for a client that declares nothing", async () => {
+    const { preparer, agent, interpreted } = await setup();
+
+    await preparer.prepare({
+      workspaceId: "ws-1",
+      agentId: agent.id,
+      query: "Which setting does a retrofit take?",
+      chatSessionId: "web-session",
+    });
+
+    expect(interpreted.at(-1)?.markdownTables).toBe(true);
+  });
+});

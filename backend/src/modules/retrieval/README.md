@@ -129,16 +129,25 @@ imports from `services/` or `infra/`.
 - Context and prompt shape: `contextSelectionStage.ts`,
   `promptAssemblyStage.ts`, `promptBuilder.ts`. `promptBuilder.ts` renders the
   answer's layout (`domain/answerLayout.ts`) from
-  `prompts/retrieval/answer-layout-<layout>.md`. The question's shape picks a
-  written layout through the `retrieval.answer` skill's `prompt_assembly`
-  clause `answerLayout` (`answerLayoutFor` in `retrievalShapeResolver.ts`): the
-  `policy_answer` shape takes `procedure`, one line per step or per case with
-  every identifier and setting the findings give for the asked case and a
-  compact table when the question spans several rows of one, and every other
-  shape takes `written`. A request that sets `spokenReply` takes `spoken`
-  whatever its shape. The agentic pipeline picks its layout the same way. The
-  prompt-assembly trace stage records the layout as `settings.answerLayout`,
-  and its span as `retrieval.assembly.answer_layout`.
+  `prompts/retrieval/answer-layout-<layout>.md` (`_` becomes `-`). The
+  question's shape picks a written layout through the `retrieval.answer`
+  skill's `prompt_assembly` clause `answerLayout` (`answerLayoutFor` in
+  `retrievalShapeResolver.ts`): the `policy_answer` shape takes `procedure`,
+  one line per step or per case with every identifier and setting the findings
+  give for the asked case or step, a compact table when the question spans
+  several rows of one, and the written layout's rule for three or more other
+  parallel items; every other shape takes `written`. A request that sets
+  `markdownTables: false`, for a channel that shows a table's pipes as text,
+  takes `procedure_without_tables` in place of `procedure`, which gives each
+  table row its own line. A request that sets `spokenReply` takes `spoken`
+  whatever its shape. Shape selection runs only on the paths
+  `answerShapeApplies` names (`assistant_retrieval`, `retrieval_answer`,
+  `mcp_grounded_answer`); elsewhere the answer takes `written`. The
+  deterministic and the agentic pipeline read the same gate and pick their
+  layout the same way. The prompt-assembly trace stage records the layout as
+  `settings.answerLayout` on both pipelines (the agentic trace ends with that
+  stage after the agent's steps), and the deterministic span as
+  `retrieval.assembly.answer_layout`.
   `domain/answerCandidatePool.ts`
   holds the one answer-candidate pool size formula (raised by `rerankTopK`,
   floored by the answer's passage target, `finalContextTopK` or

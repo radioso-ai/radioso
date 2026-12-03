@@ -189,6 +189,16 @@ describe("ChatService.review", () => {
     expect(harness.gatewayHistories).toEqual([2]);
   });
 
+  it("lays the draft out for what its channel draws: a channel without tables gets table rows as lines", async () => {
+    const harness = await reviewServiceHarness();
+
+    draftOf(await harness.review({ clientContextCapabilities: { "reply.markdown": { tables: false } } }));
+    expect(harness.retrievalRequests.at(-1)?.markdownTables).toBe(false);
+
+    draftOf(await harness.review());
+    expect(harness.retrievalRequests.at(-1)?.markdownTables).toBe(true);
+  });
+
   it("reserves usage as a conversation reply on the conversation's channel and commits it", async () => {
     const harness = await reviewServiceHarness();
 

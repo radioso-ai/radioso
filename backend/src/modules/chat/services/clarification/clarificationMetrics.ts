@@ -29,6 +29,7 @@ export type ClarificationMetricReason =
   | "label_fallback"
   | "compatible_facets"
   | "redundant_sources"
+  | "closest_match_outside_readings"
   | "phrasing_fallback";
 
 const METRIC_REASONS: ReadonlySet<ClarificationMetricReason> = new Set([
@@ -43,6 +44,7 @@ const METRIC_REASONS: ReadonlySet<ClarificationMetricReason> = new Set([
   "label_fallback",
   "compatible_facets",
   "redundant_sources",
+  "closest_match_outside_readings",
   "phrasing_fallback",
 ]);
 
@@ -57,8 +59,8 @@ const asMetricReason = (
 /**
  * Maps a clarification trace stage's `decision`/`reason` outputs to the bounded
  * metric shape. Returns `null` for stages that are not ask-rate relevant (e.g. a
- * plain `none` skip with no compatible-facet reason). Pure so it is unit-testable
- * away from the trace plumbing.
+ * plain `none` skip with no reason for answering over every reading). Pure so it
+ * is unit-testable away from the trace plumbing.
  */
 export const clarificationDecisionMetric = (
   decision: string,
@@ -75,6 +77,7 @@ export const clarificationDecisionMetric = (
       return { decision: "suppressed", reason: asMetricReason(reason, "suppressed") };
     case "none":
       return reason === "compatible_facets" || reason === "redundant_sources"
+        || reason === "closest_match_outside_readings"
         ? { decision: "not_clarified", reason }
         : null;
     default:

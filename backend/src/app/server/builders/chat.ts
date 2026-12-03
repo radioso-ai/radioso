@@ -240,11 +240,11 @@ export const buildChatServices = (input: {
   const retrievalSenseAnswerFirstAskMargin = 0.01;
   const retrievalSensePolicy: RetrievalSensePolicy = {
     minGroupShare: 0.3,
-    // Euclidean centroid distance over involved chunk embeddings. The value is
-    // intentionally conservative for v1 fixtures: it filters near-duplicate
-    // document groups while allowing clearly distinct senses to label once.
+    // Euclidean centroid distance over chunk embeddings; conservatively filters near-duplicate groups.
     separationThreshold: 0.4,
     maxOptions: 4,
+    // Cosine similarity to the query; a smaller lead is a near-tie that fusion order can flip.
+    closestMatchLead: 0.05,
   };
   const directiveMatchGatewayFactory = input.composition.directiveMatchGatewayFactory ??
     new ContextualDirectiveMatchGatewayFactory(

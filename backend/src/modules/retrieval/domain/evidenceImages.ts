@@ -68,7 +68,8 @@ const byPosition = (left: StoredDocumentImageRef, right: StoredDocumentImageRef)
 /**
  * Which stored images each evidence item carries. A document's primary image rides once, on the
  * first item of that document; a site banner is never one, so the next primary stands in. An
- * inline image rides on the item whose chunk it is anchored to. Items keep the evidence order, and
+ * inline image rides on the cited chunk the reader found it by (its anchor, or a chunk its figure's
+ * reading continues into). Items keep the evidence order, and
  * an item without images is left out.
  */
 export const assignEvidenceImages = (
@@ -88,7 +89,7 @@ export const assignEvidenceImages = (
     seenDocuments.add(context.documentId);
     const primary = firstOfDocument ? primaryByDocument.get(context.documentId) : undefined;
     const inline = sorted.filter((row) =>
-      row.role === "inline" && row.documentId === context.documentId && row.chunkId === context.chunkId);
+      row.role === "inline" && row.documentId === context.documentId && row.citedChunkId === context.chunkId);
     const images = [...(primary ? [primary] : []), ...inline]
       .slice(0, EVIDENCE_IMAGES_PER_ITEM)
       .map(toEvidenceImage);

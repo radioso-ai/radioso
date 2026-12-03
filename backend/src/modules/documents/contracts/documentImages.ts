@@ -29,6 +29,12 @@ export interface StoredDocumentImageRef {
   documentId: string;
   /** The chunk an inline image is anchored to; null for a primary image or an unanchored one. */
   chunkId: string | null;
+  /**
+   * For an inline image read for evidence: the cited chunk it was found by. Of the chunk it is
+   * anchored to and every cited chunk of its document whose figure keys name it, that is the one
+   * that comes first in the order `chunkIds` was given in. Null for a primary image.
+   */
+  citedChunkId: string | null;
   role: DocumentImageRole;
   /** Order within the document. */
   position: number;
@@ -49,8 +55,9 @@ export interface StoredDocumentImageRef {
 export interface DocumentImageEvidenceReader {
   /**
    * The workspace's stored images that belong to the evidence: the primary images of
-   * `documentIds` and the inline images anchored to `chunkIds`. Pending images are never
-   * returned.
+   * `documentIds` and the inline images of `chunkIds`: those anchored to a cited chunk, and those
+   * whose figure's reading a cited chunk of the same document covers. `chunkIds` is in evidence
+   * order. An image is returned once, named for one cited chunk. Pending images are never returned.
    */
   listStoredForEvidence(input: {
     workspaceId: string;

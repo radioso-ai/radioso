@@ -83,7 +83,8 @@ imports from `services/` or `infra/`.
 - `domain/evidenceImages.ts` and `services/evidenceImageAttacher.ts` (exported
   through `public.ts`): which stored images each evidence item of an answer
   carries. A document's primary image rides once, on its first item; an inline
-  image rides on the item whose chunk it is anchored to; at most three per item.
+  image rides on the first cited item, in evidence order, among its anchor chunk and
+  the chunks its figure's reading covers; at most three per item.
   Items are numbered as the answer prompt numbers its Results, and carry the
   document's title and http(s) address. The attacher reads the rows once per turn
   through the documents' `DocumentImageEvidenceReader`, which composition binds.

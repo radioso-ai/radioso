@@ -134,8 +134,9 @@ imports from `services/` or `infra/`.
   holds the one answer-candidate pool size formula (raised by `rerankTopK`,
   floored by the answer's passage target, `finalContextTopK` or
   `temporal.dateRangeListingContextTopK` for a range answer, and capped by
-  `RETRIEVAL_BEHAVIOR.rerank.candidateLimit`), `keepSemanticBest` (see The
-  closest semantic matches keep their place below), and `answerDocumentKey`, the
+  `RETRIEVAL_BEHAVIOR.rerank.candidateLimit`), `semanticBestOf` and
+  `keepSemanticBest` (see The closest semantic matches keep their place below), and
+  `answerDocumentKey`, the
   document a passage counts against; `promptContextSelectorService.ts`
   then caps the final prompt at `finalContextTopK` passages (a range answer's
   quotas allow up to `temporal.dateRangeListingContextTopK`),
@@ -219,22 +220,27 @@ semantic and lexical candidates are merged.
 A `lexicalBias: "preferred"` shape (`definition_lookup`) sorts every all-terms lexical
 hit ahead of every candidate without one, by `lexicalScore`. A short subject term that
 holds on many chunks of one long document (a manual's contents pages) would then fill
-the answer pool with hits semantic search never found, ahead of the section that
-answers. `candidatePreparationStage.ts` therefore passes the ranked order, after the
-shape's ordering and before temporal placement and `mergedCandidateCap`, through
-`keepSemanticBest` (`domain/answerCandidatePool.ts`): the
-`RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer` (3) candidates with the highest
-`semanticScore` stay within the first `finalContextTopK` places. One ranked past them
-moves up to the end of that span; the candidates it displaces follow right after it, and
-every other candidate keeps its order. A rare name's lexical hit still leads.
+the answer with hits semantic search never found, ahead of the section that answers.
+Two steps keep the `RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer` (3) candidates
+with the highest `semanticScore` (`semanticBestOf`, `domain/answerCandidatePool.ts`) in
+the answer of such a shape:
 
-Those places are inside every answer pool (`answerCandidatePoolSize` never goes below
-`finalContextTopK`). A lexical-preferred shape keeps the prepared order for the prompt,
-so the matches reach the answer; elsewhere the reranker, or the fused-score order when
-reranking is off, orders the pool before the prompt takes its passages. An upcoming
-listing's lead-placed temporal candidates still come first. The candidate preparation
-trace stage reports `semanticBestLiftedCount`, and its span
-`retrieval.candidates.semantic_best_lifted.count`.
+- **Answer pool.** `candidatePreparationStage.ts` passes the final ranked order, after
+  temporal placement and before `mergedCandidateCap`, through `keepSemanticBest`: those
+  candidates stay within the first `finalContextTopK` places, which every answer pool
+  holds (`answerCandidatePoolSize` never goes below `finalContextTopK`). One ranked past
+  them moves up to the end of that span; the candidates it displaces follow right after
+  it, and every other candidate keeps its order. A rare name's lexical hit still leads.
+- **Prompt.** `contextSelectionStage.ts` selects them first through
+  `PromptContextSelectorService.selectInStages`, out of the same token budget and
+  per-document counts, then fills the rest of the prompt from the pool. Without that
+  room, other documents' first passages, taken before any document's second, or a token
+  budget spent on earlier passages could leave them out. The selected passages then
+  keep the pool's order in the prompt.
+
+Every other shape keeps its own order, operator boost rules included. The candidate
+preparation trace stage reports `semanticBestLiftedCount`, the candidates moved up in
+the final order, and its span `retrieval.candidates.semantic_best_lifted.count`.
 
 ### Two lexical gates
 

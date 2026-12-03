@@ -17,7 +17,7 @@ import {
 import type { RetrievedCandidate, TriggerBackoffDecision } from "../domain/retrievalPipelineTypes.js";
 import { isSomeTermsLexicalMatch, type RetrievedChunk } from "../domain/vectorSearch.js";
 import type { RetrievalMetadataRule } from "../../settings/contracts/retrieval.js";
-import { getContextSelectionClauses } from "./retrievalShapeResolver.js";
+import { prefersLexicalMatches } from "./retrievalShapeResolver.js";
 import {
   getCandidateFusedScore,
   hasUsefulCandidateEvidence,
@@ -145,14 +145,7 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
       today,
       dateRange: input.temporalDateRange,
     });
-    // The question's closest semantic matches stay within the answer's reach whatever the
-    // shape's ordering. Temporal placement below still leads an upcoming listing with its
-    // soonest events.
-    const semanticBest = keepSemanticBest(this.applyResolvedCandidateOrdering(input, boostedCandidates), {
-      count: RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer,
-      within: RETRIEVAL_BEHAVIOR.finalContextTopK,
-    });
-    const orderedCandidates = semanticBest.candidates;
+    const orderedCandidates = this.applyResolvedCandidateOrdering(input, boostedCandidates);
     // Temporal candidates meet the same document scope and metadata rules as every ranked
     // candidate before they are merged or composed. The rules are applied here, not in the
     // lookup query: which match_turn rules hold is decided by trigger analysis and backoff,
@@ -170,11 +163,20 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
       temporalCandidates,
       rankedCandidates: orderedCandidates,
     });
+    // A lexical-preferred shape ranks its term hits first, so the question's closest semantic
+    // matches are kept within the answer pool on the final order, after temporal placement.
+    // Context selection then reserves their room in the prompt.
+    const semanticBest = prefersLexicalMatches(input.shapeSelection?.resolvedRun)
+      ? keepSemanticBest(temporallyMergedCandidates, {
+        count: RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer,
+        within: RETRIEVAL_BEHAVIOR.finalContextTopK,
+      })
+      : { candidates: temporallyMergedCandidates, liftedCount: 0 };
     // Some-terms lexical hits corroborate other evidence. A turn that found nothing else
     // keeps none of them, so it reaches the answer as a turn with no evidence.
-    const supportedCandidates = temporallyMergedCandidates.some(holdsPrimaryEvidence)
+    const supportedCandidates = semanticBest.candidates.some(holdsPrimaryEvidence)
       || (requestedRangeLookup && temporalCandidates.length > 0)
-      ? temporallyMergedCandidates
+      ? semanticBest.candidates
       : [];
     const mergedCandidates = supportedCandidates.slice(0, RETRIEVAL_BEHAVIOR.hybrid.mergedCandidateCap);
     const triggerBackoffApplied = relaxedRuleIds.length > 0;
@@ -224,8 +226,7 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
     input: CandidateRetrievalStageResult,
     candidates: RetrievedCandidate[],
   ): RetrievedCandidate[] {
-    const clauses = getContextSelectionClauses(input.shapeSelection?.resolvedRun);
-    if (clauses.ranking.lexicalBias !== "preferred") {
+    if (!prefersLexicalMatches(input.shapeSelection?.resolvedRun)) {
       return candidates;
     }
 

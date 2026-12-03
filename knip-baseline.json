@@ -241,8 +241,6 @@
   "types|backend/src/modules/retrieval/services/agenticTools/finalizeTool.ts|FinalizeToolDeps",
   "types|backend/src/modules/retrieval/services/metadataRuleFieldReferenceService.ts|WorkspaceSkillConfigSource",
   "types|backend/src/modules/retrieval/services/retrievalAnswerExecutor.ts|RetrievalAnswerExecutorDeps",
-  "types|backend/src/modules/retrieval/services/retrievalShapeResolver.ts|RetrievalAnswerSkillDiagnosticInput",
-  "types|backend/src/modules/retrieval/services/retrievalShapeResolver.ts|RetrievalShapeResolverInput",
   "types|backend/src/modules/retrieval/services/rewritePolicyService.ts|RewriteValidationResult",
   "types|backend/src/modules/retrieval/services/sharedAnswerInstructionBuilder.ts|SharedAnswerInstructionBlocks",
   "types|backend/src/modules/retrieval/services/sharedAnswerInstructionBuilder.ts|SharedAnswerInstructionInput",

@@ -528,6 +528,7 @@ describe("live runner reply block corpus", () => {
       "pdf-figure-answer-only-in-screenshot",
       "pdf-figure-marked-option-over-shown-value",
       "pdf-figure-sparse-table-in-poster",
+      "pdf-figure-diagram-path-to-update",
     ]);
     expect(shared).toHaveLength(
       conversationQualityCases.length

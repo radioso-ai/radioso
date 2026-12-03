@@ -279,7 +279,10 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   boxes; the `DocumentPageReader` port
   (`shared/domain/documentPageReading.ts`, adapter
   `shared/infra/llm/modelDocumentPageReader.ts`, prompt
-  `backend/prompts/ingestion/document-page-reading.md`) reads a page. A model
+  `backend/prompts/ingestion/document-page-reading.md`) reads a page. The prompt
+  asks for tables row by row, a figure's marked option as its field's value, and
+  each line or arrow joining a diagram's labels as one path
+  (`<start> → <next> → <end>`), so a case keeps its link to its action. A model
   that cannot read images skips the stage (`model_cannot_read`).
 - `domain/pageReading/` is pure: page selection and the run plan (a picture
   repeated on 3+ pages or under 200 px on the short side is decoration), the

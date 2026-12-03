@@ -42,6 +42,7 @@ import { propertyFlowRoutine } from "../../fixtures/conversation-quality/routine
 import { replyBlockCases, replyBlockDocuments } from "../../fixtures/conversation-quality/replyBlockCases.js";
 import { pdfFigureCases, pdfFigureDocuments } from "../../fixtures/conversation-quality/pdfFigureCases.js";
 import { sectionedPageCases, sectionedPageDocuments } from "../../fixtures/conversation-quality/sectionedPageCases.js";
+import { specificCaseCases, specificCaseDocuments } from "../../fixtures/conversation-quality/specificCaseCases.js";
 import {
   canonicalAnswerEnvelope,
   conversationQualityChatHarness,
@@ -1436,6 +1437,7 @@ describe("seed fixtures", () => {
       [sectionedPageCases, sectionedPageDocuments],
       [refinementCases, refinementDocuments],
       [pdfFigureCases, pdfFigureDocuments],
+      [specificCaseCases, specificCaseDocuments],
     ] as const) {
       const documentIds = new Set(documents.map((doc) => doc.id));
       for (const evalCase of cases) ownCorpusFor.set(evalCase.id, documentIds);

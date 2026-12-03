@@ -84,10 +84,12 @@ extracts before it picks a condition, so a condition such as "the user provided
 to a held value: with the course held as `2026-10-30/2026-11-01`, "I leave when
 the course ends" fills the departure with `2026-11-01`. The held values sit in a
 `<held_values>` block, each as quoted text cut to 200 characters, an `item` as
-its title, and a sensitive slot by its key alone. The prompt calls that block
-data that may come from the user, a tool, or an item the assistant showed, so an
-instruction written into a search result's title reads as part of the title, and
-a condition on a slot counts only that the slot has a value. After the turn that
+its title, and a sensitive slot by its key alone. The prompt calls held values
+data that may come from the user, a tool, or an item the assistant showed: a
+condition such as "{{slot.country}} is Italy" is judged against what the value
+says, and an instruction written into a search result's title is part of the
+title, never followed and never counted as the user's answer or confirmation.
+After the turn that
 starts the routine, the extraction prompt asks the model to return a held slot
 only when the latest message changes it or accepts a value the assistant
 proposed for it; on the opening turn the held values come from that same

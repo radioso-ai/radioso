@@ -6,13 +6,14 @@
  * and takes the description as its alt text.
  */
 
-const KEY_LENGTH = 16;
+/** How many leading hex digits of a picture's SHA-256 name it in a figure marker. */
+export const FIGURE_KEY_LENGTH = 16;
 
 export const pageMarker = (pageNumber: number): string => `<!-- page ${pageNumber} -->`;
 
 /** The marker opening a figure; `pictureSha256` names the embedded picture it describes, if any. */
 export const figureMarker = (pictureSha256: string | null): string =>
-  pictureSha256 ? `<!-- figure ${pictureSha256.slice(0, KEY_LENGTH)} -->` : "<!-- figure -->";
+  pictureSha256 ? `<!-- figure ${pictureSha256.slice(0, FIGURE_KEY_LENGTH)} -->` : "<!-- figure -->";
 
 const KEYED_FIGURE = /^<!-- figure ([0-9a-f]{16}) -->\n> ([^\n]*)/gm;
 
@@ -36,7 +37,7 @@ export const readFigureAnchors = (storedText: string): Map<string, FigureAnchor>
 
 /** The figure describing an embedded picture, by the SHA-256 its image row is keyed by. */
 export const figureAnchorFor = (anchors: ReadonlyMap<string, FigureAnchor>, pictureSha256: string): FigureAnchor | undefined =>
-  anchors.get(pictureSha256.slice(0, KEY_LENGTH));
+  anchors.get(pictureSha256.slice(0, FIGURE_KEY_LENGTH));
 
 const FIGURE_BLOCK = /^<!-- figure ([0-9a-f]{16}) -->(?:\n>[^\n]*)*/gm;
 

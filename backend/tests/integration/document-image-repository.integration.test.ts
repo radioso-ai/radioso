@@ -163,20 +163,29 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
       expect(rows.map((row) => [row.id, row.chunkId, row.citedChunkId])).toEqual([[figure, first, third]]);
     });
 
-    it("returns the picture once, named for its anchor, when several chunks of the reading are cited", async () => {
+    it("returns the picture once when several chunks of the reading are cited", async () => {
       const figure = await insertFigure(documentId, workspaceId, first);
 
       const rows = await read([third, first]);
 
-      expect(rows.map((row) => [row.id, row.citedChunkId])).toEqual([[figure, first]]);
+      expect(rows.map((row) => row.id)).toEqual([figure]);
     });
 
-    it("names the earliest cited chunk of the reading when the anchor is not cited", async () => {
+    it("names the cited chunk that comes first in evidence order, across the anchor and the reading", async () => {
       const figure = await insertFigure(documentId, workspaceId, first);
 
-      const rows = await read([third, second]);
+      expect((await read([third, second])).map((row) => [row.id, row.citedChunkId])).toEqual([[figure, third]]);
+      expect((await read([second, third])).map((row) => [row.id, row.citedChunkId])).toEqual([[figure, second]]);
+      expect((await read([third, first])).map((row) => [row.id, row.citedChunkId])).toEqual([[figure, third]]);
+      expect((await read([first, third])).map((row) => [row.id, row.citedChunkId])).toEqual([[figure, first]]);
+    });
 
-      expect(rows.map((row) => [row.id, row.citedChunkId])).toEqual([[figure, second]]);
+    it("reads a chunk whose tag named figureKeys as something other than a list as naming no picture", async () => {
+      const tagged = randomUUID();
+      await insertChunk(tagged, documentId, workspaceId, 5, { figureKeys: "harbour" });
+      await insertFigure(documentId, workspaceId, null);
+
+      expect(await read([tagged])).toEqual([]);
     });
 
     it("finds a picture with no anchor through the chunks that name it", async () => {

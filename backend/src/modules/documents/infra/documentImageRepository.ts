@@ -18,6 +18,8 @@ import type {
   StoredDocumentImageRef,
 } from "../contracts/documentImages.js";
 import type { StoredDocumentObject } from "../contracts/storage.js";
+import { FIGURE_KEYS_METADATA_KEY } from "../domain/pageReading/chunkFigureKeys.js";
+import { FIGURE_KEY_LENGTH } from "../domain/pageReading/figureMarkers.js";
 import { hasPendingKeptImage, listedImageStatuses } from "../domain/documentImageCandidates.js";
 
 const isRendition = (value: unknown): value is Record<string, unknown> & { width: number; bucket: string; objectPath: string; sizeBytes: number } => {
@@ -61,23 +63,64 @@ const sharedDocumentCount = (limit: number) => sql<number>`CASE WHEN image.statu
 ) ELSE 0 END`.as("shared_document_count");
 
 /**
- * The cited chunk an inline `image` is found by: the chunk it is anchored to when that is cited,
- * else the first cited chunk of its document whose figure keys name the picture. Null when
- * neither holds.
+ * The stored images an answer's evidence carries, as `(id, cited_chunk_id)`: the primary images
+ * of the cited documents, and each inline image found through a cited chunk, either the chunk it
+ * is anchored to or a chunk whose figure keys name it. An inline image is found once, by the cited
+ * chunk that comes first in evidence order (`chunkIds` is in that order). Both inline paths start
+ * from the cited chunks, so the read is bounded by the cited documents, never by the workspace.
  */
-const citedChunkOf = (chunkIds: readonly string[]) => sql<string | null>`COALESCE(
-  CASE WHEN image.chunk_id = ANY(${[...chunkIds]}::uuid[]) THEN image.chunk_id END,
-  (
-    SELECT cited.id
-    FROM chunks AS cited
-    WHERE cited.workspace_id = image.workspace_id
-      AND cited.document_id = image.document_id
-      AND cited.id = ANY(${[...chunkIds]}::uuid[])
-      AND jsonb_exists(cited.metadata -> 'figureKeys', left(image.sha256, 16))
-    ORDER BY cited.chunk_index
-    LIMIT 1
-  )
-)`;
+const evidenceImagePicks = (input: { workspaceId: string; documentIds: readonly string[]; chunkIds: readonly string[] }) => {
+  const documents = [...input.documentIds];
+  const chunks = [...input.chunkIds];
+  const parts = [
+    ...(documents.length > 0
+      ? [sql`(
+        SELECT primary_image.id, NULL::uuid AS cited_chunk_id
+        FROM document_images AS primary_image
+        WHERE primary_image.workspace_id = ${input.workspaceId}
+          AND primary_image.role = 'primary'
+          AND primary_image.status = 'stored'
+          AND primary_image.document_id = ANY(${documents}::uuid[])
+      )`]
+      : []),
+    ...(chunks.length > 0
+      ? [sql`(
+        SELECT DISTINCT ON (found.image_id) found.image_id AS id, found.chunk_id AS cited_chunk_id
+        FROM (
+          SELECT anchored.id AS image_id, anchored.chunk_id, array_position(${chunks}::uuid[], anchored.chunk_id) AS evidence_order
+          FROM document_images AS anchored
+          WHERE anchored.workspace_id = ${input.workspaceId}
+            AND anchored.role = 'inline'
+            AND anchored.status = 'stored'
+            AND anchored.document_id IS NOT NULL
+            AND anchored.chunk_id = ANY(${chunks}::uuid[])
+          UNION ALL
+          SELECT named.id, figure_keys.chunk_id, figure_keys.evidence_order
+          FROM (
+            SELECT cited.id AS chunk_id,
+                   cited.document_id,
+                   array_position(${chunks}::uuid[], cited.id) AS evidence_order,
+                   jsonb_array_elements_text(
+                     CASE WHEN jsonb_typeof(cited.metadata -> ${FIGURE_KEYS_METADATA_KEY}::text) = 'array'
+                       THEN cited.metadata -> ${FIGURE_KEYS_METADATA_KEY}::text ELSE '[]'::jsonb END
+                   ) AS figure_key
+            FROM chunks AS cited
+            WHERE cited.workspace_id = ${input.workspaceId}
+              AND cited.id = ANY(${chunks}::uuid[])
+          ) AS figure_keys
+          JOIN document_images AS named
+            ON named.document_id = figure_keys.document_id
+           AND left(named.sha256, ${sql.lit(FIGURE_KEY_LENGTH)}) = figure_keys.figure_key
+          WHERE named.workspace_id = ${input.workspaceId}
+            AND named.role = 'inline'
+            AND named.status = 'stored'
+        ) AS found
+        ORDER BY found.image_id, found.evidence_order
+      )`]
+      : []),
+  ];
+  return sql<{ id: string; cited_chunk_id: string | null }>`(${sql.join(parts, sql` UNION ALL `)})`;
+};
 
 const isRole = (value: string): value is DocumentImageRole => value === "primary" || value === "inline";
 const isStatus = (value: string): value is DocumentImageStatus => value === "pending" || value === "stored" || value === "skipped";
@@ -108,21 +151,9 @@ export class DocumentImageRepository implements
     }
     const rows = await this.db
       .selectFrom("document_images as image")
-      .select(["image.id", "image.document_id", "image.chunk_id", "image.role", "image.position", "image.alt", "image.caption", "image.width", "image.height", "image.sha256"])
+      .innerJoin(evidenceImagePicks(input).as("pick"), "pick.id", "image.id")
+      .select(["image.id", "image.document_id", "image.chunk_id", "image.role", "image.position", "image.alt", "image.caption", "image.width", "image.height", "image.sha256", "pick.cited_chunk_id"])
       .select(sharedDocumentCount(input.sharedDocumentCountLimit))
-      .select(input.chunkIds.length > 0
-        ? sql<string | null>`CASE WHEN image.role = 'inline' THEN ${citedChunkOf(input.chunkIds)} END`.as("cited_chunk_id")
-        : sql<string | null>`NULL`.as("cited_chunk_id"))
-      .where("image.workspace_id", "=", input.workspaceId)
-      .where("image.status", "=", "stored")
-      .where((eb) => eb.or([
-        ...(input.documentIds.length > 0
-          ? [eb.and([eb("image.role", "=", "primary"), eb("image.document_id", "in", [...input.documentIds])])]
-          : []),
-        ...(input.chunkIds.length > 0
-          ? [eb.and([eb("image.role", "=", "inline"), eb("image.document_id", "is not", null), eb(citedChunkOf(input.chunkIds), "is not", null)])]
-          : []),
-      ]))
       .orderBy("image.document_id")
       .orderBy("image.position")
       .execute();

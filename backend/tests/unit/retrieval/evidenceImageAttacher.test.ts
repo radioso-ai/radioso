@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { StoredDocumentImageRef } from "../../../src/modules/documents/contracts/index.js";
+import type { DocumentImageEvidenceReader, StoredDocumentImageRef } from "../../../src/modules/documents/contracts/index.js";
 import { EvidenceImageAttacher, type EvidenceContext } from "../../../src/modules/retrieval/public.js";
 
 const context = (documentId: string, chunkId: string, title: string, sourceUrl?: string): EvidenceContext => ({
@@ -25,7 +25,7 @@ const image = (overrides: Partial<StoredDocumentImageRef> & Pick<StoredDocumentI
 });
 
 const attacherReading = (rows: StoredDocumentImageRef[]) => {
-  const listStoredForEvidence = vi.fn(async () => rows);
+  const listStoredForEvidence = vi.fn(async (_input: Parameters<DocumentImageEvidenceReader["listStoredForEvidence"]>[0]) => rows);
   return { attacher: new EvidenceImageAttacher({ listStoredForEvidence }), listStoredForEvidence };
 };
 
@@ -60,6 +60,18 @@ describe("EvidenceImageAttacher", () => {
     ]);
 
     expect(items.map((item) => [item.resultNumber, item.images.map((entry) => entry.imageId)])).toEqual([[2, ["img-figure"]]]);
+  });
+
+  it("hands the reader the chunk ids in evidence order, which decides the chunk a figure's picture rides on", async () => {
+    const { attacher, listStoredForEvidence } = attacherReading([]);
+
+    await attacher.attach("workspace-1", [
+      context("doc-1", "chunk-6", "Controller Manual"),
+      context("doc-2", "chunk-2", "Trail Maps"),
+      context("doc-1", "chunk-4", "Controller Manual"),
+    ]);
+
+    expect(listStoredForEvidence.mock.calls[0]?.[0].chunkIds).toEqual(["chunk-6", "chunk-2", "chunk-4"]);
   });
 
   it("reads nothing for empty evidence", async () => {

@@ -147,14 +147,14 @@ Files already past the limit are recorded in `file-size-baseline.json` with thei
 
 Two rules from `AGENTS.md` are tracked by `backend/scripts/checkArchitectureRatchet.mjs` instead, because existing code breaks them:
 
-- **Modules form no import cycles.** Imports from one module's files into another's are collapsed to module-to-module edges (`chat -> retrieval`), and any edge that lies on a cycle is a finding. Dependency direction only means something when the module graph is acyclic. An import into `src/db` counts as well: the repositories there import module types and code back, so the check follows a module file's import through `src/db`'s own imports to the module files they reach, and records an edge between the two modules. Each repository is followed on its own, so two modules that use unrelated repositories stay unrelated.
+- **Modules form no import cycles.** Imports from one module's files into another's are collapsed to module-to-module edges (`chat -> retrieval`), and any edge that lies on a cycle is a finding. Dependency direction only means something when the module graph is acyclic. An import into `src/db` counts as well: the repositories there import module types and code back, so the check follows a module file's import through the `src/db` and `src/shared` files it leads to, up to the module files they reach, and records an edge between the two modules. Each repository is followed on its own, so two modules that use unrelated repositories stay unrelated. A module's own import of `src/shared` is left to the direction rule below, which reports every `src/shared` file that imports a module.
 - **Dependencies point down.** `src/modules` never imports `src/app` (`no-module-imports-app`), and `src/shared` imports neither `src/modules` (`no-shared-imports-modules`) nor `src/app` (`no-shared-imports-app`). A finding is keyed by the importing area and the imported file — `modules/auth -> src/app/config/env.ts` — so splitting or moving a file inside its module keeps its baselined entry.
 
 Type-only imports count for both, the same as for the boundary rules.
 
 Today's findings are recorded in `backend/scripts/architectureRatchetBaseline.json`, and the ratchet works like the file-size one: a finding outside the baseline fails, a baseline entry that no longer occurs fails until you re-record with `pnpm run lint:architecture:baseline`, and `--update` refuses to add entries unless you pass `--allow-growth`.
 
-A failure names the edge and the path that closes the cycle. An edge that runs through `src/db` names its files on the line below it, from the importing module file to the module file the repository imports, and a step of the closing path that runs through `src/db` names its repositories in brackets:
+A failure names the edge and the path that closes the cycle. An edge that runs through `src/db` lists its file chain on the line below it, from the importing module file to the module file it reaches. A step of the closing path that runs through `src/db` lists, in brackets, every `src/db` and `src/shared` file on its chain:
 
 ```text
 ✖ New module edges inside an import cycle:

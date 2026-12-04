@@ -2,7 +2,10 @@ export type CruiseResult = {
   modules: Array<{ source: string; dependencies: Array<{ resolved: string }> }>;
 };
 
-/** `via`, on an edge with no direct import: the file chain from the importing module file through `src/db`. */
+/**
+ * `via`, on an edge with no direct import: the file chain from the importing module file through
+ * `src/db` (and any `src/shared` files it imports) to the imported module file.
+ */
 export type ModuleEdge = { from: string; to: string; via?: string[] };
 
 export type CyclicModuleEdge = { key: string; closedBy: string[] };
@@ -14,6 +17,7 @@ export type ArchitectureBaseline = {
   violations: RatchetedViolations;
 };
 
+/** `closedBy`: the module path back that closes a cycle; absent on direction findings and baseline entries. */
 export type RatchetEntry = { kind: string; key: string; closedBy?: string[] };
 
 export type DirectionRule = { name: string; from: RegExp; to: RegExp; remedy: string };

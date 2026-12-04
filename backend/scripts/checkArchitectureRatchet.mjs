@@ -16,9 +16,11 @@
  * cycle, which shifts whenever an unrelated import creates a shorter path through the same
  * files. A module edge is an import from one module's files into another's, either direct or
  * through `src/db`: repositories there are imported by modules and import module types back, so
- * a module file's import into `src/db` is followed through db-internal imports to the module
- * files it reaches. Each repository is followed on its own; treating `src/db` as one node would
- * join every module that uses any repository to every module any repository imports.
+ * a module file's import into `src/db` is followed through the `src/db` and `src/shared` files it
+ * imports to the module files they reach. Each repository is followed on its own; treating
+ * `src/db` as one node would join every module that uses any repository to every module any
+ * repository imports. A module's own import of `src/shared` starts no path: a `src/shared` file
+ * that imports a module is already a `no-shared-imports-modules` finding.
  *
  * Direction findings are keyed by the importing area (`modules/auth`, `shared/infra`) and the
  * imported file, so splitting or moving a file inside its module keeps its baselined entry.
@@ -62,6 +64,7 @@ export const DIRECTION_RULES = [
 const MODULE_CYCLE = "module-cycle";
 const MODULE_PATH = /^src\/modules\/([^/]+)\//;
 const DB_PATH = /^src\/db\//;
+const FOLLOWED_FROM_DB = /^src\/(db|shared)\//;
 const IMPORTING_AREA = /^src\/(modules|shared)\/(?:([^/]+)\/)?/;
 
 /** `src/modules/auth/services/x.ts` -> `modules/auth`; `src/shared/infra/llm/y.ts` -> `shared/infra`. */
@@ -76,9 +79,9 @@ const sortedUnique = (values) => [...new Set(values)].sort();
 const moduleOf = (file) => MODULE_PATH.exec(file)?.[1];
 
 /**
- * The module files a `src/db` file reaches by following only `src/db` imports, each with the
- * shortest chain of db files that leads to it. Each repository is followed on its own, so two
- * repositories that share a helper reach only what each of them imports.
+ * The module files a `src/db` file reaches by following only `src/db` and `src/shared` imports,
+ * each with the shortest chain of those files that leads to it. Each repository is followed on
+ * its own, so two repositories that share a helper reach only what each of them imports.
  */
 const moduleFilesReachedFromDb = (dependenciesOf, entry) => {
   const chainTo = new Map([[entry, [entry]]]);
@@ -88,7 +91,7 @@ const moduleFilesReachedFromDb = (dependenciesOf, entry) => {
     const file = queue.shift();
     for (const resolved of dependenciesOf.get(file) ?? []) {
       if (moduleOf(resolved)) reached.push([...chainTo.get(file), resolved]);
-      if (!DB_PATH.test(resolved) || chainTo.has(resolved)) continue;
+      if (!FOLLOWED_FROM_DB.test(resolved) || chainTo.has(resolved)) continue;
       chainTo.set(resolved, [...chainTo.get(file), resolved]);
       queue.push(resolved);
     }
@@ -101,8 +104,9 @@ const shorterChain = (left, right) =>
 
 /**
  * Module-to-module edges. A direct import is an edge; so is an import into `src/db` whose
- * db-internal imports reach another module's file. An edge with no direct import carries `via`:
- * the shortest file chain from the importing module file through `src/db` to the imported one.
+ * `src/db` and `src/shared` imports reach another module's file. An edge with no direct import
+ * carries `via`: the shortest file chain from the importing module file through `src/db` to the
+ * imported one.
  */
 export const moduleEdgesFrom = (cruiseResult) => {
   const dependenciesOf = new Map(
@@ -295,19 +299,23 @@ const runDependencyCruiser = () => {
 
 /**
  * One finding as the failure output prints it. A module edge that runs through `src/db` names its
- * file chain on a second line, and a step of the closing path that does names its db files, so the
- * import to change can be found.
+ * file chain on a second line, and a step of the closing path that does names the `src/db` and
+ * `src/shared` files on it, so the import to change can be found. A module-cycle entry without
+ * `closedBy` prints the edge alone.
  */
 export const describeFinding = ({ kind, key, closedBy }, edges) => {
   if (kind !== MODULE_CYCLE) return `${kind}: ${key}`;
   const viaOf = new Map(edges.map(({ from, to, via }) => [`${from} -> ${to}`, via]));
   const step = (from, to) => {
-    const dbFiles = viaOf.get(`${from} -> ${to}`)?.filter((file) => DB_PATH.test(file));
-    return dbFiles ? ` -[${dbFiles.join(", ")}]-> ` : " -> ";
+    const followedFiles = viaOf.get(`${from} -> ${to}`)?.filter((file) => FOLLOWED_FROM_DB.test(file));
+    return followedFiles ? ` -[${followedFiles.join(", ")}]-> ` : " -> ";
   };
-  const closingPath = closedBy.map((module, index) => (index === 0 ? module : `${step(closedBy[index - 1], module)}${module}`));
+  const closingPath = closedBy?.map((module, index) => (index === 0 ? module : `${step(closedBy[index - 1], module)}${module}`));
   const via = viaOf.get(key);
-  return [`${key}  (closed by ${closingPath.join("")})`, ...(via ? [`    via ${via.join(" -> ")}`] : [])].join("\n");
+  return [
+    closingPath ? `${key}  (closed by ${closingPath.join("")})` : key,
+    ...(via ? [`    via ${via.join(" -> ")}`] : []),
+  ].join("\n");
 };
 
 const run = () => {

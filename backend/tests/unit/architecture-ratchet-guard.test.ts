@@ -104,6 +104,42 @@ describe("moduleEdgesFrom", () => {
       },
     ]);
   });
+
+  it("follows a path into src/db on through the src/shared files it imports", () => {
+    const edges = moduleEdgesFrom(
+      cruise([
+        { source: "src/modules/agents/service.ts", imports: ["src/db/repositories/agentRepository.ts"] },
+        { source: "src/db/repositories/agentRepository.ts", imports: ["src/shared/infra/llm/providerTypes.ts"] },
+        { source: "src/shared/infra/llm/providerTypes.ts", imports: ["src/shared/infra/llm/models.ts"] },
+        { source: "src/shared/infra/llm/models.ts", imports: ["src/modules/embeddingProfiles/contracts/provider.ts"] },
+      ]),
+    );
+
+    expect(edges).toEqual([
+      {
+        from: "agents",
+        to: "embeddingProfiles",
+        via: [
+          "src/modules/agents/service.ts",
+          "src/db/repositories/agentRepository.ts",
+          "src/shared/infra/llm/providerTypes.ts",
+          "src/shared/infra/llm/models.ts",
+          "src/modules/embeddingProfiles/contracts/provider.ts",
+        ],
+      },
+    ]);
+  });
+
+  it("leaves a module's direct import of src/shared to the direction rule", () => {
+    const edges = moduleEdgesFrom(
+      cruise([
+        { source: "src/modules/chat/a.ts", imports: ["src/shared/infra/llm/providerTypes.ts"] },
+        { source: "src/shared/infra/llm/providerTypes.ts", imports: ["src/modules/embeddingProfiles/contracts/provider.ts"] },
+      ]),
+    );
+
+    expect(edges).toEqual([]);
+  });
 });
 
 describe("findCyclicModuleEdges", () => {
@@ -177,6 +213,37 @@ describe("describeFinding", () => {
       describeFinding({ kind: "module-cycle", key: "agentSkills -> agents", closedBy: ["agents", "agentSkills"] }, edges),
     ).toBe(
       "agentSkills -> agents  (closed by agents -[src/db/repositories/agentRevisionRepository.ts, src/db/repositories/agentDraftMutation.ts]-> agentSkills)",
+    );
+  });
+
+  it("names the edge and its files when a module-cycle entry carries no closing path", () => {
+    expect(describeFinding({ kind: "module-cycle", key: "agents -> agentSkills" }, edges)).toBe(
+      [
+        "agents -> agentSkills",
+        "    via src/modules/agents/service.ts -> src/db/repositories/agentRevisionRepository.ts -> src/db/repositories/agentDraftMutation.ts -> src/modules/agentSkills/repository.ts",
+      ].join("\n"),
+    );
+  });
+
+  it("names a closing step through src/shared by its db and shared files", () => {
+    const sharedEdges = [
+      {
+        from: "agents",
+        to: "embeddingProfiles",
+        via: [
+          "src/modules/agents/service.ts",
+          "src/db/repositories/agentRepository.ts",
+          "src/shared/infra/llm/providerTypes.ts",
+          "src/modules/embeddingProfiles/contracts/provider.ts",
+        ],
+      },
+      { from: "embeddingProfiles", to: "agents" },
+    ];
+
+    expect(
+      describeFinding({ kind: "module-cycle", key: "embeddingProfiles -> agents", closedBy: ["agents", "embeddingProfiles"] }, sharedEdges),
+    ).toBe(
+      "embeddingProfiles -> agents  (closed by agents -[src/db/repositories/agentRepository.ts, src/shared/infra/llm/providerTypes.ts]-> embeddingProfiles)",
     );
   });
 

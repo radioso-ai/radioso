@@ -21,6 +21,9 @@ export const openPdf = async (bytes: ArrayBuffer): Promise<PDFDocumentLoadingTas
     cMapUrl: `${PDFJS_ASSETS}/cmaps/`,
     cMapPacked: true,
     standardFontDataUrl: `${PDFJS_ASSETS}/standard_fonts/`,
+    // The dashboard's CSP does not allow compiling WebAssembly, so pdf.js decodes JPEG 2000 and JBIG2
+    // with its plain JavaScript fallbacks, which it finds at `wasmUrl`.
+    useWasm: false,
     wasmUrl: `${PDFJS_ASSETS}/wasm/`,
   })
 }

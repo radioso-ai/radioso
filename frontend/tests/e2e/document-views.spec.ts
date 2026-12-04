@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { installDashboardApiMocks, nowIso, seedDashboardStorage, workspaceKey } from "./dashboard-fixtures";
-import { festivalProgrammePdf, manyPagesPdf } from "./fixtures/sample-pdf";
+import { festivalProgrammePdf, jpxPicturePdf, manyPagesPdf } from "./fixtures/sample-pdf";
 
 // A PDF document opens on the file as uploaded and switches to what the agent reads, page by page.
 // Other documents show what the agent reads only. Pictures sit in one strip that opens a viewer.
@@ -58,6 +58,7 @@ const reading = {
           description: "",
           markdown: "| Walk | Start | Distance |\n| --- | --- | --- |\n| Heron Point | 09:30 | 6 km |\n| Birch Hollow | 11:00 | 9 km |",
         },
+        { kind: "figure", description: "A sketch of the route.", markdown: "Route sketch\nHeron Point\nBirch Hollow\nLake shore" },
       ],
     },
   ],
@@ -134,9 +135,13 @@ test("As read shows each page with its text lines kept, its table, and its pictu
   const lines = await first.getByText("Welcome ........ 1").evaluate((element) => (element as HTMLElement).innerText.split("\n"));
   expect(lines).toEqual(["Contents", "Welcome ........ 1", "Guided walks ........ 2", "Timetable ........ 2"]);
 
-  await expect(second.getByText("Read from the page image")).toBeVisible();
+  await expect(second.getByText("Read from the page image").first()).toBeVisible();
   await expect(second.getByRole("table").getByRole("row")).toHaveCount(3);
   await expect(second.getByRole("cell", { name: "Heron Point" })).toBeVisible();
+
+  // A figure's labels, read line by line from the page image, stay on separate lines.
+  const figureLines = await second.getByText("Route sketch").evaluate((element) => (element as HTMLElement).innerText.split("\n"));
+  expect(figureLines).toEqual(["Route sketch", "Heron Point", "Birch Hollow", "Lake shore"]);
 
   await first.getByRole("button", { name: "Open Lake at dawn full size" }).click();
   await expect(page.getByRole("dialog").getByRole("img", { name: "Lake at dawn" })).toBeVisible();
@@ -235,4 +240,29 @@ test("a long PDF shows every sheet at once and draws only the pages near the rea
   expect(await sheets.last().locator("canvas").evaluate((element: HTMLCanvasElement) => element.width)).toBe(0);
   const drawn = await page.locator("canvas").evaluateAll((canvases) => canvases.filter((element) => (element as HTMLCanvasElement).width > 0).length);
   expect(drawn).toBeLessThan(20);
+});
+
+test("a JPEG 2000 picture in a PDF is decoded without WebAssembly and without a policy violation", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("console", (message) => { if (message.type() === "error" || message.type() === "warning") problems.push(message.text()); });
+  page.on("pageerror", (error) => problems.push(error.message));
+
+  await openDocument(page, pdfDocument, reading, jpxPicturePdf());
+  const canvas = page.getByRole("list", { name: "Pages of the original" }).getByRole("listitem").first().locator("canvas");
+
+  // The picture's strongly red pixels are on the page, so the decoder ran.
+  await expect
+    .poll(() =>
+      canvas.evaluate((element: HTMLCanvasElement) => {
+        const context = element.getContext("2d");
+        if (!context || element.width === 0) return false;
+        const { data } = context.getImageData(0, 0, element.width, element.height);
+        for (let index = 0; index < data.length; index += 4) {
+          if (data[index] > 200 && data[index + 1] < 90 && data[index + 3] === 255) return true;
+        }
+        return false;
+      }),
+    )
+    .toBe(true);
+  expect(problems.filter((text) => /content security policy|csp|wasm|webassembly/i.test(text))).toEqual([]);
 });

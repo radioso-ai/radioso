@@ -5,8 +5,16 @@ interface PdfPageSpec {
   /** Lines of text, each placed with the font size and position it names. */
   text: Array<{ text: string; x: number; y: number; size?: number; bold?: boolean }>
   /** Filled rectangles, for a picture or a table's rules. */
+  /** Draws the JPEG 2000 sample picture in this box. */
+  jpx?: { x: number; y: number; width: number; height: number }
   rects?: Array<{ x: number; y: number; width: number; height: number; fill?: [number, number, number]; stroke?: boolean }>
 }
+
+// A 32x32 JPEG 2000 picture (red and blue quarters on green), made from invented pixels.
+const SAMPLE_JPX = Buffer.from(
+  'AAAADGpQICANCocKAAAAFGZ0eXBqcDIgAAAAAGpwMiAAAAAtanAyaAAAABZpaGRyAAAAIAAAACAAAwcHAAAAAAAPY29scgEAAAAAABAAAACzanAyY/9P/1EALwAAAAAAIAAAACAAAAAAAAAAAAAAACAAAAAgAAAAAAAAAAAAAwcBAQcBAQcBAf9SAAwAAAABAQUEBAAB/1wAE0BASEhQSEhQSEhQSEhQSEhQ/2QAJQABQ3JlYXRlZCBieSBPcGVuSlBFRyB2ZXJzaW9uIDIuNS4y/5AACgAAAAAALAAB/5OAz7AIAJ/feBAC54CAz7AICH+AgICAgICAgICAgID/2Q==',
+  'base64',
+).toString('latin1')
 
 const escapePdfText = (value: string) => value.replace(/[\\()]/g, (char) => `\\${char}`)
 
@@ -16,6 +24,7 @@ const contentStream = (page: PdfPageSpec): string => {
     if (rect.fill) parts.push(`${rect.fill.join(' ')} rg ${rect.x} ${rect.y} ${rect.width} ${rect.height} re f`)
     if (rect.stroke) parts.push(`0.4 0.4 0.4 RG ${rect.x} ${rect.y} ${rect.width} ${rect.height} re S`)
   }
+  if (page.jpx) parts.push(`q ${page.jpx.width} 0 0 ${page.jpx.height} ${page.jpx.x} ${page.jpx.y} cm /Im1 Do Q`)
   parts.push('0 0 0 rg')
   for (const line of page.text) {
     parts.push(`BT /${line.bold ? 'F2' : 'F1'} ${line.size ?? 12} Tf ${line.x} ${line.y} Td (${escapePdfText(line.text)}) Tj ET`)
@@ -25,6 +34,7 @@ const contentStream = (page: PdfPageSpec): string => {
 
 const buildPdf = (pages: PdfPageSpec[], size: [number, number] = [595, 842]): Buffer => {
   const objects: string[] = []
+  const imageObject = 5 + pages.length * 2
   const pageRefs = pages.map((_, index) => `${5 + index * 2} 0 R`)
   objects.push('<< /Type /Catalog /Pages 2 0 R >>')
   objects.push(`<< /Type /Pages /Kids [${pageRefs.join(' ')}] /Count ${pages.length} >>`)
@@ -33,18 +43,20 @@ const buildPdf = (pages: PdfPageSpec[], size: [number, number] = [595, 842]): Bu
   pages.forEach((page, index) => {
     const stream = contentStream(page)
     objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${size[0]} ${size[1]}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + index * 2} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${size[0]} ${size[1]}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Im1 ${imageObject} 0 R >> >> /Contents ${6 + index * 2} 0 R >>`,
     )
-    objects.push(`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`)
+    objects.push(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`)
   })
+
+  objects.push(`<< /Type /XObject /Subtype /Image /Width 32 /Height 32 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /JPXDecode /Length ${SAMPLE_JPX.length} >>\nstream\n${SAMPLE_JPX}\nendstream`)
 
   let body = '%PDF-1.4\n'
   const offsets: number[] = []
   objects.forEach((object, index) => {
-    offsets.push(Buffer.byteLength(body))
+    offsets.push(Buffer.byteLength(body, 'latin1'))
     body += `${index + 1} 0 obj\n${object}\nendobj\n`
   })
-  const xrefAt = Buffer.byteLength(body)
+  const xrefAt = Buffer.byteLength(body, 'latin1')
   body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
   for (const offset of offsets) body += `${String(offset).padStart(10, '0')} 00000 n \n`
   body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`
@@ -91,3 +103,6 @@ export const manyPagesPdf = (pageCount: number): Buffer =>
       text: [{ text: `Trail notes, page ${index + 1}`, x: 60, y: 780, size: 20, bold: true }],
     })),
   )
+
+/** One page that is only a JPEG 2000 picture, to check that pdf.js decodes it without WebAssembly. */
+export const jpxPicturePdf = (): Buffer => buildPdf([{ jpx: { x: 100, y: 300, width: 400, height: 400 }, text: [] }])

@@ -46,7 +46,7 @@ function SectionView({
         <div className="space-y-2 rounded-md border border-border/70 bg-background/60 px-3 py-2">
           <p className="text-xs text-muted-foreground">Read from the page image</p>
           {section.description ? <p>{section.description}</p> : null}
-          {section.markdown ? <MarkdownContent content={section.markdown} variant="document" /> : null}
+          {section.markdown ? <MarkdownContent content={section.markdown} variant="document" keepLineBreaks /> : null}
         </div>
       )
     case 'picture': {

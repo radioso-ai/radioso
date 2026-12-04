@@ -1,7 +1,7 @@
 ---
 title: "Conversational Directives"
 description: "Rules that shape how the assistant behaves per turn by matching conditions, injecting steering instructions, and optionally routing to a skill."
-last_updated: 2026-11-29
+last_updated: 2026-12-03
 ---
 
 # Conversational Directives
@@ -198,14 +198,17 @@ A directive resolves against the others two ways, one soft and one hard.
   should follow the one listed earlier. Nothing is dropped — priority only
   steers which guidance wins a tussle, and the model makes the judgment, so it
   is best-effort. The built-in answer directives sit at `inline-supported-links`
-  90, `represent-organization` 80, and `concise-readable-formatting` 60
+  90, `concise-readable-formatting` 60, and `represent-organization` 40
   (`backend/src/modules/directives/defaultAnswerDirectives.ts`). The agent
   editor's Priority field shows this scale so an author can rank a new
   directive above, between, or below them. `represent-organization` has
   the answer speak in the organization's own voice, never attributing what it
-  says to a page or document, and asks for no particular fact, so it does not
-  compete with a directive that withholds part of an answer, whatever that directive's priority. Whether the answer
-  keeps the withholding is still the model's best-effort judgment.
+  says to a page or document. It ranks below the authored default, so an
+  authored directive at the default priority or above lists ahead of it, and
+  steering gives that directive any conflict between them. One ranked below 40
+  still lists after it.
+  Whether the answer keeps a withholding is still the model's best-effort
+  judgment.
 - **Replaces (hard).** `excludes` deterministically removes the named directives
   from the matched set before rendering. In the agent editor this is surfaced as
   **Replaces** — "when this directive applies, cancel these and run instead" —

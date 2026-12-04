@@ -141,8 +141,9 @@ replaced by a focused decline, which records no commitment.
 
 `directive-withholds-figures-en` asks for the Pro plan price, which the seeded
 `pricing-precision` directive asks to quote exactly. The withholding directive ranks above it,
-so the answer leaves the price out. The built-in `represent-organization` ranks above both and
-sets only the answer's voice, so it never asks for the figure.
+so the answer leaves the price out. The built-in `represent-organization` (40) ranks below both
+and sets only the answer's voice, so steering gives the withholding directive any conflict with it.
+Keeping the price out stays best-effort, which is why both cases are sampled.
 
 Both cases ask what something costs. The seeded booking routines' triggers are worded broadly,
 as operators write them, and exclude no question; the routine ranking says a price question

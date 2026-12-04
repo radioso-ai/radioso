@@ -9482,6 +9482,13 @@ components:
         srcSet:
           type: string
           description: The card widths as an `srcset`; present once stored.
+        fullSizeSrc:
+          type: string
+          description: The stored full-size copy, 2048 pixels wide or the source's own width when narrower, for a viewer to open; present once stored.
+        pageNumber:
+          type: integer
+          exclusiveMinimum: 0
+          description: "A picture of an uploaded PDF: the page it is first painted on. Absent for any other picture, and for a PDF picture recorded before Radioso kept pages until the document is processed again."
       required:
         - id
         - role
@@ -9499,6 +9506,27 @@ components:
           properties:
             content:
               type: string
+            original:
+              type:
+                - object
+                - "null"
+              properties:
+                filename:
+                  type: string
+                sizeBytes:
+                  type: integer
+                  minimum: 0
+                kind:
+                  type: string
+                  enum:
+                    - pdf
+                    - other
+                  description: "`pdf` when Radioso reads the file as a PDF."
+              required:
+                - filename
+                - sizeBytes
+                - kind
+              description: The uploaded file Radioso keeps, served by `GET /api/v1/document/{documentId}/original`; null for a document with no stored file, such as a crawled page, a connector's document or typed text.
             images:
               type: array
               items:
@@ -9506,6 +9534,7 @@ components:
               description: The pictures the document's content names, in document order, with whether Radioso kept each one. An agent with `replyCardsEnabled` shows stored ones as cards in its replies.
           required:
             - content
+            - original
     DocumentChunkSummary:
       type: object
       properties:
@@ -20243,6 +20272,105 @@ components:
       required:
         - sourceId
         - keptPageCount
+    DocumentReadingSection:
+      oneOf:
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - text
+            text:
+              type: string
+          required:
+            - kind
+            - text
+          description: "Text extracted from the file (a PDF's text layer, a DOCX's or a text file's text): plain text, its line breaks kept, never Markdown."
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - markdown
+            markdown:
+              type: string
+          required:
+            - kind
+            - markdown
+          description: Markdown its author wrote (a Markdown file, a crawled page, a connector's document, typed text) or Radioso wrote from a spreadsheet.
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - table
+            description:
+              type: string
+              description: "Always empty: a table has no description."
+            markdown:
+              type: string
+          required:
+            - kind
+            - description
+            - markdown
+          description: A table read from the page's image, as the reading added it to the text.
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - figure
+            description:
+              type: string
+              description: One sentence saying what the figure shows; empty when the reading gave none.
+            markdown:
+              type: string
+          required:
+            - kind
+            - description
+            - markdown
+          description: A figure read from the page's image, as the reading added it to the text.
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - picture
+            imageId:
+              type: string
+              format: uuid
+          required:
+            - kind
+            - imageId
+          description: "A stored picture of the document, at its place in the text: the `id` of one of the detail's `images`."
+    DocumentReading:
+      type: object
+      properties:
+        documentId:
+          type: string
+          format: uuid
+        pages:
+          type: array
+          items:
+            type: object
+            properties:
+              pageNumber:
+                type:
+                  - integer
+                  - "null"
+                exclusiveMinimum: 0
+                description: Null for a document whose stored text has no pages; it then has exactly one entry.
+              sections:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DocumentReadingSection"
+            required:
+              - pageNumber
+              - sections
+          minItems: 1
+      required:
+        - documentId
+        - pages
     ConversationConsent:
       type: object
       properties:
@@ -40245,6 +40373,81 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Chunk not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /api/v1/document/{documentId}/original:
+    get:
+      tags:
+        - Documents
+      summary: Download a document's uploaded file
+      description: "The file the document was uploaded as, byte for byte; the detail's `original` says whether there is one. `Content-Type` is `application/pdf` when the bytes are a PDF and `application/octet-stream` otherwise, whatever type the upload declared; the response is always an attachment (`Content-Disposition: attachment` with the file's name), with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'` and `Cache-Control: private, no-store`."
+      operationId: getDocumentOriginal
+      security:
+        - bearerAuth: []
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: documentId
+          in: path
+      responses:
+        "200":
+          description: The uploaded file
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: The document does not exist, or it keeps no uploaded file (a crawled page, a connector's document, typed text)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /api/v1/document/{documentId}/reading:
+    get:
+      tags:
+        - Documents
+      summary: Read a document's text as the agent reads it
+      description: "The stored text the document's chunks are cut from, in sections: an uploaded PDF whose pages were read comes page by page, with each table and figure read from a page's image as its own section; extracted text is plain text and authored text is Markdown. Each stored picture the text shows sits at its place as a `picture` section, except in a Markdown file, which shows its pictures in its own Markdown. A document's main picture and its site-wide pictures are listed in the detail's `images` only."
+      operationId: getDocumentReading
+      security:
+        - bearerAuth: []
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: documentId
+          in: path
+      responses:
+        "200":
+          description: The document's text as the agent reads it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentReading"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Document not found
           content:
             application/json:
               schema:

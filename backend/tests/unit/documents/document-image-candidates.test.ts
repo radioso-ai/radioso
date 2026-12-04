@@ -35,8 +35,11 @@ describe("placeDocumentImages", () => {
     });
 
     expect(placed).toEqual([
-      { sourceUrl: "https://cdn.shop.example/cover.jpg", role: "primary", alt: "", caption: null, position: 0, textOffset: null },
-      { sourceUrl: "https://cdn.shop.example/ridge.jpg", role: "inline", alt: "Gentians", caption: null, position: 1, textOffset: offsetAfter(CONTENT, "tree line.") },
+      { sourceUrl: "https://cdn.shop.example/cover.jpg", role: "primary", alt: "", caption: null, position: 0, textOffset: null, pageNumber: null },
+      {
+        sourceUrl: "https://cdn.shop.example/ridge.jpg", role: "inline", alt: "Gentians", caption: null, position: 1,
+        textOffset: offsetAfter(CONTENT, "tree line."), pageNumber: null,
+      },
     ]);
   });
 
@@ -191,6 +194,25 @@ describe("placeDocumentImages", () => {
 
       expect(image?.textOffset).toBe(stored.indexOf("> Gentians in flower"));
       expect(image?.alt).toBe("Gentians in flower on the ridge.");
+    });
+
+    it("keeps the page a PDF's own picture is painted on, and no page a page or a connector names", () => {
+      const [own] = placeDocumentImages({
+        content: CONTENT, storedText: CONTENT, embedded: true,
+        candidates: [{ sourceUrl: key, role: "inline", textOffset: 0, pageNumber: 7 }],
+      });
+      const [linked] = placeDocumentImages({
+        content: CONTENT, storedText: CONTENT,
+        candidates: [{ sourceUrl: "https://cdn.shop.example/ridge.jpg", role: "inline", textOffset: 0, pageNumber: 7 }],
+      });
+      const [unnumbered] = placeDocumentImages({
+        content: CONTENT, storedText: CONTENT, embedded: true,
+        candidates: [{ sourceUrl: key, role: "inline", textOffset: 0, pageNumber: 0 }],
+      });
+
+      expect(own?.pageNumber).toBe(7);
+      expect(linked?.pageNumber).toBeNull();
+      expect(unnumbered?.pageNumber).toBeNull();
     });
 
     it("keeps the offset as it is when the text read is the start of the stored text", () => {

@@ -131,7 +131,8 @@ const holdPictures = async (document, pictures, { limits, clock, hold }) => {
 /**
  * The raster images a PDF's pages paint, read through pdf.js, each decoded to pixels and keyed by
  * the SHA-256 of it as a PNG, anchored where it sits among its page's text: before the text below
- * it, else after the text above it, or at its page's start on a page with no text. Bounded: an
+ * it, else after the text above it, or at its page's start on a page with no text; each names the
+ * page it is first painted on. Bounded: an
  * image above the pixel cap is never decoded, at most `maxImagesExamined` are decoded, at most
  * `maxImages` are kept, and reading stops when the time budget is spent. Images under
  * `minShortSidePx`, stencil masks, an OCR'd page's scan and an image repeated on many pages are
@@ -154,7 +155,7 @@ export const extractPdfImages = async ({ buffer, limits, knownImages }) => {
       clock: { deadline, now },
       hold: heldImageBytes({ maxTotalBytes: limits.maxTotalBytes, knownImages }),
     });
-    const images = pictures.map(({ sha256, offset }) => ({ kind: "embedded", sha256, bytes: held.get(sha256) ?? null, alt: "", caption: null, offset }));
+    const images = pictures.map(({ sha256, offset, pageNumber }) => ({ kind: "embedded", sha256, bytes: held.get(sha256) ?? null, alt: "", caption: null, offset, pageNumber }));
     return { text: listing.text, images, truncated: listing.truncated };
   } finally {
     await document.destroy();

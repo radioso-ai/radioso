@@ -313,7 +313,7 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
 
   it("records what the content names: new addresses pending, kept ones re-placed, the rest released", async () => {
     const place = (sourceUrl: string, position: number, role: "primary" | "inline" = "primary", textOffset: number | null = null) =>
-      ({ sourceUrl, role, alt: "", caption: null, position, textOffset });
+      ({ sourceUrl, role, alt: "", caption: null, position, textOffset, pageNumber: null });
     const named = [place("https://shop.example/cover.jpg", 0), place("https://shop.example/ridge.jpg", 1, "inline", 40)];
     const first = await repository.recordCandidates({ workspaceId, documentId, images: named });
     const stillPending = await repository.recordCandidates({ workspaceId, documentId, images: named });
@@ -337,7 +337,7 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
   });
 
   it("writes nothing to a kept row whose role, place, alt text and caption are unchanged, and updates one that moved", async () => {
-    const place = (sourceUrl: string, position: number, alt = "") => ({ sourceUrl, role: "inline" as const, alt, caption: null, position, textOffset: position * 40 });
+    const place = (sourceUrl: string, position: number, alt = "") => ({ sourceUrl, role: "inline" as const, alt, caption: null, position, textOffset: position * 40, pageNumber: null });
     const named = [place("embedded:ridge", 0, "The ridge"), place("embedded:ledge", 1)];
     await repository.recordCandidates({ workspaceId, documentId, images: named });
     await database.query("UPDATE document_images SET updated_at = now() - interval '1 hour' WHERE document_id = $1", [documentId]);
@@ -351,6 +351,21 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
 
     await repository.recordCandidates({ workspaceId, documentId, images: [place("embedded:ridge", 0, "The north ridge"), place("embedded:ledge", 1)] });
     expect(await touched()).toEqual([["embedded:ridge", true], ["embedded:ledge", false]]);
+  });
+
+  it("keeps the page an uploaded PDF's picture is painted on, moves it with the file, and lists each image's place and page", async () => {
+    const place = (sourceUrl: string, position: number, pageNumber: number | null) =>
+      ({ sourceUrl, role: "inline" as const, alt: "", caption: null, position, textOffset: 10 + position, pageNumber });
+    await repository.recordCandidates({ workspaceId, documentId, images: [place("embedded:ridge", 0, 3), place("embedded:ledge", 1, null)] });
+    await repository.recordCandidates({ workspaceId, documentId, images: [place("embedded:ridge", 0, 4), place("embedded:ledge", 1, null)] });
+
+    const listed = await repository.listForDocument({ workspaceId, documentId, sharedDocumentCountLimit: 6 });
+
+    expect(listed.map((image) => [image.sourceUrl, image.textOffset, image.pageNumber])).toEqual([
+      ["embedded:ridge", 10, 4],
+      ["embedded:ledge", 11, null],
+    ]);
+    await expect(database.query("UPDATE document_images SET page_number = 0 WHERE document_id = $1", [documentId])).rejects.toThrow();
   });
 
   it("lists as capture candidates the published uploads with a pending picture, fewer than 50 stored and no unfinished capture job, by id after the one given", async () => {
@@ -419,7 +434,8 @@ describeIntegration("DocumentImageRepository (Postgres)", () => {
   });
 
   it("releases nothing the list leaves out when the list is only what a cut-short read reached", async () => {
-    const place = (sourceUrl: string, position: number) => ({ sourceUrl, role: "inline" as const, alt: "", caption: null, position, textOffset: position * 40 });
+    const place = (sourceUrl: string, position: number) =>
+      ({ sourceUrl, role: "inline" as const, alt: "", caption: null, position, textOffset: position * 40, pageNumber: null });
     await repository.recordCandidates({ workspaceId, documentId, images: [place("embedded:ridge", 0), place("embedded:ledge", 1)] });
 
     await repository.recordCandidates({ workspaceId, documentId, images: [place("embedded:ridge", 0)], complete: false });

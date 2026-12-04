@@ -67,6 +67,8 @@ describe("extractDocumentImages: DOCX", () => {
     expect(first).toMatchObject({ alt: "Gentians on the ridge", caption: "Figure 1: The ridge above the village in June" });
     expect(second?.bytes.equals(ledge)).toBe(true);
     expect(second).toMatchObject({ alt: "Edelweiss on a ledge", caption: null });
+    // A DOCX has no pages.
+    expect(first).not.toHaveProperty("pageNumber");
     // Each sits after the paragraph before it and before the one after it.
     expect(result.text.slice(0, first?.textOffset).trimEnd().endsWith("above the tree line.")).toBe(true);
     expect(result.text.slice(first?.textOffset).trimStart().startsWith("Figure 1")).toBe(true);
@@ -395,6 +397,17 @@ describe("extractDocumentImages: where a PDF picture sits in the text", () => {
     ]);
 
     expect(embedded(result.images[0]).textOffset).toBe(result.text.indexOf("The third page closes the notes"));
+  });
+
+  it("names the page each picture is first painted on", async () => {
+    const ridgePhoto: PdfImage = { width: 800, height: 600, filter: "FlateDecode", data: flatRgb(800, 600, 40), place: [300, 0, 0, 225, 72, 420] };
+    const result = await read([
+      { text: "Trail notes from the northern ridge" },
+      { text: "The plateau", images: [picture([300, 0, 0, 225, 72, 420])] },
+      { text: "The ridge", images: [ridgePhoto, picture([300, 0, 0, 225, 72, 100])] },
+    ]);
+
+    expect(result.images.map((image) => (image.kind === "embedded" ? image.pageNumber : undefined))).toEqual([2, 3]);
   });
 });
 

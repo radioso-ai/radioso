@@ -201,6 +201,8 @@ describe("capturing the pictures an uploaded file carries", () => {
       { sourceUrl: `embedded:${sha256(ridge)}`, role: "inline", status: "stored", chunkId: "chunk-a", alt: "Gentians on the ridge", caption: "Figure 1: The ridge above the village", width: 800 },
       { sourceUrl: `embedded:${sha256(ledge)}`, role: "inline", status: "stored", chunkId: "chunk-b", alt: "Edelweiss on a ledge", caption: null, width: 640 },
     ]);
+    // A DOCX has no pages.
+    expect(rows.forDocument(DOCUMENT_ID).map((row) => row.pageNumber)).toEqual([null, null]);
     // Only the WebP copies are written: the uploaded file is the one copy of the original bytes.
     expect(imageObjects()).toHaveLength(6);
     expect(captured("stored", "docx")).toBe(true);
@@ -303,6 +305,16 @@ describe("capturing the pictures an uploaded file carries", () => {
     expect(image).toMatchObject({ role: "inline", status: "stored", chunkId: "chunk-b", width: 400, height: 300 });
     expect(image?.sourceUrl).toMatch(/^embedded:[0-9a-f]{64}$/);
     expect(captured("stored", "pdf")).toBe(true);
+  });
+
+  it("records the page each of a PDF's pictures is painted on", async () => {
+    const photo = { width: 400, height: 300, filter: "DCTDecode" as const, data: meadow, place: [300, 0, 0, 225, 72, 420] as [number, number, number, number, number, number] };
+    const file = buildPdf([{ text: "Alpine flowers of the high meadows" }, { text: "Gentians open in June on the ridge", images: [photo] }]);
+    const pdf = await setup({ file, filename: "flowers.pdf", mimeType: "application/pdf", cutAt: "Gentians open" });
+
+    await pdf.service.capture(job, { lastAttempt: false });
+
+    expect(pdf.rows.forDocument(DOCUMENT_ID).map((row) => row.pageNumber)).toEqual([2]);
   });
 
   it("anchors a picture whose page was read at its figure's description, and takes that description as its alt text", async () => {

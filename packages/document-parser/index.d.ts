@@ -65,6 +65,8 @@ export interface EmbeddedDocumentImage extends ExtractedImagePlacement {
   sha256: string;
   /** Null when the caller named the picture in `knownImages`, or when holding it would pass `maxTotalBytes`, or a PDF read's time ran out before it was held. */
   bytes: Buffer | null;
+  /** A PDF's picture: the page it is first painted on, from 1. Absent for a picture of any other file. */
+  pageNumber?: number;
 }
 
 /** A picture the file names by an absolute http(s) address. */

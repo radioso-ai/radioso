@@ -13,6 +13,7 @@ import { createWebsiteCrawlerRoutes } from "../../../modules/websiteCrawler/rout
 import type { RecrawlCadence } from "../../../modules/websiteCrawler/public.js";
 import { MANUALLY_ADDED_DOCUMENTS_SOURCE_ID } from "../../../modules/documents/domain/sourceConstants.js";
 import { includeDebugQuerySchema, presentDocumentSearchResponse } from "../presenters/documentSearchPresenter.js";
+import { originalDownloadHeaders } from "./documentOriginalDownload.js";
 import {
   applyDocumentEnrichmentOverridePatch,
   applySourceDocumentMetadataPatch,
@@ -51,6 +52,7 @@ type DocumentRouteDependencies = WorkspaceSessionDependencies & Pick<
   | "documentSearchHistoryService"
   | "documentSearchService"
   | "documentStorage"
+  | "documentViewService"
   | "websiteCrawlJobService"
   | "websiteCrawlerProvider"
   | "websiteRecrawl"
@@ -100,6 +102,8 @@ export const createDocumentRoutes = (dependencies: DocumentRouteDependencies): R
   });
   const upload = multer({
     storage: multer.memoryStorage(),
+    // A browser sends a file's name as UTF-8 bytes without naming the charset; multer would read them as Latin-1.
+    defParamCharset: "utf8",
     limits: {
       fileSize: dependencies.env.DOCUMENT_UPLOAD_MAX_BYTES,
     },
@@ -506,6 +510,27 @@ export const createDocumentRoutes = (dependencies: DocumentRouteDependencies): R
         ...chunk,
         createdAt: chunk.createdAt.toISOString(),
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/:documentId/original", workspaceSession, documentsRead, async (req, res, next) => {
+    try {
+      const { workspaceId } = res.locals as { workspaceId: string };
+      const { documentId } = documentParamsSchema.parse(req.params);
+      const original = await dependencies.documentViewService.getOriginal(workspaceId, documentId);
+      res.status(200).set(originalDownloadHeaders(original)).end(original.bytes);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/:documentId/reading", workspaceSession, documentsRead, async (req, res, next) => {
+    try {
+      const { workspaceId } = res.locals as { workspaceId: string };
+      const { documentId } = documentParamsSchema.parse(req.params);
+      res.status(200).json(await dependencies.documentViewService.getReading(workspaceId, documentId));
     } catch (error) {
       next(error);
     }

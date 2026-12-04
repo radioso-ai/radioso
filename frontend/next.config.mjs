@@ -4,8 +4,10 @@ import { fileURLToPath } from 'node:url';
 const frontendRoot = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_STANDALONE_MCP_URL = process.env.NODE_ENV === "production" ? "" : "http://localhost:8787/mcp";
 
-// `allowsWasm`: the chat frame's voice client compiles its resampler, a WebAssembly worklet, in
-// browsers that cannot set the microphone's sample rate (Firefox). Only the frame gets it.
+// `allowsWasm` lets a page compile WebAssembly. The chat frame's voice client does, for its
+// resampler worklet in browsers that cannot set the microphone's sample rate (Firefox); the
+// dashboard does for pdf.js's JPEG 2000 decoder in a document's Original view. The consent and
+// approval pages ask for neither.
 const buildCspDirectives = ({ frameAncestors, allowsWasm = false }) => [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${allowsWasm ? " 'wasm-unsafe-eval'" : ""}${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
@@ -22,7 +24,8 @@ const buildCspDirectives = ({ frameAncestors, allowsWasm = false }) => [
   "worker-src 'self' blob:",
 ].filter(Boolean).join("; ");
 
-const cspDirectives = buildCspDirectives({ frameAncestors: "frame-ancestors 'self'" });
+// The dashboard compiles WebAssembly too: pdf.js decodes JPEG 2000 pictures in the Original view with it.
+const cspDirectives = buildCspDirectives({ frameAncestors: "frame-ancestors 'self'", allowsWasm: true });
 const embedCspDirectives = buildCspDirectives({ frameAncestors: "", allowsWasm: true });
 
 const securityHeaders = [

@@ -20,6 +20,7 @@ interface Row extends CapturableDocumentImage {
   caption: string | null;
   width: number | null;
   height: number | null;
+  pageNumber: number | null;
 }
 
 /** `document_images` rows held in memory, with the writer, capture and sweep semantics of the repository. */
@@ -40,6 +41,7 @@ export class InMemoryDocumentImageRows implements DocumentImageCandidateWriter, 
       caption: null,
       width: null,
       height: null,
+      pageNumber: null,
       ...row,
     };
     this.rows.set(full.id, full);
@@ -72,7 +74,9 @@ export class InMemoryDocumentImageRows implements DocumentImageCandidateWriter, 
         continue;
       }
       captureNeeded ||= kept.role !== image.role || (image.role === "inline" && kept.textOffset !== image.textOffset);
-      Object.assign(kept, { role: image.role, position: image.position, textOffset: image.textOffset, alt: image.alt, caption: image.caption });
+      Object.assign(kept, {
+        role: image.role, position: image.position, textOffset: image.textOffset, pageNumber: image.pageNumber, alt: image.alt, caption: image.caption,
+      });
     }
     return { captureNeeded };
   }
@@ -87,8 +91,8 @@ export class InMemoryDocumentImageRows implements DocumentImageCandidateWriter, 
     const images = this.forDocument(input.documentId)
       .filter((row) => row.workspaceId === input.workspaceId)
       .map((row) => ({
-        id: row.id, role: row.role, status: row.status, position: row.position, alt: row.alt, caption: row.caption, width: row.width,
-        height: row.height, sourceUrl: row.sourceUrl, sharedDocumentCount: sharing(row),
+        id: row.id, role: row.role, status: row.status, position: row.position, textOffset: row.textOffset, pageNumber: row.pageNumber,
+        alt: row.alt, caption: row.caption, width: row.width, height: row.height, sourceUrl: row.sourceUrl, sharedDocumentCount: sharing(row),
       }));
     return listedImageStatuses(images).map(({ position: _position, ...image }) => image);
   }

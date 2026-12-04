@@ -1,7 +1,7 @@
 ---
 title: "Document processing"
 description: "Operating the document worker and understanding the implications for user-visible behavior."
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 ---
 
 import { Callout, Steps } from 'nextra/components'
@@ -62,6 +62,19 @@ In practice:
 - **Observability.** `document_page_reading_pages_total{outcome}` counts pages as `read`, `reused`, `failed`, or `over_quota`, and `document_page_reading_page_duration_seconds{outcome}` times every read attempt as `read`, `timed_out`, or `failed`. The `document.worker.page_reading_completed` telemetry event reports the run's outcome and the `document.processing.page_reading` span covers the stage. Logs carry ids and counts, never page content.
 
 Turn the setting off when your PDFs are text-only or you would rather not spend usage on page reads. Ray covers the setting through its ingestion-settings proposal. A document changes only when it is reprocessed.
+
+## Check what the agent reads
+
+When an answer misses something you know is in a file, open the document and compare the file with what the agent actually searches. A PDF's page has a switch between **Original** and **As read**, and opens on Original:
+
+- **Original** draws the PDF's pages in the dashboard, one sheet per page with its number beside it. Click a page to see it full size.
+- **As read** shows the stored text the chunks are cut from. A PDF whose pages were read comes page by page under "Page N" dividers. Text from the PDF's text layer keeps its line breaks, so a table of contents reads the way it is printed. A table or a figure read from a page image shows as a table or a description with its values, marked "Read from the page image". Each picture sits at its place in the text: a picture a figure describes comes right before that figure, and you can click it to see it full size.
+
+Other documents show As read only. A Word document or a text file shows its extracted text with its line breaks; a Markdown file, a crawled page or a connector's document shows its Markdown. A PDF read from its text layer alone, because no page needed reading or `pdfPageReadingEnabled` is off, shows as one text without page dividers.
+
+A document imported from a file has a **Download** button that saves the file exactly as it was uploaded.
+
+Above the text, **Pictures** lists every picture the document names, with whether Radioso kept it. A picture embedded in a PDF is labelled with the page it is first painted on; the main picture of a page or a post, and a site-wide picture an answer never shows as this document's own (a banner, a logo on every upload), are labelled as such, and a picture that was not fetched, not kept or is over the 50-picture limit shows a placeholder saying so. Click a kept picture to open its full-size copy. A PDF's pictures show their pages once processing has read the file's pictures with their pages; reprocess a PDF whose pictures show none.
 
 ## What users will notice
 

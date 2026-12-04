@@ -52,8 +52,11 @@ describe("document ingestion with the images its content names", () => {
       revision: 1,
       published: false,
       images: [
-        { sourceUrl: "https://cdn.shop.example/cover.jpg", role: "primary", alt: "", caption: null, position: 0, textOffset: null },
-        { sourceUrl: "https://cdn.shop.example/ridge.jpg", role: "inline", alt: "Ridge", caption: null, position: 1, textOffset: expect.any(Number) },
+        { sourceUrl: "https://cdn.shop.example/cover.jpg", role: "primary", alt: "", caption: null, position: 0, textOffset: null, pageNumber: null },
+        {
+          sourceUrl: "https://cdn.shop.example/ridge.jpg", role: "inline", alt: "Ridge", caption: null, position: 1,
+          textOffset: expect.any(Number), pageNumber: null,
+        },
       ],
     });
   });

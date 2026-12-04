@@ -911,6 +911,7 @@ export interface DocumentImages {
   document_id: string | null;
   height: number | null;
   id: Generated<string>;
+  page_number: number | null;
   position: number;
   renditions: Generated<Json>;
   role: string;

@@ -255,6 +255,7 @@ export type DocumentSourceHeldPagesKept = ApiSchemas['DocumentSourceHeldPagesKep
 export type SourceReprocessResponse = ApiSchemas['SourceReprocessResponse']
 export type DocumentSummary = ApiSchemas['DocumentSummary']
 export type DocumentDetails = ApiSchemas['DocumentDetails']
+export type DocumentReading = ApiSchemas['DocumentReading']
 export type DocumentRetrievalUpdateRequest = ApiSchemas['DocumentRetrievalUpdateRequest']
 export type DocumentListResponse = ApiSchemas['DocumentListResponse']
 

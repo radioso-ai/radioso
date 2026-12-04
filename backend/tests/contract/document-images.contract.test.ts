@@ -5,7 +5,7 @@ import { InMemoryDocumentImageRows } from "../support/inMemoryDocumentImageRows.
 import { adminSessionHeaders, createTestApp, issueTestSession } from "../support/testApp.js";
 
 describe("document detail images", () => {
-  it("lists the pictures a document's content names, with the address of each stored copy", async () => {
+  it("lists the pictures a document's content names, with the addresses of each stored copy", async () => {
     const documentImageRows = new InMemoryDocumentImageRows();
     const { app, repositories } = createTestApp({ documentImageRows });
     const session = await issueTestSession(app, "document-images@example.com");
@@ -27,7 +27,6 @@ describe("document detail images", () => {
 
     const response = await request(app).get(`/api/v1/document/${documentId}`).set(adminSessionHeaders(session)).expect(200);
 
-    expect(response.body.images[0]).not.toHaveProperty("fullSizeSrc");
     expect(response.body.images).toEqual([
       expect.objectContaining({
         id: cover.id,
@@ -39,6 +38,7 @@ describe("document detail images", () => {
         siteWide: false,
         src: expect.stringMatching(new RegExp(`/api/v1/public/reply-images/${cover.id}/640$`)),
         srcSet: expect.stringMatching(new RegExp(`/${cover.id}/320 320w, .+/${cover.id}/640 640w$`)),
+        fullSizeSrc: expect.stringMatching(new RegExp(`/api/v1/public/reply-images/${cover.id}/2048$`)),
       }),
       {
         id: pixel.id, role: "inline", status: "skipped", alt: "", caption: null, width: null, height: null,

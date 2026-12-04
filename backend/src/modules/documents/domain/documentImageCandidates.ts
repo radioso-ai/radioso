@@ -118,10 +118,10 @@ const placeInStoredText = (content: string, offset: number, storedText: string):
  * metadata images first, both kinds capped (inline ones by the page's cap, or the file's when the
  * candidates come from it), alt text and captions cleaned, and each inline image's
  * offset moved from the ingested content into the stored text the chunks are cut from. An embedded
- * picture's key is kept only when `embedded` says the candidates come from the document's own
- * file: a page or a connector can never name one. An embedded picture a page reading described is
- * anchored at its figure's description in the stored text, which becomes its alt text when the
- * file gave it none.
+ * picture's key, and the page a PDF paints it on, are kept only when `embedded` says the candidates
+ * come from the document's own file: a page or a connector can never name one. An embedded picture
+ * a page reading described is anchored at its figure's description in the stored text, which
+ * becomes its alt text when the file gave it none.
  */
 /**
  * The inline images a document keeps, in the order given: an uploaded file's own pictures up to
@@ -156,9 +156,8 @@ export const placeDocumentImages = (input: {
   return [...primary, ...inline].map((candidate, position) => {
     const caption = cleanText(candidate.caption, MAX_CAPTION_LENGTH);
     const alt = cleanText(candidate.alt, MAX_ALT_LENGTH);
-    const figure = candidate.role === "inline" && isEmbeddedImageSource(candidate.sourceUrl)
-      ? figureAnchorFor(figures, candidate.sourceUrl.slice(EMBEDDED_SOURCE_PREFIX.length))
-      : undefined;
+    const ownPicture = candidate.role === "inline" && isEmbeddedImageSource(candidate.sourceUrl);
+    const figure = ownPicture ? figureAnchorFor(figures, candidate.sourceUrl.slice(EMBEDDED_SOURCE_PREFIX.length)) : undefined;
     return {
       sourceUrl: candidate.sourceUrl,
       role: candidate.role,
@@ -170,6 +169,7 @@ export const placeDocumentImages = (input: {
         : candidate.role === "inline" && typeof candidate.textOffset === "number"
           ? placeInStoredText(input.content, candidate.textOffset, input.storedText)
           : null,
+      pageNumber: ownPicture && Number.isInteger(candidate.pageNumber) && Number(candidate.pageNumber) > 0 ? Number(candidate.pageNumber) : null,
     };
   });
 };

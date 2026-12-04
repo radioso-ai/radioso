@@ -243,6 +243,10 @@ build_frontend_workspace_dependencies() {
   if pnpm --dir frontend run | grep -q '^  build:workspace-deps'; then
     pnpm --dir frontend run build:workspace-deps
   fi
+  # frontend/public is host-mounted and the PDF viewer's pdf.js data is generated, not committed.
+  if pnpm --dir frontend run | grep -q '^  sync-pdfjs-assets'; then
+    pnpm --dir frontend run sync-pdfjs-assets
+  fi
 }
 
 if [ ! -f "$INSTALL_STATE_FILE" ] && frontend_modules_ready; then

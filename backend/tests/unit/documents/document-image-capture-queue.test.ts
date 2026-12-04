@@ -9,7 +9,7 @@ const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const DOCUMENT_ID = "22222222-2222-4222-8222-222222222222";
 
 const placed = (sourceUrl: string, position: number, role: "primary" | "inline" = "primary", textOffset: number | null = null) =>
-  ({ sourceUrl, role, alt: "", caption: null, position, textOffset });
+  ({ sourceUrl, role, alt: "", caption: null, position, textOffset, pageNumber: null });
 
 const setup = (candidates: UploadCaptureCandidate[] | Error = []) => {
   const rows = new InMemoryDocumentImageRows();

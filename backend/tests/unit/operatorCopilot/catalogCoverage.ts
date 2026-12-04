@@ -312,6 +312,16 @@ const visitorProfileIsOperatorOnly = permanent(
   "Permanent exclusion: operator triage read for a visitor's own history panel. Ray reads conversations through conversation_transcript and conversation_history_search, and no Ray tool surfaces a visitor id for this operation to take as input.",
 );
 
+// A document's detail views are for the operator's eyes: the uploaded file is raw bytes no model
+// context reads, and the reading is the same stored text document_chunks already gives Ray, cut
+// into the sections the dashboard draws beside the original file.
+const documentOriginalBytes = permanent(
+  "Permanent exclusion: the response is the uploaded file's raw bytes, which no model context reads. Ray reads a document's text through document_chunks and document_search.",
+);
+const documentReadingView = permanent(
+  "Permanent exclusion: the dashboard's page-by-page view of the stored text an operator compares with the original file. document_chunks already gives Ray the same stored text, chunk by chunk with offsets.",
+);
+
 /**
  * Runtime-only inference behavior has no OpenAPI operation for Ray to invoke.
  * Input token caching is selected per provider request and emits bounded operational
@@ -344,6 +354,8 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
   ...catalogToolCoverage,
 
   listVisitorConversations: visitorProfileIsOperatorOnly,
+  getDocumentOriginal: documentOriginalBytes,
+  getDocumentReading: documentReadingView,
 
   ...coverage([
     "decideOperatorMcpConsentTransaction",

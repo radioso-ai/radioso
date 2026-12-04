@@ -41,6 +41,7 @@ import type { DocumentImageCandidate, DocumentImageListing } from "../contracts/
 import { placeDocumentImages } from "../domain/documentImageCandidates.js";
 import { MANUALLY_ADDED_DOCUMENTS_SOURCE_ID } from "../domain/sourceConstants.js";
 import { resolveRetrievalEligibility } from "../domain/retrievalEligibility.js";
+import { storedOriginalOf } from "../domain/storedDocumentFile.js";
 import { isUnchangedPage } from "../domain/unchangedPage.js";
 import { deriveWebsiteSourceName, normalizeWebsiteSourceUrl } from "../domain/websiteSourceUrl.js";
 import {
@@ -727,7 +728,7 @@ export class DocumentIngestionService implements DocumentInventoryPort {
   async getDocument(workspaceId: string, documentId: string): Promise<DocumentDetails> {
     const document = await this.documentRepository.findByIdAndWorkspaceId(documentId, workspaceId);
     if (!document) throw notFound("Document not found");
-    const images = this.imageListing ? { images: await this.imageListing.listForDocument({ workspaceId, documentId }) } : {};
+    const images = this.imageListing ? { images: (await this.imageListing.listForDocument({ workspaceId, documentId })).map(({ summary }) => summary) } : {};
 
     return { ...this.toDetails(document), ...images };
   }
@@ -878,10 +879,7 @@ export class DocumentIngestionService implements DocumentInventoryPort {
   }
 
   private toDetails(document: DocumentRecord): DocumentDetails {
-    return {
-      ...this.toSummary(document),
-      content: document.sourceContent,
-    };
+    return { ...this.toSummary(document), content: document.sourceContent, original: storedOriginalOf(document) };
   }
 
   async resolveSource(input: {

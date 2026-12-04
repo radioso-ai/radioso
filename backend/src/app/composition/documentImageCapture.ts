@@ -23,7 +23,7 @@ import type { MetricsRegistry } from "../../shared/observability/metrics/metrics
  * document worker reads the pictures an uploaded file carries from the stored file, captures them
  * all through the public fetch (or the file's own bytes) and the shared image codec into document
  * storage, and sweeps the copies of images whose document is gone. A document's detail lists its
- * images with the address the public image route serves each stored copy at.
+ * images with the addresses the public image route serves each stored copy at.
  */
 export const createDocumentImageCapture = (input: {
   images: DocumentImageRepository;
@@ -76,15 +76,10 @@ export const createDocumentImageCapture = (input: {
   };
 };
 
-/** The detail lists the card sizes only: the full-size address is a reply image's. */
-const documentImageAddress = (imageUrls: ReplyImageUrls, imageId: string): { src: string; srcSet: string } => {
-  const { src, srcSet } = imageUrls.forImage(imageId);
-  return { src, srcSet };
-};
-
 /**
- * A document's images, each stored one with the address the public image route serves its copy at,
- * and each picture judged by retrieval's site-banner rule, as an answer would judge it.
+ * A document's images as its detail lists them: each picture judged by retrieval's site-banner
+ * rule, as an answer would judge it, each stored one with the addresses the public image route
+ * serves its copies at, and each with its place in the text, for the documents module's reading.
  */
 export const addressedDocumentImageListing = (
   rows: DocumentImageRows,
@@ -92,10 +87,14 @@ export const addressedDocumentImageListing = (
 ): DocumentImageListing => ({
   listForDocument: async (document) => {
     const images = await rows.listForDocument({ ...document, sharedDocumentCountLimit: SHARED_DOCUMENT_COUNT_LIMIT });
-    return images.map(({ sharedDocumentCount, ...image }) => ({
-      ...image,
-      siteWide: image.status === "stored" && isSiteBanner({ sharedDocumentCount }),
-      ...(image.status === "stored" ? documentImageAddress(imageUrls, image.id) : {}),
+    return images.map(({ sharedDocumentCount, textOffset, pageNumber, ...image }) => ({
+      summary: {
+        ...image,
+        siteWide: image.status === "stored" && isSiteBanner({ sharedDocumentCount }),
+        ...(pageNumber === null ? {} : { pageNumber }),
+        ...(image.status === "stored" ? imageUrls.forImage(image.id) : {}),
+      },
+      textOffset,
     }));
   },
 });

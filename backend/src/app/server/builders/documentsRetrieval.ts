@@ -37,6 +37,7 @@ import {
   DocumentSourceRecrawlService,
   DocumentSourceReprocessService,
   DocumentSourceContentService,
+  DocumentViewService,
   WorkspaceIngestionReprocessService,
 } from "../../../modules/documents/composition.js";
 import {
@@ -255,6 +256,12 @@ export const buildDocumentServices = (input: {
     documentImageCapture.candidates,
     documentImageCapture.listing,
   );
+  const documentViewService = new DocumentViewService({
+    documents: repositories.documentRepository,
+    storage: documentStorage,
+    pageReadings: repositories.documentPageReadingRepository,
+    images: documentImageCapture.listing,
+  });
   const websiteCrawlerIngestionPort = createWebsiteCrawlerIngestionPort(documentIngestionService);
   const websiteCrawlJobService = new WebsiteCrawlJobService({
     repository: repositories.websiteCrawlJobRepository,
@@ -366,6 +373,7 @@ export const buildDocumentServices = (input: {
     documentSourceRecrawlService,
     documentSourceReprocessService,
     documentStorage,
+    documentViewService,
     websiteCrawlJobConsumer,
     websiteCrawlJobService,
     websiteCrawlerProvider,

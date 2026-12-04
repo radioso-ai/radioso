@@ -110,6 +110,8 @@ export interface DocumentImageCandidate {
   caption?: string | null;
   /** Inline only: where the image sits, as an offset into the `content` handed to ingestion. */
   textOffset?: number | null;
+  /** A picture an uploaded PDF embeds: the page it is first painted on, from 1. */
+  pageNumber?: number | null;
 }
 
 /** A candidate as the document keeps it: in document order, and placed in the stored text. */
@@ -121,6 +123,8 @@ export interface PlacedDocumentImage {
   position: number;
   /** Inline only: an offset into the document's stored text, which the chunks' offsets index. */
   textOffset: number | null;
+  /** A picture an uploaded PDF embeds: the page it is first painted on; null for any other image. */
+  pageNumber: number | null;
 }
 
 /** Records the images a document's content names, ahead of capture. */
@@ -252,20 +256,44 @@ export interface DocumentImageSummary {
    * site's (a banner, a logo on every upload): answers never show it as this document's own.
    */
   siteWide: boolean;
-  /** The address of the stored copy at the default width, and the card widths as a `srcset`; present once stored. */
+  /**
+   * The address of the stored copy at the default width, the card widths as a `srcset`, and the
+   * full-size copy a viewer opens; present once stored.
+   */
   src?: string;
   srcSet?: string;
+  fullSizeSrc?: string;
+  /** A picture an uploaded PDF embeds: the page it is first painted on. */
+  pageNumber?: number;
 }
 
-/** Lists a document's images, in document order, for its detail. */
+/** A stored picture the document's text shows, and where: what a reading of the text places. */
+export interface DocumentTextPicture {
+  id: string;
+  /** An offset into the stored text; null when its place in the text was not found. */
+  textOffset: number | null;
+  /** A picture an uploaded PDF embeds: the page it is first painted on. */
+  pageNumber: number | null;
+}
+
+/** A document's image as it is listed: the summary its detail shows, and its place in the stored text. */
+export interface AddressedDocumentImage {
+  summary: DocumentImageSummary;
+  /** An offset into the stored text; null when its place in the text was not found. */
+  textOffset: number | null;
+}
+
+/** Lists every image a document's content names, in document order, for its detail and its reading. */
 export interface DocumentImageListing {
-  listForDocument(input: { workspaceId: string; documentId: string }): Promise<DocumentImageSummary[]>;
+  listForDocument(input: { workspaceId: string; documentId: string }): Promise<AddressedDocumentImage[]>;
 }
 
-/** A document's image row as its detail is built from: its share count in place of the verdicts. */
-export type ListedDocumentImage = Omit<DocumentImageSummary, "siteWide" | "src" | "srcSet"> & {
+/** A document's image row as its detail is built from: its share count in place of the verdicts, and its place. */
+export type ListedDocumentImage = Omit<DocumentImageSummary, "siteWide" | "src" | "srcSet" | "fullSizeSrc" | "pageNumber"> & {
   /** As on {@link StoredDocumentImageRef}: zero for an unstored image. */
   sharedDocumentCount: number;
+  textOffset: number | null;
+  pageNumber: number | null;
 };
 
 /** Reads a document's image rows, counting shared pictures no higher than asked. */

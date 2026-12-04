@@ -267,11 +267,18 @@ Ingestion records the images a document's content names; the worker captures the
   `app/composition/workspaceDeletion.ts`), and its storage purge takes the
   copies.
 - `getDocument` lists the document's images (`DocumentImageListing`) with
-  their role, listed status (`pending`, `stored`, `skipped` or `over_limit`) and
-  `siteWide` (retrieval's banner rule, as an answer
-  applies it), and the public image route's address of each stored copy,
-  which composition adds (`addressedDocumentImageListing` over
-  `DocumentImageRows`).
+  their role, listed status (`pending`, `stored`, `skipped` or `over_limit`),
+  `siteWide` (retrieval's banner rule, as an answer applies it), a PDF
+  picture's `pageNumber`, and the public image route's addresses of each
+  stored copy (`src`, `srcSet`, `fullSizeSrc`), which composition adds
+  (`addressedDocumentImageListing` over `DocumentImageRows`). Each listed
+  image is its detail `summary` and its `textOffset`; the detail shows the
+  summary, and a reading places pictures by the offset.
+- A PDF's picture records the page it is first painted on (`page_number`):
+  `extractDocumentImages` names it, `placeDocumentImages` keeps it only for the
+  file's own pictures, and `recordCandidates` writes it, also on a kept row
+  whose page changed. The stored text marks pages only when they were read, so
+  the page comes from the file, never from the text.
 - The answer side asks `listStoredForEvidence` to count the documents carrying
   each stored picture in the same role only up to `sharedDocumentCountLimit`
   (retrieval's banner rule passes one past its threshold), so a logo on every
@@ -288,6 +295,35 @@ Ingestion records the images a document's content names; the worker captures the
   counts (settled, deferred, unfinished, stored) on every continued run, and a
   warning with the count when a last attempt skips an upload's images. Logs
   carry ids and counts only, never addresses, alt text or bytes.
+
+## Detail Views
+
+A document's detail opens two views of it (`services/documentViewService.ts`,
+routes `GET /:documentId/original` and `GET /:documentId/reading`).
+
+- The original: the uploaded file read back from document storage
+  (`domain/storedDocumentFile.ts`: `storedOriginalOf` names it on the detail as
+  `original`, null without a stored file). The route
+  (`app/http/routes/documentOriginalDownload.ts`) decides the type from the
+  bytes and always serves an attachment, sandboxed and never cached.
+- The reading: the stored text the chunks are cut from, in sections
+  (`domain/documentReading.ts`, pure). `storedTextProfileOf` reads a file's
+  extracted text (PDF, DOCX, TXT) as plain text and a Markdown file, a
+  spreadsheet or inline text as Markdown, by the stored type, never by the
+  content. A PDF's text is cut into pages at its `<!-- page N -->` markers,
+  each figure block (`readFigureSpans`, `readFigureContent`) is a `figure`
+  section, and each table its page's stored reading found
+  (`PageReadingStore.listForDocument`) is a `table` section where the text
+  holds it as whole lines. The pictures it places are the stored inline ones
+  not judged site-wide (`textPicturesOf`). A picture whose text offset falls in
+  a figure or a table goes just before that block, on the block's page, even
+  when the PDF first paints it on an earlier page. Any other picture goes on
+  the page a PDF paints it on, at the end of the line (plain text) or
+  paragraph (Markdown) its offset falls in, or at the end of that page when
+  the offset is elsewhere. A Markdown file's pictures stay in its own image
+  syntax.
+- Both are reads, like every other document read: neither records an audit
+  event, and request logging covers them. Neither logs content.
 
 ## PDF Page Reading
 

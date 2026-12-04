@@ -9,6 +9,19 @@ Cut a release with the **Cut Release** workflow. It reads the commits since the 
 tag, writes the entry above this line, tags the commit, and publishes a GitHub Release. A
 deploy then ships a release that already exists; it never mints one.
 
+## [1.40.0] - 2026-12-04
+
+### Added
+
+- **chat:** open a reply's picture full size ([#1969](https://github.com/radioso-ai/radioso/pull/1969))
+
+### Fixed
+
+- **documents:** keep PDF page reading within the worker's memory ([#1970](https://github.com/radioso-ai/radioso/pull/1970))
+- **retrieval:** never scope an answer away from the question's clear closest match ([#1964](https://github.com/radioso-ai/radioso/pull/1964))
+
+[1.40.0]: https://github.com/radioso-ai/radioso/compare/v1.39.0...v1.40.0
+
 ## [1.39.0] - 2026-12-03
 
 ### Added

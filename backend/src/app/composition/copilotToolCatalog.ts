@@ -80,7 +80,7 @@ import { productDocsCopilotPrimitives } from "../../modules/productDocs/public.j
 import { privacyCopilotPrimitives } from "../../modules/privacy/public.js";
 import { settingsCopilotPrimitives } from "../../modules/settings/public.js";
 import { contextVariableCopilotPrimitives } from "../../modules/context-variables/public.js";
-import type { WorkspaceRepositoryPort } from "../../db/repositories/workspaceRepository.js";
+import type { WorkspaceRepositoryPort } from "../../modules/settings/contracts/workspaceRecord.js";
 import type { VoiceRecordingAvailabilityPort } from "../../modules/voiceChannel/public.js";
 
 /** Composition assembles module-owned reader contributions; it owns no tool behavior. */

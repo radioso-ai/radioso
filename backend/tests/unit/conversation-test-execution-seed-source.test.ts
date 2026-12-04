@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConversationRecord } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import { RETRIEVAL_BEHAVIOR } from "../../src/shared/domain/behaviorConfig.js";
 import {
   ConversationTestExecutionSeedSource,

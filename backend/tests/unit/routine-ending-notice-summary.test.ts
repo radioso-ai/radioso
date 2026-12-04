@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import type { ModelUsageEvent, UsageEventRecorder } from "../../src/shared/domain/usageEventRecorder.js";
 import { ModelInferencePipelineService } from "../../src/shared/infra/llm/modelInferencePipeline.js";
 import { ModelRoutineEndingNoticeSummaryGenerator } from "../../src/modules/chat/services/actions/routineEndingNoticeSummary.js";

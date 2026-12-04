@@ -2,34 +2,18 @@ import {
   defaultAssistantBootstrapSettings,
   validateAssistantBootstrapSettings,
   type AssistantBootstrapSettingsInput,
-  type AssistantBootstrapSettingsRecord,
 } from "../../modules/settings/contracts/assistantBootstrap.js";
 import {
   coerceWebsiteEmbedSettings,
   defaultWebsiteEmbedSettings,
   type WebsiteEmbedLauncherPosition,
-  type WebsiteEmbedSettingsRecord,
 } from "../../modules/settings/contracts/websiteEmbed.js";
+import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../modules/settings/contracts/workspaceRecord.js";
 import { createWorkspacePublicRouteKey } from "../../modules/workspace/domain/publicRouteKey.js";
 import { randomUUID } from "node:crypto";
 
 import { currentTimestamp } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
-
-export interface WorkspaceRecord extends AssistantBootstrapSettingsRecord, WebsiteEmbedSettingsRecord {
-  id: string;
-  accountId: string;
-  name: string;
-  publicRouteKey: string;
-  defaultAgentId: string | null;
-  anonymousChatEnabled: boolean;
-  anonymousChatToken: string | null;
-  anonymousRateLimit: number;
-  /** The IANA zone the workspace reads "today" in when a visitor's client reports none; null is UTC. */
-  timeZone: string | null;
-  createdAt: Date;
-  updatedAt: Date;
-}
 
 interface WorkspaceRow {
   id: string;
@@ -112,45 +96,6 @@ const workspaceColumns = [
   "created_at",
   "updated_at",
 ] as const;
-
-export interface WorkspaceRepositoryPort {
-  create(accountId: string, name: string, publicRouteKey?: string): Promise<WorkspaceRecord>;
-  findById(id: string): Promise<WorkspaceRecord | null>;
-  findByIdAndAccountId(workspaceId: string, accountId: string): Promise<WorkspaceRecord | null>;
-  findByPublicRouteKey(publicRouteKey: string): Promise<WorkspaceRecord | null>;
-  findByAnonymousChatToken(token: string): Promise<WorkspaceRecord | null>;
-  findByWebsiteEmbedToken(token: string): Promise<WorkspaceRecord | null>;
-  listByAccountId(accountId: string): Promise<WorkspaceRecord[]>;
-  countByAccountId(accountId: string): Promise<number>;
-  updateName(workspaceId: string, accountId: string, name: string): Promise<WorkspaceRecord>;
-  updateAnonymousChatSettings(
-    workspaceId: string,
-    enabled: boolean,
-    token: string | null,
-    rateLimit: number,
-  ): Promise<WorkspaceRecord>;
-  updateGeneralSettings(
-    workspaceId: string,
-    input: {
-      anonymousChatEnabled: boolean;
-      anonymousChatToken: string | null;
-      assistantName: string;
-      greetingInstruction: string;
-      assistantDefaultLocale: string | null;
-      proactiveGreetingEnabled: boolean;
-      websiteEmbedEnabled: boolean;
-      websiteEmbedToken: string | null;
-      websiteEmbedAllowedOrigins: string[];
-      websiteEmbedLauncherLabel: string;
-      websiteEmbedLauncherPosition: WebsiteEmbedLauncherPosition;
-    },
-  ): Promise<WorkspaceRecord>;
-  updateAssistantBootstrapSettings(
-    workspaceId: string,
-    input: AssistantBootstrapSettingsInput,
-  ): Promise<WorkspaceRecord>;
-  deleteByIdAndAccountId(workspaceId: string, accountId: string): Promise<boolean>;
-}
 
 export class WorkspaceRepository implements WorkspaceRepositoryPort {
   constructor(private readonly db: Db) {}

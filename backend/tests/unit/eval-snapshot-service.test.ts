@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { AgentRepositoryPort } from "../../src/db/repositories/agentRepository.js";
 import type { ConversationRecord, ConversationRepositoryPort } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRecord, MessageRepositoryPort } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
+import type { MessageRepositoryPort } from "../../src/shared/domain/messageRepositoryPort.js";
 import type { AuthoredDirective, AuthoredDirectiveInput } from "../../src/modules/agents/authoredDirectives.js";
 import type { ConversationAgent } from "../../src/modules/agents/domain.js";
 import type { AgentRevision } from "../../src/modules/agents/agentRevision.js";

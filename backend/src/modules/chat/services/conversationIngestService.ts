@@ -7,7 +7,7 @@ import {
 
 import type { ConversationOwnershipRepository } from "../../../db/repositories/conversationOwnershipRepository.js";
 import type { ConversationRepository } from "../../../db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../../db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../../shared/domain/messageRepositoryPort.js";
 import { AppError, notFound } from "../../../shared/domain/errors.js";
 import type {
   ConversationOwnershipRecord,

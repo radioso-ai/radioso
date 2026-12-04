@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { MessageRecord } from "../../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../src/shared/domain/messageRecord.js";
 import { responseLanguageEvidence } from "../../../src/modules/chat/services/responseLanguageEvidence.js";
 
 // A pick is language-neutral (#1763): a card's title is the page's or the record's own text, in

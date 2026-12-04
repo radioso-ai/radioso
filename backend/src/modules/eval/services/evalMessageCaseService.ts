@@ -1,4 +1,4 @@
-import type { MessageRole } from "../../../db/repositories/messageRepository.js";
+import type { MessageRole } from "../../../shared/domain/messageRecord.js";
 import { badRequest, notFound } from "../../../shared/domain/errors.js";
 import type {
   EvalMessageCaseLookup,

@@ -76,13 +76,11 @@ export { ITEM_SELECTION_REFUSAL_CODES } from "../services/replyBlocks/itemSelect
 export { pageReadCapabilitySchema, replyBlocksCapabilitySchema } from "./clientContextCapabilities.js";
 // A channel whose caller spoke over a reply marks it, or reports the part that reached the caller
 // of a reply cut off mid-stream so chat stores that part; history reads the marker back.
-export {
-  replyInterruptionSchema,
-  type ConversationTurnSupersession,
-  type DeliveredReplyPart,
-  type DeliveredReplyReader,
-  type ReplyInterruption,
-  type ReplyInterruptionMarker,
+export type {
+  ConversationTurnSupersession,
+  DeliveredReplyPart,
+  DeliveredReplyReader,
+  ReplyInterruptionMarker,
 } from "./interruption.js";
 // A voice turn's timing, limit and outcome, kept on the reply it stored; quality counts them.
 export {
@@ -93,9 +91,7 @@ export {
 // A teammate's reply on a call waits for the caller's next turn; the voice channel reads and marks it.
 export {
   repliesAreSpoken,
-  operatorReplySpeechSchema,
   type OperatorReplyClaim,
-  type OperatorReplySpeech,
   type OperatorReplySpeechClaims,
   type PendingOperatorReply,
 } from "./operatorReplySpeech.js";

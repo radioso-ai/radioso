@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { loadPromptTemplate, renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
 import { turnTextCarriesPhotos } from "../../visitorImages/public.js";
 

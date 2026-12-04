@@ -1,4 +1,4 @@
-import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../contracts/documentSources.js";
 import { badRequest, notFound } from "../../../shared/domain/errors.js";
 import type { CrawlTrigger, WebsiteCrawlPolicy } from "../../websiteCrawler/public.js";
 

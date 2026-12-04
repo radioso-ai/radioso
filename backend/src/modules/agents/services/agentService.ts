@@ -7,8 +7,8 @@ import type {
   AgentRepositoryPort,
   AgentUpdateOptions,
 } from "../../../db/repositories/agentRepository.js";
-import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
-import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../../db/repositories/workspaceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../../documents/contracts/documentSources.js";
+import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../settings/contracts/workspaceRecord.js";
 import type { AccessGrantService } from "../../accessGrants/public.js";
 import type { AgentSkillRepositoryPort } from "../../agentSkills/public.js";
 import { generateApiToken } from "../../auth/contracts/index.js";

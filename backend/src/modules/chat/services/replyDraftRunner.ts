@@ -1,4 +1,4 @@
-import type { MessageRepositoryPort } from "../../../db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../../shared/domain/messageRepositoryPort.js";
 import type { ChatCitation } from "../contracts/index.js";
 import { loadConversationSummaryText, type ConversationSummaryStore } from "../contracts/conversationSummary.js";
 import type { RoutineState } from "@radioso/conversation-contract";

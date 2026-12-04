@@ -7,7 +7,7 @@ import {
   replyInterruptionSchema,
   type OperatorReplySpeech,
   type ReplyInterruption,
-} from "../../chat/contracts/index.js";
+} from "../../../shared/domain/messageRecord.js";
 import type { VoiceRecordingAvailabilityPort } from "../../voiceChannel/public.js";
 import {
   type ConversationAttribute,

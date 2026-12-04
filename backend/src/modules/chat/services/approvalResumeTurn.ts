@@ -11,7 +11,7 @@ import type { ConversationChannelPersonKeys } from "../../../shared/domain/chann
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../../db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../../shared/domain/messageRepositoryPort.js";
 import type { PendingDecisionRecord } from "../../../db/repositories/pendingDecisionRepository.js";
 import type { AgentRevisionRuntimeResolver, AgentService } from "../../agents/public.js";
 import type { ApprovalResumeResult, ResumeRunner } from "../../approvals/public.js";

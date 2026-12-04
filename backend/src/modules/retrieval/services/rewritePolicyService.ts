@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { ContinuityDecision, StructuredRewriteResult } from "../domain/retrievalPipelineTypes.js";
 import type { RetrievedChunk } from "../domain/vectorSearch.js";
 

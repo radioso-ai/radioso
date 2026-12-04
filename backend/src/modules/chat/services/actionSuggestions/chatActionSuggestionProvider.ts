@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../../shared/domain/messageRecord.js";
 import type { ChatSuggestion } from "../../types/chatResponses.js";
 import type { AssistantTurnOutcome, SkillTurnStatus } from "../assistantTurnOutcomeTypes.js";
 

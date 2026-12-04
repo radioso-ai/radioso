@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RankableRoutineCandidates } from "@radioso/conversation-defaults";
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import { defaultAnswerDirectiveRoutes } from "../../src/modules/chat/services/answerDirectiveRoutePolicy.js";
 import { PAGE_READ_OPERATIONS } from "../../src/modules/chat/services/pageRead/pageReadDecision.js";
 import {

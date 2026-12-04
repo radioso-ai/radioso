@@ -16,10 +16,8 @@ import type { DocumentProcessingJobOptions } from "../contracts/documentContract
 import { buildDocumentProcessingOptions, type DocumentRepositoryPort } from "./documentIngestionService.js";
 import type { DocumentStoragePort } from "../contracts/storage.js";
 import { badRequest } from "../../../shared/domain/errors.js";
-import {
-  toDocumentSourceSummary,
-  type DocumentSourceRepositoryPort,
-} from "../../../db/repositories/documentSourceRepository.js";
+import { toDocumentSourceSummary } from "../../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../contracts/documentSources.js";
 import {
   NoopUsageLimitPolicy,
   type UsageLimitPolicy,

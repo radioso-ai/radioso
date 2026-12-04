@@ -4,7 +4,7 @@ import { createConversationEngine } from "@radioso/conversation-engine";
 
 import type { AuditService } from "../../src/modules/audit/contracts/index.js";
 import type { ConversationRepositoryPort } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../src/shared/domain/messageRepositoryPort.js";
 import type { ConversationOwnershipRecord } from "../../src/modules/handoff/public.js";
 import type { ChatAnswerCoverageAssessment } from "../../src/modules/chat/contracts/answerCoverage.js";
 import type { ChatReviewInput, ChatReviewResult } from "../../src/modules/chat/types/chatReview.js";

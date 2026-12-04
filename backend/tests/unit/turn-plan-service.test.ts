@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import OpenAI from "openai";
 
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import {
   TurnPlanService,
   buildTurnPlanningPrompt,

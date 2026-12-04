@@ -1,4 +1,4 @@
-import type { WorkspaceRecord } from "../../../db/repositories/workspaceRepository.js";
+import type { WorkspaceRecord } from "../contracts/workspaceRecord.js";
 import type { AssistantBootstrapSettingsInput } from "./assistantBootstrapSettings.js";
 import { isAssistantBootstrapActive } from "./assistantBootstrapSettings.js";
 import type { RetrievalSettingsRecord } from "./retrievalSettings.js";

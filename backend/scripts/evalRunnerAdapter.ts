@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import type { ConversationRepositoryPort } from "../src/db/repositories/conversationRepository.js";
-import type { MessageRecord, MessageRepositoryPort } from "../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../src/shared/domain/messageRecord.js";
+import type { MessageRepositoryPort } from "../src/shared/domain/messageRepositoryPort.js";
 import type { InternalAgentConfig } from "../src/modules/agents/public.js";
 import type { ChatAnswerPort, ChatReviewResult } from "../src/modules/chat/contracts/index.js";
 import type { ChunkRepositoryPort } from "../src/modules/documents/contracts/index.js";

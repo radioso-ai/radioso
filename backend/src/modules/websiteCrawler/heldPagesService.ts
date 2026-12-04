@@ -1,4 +1,4 @@
-import type { DocumentSourceRepositoryPort } from "../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../documents/contracts/documentSources.js";
 import type { WebsiteHeldPageStore } from "./missingPages.js";
 import { requireWebsiteSource } from "./recrawlScheduleService.js";
 import type { WebsiteCrawlerAuditPort } from "./service.js";

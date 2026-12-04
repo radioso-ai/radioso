@@ -63,6 +63,12 @@ stores the message under one (Test Chat does), and a fresh id otherwise.
   yields (`name`, `status`, `pendingInput`), and the `RoutineInvocationReport`
   (`toolName`, `outcome`) under chat-side names; routines owns those shapes in
   `modules/routines/turnReport.ts`.
+- Stored messages are shared, not chat-owned: `MessageRecord` and the schemas of
+  the markers a reply carries (`replyInterruptionSchema`, `operatorReplySpeechSchema`)
+  are in `shared/domain/messageRecord.ts`, and the message store port
+  `MessageRepositoryPort`, which `db/repositories/messageRepository.ts` implements, is
+  in `shared/domain/messageRepositoryPort.ts`. Retrieval, handoff (operator replies),
+  eval and the shared language and handoff-wait services read or write messages too.
 - `services/agentReplyEnvelope.ts` (exported through `contracts/`): the agent reply
   envelope core — `conversationId`, `answerCoverage`, `ownership`, `routine?`,
   `invocation?`, `traceId?` — that the MCP converse `ask` route and the REST agent

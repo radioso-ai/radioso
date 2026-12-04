@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
+import type { MessageRepositoryPort } from "../../src/shared/domain/messageRepositoryPort.js";
 
 import type { AuditService } from "../../src/modules/audit/contracts/index.js";
 import type { ConversationRepositoryPort } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../src/db/repositories/messageRepository.js";
 import {
   ChatTurnLifecycle,
   type AssistantTurnPersistencePort,

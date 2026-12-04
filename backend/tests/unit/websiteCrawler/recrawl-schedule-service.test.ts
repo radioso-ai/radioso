@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { DocumentSourceRecord } from "../../../src/db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRecord } from "../../../src/modules/documents/contracts/documentSources.js";
 import { WebsiteHeldPagesService } from "../../../src/modules/websiteCrawler/heldPagesService.js";
 import { WebsiteRecrawlScheduleService } from "../../../src/modules/websiteCrawler/recrawlScheduleService.js";
 

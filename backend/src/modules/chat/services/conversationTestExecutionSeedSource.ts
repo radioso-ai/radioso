@@ -1,7 +1,7 @@
 import { redactSensitiveValues, type PendingClarification, type RoutineState } from "@radioso/conversation-contract";
 
 import type { ConversationRecord } from "../../../db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { DirectiveFiringState } from "../../directives/public.js";
 import { storedAnswerSegments, storedCitations } from "../../../shared/domain/answerCitation.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";

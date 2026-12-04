@@ -1,6 +1,7 @@
 import type { ConversationTrace } from "@radioso/conversation-contract";
 
-import type { MessageCreateInput, MessageRecord } from "../../../../db/repositories/messageRepository.js";
+import type { MessageCreateInput } from "../../../../shared/domain/messageRepositoryPort.js";
+import type { MessageRecord } from "../../../../shared/domain/messageRecord.js";
 import { containsValueText, matchableValueTexts, sensitiveTurnMetadata } from "../../../../shared/domain/sensitiveTranscript.js";
 import type { ChatRoutineTurnReporter } from "../../contracts/routineTurnState.js";
 import type { CapturedRoutineTransition } from "./deferredRoutineStore.js";

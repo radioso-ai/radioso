@@ -3,7 +3,7 @@
  * or its assistant message, whichever recorded it.
  */
 
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { skillOutcomeStatusSchema } from "../../skills/public.js";
 import {
   type AssistantTurnOutcome,

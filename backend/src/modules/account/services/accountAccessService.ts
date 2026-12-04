@@ -10,7 +10,7 @@ import type {
   WorkspaceGrantRepositoryPort,
   WorkspaceGrantRole,
 } from "../../../db/repositories/workspaceGrantRepository.js";
-import type { WorkspaceRepositoryPort } from "../../../db/repositories/workspaceRepository.js";
+import type { WorkspaceRepositoryPort } from "../../settings/contracts/workspaceRecord.js";
 import type { AuditService } from "../../audit/contracts/index.js";
 import {
   transactionalLifecycleAuditEvent,

@@ -9,7 +9,8 @@ import {
   PendingDecisionRepository,
   type PendingDecisionCreateInput,
 } from "../../../src/db/repositories/pendingDecisionRepository.js";
-import { WorkspaceRepository, type WorkspaceRecord } from "../../../src/db/repositories/workspaceRepository.js";
+import { WorkspaceRepository } from "../../../src/db/repositories/workspaceRepository.js";
+import type { WorkspaceRecord } from "../../../src/modules/settings/contracts/workspaceRecord.js";
 import { ConversationActivityRepository } from "../../../src/db/repositories/conversationActivityRepository.js";
 import { PostgresAssistantTurnPersistence } from "../../../src/modules/chat/infra/postgresAssistantTurnPersistence.js";
 import { Database } from "../../../src/shared/infra/database.js";

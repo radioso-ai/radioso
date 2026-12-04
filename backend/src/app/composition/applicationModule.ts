@@ -44,7 +44,7 @@ import type { AppDependencies } from "../server/types.js";
 import type { AbuseControlService } from "../../modules/security/services/abuseControlService.js";
 import type { AuditService } from "../../modules/audit/contracts/index.js";
 import type { ConversationRepositoryPort } from "../../db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../shared/domain/messageRepositoryPort.js";
 import type {
   SkillCatalogEntryDefinition,
   SkillDefinition,

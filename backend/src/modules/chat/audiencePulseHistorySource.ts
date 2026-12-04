@@ -16,7 +16,7 @@ import {
 } from "../audiencePulse/contracts/history.js";
 import { OPERATOR_TEST_SOURCE_CHANNELS } from "../../shared/domain/conversationSource.js";
 import { isHumanAuthoredMessageSource } from "../../shared/domain/messageAuthorship.js";
-import { deriveMessageSourceFromRole } from "../../db/repositories/messageRepository.js";
+import { deriveMessageSourceFromRole } from "../../shared/domain/messageRecord.js";
 import {
   audiencePulseContentGapEligible,
   type AudiencePulseGroundingSignal,

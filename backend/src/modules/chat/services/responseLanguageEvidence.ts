@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { SelectedItem } from "./replyBlocks/itemSelection.js";
 
 const isPick = (message: MessageRecord): boolean =>

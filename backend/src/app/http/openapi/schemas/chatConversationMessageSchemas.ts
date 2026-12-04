@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 
-import { operatorReplySpeechSchema, replyInterruptionSchema } from "../../../../modules/chat/contracts/index.js";
+import { operatorReplySpeechSchema, replyInterruptionSchema } from "../../../../shared/domain/messageRecord.js";
 import type { OpenApiSchemaCatalog } from "../openApiRegistry.js";
 import { registerUserMessageInputMetadataSchema } from "./userMessageInputMetadataSchemas.js";
 

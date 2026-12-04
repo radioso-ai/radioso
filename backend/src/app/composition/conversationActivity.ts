@@ -1,4 +1,4 @@
-import type { MessageRepositoryPort } from "../../db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../shared/domain/messageRepositoryPort.js";
 import type { TeammateLabelReaderPort } from "../../modules/auth/contracts/index.js";
 import type { ConversationActivityRecorder } from "../../modules/conversationActivity/contracts/index.js";
 import {

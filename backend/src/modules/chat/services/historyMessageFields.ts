@@ -1,9 +1,7 @@
 import { z } from "zod";
 
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord, ReplyInterruption, OperatorReplySpeech } from "../../../shared/domain/messageRecord.js";
 import { messageWithholdingOf, type MessageWithholding } from "../../../shared/domain/messageWithholding.js";
-import type { ReplyInterruption } from "../contracts/interruption.js";
-import type { OperatorReplySpeech } from "../contracts/operatorReplySpeech.js";
 import { storedReplyBlockSchema, type ReplyBlock, type ReplyImageUrls } from "../contracts/replyBlocks.js";
 import { presentReplyBlocks } from "./replyBlocks/replyBlockBuilder.js";
 import type { ChatCitation } from "../contracts/answerTypes.js";

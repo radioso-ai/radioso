@@ -31,7 +31,7 @@ import type { ConversationMessage, RoutineState, TurnContext } from "@radioso/co
 import { RoutineNextStepSelector, RoutineStepRenderer } from "@radioso/conversation-defaults";
 import { DefaultRoutineRunner } from "@radioso/conversation-engine";
 
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import type { ChatGateway, ChatGatewayInput } from "../../src/modules/chat/contracts/chatGateway.js";
 import { buildChatTurnRuntime } from "../../src/modules/chat/services/chatTurnRuntime.js";
 import type { PreparedSession } from "../../src/modules/chat/services/chatSessionPreparer.js";

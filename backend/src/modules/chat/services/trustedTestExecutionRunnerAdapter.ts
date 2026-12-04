@@ -1,7 +1,7 @@
 import { notFound } from "../../../shared/domain/errors.js";
 import { PUBLIC_ASSISTANT_FALLBACK_NAME } from "../../../shared/domain/responseIdentity.js";
 import { applyAgentRevisionSnapshot, materializeAgentFromConfig, type AgentRevision, type InternalAgentConfig } from "../../agents/public.js";
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import {
   answerSources,
   type FrozenTestValue,

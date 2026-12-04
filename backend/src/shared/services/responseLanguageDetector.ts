@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { MessageRecord } from "../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../domain/messageRecord.js";
 import { CHAT_BEHAVIOR } from "../domain/behaviorConfig.js";
 import type { ModelCallUsageContext } from "../domain/modelCallUsageContext.js";
 import { normalizeLlmClassifierLanguageLabel } from "../domain/llmClassifierFields.js";

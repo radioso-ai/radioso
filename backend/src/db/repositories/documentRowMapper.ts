@@ -10,7 +10,7 @@ import type {
   DocumentSourceSummary,
   DocumentSummaryRecord,
 } from "../../modules/documents/contracts/index.js";
-import type { DocumentOriginKind } from "./documentSourceRepository.js";
+import type { DocumentOriginKind } from "../../modules/documents/contracts/documentSources.js";
 import { parseDocumentPageReadingReport } from "../../modules/documents/domain/pageReading/pageReadingReport.js";
 import {
   inferMetadataValueType,

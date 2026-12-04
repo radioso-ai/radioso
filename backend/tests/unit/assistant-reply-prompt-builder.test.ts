@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import { buildAssistantReplyPrompt, buildSkillResultReplyPrompt } from "../../src/modules/chat/services/assistantReplyPromptBuilder.js";
 import { attachedPhotoRules } from "../../src/modules/chat/services/attachedPhotoRules.js";
 import { CHAT_TURN_ROUTE } from "../../src/shared/domain/chatTurnRoute.js";

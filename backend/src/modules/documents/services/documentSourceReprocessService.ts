@@ -3,7 +3,7 @@ import {
   type WorkspaceInvalidationPublisher,
 } from "@radioso/workspace-invalidation-contract";
 
-import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../contracts/documentSources.js";
 import type {
   DocumentProcessingJobRepositoryPort,
 } from "../../../db/repositories/documentProcessingJobRepository.js";

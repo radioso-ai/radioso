@@ -1,7 +1,7 @@
 import type { RoutineItemValue, RoutineShownItems } from "@radioso/conversation-contract";
 import { z } from "zod";
 
-import type { MessageRecord } from "../../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../../shared/domain/messageRecord.js";
 import { storedReplyBlockSchema, type StoredReplyBlock, type StoredReplyItem } from "../../contracts/replyBlocks.js";
 
 const storedBlocksSchema = z.array(storedReplyBlockSchema);

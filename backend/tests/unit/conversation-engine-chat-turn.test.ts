@@ -10,7 +10,7 @@ import type {
 import { DefaultConversationEngine, DefaultRoutineRunner } from "@radioso/conversation-engine";
 import { RoutineNextStepSelector, RoutineStepRenderer } from "@radioso/conversation-defaults";
 import type { ConversationRecord } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import type { AgentRecord } from "../../src/modules/agents/public.js";
 import type { PreparedSession } from "../../src/modules/chat/services/chatSessionPreparer.js";
 import {

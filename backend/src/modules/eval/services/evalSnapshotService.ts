@@ -3,7 +3,8 @@ import type { AgentRepositoryPort } from "../../../db/repositories/agentReposito
 import type { ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
 import type { ExternalSkillDefinitionRepositoryPort } from "../../../db/repositories/externalSkillDefinitionRepository.js";
 import type { McpConnectionRepositoryPort } from "../../../db/repositories/mcpConnectionRepository.js";
-import type { MessageRepositoryPort, MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../../shared/domain/messageRepositoryPort.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { badRequest, conflict, notFound } from "../../../shared/domain/errors.js";
 import {
   applyAgentRevisionSnapshot,

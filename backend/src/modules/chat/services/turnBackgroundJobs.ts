@@ -1,6 +1,6 @@
 import type { BackgroundJobRequest } from "../../../shared/background-jobs/index.js";
 import type { ConversationRecord } from "../../../db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { isClassifiedEnablement, type AgentContextVariableEnablement } from "../../context-variables/public.js";
 import { contextClassificationRequest } from "../../contextClassification/public.js";
 import { isEligibleForFacetExtraction } from "./facetExtractionEligibility.js";

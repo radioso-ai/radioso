@@ -24,7 +24,7 @@ import { InMemoryRoutineStore } from "../../src/modules/chat/services/routines/i
 import { AnswerCoverageHeadRecorder } from "../../src/modules/chat/services/answerCoverageHeadRecorder.js";
 import type { ChatRoutineProvider } from "../../src/modules/chat/services/chatService.js";
 import type { ChatAnswerPresenter } from "../../src/modules/chat/services/chatAnswerPresenter.js";
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import type { TurnRouter } from "../../src/modules/chat/services/turnRouter.js";
 import type { ChatConversationTurnInterpreter } from "../../src/modules/chat/services/conversationTurnInterpreter.js";
 import type { RetrievalTurnPort } from "../../src/modules/chat/services/retrievalTurnDispatch.js";

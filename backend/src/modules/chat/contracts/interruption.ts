@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { ReplyInterruption } from "../../../shared/domain/messageRecord.js";
 
 export type ConversationTurnStage =
   | "waiting"
@@ -18,20 +18,6 @@ export type ConversationTurnStage =
  *   before it emitted anything leaves no user message behind, because the newer request replaces it.
  */
 export type ConversationTurnSupersession = "until_emission" | "latest_input_wins";
-
-/**
- * How much of a stored assistant reply the caller heard before speaking over it, counted in the
- * characters the channel spoke (the reply as speech text), not in the stored content. `partial`:
- * the caller cut the reply off while it was still being spoken, so only the sentences they heard
- * whole are stored, and `spokenCharacterCount` counts what reached the channel's runtime;
- * otherwise the reply finished and is stored whole.
- */
-export const replyInterruptionSchema = z.object({
-  heardCharacterCount: z.number().int().nonnegative(),
-  spokenCharacterCount: z.number().int().nonnegative(),
-  partial: z.boolean(),
-});
-export type ReplyInterruption = z.infer<typeof replyInterruptionSchema>;
 
 /**
  * Marks a stored assistant reply as cut short, keeping the reply's text and other metadata. The

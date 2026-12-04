@@ -83,7 +83,7 @@ The local provider spools mail in `spool/` under the same directory, and mail on
 two seconds shares a review.
 It exits non-zero when an `assert` case fails; `record` cases never gate.
 
-A full run is about 18 review turns plus one judge call per judged reply, on the configured chat
+A full run is about 23 review turns plus one judge call per judged reply, on the configured chat
 model.
 
 ## Adding a case

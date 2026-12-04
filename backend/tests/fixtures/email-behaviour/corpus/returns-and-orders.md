@@ -6,6 +6,10 @@
 - Teaware can be returned within 30 days of delivery if it is unused and in its original packaging.
 - The customer pays for return shipping, unless the item arrived damaged or we sent the wrong item.
 
+Electric kettles and other electrical appliances can be returned within 30 days of delivery too, but only with a prepaid return label that our customer care team issues for that order. Write to us with your order number and a team member emails you the label. We cannot accept an appliance parcel sent without one.
+
+We do not exchange items. To get a different item, return the one you have and place a new order.
+
 ## Refunds
 
 Refunds go back to the original payment method within 5 business days of the return arriving at our warehouse. Shipping costs of the original order are refunded only when the whole order is returned because of our mistake.

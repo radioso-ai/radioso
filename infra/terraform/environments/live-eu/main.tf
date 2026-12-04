@@ -66,6 +66,7 @@ module "radioso" {
   worker_task_max_dispatches_per_second     = var.worker_task_max_dispatches_per_second
   worker_task_max_concurrent_dispatches     = var.worker_task_max_concurrent_dispatches
   document_processing_job_lease_ms          = var.document_processing_job_lease_ms
+  document_worker_memory                    = var.document_worker_memory
   website_crawl_job_lease_ms                = var.website_crawl_job_lease_ms
   document_worker_recovery_schedule         = var.document_worker_recovery_schedule
   crawler_worker_recovery_schedule          = var.crawler_worker_recovery_schedule

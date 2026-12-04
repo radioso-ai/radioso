@@ -100,6 +100,12 @@ variable "website_crawl_job_lease_ms" {
   default     = 900000
 }
 
+variable "document_worker_memory" {
+  description = "Memory limit of the document worker service."
+  type        = string
+  default     = "1Gi"
+}
+
 variable "document_processing_job_lease_ms" {
   description = "Lease duration for in-flight document jobs."
   type        = number

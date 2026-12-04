@@ -237,6 +237,12 @@ variable "worker_crawl_task_max_concurrent_dispatches" {
   default     = 5
 }
 
+variable "document_worker_memory" {
+  description = "Memory limit of the document worker service. PDF page reading and picture capture of figure-heavy documents peak near 512Mi, so a stack that takes such uploads raises it."
+  type        = string
+  default     = "512Mi"
+}
+
 variable "document_processing_job_lease_ms" {
   description = "Lease duration for an in-flight document-processing job before a later delivery may reclaim it."
   type        = number

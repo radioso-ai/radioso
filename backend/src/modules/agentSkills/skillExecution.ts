@@ -67,16 +67,18 @@ const executionFromConfig = (value: unknown): SkillExecution | null => {
 
 /**
  * How an agent skill runs: the execution its config names (`config.execution`), else in process
- * through its kind's executor adapter.
+ * through its kind's executor adapter. `kinds` holds the kinds whose default this caller runs; a
+ * kind it leaves out, or a kind no table knows (a frozen release row's kind is an open string),
+ * has no default execution.
  */
 export const agentSkillExecution = (
-  skill: { readonly kind: AgentSkillKind; readonly config?: Record<string, unknown> },
-  kinds: AgentSkillKindRuntimes,
+  skill: { readonly kind: string; readonly config?: Record<string, unknown> },
+  kinds: Partial<AgentSkillKindRuntimes>,
 ): SkillExecution | undefined => {
   const configured = executionFromConfig(skill.config?.execution);
   if (configured) {
     return configured;
   }
-  const runtime = Object.hasOwn(kinds, skill.kind) ? kinds[skill.kind] : undefined;
+  const runtime = Object.hasOwn(kinds, skill.kind) ? kinds[skill.kind as AgentSkillKind] : undefined;
   return runtime ? { kind: "internal", adapter: runtime.executorAdapter, enqueue: false } : undefined;
 };

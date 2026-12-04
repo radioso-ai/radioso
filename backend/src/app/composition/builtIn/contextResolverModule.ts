@@ -1,5 +1,8 @@
-import type { AgentSkillRepositoryPort } from "../../../modules/agentSkills/public.js";
-import type { AgentSkillKind } from "../../../modules/agentSkills/public.js";
+import {
+  agentSkillExecution,
+  type AgentSkillKindRuntimes,
+  type AgentSkillRepositoryPort,
+} from "../../../modules/agentSkills/public.js";
 import {
   withConversationSkills,
   type ConversationSkill,
@@ -17,12 +20,14 @@ import {
   type SkillExecutorRegistry,
   type SkillOutcome,
 } from "../../../modules/skills/public.js";
-import { EXTERNAL_SKILLS_ADAPTER } from "../../../modules/externalSkills/executor/mcpSkillExecutor.js";
-import { CUSTOMER_EMAIL_SKILLS_ADAPTER } from "../../../modules/customerEmail/public.js";
-import { WEBHOOK_SKILLS_ADAPTER } from "../../../modules/webhookSkills/public.js";
-import { SLACK_SKILLS_ADAPTER } from "../../../modules/slackSkills/public.js";
-import { RETRIEVAL_ANSWER_ADAPTER } from "../../../modules/retrieval/public.js";
-import { NOTIFY_SKILLS_ADAPTER } from "../../../modules/notify/notifyExecutor.js";
+import { agentSkillKindRuntimes } from "../agentSkillKindRuntimes.js";
+
+/**
+ * The kinds whose default execution may resolve a context variable. API request skills run from
+ * routines only, so a context variable is never resolved through that kind's default; a resolver
+ * skill whose config names an execution still runs it, whatever its kind.
+ */
+const contextResolverKinds: Partial<AgentSkillKindRuntimes> = { ...agentSkillKindRuntimes, api_request: undefined };
 
 interface SkillBackedContextResolverOptions {
   agentSkills: Pick<AgentSkillRepositoryPort, "findById">;
@@ -98,7 +103,6 @@ type RuntimeSkillDefinition = SkillDefinition & {
 };
 
 const skillDefinitionForAgentSkill = (agentSkill: ConversationSkill): RuntimeSkillDefinition => {
-  const configuredExecution = executionFromConfig(agentSkill.config?.execution);
   return {
     name: agentSkill.skillName,
     displayName: agentSkill.skillName,
@@ -108,7 +112,7 @@ const skillDefinitionForAgentSkill = (agentSkill: ConversationSkill): RuntimeSki
     supportedCallers: [],
     requiredCapabilities: [],
     contractReferences: [],
-    execution: configuredExecution ?? executionForKind(agentSkill.kind as AgentSkillKind),
+    execution: agentSkillExecution(agentSkill, contextResolverKinds),
     diagnostics: {
       defined: true,
       shapeAware: false,
@@ -122,70 +126,6 @@ const skillDefinitionForAgentSkill = (agentSkill: ConversationSkill): RuntimeSki
     },
   };
 };
-
-const executionFromConfig = (value: unknown): SkillExecution | null => {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-  const candidate = value as Record<string, unknown>;
-  if (candidate.kind === "internal" && typeof candidate.adapter === "string") {
-    return {
-      kind: "internal",
-      adapter: candidate.adapter,
-      ...(typeof candidate.enqueue === "boolean" ? { enqueue: candidate.enqueue } : {}),
-    };
-  }
-  if (candidate.kind === "delivery_pipeline" && typeof candidate.adapter === "string") {
-    return {
-      kind: "delivery_pipeline",
-      adapter: candidate.adapter,
-      destinations: Array.isArray(candidate.destinations)
-        ? candidate.destinations.filter(isDeliveryDestination)
-        : [],
-      enqueue: typeof candidate.enqueue === "boolean" ? candidate.enqueue : false,
-    };
-  }
-  if (
-    candidate.kind === "webhook" &&
-    isWebhookProvider(candidate.provider) &&
-    typeof candidate.endpointId === "string"
-  ) {
-    return {
-      kind: "webhook",
-      provider: candidate.provider,
-      endpointId: candidate.endpointId,
-      enqueue: typeof candidate.enqueue === "boolean" ? candidate.enqueue : false,
-      ...(typeof candidate.timeoutMs === "number" ? { timeoutMs: candidate.timeoutMs } : {}),
-    };
-  }
-  return null;
-};
-
-const executionForKind = (kind: AgentSkillKind): SkillExecution | undefined => {
-  switch (kind) {
-    case "external_mcp":
-      return { kind: "internal", adapter: EXTERNAL_SKILLS_ADAPTER, enqueue: false };
-    case "customer_email":
-      return { kind: "internal", adapter: CUSTOMER_EMAIL_SKILLS_ADAPTER, enqueue: false };
-    case "webhook":
-      return { kind: "internal", adapter: WEBHOOK_SKILLS_ADAPTER, enqueue: false };
-    case "slack":
-      return { kind: "internal", adapter: SLACK_SKILLS_ADAPTER, enqueue: false };
-    case "retrieve":
-      return { kind: "internal", adapter: RETRIEVAL_ANSWER_ADAPTER, enqueue: false };
-    case "notify":
-      return { kind: "internal", adapter: NOTIFY_SKILLS_ADAPTER, enqueue: false };
-    // API request skills run from routines only: a context variable is never resolved by one.
-    case "api_request":
-      return undefined;
-  }
-};
-
-const isDeliveryDestination = (value: unknown): value is "email" | "webhook" =>
-  value === "email" || value === "webhook";
-
-const isWebhookProvider = (value: unknown): value is "make" | "zapier" | "custom" =>
-  value === "make" || value === "zapier" || value === "custom";
 
 const isSuccessfulOutcome = (outcome: SkillOutcome): boolean => {
   const status = outcome.status as string;

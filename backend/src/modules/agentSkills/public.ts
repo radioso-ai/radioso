@@ -17,7 +17,7 @@ export {
 } from "./repository.js";
 export { mergeSkillConfig } from "./configMerge.js";
 export { ConversationSkills, countLiveSkillFallbacks } from "./conversationSkills.js";
-export type { AgentSkillKindRuntimes } from "./skillExecution.js";
+export { agentSkillExecution, type AgentSkillKindRuntimes } from "./skillExecution.js";
 export {
   AgentSkillTurnPolicy,
   type AgentSkillTurnPolicyPort,

@@ -206,6 +206,7 @@ export type { RetrievalPipelinePort } from "./services/retrievalPipelineService.
 export type { AgenticRetrievalToolFactory } from "./services/agenticRetrievalRunner.js";
 export {
   RetrieveRoutineSkillResolver,
+  retrieveSkillRuntime,
   type RetrieveRoutineSkillRecord,
 } from "./services/retrieveRoutineSkillResolver.js";
 // Snippet building for chunk previews in skill-provider wiring; exposed here so

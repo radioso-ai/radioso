@@ -3,6 +3,12 @@ import type { RoutineSkillResolver } from "../routines/public.js";
 import type { SkillDefinition } from "../skills/public.js";
 import { SLACK_SKILLS_ADAPTER } from "./executor/slackEscalationExecutor.js";
 
+/** What running a Slack skill needs, whether a routine step or a chat turn runs it. */
+export const slackSkillRuntime = {
+  executorAdapter: SLACK_SKILLS_ADAPTER,
+  requiredCapabilities: [capabilityNames.externalSkills.invoke],
+} as const;
+
 export const slackRoutineSkillDefinition = (name: string): SkillDefinition => ({
   name,
   displayName: name,
@@ -10,7 +16,7 @@ export const slackRoutineSkillDefinition = (name: string): SkillDefinition => ({
   owner: "platform",
   executionClass: "interactive",
   supportedCallers: [],
-  requiredCapabilities: [capabilityNames.externalSkills.invoke],
+  requiredCapabilities: [...slackSkillRuntime.requiredCapabilities],
   contractReferences: [],
   execution: { kind: "internal", adapter: SLACK_SKILLS_ADAPTER, enqueue: false },
   diagnostics: {

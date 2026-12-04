@@ -3,14 +3,20 @@ import type { RoutineSkillResolver } from "../routines/public.js";
 import type { SkillDefinition } from "../skills/public.js";
 import { WEBHOOK_SKILLS_ADAPTER } from "./executor/webhookSkillExecutor.js";
 
-export const webhookRoutineSkillDefinition = (name: string): SkillDefinition => ({
+/** What running a webhook skill needs, whether a routine step or a chat turn runs it. */
+export const webhookSkillRuntime = {
+  executorAdapter: WEBHOOK_SKILLS_ADAPTER,
+  requiredCapabilities: [capabilityNames.externalSkills.invoke],
+} as const;
+
+const webhookRoutineSkillDefinition = (name: string): SkillDefinition => ({
   name,
   displayName: name,
   description: "Webhook skill routed through the skill executor registry.",
   owner: "platform",
   executionClass: "interactive",
   supportedCallers: [],
-  requiredCapabilities: [capabilityNames.externalSkills.invoke],
+  requiredCapabilities: [...webhookSkillRuntime.requiredCapabilities],
   contractReferences: [],
   execution: { kind: "internal", adapter: WEBHOOK_SKILLS_ADAPTER, enqueue: false },
   diagnostics: {

@@ -594,6 +594,8 @@ consumed by both MCP and customer email.
 Public surfaces and key files:
 
 - `backend/src/modules/agentSkills/public.ts` (spine vocabulary + shared type, `AgentSkillTargetUses`)
+- `backend/src/modules/agentSkills/turnPolicy.ts` (`AgentSkillTurnPolicy`: which skills a chat turn offers, the skill definition each runs as, and when a run is suppressed or needs a durable conversation) and `skillExecution.ts` (`agentSkillExecution`, the one parser for a skill's `config.execution` and its kind's default)
+- Each kind's runtime (executor adapter, required capabilities, durable-conversation need) is declared once beside its routine skill resolver (`externalSkillRuntime`, `webhookSkillRuntime`, `notifySkillRuntime`, …) and assembled in `backend/src/app/composition/agentSkillKindRuntimes.ts`; chat's `services/repositoryAgentSkillTurnSkillProvider.ts` runs the turn side
 - `backend/src/shared/domain/skillTargetUses.ts` (target-in-use port and the shared `409` message)
 - `backend/src/modules/integrationOauth/public.ts` (OAuth lifecycle)
 - `backend/src/modules/externalSkills/public.ts` (MCP skill executor and routine resolver)

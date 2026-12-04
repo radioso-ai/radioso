@@ -1,3 +1,4 @@
+import { capabilityNames } from "../../../shared/domain/capabilityPolicy.js";
 import type { RoutineSkillResolver } from "../../routines/public.js";
 import type { SkillDefinition } from "../../skills/public.js";
 import { RETRIEVAL_ANSWER_ADAPTER } from "./retrievalAnswerSkillExecutor.js";
@@ -9,7 +10,13 @@ export interface RetrieveRoutineSkillRecord {
   config?: Record<string, unknown>;
 }
 
-export const retrieveRoutineSkillDefinition = (
+/** What running a retrieve skill needs, whether a routine step or a chat turn runs it. */
+export const retrieveSkillRuntime = {
+  executorAdapter: RETRIEVAL_ANSWER_ADAPTER,
+  requiredCapabilities: [capabilityNames.retrieval.answer],
+} as const;
+
+const retrieveRoutineSkillDefinition = (
   name: string,
   config: Record<string, unknown>,
 ): SkillDefinition => ({
@@ -19,7 +26,7 @@ export const retrieveRoutineSkillDefinition = (
   owner: "retrieval",
   executionClass: "interactive",
   supportedCallers: [],
-  requiredCapabilities: ["retrieval.answer"],
+  requiredCapabilities: [...retrieveSkillRuntime.requiredCapabilities],
   contractReferences: [],
   execution: { kind: "internal", adapter: RETRIEVAL_ANSWER_ADAPTER, enqueue: false },
   diagnostics: {

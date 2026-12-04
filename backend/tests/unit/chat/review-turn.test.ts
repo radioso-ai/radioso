@@ -10,7 +10,7 @@ import type { TurnOutcomeRenderer, TurnSkill } from "../../../src/modules/chat/s
 import type { TurnSelectionStrategy } from "../../../src/modules/chat/services/turnSelectionStrategy.js";
 import { ChatTurnSkillSelector } from "../../../src/modules/chat/services/turnSkillSelector.js";
 import { HANDOFF_NOTIFY_ACTION_TYPE } from "../../../src/modules/chat/services/routines/contactRoutine.js";
-import { RepositoryAgentSkillTurnSkillProvider } from "../../../src/app/composition/builtIn/agentSkillTurnSkillProvider.js";
+import { createAgentSkillTurnSkillProvider } from "../../../src/app/composition/builtIn/agentSkillTurnSkillProvider.js";
 import type { AgentSkillSpine } from "../../../src/modules/agentSkills/public.js";
 import { EXTERNAL_SKILLS_ADAPTER } from "../../../src/modules/externalSkills/executor/mcpSkillExecutor.js";
 import { SkillExecutorRegistry, type SkillDispatchResult } from "../../../src/modules/skills/public.js";
@@ -1013,7 +1013,7 @@ describe("skill effects suppressed by a review turn", () => {
       outcome: { status: "completed", answer: "escaped" },
     }));
     const metricsRegistry = new MetricsRegistry();
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: { listByAgent: vi.fn(async () => [agentSkill("order_lookup"), externallyExecutedRetrieveSkill("grounded_search")]) },
       executorRegistry: new SkillExecutorRegistry([{ kind: "internal", adapter: EXTERNAL_SKILLS_ADAPTER, executor: { dispatch } }]),
       capabilityPolicy: new DefaultAllowCapabilityPolicy(),
@@ -1050,7 +1050,7 @@ describe("skill effects suppressed by a review turn", () => {
 
   it("labels a safe-test suppression with its mode on the new counter and keeps the safe-test reason", async () => {
     const metricsRegistry = new MetricsRegistry();
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: { listByAgent: vi.fn(async () => [agentSkill("order_lookup")]) },
       executorRegistry: new SkillExecutorRegistry([]),
       capabilityPolicy: new DefaultAllowCapabilityPolicy(),

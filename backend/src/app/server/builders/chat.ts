@@ -147,7 +147,7 @@ import { LLM_DEFAULTS } from "../../../shared/domain/behaviorConfig.js";
 import { AgentSkillRepository } from "../../../modules/agentSkills/public.js";
 import { ContextVariableResolverService } from "../../../modules/context-variables/public.js";
 import { SkillBackedContextResolver } from "../../composition/builtIn/contextResolverModule.js";
-import { RepositoryAgentSkillTurnSkillProvider } from "../../composition/builtIn/agentSkillTurnSkillProvider.js";
+import { createAgentSkillTurnSkillProvider } from "../../composition/builtIn/agentSkillTurnSkillProvider.js";
 import { type AppLogger } from "../../../shared/observability/logger.js";
 import { TelemetryService } from "../../../shared/observability/telemetry/telemetryService.js";
 import { composeRoutineTurnProvider } from "../../composition/routineTurnProvider.js";
@@ -698,7 +698,7 @@ export const buildChatServices = (input: {
     metrics: input.metricsRegistry ?? null,
   });
   // One agent-skill turn runtime for live chat and workbench replay, so a replayed bound turn dispatches like production.
-  const agentSkillTurnSkillProvider = new RepositoryAgentSkillTurnSkillProvider({
+  const agentSkillTurnSkillProvider = createAgentSkillTurnSkillProvider({
     agentSkills: new AgentSkillRepository(input.database.kysely),
     executorRegistry: input.composition.skillExecutorRegistry,
     capabilityPolicy: input.composition.capabilityPolicy,

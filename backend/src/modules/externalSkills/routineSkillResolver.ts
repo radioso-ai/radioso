@@ -3,6 +3,12 @@ import type { SkillDefinition } from "../skills/public.js";
 import { capabilityNames } from "../../shared/domain/capabilityPolicy.js";
 import { EXTERNAL_SKILLS_ADAPTER } from "./executor/mcpSkillExecutor.js";
 
+/** What running an external MCP skill needs, whether a routine step or a chat turn runs it. */
+export const externalSkillRuntime = {
+  executorAdapter: EXTERNAL_SKILLS_ADAPTER,
+  requiredCapabilities: [capabilityNames.externalSkills.invoke],
+} as const;
+
 export const externalSkillRoutineDefinition = (name: string): SkillDefinition => ({
   name,
   displayName: name,
@@ -10,7 +16,7 @@ export const externalSkillRoutineDefinition = (name: string): SkillDefinition =>
   owner: "mcp",
   executionClass: "interactive",
   supportedCallers: [],
-  requiredCapabilities: [capabilityNames.externalSkills.invoke],
+  requiredCapabilities: [...externalSkillRuntime.requiredCapabilities],
   contractReferences: [],
   execution: { kind: "internal", adapter: EXTERNAL_SKILLS_ADAPTER, enqueue: false },
   diagnostics: {

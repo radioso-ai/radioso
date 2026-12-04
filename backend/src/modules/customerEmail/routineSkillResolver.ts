@@ -3,14 +3,20 @@ import type { RoutineSkillResolver } from "../routines/public.js";
 import type { SkillDefinition } from "../skills/public.js";
 import { CUSTOMER_EMAIL_SKILLS_ADAPTER } from "./executor/emailSkillExecutor.js";
 
-export const customerEmailRoutineSkillDefinition = (name: string): SkillDefinition => ({
+/** What running a customer email skill needs, whether a routine step or a chat turn runs it. */
+export const customerEmailSkillRuntime = {
+  executorAdapter: CUSTOMER_EMAIL_SKILLS_ADAPTER,
+  requiredCapabilities: [capabilityNames.externalSkills.invoke],
+} as const;
+
+const customerEmailRoutineSkillDefinition = (name: string): SkillDefinition => ({
   name,
   displayName: name,
   description: "Customer email skill routed through the skill executor registry.",
   owner: "platform",
   executionClass: "interactive",
   supportedCallers: [],
-  requiredCapabilities: [capabilityNames.externalSkills.invoke],
+  requiredCapabilities: [...customerEmailSkillRuntime.requiredCapabilities],
   contractReferences: [],
   execution: { kind: "internal", adapter: CUSTOMER_EMAIL_SKILLS_ADAPTER, enqueue: false },
   diagnostics: {

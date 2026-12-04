@@ -11,6 +11,12 @@ export interface ApiRequestRoutineSkillRecord {
   config?: Record<string, unknown>;
 }
 
+/** What running an API request skill needs, whether a routine step or a chat turn runs it. */
+export const apiRequestSkillRuntime = {
+  executorAdapter: API_REQUEST_SKILLS_ADAPTER,
+  requiredCapabilities: [capabilityNames.externalSkills.invoke],
+} as const;
+
 /** A GET reads; any other method may change something on the target. */
 const sendsGet = (config: Record<string, unknown> | undefined): boolean => config?.method === "GET";
 
@@ -21,8 +27,7 @@ const apiRequestRoutineSkillDefinition = (name: string, readOnly: boolean): Skil
   owner: "platform",
   executionClass: "interactive",
   supportedCallers: [],
-  // Matches requiredCapabilitiesForKind("api_request") in agentSkillTurnSkillProvider.ts.
-  requiredCapabilities: [capabilityNames.externalSkills.invoke],
+  requiredCapabilities: [...apiRequestSkillRuntime.requiredCapabilities],
   contractReferences: [],
   execution: { kind: "internal", adapter: API_REQUEST_SKILLS_ADAPTER, enqueue: false },
   diagnostics: {

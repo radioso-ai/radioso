@@ -22,5 +22,6 @@ export {
 } from "./connections/apiConnectionService.js";
 export {
   ApiRequestRoutineSkillResolver,
+  apiRequestSkillRuntime,
   type ApiRequestRoutineSkillRecord,
 } from "./routineSkillResolver.js";

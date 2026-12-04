@@ -102,7 +102,7 @@ export class AgentSkillRepository implements AgentSkillRepositoryPort {
   /**
    * Also projects the new skill into the agent's draft revision snapshot, in the same
    * transaction, so a conversation pinned to a frozen revision never observes this write
-   * (see `agentSkillTurnSkillProvider.ts`). When the draft predates skill tracking
+   * (see `repositoryAgentSkillTurnSkillProvider.ts`). When the draft predates skill tracking
    * (`snapshot.agentSkills` absent), it re-reads the live table instead of seeding just
    * this one row, so pre-existing skills are not silently dropped from the snapshot.
    */

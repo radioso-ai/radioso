@@ -371,7 +371,7 @@ import {
   SkillExecutorRegistry,
 } from "../../src/modules/skills/public.js";
 import type { AgentSkillTurnSkillProvider } from "../../src/modules/chat/services/agentSkillTurnSkillProvider.js";
-import { RepositoryAgentSkillTurnSkillProvider } from "../../src/app/composition/builtIn/agentSkillTurnSkillProvider.js";
+import { createAgentSkillTurnSkillProvider } from "../../src/app/composition/builtIn/agentSkillTurnSkillProvider.js";
 import type { ApplicationRouteMount } from "../../src/app/composition/applicationModule.js";
 import type { AbuseControlRepositoryPort } from "../../src/modules/security/contracts/abuseControl.js";
 import {
@@ -2580,7 +2580,7 @@ export const createTestDependencies = (overrides: {
     // exercised end-to-end; exposed on the returned harness for assertions.
     directiveStateStore,
     handoffWaitingMessageGenerator: overrides.handoffWaitingMessageGenerator,
-    agentSkillTurnSkillProvider: overrides.agentSkillTurnSkillProvider ?? new RepositoryAgentSkillTurnSkillProvider({
+    agentSkillTurnSkillProvider: overrides.agentSkillTurnSkillProvider ?? createAgentSkillTurnSkillProvider({
       agentSkills: agentSkillRepository,
       executorRegistry: skillExecutorRegistry,
       capabilityPolicy,

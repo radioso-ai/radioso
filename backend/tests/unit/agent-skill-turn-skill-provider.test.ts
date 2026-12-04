@@ -9,7 +9,7 @@ import {
   type SkillExecutorPort,
 } from "../../src/modules/skills/public.js";
 import type { AgentSkillRepositoryPort, AgentSkillSpine } from "../../src/modules/agentSkills/public.js";
-import { RepositoryAgentSkillTurnSkillProvider } from "../../src/app/composition/builtIn/agentSkillTurnSkillProvider.js";
+import { createAgentSkillTurnSkillProvider } from "../../src/app/composition/builtIn/agentSkillTurnSkillProvider.js";
 import { DefaultAllowCapabilityPolicy, type CapabilityCheckInput, type CapabilityPolicy } from "../../src/shared/domain/capabilityPolicy.js";
 import { ChatTurnSkillSelector } from "../../src/modules/chat/services/turnSkillSelector.js";
 import type { TurnOutcomeRenderer, TurnSkill } from "../../src/modules/chat/services/turnOutcome.js";
@@ -172,7 +172,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
     }));
     const metricsRegistry = new MetricsRegistry();
     const logger = { warn: vi.fn() };
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({ skillName: "order_lookup" })]),
       executorRegistry: new SkillExecutorRegistry([{
         kind: "internal",
@@ -217,7 +217,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
       disposition: "settled",
       outcome: { status: "completed", answer: "Order 123 is in transit." },
     }));
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({ skillName: "order_lookup" })]),
       executorRegistry: new SkillExecutorRegistry([{
         kind: "internal",
@@ -251,7 +251,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
       disposition: "settled",
       outcome: { status: "completed", answer: "escaped" },
     }));
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({
         skillName: "grounded_search",
         kind: "retrieve",
@@ -301,7 +301,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
     const registry = new SkillExecutorRegistry([
       { kind: "internal", adapter: EXTERNAL_SKILLS_ADAPTER, executor },
     ]);
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([
         agentSkill({ skillName: "order_lookup" }),
         agentSkill({ skillName: "disabled_lookup", enabled: false }),
@@ -359,7 +359,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
         return { disposition: "settled", outcome: { status: "completed", answer: "Order 123 is in transit." } };
       },
     };
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({ skillName: "order_lookup" })]),
       executorRegistry: new SkillExecutorRegistry([{ kind: "internal", adapter: EXTERNAL_SKILLS_ADAPTER, executor }]),
       capabilityPolicy: new DefaultAllowCapabilityPolicy(),
@@ -390,7 +390,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
       // never see this.
       agentSkill({ skillName: "order_lookup", id: frozenSkill.id, targetId: "rewired-target" }),
     ]);
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: liveRepository,
       executorRegistry: new SkillExecutorRegistry([]),
       capabilityPolicy: new DefaultAllowCapabilityPolicy(),
@@ -412,7 +412,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
 
   it("falls back to a live skill lookup when the session carries no frozen revision snapshot", async () => {
     const liveRepository = repositoryWith([agentSkill({ skillName: "order_lookup" })]);
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: liveRepository,
       executorRegistry: new SkillExecutorRegistry([]),
       capabilityPolicy: new DefaultAllowCapabilityPolicy(),
@@ -430,7 +430,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
 
   it("renders its turn skills through the renderer composition hands it", async () => {
     const renderer: TurnOutcomeRenderer = { supports: () => true, render: vi.fn() };
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({ skillName: "order_lookup" }), agentSkill({ skillName: "catalog_lookup" })]),
       executorRegistry: new SkillExecutorRegistry([]),
       capabilityPolicy: new DefaultAllowCapabilityPolicy(),
@@ -447,7 +447,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
       disposition: "settled",
       outcome: { status: "completed", answer: "stale answer" },
     }));
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({ skillName: "order_lookup" })]),
       executorRegistry: new SkillExecutorRegistry([{
         kind: "internal",
@@ -474,7 +474,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
   });
 
   it("excludes skill kinds whose executors cannot produce a user-facing terminal answer", async () => {
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([
         agentSkill({ skillName: "grounded_search", kind: "retrieve", targetType: null, targetId: null }),
         agentSkill({ skillName: "crm_webhook", kind: "webhook" }),
@@ -507,7 +507,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
         }),
       },
     ]);
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([
         agentSkill({ skillName: "grounded_search", kind: "retrieve", targetType: null, targetId: null, config: { sourceScope: "all" } }),
       ]),
@@ -564,7 +564,7 @@ describe("RepositoryAgentSkillTurnSkillProvider", () => {
         return { allowed: input.capability !== "external_skills.invoke" };
       },
     };
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({ skillName: "order_lookup" })]),
       executorRegistry: new SkillExecutorRegistry([]),
       capabilityPolicy: denyExternalSkills,
@@ -604,7 +604,7 @@ describe("RepositoryAgentSkillTurnSkillProvider suppressed-effects collector", (
   });
 
   const dispatchSelectedTurnSkill = async (
-    runtime: Awaited<ReturnType<RepositoryAgentSkillTurnSkillProvider["forSession"]>>,
+    runtime: Awaited<ReturnType<ReturnType<typeof createAgentSkillTurnSkillProvider>["forSession"]>>,
     session: PreparedSession,
   ) => new ChatTurnSkillSelector(
     [defaultTurnSkill, ...runtime.turnSkills],
@@ -613,7 +613,7 @@ describe("RepositoryAgentSkillTurnSkillProvider suppressed-effects collector", (
   ).select(session).skill.dispatch(session);
 
   const invokeFirstStagedTool = async (
-    runtime: Awaited<ReturnType<RepositoryAgentSkillTurnSkillProvider["forSession"]>>,
+    runtime: Awaited<ReturnType<ReturnType<typeof createAgentSkillTurnSkillProvider>["forSession"]>>,
     session: PreparedSession,
   ) => {
     const tools = runtime.agenticRetrievalToolFactories(session).flatMap((factory) => factory({
@@ -627,7 +627,7 @@ describe("RepositoryAgentSkillTurnSkillProvider suppressed-effects collector", (
   };
 
   it("starts each turn empty", async () => {
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({ skillName: "order_lookup" })]),
       executorRegistry: externalExecutorRegistry(settledDispatch()),
       capabilityPolicy: new DefaultAllowCapabilityPolicy(),
@@ -644,7 +644,7 @@ describe("RepositoryAgentSkillTurnSkillProvider suppressed-effects collector", (
   it("records a suppressed direct turn-skill dispatch without changing the persisted reason or counter", async () => {
     const dispatch = settledDispatch();
     const metricsRegistry = new MetricsRegistry();
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({ skillName: "order_lookup" })]),
       executorRegistry: externalExecutorRegistry(dispatch),
       capabilityPolicy: new DefaultAllowCapabilityPolicy(),
@@ -670,7 +670,7 @@ describe("RepositoryAgentSkillTurnSkillProvider suppressed-effects collector", (
   it("records a suppressed staged-tool invocation without changing the persisted reason or counter", async () => {
     const dispatch = settledDispatch();
     const metricsRegistry = new MetricsRegistry();
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([externallyExecutedRetrieveSkill("grounded_search")]),
       executorRegistry: externalExecutorRegistry(dispatch),
       capabilityPolicy: new DefaultAllowCapabilityPolicy(),
@@ -694,7 +694,7 @@ describe("RepositoryAgentSkillTurnSkillProvider suppressed-effects collector", (
   it("stays empty for a live turn even when suppression was requested", async () => {
     const dispatch = settledDispatch();
     const metricsRegistry = new MetricsRegistry();
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([
         agentSkill({ skillName: "order_lookup" }),
         externallyExecutedRetrieveSkill("grounded_search"),
@@ -721,7 +721,7 @@ describe("RepositoryAgentSkillTurnSkillProvider suppressed-effects collector", (
   });
 
   it("scopes the collector to one turn", async () => {
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({ skillName: "order_lookup" })]),
       executorRegistry: externalExecutorRegistry(settledDispatch()),
       capabilityPolicy: new DefaultAllowCapabilityPolicy(),
@@ -745,7 +745,7 @@ describe("RepositoryAgentSkillTurnSkillProvider dispatch failures", () => {
     over: Partial<PreparedSession> = {},
   ) => {
     const logger = { warn: vi.fn() };
-    const provider = new RepositoryAgentSkillTurnSkillProvider({
+    const provider = createAgentSkillTurnSkillProvider({
       agentSkills: repositoryWith([agentSkill({ skillName: "order_lookup" })]),
       executorRegistry: new SkillExecutorRegistry(executor
         ? [{ kind: "internal", adapter: EXTERNAL_SKILLS_ADAPTER, executor: { dispatch: executor } }]

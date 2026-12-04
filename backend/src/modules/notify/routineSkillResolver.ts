@@ -9,6 +9,15 @@ export interface NotifyRoutineSkillRecord {
   invocationMode: string;
 }
 
+/** What running a notify skill needs, whether a routine step or a chat turn runs it. */
+export const notifySkillRuntime = {
+  executorAdapter: NOTIFY_SKILLS_ADAPTER,
+  requiredCapabilities: [],
+  // ConfiguredContactDeliveryResolver resolves delivery through the persisted
+  // conversation row; an ephemeral (replay/test) conversation has none to resolve.
+  requiresDurableConversation: true,
+} as const;
+
 const notifyRoutineSkillDefinition = (name: string): SkillDefinition => ({
   name,
   displayName: name,
@@ -16,10 +25,7 @@ const notifyRoutineSkillDefinition = (name: string): SkillDefinition => ({
   owner: "platform",
   executionClass: "interactive",
   supportedCallers: [],
-  // Matches requiredCapabilitiesForKind("notify") in agentSkillTurnSkillProvider.ts:
-  // notify has no required capability whether it is dispatched as a turn skill or a
-  // routine tool step, so the two invocation paths agree on the same policy.
-  requiredCapabilities: [],
+  requiredCapabilities: [...notifySkillRuntime.requiredCapabilities],
   contractReferences: [],
   execution: { kind: "internal", adapter: NOTIFY_SKILLS_ADAPTER, enqueue: false },
   diagnostics: {
@@ -28,9 +34,7 @@ const notifyRoutineSkillDefinition = (name: string): SkillDefinition => ({
     strategyAware: false,
   },
   steps: [],
-  // ConfiguredContactDeliveryResolver resolves delivery through the persisted
-  // conversation row; an ephemeral (replay/test) conversation has none to resolve.
-  requiresDurableConversation: true,
+  requiresDurableConversation: notifySkillRuntime.requiresDurableConversation,
 });
 
 /**

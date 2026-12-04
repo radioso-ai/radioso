@@ -3,7 +3,8 @@ import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { z } from "zod";
 
 import { AppError, notFound } from "../../../shared/domain/errors.js";
-import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../../modules/settings/contracts/workspaceRecord.js";
+import type { WorkspaceRecord } from "../../../modules/settings/contracts/workspaceRecord.js";
+import type { WorkspaceRepositoryPort } from "../../../modules/workspace/contracts/workspaceRepository.js";
 import type { AgentRepositoryPort } from "../../../db/repositories/agentRepository.js";
 import type { AgentRecord, AgentService } from "../../../modules/agents/public.js";
 import type { AccessGrant, AccessGrantService } from "../../../modules/accessGrants/public.js";

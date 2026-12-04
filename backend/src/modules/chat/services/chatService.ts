@@ -29,7 +29,7 @@ import type { RoutineInvocation } from "../contracts/routineInvocation.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
 import type { MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
-import type { WorkspaceRepositoryPort } from "../../settings/contracts/workspaceRecord.js";
+import type { WorkspaceRecordReader } from "../../settings/contracts/workspaceRecord.js";
 import type { BootstrapGreetingCacheRepositoryPort } from "../../../db/repositories/bootstrapGreetingCacheRepository.js";
 import type { ConversationOwnershipRepository } from "../../../db/repositories/conversationOwnershipRepository.js";
 import type { FacetExtractionJobStore } from "../../facets/public.js";
@@ -197,7 +197,7 @@ export interface ChatServiceOptions {
   auditService: AuditService;
   turnRuntime: ChatTurnRuntime;
   productAnalyticsService?: ProductAnalyticsPort;
-  workspaceRepository?: Pick<WorkspaceRepositoryPort, "findById">;
+  workspaceRepository?: WorkspaceRecordReader;
   /** The zone a turn reads today in when its visitor reports none; UTC when absent. */
   workspaceTimeZones?: WorkspaceTimeZoneReader;
   /** The person key a conversation's channel keeps, for a turn that carries none (#1884). */

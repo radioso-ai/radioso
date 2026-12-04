@@ -1,4 +1,4 @@
-import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../contracts/workspaceRecord.js";
+import type { WorkspaceRecord, WorkspaceRecordReader } from "../contracts/workspaceRecord.js";
 import type { AccessGrantService } from "../../accessGrants/public.js";
 import type { AgentRecord, AgentService } from "../../agents/public.js";
 import { getWebsiteEmbedSurfaceSettings, isAgentBootstrapActive } from "../../agents/public.js";
@@ -54,7 +54,7 @@ const platformProposalSurface = (settings: PlatformSettingsResource): Record<str
 const sameProposalValue = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
 
 interface PlatformSettingsServiceDependencies {
-  workspaceRepository: Pick<WorkspaceRepositoryPort, "findById">;
+  workspaceRepository: WorkspaceRecordReader;
   agentService: Pick<AgentService, "resolve" | "update" | "applyProposalPatch" | "withRotatedTokens">;
   accessGrantService?: Pick<AccessGrantService, "resolvePublicLaunchGrant">;
   auditService?: Pick<AuditService, "record">;

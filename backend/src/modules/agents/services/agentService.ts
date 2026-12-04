@@ -8,7 +8,11 @@ import type {
   AgentUpdateOptions,
 } from "../../../db/repositories/agentRepository.js";
 import type { DocumentSourceRepositoryPort } from "../../documents/contracts/documentSources.js";
-import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../settings/contracts/workspaceRecord.js";
+import type {
+  WorkspaceRecord,
+  WorkspaceRecordReader,
+  WorkspaceSettingsWriter,
+} from "../../settings/contracts/workspaceRecord.js";
 import type { AccessGrantService } from "../../accessGrants/public.js";
 import type { AgentSkillRepositoryPort } from "../../agentSkills/public.js";
 import { generateApiToken } from "../../auth/contracts/index.js";
@@ -165,7 +169,7 @@ export class AgentService {
 
   constructor(
     private readonly agentRepository: AgentRepositoryPort,
-    private readonly workspaceRepository: Pick<WorkspaceRepositoryPort, "findById" | "updateGeneralSettings">,
+    private readonly workspaceRepository: WorkspaceRecordReader & Pick<WorkspaceSettingsWriter, "updateGeneralSettings">,
     private readonly documentSourceRepository?: Pick<
       DocumentSourceRepositoryPort,
       "findExistingIdsByWorkspaceId" | "countDocumentsWithoutSource"

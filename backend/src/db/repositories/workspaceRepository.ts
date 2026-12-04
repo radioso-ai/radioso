@@ -8,7 +8,8 @@ import {
   defaultWebsiteEmbedSettings,
   type WebsiteEmbedLauncherPosition,
 } from "../../modules/settings/contracts/websiteEmbed.js";
-import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../modules/settings/contracts/workspaceRecord.js";
+import type { WorkspaceRecord } from "../../modules/settings/contracts/workspaceRecord.js";
+import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
 import { createWorkspacePublicRouteKey } from "../../modules/workspace/domain/publicRouteKey.js";
 import { randomUUID } from "node:crypto";
 

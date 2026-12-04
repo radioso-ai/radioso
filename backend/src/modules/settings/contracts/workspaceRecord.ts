@@ -16,16 +16,19 @@ export interface WorkspaceRecord extends AssistantBootstrapSettingsRecord, Websi
   updatedAt: Date;
 }
 
-export interface WorkspaceRepositoryPort {
-  create(accountId: string, name: string, publicRouteKey?: string): Promise<WorkspaceRecord>;
+/** Reads one workspace's record by id: how settings, and anything else that only shows a workspace's settings, reads it. */
+export interface WorkspaceRecordReader {
   findById(id: string): Promise<WorkspaceRecord | null>;
-  findByIdAndAccountId(workspaceId: string, accountId: string): Promise<WorkspaceRecord | null>;
-  findByPublicRouteKey(publicRouteKey: string): Promise<WorkspaceRecord | null>;
+}
+
+/** Finds the workspace a public launch token belongs to: an anonymous chat token or a website embed token. */
+export interface WorkspaceLaunchTokenReader {
   findByAnonymousChatToken(token: string): Promise<WorkspaceRecord | null>;
   findByWebsiteEmbedToken(token: string): Promise<WorkspaceRecord | null>;
-  listByAccountId(accountId: string): Promise<WorkspaceRecord[]>;
-  countByAccountId(accountId: string): Promise<number>;
-  updateName(workspaceId: string, accountId: string, name: string): Promise<WorkspaceRecord>;
+}
+
+/** Writes the settings a workspace record carries. */
+export interface WorkspaceSettingsWriter {
   updateAnonymousChatSettings(
     workspaceId: string,
     enabled: boolean,
@@ -52,5 +55,4 @@ export interface WorkspaceRepositoryPort {
     workspaceId: string,
     input: AssistantBootstrapSettingsInput,
   ): Promise<WorkspaceRecord>;
-  deleteByIdAndAccountId(workspaceId: string, accountId: string): Promise<boolean>;
 }

@@ -67,7 +67,8 @@ import type {
   EndedSession,
   SessionSignOutRepositoryPort,
 } from "../../src/modules/auth/services/sessionSignOutService.js";
-import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../src/modules/settings/contracts/workspaceRecord.js";
+import type { WorkspaceRecord } from "../../src/modules/settings/contracts/workspaceRecord.js";
+import type { WorkspaceRepositoryPort } from "../../src/modules/workspace/contracts/workspaceRepository.js";
 import type {
   AgentGreetingUpdateOptions,
   AgentProposalCasGuard,

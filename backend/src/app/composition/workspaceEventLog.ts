@@ -7,7 +7,7 @@ import {
   postgresWorkspaceEventRecorder,
   WorkspaceEventLogRepository,
 } from "../../db/repositories/workspaceEventLogRepository.js";
-import type { WorkspaceRepositoryPort } from "../../modules/settings/contracts/workspaceRecord.js";
+import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
 import type { AccountAccessService } from "../../modules/account/public.js";
 import type { AuditPort } from "../../modules/audit/contracts/index.js";
 import type { ConversationActivityRecorder } from "../../modules/conversationActivity/contracts/index.js";

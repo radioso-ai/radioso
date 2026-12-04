@@ -31,7 +31,7 @@ import type { DescribedRoutineTurn } from "./routines/routineTurnDescription.js"
 import { enqueueFacetExtraction } from "./facetExtractionEligibility.js";
 import type { FacetExtractionJobStore } from "../../facets/public.js";
 import type { WorkspaceInvalidationPublisher } from "@radioso/workspace-invalidation-contract";
-import type { WorkspaceRepositoryPort } from "../../settings/contracts/workspaceRecord.js";
+import type { WorkspaceRecordReader } from "../../settings/contracts/workspaceRecord.js";
 import type { BootstrapGreetingCacheRepositoryPort } from "../../../db/repositories/bootstrapGreetingCacheRepository.js";
 import type { AuditService } from "../../audit/contracts/index.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
@@ -361,7 +361,7 @@ export class ChatSessionPreparer {
     private readonly messageRepository: MessageRepositoryPort,
     private readonly retrievalTurn: RetrievalTurnPort,
     private readonly auditService: AuditService,
-    private readonly workspaceRepository?: Pick<WorkspaceRepositoryPort, "findById">,
+    private readonly workspaceRepository?: WorkspaceRecordReader,
     private readonly agentService?: Pick<AgentService, "resolve">,
     private readonly bootstrapGreetingCacheRepository?: BootstrapGreetingCacheRepositoryPort,
     private readonly contextVariableRepository?: ContextVariableResolutionReaderPort,

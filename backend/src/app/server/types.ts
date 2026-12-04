@@ -69,7 +69,7 @@ import type {
   ChunkRepositoryPort,
   DocumentRepositoryPort,
 } from "../../modules/documents/contracts/index.js";
-import type { WorkspaceRepositoryPort } from "../../modules/settings/contracts/workspaceRecord.js";
+import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
 import type { AccountRepositoryPort } from "../../modules/auth/services/authService.js";
 import type { BootstrapGreetingCacheRepositoryPort } from "../../db/repositories/bootstrapGreetingCacheRepository.js";
 import type { ConversationRepositoryPort } from "../../db/repositories/conversationRepository.js";

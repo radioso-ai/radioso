@@ -3581,6 +3581,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/document/{documentId}/original": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a document's uploaded file
+         * @description The file the document was uploaded as, byte for byte; the detail's `original` says whether there is one. `Content-Type` is `application/pdf` when the bytes are a PDF and `application/octet-stream` otherwise, whatever type the upload declared; the response is always an attachment (`Content-Disposition: attachment` with the file's name), with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'` and `Cache-Control: private, no-store`.
+         */
+        get: operations["getDocumentOriginal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/document/{documentId}/reading": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a document's text as the agent reads it
+         * @description The stored text the document's chunks are cut from, in sections: an uploaded PDF whose pages were read comes page by page, with each table and figure read from a page's image as its own section; extracted text is plain text and authored text is Markdown. Each stored picture the text shows sits at its place as a `picture` section, except in a Markdown file, which shows its pictures in its own Markdown. A document's main picture and its site-wide pictures are listed in the detail's `images` only.
+         */
+        get: operations["getDocumentReading"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/chat": {
         parameters: {
             query?: never;
@@ -8885,9 +8925,23 @@ export interface components {
             src?: string;
             /** @description The card widths as an `srcset`; present once stored. */
             srcSet?: string;
+            /** @description The stored full-size copy, 2048 pixels wide or the source's own width when narrower, for a viewer to open; present once stored. */
+            fullSizeSrc?: string;
+            /** @description A picture of an uploaded PDF: the page it is first painted on. Absent for any other picture, and for a PDF picture recorded before Radioso kept pages until the document is processed again. */
+            pageNumber?: number;
         };
         DocumentDetails: components["schemas"]["DocumentSummary"] & {
             content: string;
+            /** @description The uploaded file Radioso keeps, served by `GET /api/v1/document/{documentId}/original`; null for a document with no stored file, such as a crawled page, a connector's document or typed text. */
+            original: {
+                filename: string;
+                sizeBytes: number;
+                /**
+                 * @description `pdf` when Radioso reads the file as a PDF.
+                 * @enum {string}
+                 */
+                kind: "pdf" | "other";
+            } | null;
             /** @description The pictures the document's content names, in document order, with whether Radioso kept each one. An agent with `replyCardsEnabled` shows stored ones as cards in its replies. */
             images?: components["schemas"]["DocumentImage"][];
         };
@@ -13000,6 +13054,41 @@ export interface components {
             /** Format: uuid */
             sourceId: string;
             keptPageCount: number;
+        };
+        DocumentReadingSection: {
+            /** @enum {string} */
+            kind: "text";
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "markdown";
+            markdown: string;
+        } | {
+            /** @enum {string} */
+            kind: "table";
+            /** @description Always empty: a table has no description. */
+            description: string;
+            markdown: string;
+        } | {
+            /** @enum {string} */
+            kind: "figure";
+            /** @description One sentence saying what the figure shows; empty when the reading gave none. */
+            description: string;
+            markdown: string;
+        } | {
+            /** @enum {string} */
+            kind: "picture";
+            /** Format: uuid */
+            imageId: string;
+        };
+        DocumentReading: {
+            /** Format: uuid */
+            documentId: string;
+            pages: {
+                /** @description Null for a document whose stored text has no pages; it then has exactly one entry. */
+                pageNumber: number | null;
+                sections: components["schemas"]["DocumentReadingSection"][];
+            }[];
         };
         /** @description One consent decision a visitor gave in a conversation (#1544): the proof, with no reply text and no field values. A record outlives its conversation. */
         ConversationConsent: {
@@ -30001,6 +30090,87 @@ export interface operations {
                 };
             };
             /** @description Chunk not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getDocumentOriginal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The uploaded file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The document does not exist, or it keeps no uploaded file (a crawled page, a connector's document, typed text) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getDocumentReading: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The document's text as the agent reads it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentReading"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Document not found */
             404: {
                 headers: {
                     [name: string]: unknown;

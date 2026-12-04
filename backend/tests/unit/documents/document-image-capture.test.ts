@@ -364,7 +364,7 @@ describe("DocumentImageCaptureService", () => {
 
     await rows.recordCandidates({
       workspaceId: WORKSPACE_ID, documentId: DOCUMENT_ID,
-      images: [{ sourceUrl: url, role: "primary", alt: "", caption: null, position: 0, textOffset: null }],
+      images: [{ sourceUrl: url, role: "primary", alt: "", caption: null, position: 0, textOffset: null, pageNumber: null }],
     });
     responses[url] = fetched(ridge);
     await service.capture(job(), { lastAttempt: false });

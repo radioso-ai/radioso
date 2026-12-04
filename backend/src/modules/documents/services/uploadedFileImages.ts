@@ -1,5 +1,4 @@
 import {
-  detectDocumentType,
   extractDocumentImages,
   type ExtractDocumentImagesInput,
   type ExtractedDocumentImages,
@@ -22,6 +21,7 @@ import {
   MAX_FILE_IMAGES,
   placeDocumentImages,
 } from "../domain/documentImageCandidates.js";
+import { uploadedFileTypeOf } from "../domain/storedDocumentFile.js";
 
 /** What the capture job reads about a document to find the pictures its uploaded file carries. */
 export interface UploadedDocumentFile {
@@ -64,12 +64,8 @@ const READ_LIMITS = {
 export const uploadedImageSource = (
   document: Pick<UploadedDocumentFile, "sourceKind" | "sourceFilename" | "sourceMimeType">,
 ): UploadedImageSource | null => {
-  if (document.sourceKind !== "uploaded_file") return null;
-  try {
-    return IMAGE_SOURCES[detectDocumentType({ filename: document.sourceFilename, mimeType: document.sourceMimeType })] ?? null;
-  } catch {
-    return null;
-  }
+  const fileType = uploadedFileTypeOf(document);
+  return fileType ? IMAGE_SOURCES[fileType] ?? null : null;
 };
 
 /** An upload's pictures as capture uses them: what the file is, the embedded pictures its read listed, and the bytes this run holds. */
@@ -93,7 +89,7 @@ const toCandidate = (image: ExtractedDocumentImages["images"][number], pictures:
   const sourceUrl = embeddedImageSource(image.sha256);
   pictures.listed.add(sourceUrl);
   if (image.bytes) pictures.embedded.set(sourceUrl, image.bytes);
-  return { sourceUrl, ...placement };
+  return { sourceUrl, ...placement, pageNumber: image.pageNumber ?? null };
 };
 
 /**

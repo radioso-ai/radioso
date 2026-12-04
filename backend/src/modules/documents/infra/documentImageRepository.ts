@@ -206,7 +206,7 @@ export class DocumentImageRepository implements
     return this.db.transaction().execute(async (trx) => {
       const existing = await trx
         .selectFrom("document_images")
-        .select(["id", "source_url", "role", "position", "text_offset", "alt", "caption", "status"])
+        .select(["id", "source_url", "role", "position", "text_offset", "page_number", "alt", "caption", "status"])
         .where("document_id", "=", input.documentId)
         .forUpdate()
         .execute();
@@ -238,6 +238,7 @@ export class DocumentImageRepository implements
               role: image.role,
               position: image.position,
               text_offset: image.textOffset,
+              page_number: image.pageNumber,
               source_url: image.sourceUrl,
               alt: image.alt,
               caption: image.caption,
@@ -252,7 +253,7 @@ export class DocumentImageRepository implements
         // A file read again run after run names its pictures as it did: a row it leaves as it is is not written.
         if (
           kept.role === image.role && kept.position === image.position && kept.text_offset === image.textOffset
-          && kept.alt === image.alt && kept.caption === image.caption
+          && kept.page_number === image.pageNumber && kept.alt === image.alt && kept.caption === image.caption
         ) continue;
         await trx
           .updateTable("document_images")
@@ -260,6 +261,7 @@ export class DocumentImageRepository implements
             role: image.role,
             position: image.position,
             text_offset: image.textOffset,
+            page_number: image.pageNumber,
             alt: image.alt,
             caption: image.caption,
             updated_at: currentTimestamp(),
@@ -310,7 +312,10 @@ export class DocumentImageRepository implements
   async listForDocument(input: { workspaceId: string; documentId: string; sharedDocumentCountLimit: number }): Promise<ListedDocumentImage[]> {
     const rows = await this.db
       .selectFrom("document_images as image")
-      .select(["image.id", "image.role", "image.status", "image.position", "image.alt", "image.caption", "image.width", "image.height", "image.source_url"])
+      .select([
+        "image.id", "image.role", "image.status", "image.position", "image.text_offset", "image.page_number",
+        "image.alt", "image.caption", "image.width", "image.height", "image.source_url",
+      ])
       .select(sharedDocumentCount(input.sharedDocumentCountLimit))
       .where("image.workspace_id", "=", input.workspaceId)
       .where("image.document_id", "=", input.documentId)
@@ -323,6 +328,8 @@ export class DocumentImageRepository implements
           role: row.role,
           status: row.status,
           position: row.position,
+          textOffset: row.text_offset,
+          pageNumber: row.page_number,
           alt: row.alt,
           caption: row.caption,
           width: row.width,

@@ -14,6 +14,7 @@ import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/utils'
 
 import { CodeBlock } from './code-block'
+import { remarkKeepLineBreaks } from './remark-keep-line-breaks'
 
 const SAFE_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 
@@ -412,11 +413,13 @@ const createComponents = (
 }
 
 const REMARK_PLUGINS = [remarkGfm]
+const REMARK_PLUGINS_KEEPING_LINES = [remarkGfm, remarkKeepLineBreaks]
 
 export function MarkdownContent({
   content,
   variant = 'chat',
   inline = false,
+  keepLineBreaks = false,
   trailingInlineContent = null,
   onLinkClick,
   transformLinkHref,
@@ -424,6 +427,8 @@ export function MarkdownContent({
   content: string
   variant?: MarkdownVariant
   inline?: boolean
+  /** Shows a single newline in a paragraph as a line break, for text laid out line by line. */
+  keepLineBreaks?: boolean
   trailingInlineContent?: ReactNode
   onLinkClick?: (href: string) => void
   transformLinkHref?: (href: string) => string
@@ -452,7 +457,7 @@ export function MarkdownContent({
   )
   return (
     <MarkdownDynamicsContext.Provider value={dynamics}>
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+      <ReactMarkdown remarkPlugins={keepLineBreaks ? REMARK_PLUGINS_KEEPING_LINES : REMARK_PLUGINS} components={components}>
         {content}
       </ReactMarkdown>
     </MarkdownDynamicsContext.Provider>

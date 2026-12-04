@@ -27,6 +27,7 @@ import { registerAgentSkillsPaths } from "./paths/agentSkillsPaths.js";
 import { registerAgentWizardPaths } from "./paths/agentWizardPaths.js";
 import { registerDocumentsPaths } from "./paths/documentsPaths.js";
 import { registerDocumentChunksPaths } from "./paths/documentChunksPaths.js";
+import { registerDocumentViewPaths } from "./paths/documentViewPaths.js";
 import { registerWebsiteRecrawlPaths } from "./paths/websiteRecrawlPaths.js";
 import { registerHistoryPaths } from "./paths/historyPaths.js";
 import { registerHistoryAttributePaths } from "./paths/historyAttributePaths.js";
@@ -95,6 +96,7 @@ export const registerOpenApiPaths = (
   registerDocumentsPaths(registry, schemas, security);
   registerWebsiteRecrawlPaths(registry, schemas, security);
   registerDocumentChunksPaths(registry, schemas, security);
+  registerDocumentViewPaths(registry, schemas, security);
   registerAssistantAuthenticatedChatPaths(registry, schemas, security);
   registerAssistantFeedbackPaths(registry, schemas, security);
   registerHistoryPaths(registry, schemas, security);

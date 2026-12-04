@@ -1,4 +1,5 @@
-import { request, requestLongRunning } from './api-client'
+import { API_BASE, buildError, getStoredActiveWorkspaceId, request, requestLongRunning } from './api-client'
+import type { DocumentReading } from './document-view-contract'
 import { withQuery } from './api-query'
 import type {
   DocumentChunkDetail,
@@ -41,6 +42,32 @@ export const documentsApi = {
       method: "GET",
       ...(signal ? { signal } : {}),
     }, { withSession: true })
+  },
+
+  async getDocumentReading(documentId: string, signal?: AbortSignal): Promise<DocumentReading> {
+    return request<DocumentReading>(`/document/${documentId}/reading`, {
+      method: "GET",
+      ...(signal ? { signal } : {}),
+    }, { withSession: true })
+  },
+
+  /**
+   * The stored original file. The route answers an attachment and needs the workspace header, which
+   * a plain link cannot send, so the bytes are fetched and handed on as a blob.
+   */
+  async getDocumentOriginal(documentId: string, signal?: AbortSignal): Promise<Blob> {
+    const headers = new Headers({ 'X-Forwarded-Prefix': '/backend' })
+    const workspaceId = getStoredActiveWorkspaceId()
+    if (workspaceId) headers.set('X-Workspace-Id', workspaceId)
+    const response = await fetch(`${API_BASE}/document/${documentId}/original`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers,
+      credentials: 'include',
+      ...(signal ? { signal } : {}),
+    })
+    if (!response.ok) throw await buildError(response)
+    return response.blob()
   },
 
   async listDocumentChunks(documentId: string, signal?: AbortSignal): Promise<DocumentChunkListResponse> {

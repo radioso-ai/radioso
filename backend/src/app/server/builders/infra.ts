@@ -50,7 +50,7 @@ import { DocumentStorageOwnerRepository } from "../../../db/repositories/documen
 import type { BackgroundJobQueue } from "../../../shared/background-jobs/index.js";
 import type { VendorHeldConversationDataEraser } from "../../../shared/domain/conversationDataErasure.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
-import { ChunkRepository, DocumentImageRepository } from "../../../modules/documents/composition.js";
+import { ChunkRepository, DocumentImageRepository, DocumentPageReadingRepository } from "../../../modules/documents/composition.js";
 import { AbuseControlRepository } from "../../../db/repositories/abuseControlRepository.js";
 import {
   WorkspaceProviderCredentialsRepository,
@@ -241,6 +241,7 @@ export const buildRepositories = (
   bootstrapGreetingCacheRepository: new BootstrapGreetingCacheRepository(database.kysely),
   chunkRepository: new ChunkRepository(database),
   documentImageRepository: new DocumentImageRepository(database.kysely),
+  documentPageReadingRepository: new DocumentPageReadingRepository(database.kysely),
   conversationRepository: new ConversationRepository(database.kysely, workspaceEventRecorder),
   conversationActivityRepository: new ConversationActivityRepository(database.kysely),
   conversationOwnershipRepository: new ConversationOwnershipRepository(database.kysely),

@@ -127,6 +127,8 @@ import {
 import { ChatHistoryService } from "../../src/modules/chat/services/chatHistoryService.js";
 import { DocumentDeletionService } from "../../src/modules/documents/services/documentDeletionService.js";
 import { DocumentIngestionService } from "../../src/modules/documents/services/documentIngestionService.js";
+import { DocumentViewService } from "../../src/modules/documents/services/documentViewService.js";
+import type { PageReadingStore } from "../../src/modules/documents/domain/pageReading/pageReadingStore.js";
 import { DocumentReviewedOperationService } from "../../src/modules/documents/services/documentReviewedOperationService.js";
 import { DocumentImportService } from "../../src/modules/documents/services/documentImportService.js";
 import { DocumentSearchHistoryService } from "../../src/modules/documents/services/documentSearchHistoryService.js";
@@ -1164,6 +1166,8 @@ export const createTestDependencies = (overrides: {
   documentImages?: InMemoryDocumentImages;
   /** The image rows a document's detail lists; omitted means document details carry no images. */
   documentImageRows?: InMemoryDocumentImageRows;
+  /** The page readings a document's reading view finds its read tables in; omitted means none. */
+  documentPageReadings?: Pick<PageReadingStore, "listForDocument">;
   /** The pictures cards from a skill's result show, found after the documents' images; omitted means none. */
   toolImages?: Pick<ToolImageLookup, "find">;
   /** The bus visitor event streams and parked converse callers hear; omitted means an in-process bus. */
@@ -1626,6 +1630,9 @@ export const createTestDependencies = (overrides: {
     undefined,
     telemetryService,
   );
+  const documentImageListing = overrides.documentImageRows
+    ? addressedDocumentImageListing(overrides.documentImageRows, createReplyImageUrls(publicApiBaseUrl(env)))
+    : undefined;
   const documentIngestionService = new DocumentIngestionService(
     documentRepository,
     auditService,
@@ -1638,10 +1645,14 @@ export const createTestDependencies = (overrides: {
     undefined,
     undefined,
     undefined,
-    overrides.documentImageRows
-      ? addressedDocumentImageListing(overrides.documentImageRows, createReplyImageUrls(publicApiBaseUrl(env)))
-      : undefined,
+    documentImageListing,
   );
+  const documentViewService = new DocumentViewService({
+    documents: documentRepository,
+    storage: documentStorage,
+    pageReadings: overrides.documentPageReadings ?? { listForDocument: async () => [] },
+    ...(documentImageListing ? { images: documentImageListing } : {}),
+  });
   const websiteMissingPageStore = new InMemoryWebsiteMissingPageStore();
   documentRepository.setHeldPages(websiteMissingPageStore);
   const websiteRecrawl = createWebsiteRecrawlComposition({
@@ -3417,6 +3428,7 @@ export const createTestDependencies = (overrides: {
     } as any,
     documentDeletionService,
     documentStorage,
+    documentViewService,
     replyImageObjectLookup: composeReplyImageLookup(documentImages, overrides.toolImages ?? { find: async () => ({ kind: "miss", reason: "not_found", retryable: false }) }),
     chatService,
     approvalDecisionService,
@@ -3702,6 +3714,8 @@ export const createTestApp = (overrides: {
   embedConfigCacheInvalidator?: { invalidateForToken(token: string): Promise<void> };
   documentImages?: InMemoryDocumentImages;
   documentImageRows?: InMemoryDocumentImageRows;
+  /** The page readings a document's reading view finds its read tables in; none when absent. */
+  documentPageReadings?: Pick<PageReadingStore, "listForDocument">;
   toolImages?: Pick<ToolImageLookup, "find">;
   publicConversationEventBus?: PublicConversationEventBus;
 } = {}) => {

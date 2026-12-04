@@ -281,6 +281,8 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
       }),
       src: z.string().optional().openapi({ description: "The stored copy at its default width of 640 pixels, served by `GET /api/v1/public/reply-images/{imageId}/{width}`; present once stored." }),
       srcSet: z.string().optional().openapi({ description: "The card widths as an `srcset`; present once stored." }),
+      fullSizeSrc: z.string().optional().openapi({ description: "The stored full-size copy, 2048 pixels wide or the source's own width when narrower, for a viewer to open; present once stored." }),
+      pageNumber: z.number().int().positive().optional().openapi({ description: "A picture of an uploaded PDF: the page it is first painted on. Absent for any other picture, and for a PDF picture recorded before Radioso kept pages until the document is processed again." }),
     }),
   );
 
@@ -288,6 +290,13 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
     "DocumentDetails",
     DocumentSummarySchema.extend({
       content: z.string(),
+      original: z.object({
+        filename: z.string(),
+        sizeBytes: z.number().int().min(0),
+        kind: z.enum(["pdf", "other"]).openapi({ description: "`pdf` when Radioso reads the file as a PDF." }),
+      }).nullable().openapi({
+        description: "The uploaded file Radioso keeps, served by `GET /api/v1/document/{documentId}/original`; null for a document with no stored file, such as a crawled page, a connector's document or typed text.",
+      }),
       images: z.array(DocumentImageSchema).optional().openapi({
         description: "The pictures the document's content names, in document order, with whether Radioso kept each one. An agent with `replyCardsEnabled` shows stored ones as cards in its replies.",
       }),

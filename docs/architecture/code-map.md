@@ -2079,9 +2079,19 @@ Primary internals:
   chunk): recorded by ingestion, filled by capture, read for an answer's evidence
   (with how many documents carry each picture in the same role) and for the public image route
 - A document's detail lists its images (`DocumentImageListing`, each stored one with
-  the public image route's address and whether the banner rule makes it site-wide,
-  wired by `addressedDocumentImageListing`); the dashboard shows them in
+  the public image route's addresses, a PDF picture's page, and whether the banner rule
+  makes it site-wide, wired by `addressedDocumentImageListing`); the dashboard shows them in
   `frontend/components/dashboard/documents/document-images-list.tsx`
+- A document's detail views (brief under "Detail Views" in the module README):
+  `services/documentViewService.ts` (the uploaded file, named on the detail as `original`
+  by `domain/storedDocumentFile.ts`, and the stored text in sections), routes
+  `GET /api/v1/document/:documentId/original` (headers in
+  `backend/src/app/http/routes/documentOriginalDownload.ts`) and `.../reading`, OpenAPI in
+  `backend/src/app/http/openapi/paths/documentViewPaths.ts`; the pure reading builder
+  `domain/documentReading.ts` reads the page and figure markers through
+  `domain/pageReading/figureMarkers.ts`. Tests: `tests/unit/documents/document-reading.test.ts`,
+  `tests/unit/document-original-download.test.ts`,
+  `tests/contract/document-views.contract.test.ts`
 - Document images (brief under "Document Images" in the module README):
   `domain/documentImageCandidates.ts` (which candidates a document keeps, placed
   in its stored text, and `imageLimitWalk`/`imageLimitPlaces`, the 50-picture walk capture, the
@@ -2124,7 +2134,8 @@ Primary internals:
   `parsers/pdfRender.js`); and `extractDocumentImages`
   for the pictures a file carries: `parsers/docxImages.js` (mammoth's document tree:
   `word/media` through each drawing's relationship, alt text, Word-styled captions),
-  `parsers/pdfImages.js` (pdf.js from `pdf-parse`: decoded image XObjects as PNG
+  `parsers/pdfImages.js` (pdf.js from `pdf-parse`: decoded image XObjects as PNG, each
+  naming the page it is first painted on,
   through `parsers/pngEncode.js`, which deflates a batch of rows at a time and joins
   the bytes only for a picture that is held, bounded by a pixel cap, a count and a time budget,
   each placed among its page's text by `parsers/pdfPicturePlacement.js` from the

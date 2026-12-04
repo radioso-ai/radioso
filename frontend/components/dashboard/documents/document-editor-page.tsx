@@ -5,10 +5,10 @@ import Link from 'next/link'
 import { ArrowLeft, Boxes, ExternalLink, FileText, PanelRight, Pencil, RefreshCw, Save, Trash2, X } from 'lucide-react'
 
 import { DocumentStatus } from '@/components/dashboard/document-status'
-import { DocumentImagesList } from '@/components/dashboard/documents/document-images-list'
+import { DocumentContentViews } from '@/components/dashboard/documents/document-content-views'
+import { DocumentDownloadButton } from '@/components/dashboard/documents/document-download-button'
 import { MetadataKeyValueEditor } from '@/components/dashboard/shared/metadata-key-value-editor'
 import type { MetadataRecord } from '@/components/dashboard/shared/metadata-key-value-rows'
-import { MarkdownContent } from '@/components/markdown/markdown-content'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -22,8 +22,9 @@ import { LogoSpinner, Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { DocumentDetails, DocumentSourceListItem, DocumentSummary } from '@/lib/api'
+import type { DocumentSourceListItem, DocumentSummary } from '@/lib/api'
 import { pageReadingNote } from '@/lib/document-page-reading'
+import type { DocumentViewFields } from '@/lib/document-view-contract'
 import {
   endOfDayIsoFromDateInput,
   isRetrievable,
@@ -95,7 +96,7 @@ export function DocumentEditorPage({
   onSubmit,
 }: {
   /** A summary while the document loads; its details, pictures included, once loaded. */
-  document: (DocumentSummary & Pick<DocumentDetails, 'images'>) | null
+  document: (DocumentSummary & DocumentViewFields) | null
   values: DocumentEditorValues
   metadataError: string | null
   saveError?: ReactNode
@@ -199,6 +200,7 @@ export function DocumentEditorPage({
         <Boxes className="mr-2 h-4 w-4" />
         Chunks
       </Button>
+      {document.original ? <DocumentDownloadButton documentId={document.id} original={document.original} /> : null}
       <Button type="button" variant="outline" onClick={() => onMetadataOpenChange(!isMetadataOpen)}>
         <PanelRight className="mr-2 h-4 w-4" />
         Properties
@@ -328,7 +330,6 @@ export function DocumentEditorPage({
           <div className="flex h-full min-h-0">
             <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
               <div className="w-full">
-                {!isEditing && document.images ? <DocumentImagesList images={document.images} /> : null}
                 {isEditing ? (
                   <Textarea
                     id="document-content"
@@ -338,16 +339,13 @@ export function DocumentEditorPage({
                     className="min-h-[65vh] resize-none overflow-y-auto [field-sizing:fixed]"
                   />
                 ) : (
-                  <div
-                    id="document-content"
-                    className="min-h-[65vh] rounded-md bg-muted/30 px-4 py-3 text-sm leading-7 text-foreground [overflow-wrap:anywhere]"
-                  >
-                    {values.content.trim().length > 0 ? (
-                      <MarkdownContent content={values.content} variant="document" />
-                    ) : (
-                      <p className="text-muted-foreground">This document has no content.</p>
-                    )}
-                  </div>
+                  <DocumentContentViews
+                    key={document.id}
+                    documentId={document.id}
+                    original={document.original}
+                    images={document.images}
+                    content={values.content}
+                  />
                 )}
               </div>
             </div>

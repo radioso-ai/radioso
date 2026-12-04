@@ -82,11 +82,11 @@ test("a document lists the pictures its content named, with a thumbnail for each
 
   await page.goto(`/w/${workspaceKey}/knowledge/documents/doc-1`);
 
-  const images = page.getByRole("region", { name: "Images" });
-  await expect(images.getByRole("img", { name: "The cover" })).toBeVisible();
+  const images = page.getByRole("region", { name: "Pictures (4)" });
+  await expect(images.getByRole("button", { name: "Open The cover full size" })).toBeVisible();
   await expect(images.getByText("Main picture")).toHaveCount(1);
   await expect(images.getByText("Site-wide, not shown")).toBeVisible();
   await expect(images.getByText("Not kept")).toBeVisible();
   await expect(images.getByText("Over the picture limit")).toBeVisible();
-  await expect(images.getByText("In the text")).toHaveCount(2);
+  await expect(images.getByText("Picture", { exact: true })).toHaveCount(2);
 });

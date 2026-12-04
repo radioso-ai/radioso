@@ -26,6 +26,7 @@ import type {
   DocumentSearchService,
   DocumentSourceRecrawlService,
   DocumentSourceReprocessService,
+  DocumentViewService,
   WorkspaceIngestionReprocessService,
 } from "../../modules/documents/composition.js";
 import type {
@@ -338,6 +339,8 @@ export interface AppDependencies {
   websiteCrawlJobConsumer?: JobConsumerPort;
   documentDeletionService: DocumentDeletionService;
   documentStorage: DocumentStoragePort;
+  /** A document's uploaded file and its text as the agent reads it, for the detail's views. */
+  documentViewService: DocumentViewService;
   /** Finds the stored copy of a reply block's image for the public image route. */
   replyImageObjectLookup: ReplyImageObjectLookup;
   chatService: ChatService;

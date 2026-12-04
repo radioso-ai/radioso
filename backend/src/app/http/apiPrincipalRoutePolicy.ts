@@ -145,8 +145,10 @@ const declarations: readonly PolicyDeclaration[] = [
   ...["/lookup", "/conversations", "/export", "/erase"]
     .map((path) => allow("POST", `/api/v1/privacy/data-subjects${path}`, "workspace.history.delete")),
 
-  ...["", "/sources", "/sources/:sourceId/documents", "/search/history", "/search/history/:searchId", "/:documentId", "/:documentId/chunks", "/:documentId/chunks/:chunkId"]
-    .map((path) => allow("GET", `/api/v1/document${path}`, "workspace.documents.read")),
+  ...[
+    "", "/sources", "/sources/:sourceId/documents", "/search/history", "/search/history/:searchId",
+    "/:documentId", "/:documentId/chunks", "/:documentId/chunks/:chunkId", "/:documentId/original", "/:documentId/reading",
+  ].map((path) => allow("GET", `/api/v1/document${path}`, "workspace.documents.read")),
   allow("POST", "/api/v1/document/search", "workspace.documents.read"),
   ...["", "/import", "/sources/:sourceId/recrawl", "/sources/:sourceId/pause-crawl", "/sources/:sourceId/resume-crawl", "/sources/:sourceId/reprocess", "/:documentId/reprocess",
     "/sources/:sourceId/held-pages/remove", "/sources/:sourceId/held-pages/keep"]

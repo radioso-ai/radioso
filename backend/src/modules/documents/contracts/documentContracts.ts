@@ -527,8 +527,18 @@ export interface EmbeddingCoverageReconciliationPort {
   reconcileWorkspace(workspaceId: string): Promise<{ enqueued: number; skipped: number }>;
 }
 
+/** The file an uploaded document keeps, as its detail names it. */
+export interface DocumentOriginal {
+  filename: string;
+  sizeBytes: number;
+  /** `pdf` when the file is read as a PDF. */
+  kind: "pdf" | "other";
+}
+
 export interface DocumentDetails extends DocumentSummary {
   content: string;
+  /** Null for a document that keeps no uploaded file. */
+  original: DocumentOriginal | null;
   /** The pictures the content names, in document order. */
   images?: DocumentImageSummary[];
 }

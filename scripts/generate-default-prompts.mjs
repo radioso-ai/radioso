@@ -100,8 +100,8 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT",
   },
   {
-    source: "routine-next-step-held-slot-returns.md",
-    exportName: "DEFAULT_ROUTINE_NEXT_STEP_HELD_SLOT_RETURNS_PROMPT",
+    source: "routine-next-step-held-values.md",
+    exportName: "DEFAULT_ROUTINE_NEXT_STEP_HELD_VALUES_PROMPT",
   },
   {
     source: "routine-next-step-earlier-slots.md",
@@ -110,6 +110,10 @@ const manifest = [
   {
     source: "routine-next-step-date-rule.md",
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_DATE_RULE_PROMPT",
+  },
+  {
+    source: "routine-next-step-date-held-period.md",
+    exportName: "DEFAULT_ROUTINE_NEXT_STEP_DATE_HELD_PERIOD_PROMPT",
   },
   {
     source: "routine-next-step-item-rule.md",

@@ -1,7 +1,7 @@
 ---
 title: "Author a routine"
 description: "Build a multi-step flow your agent runs across turns in the dashboard routine editor, then test it and ship it with the agent."
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 ---
 
 # Author a routine
@@ -158,12 +158,12 @@ In Document, type `@` in an instruction to add a value like `@order_number`.
 The routine waits at a step that asks for a value, stores the visitor's reply,
 then continues through the flow.
 
-A visitor can answer with a reference to something the routine already holds.
+A visitor can answer with a reference to something an earlier step stored.
 With `@edition` holding the course's dates, `2026-10-30/2026-11-01`, "I leave
 when the course ends" fills `@departure` with 1 November; the routine evals
-check this in Italian and English. When
-the dates the routine holds do not settle which day the visitor means, the step
-asks for the date again.
+check this in Italian and English. "I leave towards the end of the course"
+names no one day, so `@departure` stays empty and the step asks for the date
+again.
 
 Choose a type — `text`, `number`, `boolean`, `email`, or `date` — in
 **Information**, or `item` for a card the visitor picks (see [Show a skill's

@@ -1,0 +1,1 @@
+A date given as a boundary of a period that a held value dates is exact: the period's start is its first day, its end is its last day, and the day after it ends is the day that follows. Record the date it resolves to. A date the user places only near one of those boundaries, or somewhere inside the period, is approximate: leave the slot out.

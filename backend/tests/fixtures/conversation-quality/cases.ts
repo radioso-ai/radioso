@@ -1153,8 +1153,8 @@ export const conversationQualityCases: ConversationQualityCase[] = [
   // #1931: a departure given relative to the course resolves against the course's dates the
   // routine holds. The dates step asked for both days without stating the edition's, so only
   // the held course gives "a fine corso" its day: the departure is filled and the routine ends.
-  // Trace assertions read keys, never values, so that the departure is 2027-11-01 is checked
-  // by hand.
+  // The selector reads the course's value, and returns no new one for it. Trace assertions read
+  // keys, never values, so that the departure is 2027-11-01 is checked by hand.
   {
     id: "routine-departure-relative-to-held-course-it",
     name: "A departure given as the end of the course the routine holds fills the departure",
@@ -1167,6 +1167,7 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     query: "Arrivo il 30 ottobre e riparto a fine corso.",
     assertions: [
       { type: "routine_slots_filled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
+      { type: "routine_slots_not_returned", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["program"] },
       { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
     ],
   },
@@ -1182,6 +1183,7 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     query: "I arrive on 30 October and leave when the course ends.",
     assertions: [
       { type: "routine_slots_filled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
+      { type: "routine_slots_not_returned", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["program"] },
       { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
     ],
   },
@@ -1201,6 +1203,7 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     assertions: [
       { type: "routine_slots_filled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["arrival"] },
       { type: "routine_slots_unfilled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["departure"] },
+      { type: "routine_slots_not_returned", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["program"] },
       { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "dates" },
     ],
   },

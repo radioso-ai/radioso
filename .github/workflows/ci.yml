@@ -36,6 +36,7 @@ jobs:
       mcp_server: ${{ steps.filter.outputs.mcp_server }}
       crawler: ${{ steps.filter.outputs.crawler }}
       census: ${{ steps.filter.outputs.census }}
+      package_tests: ${{ steps.filter.outputs.package_tests }}
       zapier: ${{ steps.filter.outputs.zapier }}
       ee: ${{ steps.filter.outputs.ee }}
       terraform: ${{ steps.filter.outputs.terraform }}
@@ -63,6 +64,7 @@ jobs:
           mcp_server=false
           crawler=false
           census=false
+          package_tests=false
           zapier=false
           ee=false
           terraform=false
@@ -77,6 +79,7 @@ jobs:
             mcp_server=true
             crawler=true
             census=true
+            package_tests=true
             zapier=true
             ee=true
             terraform=true
@@ -190,6 +193,7 @@ jobs:
             echo "mcp_server=${mcp_server}"
             echo "crawler=${crawler}"
             echo "census=${census}"
+            echo "package_tests=${package_tests}"
             echo "zapier=${zapier}"
             echo "ee=${ee}"
             echo "terraform=${terraform}"
@@ -228,9 +232,9 @@ jobs:
         run: pnpm --filter "./packages/*" --filter "./ee/packages/*" run build
 
       - name: Typecheck package tests
-        # Each package's build compiles `src/` only; `typecheck` covers its tests too, which
-        # no test runner checks. Every package that defines `typecheck` runs here, so a new
-        # one is covered without editing this list.
+        # Each package's build compiles `src/` only; `typecheck` covers its tests too. The
+        # `package-tests` job runs them. Every package that defines `typecheck` runs here, so
+        # a new one is covered without editing this list.
         run: pnpm --filter "./packages/*" run typecheck
 
       - name: Select base for the dead-code ratchet
@@ -743,6 +747,47 @@ jobs:
         working-directory: packages/census
         run: pnpm test
 
+  package-tests:
+    name: Package Tests
+    needs: changes
+    if: needs.changes.outputs.package_tests == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+
+      - name: Enable pnpm for dependency cache
+        run: corepack enable && corepack prepare pnpm@10.33.0 --activate
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@10.33.0 --activate
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace packages
+        run: pnpm --filter "./packages/*" --filter "./ee/packages/*" run build
+
+      - name: Test workspace packages
+        # Every `packages/*` package that defines `test` runs here, so a new one is covered
+        # without editing this list. The excluded packages already run in a dedicated job
+        # (mcp-server also runs mcp-source-proof and product-docs); listing them here keeps
+        # them from running twice. `ee/packages/*` runs in the `ee` job.
+        run: >-
+          pnpm --filter "./packages/*"
+          --filter "!@radioso/census"
+          --filter "!@radioso/crawler"
+          --filter "!@radioso/mcp-server"
+          --filter "!@radioso/mcp-source-proof"
+          --filter "!@radioso/product-docs"
+          --filter "!@radioso/zapier"
+          run test
+
   n8n-node:
     name: n8n Community Node
     needs: changes
@@ -932,6 +977,7 @@ jobs:
       - mcp-server
       - crawler
       - census
+      - package-tests
       - zapier
       - wordpress-companion
       - n8n-node
@@ -957,6 +1003,8 @@ jobs:
       CRAWLER_RESULT: ${{ needs.crawler.result }}
       CENSUS_SELECTED: ${{ needs.changes.outputs.census }}
       CENSUS_RESULT: ${{ needs.census.result }}
+      PACKAGE_TESTS_SELECTED: ${{ needs.changes.outputs.package_tests }}
+      PACKAGE_TESTS_RESULT: ${{ needs['package-tests'].result }}
       ZAPIER_SELECTED: ${{ needs.changes.outputs.zapier }}
       ZAPIER_RESULT: ${{ needs.zapier.result }}
       WORDPRESS_COMPANION_SELECTED: ${{ needs.changes.outputs.wordpress_companion }}
@@ -1007,6 +1055,7 @@ jobs:
           check_selected_job "MCP Server" "$MCP_SERVER_SELECTED" "$MCP_SERVER_RESULT"
           check_selected_job "Crawler Package" "$CRAWLER_SELECTED" "$CRAWLER_RESULT"
           check_selected_job "Census Package" "$CENSUS_SELECTED" "$CENSUS_RESULT"
+          check_selected_job "Package Tests" "$PACKAGE_TESTS_SELECTED" "$PACKAGE_TESTS_RESULT"
           check_selected_job "Zapier Integration" "$ZAPIER_SELECTED" "$ZAPIER_RESULT"
           check_selected_job "WordPress Companion Plugin" "$WORDPRESS_COMPANION_SELECTED" "$WORDPRESS_COMPANION_RESULT"
           check_selected_job "n8n Community Node" "$N8N_NODE_SELECTED" "$N8N_NODE_RESULT"

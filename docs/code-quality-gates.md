@@ -192,6 +192,8 @@ pnpm run typecheck   # builds workspace deps, then tsc -p tsconfig.json --noEmit
 
 A fixture that falls behind a domain type fails here, not in a flaky test months later.
 
+Workspace packages get the same treatment. The `package-tests` job builds `packages/*` and runs `pnpm --filter "./packages/*" run test`, so any package that defines a `test` script runs on every pull request that touches packages, with no list to edit. The packages that have their own CI job (`census`, `crawler`, `zapier`, and `mcp-server` with the `mcp-source-proof` and `product-docs` suites it runs) are excluded by name in that one step, so no suite runs twice. Run a package's tests locally from its directory with `pnpm test`.
+
 ## Common failure modes
 
 **`Parsing error: … was not found by the project service`** — the file belongs to no tsconfig. Add it to the wide `tsconfig.json` of its package.

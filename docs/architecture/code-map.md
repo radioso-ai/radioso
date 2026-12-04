@@ -1,7 +1,7 @@
 ---
 title: "Code Map"
 description: "Navigation map from product areas to public surfaces, owners, tests, and related docs for focused feature work."
-last_updated: 2026-12-03
+last_updated: 2026-12-04
 ---
 
 # Code Map
@@ -2098,7 +2098,9 @@ Primary internals:
   run, and recorded under `embedded:<sha256>` keys or their linked address), `infra/documentImageCodec.ts`; wired by
   `backend/src/app/composition/documentImageCapture.ts`
 - PDF page reading (brief under "PDF Page Reading" in the module README):
-  `services/documentPageReadingStage.ts` (the stage between parse and chunk),
+  `services/documentPageReadingStage.ts` (the stage between parse and chunk;
+  `services/pageImagesInFlight.ts` gives pages their drawing turns and holds a page back while the reads
+  in flight hold 8 MiB of images or more),
   `domain/pageReading/` (selection and plan, merge, figure markers and spans, `chunkFigureKeys.ts`, `chunkFigureOpening.ts`, store port,
   report), `infra/documentPageReadingRepository.ts` (`document_page_readings`),
   `shared/domain/documentPageReading.ts` (the `DocumentPageReader` port),
@@ -2110,16 +2112,21 @@ Primary internals:
   `tests/unit/documents/document-page-reading-stage.test.ts`,
   `document-page-reading-merge.test.ts`, `tests/unit/document-parser-pages.test.ts`,
   `tests/unit/model-document-page-reader.test.ts`,
-  `tests/integration/document-page-reading.integration.test.ts`
+  `tests/integration/document-page-reading.integration.test.ts`; memory:
+  `pnpm run measure:page-reading-memory` (`scripts/measurePageReadingMemory.ts`,
+  `scripts/pageReadingMemoryPhase.mjs`, the manual in
+  `tests/support/figureHeavyPdf.ts`; "Measuring Memory" in the module README)
 - `packages/document-parser/` — `parseDocument` for text; `readPdfPages` (per-page
   text layer, text runs, embedded pictures with sha256 key, box and text offset, and
   each ruled table's grid box: `parsers/pdfPages.js`, `pdfPageWalk.js`,
   `pdfRuledTables.js`); `openPdfPageRenderer` (pdfjs-dist with @napi-rs/canvas, a PNG
-  or a JPEG past 3.5 MB: `parsers/pdfRender.js`); and `extractDocumentImages`
+  or a JPEG past 3.5 MB, one page held open at a time through `withPage`:
+  `parsers/pdfRender.js`); and `extractDocumentImages`
   for the pictures a file carries: `parsers/docxImages.js` (mammoth's document tree:
   `word/media` through each drawing's relationship, alt text, Word-styled captions),
   `parsers/pdfImages.js` (pdf.js from `pdf-parse`: decoded image XObjects as PNG
-  through `parsers/pngEncode.js`, bounded by a pixel cap, a count and a time budget,
+  through `parsers/pngEncode.js`, which deflates a batch of rows at a time and joins
+  the bytes only for a picture that is held, bounded by a pixel cap, a count and a time budget,
   each placed among its page's text by `parsers/pdfPicturePlacement.js` from the
   painted box and the text runs' positions; it lists every page first, then reads again
   only the pages of the pictures it holds, so a picture painted on many pages never

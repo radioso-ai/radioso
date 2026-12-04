@@ -181,4 +181,41 @@ describe("openPdfPageRenderer", () => {
       await renderer.close();
     }
   });
+
+  it("holds one page open at a time: a page asked for while another is drawn waits until that one is let go", async () => {
+    const renderer = await openPdfPageRenderer({ buffer: buildPdf([settingsPage(), tablePage()]) });
+    const region = { left: 72, top: 192, right: 392, bottom: 392 };
+    try {
+      const events: string[] = [];
+      const draw = (pageNumber: number) => renderer.withPage(pageNumber, async (page) => {
+        events.push(`open ${pageNumber}`);
+        const whole = await page.render({ scale: 1 });
+        const closer = await page.render({ scale: 2, region });
+        events.push(`let go ${pageNumber}`);
+        return { whole, closer };
+      });
+
+      const [first] = await Promise.all([draw(1), draw(2)]);
+
+      expect(events).toEqual(["open 1", "let go 1", "open 2", "let go 2"]);
+      // Drawing a page several times while it is open draws what drawing it alone does.
+      expect(first.whole.image.equals((await renderer.render(1, { scale: 1 })).image)).toBe(true);
+      expect(first.closer.image.equals((await renderer.render(1, { scale: 2, region })).image)).toBe(true);
+    } finally {
+      await renderer.close();
+    }
+  });
+
+  it("lets go of a page whose drawing failed, so the next page is drawn", async () => {
+    const renderer = await openPdfPageRenderer({ buffer: buildPdf([settingsPage(), tablePage()]) });
+    try {
+      const failed = renderer.withPage(1, async (page) => page.render({ region: { left: 10, top: 10, right: 10, bottom: 20 } }));
+      const next = renderer.withPage(2, async (page) => page.render({ scale: 1 }));
+
+      await expect(failed).rejects.toThrow("The region to draw is empty");
+      expect((await next).mediaType).toBe("image/png");
+    } finally {
+      await renderer.close();
+    }
+  });
 });

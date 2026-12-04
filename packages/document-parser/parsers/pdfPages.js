@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import { paintedBox, pictureOffsetInPage } from "./pdfPicturePlacement.js";
 import {
   BudgetSpent,
@@ -44,7 +42,7 @@ const readPictures = async ({ page, operatorList, toDevice, runs, limits, deadli
     const painted = png ? paintedBox(transform, toDevice) : null;
     if (!painted) continue;
     pictures.push({
-      key: createHash("sha256").update(png).digest("hex"),
+      key: png.sha256,
       box: box(painted),
       textOffset: pictureOffsetInPage(painted, runs) ?? 0,
     });

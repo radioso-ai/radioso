@@ -307,6 +307,23 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   each line or arrow joining a diagram's labels as one path
   (`<start> → <next> → <end>`), so a case keeps its link to its action. A model
   that cannot read images skips the stage (`model_cannot_read`).
+- Memory: the renderer holds one page open at a time (`withPage`), and the stage
+  draws a page and its pictures in that one session, so pdf.js decodes the
+  page's pictures once, then lets the page go before the model reads it. A page
+  waits for its drawing turn while the reads in flight hold 8 MiB of images or
+  more (each read holds its images about five times over until its call ends:
+  as they are, as base64, and in the request's JSON and bytes). The renderer
+  encodes a canvas of up to 4.6 million pixels (an A4 or Letter page at the
+  default scale, or a picture drawn closer) on the worker's own thread, since
+  the allocator keeps what each pool thread frees for that thread; this holds
+  the event loop for up to about 0.8 s on one vCPU (a full-page photo). A larger
+  canvas, up to the 6 million pixel cap, is encoded on the thread pool, since
+  its PNG would hold the loop for over a second. The parser
+  deflates a picture's PNG a batch of rows at a time and joins its bytes only
+  for a picture capture holds, so a picture's key costs no copy of its pixels.
+  `pnpm run measure:page-reading-memory` (see "Measuring Memory" below) reads
+  and captures an invented 11-page, 9 MB manual of posters and screenshots and
+  prints each phase's peak.
 - `domain/pageReading/` is pure: page selection and the run plan (a picture
   repeated on 3+ pages or under 200 px on the short side is decoration), the
   merge into the document text (`<!-- page N -->` markers from page 2, figure
@@ -338,7 +355,12 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   committed on a read, released on a failure; a page past the plan's usage is
   `pagesOverQuota`.
 - A run has a budget inside the 300 s request (layout 45 s, reading 120 s,
-  merge-by 150 s, 4 pages at once). Pages left over end the run with the
+  merge-by 150 s; up to 4 pages read at once, and a page waits to be drawn
+  while the reads in flight hold 8 MiB of images or more, `PageImagesInFlight`).
+  A page whose drawing turn comes, or whose drawing ends, past the reading
+  deadline is left over, so no page is read without the pictures it is drawn
+  with; the run's first page is drawn whole and read whatever the time, so
+  every run reads at least one. Pages left over end the run with the
   `continued` outcome: `requeueToContinue` sets the job back to `queued` with
   `attempt_count - 1` and dispatches it again with the same payload, so the
   queue message is unchanged. The document stays `processing` until every page
@@ -353,6 +375,36 @@ a ruled table, between parse and chunk, when `pdfPageReadingEnabled` is on.
   `skipped`, `continued`) and `document.worker.job_continued` telemetry events,
   and the `document.processing.page_reading` span. Logs carry ids and counts,
   never page content.
+
+## Measuring Memory
+
+The document worker runs on 1 vCPU and 512 MiB, and the decoding and drawing
+of PDF pictures set its peak. `pnpm run measure:page-reading-memory` (from
+`backend/`) builds `tests/support/figureHeavyPdf.ts`'s manual, compiles the
+backend, and runs each phase three times in a fresh `node` process against
+`dist/` (`scripts/pageReadingMemoryPhase.mjs`), with the worker's own modules
+loaded first, so the idle worker is the baseline: page reading with a stand-in
+reader that holds each request as long as a model call would, and picture
+capture with in-memory rows and storage. It prints each run's peak resident set,
+its growth above the baseline, and a digest of every image the phase produced,
+which stays the same while a change leaves the drawings and the stored copies as
+they were. `-- --check` fails when a phase's median growth passes 320 MiB.
+
+Run it on Linux, where resident memory is counted as the worker counts it; macOS
+reports far more for the same run. From the repository root, with the backend
+built on Linux (`pnpm install`), or in a container like the worker's:
+
+```bash
+cd backend && pnpm run measure:page-reading-memory -- --check
+```
+
+A single run moves by some 30 MiB either way with how the allocator reuses what
+pdf.js frees, which is why the check reads the median, and why CI pins the
+mechanisms instead (one page drawn at a time, the page let go before its read,
+the bound on images in flight, a picture's PNG byte for byte) with unit tests in
+`tests/unit/document-parser-pages.test.ts`,
+`tests/unit/document-parser-images.test.ts` and
+`tests/unit/documents/document-page-reading-stage.test.ts`.
 
 ## Stored Files Of Deleted Workspaces
 

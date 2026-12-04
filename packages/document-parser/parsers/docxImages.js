@@ -115,7 +115,7 @@ export const extractDocxImages = async ({ buffer, limits, knownImages }) => {
     images.push({
       kind: "embedded",
       sha256: digest,
-      bytes: hold(digest, bytes),
+      bytes: hold(digest, bytes.length) ? bytes : null,
       alt: image.element.altText ?? "",
       caption: captionFor(image, tree.paragraphs, tree.text, claimed),
       offset: image.offset,

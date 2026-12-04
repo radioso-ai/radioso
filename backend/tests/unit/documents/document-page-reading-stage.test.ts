@@ -87,30 +87,53 @@ class FakeReader implements DocumentPageReader {
 
 type RenderOptions = Parameters<PdfPageRenderer["render"]>[1];
 
-const fakeRenderer = async (): Promise<PdfPageRenderer> => ({
-  pageCount: 3,
-  render: async (pageNumber, options?: RenderOptions) => ({
-    image: Buffer.from(options?.region ? `picture-${pageNumber}` : `page-${pageNumber}`),
-    mediaType: "image/png",
-    width: 10,
-    height: 10,
-  }),
-  close: async () => undefined,
-});
-
-/** A renderer that records what it was asked to draw, and fails to draw any region when told to. */
-const recordingRenderer = (options: { regionsFail?: boolean; onRender?: () => void } = {}) => {
-  const renders: Array<{ pageNumber: number; options: RenderOptions }> = [];
-  const open = async (): Promise<PdfPageRenderer> => ({
-    ...(await fakeRenderer()),
-    render: async (pageNumber, renderOptions?: RenderOptions) => {
-      renders.push({ pageNumber, options: renderOptions });
-      options.onRender?.();
-      if (renderOptions?.region && options.regionsFail) throw new Error("Rendering the page took too long");
-      return (await fakeRenderer()).render(pageNumber, renderOptions);
+/** A renderer over `render` that holds one page open at a time, as the parser's does, and tells when it opens and lets go of one. */
+const rendererOver = (
+  render: PdfPageRenderer["render"],
+  session: { onOpen?: (pageNumber: number) => void; onLetGo?: (pageNumber: number) => void } = {},
+): PdfPageRenderer => {
+  let previous: Promise<unknown> = Promise.resolve();
+  return {
+    pageCount: 3,
+    render,
+    withPage: (pageNumber, draw) => {
+      const turn = previous.then(async () => {
+        session.onOpen?.(pageNumber);
+        try {
+          return await draw({ render: (options) => render(pageNumber, options) });
+        } finally {
+          session.onLetGo?.(pageNumber);
+        }
+      });
+      previous = turn.catch(() => undefined);
+      return turn;
     },
+    close: async () => undefined,
+  };
+};
+
+const fakeRenderer = async (): Promise<PdfPageRenderer> => rendererOver(async (pageNumber, options?: RenderOptions) => ({
+  image: Buffer.from(options?.region ? `picture-${pageNumber}` : `page-${pageNumber}`),
+  mediaType: "image/png",
+  width: 10,
+  height: 10,
+}));
+
+/** A renderer that records what it was asked to draw, and when it held each page open, and fails to draw any region when told to. */
+const recordingRenderer = (options: { regionsFail?: boolean; onRender?: () => void; events?: string[] } = {}) => {
+  const renders: Array<{ pageNumber: number; options: RenderOptions }> = [];
+  const events = options.events ?? [];
+  const open = async (): Promise<PdfPageRenderer> => rendererOver(async (pageNumber, renderOptions?: RenderOptions) => {
+    renders.push({ pageNumber, options: renderOptions });
+    events.push(`draw ${renderOptions?.region ? "picture" : "page"} ${pageNumber}`);
+    options.onRender?.();
+    if (renderOptions?.region && options.regionsFail) throw new Error("Rendering the page took too long");
+    return (await fakeRenderer()).render(pageNumber, renderOptions);
+  }, {
+    onOpen: (pageNumber) => events.push(`open ${pageNumber}`),
+    onLetGo: (pageNumber) => events.push(`let go ${pageNumber}`),
   });
-  return { renders, open };
+  return { renders, events, open };
 };
 
 const usageLimits = (allowed = Number.POSITIVE_INFINITY) => {
@@ -213,6 +236,71 @@ describe("DocumentPageReadingStage", () => {
     expect(pageThree?.pictures).toEqual([]);
   });
 
+  it("draws a page and its pictures while it holds the page open once, and lets the page go before the model reads it", async () => {
+    const events: string[] = [];
+    const renderer = recordingRenderer({ events });
+    const reader = new FakeReader();
+    const read = reader.read.bind(reader);
+    reader.read = async (request) => {
+      events.push(`read ${/page:(\d+)/.exec(request.usage.attemptKey)?.[1]}`);
+      return read(request);
+    };
+    const stage = new DocumentPageReadingStage({
+      reader, store: new InMemoryPageReadings(), openRenderer: renderer.open, budget: { concurrency: 1 },
+    });
+
+    await stage.run(input());
+
+    expect(events).toEqual([
+      "open 1", "draw page 1", "draw picture 1", "let go 1", "read 1",
+      "open 3", "draw page 3", "let go 3", "read 3",
+    ]);
+  });
+
+  it("draws no further page while the reads in flight hold the budget's bytes of images, and draws on once one ends", async () => {
+    const events: string[] = [];
+    const renderer = recordingRenderer({ events });
+    const reader = new FakeReader();
+    const read = reader.read.bind(reader);
+    reader.read = async (request) => {
+      const page = /page:(\d+)/.exec(request.usage.attemptKey)?.[1];
+      events.push(`read ${page}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      events.push(`read ${page} done`);
+      return read(request);
+    };
+    // Page 1's images ("page-1" and "picture-1") are 15 bytes: past this budget on their own.
+    const stage = new DocumentPageReadingStage({
+      reader, store: new InMemoryPageReadings(), openRenderer: renderer.open, budget: { concurrency: 4, imageBytesInFlight: 10 },
+    });
+
+    await stage.run(input());
+
+    expect(events.indexOf("draw page 3")).toBeGreaterThan(events.indexOf("read 1 done"));
+    expect(reader.calls).toHaveLength(2);
+  });
+
+  it("draws a page while another is read when the reads in flight hold less than the budget's bytes of images", async () => {
+    const events: string[] = [];
+    const renderer = recordingRenderer({ events });
+    const reader = new FakeReader();
+    const read = reader.read.bind(reader);
+    reader.read = async (request) => {
+      const page = /page:(\d+)/.exec(request.usage.attemptKey)?.[1];
+      events.push(`read ${page}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      events.push(`read ${page} done`);
+      return read(request);
+    };
+    const stage = new DocumentPageReadingStage({
+      reader, store: new InMemoryPageReadings(), openRenderer: renderer.open, budget: { concurrency: 4, imageBytesInFlight: 1024 },
+    });
+
+    await stage.run(input());
+
+    expect(events.indexOf("draw page 3")).toBeLessThan(events.indexOf("read 1 done"));
+  });
+
   it("draws a half-page poster closer, leaves a picture covering most of its page to the page image, and clips one running off the page", async () => {
     // Three different pictures: one painted on three pages would be decoration.
     const [poster, photo, bleed] = await Promise.all([[200, 40, 40], [40, 160, 60], [90, 90, 90]].map(([r, g, b]) =>
@@ -240,7 +328,7 @@ describe("DocumentPageReadingStage", () => {
     expect(bleeding?.bottom).toBe(1);
   });
 
-  it("sends the page without its pictures once the run's reading time is spent", async () => {
+  it("draws the run's first page whole whatever the time, and leaves the pages after the run's reading time to the next run", async () => {
     let clock = 0;
     const renderer = recordingRenderer({ onRender: () => { clock += 200_000; } });
     const reader = new FakeReader();
@@ -248,10 +336,83 @@ describe("DocumentPageReadingStage", () => {
       reader, store: new InMemoryPageReadings(), openRenderer: renderer.open, now: () => clock, budget: { concurrency: 1 },
     });
 
-    await stage.run(input());
+    expect(await stage.run(input())).toEqual({ kind: "continue" });
 
-    expect(reader.calls[0]?.pictures).toEqual([]);
-    expect(renderer.renders.some((render) => render.options?.region)).toBe(false);
+    expect(reader.calls).toHaveLength(1);
+    expect(reader.calls[0]?.pictures).toHaveLength(1);
+    expect(renderer.renders.map((render) => render.pageNumber)).toEqual([1, 1]);
+  });
+
+  it("leaves a page that waited for room past the run's reading time to the next run, undrawn, and gives its reservation back", async () => {
+    let clock = 0;
+    const events: string[] = [];
+    const renderer = recordingRenderer({ events });
+    const reader = new FakeReader();
+    const read = reader.read.bind(reader);
+    // Page 1's read outlasts the run's reading time while page 3 waits for room among its images.
+    reader.read = async (request) => {
+      clock += 200_000;
+      return read(request);
+    };
+    const store = new InMemoryPageReadings();
+    const limits = usageLimits();
+    const stage = new DocumentPageReadingStage({
+      reader, store, usageLimits: limits, openRenderer: renderer.open, now: () => clock, budget: { concurrency: 2, imageBytesInFlight: 10 },
+    });
+
+    expect(await stage.run(input())).toEqual({ kind: "continue" });
+
+    expect(events).not.toContain("open 3");
+    expect(reader.calls).toHaveLength(1);
+    expect([...store.rows.keys()]).toEqual([1]);
+    expect(limits.ledger).toEqual({ reserved: 2, committed: 1, released: 1 });
+
+    clock = 0;
+    reader.read = read;
+    expect(await stage.run(input())).toMatchObject({ kind: "merged", report: { outcome: "read", pagesRead: 2 } });
+    expect(reader.calls).toHaveLength(2);
+  });
+
+  it("leaves a page drawn past the run's reading time to the next run rather than reading it, and gives its reservation back", async () => {
+    let clock = 0;
+    const events: string[] = [];
+    const renderer = recordingRenderer({
+      events,
+      onRender: () => {
+        if (events.at(-1) === "draw page 3") clock += 200_000;
+      },
+    });
+    const reader = new FakeReader();
+    const store = new InMemoryPageReadings();
+    const limits = usageLimits();
+    const stage = new DocumentPageReadingStage({
+      reader, store, usageLimits: limits, openRenderer: renderer.open, now: () => clock, budget: { concurrency: 2, imageBytesInFlight: 1024 },
+    });
+
+    expect(await stage.run(input())).toEqual({ kind: "continue" });
+
+    expect(events).toContain("draw page 3");
+    expect(reader.calls.map((call) => /page:(\d+)/.exec(call.usage.attemptKey)?.[1])).toEqual(["1"]);
+    expect([...store.rows.keys()]).toEqual([1]);
+    expect(limits.ledger).toEqual({ reserved: 2, committed: 1, released: 1 });
+  });
+
+  it("draws and reads the pages after one whose page could not be let go, with nothing left counted for it", async () => {
+    const reader = new FakeReader();
+    const openRenderer = async (): Promise<PdfPageRenderer> => rendererOver((await fakeRenderer()).render, {
+      onLetGo: (pageNumber) => {
+        if (pageNumber === 1) throw new Error("Cleaning up the page failed");
+      },
+    });
+    // Page 1's images alone are past this budget: counted and never let go, they would keep page 3 waiting.
+    const stage = new DocumentPageReadingStage({
+      reader, store: new InMemoryPageReadings(), openRenderer, budget: { concurrency: 2, imageBytesInFlight: 10 },
+    });
+
+    const result = await stage.run(input());
+
+    expect(reader.calls.map((call) => /page:(\d+)/.exec(call.usage.attemptKey)?.[1])).toEqual(["3"]);
+    expect(result).toMatchObject({ kind: "merged", report: { outcome: "degraded" } });
   });
 
   it("reads a page without a picture that could not be drawn", async () => {

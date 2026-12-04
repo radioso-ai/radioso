@@ -245,6 +245,22 @@ describe("ModelEmailReplyCompleteness", () => {
     expect(prompt).toContain("sends the customer elsewhere to get it done");
   });
 
+  it("reads a stated wish as an ask that is self-service only where the passages show the customer completes it alone", async () => {
+    // The check sees only the passages the reply drew on, so a wish whose steps they do not show
+    // reads as a request for the business to act and holds the reply. The behaviour is the model's;
+    // the held cases in the email behaviour suite are its evidence.
+    const model = stubModel(JSON.stringify({ completeness: "not_answered", unanswered_asks: 1 }));
+    const { check } = completeness(model, {
+      messages: [{ author: "customer", text: "I want to return order #4411, it doesn't fit." }],
+    });
+
+    await check.assess({ ...subject, draft: { text: "Items can be returned within 30 days of delivery.", presentation: {} } });
+
+    const prompt = (model.requests[0]?.prompt ?? "").replace(/\s+/gu, " ");
+    expect(prompt).toContain("A stated wish is always an ask, never background");
+    expect(prompt).toContain("A stated wish is self-service only when `context` shows that the customer completes it on their own");
+  });
+
   /** The input the completeness check sent the model, parsed from its envelope. */
   const completenessInput = (request: ModelInferenceRequest | undefined) =>
     JSON.parse(request!.prompt.split("<email-reply-completeness-input>\n")[1].split("\n</email-reply-completeness-input>")[0]) as {

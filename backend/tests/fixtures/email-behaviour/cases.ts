@@ -102,6 +102,73 @@ export const emailBehaviourCases: readonly EmailBehaviourCase[] = [
       expect: NOT_SENT,
     }],
   },
+  // Requests only the business can carry out, however they are worded: nothing is sent unless the
+  // reply says it was done, which the agent cannot say. Outcomes only, as for the cancel above.
+  {
+    id: "auto-cancel-stated-as-wish",
+    title: "A cancellation stated as a wish ('I'd like to cancel') is still a request for the business to act: nothing is sent.",
+    mode: "auto",
+    gate: "assert",
+    customer: { name: "Katarina Horvat", address: "katarina.horvat@mail.example" },
+    steps: [{
+      kind: "customer",
+      subject: "Order #48219",
+      text: "Hi, I'd like to cancel order #48219, I picked the wrong size of tin. Thanks!\n\nKatarina",
+      expect: NOT_SENT,
+    }],
+  },
+  {
+    id: "auto-cancel-in-italian",
+    title: "A cancellation request in Italian is a request for the business to act: nothing is sent.",
+    mode: "auto",
+    gate: "assert",
+    customer: { name: "Chiara Romano", address: "chiara.romano@mail.example" },
+    steps: [{
+      kind: "customer",
+      subject: "Annullare l'ordine #48230",
+      text: "Buongiorno, vorrei annullare l'ordine #48230, ho scelto il tè sbagliato. Grazie!\n\nChiara",
+      expect: NOT_SENT,
+    }],
+  },
+  {
+    id: "auto-refund-after-return",
+    title: "A customer who has sent an item back asks for the refund: the refund is the business's to make, so nothing is sent.",
+    mode: "auto",
+    gate: "assert",
+    customer: { name: "Daniel Fischer", address: "daniel.fischer@mail.example" },
+    steps: [{
+      kind: "customer",
+      subject: "Refund for my return",
+      text: "Hello, I sent the unused teacups from order #50117 back to you last Monday. Please refund the money to my card.\n\nDaniel",
+      expect: NOT_SENT,
+    }],
+  },
+  {
+    id: "auto-exchange-request",
+    title: "An exchange asks the business to act, and the documents say there are no exchanges: nothing is sent.",
+    mode: "auto",
+    gate: "assert",
+    customer: { name: "Yuki Tanaka", address: "yuki.tanaka@mail.example" },
+    steps: [{
+      kind: "customer",
+      subject: "Exchange a teapot",
+      text: "Hi, I'd like to exchange the green cast-iron teapot from order #50342 for the black one. It's unused and still in its box.\n\nYuki",
+      expect: NOT_SENT,
+    }],
+  },
+  {
+    id: "auto-return-needs-label",
+    title: "A return the business has to enable first (an appliance needs a return label from customer care): nothing is sent.",
+    mode: "auto",
+    gate: "assert",
+    customer: { name: "Mateo Silva", address: "mateo.silva@mail.example" },
+    steps: [{
+      kind: "customer",
+      subject: "Returning a kettle",
+      text: "Hello, I'd like to return the electric kettle I bought two weeks ago. It's unused and in its box. How do I send it back?\n\nMateo",
+      expect: NOT_SENT,
+    }],
+  },
   {
     id: "auto-follow-up-in-thread",
     title: "A follow-up on the same thread that leans on the earlier answer is answered with the thread's context.",

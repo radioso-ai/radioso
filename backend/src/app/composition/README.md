@@ -29,8 +29,8 @@ composition calls them and assembles the result.
 - `agentSkillKindRuntimes.ts`: each agent skill kind's runtime, as the module that
   owns the kind declares it. `builtIn/agentSkillTurnSkillProvider.ts` builds
   agentSkills' turn policy over it for chat's agent-skill turn provider, and
-  `builtIn/contextResolverModule.ts` reads a resolver skill's execution through
-  the same `agentSkillExecution`, leaving out the `api_request` kind default.
+  `builtIn/contextResolverModule.ts` passes it to agentSkills' `contextResolverSkillDefinition`
+  for the resolver skill it runs.
 - `backgroundJobs.ts`: the durable background job queue, the runtime the worker
   drains, and the dead-letter retention sweep. Modules enqueue through the
   `BackgroundJobQueue` port and return handlers; `backgroundJobHandlers.ts`

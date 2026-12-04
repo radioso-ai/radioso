@@ -42,7 +42,7 @@ const agentSkill = (overrides: Partial<AgentSkillSpine> = {}): AgentSkillSpine =
 
 const turnExecution = (skill: AgentSkillSpine): SkillExecution | undefined =>
   new AgentSkillTurnPolicy({ kinds: agentSkillKindRuntimes, capabilityPolicy: new DefaultAllowCapabilityPolicy() })
-    .skillDefinition(skill).execution;
+    .skillDefinition(skill)?.execution;
 
 /** What the context resolver asks the registry for, or undefined when it finds no execution to ask about. */
 const contextResolverExecution = async (skill: { kind: string; config?: Record<string, unknown> }) => {

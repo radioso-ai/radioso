@@ -1,5 +1,6 @@
 import type { RoutineSkillResolver } from "../routines/public.js";
 import type { SkillDefinition } from "../skills/public.js";
+import type { AgentSkillKindRuntime } from "../../shared/domain/agentSkillKindRuntime.js";
 import { isRoutineNamedSkill } from "../../shared/domain/routineNamedSkill.js";
 import { NOTIFY_SKILLS_ADAPTER } from "./notifyExecutor.js";
 
@@ -16,7 +17,7 @@ export const notifySkillRuntime = {
   // ConfiguredContactDeliveryResolver resolves delivery through the persisted
   // conversation row; an ephemeral (replay/test) conversation has none to resolve.
   requiresDurableConversation: true,
-} as const;
+} as const satisfies AgentSkillKindRuntime;
 
 const notifyRoutineSkillDefinition = (name: string): SkillDefinition => ({
   name,
@@ -27,7 +28,7 @@ const notifyRoutineSkillDefinition = (name: string): SkillDefinition => ({
   supportedCallers: [],
   requiredCapabilities: [...notifySkillRuntime.requiredCapabilities],
   contractReferences: [],
-  execution: { kind: "internal", adapter: NOTIFY_SKILLS_ADAPTER, enqueue: false },
+  execution: { kind: "internal", adapter: notifySkillRuntime.executorAdapter, enqueue: false },
   diagnostics: {
     defined: true,
     shapeAware: false,

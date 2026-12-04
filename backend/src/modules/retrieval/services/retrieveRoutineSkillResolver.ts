@@ -1,3 +1,4 @@
+import type { AgentSkillKindRuntime } from "../../../shared/domain/agentSkillKindRuntime.js";
 import { capabilityNames } from "../../../shared/domain/capabilityPolicy.js";
 import type { RoutineSkillResolver } from "../../routines/public.js";
 import type { SkillDefinition } from "../../skills/public.js";
@@ -14,7 +15,7 @@ export interface RetrieveRoutineSkillRecord {
 export const retrieveSkillRuntime = {
   executorAdapter: RETRIEVAL_ANSWER_ADAPTER,
   requiredCapabilities: [capabilityNames.retrieval.answer],
-} as const;
+} as const satisfies AgentSkillKindRuntime;
 
 const retrieveRoutineSkillDefinition = (
   name: string,
@@ -28,7 +29,7 @@ const retrieveRoutineSkillDefinition = (
   supportedCallers: [],
   requiredCapabilities: [...retrieveSkillRuntime.requiredCapabilities],
   contractReferences: [],
-  execution: { kind: "internal", adapter: RETRIEVAL_ANSWER_ADAPTER, enqueue: false },
+  execution: { kind: "internal", adapter: retrieveSkillRuntime.executorAdapter, enqueue: false },
   diagnostics: {
     defined: true,
     shapeAware: true,

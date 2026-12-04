@@ -1,3 +1,4 @@
+import type { AgentSkillKindRuntime } from "../../shared/domain/agentSkillKindRuntime.js";
 import { capabilityNames } from "../../shared/domain/capabilityPolicy.js";
 import type { RoutineSkillResolver } from "../routines/public.js";
 import type { SkillDefinition } from "../skills/public.js";
@@ -7,7 +8,7 @@ import { WEBHOOK_SKILLS_ADAPTER } from "./executor/webhookSkillExecutor.js";
 export const webhookSkillRuntime = {
   executorAdapter: WEBHOOK_SKILLS_ADAPTER,
   requiredCapabilities: [capabilityNames.externalSkills.invoke],
-} as const;
+} as const satisfies AgentSkillKindRuntime;
 
 const webhookRoutineSkillDefinition = (name: string): SkillDefinition => ({
   name,
@@ -18,7 +19,7 @@ const webhookRoutineSkillDefinition = (name: string): SkillDefinition => ({
   supportedCallers: [],
   requiredCapabilities: [...webhookSkillRuntime.requiredCapabilities],
   contractReferences: [],
-  execution: { kind: "internal", adapter: WEBHOOK_SKILLS_ADAPTER, enqueue: false },
+  execution: { kind: "internal", adapter: webhookSkillRuntime.executorAdapter, enqueue: false },
   diagnostics: {
     defined: true,
     shapeAware: false,

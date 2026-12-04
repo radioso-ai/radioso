@@ -1,5 +1,6 @@
 import type { SkillDefinition } from "@radioso/skill-contract";
 
+import type { AgentSkillKindRuntime } from "../../shared/domain/agentSkillKindRuntime.js";
 import { capabilityNames } from "../../shared/domain/capabilityPolicy.js";
 import { isRoutineNamedSkill } from "../../shared/domain/routineNamedSkill.js";
 import { API_REQUEST_SKILLS_ADAPTER } from "./executor/apiRequestSkillExecutor.js";
@@ -15,7 +16,7 @@ export interface ApiRequestRoutineSkillRecord {
 export const apiRequestSkillRuntime = {
   executorAdapter: API_REQUEST_SKILLS_ADAPTER,
   requiredCapabilities: [capabilityNames.externalSkills.invoke],
-} as const;
+} as const satisfies AgentSkillKindRuntime;
 
 /** A GET reads; any other method may change something on the target. */
 const sendsGet = (config: Record<string, unknown> | undefined): boolean => config?.method === "GET";
@@ -29,7 +30,7 @@ const apiRequestRoutineSkillDefinition = (name: string, readOnly: boolean): Skil
   supportedCallers: [],
   requiredCapabilities: [...apiRequestSkillRuntime.requiredCapabilities],
   contractReferences: [],
-  execution: { kind: "internal", adapter: API_REQUEST_SKILLS_ADAPTER, enqueue: false },
+  execution: { kind: "internal", adapter: apiRequestSkillRuntime.executorAdapter, enqueue: false },
   diagnostics: {
     defined: true,
     shapeAware: false,

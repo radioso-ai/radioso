@@ -1,22 +1,17 @@
-import type { SkillExecution } from "../skills/public.js";
+import type { SkillDefinition, SkillExecution } from "../skills/public.js";
+import type { AgentSkillKindRuntime } from "../../shared/domain/agentSkillKindRuntime.js";
+import type { ConversationSkill } from "../../shared/domain/conversationSkills.js";
 import type { AgentSkillKind } from "./domain.js";
 
-/**
- * What running one kind of agent skill needs, whether a routine step or a chat turn runs it.
- * Each kind's own module declares it beside its routine skill resolver, which reads the same
- * declaration; composition assembles the table, since the kind modules sit on the far side of
- * the module cycle this one is in.
- */
-export interface AgentSkillKindRuntime {
-  /** The executor adapter a skill of this kind runs through when its config names no execution. */
-  readonly executorAdapter: string;
-  /** The workspace capabilities running a skill of this kind requires. */
-  readonly requiredCapabilities: readonly string[];
-  /** The kind's executor resolves delivery or state through the persisted conversation row. */
-  readonly requiresDurableConversation?: boolean;
-}
-
+/** Each agent skill kind's runtime, as the module that owns the kind declares it; composition assembles it. */
 export type AgentSkillKindRuntimes = Readonly<Record<AgentSkillKind, AgentSkillKindRuntime>>;
+
+/** The runtime declared for a kind, or undefined for a kind the table does not hold (a release row's kind is an open string). */
+export const agentSkillKindRuntime = (
+  kinds: Partial<AgentSkillKindRuntimes>,
+  kind: string,
+): AgentSkillKindRuntime | undefined =>
+  Object.hasOwn(kinds, kind) ? kinds[kind as AgentSkillKind] : undefined;
 
 type WebhookProvider = Extract<SkillExecution, { kind: "webhook" }>["provider"];
 type DeliveryDestination = Extract<SkillExecution, { kind: "delivery_pipeline" }>["destinations"][number];
@@ -79,6 +74,67 @@ export const agentSkillExecution = (
   if (configured) {
     return configured;
   }
-  const runtime = Object.hasOwn(kinds, skill.kind) ? kinds[skill.kind as AgentSkillKind] : undefined;
+  const runtime = agentSkillKindRuntime(kinds, skill.kind);
   return runtime ? { kind: "internal", adapter: runtime.executorAdapter, enqueue: false } : undefined;
 };
+
+/** The skill definition an agent skill runs as, handed to its executor. */
+export type AgentSkillRunDefinition = SkillDefinition & {
+  metadata?: Record<string, unknown>;
+};
+
+type RunnableAgentSkill = Pick<ConversationSkill, "id" | "skillName" | "kind" | "config">;
+
+/** What the callers that run an agent skill decide for themselves. */
+interface AgentSkillRunShape {
+  description: string;
+  supportedCallers: SkillDefinition["supportedCallers"];
+  requiredCapabilities: readonly string[];
+  execution: SkillExecution | undefined;
+  requiresDurableConversation?: boolean;
+}
+
+export const agentSkillRunDefinition = (
+  skill: RunnableAgentSkill,
+  shape: AgentSkillRunShape,
+): AgentSkillRunDefinition => ({
+  name: skill.skillName,
+  displayName: skill.skillName,
+  description: shape.description,
+  owner: "platform",
+  executionClass: "interactive",
+  supportedCallers: shape.supportedCallers,
+  requiredCapabilities: [...shape.requiredCapabilities],
+  contractReferences: [],
+  execution: shape.execution,
+  diagnostics: {
+    defined: true,
+    shapeAware: false,
+    strategyAware: false,
+  },
+  steps: [],
+  ...(shape.requiresDurableConversation ? { requiresDurableConversation: true } : {}),
+  metadata: {
+    agentSkillId: skill.id,
+    agentSkillKind: skill.kind,
+    ...(skill.kind === "retrieve" ? { retrieveConfig: skill.config ?? {} } : {}),
+  },
+});
+
+/**
+ * Kinds whose default execution never resolves a context variable: API request skills run from
+ * routines only. A resolver skill whose config names an execution still runs it, whatever its kind.
+ */
+const ROUTINE_ONLY_KINDS: ReadonlySet<string> = new Set<AgentSkillKind>(["api_request"]);
+
+/** The skill definition a context variable's resolver skill runs as. */
+export const contextResolverSkillDefinition = (
+  skill: RunnableAgentSkill,
+  kinds: AgentSkillKindRuntimes,
+): AgentSkillRunDefinition =>
+  agentSkillRunDefinition(skill, {
+    description: "Context variable resolver skill routed through the skill executor registry.",
+    supportedCallers: [],
+    requiredCapabilities: [],
+    execution: agentSkillExecution(skill, ROUTINE_ONLY_KINDS.has(skill.kind) ? {} : kinds),
+  });

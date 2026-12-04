@@ -1,9 +1,15 @@
-import type { SkillDefinition, SkillExecution } from "../skills/public.js";
+import type { SkillExecution } from "../skills/public.js";
 import { skillActsOutsideConversation } from "../retrieval/public.js";
 import type { CapabilityPolicy } from "../../shared/domain/capabilityPolicy.js";
 import type { ConversationDurability, SkillEffectPolicy } from "../../shared/domain/turnExecutionMode.js";
 import type { AgentSkillKind, AgentSkillSpine } from "./domain.js";
-import { agentSkillExecution, type AgentSkillKindRuntimes } from "./skillExecution.js";
+import {
+  agentSkillExecution,
+  agentSkillKindRuntime,
+  agentSkillRunDefinition,
+  type AgentSkillKindRuntimes,
+  type AgentSkillRunDefinition,
+} from "./skillExecution.js";
 
 /**
  * Skill kinds a directive binding may claim a chat turn with. Only `external_mcp`
@@ -17,11 +23,6 @@ import { agentSkillExecution, type AgentSkillKindRuntimes } from "./skillExecuti
 const TURN_BINDABLE_KINDS: ReadonlySet<AgentSkillKind> = new Set(["external_mcp"]);
 /** Skill kinds a matched directive may stage as an agentic retrieval tool. */
 const AGENTIC_STAGEABLE_KINDS: ReadonlySet<AgentSkillKind> = new Set(["retrieve"]);
-
-/** The skill definition a chat turn hands an agent skill's executor. */
-export type AgentSkillTurnSkillDefinition = SkillDefinition & {
-  metadata?: Record<string, unknown>;
-};
 
 /** How one agent skill takes part in a chat turn. */
 export interface AgentSkillTurnOffer {
@@ -46,7 +47,7 @@ export type AgentSkillTurnRunDenial = "suppressed" | "requires_durable_conversat
 /** One run of an offered skill, as the turn's execution policy sees it. */
 export interface AgentSkillTurnRun {
   readonly kind: AgentSkillKind;
-  readonly definition: Pick<AgentSkillTurnSkillDefinition, "requiresDurableConversation"> & {
+  readonly definition: Pick<AgentSkillRunDefinition, "requiresDurableConversation"> & {
     readonly execution: SkillExecution;
   };
   readonly skillEffects: SkillEffectPolicy | undefined;
@@ -56,7 +57,8 @@ export interface AgentSkillTurnRun {
 /** What a chat turn asks of agent skills: which ones it offers, what each runs as, and whether a run may go ahead. */
 export interface AgentSkillTurnPolicyPort {
   offerFor(workspaceId: string, skill: AgentSkillSpine): Promise<AgentSkillTurnOffer>;
-  skillDefinition(skill: AgentSkillSpine): AgentSkillTurnSkillDefinition;
+  /** Null for a skill whose kind has no declared runtime: the turn runs nothing for it. */
+  skillDefinition(skill: AgentSkillSpine): AgentSkillRunDefinition | null;
   runDenial(run: AgentSkillTurnRun): AgentSkillTurnRunDenial | null;
 }
 
@@ -88,35 +90,23 @@ export class AgentSkillTurnPolicy implements AgentSkillTurnPolicyPort {
     };
   }
 
-  skillDefinition(skill: AgentSkillSpine): AgentSkillTurnSkillDefinition {
-    const runtime = this.options.kinds[skill.kind];
-    return {
-      name: skill.skillName,
-      displayName: skill.skillName,
+  /** Fails closed: a kind with no declared runtime gets no definition, even when its config names an execution. */
+  skillDefinition(skill: AgentSkillSpine): AgentSkillRunDefinition | null {
+    const runtime = agentSkillKindRuntime(this.options.kinds, skill.kind);
+    if (!runtime) {
+      return null;
+    }
+    return agentSkillRunDefinition(skill, {
       description: "Agent-selectable skill routed through the skill executor registry.",
-      owner: "platform",
-      executionClass: "interactive",
       supportedCallers: ["assistant"],
-      requiredCapabilities: [...runtime.requiredCapabilities],
-      contractReferences: [],
+      requiredCapabilities: runtime.requiredCapabilities,
       execution: agentSkillExecution(skill, this.options.kinds),
-      diagnostics: {
-        defined: true,
-        shapeAware: false,
-        strategyAware: false,
-      },
-      steps: [],
       // Belt-and-suspenders: no kind that requires a durable conversation (notify) is
       // turn-bindable or agentic-stageable today, so the guard downstream never fires for it —
       // the live enforcement is the routine dispatcher. Kept so the flag stays true to the skill
       // if a future kind set makes such a kind selectable.
-      ...(runtime.requiresDurableConversation ? { requiresDurableConversation: true } : {}),
-      metadata: {
-        agentSkillId: skill.id,
-        agentSkillKind: skill.kind,
-        ...(skill.kind === "retrieve" ? { retrieveConfig: skill.config ?? {} } : {}),
-      },
-    };
+      requiresDurableConversation: runtime.requiresDurableConversation,
+    });
   }
 
   /**
@@ -139,9 +129,13 @@ export class AgentSkillTurnPolicy implements AgentSkillTurnPolicyPort {
     return null;
   }
 
-  /** Fails closed: a capability check that throws counts as a denial. */
+  /** Fails closed: a capability check that throws, or a kind with no declared runtime, counts as a denial. */
   private async firstCapabilityDenied(workspaceId: string, kind: AgentSkillKind): Promise<boolean> {
-    for (const capability of this.options.kinds[kind].requiredCapabilities) {
+    const runtime = agentSkillKindRuntime(this.options.kinds, kind);
+    if (!runtime) {
+      return true;
+    }
+    for (const capability of runtime.requiredCapabilities) {
       try {
         const decision = await this.options.capabilityPolicy.can({ capability, workspaceId });
         if (!decision.allowed) {

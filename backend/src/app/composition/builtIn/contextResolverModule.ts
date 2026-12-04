@@ -1,11 +1,9 @@
 import {
-  agentSkillExecution,
-  type AgentSkillKindRuntimes,
+  contextResolverSkillDefinition,
   type AgentSkillRepositoryPort,
 } from "../../../modules/agentSkills/public.js";
 import {
   withConversationSkills,
-  type ConversationSkill,
   type ConversationSkillSet,
 } from "../../../shared/domain/conversationSkills.js";
 import type {
@@ -14,20 +12,11 @@ import type {
 } from "../../../modules/context-variables/public.js";
 import {
   noopSkillEmitPort,
-  type SkillDefinition,
   type SkillDispatchResult,
-  type SkillExecution,
   type SkillExecutorRegistry,
   type SkillOutcome,
 } from "../../../modules/skills/public.js";
 import { agentSkillKindRuntimes } from "../agentSkillKindRuntimes.js";
-
-/**
- * The kinds whose default execution may resolve a context variable. API request skills run from
- * routines only, so a context variable is never resolved through that kind's default; a resolver
- * skill whose config names an execution still runs it, whatever its kind.
- */
-const contextResolverKinds: Partial<AgentSkillKindRuntimes> = { ...agentSkillKindRuntimes, api_request: undefined };
 
 interface SkillBackedContextResolverOptions {
   agentSkills: Pick<AgentSkillRepositoryPort, "findById">;
@@ -55,7 +44,7 @@ export class SkillBackedContextResolver implements ContextResolverPort {
       return null;
     }
 
-    const skill = skillDefinitionForAgentSkill(agentSkill);
+    const skill = contextResolverSkillDefinition(agentSkill, agentSkillKindRuntimes);
     if (!skill.execution) {
       return null;
     }
@@ -93,39 +82,6 @@ export class SkillBackedContextResolver implements ContextResolverPort {
     return extractResolverValue(result.outcome);
   }
 }
-
-type RuntimeSkillDefinition = SkillDefinition & {
-  displayName?: string;
-  execution?: SkillExecution;
-  diagnostics?: Record<string, unknown>;
-  steps?: unknown[];
-  metadata?: Record<string, unknown>;
-};
-
-const skillDefinitionForAgentSkill = (agentSkill: ConversationSkill): RuntimeSkillDefinition => {
-  return {
-    name: agentSkill.skillName,
-    displayName: agentSkill.skillName,
-    description: "Context variable resolver skill routed through the skill executor registry.",
-    owner: "platform",
-    executionClass: "interactive",
-    supportedCallers: [],
-    requiredCapabilities: [],
-    contractReferences: [],
-    execution: agentSkillExecution(agentSkill, contextResolverKinds),
-    diagnostics: {
-      defined: true,
-      shapeAware: false,
-      strategyAware: false,
-    },
-    steps: [],
-    metadata: {
-      agentSkillId: agentSkill.id,
-      agentSkillKind: agentSkill.kind,
-      ...(agentSkill.kind === "retrieve" ? { retrieveConfig: agentSkill.config ?? {} } : {}),
-    },
-  };
-};
 
 const isSuccessfulOutcome = (outcome: SkillOutcome): boolean => {
   const status = outcome.status as string;

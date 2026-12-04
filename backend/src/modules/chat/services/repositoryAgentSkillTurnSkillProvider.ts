@@ -4,9 +4,9 @@ import {
   ConversationSkills,
   countLiveSkillFallbacks,
   type AgentSkillRepositoryPort,
+  type AgentSkillRunDefinition,
   type AgentSkillSpine,
   type AgentSkillTurnPolicyPort,
-  type AgentSkillTurnSkillDefinition,
 } from "../../agentSkills/public.js";
 import { skillContextSnapshot } from "../../context-variables/public.js";
 import {
@@ -191,7 +191,7 @@ interface TurnRunPolicy {
 const runDenial = (
   policy: TurnRunPolicy,
   agentSkill: AgentSkillSpine,
-  skill: AgentSkillTurnSkillDefinition,
+  skill: AgentSkillRunDefinition,
   execution: SkillExecution,
 ) => policy.turnPolicy.runDenial({
   kind: agentSkill.kind,
@@ -265,7 +265,8 @@ const turnSkillForAgentSkill = (
         reportFailure(session, agentSkill, reason, error);
         return settledFailure(session, agentSkill.skillName, reason);
       };
-      if (!skill.execution) {
+      // A skill the policy gives no definition (its kind declares no runtime) runs nothing.
+      if (!skill?.execution) {
         return fail("no_execution");
       }
       // Suppression and an ephemeral conversation are the turn's execution policy, not
@@ -358,7 +359,7 @@ const stagedToolFactoryForAgentSkill = (
     inputSchema: stagedToolInputSchema,
     outputSchema: stagedToolOutputSchema,
     async invoke(input: StagedToolInput): Promise<StagedToolOutput> {
-      if (!skill.execution) {
+      if (!skill?.execution) {
         return { ok: false, skillName: agentSkill.skillName, directiveNames: [...directiveNames], error: "no_execution" };
       }
       const denial = runDenial(runPolicy, agentSkill, skill, skill.execution);

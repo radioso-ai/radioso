@@ -1,5 +1,6 @@
 import type { RoutineSkillResolver } from "../routines/public.js";
 import type { SkillDefinition } from "../skills/public.js";
+import type { AgentSkillKindRuntime } from "../../shared/domain/agentSkillKindRuntime.js";
 import { capabilityNames } from "../../shared/domain/capabilityPolicy.js";
 import { EXTERNAL_SKILLS_ADAPTER } from "./executor/mcpSkillExecutor.js";
 
@@ -7,7 +8,7 @@ import { EXTERNAL_SKILLS_ADAPTER } from "./executor/mcpSkillExecutor.js";
 export const externalSkillRuntime = {
   executorAdapter: EXTERNAL_SKILLS_ADAPTER,
   requiredCapabilities: [capabilityNames.externalSkills.invoke],
-} as const;
+} as const satisfies AgentSkillKindRuntime;
 
 export const externalSkillRoutineDefinition = (name: string): SkillDefinition => ({
   name,
@@ -18,7 +19,7 @@ export const externalSkillRoutineDefinition = (name: string): SkillDefinition =>
   supportedCallers: [],
   requiredCapabilities: [...externalSkillRuntime.requiredCapabilities],
   contractReferences: [],
-  execution: { kind: "internal", adapter: EXTERNAL_SKILLS_ADAPTER, enqueue: false },
+  execution: { kind: "internal", adapter: externalSkillRuntime.executorAdapter, enqueue: false },
   diagnostics: {
     defined: true,
     shapeAware: false,

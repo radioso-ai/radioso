@@ -17,12 +17,13 @@ export {
 } from "./repository.js";
 export { mergeSkillConfig } from "./configMerge.js";
 export { ConversationSkills, countLiveSkillFallbacks } from "./conversationSkills.js";
-export { agentSkillExecution, type AgentSkillKindRuntimes } from "./skillExecution.js";
 export {
-  AgentSkillTurnPolicy,
-  type AgentSkillTurnPolicyPort,
-  type AgentSkillTurnSkillDefinition,
-} from "./turnPolicy.js";
+  agentSkillExecution,
+  contextResolverSkillDefinition,
+  type AgentSkillKindRuntimes,
+  type AgentSkillRunDefinition,
+} from "./skillExecution.js";
+export { AgentSkillTurnPolicy, type AgentSkillTurnPolicyPort } from "./turnPolicy.js";
 export { AgentSkillTargetUses } from "./targetUses.js";
 export {
   AgentRetrievalAuthoringService,

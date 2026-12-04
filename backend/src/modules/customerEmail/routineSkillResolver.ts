@@ -1,3 +1,4 @@
+import type { AgentSkillKindRuntime } from "../../shared/domain/agentSkillKindRuntime.js";
 import { capabilityNames } from "../../shared/domain/capabilityPolicy.js";
 import type { RoutineSkillResolver } from "../routines/public.js";
 import type { SkillDefinition } from "../skills/public.js";
@@ -7,7 +8,7 @@ import { CUSTOMER_EMAIL_SKILLS_ADAPTER } from "./executor/emailSkillExecutor.js"
 export const customerEmailSkillRuntime = {
   executorAdapter: CUSTOMER_EMAIL_SKILLS_ADAPTER,
   requiredCapabilities: [capabilityNames.externalSkills.invoke],
-} as const;
+} as const satisfies AgentSkillKindRuntime;
 
 const customerEmailRoutineSkillDefinition = (name: string): SkillDefinition => ({
   name,
@@ -18,7 +19,7 @@ const customerEmailRoutineSkillDefinition = (name: string): SkillDefinition => (
   supportedCallers: [],
   requiredCapabilities: [...customerEmailSkillRuntime.requiredCapabilities],
   contractReferences: [],
-  execution: { kind: "internal", adapter: CUSTOMER_EMAIL_SKILLS_ADAPTER, enqueue: false },
+  execution: { kind: "internal", adapter: customerEmailSkillRuntime.executorAdapter, enqueue: false },
   diagnostics: {
     defined: true,
     shapeAware: false,

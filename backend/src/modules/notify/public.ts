@@ -7,5 +7,6 @@ export {
 } from "./notifyExecutor.js";
 export {
   NotifyRoutineSkillResolver,
+  notifySkillRuntime,
   type NotifyRoutineSkillRecord,
 } from "./routineSkillResolver.js";

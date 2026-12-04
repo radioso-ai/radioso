@@ -22,7 +22,9 @@ Reference: `docs/api-request-skills.md`.
   reason.
 - The test request that sends one real request as a skill would.
 - The routine skill resolver (`routineSkillResolver.ts`) that exposes each skill
-  and its declared outputs to the routine catalog.
+  and its declared outputs to the routine catalog, and `apiRequestSkillRuntime`,
+  the kind's executor adapter and required capability, which the resolver and
+  every other dispatch path read.
 
 ## What it does not know
 

@@ -1345,8 +1345,14 @@ imports from `services/`.
   A directive-bound agent skill that completes with answer text is rendered by
   `skillResultTurnRenderer.ts`, selected by outcome kind, never by skill name:
   `AGENT_SKILL_OUTCOME_KIND` (`agent_skill`, exported from `composition.ts`) tags every
-  outcome the composition-side `RepositoryAgentSkillTurnSkillProvider` builds, and that
-  provider renders through the `skillResultRenderer` it takes from `ChatTurnRuntime`. The
+  outcome `RepositoryAgentSkillTurnSkillProvider`
+  (`services/repositoryAgentSkillTurnSkillProvider.ts`) builds, and that provider renders
+  through the `skillResultRenderer` it takes from `ChatTurnRuntime`. Which skills a turn
+  offers, what each runs as, and whether a run may go ahead (effect suppression, an
+  ephemeral conversation) come from agentSkills' `AgentSkillTurnPolicy`, which composition
+  (`app/composition/builtIn/agentSkillTurnSkillProvider.ts`) builds over each kind's
+  declared runtime and hands the provider; the provider owns the dispatch itself, its
+  failure reasons, the staged tool, and the suppression counters. The
   agent's own model writes the reply through `AssistantReplyComposer` with
   `SKILL_RESULT_REPLY_CONFIG`: `prompts/chat/skill-result-answer.md` frames the skill's
   text as data in a `<skill_findings>` block (a tag forged inside it is broken up, the

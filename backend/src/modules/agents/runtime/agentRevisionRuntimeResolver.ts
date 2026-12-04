@@ -56,7 +56,7 @@ export const applyAgentRevisionSnapshot = (agent: AgentRecord, revision: AgentRe
   authoredDirectives: revision.snapshot.directives,
   // `agentSkills` is absent on snapshots predating skill tracking (see
   // agentRevision.ts); leave `authoredAgentSkills` undefined in that case so
-  // turn-dispatch composition (agentSkillTurnSkillProvider) knows to fall back
+  // the agent-skill turn provider (ConversationSkills.forTurn) knows to fall back
   // to a live lookup instead of treating an absent field as "no skills". The
   // snapshot's `kind`/`invocationMode` are validated-shape-but-open strings (see
   // agentRevision.ts for why); every element was already validated against the

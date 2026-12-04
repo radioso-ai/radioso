@@ -7,4 +7,4 @@ export {
   exposedParamsSchema,
   type McpAuthMethod,
 } from "./domain.js";
-export { ExternalSkillRoutineSkillResolver } from "./routineSkillResolver.js";
+export { ExternalSkillRoutineSkillResolver, externalSkillRuntime } from "./routineSkillResolver.js";

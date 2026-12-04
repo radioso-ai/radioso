@@ -28,12 +28,8 @@ export { replyLanguageTagOf, reviewedDraftWriter } from "./services/reviewDraft.
 export type { ChatRoutineProvider } from "./contracts/routineProvider.js";
 export { ChatTurnAssemblyFactory } from "./services/chatTurnAssembly.js";
 export type { PreparedSession } from "./services/chatSessionPreparer.js";
-export {
-  AGENT_SKILL_OUTCOME_KIND,
-  hasRenderableResult,
-  type AgentSkillTurnRuntime,
-  type AgentSkillTurnSkillProvider,
-} from "./services/agentSkillTurnSkillProvider.js";
+export { AGENT_SKILL_OUTCOME_KIND } from "./services/agentSkillTurnSkillProvider.js";
+export { RepositoryAgentSkillTurnSkillProvider } from "./services/repositoryAgentSkillTurnSkillProvider.js";
 export {
   WorkbenchReplayRunner,
   type WorkbenchReplayResult,
@@ -91,18 +87,6 @@ export { ReplyBlockTurnFactory } from "./services/replyBlocks/replyBlockTurn.js"
 export { SkillResultReplyBlocks } from "./services/replyBlocks/skillResultReplyBlocks.js";
 export { ReplyPictureReadiness } from "./services/replyBlocks/replyPictureReadiness.js";
 export { ItemSelectionTurns } from "./services/replyBlocks/itemSelectionTurn.js";
-export type {
-  TurnOutcome,
-  TurnOutcomeRenderer,
-  TurnSkill,
-} from "./services/turnOutcome.js";
-export { buildPreparedTurnOutcome } from "./services/preparedTurnOutcome.js";
-export {
-  toConversationAgentConfig,
-  toConversationInputEvent,
-  toConversationMessages,
-  turnReferenceTimeZone,
-} from "./services/conversationContractMappers.js";
 export { createRouteScopedDirectiveSteering } from "./services/routeScopedDirectiveSteering.js";
 export {
   DefaultTurnSelectionStrategy,

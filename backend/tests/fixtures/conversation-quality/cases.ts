@@ -1150,6 +1150,63 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
     ],
   },
+  // #1931: a departure given relative to the course resolves against the course's dates the
+  // routine holds. The dates step asked for both days without stating the edition's, so only
+  // the held course gives "a fine corso" its day: the departure is filled and the routine ends.
+  // The selector reads the course's value, and returns no new one for it. Trace assertions read
+  // keys, never values, so that the departure is 2027-11-01 is checked by hand.
+  {
+    id: "routine-departure-relative-to-held-course-it",
+    name: "A departure given as the end of the course the routine holds fills the departure",
+    tags: ["routine", "slot-filling", "relative-date", "multilingual"],
+    history: [
+      { role: "user", content: "Vorrei prenotare il corso residenziale d'autunno." },
+      { role: "assistant", content: "Volentieri! In che giorno arrivi e in che giorno riparti?" },
+    ],
+    routineStartState: onOgnissantiDatesStep({ program: "Corso residenziale d'autunno, edizione 2027-10-30/2027-11-01" }),
+    query: "Arrivo il 30 ottobre e riparto a fine corso.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
+      { type: "routine_slots_not_returned", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["program"] },
+      { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
+    ],
+  },
+  {
+    id: "routine-departure-relative-to-held-course-en",
+    name: "A departure given as the end of the course the routine holds fills the departure, in English",
+    tags: ["routine", "slot-filling", "relative-date"],
+    history: [
+      { role: "user", content: "I'd like to book the autumn residential course." },
+      { role: "assistant", content: "Happy to help! On which day do you arrive, and on which day do you leave?" },
+    ],
+    routineStartState: onOgnissantiDatesStep({ program: "Autumn residential course, edition 2027-10-30/2027-11-01" }),
+    query: "I arrive on 30 October and leave when the course ends.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
+      { type: "routine_slots_not_returned", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["program"] },
+      { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
+    ],
+  },
+  // #1931: a departure given only as "towards the end" of the held course names no one day of a
+  // week-long edition, so the departure stays empty and the dates step asks again; the arrival the
+  // message states is kept.
+  {
+    id: "routine-vague-departure-relative-to-held-course-it",
+    name: "A departure given only as towards the end of the course the routine holds stays empty",
+    tags: ["routine", "slot-filling", "relative-date", "multilingual"],
+    history: [
+      { role: "user", content: "Vorrei prenotare il corso residenziale d'autunno." },
+      { role: "assistant", content: "Volentieri! In che giorno arrivi e in che giorno riparti?" },
+    ],
+    routineStartState: onOgnissantiDatesStep({ program: "Corso residenziale d'autunno, edizione 2027-10-25/2027-11-01" }),
+    query: "Arrivo il 25 ottobre e riparto verso la fine del corso.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["arrival"] },
+      { type: "routine_slots_unfilled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["departure"] },
+      { type: "routine_slots_not_returned", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["program"] },
+      { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "dates" },
+    ],
+  },
   // A "yes" to a recap keeps the visitor's own words. The confirm step reads back the note the
   // visitor wrote and asks to confirm it; read as a proposal, the "sì" replaced the note with the
   // assistant's rewording. The routine moves on, and the selector returns no note.

@@ -225,6 +225,98 @@ describe("routine slot filling (authoring → compile → runtime)", () => {
     expect(r.nextState).toBeNull();
   });
 
+  // #1931: "riparto a fine corso" gives the departure only against the course's dates, which the
+  // routine already holds and the conversation never repeats. Given the held slots' keys alone,
+  // the selector had nothing to resolve it with, and the departure stayed empty.
+  it("gives the selector the values the routine holds, so a date given relative to one is captured", async () => {
+    const courseDef: RoutineDefinition = {
+      ...authored,
+      id: "routine:agent_1:course-stay:v1",
+      name: "Book a course stay",
+      slots: [
+        { stableSlotId: "slot_edition", key: "edition", type: "text", required: true, description: "The course edition, by its dates.", ordinal: 0 },
+        { stableSlotId: "slot_arrival", key: "arrival", type: "date", required: true, description: "The day the visitor arrives.", ordinal: 1 },
+        { stableSlotId: "slot_departure", key: "departure", type: "date", required: true, description: "The day the visitor leaves.", ordinal: 2 },
+      ],
+      steps: [
+        { stableStepId: "edition", kind: "chat", instruction: "Ask which edition they want: {{slot.edition}}", toolRef: null, actionType: null, ordinal: 0, metadata: {} },
+        { stableStepId: "stay", kind: "chat", instruction: "Ask on which day they arrive and on which day they leave: {{slot.arrival}} {{slot.departure}}", toolRef: null, actionType: null, ordinal: 1, metadata: {} },
+      ],
+      transitions: [
+        { fromStep: "edition", toRef: "stay", guardKind: "default", guardText: null, outcomeStatus: null, counterLimit: null, fieldRef: null, fieldOp: null, fieldValue: null, fieldValues: null, fieldUnit: null, ordinal: 0 },
+        { fromStep: "stay", toRef: "done", guardKind: "default", guardText: null, outcomeStatus: null, counterLimit: null, fieldRef: null, fieldOp: null, fieldValue: null, fieldValues: null, fieldUnit: null, ordinal: 1 },
+      ],
+    };
+    const compiled = compileRoutineDefinition(courseDef);
+    // Stands in for the model: "when the course ends" resolves only against the course's dates.
+    const gateway: ConversationModelGateway = {
+      complete: vi.fn(async ({ systemPrompt }) => ({
+        text: systemPrompt?.includes("2026-10-30/2026-11-01")
+          ? '{"variables": {"arrival": "2026-10-30", "departure": "2026-11-01"}, "claimsAuthority": false, "condition": 1, "offTopic": false}'
+          : '{"variables": {"arrival": "2026-10-30"}, "claimsAuthority": false, "condition": null, "offTopic": false}',
+      })),
+    };
+    const runner = new DefaultRoutineRunner([compiled], new RoutineNextStepSelector(gateway), echoRenderer);
+
+    const result = await runner.resume({
+      turn: {
+        ...turnWith("Arrivo il 30 ottobre e riparto a fine corso."),
+        history: [
+          { role: "user", content: "Vorrei l'edizione d'autunno." },
+          { role: "assistant", content: "Perfetto! In che giorno arrivi e in che giorno riparti?" },
+        ],
+      },
+      state: { sessionId: "s1", routineId: compiled.id, path: ["edition", "stay"], variables: { edition: "2026-10-30/2026-11-01" }, status: "active" },
+    });
+
+    expect(result.trace?.capturedSlotKeys).toEqual(["arrival", "departure"]);
+    expect(result.terminal?.kind).toBe("complete");
+    expect(result.endedVariables).toMatchObject({ arrival: "2026-10-30", departure: "2026-11-01" });
+  });
+
+  // #1931 review: a step that reads a message an earlier step collected back shows the selector a
+  // copy of it, cut to a bound and its whitespace collapsed. A "yes" that returns that copy must
+  // leave the visitor's own long message as it was.
+  it("keeps a long held message when a confirmation echoes back the copy the selector was shown", async () => {
+    const message = `Please call me about pricing.\n${"We have twelve sites and want one contract for all of them. ".repeat(8)}`;
+    const withRecap: RoutineDefinition = {
+      ...authored,
+      steps: [
+        ...authored.steps,
+        { stableStepId: "recap", kind: "chat", instruction: "Read back {{slot.message}} and ask them to confirm it.", toolRef: null, actionType: null, ordinal: 2, metadata: {} },
+      ],
+      transitions: [
+        authored.transitions[0],
+        { ...authored.transitions[1], toRef: "recap" },
+        { ...authored.transitions[1], fromStep: "recap", toRef: "done", guardKind: "llm", guardText: "The user confirms the message.", ordinal: 2 },
+      ],
+    };
+    const compiled = compileRoutineDefinition(withRecap);
+    const gateway: ConversationModelGateway = {
+      complete: vi.fn(async ({ systemPrompt }) => {
+        const shown = /- message: (".*")$/mu.exec(systemPrompt ?? "")?.[1] ?? '""';
+        return { text: `{"variables": {"message": ${shown}}, "claimsAuthority": false, "condition": 1, "offTopic": false}` };
+      }),
+    };
+    const runner = new DefaultRoutineRunner([compiled], new RoutineNextStepSelector(gateway), echoRenderer);
+
+    const result = await runner.resume({
+      turn: turnWith("Sì, va bene così"),
+      state: {
+        sessionId: "s1",
+        routineId: compiled.id,
+        path: ["ask_email", "ask_message", "recap"],
+        variables: { email: "alex@example.com", message },
+        status: "active",
+      },
+    });
+
+    expect(vi.mocked(gateway.complete).mock.calls[0]?.[0].systemPrompt).toContain("…\"");
+    expect(result.trace?.replacedSlotKeys).toBeUndefined();
+    expect(result.terminal?.kind).toBe("complete");
+    expect(result.endedVariables).toMatchObject({ message });
+  });
+
   it("renders (not skips) a later step that only interpolates an already-filled slot", async () => {
     // The "Thanks, cap" shape: step 1 collects {{slot.name}}, step 2 only *mentions* it.
     // Before the first-referencer fix, step 2 was flagged as collecting `name`, so once

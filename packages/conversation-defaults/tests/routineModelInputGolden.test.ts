@@ -231,6 +231,11 @@ const selectorCases: Array<{
   skillResult?: RoutineSkillResult;
 }> = [
   { name: "date slots, one already held", routine: datesRoutine, variables: { arrival: "2026-10-30" } },
+  {
+    name: "date slots, the program whose dates they follow held",
+    routine: datesRoutine,
+    variables: { program: "Autumn retreat, 2026-10-30/2026-11-02" },
+  },
   { name: "slots without a date slot, none held", routine: contactRoutine, variables: {} },
   { name: "a skill step without slots", routine: lookupRoutine, variables: {}, skillResult },
 ];

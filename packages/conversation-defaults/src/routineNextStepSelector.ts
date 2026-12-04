@@ -17,13 +17,15 @@ import type {
   RoutineUnreadableReason,
   TurnContext,
 } from "@radioso/conversation-contract";
-import { renderSkillOutputLines } from "@radioso/conversation-contract";
+import { readableSlotValue, renderSkillOutputLines } from "@radioso/conversation-contract";
 import { checkSlotValue, collectedSlotsForStep } from "@radioso/conversation-engine";
 
 import {
+  DEFAULT_ROUTINE_NEXT_STEP_DATE_HELD_PERIOD_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_DATE_RULE_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT,
+  DEFAULT_ROUTINE_NEXT_STEP_HELD_VALUES_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_SLOT_FALLBACK_PROMPT,
@@ -102,7 +104,11 @@ const shownItemLines = (routine: Routine, step: RoutineStep, turn: TurnContext):
 interface SlotRuleTemplates {
   slots: string;
   filledSlots: string;
+  /** The values held for slots other steps collect (#1931). */
+  heldValues: string;
   dateRule: string;
+  /** How a date given as a boundary of a held period reads; only beside held values. */
+  dateHeldPeriod: string;
   /** How an `item` slot is read from text (#1763): only an item the assistant listed by name. */
   itemRule: string;
   earlierSlots: string;
@@ -113,11 +119,71 @@ interface SlotRuleTemplates {
 // is stated as how to record the value, never as the slot's type: shown as the type, the
 // model read it as the format the user must type and re-asked a date it had already
 // captured, and parsed "11-14 Nov" as month 11, day 14.
-const dateRule = (today: LocalDate, template: string): string =>
-  renderPromptTemplate("chat/routine-next-step-date-rule.md", template, {
+// A date tied to a held period (#1931) is read against the values only a step with held values
+// shows, so the rule for it is added only there; every other date step reads the rule as before.
+// Calling such a date "provided" left "riparto a fine corso" empty in Italian (0 of 3); calling
+// every date relative to a held period exact filled "verso la fine del corso" with the last day
+// (2 of 3). The rule names the period's boundaries as exact and a date placed near one as
+// approximate.
+const dateRule = (today: LocalDate, templates: SlotRuleTemplates, showsHeldValues: boolean): string =>
+  renderPromptTemplate("chat/routine-next-step-date-rule.md", templates.dateRule, {
     today: today.isoDate,
     time_zone: today.timeZone,
+    held_period_rule: showsHeldValues
+      ? ` ${renderPromptTemplate("chat/routine-next-step-date-held-period.md", templates.dateHeldPeriod, {})}`
+      : "",
   });
+
+/** Per-value character bound for a held value the selector reads, the cut marker included. */
+const MAX_HELD_VALUE_CHARS = 200;
+const CUT_MARKER = "…";
+
+const collapsedText = (text: string): string => text.replace(/\s+/gu, " ").trim();
+
+// An item reads as its title, as every reader of a held item does.
+const heldText = (held: unknown): string => {
+  const value = readableSlotValue(held);
+  return collapsedText(typeof value === "string" ? value : JSON.stringify(value) ?? String(value));
+};
+
+const heldValueText = (held: unknown): string => {
+  const text = heldText(held);
+  return JSON.stringify(text.length > MAX_HELD_VALUE_CHARS ? `${text.slice(0, MAX_HELD_VALUE_CHARS - 1)}${CUT_MARKER}` : text);
+};
+
+// The selector is shown a copy of each held value, collapsed and cut, and returning that copy is
+// not a change: kept, it would replace the full value it was cut from, so a confirming "yes"
+// stored a long message as its first 200 characters. A copy echoed with its cut marker, or with
+// "..." in its place, is a prefix of the held text.
+const echoesHeldCopy = (returned: unknown, held: unknown): boolean => {
+  const text = heldText(held);
+  const echoed = heldText(returned);
+  if (echoed === text) {
+    return true;
+  }
+  const marker = typeof returned === "string" ? [CUT_MARKER, "..."].find((candidate) => echoed.endsWith(candidate)) : undefined;
+  const prefix = marker ? echoed.slice(0, -marker.length).trimEnd() : "";
+  return prefix.length > 0 && text.startsWith(prefix);
+};
+
+/**
+ * The held slots whose values the selector reads (#1931): those another step collects, such as
+ * the course an earlier step stored, so a reply can refer to one ("riparto a fine corso"). The
+ * current step's own slots are listed by key alone: shown its wrong held departure, the model
+ * kept it on a "yes" to the dates the step offered (2 of 3 live samples) instead of replacing it.
+ * A sensitive slot is listed by key alone too: the selector returns values, so a masked
+ * placeholder it could echo back would replace the real one.
+ */
+const heldValueSlots = (routine: Routine, step: RoutineStep, variables: Record<string, unknown>): RoutineSlotSchema[] => {
+  const collected = new Set(collectedSlotsForStep(step));
+  return (routine.slots ?? []).filter((slot) =>
+    Object.prototype.hasOwnProperty.call(variables, slot.key) && !collected.has(slot.key) && slot.sensitivity !== "sensitive");
+};
+
+// Each value is quoted and bounded, inside a block the prompt frames as data: a held value can be
+// a tool's output or an item's title.
+const heldValueLine = (slot: RoutineSlotSchema, variables: Record<string, unknown>): string =>
+  `- ${slot.key}: ${heldValueText(variables[slot.key])}`;
 
 // Keys only: whether a slot already holds a value is what a condition such as "the user
 // provided {{slot.arrival}}" turns on, and without it a value given on an earlier turn
@@ -150,19 +216,26 @@ const slotSchemaBlock = (
   earlierMessageSlotKeys: readonly string[],
   /** The items the current step showed, numbered, when it binds an item slot (#1763). */
   shownItems: string,
+  /** The held slots whose values the selector reads ({@link heldValueSlots}). */
+  valueSlots: readonly RoutineSlotSchema[],
 ): string => {
   if (!routine.slots || routine.slots.length === 0) {
     return "";
   }
   const filled = filledSlotKeys(routine, variables);
+  const heldValues = valueSlots.length > 0
+    ? `\n${renderPromptTemplate("chat/routine-next-step-held-values.md", templates.heldValues, {
+      held_values: valueSlots.map((slot) => heldValueLine(slot, variables)).join("\n"),
+    })}`
+    : "";
   return renderPromptTemplate("chat/routine-next-step-slots.md", templates.slots, {
     slot_lines: routine.slots.map(slotLine).join("\n"),
     filled_slots: filled.length > 0
       ? `\n${renderPromptTemplate("chat/routine-next-step-filled-slots.md", templates.filledSlots, {
         slot_keys: filled.join(", "),
-      })}`
+      })}${heldValues}`
       : "",
-    date_rule: routine.slots.some((slot) => slot.type === "date") ? `\n${dateRule(today, templates.dateRule)}` : "",
+    date_rule: routine.slots.some((slot) => slot.type === "date") ? `\n${dateRule(today, templates, valueSlots.length > 0)}` : "",
     item_rule: shownItems ? `\n${renderPromptTemplate("chat/routine-next-step-item-rule.md", templates.itemRule, { items: shownItems })}` : "",
     earlier_slots: earlierMessageSlotKeys.length > 0
       ? `\n${renderPromptTemplate("chat/routine-next-step-earlier-slots.md", templates.earlierSlots, {
@@ -338,11 +411,14 @@ const PLACEHOLDER_KEY_PATTERN = /^<.*>$/;
  * from the prompt example, and — when the routine declares a slot schema — restricts
  * capture to declared slot keys so a bundled off-topic request cannot smuggle arbitrary
  * keys (or free-form turn text) into the action payload. Schema-less routines keep their
- * legacy free-form capture, minus placeholder echoes.
+ * legacy free-form capture, minus placeholder echoes. A returned value that reads as the copy
+ * of a held value the prompt showed is dropped as no change.
  */
 const sanitizeVariables = (
   variables: Record<string, unknown>,
   routine: Routine,
+  /** The held values the prompt showed, by slot key ({@link heldValueSlots}). */
+  shownHeld: Record<string, unknown>,
 ): { captured: Record<string, unknown>; undeclaredKeyCount: number } => {
   const slotTypes = new Map((routine.slots ?? []).map((slot) => [slot.key, slot.type]));
   const captured: Record<string, unknown> = {};
@@ -356,7 +432,11 @@ const sanitizeVariables = (
     if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) {
       continue;
     }
-    captured[key] = coerceToSlotType(value, slotTypes.get(key));
+    const coerced = coerceToSlotType(value, slotTypes.get(key));
+    if (Object.prototype.hasOwnProperty.call(shownHeld, key) && echoesHeldCopy(coerced, shownHeld[key])) {
+      continue;
+    }
+    captured[key] = coerced;
   }
   return { captured, undeclaredKeyCount };
 };
@@ -432,8 +512,12 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       slotsPromptTemplate?: string;
       /** The slots that already hold a value (`{{slot_keys}}`). */
       filledSlotsPromptTemplate?: string;
-      /** How a date slot's value is read and recorded (`{{today}}`, `{{time_zone}}`). */
+      /** The values held for slots other steps collect (`{{held_values}}`, one line per slot). */
+      heldValuesPromptTemplate?: string;
+      /** How a date slot's value is read and recorded (`{{today}}`, `{{time_zone}}`, `{{held_period_rule}}`). */
       dateRulePromptTemplate?: string;
+      /** How a date given as a boundary of a held period reads; fills the date rule's `{{held_period_rule}}`. */
+      dateHeldPeriodPromptTemplate?: string;
       /** How an item slot is read from text (#1763). */
       itemRulePromptTemplate?: string;
       /** The slots that may take their value from the user's earlier messages (`{{slot_keys}}`). */
@@ -447,7 +531,9 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     this.slotRuleTemplates = {
       slots: options.slotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_SLOTS_PROMPT,
       filledSlots: options.filledSlotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT,
+      heldValues: options.heldValuesPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_HELD_VALUES_PROMPT,
       dateRule: options.dateRulePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_DATE_RULE_PROMPT,
+      dateHeldPeriod: options.dateHeldPeriodPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_DATE_HELD_PERIOD_PROMPT,
       itemRule: options.itemRulePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT,
       earlierSlots: options.earlierSlotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT,
     };
@@ -473,6 +559,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     const conditions = input.transitions
       .map((transition, index) => `${index + 1}. ${transition.condition}`)
       .join("\n");
+    const valueSlots = heldValueSlots(input.routine, input.currentStep, input.state.variables);
     const slotSchema = slotSchemaBlock(
       input.routine,
       input.state.variables,
@@ -481,6 +568,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       // A structured call states no values, so no earlier message is read for one either.
       input.messageStatesSlotValues === false ? [] : input.earlierMessageSlotKeys ?? [],
       shownItemLines(input.routine, input.currentStep, input.turn),
+      valueSlots,
     );
     const systemPrompt = renderPromptTemplate("chat/routine-next-step.md", this.promptTemplate, {
       currentStep: currentStepBlock(input.currentStep, input.skillResult),
@@ -543,7 +631,8 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
 
     const conditionMatched =
       decision.condition !== null && decision.condition >= 1 && decision.condition <= input.transitions.length;
-    const sanitized = sanitizeVariables(slotReading?.variables ?? decision.variables, input.routine);
+    const shownHeld = Object.fromEntries(valueSlots.map((slot) => [slot.key, input.state.variables[slot.key]]));
+    const sanitized = sanitizeVariables(slotReading?.variables ?? decision.variables, input.routine, shownHeld);
     const variables = sanitized.captured;
     const selection = selectionTrace(decision, conditionMatched, sanitized, retried, slotReading && slotFallbackOutcome(slotReading));
 

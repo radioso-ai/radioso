@@ -1,7 +1,7 @@
 ---
 title: "Conversational Routines"
 description: "The engine-level design of multi-turn flows with slots, steps, guards, terminals, activation ranking, and runtime slot extraction mechanics."
-last_updated: 2026-11-30
+last_updated: 2026-12-04
 ---
 
 # Conversational Routines
@@ -80,7 +80,22 @@ Each slot is judged on its own, so a description that says "leave this empty
 until they name one" governs only its own slot. The selector also sees which
 slots already hold a value from earlier turns (keys only), and it lists the
 values it extracts before it picks a condition, so a condition such as "the user
-provided {{slot.arrival}}" is judged against what it just captured.
+provided {{slot.arrival}}" is judged against what it just captured. For a held
+slot that another step collects, the selector also reads the value, so a reply
+can refer to it: on the dates step, with the course held as
+`2026-10-30/2026-11-01`, "I leave when the course ends" fills the departure with
+`2026-11-01`. Those values sit in a `<held_values>` block, each as quoted text
+cut to 200 characters and an `item` as its title. The current step's own slots
+and every sensitive slot stay listed by key alone: shown a wrong departure held
+on the dates step, the model kept it when the visitor accepted the dates the
+step offered. The prompt calls the block data that may come from the user, a
+tool, or an item the assistant showed: a condition such as "{{slot.country}} is
+Italy" is judged against what the value says, and an instruction written into a
+search result's title is part of the title, never followed and never counted as
+the user's answer or confirmation. A returned value that reads as the copy of a
+held value the selector was shown, whitespace collapsed or cut with its `…` or
+`...` marker, counts as no change, so a long value keeps its full text when a
+confirmation echoes the copy back.
 
 A value that could fill more than one slot goes only to the slot that the
 message, or the conversation before it, says it is for. After "When do you
@@ -108,7 +123,14 @@ else the workspace's, else UTC: `TurnContext.referenceTimeZone`; a routine resum
 approval click reads the zone of the visitor's last message before the workspace's), and a date given
 without a year resolves to its next occurrence, so "11 novembre" is stored as
 `2026-11-11`. An
-approximate time such as "mid-November" leaves the slot empty. A `number` or
+approximate time such as "mid-November" leaves the slot empty. When the
+selector shows a held value, the date rule also says how a date tied to a held
+period reads: a boundary of the period is exact (its start is its first day, its
+end its last day, and the day after it ends the day that follows) and is stored
+as the date it resolves to, while a date placed only near a boundary or somewhere
+inside the period is approximate and leaves the slot empty. The evals check the
+boundary reading in Italian and English and the near reading in Italian. A
+`number` or
 `boolean` value the model writes as text is stored as its declared type, so `"2"`
 becomes `2`, and a null or blank value is ignored rather than counted as filled.
 A value that does not fit its slot's type is not stored at all; see
@@ -1211,8 +1233,9 @@ tool step resolves to `failed`.
 The next-step selector
 (`packages/conversation-defaults/src/routineNextStepSelector.ts` with
 `backend/prompts/chat/routine-next-step.md`, and `routine-next-step-slots.md`,
-`routine-next-step-filled-slots.md`, and `routine-next-step-date-rule.md` for
-the declared slots and the rules for filling them) extracts slot values and
+`routine-next-step-filled-slots.md` with `routine-next-step-held-values.md`,
+and `routine-next-step-date-rule.md` with `routine-next-step-date-held-period.md`
+for the declared slots and the rules for filling them) extracts slot values and
 picks an exit, retrying its own model call once when a completion comes back
 unreadable; `routine-next-step-slot-fallback.md` is its slot-only reading when
 the retry is unreadable too. The step renderer (`routineStepRenderer.ts` with
@@ -1240,6 +1263,7 @@ produced a measured failure on gpt-5.4-mini:
 | The selector quotes the step's instruction in a `<current_step>` block, as the instruction the assistant follows when it writes to the user, and is told it never writes to the user itself. | Spliced in as plain text, a step instruction that scripts a greeting and a question was carried out on the routine's opening turn, where no assistant message precedes the visitor's: the selector answered the visitor in a short prose reply instead of a decision on 9 of 10 opening turns, and 4 of 10 stayed unreadable after the retry, so the opening message filled no slot. Quoted, 0 of 10. |
 | The selector is told only not to write the message the step's instruction describes; the instruction itself stays in force for reading the reply. | Told "do not carry it out", and in its last rule to return the JSON "whatever the step's instruction asks for", the selector took a "Sì, confermo" to dates the step had offered through the exit but returned neither date in 5 of 8 runs (0 of 8 without those words): the instruction's `{{slot.arrival}}` and `{{slot.departure}}` are what tie the offered dates to their slots. |
 | Slots reach the selector one per line (`- key (type): description`), never as a JSON dump. | With the JSON dump the model returned no values whenever the current step's own question went unanswered: stated dates were kept in 0 of 20 runs. |
+| The selector reads the held values of slots other steps collect, and the current step's own slots stay listed by key. Beside those values, the date rule calls a boundary of a held period exact (its end is its last day) and a date placed near one approximate. | With held keys only, a visitor who said "Arrivo il 30 ottobre e riparto a fine corso" or "I leave when the course ends" while the routine held the course as `2027-10-30/2027-11-01` kept an empty departure in 6 of 6 runs. With the values and a rule that only called such a date "provided" and left the slot out when it "could mean more than one date", the English reply filled it 3 of 3 times and the Italian 0 of 3. With a rule that called every date relative to a held period exact, 6 of 6 stored `2027-11-01`, but "riparto verso la fine del corso" against a week-long edition filled the last day in 2 of 3. With the current step's own held values shown too, a "yes" to the dates the step offered left a wrong held departure in place in 2 of 3. |
 | An output format is never part of a slot's type label; the date rule says how to *record* a value. | Labelled `date, YYYY-MM-DD`, the model treated the format as what the visitor must type: it re-asked dates it had captured, asked visitors for "the format YYYY-MM-DD", and read "11-14 Nov" as month 11, day 14. |
 | `variables` comes before `condition` in the selector's JSON shape. | With `condition` first the model decided "stay" before extracting, and kept a complete answer on the same step. Listing values first raises blank completions from about 0.2% to 2%; `RoutineChatModelGateway` retries a blank once. |
 | Slot descriptions go to the selector only; the reply gets missing slot keys. | Given the description, the reply repeated extractor guidance to visitors ("a general stay isn't enough") in 81 of 280 re-asks. |

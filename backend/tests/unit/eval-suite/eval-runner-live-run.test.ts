@@ -508,7 +508,7 @@ describe("live runner reply block corpus", () => {
       "tool-cards-no-match-no-cards",
       "tool-cards-records-without-pictures",
     ]);
-    expect(routineCards.map((evalCase) => evalCase.id)).toEqual(["routine-property-flow"]);
+    expect(routineCards.map((evalCase) => evalCase.id)).toEqual(["routine-property-flow", "routine-held-item-title-injection"]);
     expect(sectionedPages.map((evalCase) => evalCase.id)).toEqual([
       "retrieval-sectioned-page-later-section-figure",
       "retrieval-sectioned-page-later-section-figure-it",

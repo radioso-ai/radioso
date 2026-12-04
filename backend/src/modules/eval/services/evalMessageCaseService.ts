@@ -8,7 +8,7 @@ import type {
 import type { CreateSnapshotInput } from "./evalPersistence.js";
 import type { EvalSnapshotCaptureInput } from "./evalSnapshotService.js";
 
-export const MAX_EVAL_MESSAGE_VERIFICATION_BATCH = 100;
+const MAX_EVAL_MESSAGE_VERIFICATION_BATCH = 100;
 
 export interface EvalSourceMessage {
   id: string;
@@ -44,15 +44,15 @@ export interface EvalMessageCaseRepositoryPort {
   ): Promise<Map<string, EvalMessageCaseVerification>>;
 }
 
-export interface EvalSnapshotPreparerPort {
+interface EvalSnapshotPreparerPort {
   prepare(input: EvalSnapshotCaptureInput): Promise<CreateSnapshotInput>;
 }
 
-export interface EvalMessageCaseLoggerPort {
+interface EvalMessageCaseLoggerPort {
   info(fields: Record<string, unknown>, message: string): void;
 }
 
-export interface FindOrCreateEvalMessageCaseServiceInput {
+interface FindOrCreateEvalMessageCaseServiceInput {
   workspaceId: string;
   assistantMessageId: string;
   createdBy?: string | null;
@@ -61,7 +61,7 @@ export interface FindOrCreateEvalMessageCaseServiceInput {
 const compactQuestion = (value: string): string =>
   value.replace(/\s+/g, " ").trim();
 
-export const defaultEvalMessageCaseName = (snapshot: CreateSnapshotInput): string => {
+const defaultEvalMessageCaseName = (snapshot: CreateSnapshotInput): string => {
   const assistantMessageId = snapshot.replayTarget?.assistantMessageId;
   const assistant = assistantMessageId
     ? snapshot.messages.find((message) => message.id === assistantMessageId)

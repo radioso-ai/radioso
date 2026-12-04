@@ -25,7 +25,7 @@ import {
 } from "../../../shared/domain/usageLimitPolicy.js";
 import { NoopDocumentJobDispatcher, type DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 
-export interface DocumentImportInput {
+interface DocumentImportInput {
   workspaceId: string;
   accountId?: string | null;
   filename: string;

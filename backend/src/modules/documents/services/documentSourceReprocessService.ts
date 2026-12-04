@@ -14,7 +14,7 @@ import type { DocumentRepositoryPort } from "./documentIngestionService.js";
 import { NoopDocumentJobDispatcher, type DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import { buildDocumentProcessingOptions } from "./documentIngestionService.js";
 
-export interface DocumentSourceReprocessResult {
+interface DocumentSourceReprocessResult {
   workspaceId: string;
   /** null identifies the manually added documents, which have no source row. */
   sourceId: string | null;

@@ -52,7 +52,7 @@ export interface ReplyDraftRunnerOptions {
   readonly replay: { run(input: WorkbenchReplayInput): Promise<WorkbenchReplayResult> };
 }
 
-export interface ChatReplyDraftInput {
+interface ChatReplyDraftInput {
   readonly workspaceId: string;
   readonly conversationId: string;
   readonly accountId?: string | null;
@@ -66,7 +66,7 @@ export interface ChatReplyDraftInput {
   readonly reserve: () => Promise<void>;
 }
 
-export interface ChatReplyDraftResult {
+interface ChatReplyDraftResult {
   readonly agentId: string;
   readonly draft: string;
   readonly citations: ReadonlyArray<ChatCitation>;

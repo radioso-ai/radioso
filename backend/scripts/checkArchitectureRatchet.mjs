@@ -14,9 +14,11 @@
  * This records today's offences in architectureRatchetBaseline.json and fails on any new one.
  * Cycles are checked between modules, not files: a file-level cycle baseline names the exact
  * cycle, which shifts whenever an unrelated import creates a shorter path through the same
- * files. A module edge is a direct import from one module's files into another's; a path that
- * runs through `src/db` repositories (which import module types, and are imported by modules)
- * is outside this check.
+ * files. A module edge is an import from one module's files into another's, either direct or
+ * through `src/db`: repositories there are imported by modules and import module types back, so
+ * a module file's import into `src/db` is followed through db-internal imports to the module
+ * files it reaches. Each repository is followed on its own; treating `src/db` as one node would
+ * join every module that uses any repository to every module any repository imports.
  *
  * Direction findings are keyed by the importing area (`modules/auth`, `shared/infra`) and the
  * imported file, so splitting or moving a file inside its module keeps its baselined entry.
@@ -59,6 +61,7 @@ export const DIRECTION_RULES = [
 
 const MODULE_CYCLE = "module-cycle";
 const MODULE_PATH = /^src\/modules\/([^/]+)\//;
+const DB_PATH = /^src\/db\//;
 const IMPORTING_AREA = /^src\/(modules|shared)\/(?:([^/]+)\/)?/;
 
 /** `src/modules/auth/services/x.ts` -> `modules/auth`; `src/shared/infra/llm/y.ts` -> `shared/infra`. */
@@ -70,19 +73,69 @@ const importingAreaOf = (source) => {
 const byKey = (left, right) => left.key.localeCompare(right.key);
 const sortedUnique = (values) => [...new Set(values)].sort();
 
-export const moduleEdgesFrom = (cruiseResult) => {
-  const keys = new Set();
-  for (const module of cruiseResult.modules) {
-    const from = MODULE_PATH.exec(module.source)?.[1];
-    if (!from) continue;
-    for (const dependency of module.dependencies) {
-      const to = MODULE_PATH.exec(dependency.resolved)?.[1];
-      if (to && to !== from) keys.add(`${from} -> ${to}`);
+const moduleOf = (file) => MODULE_PATH.exec(file)?.[1];
+
+/**
+ * The module files a `src/db` file reaches by following only `src/db` imports, each with the
+ * shortest chain of db files that leads to it. Each repository is followed on its own, so two
+ * repositories that share a helper reach only what each of them imports.
+ */
+const moduleFilesReachedFromDb = (dependenciesOf, entry) => {
+  const chainTo = new Map([[entry, [entry]]]);
+  const queue = [entry];
+  const reached = [];
+  while (queue.length > 0) {
+    const file = queue.shift();
+    for (const resolved of dependenciesOf.get(file) ?? []) {
+      if (moduleOf(resolved)) reached.push([...chainTo.get(file), resolved]);
+      if (!DB_PATH.test(resolved) || chainTo.has(resolved)) continue;
+      chainTo.set(resolved, [...chainTo.get(file), resolved]);
+      queue.push(resolved);
     }
   }
-  return sortedUnique(keys).map((key) => {
+  return reached;
+};
+
+const shorterChain = (left, right) =>
+  left.length !== right.length ? left.length < right.length : left.join("\n") < right.join("\n");
+
+/**
+ * Module-to-module edges. A direct import is an edge; so is an import into `src/db` whose
+ * db-internal imports reach another module's file. An edge with no direct import carries `via`:
+ * the shortest file chain from the importing module file through `src/db` to the imported one.
+ */
+export const moduleEdgesFrom = (cruiseResult) => {
+  const dependenciesOf = new Map(
+    cruiseResult.modules.map((module) => [module.source, module.dependencies.map(({ resolved }) => resolved)]),
+  );
+  const reachedFromDb = new Map();
+  const reachedFrom = (dbFile) => {
+    if (!reachedFromDb.has(dbFile)) reachedFromDb.set(dbFile, moduleFilesReachedFromDb(dependenciesOf, dbFile));
+    return reachedFromDb.get(dbFile);
+  };
+
+  const direct = new Set();
+  const throughDb = new Map();
+  for (const module of cruiseResult.modules) {
+    const from = moduleOf(module.source);
+    if (!from) continue;
+    for (const resolved of dependenciesOf.get(module.source)) {
+      const to = moduleOf(resolved);
+      if (to && to !== from) direct.add(`${from} -> ${to}`);
+      if (!DB_PATH.test(resolved)) continue;
+      for (const chain of reachedFrom(resolved)) {
+        const target = moduleOf(chain.at(-1));
+        if (target === from) continue;
+        const key = `${from} -> ${target}`;
+        const via = [module.source, ...chain];
+        if (!throughDb.has(key) || shorterChain(via, throughDb.get(key))) throughDb.set(key, via);
+      }
+    }
+  }
+
+  return sortedUnique([...direct, ...throughDb.keys()]).map((key) => {
     const [from, to] = key.split(" -> ");
-    return { from, to };
+    return direct.has(key) ? { from, to } : { from, to, via: throughDb.get(key) };
   });
 };
 
@@ -240,14 +293,29 @@ const runDependencyCruiser = () => {
   }
 };
 
-const describeFinding = ({ kind, key, closedBy }) =>
-  kind === MODULE_CYCLE ? `${key}  (closed by ${closedBy.join(" -> ")})` : `${kind}: ${key}`;
+/**
+ * One finding as the failure output prints it. A module edge that runs through `src/db` names its
+ * file chain on a second line, and a step of the closing path that does names its db files, so the
+ * import to change can be found.
+ */
+export const describeFinding = ({ kind, key, closedBy }, edges) => {
+  if (kind !== MODULE_CYCLE) return `${kind}: ${key}`;
+  const viaOf = new Map(edges.map(({ from, to, via }) => [`${from} -> ${to}`, via]));
+  const step = (from, to) => {
+    const dbFiles = viaOf.get(`${from} -> ${to}`)?.filter((file) => DB_PATH.test(file));
+    return dbFiles ? ` -[${dbFiles.join(", ")}]-> ` : " -> ";
+  };
+  const closingPath = closedBy.map((module, index) => (index === 0 ? module : `${step(closedBy[index - 1], module)}${module}`));
+  const via = viaOf.get(key);
+  return [`${key}  (closed by ${closingPath.join("")})`, ...(via ? [`    via ${via.join(" -> ")}`] : [])].join("\n");
+};
 
 const run = () => {
   const args = process.argv.slice(2);
   const cruiseResult = JSON.parse(runDependencyCruiser());
+  const edges = moduleEdgesFrom(cruiseResult);
   const current = {
-    cyclicEdges: findCyclicModuleEdges(moduleEdgesFrom(cruiseResult)),
+    cyclicEdges: findCyclicModuleEdges(edges),
     violations: directionViolationsFrom(cruiseResult),
   };
   const baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
@@ -276,7 +344,7 @@ const run = () => {
     const found = added.filter((finding) => finding.kind === kind);
     if (found.length === 0) continue;
     console.error(kind === MODULE_CYCLE ? "✖ New module edges inside an import cycle:" : `✖ New ${kind} imports:`);
-    for (const finding of found) console.error(`  ${describeFinding(finding)}`);
+    for (const finding of found) console.error(`  ${describeFinding(finding, edges)}`);
     console.error(`  Fix: ${REMEDY[kind]}.`);
   }
   if (stale.length > 0) {

@@ -2,7 +2,8 @@ export type CruiseResult = {
   modules: Array<{ source: string; dependencies: Array<{ resolved: string }> }>;
 };
 
-export type ModuleEdge = { from: string; to: string };
+/** `via`, on an edge with no direct import: the file chain from the importing module file through `src/db`. */
+export type ModuleEdge = { from: string; to: string; via?: string[] };
 
 export type CyclicModuleEdge = { key: string; closedBy: string[] };
 
@@ -24,6 +25,8 @@ export function moduleEdgesFrom(cruiseResult: CruiseResult): ModuleEdge[];
 export function findCyclicModuleEdges(edges: readonly ModuleEdge[]): CyclicModuleEdge[];
 
 export function directionViolationsFrom(cruiseResult: CruiseResult): RatchetedViolations;
+
+export function describeFinding(finding: RatchetEntry, edges: readonly ModuleEdge[]): string;
 
 export function evaluateArchitectureRatchet(input: {
   cyclicEdges: readonly CyclicModuleEdge[];

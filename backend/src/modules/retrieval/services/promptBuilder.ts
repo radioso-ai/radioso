@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { type Clock, formatPromptDate, systemClock } from "../../../shared/domain/clock.js";
 import { loadPromptTemplate, renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
 import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";

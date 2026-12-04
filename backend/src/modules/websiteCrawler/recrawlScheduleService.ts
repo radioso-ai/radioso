@@ -1,4 +1,4 @@
-import type { DocumentSourceRecord, DocumentSourceRepositoryPort } from "../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRecord, DocumentSourceRepositoryPort } from "../documents/contracts/documentSources.js";
 import type { WebsiteRecrawlRepositoryPort } from "../../db/repositories/websiteRecrawlRepository.js";
 import { AppError, badRequest, notFound } from "../../shared/domain/errors.js";
 import type { WebsiteHeldPageStore } from "./missingPages.js";

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { ModelCallUsageContext } from "../../../shared/domain/modelCallUsageContext.js";
 import type { LlmCapabilityResolveInput } from "../../../shared/infra/llm/workspaceContext.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";

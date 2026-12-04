@@ -10,7 +10,7 @@ import type {
   TurnContext,
 } from "@radioso/conversation-contract";
 import type { RankableRoutineCandidates } from "@radioso/conversation-defaults";
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 
 import {
   contextualDirectiveCandidates,

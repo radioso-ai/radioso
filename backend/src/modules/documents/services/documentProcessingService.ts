@@ -66,7 +66,7 @@ import { withChunkFigureKeys } from "../domain/pageReading/chunkFigureKeys.js";
 import { withFigureOpening } from "../domain/pageReading/chunkFigureOpening.js";
 import { readFigureSpans } from "../domain/pageReading/figureMarkers.js";
 import { sameDocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
-import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../contracts/documentSources.js";
 
 interface IngestionSettingsReaderPort {
   getForWorkspace(workspaceId: string): Promise<IngestionSettingsRecord>;

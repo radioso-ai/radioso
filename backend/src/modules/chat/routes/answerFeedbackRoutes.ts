@@ -9,7 +9,7 @@ import type { AuthenticatedPrincipal, Permission } from "../../account/public.js
 import type { AgentService } from "../../agents/public.js";
 import type { AccountMembershipRole } from "../../../db/repositories/accountMembershipRepository.js";
 import type { AgentRepositoryPort } from "../../../db/repositories/agentRepository.js";
-import type { WorkspaceRepositoryPort } from "../../../db/repositories/workspaceRepository.js";
+import type { WorkspaceLaunchTokenReader, WorkspaceRecordReader } from "../../settings/contracts/workspaceRecord.js";
 import { validateBody } from "../../../app/http/middleware/validate.js";
 import { resolveAnonymousSession } from "../../../app/http/middleware/resolveAnonymousSession.js";
 import { publicChatFeedbackRateLimiter } from "../../../app/http/middleware/anonymousRateLimiter.js";
@@ -52,9 +52,7 @@ export interface AnswerFeedbackRouteDependencies {
   workspaceSessionService: {
     resolve(input: { accountId: string; workspaceId?: string | null }): Promise<{ accountId: string; workspaceId: string }>;
   };
-  workspaceRepository: Pick<WorkspaceRepositoryPort,
-    "findByAnonymousChatToken" | "findByWebsiteEmbedToken" | "findById"
-  >;
+  workspaceRepository: WorkspaceRecordReader & WorkspaceLaunchTokenReader;
   agentRepository: Pick<AgentRepositoryPort, "findByAnonymousChatToken" | "findByWebsiteEmbedToken" | "findByIdAndWorkspaceId">;
   agentService?: Pick<AgentService, "resolve">;
   accessGrantService?: Pick<AccessGrantService, "resolvePublicLaunchGrant" | "evaluate" | "touchGrant" | "recordAuthFailure">;

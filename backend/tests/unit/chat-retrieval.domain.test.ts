@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import type { RerankedCandidate, RetrievedCandidate, RetrievalSource } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
 import { CandidatePreparationService } from "../../src/modules/retrieval/services/candidatePreparationService.js";
 import { ContextSelectionStageService } from "../../src/modules/retrieval/services/contextSelectionStage.js";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import { CHAT_BEHAVIOR } from "../../src/shared/domain/behaviorConfig.js";
 import {
   buildTurnRouterPrompt,

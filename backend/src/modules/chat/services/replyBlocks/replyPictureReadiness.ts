@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { MessageRecord } from "../../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../../shared/domain/messageRecord.js";
 import type { ToolImageMiss } from "../../../toolImages/contracts/index.js";
 import { storedReplyBlockSchema } from "../../contracts/replyBlocks.js";
 

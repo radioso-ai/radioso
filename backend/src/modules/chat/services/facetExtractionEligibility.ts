@@ -1,6 +1,6 @@
 import type { MessageSource } from "@radioso/conversation-contract";
 import type { ConversationRecord } from "../../../db/repositories/conversationRepository.js";
-import type { MessageRecord, MessageRole } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord, MessageRole } from "../../../shared/domain/messageRecord.js";
 import type { FacetExtractionJobStore } from "../../facets/public.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import { isAudiencePulseCustomerSource, isAudiencePulseEndUserChannel } from "../audiencePulseHistorySource.js";

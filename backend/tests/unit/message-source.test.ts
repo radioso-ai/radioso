@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  deriveMessageSourceFromRole,
   mapMessageRow,
   type MessageRow,
 } from "../../src/db/repositories/messageRepository.js";
+import { deriveMessageSourceFromRole } from "../../src/shared/domain/messageRecord.js";
 
 const row = (overrides: Partial<MessageRow> = {}): MessageRow => ({
   id: "message-1",

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ConversationTrace, RoutineState, RoutineTraceRejectedSlot } from "@radioso/conversation-contract";
 
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import type { ChatRoutineTurnReporter } from "../../src/modules/chat/contracts/routineTurnState.js";
 import { sensitiveMessageMarks, sensitiveSlotKeysForTurn } from "../../src/modules/chat/services/routines/sensitiveTurnMarker.js";
 

@@ -5,7 +5,8 @@ import type { RoutineState } from "@radioso/conversation-contract";
 
 import { DEFAULT_ROUTINE_STATE_TTL_MS } from "../../../db/repositories/routineStateRepository.js";
 import { ConversationRepository } from "../../../db/repositories/conversationRepository.js";
-import { MessageRepository, type MessageRecord } from "../../../db/repositories/messageRepository.js";
+import { MessageRepository } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { ConversationOwnershipRepository } from "../../../db/repositories/conversationOwnershipRepository.js";
 import { RoutineConsentRepository } from "../../../db/repositories/routineConsentRepository.js";
 import type { ConversationActivityRecorder } from "../../conversationActivity/contracts/index.js";

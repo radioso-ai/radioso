@@ -1,4 +1,5 @@
-import type { MessageRecord, UserMessageInputMetadata } from "../../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../../shared/domain/messageRecord.js";
+import type { UserMessageInputMetadata } from "../../../../shared/domain/chatInputMetadata.js";
 import type { ProductAnalyticsPort } from "../../../../shared/analytics/productAnalyticsService.js";
 import { AppError, badRequest, notFound } from "../../../../shared/domain/errors.js";
 import type { AppLogger } from "../../../../shared/observability/logger.js";

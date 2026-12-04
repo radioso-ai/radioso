@@ -22,11 +22,11 @@ import type {
   ConversationRepositoryPort,
 } from "../../../db/repositories/conversationRepository.js";
 import type { ConversationOwnershipRecord } from "../../../db/repositories/conversationOwnershipRepository.js";
-import type {
-  MessageRecord,
-  MessageRepositoryPort,
-} from "../../../db/repositories/messageRepository.js";
-import { deriveMessageSourceFromRole } from "../../../db/repositories/messageRepository.js";
+import {
+  type MessageRecord,
+  deriveMessageSourceFromRole,
+  type MessageRepositoryPort,
+} from "../../../shared/domain/messageRecord.js";
 import type { HistoryItemsFilters, HistoryItemsRepositoryPort } from "../../../db/repositories/historyItemsRepository.js";
 import type { DocumentSearchHistoryEntry } from "../../documents/contracts/index.js";
 import type { ConversationChannelContext, ConversationRequestContext } from "@radioso/conversation-contract";

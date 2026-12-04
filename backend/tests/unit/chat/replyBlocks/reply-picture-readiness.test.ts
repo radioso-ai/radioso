@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { MessageRecord } from "../../../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../../src/shared/domain/messageRecord.js";
 import type { StoredReplyBlock } from "../../../../src/modules/chat/contracts/replyBlocks.js";
 import { ReplyPictureReadiness } from "../../../../src/modules/chat/services/replyBlocks/replyPictureReadiness.js";
 

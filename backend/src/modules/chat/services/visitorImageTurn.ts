@@ -1,7 +1,7 @@
 import { badRequest } from "../../../shared/domain/errors.js";
 import { renderVisitorImageTurn, type VisitorImageClaim, type VisitorImageRevisionSwitch, type VisitorImageTurnInput } from "../../visitorImages/public.js";
 import type { AssistantChatRequest, UserMessageStoredListener } from "../types/assistantApi.js";
-import type { UserMessageInputMetadata } from "../../../db/repositories/messageRepository.js";
+import type { UserMessageInputMetadata } from "../../../shared/domain/chatInputMetadata.js";
 
 /**
  * A send's photos, claimed: the turn text it runs on, the metadata its message stores, the claim,

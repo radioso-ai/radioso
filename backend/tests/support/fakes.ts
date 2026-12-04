@@ -67,7 +67,8 @@ import type {
   EndedSession,
   SessionSignOutRepositoryPort,
 } from "../../src/modules/auth/services/sessionSignOutService.js";
-import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../src/db/repositories/workspaceRepository.js";
+import type { WorkspaceRecord } from "../../src/modules/settings/contracts/workspaceRecord.js";
+import type { WorkspaceRepositoryPort } from "../../src/modules/workspace/contracts/workspaceRepository.js";
 import type {
   AgentGreetingUpdateOptions,
   AgentProposalCasGuard,
@@ -78,7 +79,7 @@ import type {
   DocumentOriginKind,
   DocumentSourceRecord,
   DocumentSourceRepositoryPort,
-} from "../../src/db/repositories/documentSourceRepository.js";
+} from "../../src/modules/documents/contracts/documentSources.js";
 import type { DueWebsiteRecrawl, WebsiteRecrawlRepositoryPort } from "../../src/db/repositories/websiteRecrawlRepository.js";
 import type { WebsiteHeldPageStore, WebsiteMissingPageStore } from "../../src/modules/websiteCrawler/missingPages.js";
 import type { RecrawlCadence } from "../../src/modules/websiteCrawler/public.js";
@@ -194,14 +195,20 @@ import type {
 } from "../../src/db/repositories/historyItemsRepository.js";
 import type { ConversationAttributeFilter } from "../../src/modules/context-variables/public.js";
 import type { AuditEventInput } from "../../src/modules/audit/contracts/index.js";
-import type {
-  ConversationMessageSummary,
-  MessageRecord,
-  MessageRepositoryPort,
-} from "../../src/db/repositories/messageRepository.js";
+import {
+  type MessageRecord,
+  deriveMessageSourceFromRole,
+  type ReplyInterruption,
+  type ConversationMessageSummary,
+  type MessageRepositoryPort,
+} from "../../src/shared/domain/messageRecord.js";
 import type { MessageSource } from "@radioso/conversation-contract";
-import { deriveMessageSourceFromRole, ISO_INSTANT_PATTERN } from "../../src/db/repositories/messageRepository.js";
-import type { OperatorReplyClaim, PendingOperatorReply, ReplyInterruption, VoiceTurnFacts } from "../../src/modules/chat/contracts/index.js";
+import { ISO_INSTANT_PATTERN } from "../../src/db/repositories/messageRepository.js";
+import type {
+  OperatorReplyClaim,
+  PendingOperatorReply,
+  VoiceTurnFacts,
+} from "../../src/modules/chat/contracts/index.js";
 import { voiceTurnFactsSchema } from "../../src/modules/chat/contracts/voiceTurnFacts.js";
 import { VOICE_BEHAVIOR } from "../../src/shared/domain/behaviorConfig.js";
 import { isHumanAuthoredMessageSource } from "../../src/shared/domain/messageAuthorship.js";

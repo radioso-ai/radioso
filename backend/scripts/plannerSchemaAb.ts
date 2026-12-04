@@ -20,7 +20,7 @@
  *        --efforts none,low, --orders legacy,production,
  *        --arms legacy/low,production/none (explicit pairs), --cases a,b,c
  */
-import type { MessageRecord } from "../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../src/shared/domain/messageRecord.js";
 import {
   buildTurnPlanningPrompt,
   parseTurnPlan,

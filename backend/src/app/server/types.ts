@@ -69,11 +69,11 @@ import type {
   ChunkRepositoryPort,
   DocumentRepositoryPort,
 } from "../../modules/documents/contracts/index.js";
-import type { WorkspaceRepositoryPort } from "../../db/repositories/workspaceRepository.js";
+import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
 import type { AccountRepositoryPort } from "../../modules/auth/services/authService.js";
 import type { BootstrapGreetingCacheRepositoryPort } from "../../db/repositories/bootstrapGreetingCacheRepository.js";
 import type { ConversationRepositoryPort } from "../../db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../shared/domain/messageRecord.js";
 import type { ConnectorIngestionPort } from "@radioso/connector-api";
 import type {
   ConnectorManagementPort,
@@ -143,7 +143,7 @@ import type {
 } from "../../modules/context-variables/public.js";
 import type { IdentityNonceRepositoryPort } from "../../db/repositories/identityNonceRepository.js";
 import type { EmailSkillActivityRepositoryPort } from "../../db/repositories/emailSkillActivityRepository.js";
-import type { DocumentSourceRepositoryPort } from "../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../../modules/documents/contracts/documentSources.js";
 import type { WebsiteCrawlerProvider } from "../../modules/websiteCrawler/provider.js";
 import type { WebsiteCrawlJobService } from "../../modules/websiteCrawler/jobService.js";
 import type { WebsiteRecrawlComposition } from "../composition/websiteRecrawl.js";

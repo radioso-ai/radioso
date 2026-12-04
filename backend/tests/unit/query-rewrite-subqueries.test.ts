@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import { weighRelaxedLexicalHits } from "../../src/modules/retrieval/domain/lexicalRelaxation.js";
 import { QueryRewriteService } from "../../src/modules/retrieval/services/queryRewriteService.js";
 

@@ -1,7 +1,7 @@
 import { GENERATION_SURFACE } from "../../../shared/domain/generationSurface.js";
 import { randomUUID } from "node:crypto";
 
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import {
   AnswerPresentationService,
   type AnswerPresentationMetrics,

@@ -4,7 +4,7 @@ import type { RoutineState, RoutineStep, StagedContext, TurnContext } from "@rad
 import { DefaultRoutineRunner } from "@radioso/conversation-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { MessageRecord } from "../../../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../../src/shared/domain/messageRecord.js";
 import type { ChatAnswerPort, ChatGateway } from "../../../../src/modules/chat/contracts/index.js";
 import { replyBlocksCapabilityFromRequest } from "../../../../src/modules/chat/contracts/replyBlocks.js";
 import { AssistantChatService } from "../../../../src/modules/chat/services/assistantChatService.js";

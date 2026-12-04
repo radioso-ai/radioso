@@ -1,6 +1,6 @@
 import type { ConversationRecord } from "../../../db/repositories/conversationRepository.js";
 import type { HistoryItemsSourceRecord } from "../../../db/repositories/historyItemsRepository.js";
-import type { ConversationMessageSummary } from "../../../db/repositories/messageRepository.js";
+import type { ConversationMessageSummary } from "../../../shared/domain/messageRecord.js";
 import {
   toDocumentSearchHistoryEntry,
   type DocumentSearchHistoryEntry,

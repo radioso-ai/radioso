@@ -4,9 +4,9 @@ import type { Db } from "../../shared/infra/kysely/types.js";
 import {
   documentSourceColumns,
   mapDocumentSource,
-  type DocumentSourceRecord,
   type DocumentSourceRow,
 } from "./documentSourceRepository.js";
+import type { DocumentSourceRecord } from "../../modules/documents/contracts/documentSources.js";
 
 /** A website source the sweep claimed. `crawlActive` when it already has a crawl queued or running; a paused crawl does not block the schedule. */
 export interface DueWebsiteRecrawl {

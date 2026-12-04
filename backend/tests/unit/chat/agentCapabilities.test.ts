@@ -11,7 +11,7 @@ import {
 } from "../../../src/modules/chat/services/agentCapabilities.js";
 import { buildAssistantReplyPrompt } from "../../../src/modules/chat/services/assistantReplyPromptBuilder.js";
 import type { DirectiveBindingAvailability, DirectiveBindingSkillState } from "../../../src/modules/chat/services/directiveBindingResolution.js";
-import type { MessageRecord } from "../../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../src/shared/domain/messageRecord.js";
 import { compileRoutineDefinition, startableRoutineCapabilities } from "../../../src/modules/routines/public.js";
 import { CHAT_TURN_ROUTE } from "../../../src/shared/domain/chatTurnRoute.js";
 import { bookDemoRoutine } from "../../fixtures/conversation-quality/routines.js";

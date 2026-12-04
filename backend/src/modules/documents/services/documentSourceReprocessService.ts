@@ -3,7 +3,7 @@ import {
   type WorkspaceInvalidationPublisher,
 } from "@radioso/workspace-invalidation-contract";
 
-import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../contracts/documentSources.js";
 import type {
   DocumentProcessingJobRepositoryPort,
 } from "../../../db/repositories/documentProcessingJobRepository.js";
@@ -14,7 +14,7 @@ import type { DocumentRepositoryPort } from "./documentIngestionService.js";
 import { NoopDocumentJobDispatcher, type DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import { buildDocumentProcessingOptions } from "./documentIngestionService.js";
 
-export interface DocumentSourceReprocessResult {
+interface DocumentSourceReprocessResult {
   workspaceId: string;
   /** null identifies the manually added documents, which have no source row. */
   sourceId: string | null;

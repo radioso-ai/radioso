@@ -1,4 +1,4 @@
-import type { DocumentSourceListRecord } from "../../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceListRecord } from "../contracts/documentSources.js";
 import type { WorkspaceDocumentSourceStatus } from "../contracts/documentContracts.js";
 
 /** A stored source, with its document count, as the content-free state REST and Ray read. */

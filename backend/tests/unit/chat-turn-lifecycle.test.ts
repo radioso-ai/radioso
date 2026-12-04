@@ -6,7 +6,7 @@ import type { ConversationTrace, RoutineConsentEvent } from "@radioso/conversati
 import type { AuditService } from "../../src/modules/audit/contracts/index.js";
 import { createAuditService, InMemoryAuditEventRepository } from "../support/fakes.js";
 import type { ConversationRepositoryPort } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../src/shared/domain/messageRecord.js";
 import { AppError } from "../../src/shared/domain/errors.js";
 import { ProviderConfigurationError } from "../../src/shared/infra/llm/providerTypes.js";
 import { normalizeProviderCredentialError } from "../../src/shared/infra/llm/providerErrors.js";

@@ -11,7 +11,7 @@ import type {
 } from "../../src/modules/chat/services/assistantSuggestionExpansionService.js";
 import type { ChatSuggestion } from "../../src/modules/chat/types/chatResponses.js";
 import type { ConversationRecord } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import type { AgentRecord } from "../../src/modules/agents/public.js";
 
 const stubExpansionService = {

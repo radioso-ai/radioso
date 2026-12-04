@@ -1,5 +1,6 @@
 import type { AccountMembershipRepositoryPort } from "../../../db/repositories/accountMembershipRepository.js";
-import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../../db/repositories/workspaceRepository.js";
+import type { WorkspaceRecord } from "../../settings/contracts/workspaceRecord.js";
+import type { WorkspaceLifecyclePort } from "../contracts/workspaceRepository.js";
 import type { AuditService } from "../../audit/contracts/index.js";
 import { badRequest, notFound } from "../../../shared/domain/errors.js";
 import { createWorkspacePublicRouteKey } from "../domain/publicRouteKey.js";
@@ -21,7 +22,7 @@ export const DEFAULT_WORKSPACE_NAME = "Default";
 
 export class WorkspaceService {
   constructor(
-    private readonly workspaceRepository: WorkspaceRepositoryPort,
+    private readonly workspaceRepository: WorkspaceLifecyclePort,
     private readonly auditService: AuditService,
     private readonly accountMembershipRepository?: AccountMembershipRepositoryPort,
     private readonly personalCredentialTermination?: WorkspacePersonalCredentialTerminationPort,

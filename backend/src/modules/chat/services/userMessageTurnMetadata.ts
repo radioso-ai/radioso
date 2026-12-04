@@ -1,4 +1,5 @@
-import type { MessageCreateInput, UserMessageInputMetadata } from "../../../db/repositories/messageRepository.js";
+import type { MessageCreateInput } from "../../../shared/domain/messageRecord.js";
+import type { UserMessageInputMetadata } from "../../../shared/domain/chatInputMetadata.js";
 import type { ReferenceTimeZone } from "../../../shared/domain/referenceTimeZone.js";
 import { sensitiveTurnMetadata } from "../../../shared/domain/sensitiveTranscript.js";
 import { visitorTimeZoneTurnMetadata } from "./turnReferenceTimeZone.js";

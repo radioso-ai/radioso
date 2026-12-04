@@ -21,7 +21,7 @@ import type { LlmCapabilityResolveInput } from "../../../shared/infra/llm/worksp
 import type { LlmProviderFailureClassification } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
 import { ModelCallShedError } from "../../../shared/infra/llm/modelCallAdmission.js";
 import { ProviderRequestTimeoutError } from "../../../shared/infra/llm/providerTimeouts.js";
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import { setTraceAttributes } from "../../../shared/observability/tracing/operations.js";

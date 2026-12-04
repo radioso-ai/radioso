@@ -6,7 +6,7 @@ import type {
 } from "@radioso/conversation-contract";
 import { z } from "zod";
 
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { CHAT_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { type Clock, formatPromptDate, systemClock } from "../../../shared/domain/clock.js";
 import { isLocaleTag, localeTagOf } from "../../../shared/domain/locale.js";

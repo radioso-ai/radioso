@@ -1,7 +1,7 @@
 import type { RoutineItemSelection } from "@radioso/conversation-contract";
 import { z } from "zod";
 
-import type { MessageRecord } from "../../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../../shared/domain/messageRecord.js";
 import type { ItemSelection } from "../../../../shared/domain/chatInputMetadata.js";
 import {
   storedReplyBlockSchema,

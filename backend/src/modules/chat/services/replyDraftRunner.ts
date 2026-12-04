@@ -1,4 +1,4 @@
-import type { MessageRepositoryPort } from "../../../db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
 import type { ChatCitation } from "../contracts/index.js";
 import { loadConversationSummaryText, type ConversationSummaryStore } from "../contracts/conversationSummary.js";
 import type { RoutineState } from "@radioso/conversation-contract";
@@ -52,7 +52,7 @@ export interface ReplyDraftRunnerOptions {
   readonly replay: { run(input: WorkbenchReplayInput): Promise<WorkbenchReplayResult> };
 }
 
-export interface ChatReplyDraftInput {
+interface ChatReplyDraftInput {
   readonly workspaceId: string;
   readonly conversationId: string;
   readonly accountId?: string | null;
@@ -66,7 +66,7 @@ export interface ChatReplyDraftInput {
   readonly reserve: () => Promise<void>;
 }
 
-export interface ChatReplyDraftResult {
+interface ChatReplyDraftResult {
   readonly agentId: string;
   readonly draft: string;
   readonly citations: ReadonlyArray<ChatCitation>;

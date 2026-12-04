@@ -12,11 +12,11 @@ import type {
 import { badRequest, conflict, notFound } from "../../../shared/domain/errors.js";
 import { decodeCursorWithKeys } from "../../../shared/domain/cursorPagination.js";
 import { errorSummaryOf } from "../../../shared/errors/errorReportShape.js";
-import {
-  toDocumentSourceSummary,
-  type DocumentSourceRecord as DocumentOriginRecord,
-  type DocumentSourceRepositoryPort,
-} from "../../../db/repositories/documentSourceRepository.js";
+import { toDocumentSourceSummary } from "../../../db/repositories/documentSourceRepository.js";
+import type {
+  DocumentSourceRecord as DocumentOriginRecord,
+  DocumentSourceRepositoryPort,
+} from "../contracts/documentSources.js";
 import type {
   BulkDocumentProcessingJobOptions,
   DocumentProcessingJobOptions,

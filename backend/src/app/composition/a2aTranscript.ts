@@ -1,6 +1,6 @@
 import type { AgentRepositoryPort } from "../../db/repositories/agentRepository.js";
 import type { ConversationRepositoryPort } from "../../db/repositories/conversationRepository.js";
-import { deriveMessageSourceFromRole, type MessageRepositoryPort } from "../../db/repositories/messageRepository.js";
+import { deriveMessageSourceFromRole, type MessageRepositoryPort } from "../../shared/domain/messageRecord.js";
 import type { A2aAgentDirectory, A2aTranscriptMessage, A2aTranscriptPort } from "../../modules/a2a/public.js";
 import type { AgentPublicationReader } from "../../modules/agents/public.js";
 import type { ConversationTailReaderPort } from "../../modules/chat/contracts/index.js";

@@ -1,7 +1,7 @@
 import type {
   DocumentSourceListRecord,
   DocumentSourceRecord,
-} from "../../../db/repositories/documentSourceRepository.js";
+} from "../../../modules/documents/contracts/documentSources.js";
 import { parseDocumentSourceEnrichmentOverride } from "../../../modules/documents/domain/enrichment/enrichmentEnablement.js";
 import { MANUALLY_ADDED_DOCUMENTS_SOURCE_ID } from "../../../modules/documents/domain/sourceConstants.js";
 import { parseSourceDocumentMetadata } from "../../../modules/documents/domain/sourceDocumentMetadata.js";

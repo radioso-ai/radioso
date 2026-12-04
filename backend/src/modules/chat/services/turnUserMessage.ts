@@ -1,5 +1,6 @@
 import type { ConversationRecord } from "../../../db/repositories/conversationRepository.js";
-import type { MessageRecord, MessageRepositoryPort, UserMessageInputMetadata } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord, MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
+import type { UserMessageInputMetadata } from "../../../shared/domain/chatInputMetadata.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { notFound } from "../../../shared/domain/errors.js";
 import type { ReferenceTimeZone } from "../../../shared/domain/referenceTimeZone.js";

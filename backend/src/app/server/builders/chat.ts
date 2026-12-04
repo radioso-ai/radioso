@@ -647,8 +647,7 @@ export const buildChatServices = (input: {
   // The router is a lightweight classifier: run it on the cheap rewrite-tier
   // inference at minimal effort (CHAT_BEHAVIOR.intentRouting), not the heavier
   // chat answer model/effort. Shared by live turns and workbench replay so a
-  // replayed turn takes the same route. (ChatGatewayTurnRouterGateway remains
-  // available as a workspace-model-aware alternative seam.)
+  // replayed turn takes the same route.
   const turnRouter = new LlmTurnRouter(
     new ModelTurnRouterGateway(input.llmRegistry.createRewriteInferencePipeline(input.usageEventRecorder)),
   );

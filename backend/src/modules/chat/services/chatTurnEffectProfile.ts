@@ -10,10 +10,7 @@ import type {
   ConversationRecord,
   ConversationRepositoryPort,
 } from "../../../db/repositories/conversationRepository.js";
-import type {
-  MessageRecord,
-  MessageRepositoryPort,
-} from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord, MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
 import type { AuditService } from "../../audit/contracts/index.js";
 import {
   commitDirectiveFirings,

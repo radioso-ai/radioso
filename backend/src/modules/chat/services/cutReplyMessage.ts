@@ -1,4 +1,4 @@
-import type { MessageCreateInput } from "../../../shared/domain/messageRepositoryPort.js";
+import type { MessageCreateInput } from "../../../shared/domain/messageRecord.js";
 import type { AuditEventInput } from "../../audit/contracts/index.js";
 import { withoutUnclosedMarkdownDelimiters } from "../../../shared/text/unclosedMarkdownDelimiters.js";
 import { stripResidualCitationSyntax } from "./citationAnchorParser.js";

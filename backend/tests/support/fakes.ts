@@ -194,14 +194,12 @@ import type {
 } from "../../src/db/repositories/historyItemsRepository.js";
 import type { ConversationAttributeFilter } from "../../src/modules/context-variables/public.js";
 import type { AuditEventInput } from "../../src/modules/audit/contracts/index.js";
-import type {
-  ConversationMessageSummary,
-  MessageRepositoryPort,
-} from "../../src/shared/domain/messageRepositoryPort.js";
 import {
   type MessageRecord,
   deriveMessageSourceFromRole,
   type ReplyInterruption,
+  type ConversationMessageSummary,
+  type MessageRepositoryPort,
 } from "../../src/shared/domain/messageRecord.js";
 import type { MessageSource } from "@radioso/conversation-contract";
 import { ISO_INSTANT_PATTERN } from "../../src/db/repositories/messageRepository.js";

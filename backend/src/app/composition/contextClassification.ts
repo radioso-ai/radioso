@@ -2,7 +2,7 @@ import { ClassifiedContextVariableReads } from "../../db/repositories/classified
 import type { ContextVariableRepository } from "../../db/repositories/contextVariableRepository.js";
 import type { ConversationRepositoryPort } from "../../db/repositories/conversationRepository.js";
 import { ConversationSummaryRepository } from "../../db/repositories/conversationSummaryRepository.js";
-import type { MessageRepositoryPort } from "../../shared/domain/messageRepositoryPort.js";
+import type { MessageRepositoryPort } from "../../shared/domain/messageRecord.js";
 import { ContextClassificationExcerptReader } from "../../modules/chat/composition.js";
 import { ConversationValueWriterService } from "../../modules/context-variables/public.js";
 import {

@@ -73,7 +73,7 @@ import type { WorkspaceRepositoryPort } from "../../modules/settings/contracts/w
 import type { AccountRepositoryPort } from "../../modules/auth/services/authService.js";
 import type { BootstrapGreetingCacheRepositoryPort } from "../../db/repositories/bootstrapGreetingCacheRepository.js";
 import type { ConversationRepositoryPort } from "../../db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../shared/domain/messageRepositoryPort.js";
+import type { MessageRepositoryPort } from "../../shared/domain/messageRecord.js";
 import type { ConnectorIngestionPort } from "@radioso/connector-api";
 import type {
   ConnectorManagementPort,

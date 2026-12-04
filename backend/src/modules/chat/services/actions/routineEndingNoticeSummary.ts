@@ -1,8 +1,7 @@
 import type { ModelCallUsageContext } from "../../../../shared/domain/modelCallUsageContext.js";
 import type { ModelInferencePipeline } from "../../../../shared/infra/llm/modelInferencePipeline.js";
 import { renderPromptTemplate } from "../../../../shared/infra/prompts/promptLoader.js";
-import type { MessageRecord } from "../../../../shared/domain/messageRecord.js";
-import type { MessageRepositoryPort } from "../../../../shared/domain/messageRepositoryPort.js";
+import type { MessageRecord, MessageRepositoryPort } from "../../../../shared/domain/messageRecord.js";
 import { SharedAnswerInstructionBuilder } from "../../../retrieval/public.js";
 import { transcriptCopyContent } from "../../../../shared/domain/sensitiveTranscript.js";
 

@@ -1,5 +1,5 @@
 import type { ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../../shared/domain/messageRepositoryPort.js";
+import type { MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
 import { carriesSensitiveValue } from "../../../shared/domain/sensitiveTranscript.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { ConversationExcerpt, ConversationExcerptReader } from "../../contextClassification/public.js";

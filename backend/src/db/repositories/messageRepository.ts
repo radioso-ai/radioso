@@ -7,11 +7,6 @@ import type { MessageSource } from "@radioso/conversation-contract";
 
 import type { ReplyInterruptionMarker } from "../../modules/chat/contracts/interruption.js";
 import type {
-  ConversationMessageSummary,
-  MessageRepositoryPort,
-  TailReadInput,
-} from "../../shared/domain/messageRepositoryPort.js";
-import type {
   OperatorReplyClaim,
   OperatorReplySpeechClaims,
   PendingOperatorReply,
@@ -37,6 +32,9 @@ import {
   type MessageRole,
   type OperatorReplySpeech,
   type ReplyInterruption,
+  type ConversationMessageSummary,
+  type MessageRepositoryPort,
+  type TailReadInput,
 } from "../../shared/domain/messageRecord.js";
 
 export interface MessageRow {

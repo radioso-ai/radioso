@@ -28,7 +28,7 @@ import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { RoutineInvocation } from "../contracts/routineInvocation.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../../shared/domain/messageRepositoryPort.js";
+import type { MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
 import type { WorkspaceRepositoryPort } from "../../settings/contracts/workspaceRecord.js";
 import type { BootstrapGreetingCacheRepositoryPort } from "../../../db/repositories/bootstrapGreetingCacheRepository.js";
 import type { ConversationOwnershipRepository } from "../../../db/repositories/conversationOwnershipRepository.js";

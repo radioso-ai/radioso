@@ -164,7 +164,7 @@ A failure names the edge and the path that closes the cycle. An edge that runs t
   retrieval -> embeddingProfiles  (closed by embeddingProfiles -[src/db/repositories/documentProcessingJobRepository.ts]-> documents -> retrieval)
 ```
 
-To fix one, invert the dependency: have the lower-level module own the port or type, and let the higher-level module depend on it. For an edge through `src/db`, look at what the module takes from the repository: a record or port type the repository declares moves to the owning module's `contracts/`, or to `src/shared/domain` when several layers read it, and the repository imports it from there; another module's code the repository calls comes in as a constructor argument wired in `src/app/`. For a direction finding, pass the dependency in as a constructor or route-factory argument wired in `src/app/`, or move the shared type into `src/shared`.
+To fix one, invert the dependency: have the lower-level module own the port or type, and let the higher-level module depend on it. For an edge through `src/db`, look at what the module takes from the repository: a record or port type the repository declares moves to the owning module's `contracts/`, or to `src/shared/domain` when code in `src/shared` reads it too, and the repository imports it from there (`backend/src/db/repositories/README.md` walks through it); another module's code the repository calls comes in as a constructor argument wired in `src/app/`. For a direction finding, pass the dependency in as a constructor or route-factory argument wired in `src/app/`, or move the shared type into `src/shared`.
 
 ## Routes and the OpenAPI document
 

@@ -26,7 +26,7 @@ export type {
   ResolvedVariableInput,
   ContextVariableSurfacing,
 } from "./contextResolutionService.js";
-export type { ContextResolverPort } from "./contextVariableResolverService.js";
+export type { ContextResolution, ContextResolverPort } from "./contextVariableResolverService.js";
 export { BUILT_IN_CONTEXT_VARIABLES } from "./registry.js";
 export {
   CONTEXT_VALUE_WRITER_KINDS,

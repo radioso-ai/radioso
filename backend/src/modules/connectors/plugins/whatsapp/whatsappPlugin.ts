@@ -9,14 +9,14 @@ import type {
 
 import type { ChannelPersonDataEraser } from "../../../../shared/domain/conversationDataErasure.js";
 import type { Db } from "../../../../shared/infra/kysely/types.js";
-import { errorClassOf } from "../../../../shared/observability/errorClass.js";
 import type { MetricsRegistry } from "../../../../shared/observability/metrics/metricsRegistry.js";
 import { WhatsAppClient } from "./whatsappClient.js";
 import { WhatsAppMessageHandler } from "./whatsappMessageHandler.js";
 import { WhatsAppNumberChanges } from "./whatsappNumberChanges.js";
 import { connectorKyselyDb } from "../../services/connectorKyselyDb.js";
 import { PostgresWhatsAppPersistence } from "./whatsappPersistence.js";
-import { createWhatsAppWebhookRouter, findInboundMessageInPayload } from "./whatsappWebhook.js";
+import { RecoverySweepFailureLog, recoverPendingInboundMessages } from "./whatsappRecoverySweep.js";
+import { createWhatsAppWebhookRouter } from "./whatsappWebhook.js";
 
 const WHATSAPP_CONFIG_KEYS = {
   phoneNumberId: "phone_number_id",
@@ -179,7 +179,15 @@ export class WhatsAppPlugin implements ConnectorPlugin {
     );
 
     await this.cleanupExpiredMessageLogs(context.db, context.logger);
-    await this.recoverPendingInboundMessages(persistence, messageHandler, context.logger);
+    const sweepFailures = new RecoverySweepFailureLog(this.id, context.logger);
+    const sweep = () => recoverPendingInboundMessages({
+      connectorId: this.id,
+      persistence,
+      messageHandler,
+      logger: context.logger,
+      leaseMs: this.recoveryLeaseMs,
+    });
+    await sweep();
     this.cleanupTimer = setInterval(() => {
       void this.cleanupExpiredMessageLogs(context.db, context.logger);
     }, this.cleanupIntervalMs);
@@ -188,10 +196,9 @@ export class WhatsAppPlugin implements ConnectorPlugin {
       if (this.sweeping) {
         return;
       }
-      this.sweeping = this.recoverPendingInboundMessages(persistence, messageHandler, context.logger)
-        .catch((error) => {
-          context.logger.error({ connectorId: this.id, errorClass: errorClassOf(error) }, "WhatsApp recovery sweep failed");
-        })
+      this.sweeping = sweep()
+        .then(() => sweepFailures.succeeded())
+        .catch((error) => sweepFailures.failed(error))
         .finally(() => { this.sweeping = undefined; });
     }, Math.max(1000, Math.floor(this.recoveryLeaseMs / 2)));
 
@@ -246,29 +253,5 @@ export class WhatsAppPlugin implements ConnectorPlugin {
       [cutoff],
     );
     logger.info({ connectorId: this.id, cutoff: cutoff.toISOString() }, "WhatsApp message log cleanup completed");
-  }
-
-  private async recoverPendingInboundMessages(
-    persistence: PostgresWhatsAppPersistence,
-    messageHandler: WhatsAppMessageHandler,
-    logger: ConnectorLogger,
-  ): Promise<void> {
-    const pendingLogs = await persistence.claimRecoverableInboundLogs(this.recoveryLeaseMs);
-    if (pendingLogs.length > 0) {
-      logger.info({ connectorId: this.id, messageLogIds: pendingLogs.map((log) => log.id) }, "WhatsApp recovery claimed unanswered inbound messages");
-    }
-    for (const log of pendingLogs) {
-      if (messageHandler.holds(log.wamid)) {
-        continue;
-      }
-      const message = findInboundMessageInPayload(log.workspaceId, log.payload, log.wamid);
-      if (!message) {
-        await persistence.updateMessageLogStatus(log.wamid, "failed", "Unable to recover inbound payload after restart");
-        logger.warn({ connectorId: this.id, messageLogId: log.id }, "WhatsApp recovery skipped malformed inbound payload");
-        continue;
-      }
-
-      await messageHandler.handleInboundMessage(message);
-    }
   }
 }

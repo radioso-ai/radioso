@@ -1,9 +1,28 @@
 import type { ConnectorLogger } from "@radioso/connector-api";
 
+import { classifyDatabaseConnectionFailure } from "../../../../shared/infra/databaseConnectionFailure.js";
+import { pgErrorMeta } from "../../../../shared/infra/kysely/sqlHelpers.js";
 import { failureFieldsOf } from "../../../../shared/observability/errorClass.js";
 import type { WhatsAppMessageHandler } from "./whatsappMessageHandler.js";
 import type { WhatsAppPersistencePort } from "./whatsappPersistence.js";
 import { findInboundMessageInPayload } from "./whatsappWebhook.js";
+
+// A SQLSTATE ("57P01") or a socket errno ("ECONNRESET"); anything else could carry text and is dropped.
+const ERROR_CODE_SHAPE = /^[A-Z0-9_]{2,32}$/;
+
+/**
+ * What a failure was, for a log line: its class, the bounded connection-failure reason when the
+ * database connection was the problem, and the SQLSTATE or errno it carries. Never the message.
+ */
+export const failureCauseOf = (error: unknown): Record<string, string | number> => {
+  const connection = classifyDatabaseConnectionFailure(error);
+  const code = pgErrorMeta(error).code;
+  return {
+    ...failureFieldsOf(error),
+    ...(connection ? { reason: connection.kind === "unavailable" ? connection.reason : "pool_exhausted" } : {}),
+    ...(code && ERROR_CODE_SHAPE.test(code) ? { sqlstate: code } : {}),
+  };
+};
 
 /** A failure that repeats this many sweeps in a row stops reading as a blip and is logged as an error. */
 const ESCALATE_AFTER_CONSECUTIVE_FAILURES = 3;
@@ -46,7 +65,7 @@ export const recoverPendingInboundMessages = async (deps: RecoverySweepDeps): Pr
     } catch (error) {
       failed += 1;
       logger.warn(
-        { connectorId, messageLogId: log.id, phase: "hand_over", ...failureFieldsOf(error) },
+        { connectorId, messageLogId: log.id, phase: "hand_over", ...failureCauseOf(error) },
         "WhatsApp recovery could not hand over an inbound message; it is taken again once its lease runs out",
       );
     }
@@ -71,7 +90,7 @@ export class RecoverySweepFailureLog {
 
   failed(error: unknown): void {
     this.consecutive += 1;
-    const fields = { connectorId: this.connectorId, phase: "claim", consecutiveFailures: this.consecutive, ...failureFieldsOf(error) };
+    const fields = { connectorId: this.connectorId, phase: "claim", consecutiveFailures: this.consecutive, ...failureCauseOf(error) };
     if (this.consecutive >= ESCALATE_AFTER_CONSECUTIVE_FAILURES) {
       this.logger.error(fields, "WhatsApp recovery sweep failed");
     } else {
@@ -79,3 +98,39 @@ export class RecoverySweepFailureLog {
     }
   }
 }
+
+interface RecoverySweepScheduleDeps {
+  connectorId: string;
+  logger: ConnectorLogger;
+  intervalMs: number;
+  sweep: () => Promise<void>;
+}
+
+/**
+ * Runs the sweep once now and then on every interval, never overlapping, whatever a sweep throws:
+ * a database blip at startup or on a tick is logged and the next tick retries. `stop` clears the
+ * timer and resolves once a running sweep finishes.
+ */
+export const startRecoverySweeps = async (deps: RecoverySweepScheduleDeps): Promise<{ stop: () => Promise<void> }> => {
+  const failures = new RecoverySweepFailureLog(deps.connectorId, deps.logger);
+  let running: Promise<void> | undefined;
+  const run = (): Promise<void> => {
+    running = deps.sweep()
+      .then(() => failures.succeeded())
+      .catch((error) => failures.failed(error))
+      .finally(() => { running = undefined; });
+    return running;
+  };
+  await run();
+  const timer = setInterval(() => {
+    if (!running) {
+      void run();
+    }
+  }, deps.intervalMs);
+  return {
+    stop: async () => {
+      clearInterval(timer);
+      await running;
+    },
+  };
+};

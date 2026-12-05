@@ -15,7 +15,7 @@ import { WhatsAppMessageHandler } from "./whatsappMessageHandler.js";
 import { WhatsAppNumberChanges } from "./whatsappNumberChanges.js";
 import { connectorKyselyDb } from "../../services/connectorKyselyDb.js";
 import { PostgresWhatsAppPersistence } from "./whatsappPersistence.js";
-import { RecoverySweepFailureLog, recoverPendingInboundMessages } from "./whatsappRecoverySweep.js";
+import { failureCauseOf, recoverPendingInboundMessages, startRecoverySweeps } from "./whatsappRecoverySweep.js";
 import { createWhatsAppWebhookRouter } from "./whatsappWebhook.js";
 
 const WHATSAPP_CONFIG_KEYS = {
@@ -66,8 +66,7 @@ export class WhatsAppPlugin implements ConnectorPlugin {
   private initialized = false;
   private messageHandler?: WhatsAppMessageHandler;
   private cleanupTimer?: NodeJS.Timeout;
-  private recoveryTimer?: NodeJS.Timeout;
-  private sweeping?: Promise<void>;
+  private recoverySweeps?: { stop: () => Promise<void> };
 
   constructor(options: WhatsAppPluginOptions = {}) {
     this.fetchImpl = options.fetch;
@@ -178,29 +177,27 @@ export class WhatsAppPlugin implements ConnectorPlugin {
       }),
     );
 
-    await this.cleanupExpiredMessageLogs(context.db, context.logger);
-    const sweepFailures = new RecoverySweepFailureLog(this.id, context.logger);
-    const sweep = () => recoverPendingInboundMessages({
-      connectorId: this.id,
-      persistence,
-      messageHandler,
-      logger: context.logger,
-      leaseMs: this.recoveryLeaseMs,
+    const cleanup = () => this.cleanupExpiredMessageLogs(context.db, context.logger).catch((error) => {
+      context.logger.warn({ connectorId: this.id, phase: "cleanup", ...failureCauseOf(error) }, "WhatsApp message log cleanup failed; the next run retries");
     });
-    await sweep();
+    await cleanup();
     this.cleanupTimer = setInterval(() => {
-      void this.cleanupExpiredMessageLogs(context.db, context.logger);
+      void cleanup();
     }, this.cleanupIntervalMs);
     // A message another instance stopped working on becomes claimable once its lease runs out.
-    this.recoveryTimer = setInterval(() => {
-      if (this.sweeping) {
-        return;
-      }
-      this.sweeping = sweep()
-        .then(() => sweepFailures.succeeded())
-        .catch((error) => sweepFailures.failed(error))
-        .finally(() => { this.sweeping = undefined; });
-    }, Math.max(1000, Math.floor(this.recoveryLeaseMs / 2)));
+    // A failed sweep, at startup or later, never keeps the timers from running.
+    this.recoverySweeps = await startRecoverySweeps({
+      connectorId: this.id,
+      logger: context.logger,
+      intervalMs: Math.max(1000, Math.floor(this.recoveryLeaseMs / 2)),
+      sweep: () => recoverPendingInboundMessages({
+        connectorId: this.id,
+        persistence,
+        messageHandler,
+        logger: context.logger,
+        leaseMs: this.recoveryLeaseMs,
+      }),
+    });
 
     this.initialized = true;
   }
@@ -210,12 +207,9 @@ export class WhatsAppPlugin implements ConnectorPlugin {
       clearInterval(this.cleanupTimer);
       this.cleanupTimer = undefined;
     }
-    if (this.recoveryTimer) {
-      clearInterval(this.recoveryTimer);
-      this.recoveryTimer = undefined;
-    }
     // A sweep that is handing rows over finishes before the handler stops, so the handler hands them back.
-    await this.sweeping;
+    await this.recoverySweeps?.stop();
+    this.recoverySweeps = undefined;
     await this.messageHandler?.shutdown();
     this.messageHandler = undefined;
     this.initialized = false;

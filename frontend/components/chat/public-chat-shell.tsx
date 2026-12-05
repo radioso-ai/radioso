@@ -22,12 +22,7 @@ import {
   type ChatThreadMessage,
 } from '@/components/dashboard/chat-message-thread'
 import { AssistantMessageContent } from '@/components/dashboard/chat-citations'
-import {
-  AssistantAiChip,
-  buildAssistantIdentity,
-  PrivacyNoticeLine,
-  type PrivacyNoticeDisplay,
-} from '@/components/chat/assistant-identity'
+import { AssistantAiChip, buildAssistantIdentity, PrivacyNoticeLine, type PrivacyNoticeDisplay } from '@/components/chat/assistant-identity'
 import { ScrollToBottomButton } from '@/components/chat/scroll-to-bottom-button'
 import { VoiceCallBar, VoiceCallNotice, VoiceTalkButton } from '@/components/chat/voice-call-controls'
 import { useChatScroll } from '@/hooks/use-chat-scroll'
@@ -1149,6 +1144,7 @@ export function PublicChatShell({
       clientContextCapabilities={clientContextCapabilities}
       resolveSignedIdentity={resolveSignedIdentity}
       onAnalyticsEvent={surface === 'embed' ? onAnalyticsEvent : undefined}
+      panelOpen={panelOpen}
     >
       <div
         className="flex min-h-0 flex-1 flex-col overflow-hidden"

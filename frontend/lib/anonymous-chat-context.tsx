@@ -17,7 +17,7 @@ import { createClientId } from '@/lib/client-id'
 import { deriveThemeOverridesFromModel } from '@/lib/public-chat-theme'
 import { consumePublicChatSessionHandoffHash } from '@/lib/public-chat-session-handoff'
 import { actionableSuggestionsOnly, clearMessageSuggestions } from '@/lib/public-chat-suggestion'
-import { keepConversationEventStream } from '@/lib/public-chat-event-stream'
+import { createChatVisibility, keepConversationEventStream } from '@/lib/public-chat-event-stream'
 import { createTailRefresher } from '@/lib/public-chat-tail-refresh'
 import { publicChatUnavailableReasonOf, type PublicChatUnavailableReason } from '@/lib/public-chat-unavailable'
 import {
@@ -118,6 +118,7 @@ export function AnonymousChatProvider({
   clientContextCapabilities: hostCapabilities,
   resolveSignedIdentity,
   onAnalyticsEvent,
+  panelOpen = true,
   children,
 }: {
   token: string
@@ -128,8 +129,12 @@ export function AnonymousChatProvider({
   clientContextCapabilities?: ClientContextCapabilities
   resolveSignedIdentity?: () => Promise<string | null>
   onAnalyticsEvent?: (event: WebsiteEmbedAnalyticsInput) => void
+  /** The website embed's panel; while it is closed the chat is out of view and stops reopening its event stream. */
+  panelOpen?: boolean
   children: ReactNode
 }) {
+  const [chatVisibility] = useState(() => createChatVisibility(panelOpen))
+  useEffect(() => chatVisibility.setPanelOpen(panelOpen), [chatVisibility, panelOpen])
   const clientContextCapabilities = useMemo(() => withReplyBlocksCapability(hostCapabilities), [hostCapabilities])
   const [effectivePublicChatToken, setEffectivePublicChatToken] = useState(() => readStoredEffectivePublicChatToken(token) ?? token)
   const publicChatTokenRef = useRef(effectivePublicChatToken)
@@ -468,24 +473,29 @@ export function AnonymousChatProvider({
       onGone,
     })
     const eventStream = keepConversationEventStream({
-      open: (signal, onRetry) =>
+      open: (signal, stream) =>
         withPublicSessionRetry((activeToken) =>
           publicChatApi.streamConversationEvents(
             activeToken,
             activeConversationId,
             {
               onEvent: (event) => {
-                if (event.conversationId === activeConversationId) {
-                  tailRefresher.refresh(event.type === 'ready')
+                if (event.conversationId !== activeConversationId) {
+                  return
                 }
+                if (event.type === 'ready') {
+                  stream.ready()
+                }
+                tailRefresher.refresh(event.type === 'ready')
               },
-              onRetry,
+              onRetry: stream.retry,
             },
             { signal },
           ),
         ),
       isGone,
       onGone,
+      visibility: chatVisibility.visibility,
     })
 
     return () => {
@@ -493,6 +503,7 @@ export function AnonymousChatProvider({
       eventStream.stop()
     }
   }, [
+    chatVisibility,
     conversationId,
     isHydrating,
     unavailable,

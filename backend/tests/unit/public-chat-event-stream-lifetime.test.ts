@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { get, type ClientRequest } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import type { Server } from "node:http";
 
 import request from "supertest";
@@ -86,18 +86,21 @@ describe("a visitor's conversation event stream", () => {
     server = null;
   });
 
-  const openVisitorStream = async () => {
+  /** A visitor with a conversation, and a server whose bus records each subscription the stream takes. */
+  const visitorWithConversation = async () => {
     const bus = new InMemoryPublicConversationEventBus();
+    const subscribed = vi.fn();
     const unsubscribed = vi.fn();
     const subscribe = bus.subscribe.bind(bus);
     bus.subscribe = (conversationId, listener) => {
+      subscribed();
       const unsubscribe = subscribe(conversationId, listener);
       return () => {
         unsubscribed();
         unsubscribe();
       };
     };
-    const { app } = createTestApp({ publicConversationEventBus: bus });
+    const { app, dependencies } = createTestApp({ publicConversationEventBus: bus });
     const session = await issueTestSession(app, `visitor-event-stream-${randomUUID()}@example.com`);
     const settings = await request(app).put("/api/v1/settings/general").set(adminSessionHeaders(session)).send({
       anonymousChatEnabled: true,
@@ -117,13 +120,26 @@ describe("a visitor's conversation event stream", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     server = app.listen(0);
     const { port } = server.address() as AddressInfo;
-    stream = await openEventStream(
-      `http://127.0.0.1:${port}/api/v1/public/chat/${chatToken}/events/${conversationId}`,
+    const url = `http://127.0.0.1:${port}/api/v1/public/chat/${chatToken}/events/${conversationId}`;
+    return {
+      bus,
+      dependencies,
+      conversationId,
+      subscribed,
+      unsubscribed,
+      workspaceId: session.workspaceId,
+      url,
       sessionHeader,
-    );
+      open: () => openEventStream(url, sessionHeader),
+    };
+  };
+
+  const openVisitorStream = async () => {
+    const visitor = await visitorWithConversation();
+    stream = await visitor.open();
     expect(stream.status).toBe(200);
     await vi.waitFor(() => expect(stream!.frames().map((frame) => frame.event)).toEqual(["ready"]));
-    return { bus, conversationId, stream, unsubscribed, workspaceId: session.workspaceId };
+    return { ...visitor, stream };
   };
 
   it("still delivers a reply that comes minutes after the visitor went quiet", async () => {
@@ -159,5 +175,52 @@ describe("a visitor's conversation event stream", () => {
     expect(unsubscribed).toHaveBeenCalledOnce();
     bus.publish({ type: "message.created", conversationId, workspaceId, messageId: randomUUID(), createdAt: new Date().toISOString() });
     expect(visitor.frames().filter((frame) => frame.event === "message.created")).toEqual([]);
+  });
+
+  it("leaves nothing running once the visitor closes the stream", async () => {
+    const { stream: visitor, unsubscribed } = await openVisitorStream();
+
+    visitor.close();
+
+    await vi.waitFor(() => expect(unsubscribed).toHaveBeenCalledOnce());
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("takes no subscription for a visitor who left while the stream was being set up", async () => {
+    const visitor = await visitorWithConversation();
+    const repository = visitor.dependencies.conversationRepository;
+    const lookup = repository.findByIdAndAnonymousSession.bind(repository);
+    let lookupStarted!: () => void;
+    let releaseLookup!: () => void;
+    const started = new Promise<void>((resolve) => {
+      lookupStarted = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      releaseLookup = resolve;
+    });
+    let lookupDone = false;
+    repository.findByIdAndAnonymousSession = async (...args) => {
+      lookupStarted();
+      await released;
+      try {
+        return await lookup(...args);
+      } finally {
+        lookupDone = true;
+      }
+    };
+    const serverSockets: Socket[] = [];
+    server!.on("connection", (socket: Socket) => serverSockets.push(socket));
+
+    const leaving = get(visitor.url, { headers: { accept: "text/event-stream", ...visitor.sessionHeader } });
+    leaving.on("error", () => undefined);
+    await started;
+    leaving.destroy();
+    await vi.waitFor(() => expect(serverSockets.every((socket) => socket.destroyed)).toBe(true));
+    releaseLookup();
+    await vi.waitFor(() => expect(lookupDone).toBe(true));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(visitor.subscribed).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

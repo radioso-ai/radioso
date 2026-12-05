@@ -2,14 +2,22 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 
 // The server ends a visitor's event stream every few minutes, with `end` and a `retry:` delay. A
 // teammate's reply stored while no stream was open still reaches the visitor: the next stream opens
-// with `ready`, and the chat reads the tail. A tab in the background opens that next stream when the
-// visitor comes back to it.
+// with `ready`, and the chat reads the tail. A chat out of view (a tab in the background, or the
+// embed's panel closed) opens that next stream when the visitor comes back to it.
 
 const publicToken = "public-token-event-stream";
 const conversationId = "11111111-1111-4111-8111-111111111111";
 const nowIso = "2026-11-11T10:00:00.000Z";
 const question = "Can a person help me with my order?";
 const teammateReply = "Hi, Sam here. Let me check your order.";
+
+test.use({
+  launchOptions: {
+    // The embed journey serves its host page through the test's route, which Chromium treats as a
+    // public address; it would otherwise refuse that page the app host on the loopback address.
+    args: ["--disable-features=LocalNetworkAccessChecks"],
+  },
+});
 
 interface MockOptions {
   retryMs: number;
@@ -162,4 +170,64 @@ test("a tab in the background stops reopening the stream, and shows the reply wh
   await setTabHidden(page, false);
   await expect(page.getByText(teammateReply)).toBeVisible();
   expect(backend.streamsOpened).toBeGreaterThanOrEqual(2);
+});
+
+test.describe("in the website embed", () => {
+  const mockEmbedLaunch = async (page: Page) => {
+    await page.route("**/api/embed/config/**", (route) => route.fulfill({ status: 200, json: {} }));
+    await page.route("**/api/embed/session/**", (route) => route.fulfill({
+      status: 200,
+      json: {
+        workspaceName: "Acme",
+        agentId: "22222222-2222-4222-8222-222222222222",
+        agentName: "Marta",
+        assistantLinkUtmEnabled: false,
+        citationDisplayEnabled: true,
+        publicChatToken: publicToken,
+        publicSessionId: "33333333-3333-4333-8333-333333333333",
+        publicSessionToken: "public-session-token",
+        resumeToken: "resume-token",
+        assistantBootstrapActive: false,
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        resumeExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+      },
+    }));
+    // The host page stands in for a customer's site, which is not served with the app's own
+    // script policy that would refuse the app host's launcher.
+    await page.route((url) => url.pathname === "/embed-test", async (route) => {
+      const response = await route.fetch();
+      const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => name !== "content-security-policy"));
+      await route.fulfill({ response, headers });
+    });
+  };
+
+  test("a closed panel stops reopening the stream, and opening it shows the reply that came meanwhile", async ({ page }) => {
+    const retryMs = 1_500;
+    await page.route("**/backend/api/v1/**", (route) => route.fulfill({ status: 204, body: "" }));
+    const backend = await mockPublicChat(page, { retryMs, holdFirstStream: true });
+    await mockEmbedLaunch(page);
+    // The host page and the app host are two origins, as a customer's site and the app host are.
+    const host = new URL(test.info().project.use.baseURL!);
+    const appHost = new URL(host);
+    appHost.hostname = "localhost";
+
+    await page.goto(`${host.origin}/embed-test?token=${publicToken}&appOrigin=${encodeURIComponent(appHost.origin)}`);
+    const launcher = page.locator(".radioso-launcher");
+    await launcher.click();
+    const frame = page.frameLocator('iframe[src*="/embed-frame"]');
+    await expect(frame.getByText(question)).toBeVisible();
+    await expect.poll(() => backend.streamsOpened).toBe(1);
+
+    // The visitor closes the panel and keeps reading the host page, which stays in view.
+    await launcher.click();
+    backend.releaseFirstStream();
+    await expect.poll(() => backend.tailReads).toBe(1);
+    backend.replyStored = true;
+    await page.waitForTimeout(retryMs * 2);
+    expect(backend.streamsOpened).toBe(1);
+
+    await launcher.click();
+    await expect(frame.getByText(teammateReply)).toBeVisible();
+    expect(backend.streamsOpened).toBeGreaterThanOrEqual(2);
+  });
 });

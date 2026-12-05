@@ -28,8 +28,13 @@ export const sendPublicConversationEvents = (
   conversationId: string,
   subscribe: (send: SendPublicConversationEvent) => () => void,
 ): void => {
+  // The visitor may have left during the lookups before this; a subscription and timers for a
+  // closed connection would only run until the lifetime ends them.
+  if (res.destroyed || res.req.socket.destroyed) {
+    return;
+  }
   let closed = false;
-  const writable = () => !closed && !res.writableEnded;
+  const writable = () => !closed && !res.writableEnded && !res.destroyed;
   const send: SendPublicConversationEvent = ({ name, payload }) => {
     if (writable()) {
       res.write(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);

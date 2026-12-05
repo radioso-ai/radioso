@@ -5,6 +5,7 @@ import type {
   ModelUsageEvent,
   UsageEventRecorder,
 } from "../../domain/usageEventRecorder.js";
+import { classifyDatabaseConnectionFailure } from "../databaseConnectionFailure.js";
 import { pgErrorMeta } from "../kysely/sqlHelpers.js";
 import type { Db } from "../kysely/types.js";
 import type { AppLogger } from "../../observability/logger.js";
@@ -25,6 +26,20 @@ const resolveAccountId = async (
     .where("id", "=", input.workspaceId)
     .executeTakeFirst();
   return workspace?.account_id ?? null;
+};
+
+/** Resolves the account like `resolveAccountId`, warning before it rethrows since callers swallow. */
+const resolveAccountIdOrWarn = async (
+  db: Db,
+  logger: Pick<AppLogger, "warn"> | undefined,
+  event: { accountId?: string | null; workspaceId: string; surface?: string; operation?: string },
+): Promise<string | null> => {
+  try {
+    return await resolveAccountId(db, event);
+  } catch (error) {
+    warnUnrecorded(logger, error, event);
+    throw error;
+  }
 };
 
 const CONVERSATION_LINK_CONSTRAINT = "usage_events_conversation_id_fkey";
@@ -51,8 +66,11 @@ const warnUnrecorded = (
   event: { workspaceId: string; surface?: string; operation?: string },
 ): void => {
   const { code, constraint } = pgErrorMeta(error);
+  const failure = classifyDatabaseConnectionFailure(error);
+  // `error.name` and a bounded connection reason, never the error itself: a pg `detail` carries key values.
+  const connection = failure ? (failure.kind === "unavailable" ? failure.reason : failure.kind) : undefined;
   logger?.warn(
-    { code, constraint, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation },
+    { code, constraint, errorName: error instanceof Error ? error.name : undefined, connection, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation },
     "Usage event could not be recorded",
   );
 };
@@ -144,10 +162,7 @@ export class DurableUsageEventRecorder implements UsageEventRecorder {
   ) {}
 
   async recordEmbedding(event: EmbeddingUsageEvent): Promise<void> {
-    const accountId = await resolveAccountId(this.db, {
-      accountId: event.accountId,
-      workspaceId: event.workspaceId,
-    });
+    const accountId = await resolveAccountIdOrWarn(this.db, this.logger, event);
     const occurredAt = event.occurredAt ?? new Date();
     const totalTokens = (event.inputTokens ?? 0) + (event.outputTokens ?? 0);
     const eventId = randomUUID();
@@ -268,10 +283,7 @@ export class DurableUsageEventRecorder implements UsageEventRecorder {
   }
 
   async recordModelCall(event: ModelUsageEvent): Promise<void> {
-    const accountId = await resolveAccountId(this.db, {
-      accountId: event.accountId,
-      workspaceId: event.workspaceId,
-    });
+    const accountId = await resolveAccountIdOrWarn(this.db, this.logger, event);
     const occurredAt = event.occurredAt ?? new Date();
     const totalTokens = event.totalTokens ?? ((event.inputTokens ?? 0) + (event.outputTokens ?? 0));
     const eventId = randomUUID();

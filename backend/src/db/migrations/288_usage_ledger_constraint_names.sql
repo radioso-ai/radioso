@@ -8,6 +8,10 @@
 -- Rename every ee_-prefixed constraint on the three ledger tables to its canonical name. Fresh
 -- databases have none, so this is a no-op there; a constraint is skipped if its canonical name is
 -- already taken, which also makes re-running it safe.
+-- Locks. RENAME CONSTRAINT takes ACCESS EXCLUSIVE and every usage insert queues behind it, so give
+-- up after 3s instead of waiting behind an open transaction (the runner disables lock_timeout).
+SET LOCAL lock_timeout = '3s';
+
 DO $$
 DECLARE
   legacy RECORD;

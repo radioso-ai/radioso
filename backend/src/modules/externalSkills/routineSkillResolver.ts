@@ -8,6 +8,7 @@ import { EXTERNAL_SKILLS_ADAPTER } from "./executor/mcpSkillExecutor.js";
 export const externalSkillRuntime = {
   executorAdapter: EXTERNAL_SKILLS_ADAPTER,
   requiredCapabilities: [capabilityNames.externalSkills.invoke],
+  resolvesContextVariables: true,
 } as const satisfies AgentSkillKindRuntime;
 
 export const externalSkillRoutineDefinition = (name: string): SkillDefinition => ({

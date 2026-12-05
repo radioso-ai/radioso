@@ -15,6 +15,7 @@ export interface RetrieveRoutineSkillRecord {
 export const retrieveSkillRuntime = {
   executorAdapter: RETRIEVAL_ANSWER_ADAPTER,
   requiredCapabilities: [capabilityNames.retrieval.answer],
+  resolvesContextVariables: true,
 } as const satisfies AgentSkillKindRuntime;
 
 const retrieveRoutineSkillDefinition = (

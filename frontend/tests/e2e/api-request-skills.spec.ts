@@ -276,9 +276,15 @@ test("a variable set from a list output is only checked for presence", async ({ 
   await documentEditor.getByRole("button", { name: "Chat", exact: true }).click();
   const reply = documentEditor.getByLabel("Step 2 instruction");
   await reply.click();
-  await reply.pressSequentially("Tell them @found_orders");
-  await expect(page.getByRole("option", { name: /found_orders/ })).toHaveCount(0);
+  await reply.pressSequentially("Tell them @");
+  // Escape dismisses the @ menu only once it is open; before that it leaves the field and closes
+  // the step editor. Wait for the menu to show, then narrow it to the list variable's name.
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await reply.pressSequentially("found_orders");
+  await expect(page.getByRole("option")).toHaveCount(0);
   await reply.press("Escape");
+  // Dismissing the menu keeps the step editor open and focused, so Done is still there.
+  await expect(reply).toBeFocused();
   await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
 
   // A check on that variable offers only is present and is absent.

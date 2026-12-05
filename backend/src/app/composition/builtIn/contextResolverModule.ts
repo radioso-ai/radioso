@@ -1,12 +1,14 @@
 import {
-  contextResolverSkillDefinition,
+  contextResolverSkillRun,
   type AgentSkillRepositoryPort,
 } from "../../../modules/agentSkills/public.js";
+import type { CapabilityPolicy } from "../../../shared/domain/capabilityPolicy.js";
 import {
   withConversationSkills,
   type ConversationSkillSet,
 } from "../../../shared/domain/conversationSkills.js";
 import type {
+  ContextResolution,
   ContextResolverPort,
   ContextVariableScope,
 } from "../../../modules/context-variables/public.js";
@@ -21,6 +23,8 @@ import { agentSkillKindRuntimes } from "../agentSkillKindRuntimes.js";
 interface SkillBackedContextResolverOptions {
   agentSkills: Pick<AgentSkillRepositoryPort, "findById">;
   skillExecutorRegistry: SkillExecutorRegistry;
+  /** The workspace's capability policy, which decides whether the resolver skill may run at all. */
+  capabilityPolicy: Pick<CapabilityPolicy, "can">;
 }
 
 export class SkillBackedContextResolver implements ContextResolverPort {
@@ -34,7 +38,7 @@ export class SkillBackedContextResolver implements ContextResolverPort {
     scope: ContextVariableScope;
     signal?: AbortSignal;
     conversationSkills?: ConversationSkillSet;
-  }): Promise<{ value: unknown } | null> {
+  }): Promise<ContextResolution> {
     // A conversation's release decides which resolver skill runs and how it is set; the live row
     // answers only for a conversation whose release recorded no skills.
     const agentSkill = input.conversationSkills
@@ -44,7 +48,14 @@ export class SkillBackedContextResolver implements ContextResolverPort {
       return null;
     }
 
-    const skill = contextResolverSkillDefinition(agentSkill, agentSkillKindRuntimes);
+    const run = await contextResolverSkillRun(input.workspaceId, agentSkill, {
+      kinds: agentSkillKindRuntimes,
+      capabilityPolicy: this.options.capabilityPolicy,
+    });
+    if ("refused" in run) {
+      return run;
+    }
+    const skill = run.definition;
     if (!skill.execution) {
       return null;
     }

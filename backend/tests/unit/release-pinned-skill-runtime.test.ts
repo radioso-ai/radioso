@@ -324,6 +324,7 @@ describe("a context resolver a released conversation runs", () => {
     const resolver = new SkillBackedContextResolver({
       agentSkills: { findById: async () => ({ ...released, enabled: false }) },
       skillExecutorRegistry: registry,
+      capabilityPolicy: { can: async () => ({ allowed: true }) },
     });
 
     const resolved = await resolver.resolve({

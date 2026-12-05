@@ -167,7 +167,7 @@ test("a web page shows what the agent reads, with no switch", async ({ page }) =
     pages: [{ pageNumber: null, sections: [{ kind: "markdown", markdown: "# Visiting\n\nOpen daily from nine." }] }],
   });
 
-  await expect(page.getByRole("heading", { name: "Visiting", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Visiting", level: 1, exact: true })).toBeVisible();
   await expect(page.getByText("Open daily from nine.")).toBeVisible();
   await expect(page.getByRole("button", { name: "As read" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Download" })).toHaveCount(0);

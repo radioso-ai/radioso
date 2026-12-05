@@ -5,6 +5,8 @@ import type {
   ModelUsageEvent,
   UsageEventRecorder,
 } from "../../domain/usageEventRecorder.js";
+import { classifyDatabaseConnectionFailure } from "../databaseConnectionFailure.js";
+import { pgErrorMeta } from "../kysely/sqlHelpers.js";
 import type { Db } from "../kysely/types.js";
 import type { AppLogger } from "../../observability/logger.js";
 
@@ -26,6 +28,20 @@ const resolveAccountId = async (
   return workspace?.account_id ?? null;
 };
 
+/** Resolves the account like `resolveAccountId`, warning before it rethrows since callers swallow. */
+const resolveAccountIdOrWarn = async (
+  db: Db,
+  logger: Pick<AppLogger, "warn"> | undefined,
+  event: { accountId?: string | null; workspaceId: string; surface?: string; operation?: string },
+): Promise<string | null> => {
+  try {
+    return await resolveAccountId(db, event);
+  } catch (error) {
+    warnUnrecorded(logger, error, event);
+    throw error;
+  }
+};
+
 const CONVERSATION_LINK_CONSTRAINT = "usage_events_conversation_id_fkey";
 const MESSAGE_LINK_CONSTRAINT = "usage_events_message_id_fkey";
 const COPILOT_CONVERSATION_LINK_CONSTRAINT = "usage_events_copilot_conversation_id_fkey";
@@ -38,6 +54,26 @@ const violatesLinkConstraint = (error: unknown, constraint: string): boolean =>
   && error !== null
   && (error as { code?: unknown }).code === "23503"
   && (error as { constraint?: unknown }).constraint === constraint;
+
+/**
+ * Callers record usage best-effort and swallow a rejection, so an event the ledger refuses would
+ * otherwise vanish without a trace. Names the failure class and where it came from; never the event
+ * itself, its ids, or any content.
+ */
+const warnUnrecorded = (
+  logger: Pick<AppLogger, "warn"> | undefined,
+  error: unknown,
+  event: { workspaceId: string; surface?: string; operation?: string },
+): void => {
+  const { code, constraint } = pgErrorMeta(error);
+  const failure = classifyDatabaseConnectionFailure(error);
+  // `error.name` and a bounded connection reason, never the error itself: a pg `detail` carries key values.
+  const connection = failure ? (failure.kind === "unavailable" ? failure.reason : failure.kind) : undefined;
+  logger?.warn(
+    { code, constraint, errorName: error instanceof Error ? error.name : undefined, connection, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation },
+    "Usage event could not be recorded",
+  );
+};
 
 interface UsageEventLinks {
   readonly conversationId: string | null;
@@ -80,6 +116,7 @@ const withLinkFallback = async <T>(
     return await insert(links);
   } catch (error) {
     if (attempt >= MAX_LINK_FALLBACK_ATTEMPTS) {
+      warnUnrecorded(logger, error, event);
       throw error;
     }
     if (links.conversationId && violatesLinkConstraint(error, CONVERSATION_LINK_CONSTRAINT)) {
@@ -102,6 +139,7 @@ const withLinkFallback = async <T>(
       logger?.warn({ constraint: DOCUMENT_LINK_CONSTRAINT, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation }, "Usage event link dropped after its foreign key rejected it");
       return withLinkFallback({ ...links, documentId: null, documentRevision: null }, insert, logger, event, attempt + 1);
     }
+    warnUnrecorded(logger, error, event);
     throw error;
   }
 };
@@ -124,10 +162,7 @@ export class DurableUsageEventRecorder implements UsageEventRecorder {
   ) {}
 
   async recordEmbedding(event: EmbeddingUsageEvent): Promise<void> {
-    const accountId = await resolveAccountId(this.db, {
-      accountId: event.accountId,
-      workspaceId: event.workspaceId,
-    });
+    const accountId = await resolveAccountIdOrWarn(this.db, this.logger, event);
     const occurredAt = event.occurredAt ?? new Date();
     const totalTokens = (event.inputTokens ?? 0) + (event.outputTokens ?? 0);
     const eventId = randomUUID();
@@ -248,10 +283,7 @@ export class DurableUsageEventRecorder implements UsageEventRecorder {
   }
 
   async recordModelCall(event: ModelUsageEvent): Promise<void> {
-    const accountId = await resolveAccountId(this.db, {
-      accountId: event.accountId,
-      workspaceId: event.workspaceId,
-    });
+    const accountId = await resolveAccountIdOrWarn(this.db, this.logger, event);
     const occurredAt = event.occurredAt ?? new Date();
     const totalTokens = event.totalTokens ?? ((event.inputTokens ?? 0) + (event.outputTokens ?? 0));
     const eventId = randomUUID();

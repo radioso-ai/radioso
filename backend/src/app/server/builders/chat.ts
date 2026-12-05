@@ -692,6 +692,7 @@ export const buildChatServices = (input: {
     resolver: new SkillBackedContextResolver({
       agentSkills: new AgentSkillRepository(input.database.kysely),
       skillExecutorRegistry: input.composition.skillExecutorRegistry,
+      capabilityPolicy: input.composition.capabilityPolicy,
     }),
     logger: input.logger,
     metrics: input.metricsRegistry ?? null,

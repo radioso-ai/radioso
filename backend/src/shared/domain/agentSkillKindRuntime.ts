@@ -13,4 +13,15 @@ export interface AgentSkillKindRuntime {
   readonly requiredCapabilities: readonly string[];
   /** The kind's executor resolves delivery or state through the persisted conversation row. */
   readonly requiresDurableConversation?: boolean;
+  /**
+   * A skill of this kind can resolve a context variable: its executor answers from the variable's
+   * name and the visitor's scope, the only inputs a resolver hands it.
+   */
+  readonly resolvesContextVariables: boolean;
 }
+
+/**
+ * Why a context variable's resolver skill runs nothing: its kind never resolves a context variable
+ * (or no runtime declares the kind), or the workspace denies a capability the kind requires.
+ */
+export type ContextResolverSkillRefusal = "kind_not_resolvable" | "capability_denied";

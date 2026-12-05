@@ -39,6 +39,7 @@ const describeIfDatabase = hasReachableIntegrationDatabase ? describe : describe
 
 describeIfDatabase("usage ledger OSS migration", () => {
   const ledgerMigrationFile = "067_usage_ledger_oss.sql";
+  const constraintNamesMigrationFile = "288_usage_ledger_constraint_names.sql";
   const detailDimensionsMigrationFile = "134_usage_event_detail_dimensions.sql";
 
   let database: Database;
@@ -347,6 +348,94 @@ describeIfDatabase("usage ledger OSS migration", () => {
       [idempotencyKey],
     );
     expect(rows).toHaveLength(1);
+    expect(Number(rows[0].total_tokens)).toBe(15);
+  });
+
+  it("logs a warning when an event cannot be recorded at all, since its callers swallow the failure", async () => {
+    const warnings: Array<Record<string, unknown>> = [];
+    const recorder = new DurableUsageEventRecorder(database.kysely, {
+      warn: (fields: unknown) => {
+        warnings.push(fields as Record<string, unknown>);
+      },
+    });
+
+    await expect(
+      recorder.recordModelCall({
+        idempotencyKey: `orphan:${randomUUID()}`,
+        accountId: null,
+        workspaceId: randomUUID(),
+        surface: "assistant",
+        operation: "answer",
+        provider: "openai",
+        model: "gpt-test",
+        status: "succeeded",
+        usageQuality: "actual",
+      }),
+    ).rejects.toMatchObject({ code: "23503" });
+
+    expect(warnings).toEqual([
+      expect.objectContaining({ code: "23503", surface: "assistant", operation: "answer" }),
+    ]);
+  });
+
+  it("keeps spend with the stale link cleared once a pre-067 database's ee_ constraint names are normalized", async () => {
+    const { accountId, workspaceId } = await seedWorkspace();
+    const conversationId = randomUUID();
+    await database.query("INSERT INTO conversations (id, workspace_id) VALUES ($1, $2)", [conversationId, workspaceId]);
+    await database.query("DELETE FROM conversations WHERE id = $1", [conversationId]);
+
+    // A database that existed before 067 renamed the tables but not their constraints.
+    const suffixes = ["pkey", "idempotency_key_key", "conversation_id_fkey", "message_id_fkey", "document_id_fkey"];
+    for (const suffix of suffixes) {
+      await database.pool.query(
+        `ALTER TABLE usage_events RENAME CONSTRAINT usage_events_${suffix} TO ee_usage_events_${suffix}`,
+      );
+    }
+    const warnings: Array<{ constraint?: string }> = [];
+    const recorder = new DurableUsageEventRecorder(database.kysely, {
+      warn: (fields: unknown) => {
+        warnings.push(fields as { constraint?: string });
+      },
+    });
+    const event = (idempotencyKey: string) => ({
+      idempotencyKey,
+      accountId,
+      workspaceId,
+      conversationId,
+      surface: "assistant",
+      operation: "answer",
+      provider: "openai",
+      model: "gpt-test",
+      inputTokens: 10,
+      outputTokens: 5,
+      totalTokens: 15,
+      status: "succeeded" as const,
+      usageQuality: "actual" as const,
+    });
+
+    await expect(recorder.recordModelCall(event(`before:${randomUUID()}`))).rejects.toMatchObject({
+      code: "23503",
+      constraint: "ee_usage_events_conversation_id_fkey",
+    });
+    warnings.length = 0;
+
+    const sql = await readFile(path.join(testMigrationsPath, constraintNamesMigrationFile), "utf8");
+    await database.pool.query(sql);
+    await database.pool.query(sql);
+    const leftover = await database.query<{ conname: string }>(
+      "SELECT conname FROM pg_constraint WHERE conrelid = 'usage_events'::regclass AND conname LIKE 'ee\\_%'",
+    );
+    expect(leftover).toHaveLength(0);
+
+    const idempotencyKey = `after:${randomUUID()}`;
+    await recorder.recordModelCall(event(idempotencyKey));
+    expect(warnings).toEqual([expect.objectContaining({ constraint: "usage_events_conversation_id_fkey" })]);
+    const rows = await database.query<{ conversation_id: string | null; total_tokens: string }>(
+      "SELECT conversation_id, total_tokens FROM usage_events WHERE idempotency_key = $1",
+      [idempotencyKey],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].conversation_id).toBeNull();
     expect(Number(rows[0].total_tokens)).toBe(15);
   });
 });

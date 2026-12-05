@@ -5,6 +5,7 @@ import type {
   ModelUsageEvent,
   UsageEventRecorder,
 } from "../../domain/usageEventRecorder.js";
+import { pgErrorMeta } from "../kysely/sqlHelpers.js";
 import type { Db } from "../kysely/types.js";
 import type { AppLogger } from "../../observability/logger.js";
 
@@ -38,6 +39,23 @@ const violatesLinkConstraint = (error: unknown, constraint: string): boolean =>
   && error !== null
   && (error as { code?: unknown }).code === "23503"
   && (error as { constraint?: unknown }).constraint === constraint;
+
+/**
+ * Callers record usage best-effort and swallow a rejection, so an event the ledger refuses would
+ * otherwise vanish without a trace. Names the failure class and where it came from; never the event
+ * itself, its ids, or any content.
+ */
+const warnUnrecorded = (
+  logger: Pick<AppLogger, "warn"> | undefined,
+  error: unknown,
+  event: { workspaceId: string; surface?: string; operation?: string },
+): void => {
+  const { code, constraint } = pgErrorMeta(error);
+  logger?.warn(
+    { code, constraint, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation },
+    "Usage event could not be recorded",
+  );
+};
 
 interface UsageEventLinks {
   readonly conversationId: string | null;
@@ -80,6 +98,7 @@ const withLinkFallback = async <T>(
     return await insert(links);
   } catch (error) {
     if (attempt >= MAX_LINK_FALLBACK_ATTEMPTS) {
+      warnUnrecorded(logger, error, event);
       throw error;
     }
     if (links.conversationId && violatesLinkConstraint(error, CONVERSATION_LINK_CONSTRAINT)) {
@@ -102,6 +121,7 @@ const withLinkFallback = async <T>(
       logger?.warn({ constraint: DOCUMENT_LINK_CONSTRAINT, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation }, "Usage event link dropped after its foreign key rejected it");
       return withLinkFallback({ ...links, documentId: null, documentRevision: null }, insert, logger, event, attempt + 1);
     }
+    warnUnrecorded(logger, error, event);
     throw error;
   }
 };

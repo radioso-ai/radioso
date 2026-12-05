@@ -563,7 +563,9 @@ export class PostgresWhatsAppPersistence implements WhatsAppPersistencePort {
   }
 
   async claimRecoverableInboundLogs(leaseMs: number): Promise<WhatsAppMessageLogRecord[]> {
-    const claimed = await sql<{ wamid: string }>`
+    // One statement: a failure between claiming and reading the rows would leave them marked as
+    // worked on, and unrecoverable for a lease.
+    const claimed = await sql<WhatsAppMessageLogRow>`
       UPDATE connector_whatsapp_message_log
       SET payload = ${markedActive()}
       WHERE direction = 'inbound'
@@ -571,19 +573,12 @@ export class PostgresWhatsAppPersistence implements WhatsAppPersistencePort {
         AND created_at > now() - ${RECOVERABLE_WINDOW}
         AND COALESCE((payload -> ${RADIOSO_STATE_KEY}::text ->> ${ACTIVE_AT_KEY}::text)::bigint, (extract(epoch FROM created_at) * 1000)::bigint)
           < ${NOW_MS} - ${Math.max(0, Math.trunc(leaseMs))}
-      RETURNING wamid
+      RETURNING ${sql.join(messageLogColumns.map((column) => sql.ref(column)))}
     `.execute(this.db);
-    if (claimed.rows.length === 0) {
-      return [];
-    }
-    const rows = await this.db
-      .selectFrom("connector_whatsapp_message_log")
-      .select(messageLogColumns)
-      .where("wamid", "in", claimed.rows.map((row) => row.wamid))
-      .orderBy("created_at", "asc")
-      .execute();
 
-    return rows.map((row) => mapMessageLog(row as WhatsAppMessageLogRow));
+    return claimed.rows
+      .map((row) => mapMessageLog(row))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
 
   nextLocalOutboundWamid(): string {

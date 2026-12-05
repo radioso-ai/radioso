@@ -14,3 +14,9 @@ export interface AgentSkillKindRuntime {
   /** The kind's executor resolves delivery or state through the persisted conversation row. */
   readonly requiresDurableConversation?: boolean;
 }
+
+/**
+ * Why an agent skill is refused before its executor runs: the workspace denies a capability its
+ * kind requires, or its kind needs a persisted conversation the caller does not hand its executor.
+ */
+export type AgentSkillRunRefusal = "capability_denied" | "requires_durable_conversation";

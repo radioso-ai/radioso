@@ -1,3 +1,4 @@
+import type { AgentSkillRunRefusal } from "../../shared/domain/agentSkillKindRuntime.js";
 import { isChannelPersonKeyKind } from "../../shared/domain/channelPersonKey.js";
 import type { ConversationSkillSet } from "../../shared/domain/conversationSkills.js";
 import type { ContextVariableResolverRepositoryPort } from "./repository.js";
@@ -26,8 +27,14 @@ export interface ContextResolverPort {
     signal?: AbortSignal;
     /** The skills the conversation runs (its release's); the resolver skill is read from them when given. */
     conversationSkills?: ConversationSkillSet;
-  }): Promise<{ value: unknown } | null>;
+  }): Promise<ContextResolution>;
 }
+
+/**
+ * What a resolver settles with: the value its skill returned, nothing, or why it ran no skill at
+ * all. A refusal leaves the variable without a value, as nothing does; only the recorded outcome differs.
+ */
+export type ContextResolution = { value: unknown } | { refused: AgentSkillRunRefusal } | null;
 
 interface ContextVariableResolverServiceOptions {
   repository: ContextVariableResolverRepositoryPort;
@@ -37,7 +44,15 @@ interface ContextVariableResolverServiceOptions {
   now?: () => number;
 }
 
-type ResolverOutcome = "cache_hit" | "cache_miss" | "fetch" | "timeout" | "error" | "null" | "incompatible_value";
+type ResolverOutcome =
+  | "cache_hit"
+  | "cache_miss"
+  | "fetch"
+  | "timeout"
+  | "error"
+  | "null"
+  | "incompatible_value"
+  | AgentSkillRunRefusal;
 
 const DEFAULT_RESOLVER_TIMEOUT_MS = 2_500;
 /** A resolver's cache holds what the host's API returned through the resolver skill. */
@@ -285,16 +300,15 @@ export class ContextVariableResolverService {
         });
         return null;
       }
-      const outcome: ResolverOutcome = resolved ? "fetch" : "null";
       this.recordResolution({
-        outcome,
+        outcome: resolutionOutcome(resolved),
         latencyMs: this.now() - startedAt,
         workspaceId: input.workspaceId,
         agentId: input.agentId,
         variableId: input.variableId,
         variableName: input.variableName,
       });
-      return resolved;
+      return resolved && "value" in resolved ? resolved : null;
     } catch (error) {
       this.recordResolution({
         outcome: "error",
@@ -348,6 +362,13 @@ export class ContextVariableResolverService {
     });
   }
 }
+
+const resolutionOutcome = (resolved: ContextResolution): ResolverOutcome => {
+  if (!resolved) {
+    return "null";
+  }
+  return "refused" in resolved ? resolved.refused : "fetch";
+};
 
 const isResolvableEnablement = (
   enablement: AgentContextVariableEnablement,

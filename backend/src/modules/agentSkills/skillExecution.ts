@@ -1,5 +1,6 @@
 import type { SkillDefinition, SkillExecution } from "../skills/public.js";
-import type { AgentSkillKindRuntime } from "../../shared/domain/agentSkillKindRuntime.js";
+import type { AgentSkillKindRuntime, AgentSkillRunRefusal } from "../../shared/domain/agentSkillKindRuntime.js";
+import type { CapabilityPolicy } from "../../shared/domain/capabilityPolicy.js";
 import type { ConversationSkill } from "../../shared/domain/conversationSkills.js";
 import type { AgentSkillKind } from "./domain.js";
 
@@ -12,6 +13,39 @@ export const agentSkillKindRuntime = (
   kind: string,
 ): AgentSkillKindRuntime | undefined =>
   Object.hasOwn(kinds, kind) ? kinds[kind as AgentSkillKind] : undefined;
+
+/** What deciding whether a workspace may run a skill of some kind reads. */
+interface AgentSkillCapabilityRequirements {
+  readonly kinds: Partial<AgentSkillKindRuntimes>;
+  readonly capabilityPolicy: Pick<CapabilityPolicy, "can">;
+}
+
+/**
+ * Whether the workspace denies a capability a skill of this kind requires. Every caller that runs
+ * an agent skill outside a routine asks this. Fails closed: a capability check that throws, or a
+ * kind with no declared runtime, counts as a denial.
+ */
+export const agentSkillCapabilityDenied = async (
+  requirements: AgentSkillCapabilityRequirements,
+  workspaceId: string,
+  kind: string,
+): Promise<boolean> => {
+  const runtime = agentSkillKindRuntime(requirements.kinds, kind);
+  if (!runtime) {
+    return true;
+  }
+  for (const capability of runtime.requiredCapabilities) {
+    try {
+      const decision = await requirements.capabilityPolicy.can({ capability, workspaceId });
+      if (!decision.allowed) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+};
 
 type WebhookProvider = Extract<SkillExecution, { kind: "webhook" }>["provider"];
 type DeliveryDestination = Extract<SkillExecution, { kind: "delivery_pipeline" }>["destinations"][number];
@@ -127,14 +161,35 @@ export const agentSkillRunDefinition = (
  */
 const ROUTINE_ONLY_KINDS: ReadonlySet<string> = new Set<AgentSkillKind>(["api_request"]);
 
-/** The skill definition a context variable's resolver skill runs as. */
-export const contextResolverSkillDefinition = (
+/** What a context variable's resolver skill runs as, or why it runs nothing. */
+type ContextResolverSkillRun =
+  | { readonly definition: AgentSkillRunDefinition }
+  | { readonly refused: AgentSkillRunRefusal };
+
+/**
+ * How a context variable's resolver skill runs, or why it does not. The workspace must grant every
+ * capability the skill's kind requires, by the check a chat turn makes. A resolver hands its skill
+ * the visitor's scope, never the conversation, so a kind whose executor resolves delivery or state
+ * through the persisted conversation row never runs as one.
+ */
+export const contextResolverSkillRun = async (
+  workspaceId: string,
   skill: RunnableAgentSkill,
-  kinds: AgentSkillKindRuntimes,
-): AgentSkillRunDefinition =>
-  agentSkillRunDefinition(skill, {
-    description: "Context variable resolver skill routed through the skill executor registry.",
-    supportedCallers: [],
-    requiredCapabilities: [],
-    execution: agentSkillExecution(skill, ROUTINE_ONLY_KINDS.has(skill.kind) ? {} : kinds),
-  });
+  requirements: AgentSkillCapabilityRequirements & { readonly kinds: AgentSkillKindRuntimes },
+): Promise<ContextResolverSkillRun> => {
+  const runtime = agentSkillKindRuntime(requirements.kinds, skill.kind);
+  if (!runtime || await agentSkillCapabilityDenied(requirements, workspaceId, skill.kind)) {
+    return { refused: "capability_denied" };
+  }
+  if (runtime.requiresDurableConversation) {
+    return { refused: "requires_durable_conversation" };
+  }
+  return {
+    definition: agentSkillRunDefinition(skill, {
+      description: "Context variable resolver skill routed through the skill executor registry.",
+      supportedCallers: [],
+      requiredCapabilities: runtime.requiredCapabilities,
+      execution: agentSkillExecution(skill, ROUTINE_ONLY_KINDS.has(skill.kind) ? {} : requirements.kinds),
+    }),
+  };
+};

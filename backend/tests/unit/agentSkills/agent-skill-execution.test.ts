@@ -50,14 +50,17 @@ const contextResolverExecution = async (skill: { kind: string; config?: Record<s
   const resolver = new SkillBackedContextResolver({
     agentSkills: { findById: vi.fn(async () => ({ ...agentSkill(), ...skill }) as AgentSkillSpine) },
     skillExecutorRegistry: { resolve } as unknown as SkillExecutorRegistry,
+    capabilityPolicy: new DefaultAllowCapabilityPolicy(),
   });
-  await expect(resolver.resolve({
+  const resolved = await resolver.resolve({
     workspaceId: "workspace-1",
     agentId: "agent-1",
     resolverSkillId: "skill-1",
     variableName: "order_status",
     scope: { type: "session", id: "session-1" },
-  })).resolves.toBeNull();
+  });
+  // It asks the registry and finds no executor (null), or refuses the skill before it asks.
+  expect(resolved === null || "refused" in resolved).toBe(true);
   return resolve.mock.calls[0]?.[0];
 };
 
@@ -121,30 +124,49 @@ describe("an agent skill's kind default execution", () => {
     { kind: "webhook", adapter: WEBHOOK_SKILLS_ADAPTER },
     { kind: "slack", adapter: SLACK_SKILLS_ADAPTER },
     { kind: "retrieve", adapter: RETRIEVAL_ANSWER_ADAPTER },
-    { kind: "notify", adapter: NOTIFY_SKILLS_ADAPTER },
   ] as const)("runs a $kind skill through its kind's adapter for a chat turn and a context resolver", async ({ kind, adapter }) => {
     expect(turnExecution(agentSkill({ kind }))).toEqual(kindDefault(adapter));
     await expect(contextResolverExecution({ kind })).resolves.toEqual(kindDefault(adapter));
+  });
+
+  it("runs a notify skill through its adapter for a chat turn, and never for a context resolver, which hands it no conversation", async () => {
+    expect(turnExecution(agentSkill({ kind: "notify" }))).toEqual(kindDefault(NOTIFY_SKILLS_ADAPTER));
+    await expect(contextResolverExecution({ kind: "notify" })).resolves.toBeUndefined();
   });
 
   it("runs an API request skill through its adapter for a chat turn, which never offers one", () => {
     expect(turnExecution(agentSkill({ kind: "api_request" }))).toEqual(kindDefault(API_REQUEST_SKILLS_ADAPTER));
   });
 
-  it("never resolves a context variable through an API request skill's kind default, since those run from routines only", async () => {
+  it("never resolves a context variable through an API request skill, since those run from routines only", async () => {
     await expect(contextResolverExecution({ kind: "api_request" })).resolves.toBeUndefined();
-  });
-
-  it("still runs an execution an API request skill's config names when it resolves a context variable", async () => {
     await expect(contextResolverExecution({
       kind: "api_request",
       config: { execution: { kind: "internal", adapter: "order-lookup" } },
-    })).resolves.toEqual({ kind: "internal", adapter: "order-lookup" });
+    })).resolves.toBeUndefined();
   });
 
   it("finds no execution for a skill of a kind it does not know", async () => {
     await expect(contextResolverExecution({ kind: "legacy_kind" })).resolves.toBeUndefined();
     await expect(contextResolverExecution({ kind: "toString" })).resolves.toBeUndefined();
+  });
+});
+
+describe("which kinds resolve a context variable", () => {
+  it("is declared by each kind's runtime", () => {
+    const resolvable = Object.entries(agentSkillKindRuntimes)
+      .filter(([, runtime]) => runtime.resolvesContextVariables)
+      .map(([kind]) => kind)
+      .sort();
+    expect(resolvable).toEqual(["customer_email", "external_mcp", "retrieve", "slack", "webhook"]);
+  });
+
+  it("leaves out every kind whose executor needs the conversation row, which a resolver never hands it", () => {
+    for (const runtime of Object.values(agentSkillKindRuntimes)) {
+      if (runtime.requiresDurableConversation) {
+        expect(runtime.resolvesContextVariables).toBe(false);
+      }
+    }
   });
 });
 

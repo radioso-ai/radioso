@@ -8,6 +8,7 @@ import { SLACK_SKILLS_ADAPTER } from "./executor/slackEscalationExecutor.js";
 export const slackSkillRuntime = {
   executorAdapter: SLACK_SKILLS_ADAPTER,
   requiredCapabilities: [capabilityNames.externalSkills.invoke],
+  resolvesContextVariables: true,
 } as const satisfies AgentSkillKindRuntime;
 
 export const slackRoutineSkillDefinition = (name: string): SkillDefinition => ({

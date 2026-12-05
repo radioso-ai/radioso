@@ -8,6 +8,7 @@ import { CUSTOMER_EMAIL_SKILLS_ADAPTER } from "./executor/emailSkillExecutor.js"
 export const customerEmailSkillRuntime = {
   executorAdapter: CUSTOMER_EMAIL_SKILLS_ADAPTER,
   requiredCapabilities: [capabilityNames.externalSkills.invoke],
+  resolvesContextVariables: true,
 } as const satisfies AgentSkillKindRuntime;
 
 const customerEmailRoutineSkillDefinition = (name: string): SkillDefinition => ({

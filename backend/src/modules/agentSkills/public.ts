@@ -19,7 +19,7 @@ export { mergeSkillConfig } from "./configMerge.js";
 export { ConversationSkills, countLiveSkillFallbacks } from "./conversationSkills.js";
 export {
   agentSkillExecution,
-  contextResolverSkillDefinition,
+  contextResolverSkillRun,
   type AgentSkillKindRuntimes,
   type AgentSkillRunDefinition,
 } from "./skillExecution.js";

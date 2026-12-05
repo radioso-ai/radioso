@@ -4,6 +4,7 @@ import type { CapabilityPolicy } from "../../shared/domain/capabilityPolicy.js";
 import type { ConversationDurability, SkillEffectPolicy } from "../../shared/domain/turnExecutionMode.js";
 import type { AgentSkillKind, AgentSkillSpine } from "./domain.js";
 import {
+  agentSkillCapabilityDenied,
   agentSkillExecution,
   agentSkillKindRuntime,
   agentSkillRunDefinition,
@@ -71,7 +72,8 @@ export class AgentSkillTurnPolicy implements AgentSkillTurnPolicyPort {
   /**
    * A skill takes part only when it is enabled, agent-selectable, of a kind that may claim or be
    * staged into a turn, and the workspace grants every capability its kind requires — the same
-   * requirement the routine dispatcher enforces, so a capability denial gates both alike.
+   * requirement the routine dispatcher and a context variable's resolver enforce, so a capability
+   * denial gates all three alike.
    */
   async offerFor(workspaceId: string, skill: AgentSkillSpine): Promise<AgentSkillTurnOffer> {
     const selectable = skill.invocationMode === "agent_selectable";
@@ -80,7 +82,7 @@ export class AgentSkillTurnPolicy implements AgentSkillTurnPolicyPort {
     if (!skill.enabled || (!turnCapable && !stagingCapable)) {
       return { turnCapable, stagingCapable, capabilityDenied: false, claimsTurn: false, stagesTool: false };
     }
-    const capabilityDenied = await this.firstCapabilityDenied(workspaceId, skill.kind);
+    const capabilityDenied = await agentSkillCapabilityDenied(this.options, workspaceId, skill.kind);
     return {
       turnCapable,
       stagingCapable,
@@ -127,24 +129,5 @@ export class AgentSkillTurnPolicy implements AgentSkillTurnPolicyPort {
       return "requires_durable_conversation";
     }
     return null;
-  }
-
-  /** Fails closed: a capability check that throws, or a kind with no declared runtime, counts as a denial. */
-  private async firstCapabilityDenied(workspaceId: string, kind: AgentSkillKind): Promise<boolean> {
-    const runtime = agentSkillKindRuntime(this.options.kinds, kind);
-    if (!runtime) {
-      return true;
-    }
-    for (const capability of runtime.requiredCapabilities) {
-      try {
-        const decision = await this.options.capabilityPolicy.can({ capability, workspaceId });
-        if (!decision.allowed) {
-          return true;
-        }
-      } catch {
-        return true;
-      }
-    }
-    return false;
   }
 }

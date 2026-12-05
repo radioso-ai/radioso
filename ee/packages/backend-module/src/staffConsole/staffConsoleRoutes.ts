@@ -11,7 +11,7 @@ import type { AccountUsageSummary, UsageLimitProfile } from "../usageLimits/usag
 import { OrganizationDirectoryService } from "./organizationDirectoryService.js";
 import type { OrganizationDirectoryPage } from "./organizationDirectoryService.js";
 import { StaffAuthService, defaultStaffSessionTtlHours } from "./staffAuthService.js";
-import { hashStaffPassword, STAFF_PASSWORD_MIN_LENGTH } from "./staffCrypto.js";
+import { hashStaffPassword, prepareStaffPasswordChecks, STAFF_PASSWORD_MIN_LENGTH } from "./staffCrypto.js";
 import { PostgresStaffSessionRepository, type StaffSessionRepository } from "./staffSessionRepository.js";
 import { PostgresStaffUserRepository, type StaffUserRepository } from "./staffRepository.js";
 import { requireJsonWrites, requireStaffRole, requireStaffSession, type StaffPrincipal } from "./staffGuards.js";
@@ -143,6 +143,7 @@ export const createStaffConsoleRoutes = (
   const logger = resolveLogger(dependencies);
   const securityEvents = new StaffSecurityEvents(dependencies.auditService, logger);
   const authService = new StaffAuthService(users, sessions, securityEvents, { ttlHours });
+  void prepareStaffPasswordChecks();
   const organizationDirectoryService =
     repositories.organizationDirectoryService ?? new OrganizationDirectoryService(dependencies.connectorDb);
   const usageLimitService =
@@ -209,22 +210,35 @@ export const createStaffConsoleRoutes = (
   });
 
   const authenticateStaffSession = requireStaffSession(authService, cookieName);
+  const logRejectedSession = (req: Request, error: unknown) => {
+    // A broken lookup is a fault, not a rejected caller, and the error handler reports it. A
+    // request with no cookie is refused for free and passes no limit, so logging it would let a
+    // scanner write one line per request.
+    if (!(error instanceof HttpError && error.statusCode === 401) || !hasSessionCookie(req)) {
+      return;
+    }
+    logger.warn?.({
+      event: "staff_console.session_rejected",
+      method: req.method,
+      path: req.path,
+      reason: "invalid_session",
+    }, "Staff console session rejected");
+  };
+  // One layer, so its place in the router is the whole rule: source budget, session, staff budget.
   const staffSessionGuard: RequestHandler = (req, res, next) => {
-    authenticateStaffSession(req, res, (error?: unknown) => {
-      if (error) {
-        // A broken lookup is a fault, not a rejected caller, and the error handler reports it.
-        if (error instanceof HttpError && error.statusCode === 401) {
-          logger.warn?.({
-            event: "staff_console.session_rejected",
-            method: req.method,
-            path: req.path,
-            reason: hasSessionCookie(req) ? "invalid_session" : "missing_session",
-          }, "Staff console session rejected");
-        }
-        next(error);
+    staffSessionSourceRateLimit(req, res, (limitError?: unknown) => {
+      if (limitError) {
+        next(limitError);
         return;
       }
-      staffSessionRateLimit(req, res, next);
+      authenticateStaffSession(req, res, (error?: unknown) => {
+        if (error) {
+          logRejectedSession(req, error);
+          next(error);
+          return;
+        }
+        staffSessionRateLimit(req, res, next);
+      });
     });
   };
   const logStaffRead = (input: {
@@ -264,7 +278,7 @@ export const createStaffConsoleRoutes = (
     }
   });
 
-  router.use(staffSessionSourceRateLimit, staffSessionGuard);
+  router.use(staffSessionGuard);
 
   router.post("/auth/logout", async (req, res, next) => {
     try {

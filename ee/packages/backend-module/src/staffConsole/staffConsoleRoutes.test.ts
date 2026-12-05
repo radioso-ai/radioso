@@ -469,7 +469,15 @@ describe("staff console routes and guards", () => {
     const router = createStaffConsoleRoutes(dependencies, {
       users: repositories.users,
       sessions: repositories.staffSessions,
-    }) as unknown as { stack: { route?: { path: string; methods: Record<string, boolean> } }[] };
+    }) as unknown as { stack: { name: string; route?: { path: string; methods: Record<string, boolean> } }[] };
+    const describeLayer = (layer: (typeof router.stack)[number]) =>
+      (layer.route ? `${Object.keys(layer.route.methods).join(",")} ${layer.route.path}` : layer.name);
+    // Anything mounted above the guard, a nested router included, would be public.
+    const guardAt = router.stack.findIndex((layer) => layer.name === "staffSessionGuard");
+    expect(router.stack.slice(0, guardAt).map(describeLayer)).toEqual([
+      "requireJsonWrites",
+      "post /auth/login",
+    ]);
     const routes = router.stack.flatMap((layer) => {
       const route = layer.route;
       return route ? Object.keys(route.methods).map((method) => ({ method, path: route.path })) : [];
@@ -804,13 +812,12 @@ describe("staff console routes and guards", () => {
       .expect(200);
     const cookie = login.headers["set-cookie"][0];
 
-    // A route guarded by `staffSessionGuard`.
     await request(app)
       .get("/api/v1/ee/operator-console/auth/me")
       .set("Cookie", cookie)
       .expect(429);
 
-    // A route guarded by the separate `staffReadSessionGuard` closure.
+    // A read route that also logs its access.
     await request(app)
       .get("/api/v1/ee/operator-console/organizations")
       .set("Cookie", cookie)
@@ -983,11 +990,22 @@ describe("staff console routes and guards", () => {
       .set("Cookie", login.headers["set-cookie"][0])
       .expect(200);
 
+    // A request with no cookie is refused for free, so it writes no line a scanner could multiply.
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: "staff_console.session_rejected" }),
+      expect.anything(),
+    );
+
+    await request(app)
+      .get("/api/v1/ee/operator-console/organizations")
+      .set("Cookie", "staff_session=guessed-token")
+      .expect(401);
+
     expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({
       event: "staff_console.session_rejected",
       method: "GET",
       path: "/organizations",
-      reason: "missing_session",
+      reason: "invalid_session",
     }), expect.any(String));
     expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({
       event: "staff_console.read_auth",

@@ -252,8 +252,8 @@ gcloud run jobs delete staff-bootstrap --region "$REGION" --quiet
 gcloud secrets delete "$BOOTSTRAP_PASSWORD_SECRET" --quiet
 ```
 
-Every run writes a `staff.bootstrap` audit event and raises the staff access alert
-described in [Monitoring On Google Cloud](../docs/monitoring-google-cloud.md).
+Every run that creates or resets an owner writes a `staff.bootstrap` audit event and raises
+the staff access alert described in [Monitoring On Google Cloud](../docs/monitoring-google-cloud.md).
 
 ### Console endpoints
 

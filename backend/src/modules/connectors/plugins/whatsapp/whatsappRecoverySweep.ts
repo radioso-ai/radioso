@@ -76,7 +76,7 @@ export const recoverPendingInboundMessages = async (deps: RecoverySweepDeps): Pr
 };
 
 /** Counts failed sweeps in a row, so a blip logs as a warning and a persistent failure as an error. */
-export class RecoverySweepFailureLog {
+class RecoverySweepFailureLog {
   private consecutive = 0;
 
   constructor(

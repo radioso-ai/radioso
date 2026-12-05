@@ -23,8 +23,9 @@ Reference: `docs/api-request-skills.md`.
 - The test request that sends one real request as a skill would.
 - The routine skill resolver (`routineSkillResolver.ts`) that exposes each skill
   and its declared outputs to the routine catalog, and `apiRequestSkillRuntime`,
-  the kind's executor adapter and required capability, which the resolver and
-  every other dispatch path read.
+  the kind's executor adapter, required capability, and its declaration that it
+  never resolves a context variable (it runs from routines only), which the
+  resolver and every other dispatch path read.
 
 ## What it does not know
 

@@ -138,20 +138,35 @@ describe("an agent skill's kind default execution", () => {
     expect(turnExecution(agentSkill({ kind: "api_request" }))).toEqual(kindDefault(API_REQUEST_SKILLS_ADAPTER));
   });
 
-  it("never resolves a context variable through an API request skill's kind default, since those run from routines only", async () => {
+  it("never resolves a context variable through an API request skill, since those run from routines only", async () => {
     await expect(contextResolverExecution({ kind: "api_request" })).resolves.toBeUndefined();
-  });
-
-  it("still runs an execution an API request skill's config names when it resolves a context variable", async () => {
     await expect(contextResolverExecution({
       kind: "api_request",
       config: { execution: { kind: "internal", adapter: "order-lookup" } },
-    })).resolves.toEqual({ kind: "internal", adapter: "order-lookup" });
+    })).resolves.toBeUndefined();
   });
 
   it("finds no execution for a skill of a kind it does not know", async () => {
     await expect(contextResolverExecution({ kind: "legacy_kind" })).resolves.toBeUndefined();
     await expect(contextResolverExecution({ kind: "toString" })).resolves.toBeUndefined();
+  });
+});
+
+describe("which kinds resolve a context variable", () => {
+  it("is declared by each kind's runtime", () => {
+    const resolvable = Object.entries(agentSkillKindRuntimes)
+      .filter(([, runtime]) => runtime.resolvesContextVariables)
+      .map(([kind]) => kind)
+      .sort();
+    expect(resolvable).toEqual(["customer_email", "external_mcp", "retrieve", "slack", "webhook"]);
+  });
+
+  it("leaves out every kind whose executor needs the conversation row, which a resolver never hands it", () => {
+    for (const runtime of Object.values(agentSkillKindRuntimes)) {
+      if (runtime.requiresDurableConversation) {
+        expect(runtime.resolvesContextVariables).toBe(false);
+      }
+    }
   });
 });
 

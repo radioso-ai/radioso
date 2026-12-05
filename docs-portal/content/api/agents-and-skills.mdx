@@ -620,14 +620,19 @@ skill on the same agent. Disabling that skill disables its resolver enablements;
 re-enabling the skill does not opt those variables back in automatically.
 Deleting the skill removes its resolver enablements.
 
-A resolver skill runs under the workspace capability policy, as a skill a
-directive binds does: a `retrieve` skill needs `retrieval.answer`, and
-`mcp_tool`, `webhook_call`, `email`, `slack_post`, and `api_request` skills need
-`external_skills.invoke`. When the policy refuses the skill, the variable has no
-value for that turn and the agent answers without it; a value the resolver
-cached earlier still applies until it is older than the enablement's
-`maxAgeSeconds`. A `notify` skill never resolves a variable, because a resolver
-hands its skill the visitor, not the conversation a contact request belongs to.
+A resolver hands its skill the variable's name and the visitor's scope, so the
+skills that can resolve a variable are the ones that answer from those alone:
+`retrieve`, `mcp_tool`, `webhook_call`, `email`, and `slack_post`. An
+`api_request` skill takes its inputs from a routine and a `notify` skill sends a
+contact request for a conversation, so a variable bound to either has no value.
+The enablement accepts any enabled skill, so check the kind when you bind one.
+
+The resolver skill runs under the workspace capability policy, as a skill a
+directive binds does: a `retrieve` skill needs `retrieval.answer`, and the other
+four need `external_skills.invoke`. When the policy refuses the skill, the
+variable has no value for that turn and the agent answers without it; a value
+the resolver cached earlier still applies until it is older than the
+enablement's `maxAgeSeconds`.
 
 Host backends push runtime values through
 `PUT /api/v1/context-variables/{id}/values`. The request identifies the scope:

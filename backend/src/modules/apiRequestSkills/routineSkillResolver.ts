@@ -16,6 +16,8 @@ export interface ApiRequestRoutineSkillRecord {
 export const apiRequestSkillRuntime = {
   executorAdapter: API_REQUEST_SKILLS_ADAPTER,
   requiredCapabilities: [capabilityNames.externalSkills.invoke],
+  // Runs from routines only, which collect its inputs and branch on its outputs.
+  resolvesContextVariables: false,
 } as const satisfies AgentSkillKindRuntime;
 
 /** A GET reads; any other method may change something on the target. */

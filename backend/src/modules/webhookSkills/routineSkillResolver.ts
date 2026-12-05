@@ -8,6 +8,7 @@ import { WEBHOOK_SKILLS_ADAPTER } from "./executor/webhookSkillExecutor.js";
 export const webhookSkillRuntime = {
   executorAdapter: WEBHOOK_SKILLS_ADAPTER,
   requiredCapabilities: [capabilityNames.externalSkills.invoke],
+  resolvesContextVariables: true,
 } as const satisfies AgentSkillKindRuntime;
 
 const webhookRoutineSkillDefinition = (name: string): SkillDefinition => ({

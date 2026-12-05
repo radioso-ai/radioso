@@ -69,7 +69,8 @@ export const contextVariableDefinitionInputShape = {
 export const contextVariableEnablementInputSchema = z.object({
   source: z.enum(CONTEXT_VARIABLE_SOURCES)
     .describe("pushed: the host's API sets the value. resolver: a skill fetches it. classified: the AI picks one of a Choice (enum) attribute's options from the conversation after each reply; never a Private (sensitive) or proof (signed) attribute, at most 8 per agent. It never replaces a value the API or a teammate set for this visitor or conversation (conversation, session, customer or whatsapp_contact scope); an agent-wide or workspace-wide value is a default until the AI picks one. Use surfacing on_reference for classified."),
-  resolverSkillId: idSchema.nullable().optional(),
+  resolverSkillId: idSchema.nullable().optional()
+    .describe("resolver only: an enabled retrieve, mcp_tool, webhook_call, email or slack_post skill on this agent. api_request and notify skills never resolve a variable."),
   maxAgeSeconds: z.number().int().nonnegative().nullable().optional(),
   resolverTimeoutMs: z.number().int().positive().nullable().optional(),
   surfacing: z.enum(contextVariableSurfacings),

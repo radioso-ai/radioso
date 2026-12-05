@@ -1,4 +1,4 @@
-import type { AgentSkillRunRefusal } from "../../shared/domain/agentSkillKindRuntime.js";
+import type { ContextResolverSkillRefusal } from "../../shared/domain/agentSkillKindRuntime.js";
 import { isChannelPersonKeyKind } from "../../shared/domain/channelPersonKey.js";
 import type { ConversationSkillSet } from "../../shared/domain/conversationSkills.js";
 import type { ContextVariableResolverRepositoryPort } from "./repository.js";
@@ -34,7 +34,7 @@ export interface ContextResolverPort {
  * What a resolver settles with: the value its skill returned, nothing, or why it ran no skill at
  * all. A refusal leaves the variable without a value, as nothing does; only the recorded outcome differs.
  */
-export type ContextResolution = { value: unknown } | { refused: AgentSkillRunRefusal } | null;
+export type ContextResolution = { value: unknown } | { refused: ContextResolverSkillRefusal } | null;
 
 interface ContextVariableResolverServiceOptions {
   repository: ContextVariableResolverRepositoryPort;
@@ -52,7 +52,7 @@ type ResolverOutcome =
   | "error"
   | "null"
   | "incompatible_value"
-  | AgentSkillRunRefusal;
+  | ContextResolverSkillRefusal;
 
 const DEFAULT_RESOLVER_TIMEOUT_MS = 2_500;
 /** A resolver's cache holds what the host's API returned through the resolver skill. */

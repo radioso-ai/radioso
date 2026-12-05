@@ -17,6 +17,8 @@ export const notifySkillRuntime = {
   // ConfiguredContactDeliveryResolver resolves delivery through the persisted
   // conversation row; an ephemeral (replay/test) conversation has none to resolve.
   requiresDurableConversation: true,
+  // A resolver hands its skill the visitor's scope, never the conversation a contact request is for.
+  resolvesContextVariables: false,
 } as const satisfies AgentSkillKindRuntime;
 
 const notifyRoutineSkillDefinition = (name: string): SkillDefinition => ({

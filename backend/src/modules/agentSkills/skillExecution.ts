@@ -1,5 +1,5 @@
 import type { SkillDefinition, SkillExecution } from "../skills/public.js";
-import type { AgentSkillKindRuntime, AgentSkillRunRefusal } from "../../shared/domain/agentSkillKindRuntime.js";
+import type { AgentSkillKindRuntime, ContextResolverSkillRefusal } from "../../shared/domain/agentSkillKindRuntime.js";
 import type { CapabilityPolicy } from "../../shared/domain/capabilityPolicy.js";
 import type { ConversationSkill } from "../../shared/domain/conversationSkills.js";
 import type { AgentSkillKind } from "./domain.js";
@@ -155,22 +155,16 @@ export const agentSkillRunDefinition = (
   },
 });
 
-/**
- * Kinds whose default execution never resolves a context variable: API request skills run from
- * routines only. A resolver skill whose config names an execution still runs it, whatever its kind.
- */
-const ROUTINE_ONLY_KINDS: ReadonlySet<string> = new Set<AgentSkillKind>(["api_request"]);
-
 /** What a context variable's resolver skill runs as, or why it runs nothing. */
 type ContextResolverSkillRun =
   | { readonly definition: AgentSkillRunDefinition }
-  | { readonly refused: AgentSkillRunRefusal };
+  | { readonly refused: ContextResolverSkillRefusal };
 
 /**
- * How a context variable's resolver skill runs, or why it does not. The workspace must grant every
- * capability the skill's kind requires, by the check a chat turn makes. A resolver hands its skill
- * the visitor's scope, never the conversation, so a kind whose executor resolves delivery or state
- * through the persisted conversation row never runs as one.
+ * How a context variable's resolver skill runs, or why it does not. Its kind must resolve context
+ * variables (`AgentSkillKindRuntime.resolvesContextVariables`), whatever execution its config
+ * names, and the workspace must grant every capability the kind requires, by the check a chat
+ * turn makes.
  */
 export const contextResolverSkillRun = async (
   workspaceId: string,
@@ -178,18 +172,18 @@ export const contextResolverSkillRun = async (
   requirements: AgentSkillCapabilityRequirements & { readonly kinds: AgentSkillKindRuntimes },
 ): Promise<ContextResolverSkillRun> => {
   const runtime = agentSkillKindRuntime(requirements.kinds, skill.kind);
-  if (!runtime || await agentSkillCapabilityDenied(requirements, workspaceId, skill.kind)) {
-    return { refused: "capability_denied" };
+  if (!runtime?.resolvesContextVariables) {
+    return { refused: "kind_not_resolvable" };
   }
-  if (runtime.requiresDurableConversation) {
-    return { refused: "requires_durable_conversation" };
+  if (await agentSkillCapabilityDenied(requirements, workspaceId, skill.kind)) {
+    return { refused: "capability_denied" };
   }
   return {
     definition: agentSkillRunDefinition(skill, {
       description: "Context variable resolver skill routed through the skill executor registry.",
       supportedCallers: [],
       requiredCapabilities: runtime.requiredCapabilities,
-      execution: agentSkillExecution(skill, ROUTINE_ONLY_KINDS.has(skill.kind) ? {} : requirements.kinds),
+      execution: agentSkillExecution(skill, requirements.kinds),
     }),
   };
 };

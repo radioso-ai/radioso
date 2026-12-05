@@ -305,6 +305,8 @@ Use `GET /api/v1/public/chat/{token}/tail/{conversationId}` to read messages cre
 
 Use `GET /api/v1/public/chat/{token}/events/{conversationId}` to open a server-sent event stream for the same anonymous session. The stream emits `ready` after subscription and `message.created` when a new message is available, whichever backend instance stored it. It emits `ready` again when the instance holding the stream may have missed a message: once that instance's database listener starts listening, if the stream opened before it did, and after the listener reconnects. After a reconnect the instance spreads those `ready`s over up to five seconds. Read the tail from your cursor on every `ready` as well as on every `message.created`, and retry a tail read that fails, with backoff: the message the event announced reaches you only through that read. Browser clients that store the public session in local storage should consume this stream with `fetch`, not native `EventSource`, so they can send `x-radioso-public-session`.
 
+Each stream lasts between three and a half and four minutes, which keeps it inside the request deadline of the platform serving it. The server then sends `end`, with `data: {"conversationId": "..."}` and a `retry:` field giving the milliseconds to wait, and closes the stream. Open a new one after that delay; its `ready` sends you to the tail, so a message stored in the gap still reaches you. The hosted chat page and website embed open the new stream only while the visitor's tab is in view. A tab in the background lets its stream run out and opens the next one when the visitor comes back, reading the tail on that `ready` as usual.
+
 ## Endpoint reference
 
 Session and message payloads are typed in full in the [API Reference](/api-reference).
@@ -341,6 +343,7 @@ Once the vendor's client has opened the session, `POST /api/v1/public/chat/{toke
 - `503` on a public chat message means Radioso accepted the public session but could not produce a response body.
 - `429` on public chat means the optional server-side public chat rate limit has been reached.
 - If history appears empty, the browser or cookie jar is probably not preserving the HttpOnly anonymous session cookie.
+- An event stream that closes after about four minutes, right after an `end` event, is the server ending it on schedule. Reconnect after its `retry:` delay and read the tail on the new stream's `ready`.
 
 ## Read next
 

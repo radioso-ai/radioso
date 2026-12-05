@@ -27,7 +27,7 @@
   "frontend/components/dashboard/settings/routine-chip-node.tsx": 1301,
   "frontend/components/dashboard/settings/workspace-assistant-channels-tab.tsx": 1153,
   "frontend/components/dashboard/spine-stage-detail.tsx": 1155,
-  "frontend/lib/anonymous-chat-context.tsx": 1152,
+  "frontend/lib/anonymous-chat-context.tsx": 1114,
   "frontend/lib/dashboard-routes.ts": 1222,
   "frontend/lib/radioso-embed-launcher.js": 2128,
   "packages/conversation-contract/index.d.ts": 1868,

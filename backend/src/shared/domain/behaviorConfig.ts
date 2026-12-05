@@ -269,6 +269,15 @@ export const CHAT_BEHAVIOR = {
     // the HTTP request rather than waiting indefinitely on a stage that may
     // never settle. Composition-owned; never tuned per phrase.
     disconnectAbortCeilingMs: 120_000,
+    // A visitor's conversation event stream (GET /public/chat/:token/events/:id) has no end of
+    // its own, but the platform cuts every request off at its deadline: Cloud Run's 300 s
+    // default, which the backend and frontend services keep, and the frontend's proxied request
+    // started first. So the server ends each stream itself, at an age drawn from this range so
+    // streams opened together do not all reopen together, a minute or more inside the deadline.
+    visitorEventStreamLifetimeMs: { min: 210_000, max: 240_000 },
+    // The `retry:` the ended stream sends: how long the visitor's client waits before reopening
+    // it. The new stream's `ready` sends the client to the tail, so the gap loses nothing.
+    visitorEventStreamReconnectMs: 2_500,
   },
   // A directive-bound skill's result rides into the skill-result-answer prompt as
   // findings text; an oversized MCP result put in whole could overflow the model's

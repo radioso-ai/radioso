@@ -3,6 +3,7 @@ import { Router } from "express";
 
 import type { AppDependencies } from "../../server/types.js";
 import { sendChatSse } from "../presenters/chatPresenter.js";
+import { sendPublicConversationEvents } from "../presenters/publicConversationEventsPresenter.js";
 import { AppError, badRequest, notFound, serviceUnavailable } from "../../../shared/domain/errors.js";
 import { resolveAnonymousSession } from "../middleware/resolveAnonymousSession.js";
 import { requirePublicChatPermission } from "../middleware/requirePermission.js";
@@ -858,53 +859,21 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
         return;
       }
 
-      let closed = false;
-      const writeEvent = (eventName: string, payload: unknown) => {
-        if (closed || res.writableEnded) {
-          return;
-        }
-        res.write(`event: ${eventName}\n`);
-        res.write(`data: ${JSON.stringify(payload)}\n\n`);
-      };
-
-      res.status(200);
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache, no-transform");
-      res.setHeader("Connection", "keep-alive");
-      res.setHeader("X-Accel-Buffering", "no");
-      res.flushHeaders();
-      const unsubscribe = dependencies.publicConversationEventBus.subscribe(
+      sendPublicConversationEvents(res, conversationId, (send) => dependencies.publicConversationEventBus.subscribe(
         conversationId,
         (event) => {
           if (event.workspaceId !== workspaceId) {
             return;
           }
-          writeEvent(event.type, {
-            conversationId: event.conversationId,
-            messageId: event.messageId,
-            createdAt: event.createdAt,
+          send({
+            name: event.type,
+            payload: { conversationId: event.conversationId, messageId: event.messageId, createdAt: event.createdAt },
           });
         },
         // This instance could not hear the others for a while. `ready` sends the client back to
         // the conversation tail, as when it reconnects, so a message it was not told about shows.
-        () => writeEvent("ready", { conversationId }),
-      );
-      writeEvent("ready", { conversationId });
-      const heartbeat = setInterval(() => {
-        if (!closed && !res.writableEnded) {
-          res.write(": heartbeat\n\n");
-        }
-      }, 25_000);
-      const cleanup = () => {
-        if (closed) {
-          return;
-        }
-        closed = true;
-        clearInterval(heartbeat);
-        unsubscribe();
-      };
-      req.on("close", cleanup);
-      res.on("close", cleanup);
+        () => send({ name: "ready", payload: { conversationId } }),
+      ));
     } catch (error) {
       next(error);
     }

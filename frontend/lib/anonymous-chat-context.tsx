@@ -17,6 +17,7 @@ import { createClientId } from '@/lib/client-id'
 import { deriveThemeOverridesFromModel } from '@/lib/public-chat-theme'
 import { consumePublicChatSessionHandoffHash } from '@/lib/public-chat-session-handoff'
 import { actionableSuggestionsOnly, clearMessageSuggestions } from '@/lib/public-chat-suggestion'
+import { keepConversationEventStream } from '@/lib/public-chat-event-stream'
 import { createTailRefresher } from '@/lib/public-chat-tail-refresh'
 import { publicChatUnavailableReasonOf, type PublicChatUnavailableReason } from '@/lib/public-chat-unavailable'
 import {
@@ -107,7 +108,6 @@ const AnonymousChatContext = createContext<AnonymousChatContextValue | null>(nul
 
 const INITIAL_MESSAGE_WINDOW_SIZE = 10
 const MESSAGE_WINDOW_SIZE = 50
-const PUBLIC_CHAT_EVENT_RECONNECT_DELAY_MS = 2_500
 
 export function AnonymousChatProvider({
   token,
@@ -453,20 +453,8 @@ export function AnonymousChatProvider({
     }
     const activeConversationId = conversationId
 
-    let cancelled = false
-    let streamController: AbortController | null = null
-    let reconnectTimer: number | null = null
-
-    const handleStreamFailure = (error: unknown) => {
-      if (cancelled) {
-        return
-      }
-      if (getErrorResponse(error)?.code === 'not_found') {
-        setUnavailable('link_inactive')
-        return
-      }
-      reconnectTimer = window.setTimeout(connect, PUBLIC_CHAT_EVENT_RECONNECT_DELAY_MS)
-    }
+    const isGone = (error: unknown) => getErrorResponse(error)?.code === 'not_found'
+    const onGone = () => setUnavailable('link_inactive')
     const tailRefresher = createTailRefresher({
       read: async (includeSnapshot, isStopped) => {
         if (includeSnapshot && tailCursorRef.current === null) {
@@ -476,59 +464,33 @@ export function AnonymousChatProvider({
           await refreshConversationTail(activeConversationId)
         }
       },
-      isGone: (error) => getErrorResponse(error)?.code === 'not_found',
-      onGone: () => setUnavailable('link_inactive'),
+      isGone,
+      onGone,
     })
-    const refreshFromTail = tailRefresher.refresh
-
-    function connect() {
-      if (cancelled) {
-        return
-      }
-      streamController = new AbortController()
-      void withPublicSessionRetry((activeToken) =>
-        publicChatApi.streamConversationEvents(
-          activeToken,
-          activeConversationId,
-          {
-            onEvent: (event) => {
-              if (event.conversationId !== activeConversationId) {
-                return
-              }
-              if (event.type === 'ready') {
-                refreshFromTail(true)
-                return
-              }
-              if (event.type === 'message.created') {
-                refreshFromTail(false)
-              }
+    const eventStream = keepConversationEventStream({
+      open: (signal, onRetry) =>
+        withPublicSessionRetry((activeToken) =>
+          publicChatApi.streamConversationEvents(
+            activeToken,
+            activeConversationId,
+            {
+              onEvent: (event) => {
+                if (event.conversationId === activeConversationId) {
+                  tailRefresher.refresh(event.type === 'ready')
+                }
+              },
+              onRetry,
             },
-          },
-          { signal: streamController?.signal },
+            { signal },
+          ),
         ),
-      )
-        .then(() => {
-          if (!cancelled) {
-            reconnectTimer = window.setTimeout(connect, PUBLIC_CHAT_EVENT_RECONNECT_DELAY_MS)
-          }
-        })
-        .catch((error) => {
-          if (streamController?.signal.aborted) {
-            return
-          }
-          handleStreamFailure(error)
-        })
-    }
-
-    connect()
+      isGone,
+      onGone,
+    })
 
     return () => {
-      cancelled = true
       tailRefresher.stop()
-      streamController?.abort()
-      if (reconnectTimer) {
-        window.clearTimeout(reconnectTimer)
-      }
+      eventStream.stop()
     }
   }, [
     conversationId,

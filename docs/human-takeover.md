@@ -670,6 +670,15 @@ cue to read the visitor tail from your cursor, and retry a tail read that fails,
 with backoff: the message the event announced reaches the visitor only through
 that read.
 
+The server ends each push stream between three and a half and four minutes
+after it opens, inside the request deadline of the platform serving it: it
+sends `end` with a `retry:` field, the milliseconds to wait, and closes. The
+client opens a new stream after that delay, and the new stream's `ready` reads
+the tail, so a reply stored in the gap still reaches the visitor. The hosted
+chat page and website embed reopen the stream only while the tab is in view; a
+background tab picks up the next stream, and any reply it missed, when the
+visitor returns to it.
+
 Each tail call returns messages created after the cursor plus an advanced cursor.
 Conversation detail responses include `tailCursor`, which clients should use for
 follow-up tail calls. With no cursor, tail returns the newest bounded page and a

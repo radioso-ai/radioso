@@ -644,6 +644,34 @@ test("a step instruction offers only the variable menu, never a skill or flow-ta
   await expect(documentEditor).toContainText("Ask via #valmora_books_mcp then @order_total on Current page");
 });
 
+test("Escape dismisses the @ menu and keeps the step being edited open", async ({ page }) => {
+  await seedDashboardStorage(page);
+  await installDashboardApiMocks(page);
+
+  await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-routines`);
+  await page.getByRole("button", { name: "New routine" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Menu dismissal");
+
+  const documentEditor = page.getByRole("article", { name: "Routine document editor" });
+  await documentEditor.getByRole("button", { name: "Step", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Chat" }).click();
+  await documentEditor.getByRole("button", { name: "Chat", exact: true }).click();
+
+  const instruction = documentEditor.getByLabel("Step 1 instruction");
+  await instruction.click();
+  await instruction.pressSequentially("Ask for @");
+  await expect(page.getByRole("listbox", { name: "Insert a variable" })).toBeVisible();
+
+  await instruction.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(instruction).toBeFocused();
+
+  // The text typed so far is kept, and the author carries on typing in the same editor.
+  await instruction.pressSequentially("the order number");
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(documentEditor).toContainText("Ask for @the order number");
+});
+
 // Whether the page's selection covers the element whole, not just part of it.
 const isSelectedWhole = (element: Locator) =>
   element.evaluate((node) => window.getSelection()?.containsNode(node, false) ?? false);

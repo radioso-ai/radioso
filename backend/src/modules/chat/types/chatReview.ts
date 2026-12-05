@@ -3,6 +3,7 @@ import type { ReplyDraft } from "@radioso/conversation-contract";
 import type { SuppressedSkillEffect } from "../../../shared/domain/suppressedSkillEffect.js";
 import type { ChatAnswerCoverageAssessment } from "../contracts/answerCoverage.js";
 import type { AssistantTurnOutcome } from "../services/assistantTurnOutcomeTypes.js";
+import type { AssistantClientContextCapabilities } from "./assistantApi.js";
 
 /**
  * A review turn: the agent answers a customer message that is already recorded, and the
@@ -17,6 +18,8 @@ export interface ChatReviewInput {
   existingUserMessageId: string;
   /** The most earlier messages the turn reads as conversation history. */
   historyWindow: { maxMessages: number };
+  /** What the channel the draft goes out on draws, such as Markdown tables (`reply.markdown`). */
+  clientContextCapabilities?: AssistantClientContextCapabilities;
 }
 
 /** The turn's own record of how it went, for a channel to decide what to do with the draft. */

@@ -1,7 +1,7 @@
 ---
 title: Documents and search
 description: Upload documents, requeue processing, inspect search behavior, and replay historical searches.
-last_updated: 2026-10-27
+last_updated: 2026-12-04
 ---
 
 import { Callout, Steps } from 'nextra/components'
@@ -88,6 +88,23 @@ Both flows return `202` because processing is queued.
 
 Document detail responses include extraction provenance when a processing run attempted or skipped metadata extraction. The `enrichment` object reports safe operator fields such as status, detected shape, model, anchor date, fact count, applied chunk count, and failure reason. It does not include source text, prompts, completions, or chunk content.
 
+Document summaries and details carry `pageReading` for an uploaded PDF whose pages were read for figures and tables (see [Document processing](/operators/document-processing#figures-and-tables-in-pdfs)):
+
+```json
+{
+  "pageReading": {
+    "outcome": "degraded",
+    "reason": null,
+    "pagesSelected": 6,
+    "pagesRead": 4,
+    "pagesFailed": 1,
+    "pagesOverQuota": 1
+  }
+}
+```
+
+`outcome` is `read`, `degraded` (some selected pages kept only their text), or `skipped`. `reason` is `model_cannot_read` when the workspace's chat model does not read images, `layout_unreadable` when the file's layout could not be read in time or did not match its parsed text, and `null` otherwise. `pageReading` is `null` when the document has no page worth reading, is not a PDF, or the `pdfPageReadingEnabled` ingestion setting is off.
+
 Document creation (`POST /api/v1/document`), document update (`PUT /api/v1/document/{documentId}`), and file import (`POST /api/v1/document/import`) accept the same optional `documentEnrichmentOverride` field (`"on"` or `"off"`), which applies to the processing run that the request queues.
 
 Single-document reprocess accepts an optional metadata extraction override for that run:
@@ -117,6 +134,59 @@ curl -sS https://api.radioso.ai/api/v1/document/document-id/chunks/chunk-id \
   -H "Authorization: Bearer $RADIOSO_API_TOKEN"
 ```
 
+## Read a document as the agent reads it
+
+`content` on a document's detail is the text the file's parser returned. The agent searches the stored text the chunks are cut from, which for a PDF whose pages were read also holds the tables and figures read from page images. Read that text in sections:
+
+```bash
+curl -sS https://api.radioso.ai/api/v1/document/document-id/reading \
+  -H "Authorization: Bearer $RADIOSO_API_TOKEN"
+```
+
+```json
+{
+  "documentId": "document-id",
+  "pages": [
+    { "pageNumber": 1, "sections": [{ "kind": "text", "text": "Harbour light controller\nContents ........ 2" }] },
+    {
+      "pageNumber": 2,
+      "sections": [
+        { "kind": "text", "text": "Connecting the controller" },
+        { "kind": "picture", "imageId": "image-id" },
+        { "kind": "figure", "description": "The settings dialog with the speed row highlighted.", "markdown": "Speed: 19200 baud" },
+        { "kind": "table", "description": "", "markdown": "| Speed | Cable |\n| --- | --- |\n| 9600 | 30 m |" }
+      ]
+    }
+  ]
+}
+```
+
+A PDF of two or more pages whose pages were read comes one entry per page. Everything else comes as one entry whose `pageNumber` is `null`: a PDF whose pages were not read, a one-page PDF (with any `figure` and `table` sections its reading found), any other file, a crawled page, a connector's document and typed text. Each section is one of:
+
+- `text`: text extracted from a file (a PDF's text layer, a DOCX or a text file). It is plain text; keep its line breaks when you show it.
+- `markdown`: Markdown its author wrote (a Markdown file, a crawled page, a connector's document, typed text) or Radioso wrote from a spreadsheet's rows.
+- `figure` and `table`: what was read from a page's image, with the figure's one-sentence `description` and its labels and values, or the table's rows, as Markdown. A table's `description` is empty.
+- `picture`: a stored picture at its place in the text, by the `id` of one of the detail's `images`. A picture a figure or a table describes comes right before that block, on the block's page; any other sits at the end of the line or paragraph it is anchored in, or at the end of its page. The main picture and site-wide pictures are listed in `images` only, and a Markdown file shows its pictures through its own image syntax.
+
+## Download the uploaded file
+
+A document imported from a file keeps that file. The detail's `original` names it (`null` for a crawled page, a connector's document or typed text):
+
+```json
+{ "original": { "filename": "harbour-light.pdf", "sizeBytes": 48213, "kind": "pdf" } }
+```
+
+Download its bytes:
+
+```bash
+curl -sS -o harbour-light.pdf https://api.radioso.ai/api/v1/document/document-id/original \
+  -H "Authorization: Bearer $RADIOSO_API_TOKEN"
+```
+
+The response is always an attachment named after the file. Its `Content-Type` is `application/pdf` when the bytes are a PDF and `application/octet-stream` otherwise, whatever type the upload declared, and it carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'` and `Cache-Control: private, no-store`. A document with no stored file answers `404`.
+
+Each of the detail's `images` carries `fullSizeSrc` once stored, next to `src` and `srcSet`: the 2048-pixel copy a picture viewer opens. A picture embedded in an uploaded PDF also carries `pageNumber`, the page it is first painted on, once processing has read the file's pictures with their pages; reprocess a document whose PDF pictures lack it.
+
 ## Source metadata extraction and reprocessing
 
 Sources expose `documentEnrichmentOverride` as `inherit`, `on`, or `off`. `inherit` uses the workspace ingestion setting.
@@ -141,6 +211,36 @@ curl -sS -X POST https://api.radioso.ai/api/v1/document/sources/source-id/reproc
 
 The response reports `queuedDocumentCount`, `skippedDocumentCount`, and a status of `queued` or `noop`. Documents already queued or processing are skipped rather than duplicated.
 
+## Keep a website source up to date
+
+A crawled site changes after you crawl it. Give its source a cadence and it recrawls itself with the URL, page limit, and crawl policy you saved: unchanged pages are skipped, changed pages are updated in place, and new pages are added.
+
+```bash
+curl -sS -X PUT https://api.radioso.ai/api/v1/document/sources/source-id/recrawl-cadence \
+  -H "Authorization: Bearer $RADIOSO_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"recrawlCadence":"weekly"}'
+```
+
+`recrawlCadence` is `off`, `monthly` (every 30 days), `weekly`, or `daily`, and every source starts at `off`. The response is the source, with `nextRecrawlAt` set to one interval after its last crawl (or now, if that has passed) plus up to an hour. In the dashboard, the same choice is **Keep up to date** on the website source's panel, beside when it next checks.
+
+How fast you can go depends on the plan. Each website source carries `fastestRecrawlCadence`: `daily` on a self-hosted deployment, `monthly` on Comet, and `daily` on Satellite and Planet. A faster cadence answers `403 recrawl_cadence_not_in_plan`. If a workspace moves to a plan with a slower ceiling, its sources keep the cadence you chose and recrawl at the plan's fastest.
+
+A recrawl removes a page only once it has seen the whole site: its last slice ran out of pages to fetch rather than out of page limit, it dropped no link for having discovered too many, it read the site's `robots.txt` and sitemaps, no page failed, and no newer crawl of the source started meanwhile. A crawl that stopped at its page limit removes nothing, so give a source a limit that covers the site you scoped, or narrow the scope with `includeUrlPatterns` and `excludeUrlPatterns`. Only pages a crawl of the site published can go missing; a document you imported into the source under your own id stays.
+
+Even then, a page missing from the crawl is removed only after the site answers that it is gone. The crawl requests each page it would remove, the way it fetches any page: a `404` or `410`, or a redirect to a different page, removes it; a page that still answers stays as it is; a server error, a refusal, or no answer leaves it for the next crawl to ask again. One crawl asks about up to 200 pages; when more would go, it removes none.
+
+No crawl removes a large share of a source on its own, whether you, the API, or the schedule started it. When more than a fifth of the source's pages are missing from the site, not counting pages you chose to keep, the crawl keeps all of them and holds them for you; `heldPageCount` on the source says how many, and the dashboard shows "12 pages are no longer on the site" with **Remove** and **Keep**. Over the API:
+
+```bash
+curl -sS -X POST https://api.radioso.ai/api/v1/document/sources/source-id/held-pages/remove \
+  -H "Authorization: Bearer $RADIOSO_API_TOKEN"
+```
+
+`held-pages/remove` deletes the pages still held when it runs, without asking the site again, so a page a crawl found again in the meantime stays; `held-pages/keep` keeps them, and later crawls leave kept pages alone. A fifth or less goes to the site check above without waiting for you.
+
+A source runs one crawl at a time. Recrawling a source that is already crawling answers with the running crawl's `jobId` instead of starting a second one.
+
 ## Search documents
 
 ```bash
@@ -150,7 +250,7 @@ curl -sS -X POST https://api.radioso.ai/api/v1/document/search \
   -d '{"query":"uploaded content","metadataFilter":{"category":"support"}}'
 ```
 
-`query` is required. `metadataFilter` is optional.
+`query` is required. `metadataFilter` is optional. The results are the passages an answer would read, so a long page can return more than two of them when no other document is left to take the room.
 
 ## Search history
 
@@ -178,11 +278,16 @@ DELETE /api/v1/document/{documentId}
 POST   /api/v1/document/{documentId}/reprocess
 GET    /api/v1/document/{documentId}/chunks
 GET    /api/v1/document/{documentId}/chunks/{chunkId}
+GET    /api/v1/document/{documentId}/reading
+GET    /api/v1/document/{documentId}/original
 GET    /api/v1/document/sources
 GET    /api/v1/document/sources/{sourceId}/documents
 PATCH  /api/v1/document/sources/{sourceId}
 POST   /api/v1/document/sources/{sourceId}/reprocess
 POST   /api/v1/document/sources/{sourceId}/recrawl
+PUT    /api/v1/document/sources/{sourceId}/recrawl-cadence
+POST   /api/v1/document/sources/{sourceId}/held-pages/remove
+POST   /api/v1/document/sources/{sourceId}/held-pages/keep
 POST   /api/v1/document/sources/{sourceId}/pause-crawl
 POST   /api/v1/document/sources/{sourceId}/resume-crawl
 DELETE /api/v1/document/sources/{sourceId}
@@ -195,7 +300,8 @@ GET    /api/v1/document/search/history/{searchId}
 
 - `400` usually means a required field is missing or the search body is invalid.
 - `401` means the personal or service credential is missing, invalid, expired, or outside the route's accepted credential scope.
-- `404` means the document or search id does not exist in the current workspace context.
+- `404` means the document or search id does not exist in the current workspace context; on `/original` it also means the document keeps no uploaded file.
+- `403 recrawl_cadence_not_in_plan` means the plan recrawls a website more slowly than the cadence you asked for; `details.fastestRecrawlCadence` names the fastest it allows.
 
 ## Read next
 

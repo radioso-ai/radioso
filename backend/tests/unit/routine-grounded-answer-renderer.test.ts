@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { RoutineStep, TurnContext, TurnOutcome } from "@radioso/conversation-contract";
+import { RoutineStepRenderer } from "@radioso/conversation-defaults";
 
 import {
   createRoutineGroundedAnswerRenderer,
   presentRoutineRenderableAnswer,
 } from "../../src/modules/chat/services/routines/routineGroundedAnswerRenderer.js";
 import { ChatAnswerPresenter } from "../../src/modules/chat/services/chatAnswerPresenter.js";
+import { retrievalMissHandoffForTurn } from "../../src/modules/chat/services/handoffOwnership.js";
 import type { PreparedSession } from "../../src/modules/chat/services/chatSessionPreparer.js";
 import type { RetrievalPipelineResult } from "../../src/modules/retrieval/public.js";
 import {
@@ -18,10 +20,14 @@ import {
 import { ChatAnswerSupport } from "../../src/modules/chat/services/chatAnswerSupport.js";
 import type { ChatGateway } from "../../src/modules/chat/contracts/chatGateway.js";
 import { renderSteeringBlock } from "../../src/shared/infra/prompts/steeringPromptRenderer.js";
+import { loadPromptTemplate } from "../../src/shared/infra/prompts/promptLoader.js";
 import type { TurnRenderContext, TurnSkill } from "../../src/modules/chat/services/turnOutcome.js";
 import type { ChatPresentedAnswer } from "../../src/modules/chat/services/chatAnswerPresenter.js";
 import type { ChatSuggestion } from "../../src/modules/chat/types/chatResponses.js";
 import { AssistantSuggestionExpansionService } from "../../src/modules/chat/services/assistantSuggestionExpansionService.js";
+import type { ReplyImageUrls } from "../../src/modules/chat/contracts/replyBlocks.js";
+import { ReplyBlockTurnFactory } from "../../src/modules/chat/services/replyBlocks/replyBlockTurn.js";
+import type { EvidenceItemImages } from "../../src/modules/retrieval/public.js";
 
 const retrievalResult = (): RetrievalPipelineResult =>
   ({
@@ -54,7 +60,7 @@ const retrievalResult = (): RetrievalPipelineResult =>
 
 const session = (): PreparedSession =>
   ({
-    agent: { id: "agent_1", workspaceId: "workspace_1", name: "Support", chatModelOverride: null },
+    agent: { id: "agent_1", workspaceId: "workspace_1", name: "Support", chatModelOverride: null, replyCardsEnabled: true },
     conversation: { id: "conv_1", workspaceId: "workspace_1" },
     history: [],
     userMessage: { id: "msg_1", content: "Where is Valmora introduced?" },
@@ -243,6 +249,64 @@ describe("createRoutineGroundedAnswerRenderer", () => {
     expect(systemPrompt).not.toContain("govern the visible answer");
   });
 
+  // The search found listings, then the booking tool failed: grounded on the listings alone, an
+  // ending said the viewing was booked. The grounded answer hears what the run did (#1820).
+  it("composes a grounded ending's prompt with what the run did among the step instructions", async () => {
+    const systemPrompts: string[] = [];
+    const gateway: ChatGateway = {
+      async answer(input) {
+        systemPrompts.push(input.systemPrompt ?? "");
+        return JSON.stringify({
+          coverage: "answered_sufficient_evidence",
+          requestFocus: "booking a viewing",
+          outcome: "answer",
+          answer: "Valmora is introduced in the first module[[1]].",
+          v: 2,
+          claims: [[1]],
+          suggestions: [],
+          grounding: "grounded",
+        });
+      },
+      async *streamAnswer() {
+        throw new Error("routine grounded rendering uses the non-streaming path");
+      },
+    };
+    const composer = new RetrievalAnswerComposer(
+      new ChatAnswerSupport(),
+      gateway,
+      new ChatAnswerPresenter(new AssistantSuggestionExpansionService(), undefined, { supportsGroundedAnswer: () => true }),
+      { async composeNoContext() { throw new Error("the staged retrieval has context"); } },
+    );
+    const stepRenderer = new RoutineStepRenderer({ complete: async () => ({ text: "unused" }) }, {
+      stepEndingPromptTemplate: loadPromptTemplate("chat/routine-step-ending.md"),
+      stepToolResultsPromptTemplate: loadPromptTemplate("chat/routine-step-tool-results.md"),
+      groundedAnswerRenderer: createRoutineGroundedAnswerRenderer({
+        session: { ...session(), directiveSteering: { rules: [], matches: [], omissions: [] } },
+        turnSkills: [createRetrievalTurnSkill(composer)],
+        chatAnswerPresenter: chatAnswerPresenter(),
+      }),
+    });
+    const endingAction = "Tell them their viewing is booked and a scout will meet them there.";
+
+    await stepRenderer.render({
+      step: { id: "booked", kind: "terminal", action: endingAction },
+      steering: [{ action: endingAction, source: "routine", lifespan: "response" }],
+      turn: turnWithRetrieval(retrievalResult()),
+      ending: {
+        requestPassedOn: false,
+        skillOutcomes: [{ skillName: "search_listings", status: "found" }, { skillName: "book_viewing", status: "failed" }],
+      },
+    });
+
+    const systemPrompt = systemPrompts[0] ?? "";
+    expect(systemPrompts).toHaveLength(1);
+    const instructionsAt = systemPrompt.indexOf("Step instruction(s) — the controlling instruction");
+    expect(instructionsAt).toBeGreaterThanOrEqual(0);
+    expect(systemPrompt.indexOf("This message ends the flow.")).toBeGreaterThan(instructionsAt);
+    expect(systemPrompt).toContain("`search_listings` → `found`; `book_viewing` → `failed`");
+    expect(systemPrompt).toContain("outside this chat: no");
+  });
+
   it("declines when no staged retrieval result is available", async () => {
     const renderer = createRoutineGroundedAnswerRenderer({
       session: session(),
@@ -282,6 +346,75 @@ describe("createRoutineGroundedAnswerRenderer", () => {
         steering: [],
         turn: { ...turnWithRetrieval(retrievalResult()), stagedContext: [] },
       })).toBeNull();
+    });
+
+    // An ending ends the flow: on a retrieval that found nothing a decline is the wrong reply, so the
+    // step reply writes it from the ending and what the run did (#1820). A chat step still declines
+    // and leads back, and an ending with evidence still grounds on it.
+    describe("an ending on the turn a retrieval ran", () => {
+      const ending: RoutineStep = { id: "done", kind: "terminal", action: "Tell them a scout will check the shortlisted properties." };
+      const endingRun = { requestPassedOn: false, skillOutcomes: [{ skillName: "search_listings", status: "empty" }] };
+      const emptyRetrieval = (): RetrievalPipelineResult => ({ ...retrievalResult(), contexts: [] });
+      const renderer = () => createRoutineGroundedAnswerRenderer({ session: session(), turnSkills: [], chatAnswerPresenter: chatAnswerPresenter() });
+
+      it("leaves an ending to the step reply when the retrieval found nothing, whatever the host reports of the run", () => {
+        expect(renderer().prepare!({ step: ending, steering: [], turn: turnWithRetrieval(emptyRetrieval()), ending: endingRun })).toBeNull();
+        expect(renderer().prepare!({ step: ending, steering: [], turn: turnWithRetrieval(emptyRetrieval()) })).toBeNull();
+      });
+
+      it("grounds an ending on the evidence the retrieval found", () => {
+        expect(renderer().prepare!({ step: ending, steering: [], turn: turnWithRetrieval(retrievalResult()), ending: endingRun })).not.toBeNull();
+      });
+
+      it("still grounds a chat step on a retrieval that found nothing, so it declines and leads back", () => {
+        expect(renderer().prepare!({ step, steering: [], turn: turnWithRetrieval(emptyRetrieval()) })).not.toBeNull();
+      });
+
+      it("marks only the step reply of an ending on a retrieval that found nothing", () => {
+        expect(renderer().stepReplyMetadata!({ step: ending, steering: [], turn: turnWithRetrieval(emptyRetrieval()) })).toBeDefined();
+        expect(renderer().stepReplyMetadata!({ step: ending, steering: [], turn: turnWithRetrieval(retrievalResult()) })).toBeUndefined();
+        expect(renderer().stepReplyMetadata!({ step, steering: [], turn: turnWithRetrieval(emptyRetrieval()) })).toBeUndefined();
+        expect(renderer().stepReplyMetadata!({ step: ending, steering: [], turn: { ...turnWithRetrieval(emptyRetrieval()), stagedContext: [] } })).toBeUndefined();
+      });
+
+      // A finish that notifies the team already passes the request on: marked a miss as well, it
+      // would send the team a second notice and hand the conversation to a person.
+      it("leaves unmarked an ending that passes the request on, so its own notice is the only one and ownership stays", () => {
+        const presenter = chatAnswerPresenter();
+        const notified = { requestPassedOn: true, skillOutcomes: [{ skillName: "retrieval.context", status: "no_context" }] };
+        const metadata = renderer().stepReplyMetadata!({ step: ending, steering: [], turn: turnWithRetrieval(emptyRetrieval()), ending: notified });
+        const routineNotice = { type: "completion.notify", payload: { routineId: "home_search" } };
+
+        expect(metadata).toBeUndefined();
+        const presentation = presentRoutineRenderableAnswer(presenter, { answer: "Nothing matched; the team has your brief." });
+        const handoffSession = { ...session(), agent: { ...session().agent, handoffOnRetrievalMiss: true } } as PreparedSession;
+        expect(retrievalMissHandoffForTurn({ session: handoffSession, presentation, workspaceId: "workspace_1", actions: [routineNotice] }))
+          .toEqual({ ownershipHandoff: null, actions: [routineNotice] });
+      });
+
+      it("presents that reply as the turn's retrieval miss, the way a chat step's decline on the same miss is, so the miss hand-off runs", () => {
+        const presenter = chatAnswerPresenter();
+        const metadata = renderer().stepReplyMetadata!({ step: ending, steering: [], turn: turnWithRetrieval(emptyRetrieval()) });
+
+        const presentation = presentRoutineRenderableAnswer(presenter, { answer: "No listing matched your brief.", ...(metadata ? { metadata } : {}) });
+        const chatStepDecline = presenter.presentRetrievalDeclineAnswer("Nothing here covers that.", "content_gap");
+
+        expect(presentation).toMatchObject({
+          answer: "No listing matched your brief.",
+          skillName: chatStepDecline.skillName,
+          skillOutcome: chatStepDecline.skillOutcome,
+          skillStatus: chatStepDecline.skillStatus,
+          answerOutcome: chatStepDecline.answerOutcome,
+        });
+        const handoffSession = { ...session(), agent: { ...session().agent, handoffOnRetrievalMiss: true } } as PreparedSession;
+        expect(retrievalMissHandoffForTurn({ session: handoffSession, presentation, workspaceId: "workspace_1" }).ownershipHandoff)
+          .toEqual({ reason: "retrieval_miss" });
+        expect(retrievalMissHandoffForTurn({
+          session: handoffSession,
+          presentation: presentRoutineRenderableAnswer(presenter, { answer: "Thanks, we're done." }),
+          workspaceId: "workspace_1",
+        }).ownershipHandoff).toBeNull();
+      });
     });
 
     it("generates nothing until asked, then renders what render() renders", async () => {
@@ -473,5 +606,146 @@ describe("presentRoutineRenderableAnswer", () => {
         systemPrompt: "retrieval system prompt",
       }),
     });
+  });
+
+  it("restores a grounded turn's reply blocks in both forms: as presented, and as the message row stores them", () => {
+    const card = { type: "item_list" as const, id: "b1", layout: "carousel" as const, selection: "none" as const, caption: "The course guide" };
+    const presented = [{ ...card, items: [{ key: "doc_1", title: "Course Guide", image: { src: "https://app.example/i/cover-1/640", alt: "", width: 1280, height: 960 }, actions: [] }] }];
+    const stored = [{ ...card, items: [{ key: "doc_1", title: "Course Guide", image: { imageId: "cover-1", alt: "", width: 1280, height: 960 }, actions: [] }] }];
+
+    const result = presentRoutineRenderableAnswer(chatAnswerPresenter(), {
+      answer: "Here is the guide that introduces Valmora.",
+      blocks: presented,
+      metadata: {
+        skillName: RETRIEVAL_TURN_SKILL,
+        skillOutcome: "grounded",
+        skillStatus: "completed",
+        storedReplyBlocks: stored,
+      },
+    });
+
+    expect(result.replyBlocks).toEqual({ presented, stored });
+  });
+
+  it("drops both forms and warns with ids only when the stored blocks do not read back or do not pair with the presented ones", () => {
+    const card = { type: "item_list" as const, id: "b1", layout: "carousel" as const, selection: "none" as const, caption: "The course guide" };
+    const presented = [{ ...card, items: [{ key: "doc_1", title: "Course Guide", image: { src: "https://app.example/i/cover-1/640", alt: "", width: 1280, height: 960 }, actions: [] }] }];
+    const stored = { ...card, items: [{ key: "doc_1", title: "Course Guide", image: { imageId: "cover-1", alt: "", width: 1280, height: 960 }, actions: [] }] };
+    const restore = (storedReplyBlocks: unknown) => {
+      const warn = vi.fn();
+      const result = presentRoutineRenderableAnswer(chatAnswerPresenter(), {
+        answer: "Here is the guide that introduces Valmora.",
+        blocks: presented,
+        metadata: { skillName: RETRIEVAL_TURN_SKILL, skillOutcome: "grounded", skillStatus: "completed", storedReplyBlocks },
+      }, { logger: { warn }, conversation: { id: "conv_1", workspaceId: "workspace_1" } });
+      return { result, warn };
+    };
+
+    for (const storedReplyBlocks of [[{ ...stored, items: [{ key: "doc_1", title: "Course Guide", actions: [{ type: "open", url: "not a url" }] }] }], [stored, { ...stored, id: "b2" }], [], undefined]) {
+      const { result, warn } = restore(storedReplyBlocks);
+
+      expect(result.replyBlocks).toBeUndefined();
+      expect(result.answer).toBe("Here is the guide that introduces Valmora.");
+      expect(warn).toHaveBeenCalledOnce();
+      expect(warn.mock.calls[0]?.[0]).toEqual({ workspaceId: "workspace_1", conversationId: "conv_1", blockIds: ["b1"] });
+    }
+  });
+});
+
+describe("a routine step that answers from evidence for a client that renders reply blocks", () => {
+  const evidence: EvidenceItemImages[] = [{
+    resultNumber: 1,
+    documentId: "doc_1",
+    documentTitle: "Course Guide",
+    sourceUrl: "https://example.com/guide",
+    images: [{ imageId: "cover-1", role: "primary", alt: "", caption: null, width: 1280, height: 960, sha256: "sha-1" }],
+  }];
+  const urls: ReplyImageUrls = {
+    forImage: (imageId) => ({ src: `https://app.example/i/${imageId}/640`, srcSet: `https://app.example/i/${imageId}/320 320w` }),
+  };
+  // The lead names no item: it leans on the cards the `present` head asks for.
+  const output = JSON.stringify({
+    coverage: "answered_sufficient_evidence",
+    requestFocus: "the course guide",
+    outcome: "answer",
+    present: { images: ["m1"], caption: "The course guide" },
+    answer: "Here is the guide that introduces Valmora[[1]].",
+    v: 2,
+    claims: [[1]],
+    suggestions: [],
+    grounding: "grounded",
+  });
+
+  const routineStep = () => {
+    const gateway: ChatGateway = {
+      async answer() {
+        return output;
+      },
+      async *streamAnswer() {
+        for (let offset = 0; offset < output.length; offset += 17) {
+          yield output.slice(offset, offset + 17);
+        }
+      },
+    };
+    const presenter = chatAnswerPresenter();
+    const composer = new RetrievalAnswerComposer(
+      new ChatAnswerSupport(),
+      gateway,
+      presenter,
+      { async composeNoContext() { throw new Error("the staged retrieval has context"); } },
+      null,
+      undefined,
+      new ReplyBlockTurnFactory({ evidenceImages: { attach: async () => evidence }, imageUrls: urls }),
+    );
+    const options = {
+      session: { ...session(), replyBlocks: { item_list: { layouts: ["carousel" as const] } } },
+      turnSkills: [createRetrievalTurnSkill(composer)],
+      chatAnswerPresenter: presenter,
+    };
+    const input = {
+      step,
+      steering: [{ action: "Answer the question, then say Hop.", source: "routine" as const, lifespan: "response" as const }],
+      turn: turnWithRetrieval(retrievalResult()),
+    };
+    return { presenter, options, input };
+  };
+
+  const expectedCard = expect.objectContaining({
+    type: "item_list",
+    caption: "The course guide",
+    items: [expect.objectContaining({
+      image: expect.objectContaining({ src: "https://app.example/i/cover-1/640" }),
+    })],
+  });
+
+  it("carries the cards its answer presents into the rendered turn and the presentation the response is built from", async () => {
+    const { presenter, options, input } = routineStep();
+
+    const turn = await createRoutineGroundedAnswerRenderer(options).render(input);
+    const presentation = presentRoutineRenderableAnswer(presenter, turn!);
+
+    expect(turn?.answer).toBe("Here is the guide that introduces Valmora.");
+    expect(turn?.blocks).toEqual([expectedCard]);
+    expect(presentation.replyBlocks?.presented).toEqual(turn?.blocks);
+    expect(presentation.replyBlocks?.stored).toEqual([expect.objectContaining({
+      caption: "The course guide",
+      items: [expect.objectContaining({ image: expect.objectContaining({ imageId: "cover-1" }) })],
+    })]);
+  });
+
+  it("carries the same cards when the step's answer streams", async () => {
+    const { presenter, options, input } = routineStep();
+
+    const stream = createRoutineGroundedAnswerRenderer(options).prepare!(input)!.stream!();
+    let next = await stream.next();
+    while (!next.done) {
+      next = await stream.next();
+    }
+    const turn = next.value;
+    const presentation = presentRoutineRenderableAnswer(presenter, turn);
+
+    expect(turn.blocks).toEqual([expectedCard]);
+    expect(presentation.replyBlocks?.presented).toEqual(turn.blocks);
+    expect(presentation.replyBlocks?.stored).toHaveLength(1);
   });
 });

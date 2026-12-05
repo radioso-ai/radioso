@@ -1,6 +1,6 @@
 import type { ReplyDraft } from "@radioso/conversation-contract";
 
-import type { MessageRecord, MessageRepositoryPort } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord, MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
 import { GROUNDING_VERDICTS, type GroundingDiagnosticSnapshot } from "../../../shared/domain/groundingDiagnostic.js";
 import type { SuppressedSkillEffect } from "../../../shared/domain/suppressedSkillEffect.js";
 import type { DirectiveStateStore } from "../../directives/public.js";

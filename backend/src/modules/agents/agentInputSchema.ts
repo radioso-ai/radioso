@@ -33,6 +33,8 @@ export const agentInputFieldSchemas = {
   contactRequestsEnabled: z.boolean(),
   webhookExportsEnabled: z.boolean(),
   handoffOnRetrievalMiss: z.boolean(),
+  visitorImagesEnabled: z.boolean(),
+  replyCardsEnabled: z.boolean(),
   contactRequestDelivery: z.object({
     recipientEmails: z.array(z.string().max(320)).max(5).optional(),
     webhook: z.union([
@@ -122,6 +124,8 @@ export const agentReviewedSettingsPatchSchema = z.object({
   citationDisplayEnabled: agentInputFieldSchemas.citationDisplayEnabled,
   assistantLinkUtmEnabled: agentInputFieldSchemas.assistantLinkUtmEnabled,
   handoffOnRetrievalMiss: agentInputFieldSchemas.handoffOnRetrievalMiss,
+  visitorImagesEnabled: agentInputFieldSchemas.visitorImagesEnabled,
+  replyCardsEnabled: agentInputFieldSchemas.replyCardsEnabled,
   contactRequestsEnabled: agentInputFieldSchemas.contactRequestsEnabled,
   contactRequestDelivery: agentInputFieldSchemas.contactRequestDelivery,
   webhookExportsEnabled: agentInputFieldSchemas.webhookExportsEnabled,
@@ -169,6 +173,7 @@ export const agentSettingProposalEffect = (key: AgentReviewedSettingsKey): {
   readonly lifecycle: "live" | "agent_draft";
   readonly reach: boolean;
 } => ({
-  lifecycle: key === "customInstruction" ? "agent_draft" : "live",
+  // The instruction and the photo switch are released with the agent's revisions; the rest is live.
+  lifecycle: key === "customInstruction" || key === "visitorImagesEnabled" ? "agent_draft" : "live",
   reach: key === "agentCardEnabled" || key === "publicAgentAccessEnabled",
 });

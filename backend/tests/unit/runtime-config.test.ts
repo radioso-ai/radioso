@@ -256,7 +256,7 @@ describe("runtime configuration", () => {
     expect(entrypoint).toContain("frontend/.next/dev/routes-manifest.json");
     expect(entrypoint).toContain("frontend/.next/dev/server/middleware-manifest.json");
     expect(entrypoint).toContain("find frontend/.next/dev/server/app");
-    expect(entrypoint).toContain("vendor-chunks/[^\",]+");
+    expect(entrypoint).toContain("vendor-chunks/[^\",\\\\]+");
     expect(entrypoint).toContain("missing server/$missing_vendor_chunk.js");
     expect(entrypoint).toContain("Restarting frontend Next.js dev server after incomplete cache.");
   });
@@ -1075,6 +1075,18 @@ describe("runtime configuration", () => {
     expect(schedulerTf).toContain('resource "google_cloud_scheduler_job" "voice_recording_erasure_recovery"');
     expect(schedulerTf).toContain("schedule         = local.voice_recording_erasure_recovery_schedule");
     expect(schedulerTf).toContain("/internal/tasks/periodic-tasks/voice-recording-erasure-recovery/run");
+    // So is the visitor identity nonce prune, which deletes single-use nonces once their window has passed.
+    expect(schedulerTf).toContain('resource "google_cloud_scheduler_job" "identity_nonce_prune"');
+    expect(schedulerTf).toContain("schedule         = local.identity_nonce_prune_schedule");
+    expect(schedulerTf).toContain("/internal/tasks/periodic-tasks/identity-nonce-prune/run");
+    // So is the workspace event delivery sweep, which drains every event subscription with an event waiting.
+    expect(schedulerTf).toContain('resource "google_cloud_scheduler_job" "workspace_event_delivery"');
+    expect(schedulerTf).toContain("schedule         = local.workspace_event_delivery_schedule");
+    expect(schedulerTf).toContain("/internal/tasks/periodic-tasks/workspace-event-delivery/run");
+    // So is the website recrawl sweep, which queues a crawl for each website source whose recrawl is due.
+    expect(schedulerTf).toContain('resource "google_cloud_scheduler_job" "website_recrawl"');
+    expect(schedulerTf).toContain("schedule         = local.website_recrawl_schedule");
+    expect(schedulerTf).toContain("/internal/tasks/periodic-tasks/website-recrawl/run");
     // How long deleted conversation data survives in backups and logs is what the data retention
     // docs state, so the windows are pinned rather than left to provider defaults. Turning
     // point-in-time recovery on restarts the instance, so it stays a per-stack choice defaulting to
@@ -1084,8 +1096,19 @@ describe("runtime configuration", () => {
     for (const env of [stagingEnv, liveEnv, liveEuEnv]) {
       expect(env).toMatch(/db_point_in_time_recovery_enabled = var\.db_point_in_time_recovery_enabled/);
     }
+    // Without a window Cloud SQL restarts the instance for maintenance at any hour. Self-hosted
+    // stacks leave the timing to Google unless they name one; each bundled stack names a Sunday
+    // night in its own region.
+    expect(databaseTf).toMatch(/dynamic "maintenance_window" \{[\s\S]*?for_each = var\.db_maintenance_window == null \? \[\] : \[var\.db_maintenance_window\][\s\S]*?day\s+= maintenance_window\.value\.day[\s\S]*?hour\s+= maintenance_window\.value\.hour[\s\S]*?update_track = maintenance_window\.value\.update_track/);
+    expect(terraformVariables).toMatch(/variable "db_maintenance_window" \{[\s\S]*?update_track = optional\(string, "stable"\)[\s\S]*?default\s+= null/);
+    for (const env of [stagingEnv, liveEnv, liveEuEnv]) {
+      expect(env).toMatch(/db_maintenance_window\s+= \{ day = 7, hour = \d+ \}/);
+    }
     expect(monitoringTf).toContain('"${local.resource_name_prefix}-conversation-retention",');
     expect(monitoringTf).toContain('"${local.resource_name_prefix}-voice-recording-erasure-recovery",');
+    expect(monitoringTf).toContain('"${local.resource_name_prefix}-identity-nonce-prune",');
+    expect(monitoringTf).toContain('"${local.resource_name_prefix}-workspace-event-delivery",');
+    expect(monitoringTf).toContain('"${local.resource_name_prefix}-website-recrawl",');
     const loggingTf = await readFile(new URL("../../../infra/terraform/logging.tf", import.meta.url), "utf8");
     expect(loggingTf).toMatch(/resource "google_logging_project_bucket_config" "default" \{[\s\S]*?count = var\.manage_project_services \? 1 : 0[\s\S]*?bucket_id\s+= "_Default"[\s\S]*?retention_days = 30/);
     // An environment that keeps its logs in its own region holds them for the same 30 days.

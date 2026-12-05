@@ -16,6 +16,8 @@ const behaviorSettings = (handoffOnRetrievalMiss: boolean): AssistantBehaviorSet
   contactRequestsEnabled: false,
   webhookExportsEnabled: false,
   handoffOnRetrievalMiss,
+  visitorImagesEnabled: false,
+  replyCardsEnabled: false,
   contactRequestDelivery: { recipientEmails: [], webhook: null },
   theme: {
     brand: '#0f172a',
@@ -85,6 +87,69 @@ describe('agentsApi.updateBehaviorSettings', () => {
       { method: 'PUT', body: JSON.stringify({ handoffOnRetrievalMiss: true }) },
       { withSession: true },
     )
+  })
+
+  it('saves the photo setting with the private draft, since visitors get it when the agent is published', async () => {
+    const saved = behaviorSettings(false)
+    const next = { ...saved, visitorImagesEnabled: true, customInstruction: 'Private draft only' }
+    requestMock.mockResolvedValueOnce(responseAgent(next))
+
+    const { agentsApi } = await import('@/lib/api-settings')
+    const updated = await agentsApi.updateBehaviorSettings('agent-1', next, saved, 'draft')
+
+    expect(requestMock).toHaveBeenCalledWith(
+      '/agents/agent-1',
+      { method: 'PUT', body: JSON.stringify({ customInstruction: 'Private draft only', visitorImagesEnabled: true }) },
+      { withSession: true },
+    )
+    expect(updated.visitorImagesEnabled).toBe(true)
+  })
+
+  it('leaves the photo setting out of a live save', async () => {
+    const saved = behaviorSettings(false)
+    const next = { ...saved, visitorImagesEnabled: true, handoffOnRetrievalMiss: true }
+    requestMock.mockResolvedValueOnce(responseAgent(next))
+
+    const { agentsApi } = await import('@/lib/api-settings')
+    await agentsApi.updateBehaviorSettings('agent-1', next, saved, 'live')
+
+    expect(requestMock).toHaveBeenCalledWith(
+      '/agents/agent-1',
+      { method: 'PUT', body: JSON.stringify({ handoffOnRetrievalMiss: true }) },
+      { withSession: true },
+    )
+  })
+
+  it('sends the reply cards setting in the agent update payload, as a live change', async () => {
+    const saved = behaviorSettings(false)
+    const next = { ...saved, replyCardsEnabled: true, customInstruction: 'Private draft only' }
+    requestMock.mockResolvedValueOnce(responseAgent(next))
+
+    const { agentsApi } = await import('@/lib/api-settings')
+    const updated = await agentsApi.updateBehaviorSettings('agent-1', next, saved, 'live')
+
+    expect(requestMock).toHaveBeenCalledWith(
+      '/agents/agent-1',
+      { method: 'PUT', body: JSON.stringify({ replyCardsEnabled: true }) },
+      { withSession: true },
+    )
+    expect(updated.replyCardsEnabled).toBe(true)
+  })
+
+  it('reads whether the chat model reads images from the saved agent, and never sends it back', async () => {
+    const saved = { ...behaviorSettings(false), chatModelReadsImages: true }
+    const next = { ...saved, chatModelOverride: { provider: 'openai-compatible' as const, model: 'llava' }, chatModelReadsImages: false }
+    requestMock.mockResolvedValueOnce(responseAgent(next))
+
+    const { agentsApi } = await import('@/lib/api-settings')
+    const updated = await agentsApi.updateBehaviorSettings('agent-1', next, saved, 'live')
+
+    expect(requestMock).toHaveBeenCalledWith(
+      '/agents/agent-1',
+      { method: 'PUT', body: JSON.stringify({ chatModelOverride: { provider: 'openai-compatible', model: 'llava' } }) },
+      { withSession: true },
+    )
+    expect(updated.chatModelReadsImages).toBe(false)
   })
 
   it('keeps an unsaved private instruction out of a live settings update', async () => {

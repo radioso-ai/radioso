@@ -1,13 +1,8 @@
 import { normalizeProviderCredentialError } from "../../../shared/infra/llm/providerErrors.js";
 import { classifyLlmProviderFailure } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
-import { routineActivationFailureFields } from "./turnFailureReporting.js";
+import { routineActivationFailureFields, surfacedTurnFailure } from "./turnFailureReporting.js";
 import { setTraceAttributes, traceAsyncIterable, traceOperation } from "../../../shared/observability/tracing/operations.js";
-import {
-  createModelCallTraceCollector,
-  runAsyncIterableWithModelCallTrace,
-  runWithModelCallTrace,
-  type ModelCallTraceCollector,
-} from "../../../shared/observability/tracing/modelCallTraceContext.js";
+import { createModelCallTraceCollector, runAsyncIterableWithModelCallTrace, runWithModelCallTrace, type ModelCallTraceCollector } from "../../../shared/observability/tracing/modelCallTraceContext.js";
 import type {
   ConversationEngine,
   ConversationClarificationStore,
@@ -26,14 +21,15 @@ import type { WorkspaceInvalidationPublisher } from "@radioso/workspace-invalida
 import type { AuditService } from "../../audit/contracts/index.js";
 import type { ErrorReporter } from "../../../shared/errors/errorReporter.js";
 import type { CapabilityPolicy } from "../../../shared/domain/capabilityPolicy.js";
+import type { ConversationChannelPersonKeys } from "../../../shared/domain/channelPersonKey.js";
 import type { SuppressedSkillEffect } from "../../../shared/domain/suppressedSkillEffect.js";
 import type { ActionCapabilityMap } from "../../../shared/domain/actionCapabilities.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { RoutineInvocation } from "../contracts/routineInvocation.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../../db/repositories/messageRepository.js";
-import type { WorkspaceRepositoryPort } from "../../../db/repositories/workspaceRepository.js";
+import type { MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
+import type { WorkspaceRecordReader } from "../../settings/contracts/workspaceRecord.js";
 import type { BootstrapGreetingCacheRepositoryPort } from "../../../db/repositories/bootstrapGreetingCacheRepository.js";
 import type { ConversationOwnershipRepository } from "../../../db/repositories/conversationOwnershipRepository.js";
 import type { FacetExtractionJobStore } from "../../facets/public.js";
@@ -42,19 +38,17 @@ import type { VisitorResolverPort } from "../../visitors/public.js";
 import type { ContextVariableResolutionReaderPort } from "../../context-variables/public.js";
 import type { ApprovalResumeResult, ResumeRunner } from "../../approvals/public.js";
 import type { ChatGateway } from "../contracts/chatGateway.js";
+import type { ResumableTurn } from "../contracts/index.js";
 import type { ChatStatusStage, ChatStreamEvent } from "../contracts/streamEvents.js";
 import { countStreamPersistFailure, observeFirstAnswerChunkLatency } from "./streamPerformanceMetrics.js";
 import { assertInteractiveAssistantWorkflow } from "./chatExecutionPolicy.js";
 import type { ChatResponse } from "../types/chatResponses.js";
 import type { ChatReviewInput, ChatReviewResult } from "../types/chatReview.js";
 import { chatReviewResult, withReplyLanguageTag } from "./reviewDraft.js";
-import type {
-  AssistantClientContextCapabilities,
-  AssistantPageContext,
-} from "../types/assistantApi.js";
-import type { UserMessageInputMetadata } from "../../../db/repositories/messageRepository.js";
+import type { AssistantChatRequest, AssistantClientContextCapabilities, AssistantPageContext, UserMessageStoredListener } from "../types/assistantApi.js";
+import type { UserMessageInputMetadata } from "../../../shared/domain/chatInputMetadata.js";
 import { CHAT_TURN_ROUTE } from "../../../shared/domain/chatTurnRoute.js";
-import { CALLER_KIND_MATCH_KEY, visitorMatchContext } from "./visitorMatchContext.js";
+import { plannerVisitorContext } from "./visitorMatchContext.js";
 import {
   NoopProductAnalyticsService,
   type ProductAnalyticsPort,
@@ -66,6 +60,7 @@ import {
 } from "../../../shared/domain/usageLimitPolicy.js";
 import { chatAnswerUsageKind, chatTurnTraceAttributes } from "./chatTurnAttributes.js";
 import { ChatSessionPreparer, type PreparedSession } from "./chatSessionPreparer.js";
+import { resumedUserMessage } from "./turnUserMessage.js";
 import type { ConversationSummaryStore } from "../contracts/conversationSummary.js";
 import type { BackgroundJobQueue } from "../../../shared/background-jobs/index.js";
 import {
@@ -99,28 +94,24 @@ import {
   type ChatConversationTurnInterpreter,
   type TurnInterpretationContextSettings,
 } from "./conversationTurnInterpreter.js";
-import type {
-  ChatAnswerPresenter,
-  ChatPresentedAnswer,
-} from "./chatAnswerPresenter.js";
+import type { ChatAnswerPresenter, ChatPresentedAnswer } from "./chatAnswerPresenter.js";
 import {
   ChatTurnLifecycle,
   type AssistantTurnPersistencePort,
-  type CutReplyStore,
   type ChatActionOutboxPort,
   type CompletedAssistantTurn,
 } from "./chatTurnLifecycle.js";
+import type { CutReplyStore } from "./cutReplyMessage.js";
 import { ChatAnswerSupport } from "./chatAnswerSupport.js";
-import {
-  ApprovalResumeTurn,
-  type SuspendedRoutineReader,
-} from "./approvalResumeTurn.js";
+import { ApprovalResumeTurn, type SuspendedRoutineReader } from "./approvalResumeTurn.js";
 import { DeferredClarificationStore } from "./clarification/deferredClarificationStore.js";
 import {
   resolvePendingClarification,
   type PendingClarificationResolution,
 } from "./clarification/pendingClarificationResolver.js";
 import { retrievalInputForResolvedSense } from "./clarification/retrievalSenseResolutionInput.js";
+import type { SelectedItem } from "./replyBlocks/itemSelection.js";
+import { responseLanguageEvidence } from "./responseLanguageEvidence.js";
 import { createTurnLanguageReport, withTurnLanguageReport, type TurnLanguageReport } from "./turnLanguageReport.js";
 import {
   type RetrievalSenseDetectorPort,
@@ -206,9 +197,11 @@ export interface ChatServiceOptions {
   auditService: AuditService;
   turnRuntime: ChatTurnRuntime;
   productAnalyticsService?: ProductAnalyticsPort;
-  workspaceRepository?: Pick<WorkspaceRepositoryPort, "findById">;
+  workspaceRepository?: WorkspaceRecordReader;
   /** The zone a turn reads today in when its visitor reports none; UTC when absent. */
   workspaceTimeZones?: WorkspaceTimeZoneReader;
+  /** The person key a conversation's channel keeps, for a turn that carries none (#1884). */
+  channelPersonKeys?: ConversationChannelPersonKeys;
   bootstrapGreetingCacheRepository?: BootstrapGreetingCacheRepositoryPort;
   usageLimitPolicy?: UsageLimitPolicy;
   agentService?: Pick<AgentService, "resolve">;
@@ -284,7 +277,7 @@ interface TurnCoordinationState {
   disconnectSignal?: AbortSignal;
 }
 
-interface ChatAnswerInput {
+interface ChatAnswerInput extends Pick<AssistantChatRequest, "channelPersonKey">, ResumableTurn {
   workspaceId: string;
   agentId?: string | null;
   accountId?: string;
@@ -294,6 +287,10 @@ interface ChatAnswerInput {
   stream: boolean;
   userExpectedLocale?: string | null;
   inputMetadata?: UserMessageInputMetadata;
+  /** The card the visitor picked (`item_select`), read from its stored block: the reply's subject. */
+  itemSelection?: SelectedItem;
+  /** Told the moment the turn stores the customer message, before the rest of the turn runs. */
+  onUserMessageStored?: UserMessageStoredListener;
   metadataFilter?: Record<string, unknown>;
   pageContext?: AssistantPageContext | null;
   /** The IANA zone the visitor's client reports, for reading "today" in; an invalid one is ignored. */
@@ -431,6 +428,7 @@ export class ChatService {
       productAnalyticsService = new NoopProductAnalyticsService(),
       workspaceRepository,
       workspaceTimeZones,
+      channelPersonKeys,
       bootstrapGreetingCacheRepository,
       usageLimitPolicy = new NoopUsageLimitPolicy(),
       agentService,
@@ -540,6 +538,7 @@ export class ChatService {
       turnRuntime.metrics,
       routineStore,
       workspaceTimeZones,
+      channelPersonKeys,
     );
     this.chatTurnAssembly = turnAssemblyFactory?.create({
       chatSessionPreparer: this.chatSessionPreparer,
@@ -570,9 +569,8 @@ export class ChatService {
       coverageShadowAssessor,
     });
     this.approvalResumeTurn = new ApprovalResumeTurn({
-      conversationRepository,
-      messageRepository,
-      agentService,
+      conversationRepository, messageRepository, agentService, agentRevisionRuntimeResolver,
+      presentingSteps: turnRuntime.presentingSteps,
       chatGateway,
       chatAnswerPresenter: this.chatAnswerPresenter,
       chatAnswerSupport: this.answerSupport,
@@ -582,7 +580,10 @@ export class ChatService {
       conversationTurnRegistry,
       routineProvider,
       suspendedRoutineReader,
+      workspaceTimeZones,
+      channelPersonKeys,
       detectResponseLanguage: (input, session) => this.detectResponseLanguage(input, session),
+      logger,
     });
   }
 
@@ -616,9 +617,7 @@ export class ChatService {
    * it. Turns in the other modes keep a reply once it started, so they have none.
    */
   private latestInputCommitFence(coordination: TurnCoordinationState): (() => void) | undefined {
-    if (!coordination.leaseOptions?.supersedeAfterEmission) {
-      return undefined;
-    }
+    if (!coordination.leaseOptions?.supersedeAfterEmission) return undefined;
     coordination.lease?.throwIfCancelled();
     return () => coordination.lease?.beginCommit();
   }
@@ -664,9 +663,7 @@ export class ChatService {
       stream: boolean;
     },
   ): Promise<void> {
-    if (!reservation) {
-      return;
-    }
+    if (!reservation) return;
     try {
       await reservation.release();
     } catch (error) {
@@ -750,9 +747,7 @@ export class ChatService {
   }
 
   private async loadActiveRoutine(session: PreparedSession): Promise<RoutineState | null> {
-    if (!this.routineStore) {
-      return null;
-    }
+    if (!this.routineStore) return null;
     return this.routineStore.loadActive({ sessionId: session.conversation.id });
   }
 
@@ -771,8 +766,7 @@ export class ChatService {
     return detectTurnResponseLanguage({
       detector: this.responseLanguageDetector,
       request: {
-        query: input.query,
-        history: session.history,
+        ...responseLanguageEvidence(input.query, session),
         workspaceContext: { workspaceId: input.workspaceId },
         usageContext: {
           accountId: input.accountId,
@@ -848,26 +842,6 @@ export class ChatService {
   }
 
   /**
-   * The bounded visitor context handed to the planner's directive classification.
-   * Counts only — never values — reach the trace: the context can carry visitor
-   * data, and the redaction boundary is upstream in the snapshot.
-   */
-  private planVisitorContext(session: PreparedSession): Record<string, unknown> {
-    const { context, dropped, clamped } = visitorMatchContext(session);
-    // Radioso's own facts are not operator-defined context variables. Counting them would make
-    // this attribute fire on every turn and report one more variable than resolved.
-    const variableCount = Object.keys(context).filter((key) => key !== CALLER_KIND_MATCH_KEY).length;
-    if (variableCount > 0 || dropped.length > 0) {
-      setTraceAttributes({
-        "chat.directive_match.visitor_context_variables": variableCount,
-        "chat.directive_match.visitor_context_dropped": dropped.length,
-        "chat.directive_match.visitor_context_clamped": clamped.length,
-      });
-    }
-    return context;
-  }
-
-  /**
    * Creates the lazy fused turn-plan handle for this turn when no pre-engine
    * bypass signal holds (active routine, pending clarification or
    * decision, or a parked routine). The handle is memoized on the session; the
@@ -884,7 +858,7 @@ export class ChatService {
   ): void {
     const handle = startTurnPlan({
       coordinator: this.turnPlanCoordinator,
-      bypass,
+      bypass: { ...bypass, itemSelection: Boolean(session.itemSelection) },
       plan: () => ({
         query: input.query,
         history: session.history,
@@ -895,7 +869,7 @@ export class ChatService {
         }, this.turnPlanInterpretationContextSettings),
         pageReadCapability: session.pageReadCapability,
         ...this.buildTurnPlanDirectiveInputs(session, input.accountId),
-        visitorContext: this.planVisitorContext(session),
+        visitorContext: plannerVisitorContext(session),
         agentId: session.agent.id,
         timeZone: session.referenceTimeZone?.timeZone,
         workspaceContext: buildAgentChatWorkspaceContext(session.agent),
@@ -974,13 +948,10 @@ export class ChatService {
   /** Internal composition seam for callers that need the persisted input/output pair. */
   async answerWithReceipt(input: ChatAnswerInput): Promise<ChatTurnReceipt> {
     return chatTurnReceipt(await this.runTurn(input, {
-      prepare: () => this.chatSessionPreparer.prepare({
+      prepare: async () => this.chatSessionPreparer.prepare({
         ...input,
-        pageReadCapability: pageReadCapabilityFromRequest(
-          input.clientContextCapabilities,
-          input.pageContext,
-        ),
-      }, { skipRetrieval: true }),
+        pageReadCapability: pageReadCapabilityFromRequest(input.clientContextCapabilities, input.pageContext),
+      }, { skipRetrieval: true, ...await resumedUserMessage(this.chatSessionPreparer, input) }),
       usageSurface: () => input.sourceChannel,
     }));
   }
@@ -990,18 +961,17 @@ export class ChatService {
    * Internal: no HTTP route reaches it, and `answer()`'s contract is unchanged.
    */
   async review(input: ChatReviewInput): Promise<ChatReviewResult> {
-    const requestMessage = await this.chatSessionPreparer.loadExistingUserMessage({
-      workspaceId: input.workspaceId,
-      conversationId: input.conversationId,
-      messageId: input.existingUserMessageId,
-    });
+    const { workspaceId, agentId, conversationId, clientContextCapabilities } = input;
+    const requestMessage = await this.chatSessionPreparer.loadExistingUserMessage({ workspaceId, conversationId, messageId: input.existingUserMessageId });
     const turnInput: ChatTurnInput = {
-      workspaceId: input.workspaceId,
-      agentId: input.agentId,
-      conversationId: input.conversationId,
+      workspaceId,
+      agentId,
+      conversationId,
       query: requestMessage.content,
       stream: false,
       executionMode: "review",
+      // What the channel the draft goes out on draws, such as Markdown tables.
+      ...(clientContextCapabilities ? { clientContextCapabilities } : {}),
     };
     const turnLanguage = createTurnLanguageReport();
     const outcome = await this.runTurn(turnInput, {
@@ -1020,19 +990,19 @@ export class ChatService {
   }
 
   /**
-   * The shared tail of every turn-ending catch block that is not a cancellation.
-   * `answer()` and `streamAnswer()` both reach here with the identical sequence;
-   * this is the one place it is written. Classifies `preferredError` (not the
-   * normalized one, which carries no `.cause` back to the original — see
-   * classifyLlmProviderFailure's own doc) before normalizing and rethrowing it.
+   * The shared tail of every turn-ending catch block that is not a cancellation, written
+   * once for `answer()` and `streamAnswer()`. Classifies the failure (not the normalized
+   * one, which carries no `.cause` back to the original — see classifyLlmProviderFailure)
+   * before normalizing and rethrowing it. A shed model call surfaces as its own `503`.
    */
   private async failTurn(
-    preferredError: unknown,
+    failure: unknown,
     input: Parameters<ChatTurnLifecycle["recordFailure"]>[0],
     session: PreparedSession | null,
     assistantMessageId: string | undefined,
     workflowPolicy: ReturnType<typeof assertInteractiveAssistantWorkflow>,
   ): Promise<never> {
+    const preferredError = surfacedTurnFailure(failure);
     const normalizedError = normalizeProviderCredentialError(preferredError);
     const providerFailure = classifyLlmProviderFailure(preferredError);
     const activationFailure = routineActivationFailureFields(preferredError);
@@ -1169,6 +1139,7 @@ export class ChatService {
           routineStateTransition: routineTurn.routineStateTransition,
           routineReporter: routineTurn.routineReporter,
           pendingDecisionTransition: routineTurn.pendingDecisionTransition,
+          consentEvents: routineTurn.consentEvents,
           ownershipHandoff,
           suspended: routineTurn.suspended,
           commitRoutineState: routineTurn.commitRoutineState,
@@ -1284,6 +1255,7 @@ export class ChatService {
           routineStateTransition: renderedTurn.routineStateTransition,
           routineReporter: renderedTurn.routineReporter,
           pendingDecisionTransition: renderedTurn.pendingDecisionTransition,
+          consentEvents: renderedTurn.consentEvents,
           suspended: renderedTurn.suspended,
           commitRoutineState: renderedTurn.commitRoutineState,
           clarificationTransition: renderedTurn.clarificationTransition ?? clarification.store?.getTransition(),
@@ -1355,6 +1327,7 @@ export class ChatService {
         routineStateTransition: renderedTurn.routineStateTransition,
         routineReporter: renderedTurn.routineReporter,
         pendingDecisionTransition: renderedTurn.pendingDecisionTransition,
+        consentEvents: renderedTurn.consentEvents,
         suspended: renderedTurn.suspended,
         commitRoutineState: renderedTurn.commitRoutineState,
         clarificationTransition: clarification.store?.getTransition(),
@@ -1401,39 +1374,7 @@ export class ChatService {
     }
   }
 
-  async *streamAnswer(input: {
-    workspaceId: string;
-    agentId?: string | null;
-    accountId?: string;
-    conversationId?: string;
-    bootstrapGreetingId?: string;
-    query: string;
-    stream: boolean;
-    userExpectedLocale?: string | null;
-    inputMetadata?: UserMessageInputMetadata;
-    metadataFilter?: Record<string, unknown>;
-    pageContext?: AssistantPageContext | null;
-    /** The IANA zone the visitor's client reports, for reading "today" in; an invalid one is ignored. */
-    visitorTimeZone?: string | null;
-  /** Edge-observed facts for this turn's first message (spec 1277); ignored for a resumed conversation. */
-  requestContext?: ConversationRequestContext | null;
-  /** FR-013 (spec 1277): client-claimed referrer of the host page; ignored for a resumed conversation. */
-  entryReferrer?: string | null;
-  /** The privacy notice version the client showed before this first message (#1545); ignored for a resumed conversation. */
-  privacyNoticeVersion?: string | null;
-  /** Unauthenticated visitor-grouping id from the verified session payload (spec 1277 decision 6); never a credential. */
-  visitorKey?: string | null;
-    clientContextCapabilities?: AssistantClientContextCapabilities;
-    sourceChannel?: string | null;
-    channelContext?: ConversationChannelContext | null;
-    chatSessionId?: string | null;
-    /** @deprecated Use chatSessionId. */
-    anonymousSessionId?: string | null;
-    sourceOrigin?: string | null;
-    verifiedCustomerId?: string | null;
-    verifiedIdentity?: Record<string, unknown> | null;
-    previewRoutineIds?: string[];
-    routineInvocation?: RoutineInvocation;
+  async *streamAnswer(input: Omit<ChatAnswerInput, "usageAttribution" | "executionMode"> & {
     /** How a newer turn on the conversation cuts this one off; `until_emission` when absent. */
     supersession?: ConversationTurnSupersession;
     /**
@@ -1496,42 +1437,13 @@ export class ChatService {
     }
   }
 
-  private async *streamAnswerWithinTrace(input: {
-    workspaceId: string;
-    agentId?: string | null;
-    accountId?: string;
-    conversationId?: string;
-    bootstrapGreetingId?: string;
-    query: string;
-    stream: boolean;
-    userExpectedLocale?: string | null;
-    inputMetadata?: UserMessageInputMetadata;
-    metadataFilter?: Record<string, unknown>;
-    pageContext?: AssistantPageContext | null;
-    /** The IANA zone the visitor's client reports, for reading "today" in; an invalid one is ignored. */
-    visitorTimeZone?: string | null;
-  /** Edge-observed facts for this turn's first message (spec 1277); ignored for a resumed conversation. */
-  requestContext?: ConversationRequestContext | null;
-  /** FR-013 (spec 1277): client-claimed referrer of the host page; ignored for a resumed conversation. */
-  entryReferrer?: string | null;
-  /** The privacy notice version the client showed before this first message (#1545); ignored for a resumed conversation. */
-  privacyNoticeVersion?: string | null;
-  /** Unauthenticated visitor-grouping id from the verified session payload (spec 1277 decision 6); never a credential. */
-  visitorKey?: string | null;
-    clientContextCapabilities?: AssistantClientContextCapabilities;
-    sourceChannel?: string | null;
-    channelContext?: ConversationChannelContext | null;
-    chatSessionId?: string | null;
-    /** @deprecated Use chatSessionId. */
-    anonymousSessionId?: string | null;
-    sourceOrigin?: string | null;
-    verifiedCustomerId?: string | null;
-    verifiedIdentity?: Record<string, unknown> | null;
-    previewRoutineIds?: string[];
-    routineInvocation?: RoutineInvocation;
-    deliveredReply?: DeliveredReplyReader;
-    signal?: AbortSignal;
-  }, coordination: TurnCoordinationState, modelCallTrace: ModelCallTraceCollector, requestReceivedAt: number, turnLanguage: TurnLanguageReport | null): AsyncIterable<ChatStreamEvent> {
+  private async *streamAnswerWithinTrace(
+    input: Parameters<ChatService["streamAnswer"]>[0],
+    coordination: TurnCoordinationState,
+    modelCallTrace: ModelCallTraceCollector,
+    requestReceivedAt: number,
+    turnLanguage: TurnLanguageReport | null,
+  ): AsyncIterable<ChatStreamEvent> {
     let firstAnswerChunkObserved = false;
     const observeFirstAnswerChunk = (
       route: "direct" | "retrieval" | "routine" | "other",
@@ -1743,6 +1655,7 @@ export class ChatService {
             routineStateTransition: routineTurn.routineStateTransition,
             routineReporter: routineTurn.routineReporter,
             pendingDecisionTransition: routineTurn.pendingDecisionTransition,
+            consentEvents: routineTurn.consentEvents,
             ownershipHandoff,
             suspended: routineTurn.suspended,
             commitRoutineState: routineTurn.commitRoutineState,
@@ -2075,6 +1988,7 @@ export class ChatService {
         routineStateTransition: coverageRoutineEffects.routineStateTransition,
         routineReporter: coverageRoutineEffects.routineReporter,
         pendingDecisionTransition: coverageRoutineEffects.pendingDecisionTransition,
+        consentEvents: coverageRoutineEffects.consentEvents,
         suspended: coverageRoutineEffects.suspended,
         commitRoutineState: coverageRoutineEffects.commitRoutineState,
         clarificationTransition: coverageRoutineEffects.clarificationTransition ?? clarification.store?.getTransition(),

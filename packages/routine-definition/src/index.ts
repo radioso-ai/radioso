@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+import { routineConsentEditingSchema, routineConsentSchema } from "./consent.js";
+import { presentBindingOf, routineStepPresentSchema } from "./presentBinding.js";
+import { routineSlotSaveToSchema } from "./saveTo.js";
+
+export * from "./consent.js";
+export * from "./presentBinding.js";
+export * from "./saveTo.js";
+export * from "./validationCodes.js";
+
 export const ROUTINE_DEFINITION_LIMITS = {
   name: 200,
   triggerDescription: 2000,
@@ -28,7 +37,8 @@ export const ROUTINE_DEFINITION_LIMITS = {
 // (a completed instance suppresses re-activation). `semantic` is reserved for a later
 // slice and currently resolves like the default at activation time.
 export const routineReentryModes = ["once_per_conversation", "always", "semantic"] as const;
-export const routineSlotTypes = ["text", "number", "boolean", "email", "date"] as const;
+// An `item` slot holds a card the visitor picked from a presenting step's results (#1763).
+export const routineSlotTypes = ["text", "number", "boolean", "email", "date", "item"] as const;
 /**
  * Whether a slot's value may leave the conversation as the visitor gave it. Authored, never
  * inferred from the slot's key or what the visitor typed. A sensitive value stays in the
@@ -44,45 +54,6 @@ export const routineFieldGuardOps = ["is_true", "is_false", "equals", "not_equal
 export const routineFieldGuardUnits = ["days", "weeks", "months", "years"] as const;
 const routineTerminalKinds = ["complete", "handoff"] as const;
 const routineCompletionExportTriggerKinds = routineTerminalKinds;
-export const routineValidationCodes = [
-  "unreachable_step",
-  "missing_terminal",
-  "dangling_action_reference",
-  "dangling_step_reference",
-  "unbounded_back_edge",
-  "missing_action_follow_up",
-  "declared_unused_slot",
-  "referenced_undeclared_slot",
-  "unregistered_action_type",
-  "unknown_skill",
-  "action_capability_denied",
-  "invalid_webhook_destination_ref",
-  "unknown_webhook_destination",
-  "attempt_limit_without_fallback",
-  "outcome_guard_on_non_tool_step",
-  "structured_guard_missing_parameter",
-  "field_guard_unknown_reference",
-  "field_guard_incompatible_type",
-  "completion_export_missing_destination",
-  "approval_step_llm_edge",
-  "approval_step_no_decision_edge",
-  "approval_step_unknown_option",
-  "approval_step_unreachable_option",
-  "unsatisfiable_required_input",
-  "input_type_mismatch",
-  "unknown_input_binding",
-  "unknown_variable_ref",
-  "unknown_context_variable",
-  "variable_name_collision",
-  "node_id_collision",
-  "exposure_tool_name_invalid",
-  "exposure_tool_name_reserved",
-  "exposure_tool_name_duplicate",
-  "exposure_tool_name_changed",
-  "exposure_requires_ungated_activation",
-  "operator_notice_skill_unavailable",
-  "operator_notice_reply_to_slot_invalid",
-] as const;
 
 export const routineIdentifierPattern = /^[A-Za-z_][A-Za-z0-9_.-]*$/u;
 const identifierPattern = routineIdentifierPattern;
@@ -195,6 +166,7 @@ export const routineStepMetadataSchema = z.object({
   inputBindings: z.record(z.string(), routineInputBindingSchema).optional(),
   outputAssignments: z.record(z.string(), routineVariableNameSchema).optional(),
   mode: routineStepModeSchema.optional(),
+  present: routineStepPresentSchema.optional(),
 }).passthrough();
 
 const routineSlotSharedFields = {
@@ -217,6 +189,8 @@ const routineSlotSchemaFor = <TDescription extends z.ZodTypeAny>(description: TD
   // compile/persist boundary and by the column default, so stored rows and published
   // snapshots authored before the field existed parse to the same shape.
   sensitivity: z.enum(routineSlotSensitivities).optional(),
+  // Optional for the same reason: absent means the value stays in the routine.
+  saveTo: routineSlotSaveToSchema.optional(),
 }).strict();
 
 export const routineSlotSchema = routineSlotSchemaFor(
@@ -471,6 +445,7 @@ const routineDefinitionDraftSchema = <
   TTransitions extends z.ZodTypeAny,
   TTerminals extends z.ZodTypeAny,
   TCompletionExport extends z.ZodTypeAny,
+  TConsent extends z.ZodTypeAny,
 >(
   name: TName,
   triggerDescription: TTriggerDescription,
@@ -479,6 +454,7 @@ const routineDefinitionDraftSchema = <
   transitions: TTransitions,
   terminals: TTerminals,
   completionExport: TCompletionExport,
+  consent: TConsent,
 ) => z.object({
   name,
   // Whether the routine may activate, mirroring `agent_skills.enabled`. Defaults to
@@ -499,6 +475,10 @@ const routineDefinitionDraftSchema = <
   // Optional with no default: absent means "not offered as a tool", and the update schema
   // below can carry an omission forward as-is because no field inside it defaults either.
   exposure: routineExposureSchema.optional(),
+  // Optional with no default, like `exposure`: absent reads as no consents, so stored rows and
+  // published snapshots from before consents parse unchanged, and an update that leaves the field
+  // out keeps the stored consents.
+  consents: z.array(consent).optional(),
 }).strict();
 
 // Fields added to the persistence draft schema must be classified as strict or
@@ -511,6 +491,7 @@ export const routineDefinitionDraftInputSchema = routineDefinitionDraftSchema(
   z.array(routineTransitionSchema).default([]),
   z.array(routineTerminalSchema).min(1),
   routineCompletionExportSchema.optional(),
+  routineConsentSchema,
 );
 
 const withoutDefault = <T extends z.ZodTypeAny>(schema: z.ZodDefault<T>): z.ZodOptional<T> =>
@@ -551,6 +532,7 @@ export const routineDefinitionDraftEditingInputSchema = routineDefinitionDraftSc
   z.array(routineTransitionEditingSchema).default([]),
   z.array(routineTerminalEditingSchema).default([]),
   createRoutineCompletionExportSchema().optional(),
+  routineConsentEditingSchema,
 );
 
 export const routineDefinitionSchema = routineDefinitionDraftInputSchema.extend({
@@ -629,7 +611,19 @@ export interface SlotCollectionStep {
   kind: RoutineStepKind;
   instruction: string;
   ordinal: number;
+  /** Read for a presenting step's `present.slot` and a tool step's `outputAssignments` only. */
+  metadata?: unknown;
 }
+
+/** The variables a tool step's outputs set (`metadata.outputAssignments` targets); none for any other step. */
+const assignedVariablesOf = (step: SlotCollectionStep): string[] => {
+  const assignments = step.kind === "tool" && typeof step.metadata === "object" && step.metadata !== null
+    ? (step.metadata as { outputAssignments?: unknown }).outputAssignments
+    : undefined;
+  return typeof assignments === "object" && assignments !== null
+    ? Object.values(assignments).filter((target): target is string => typeof target === "string")
+    : [];
+};
 
 /**
  * Which chat step collects which slots, by the single rule shared across the
@@ -637,7 +631,10 @@ export interface SlotCollectionStep {
  *
  * A slot is *collected* by the FIRST chat step (in ordinal order) that references
  * `{{slot.x}}`; a later reference is a *use* (interpolation), not a re-collection.
- * Only `chat` steps collect from the customer.
+ * Only `chat` steps collect from the customer. A slot a presenting step binds
+ * (`present.slot`) is that step's, whatever references it earlier: only a pick there fills it.
+ * A variable a tool step's outputs set (`outputAssignments`) is never collected: a chat step
+ * that references it reads the value the skill returned.
  *
  * The compiler uses this to auto-gate the collecting step and to stamp `collectsSlots`
  * metadata; the population analysis uses it to decide which step *produces* a variable;
@@ -651,25 +648,26 @@ export interface SlotCollectionStep {
 export const collectedSlotsByStep = (
   steps: readonly SlotCollectionStep[],
 ): ReadonlyMap<string, string[]> => {
-  const sortedSteps = [...steps].sort((left, right) => left.ordinal - right.ordinal);
+  const chatSteps = [...steps].sort((left, right) => left.ordinal - right.ordinal).filter((step) => step.kind === "chat");
+  const assigned = new Set(steps.flatMap(assignedVariablesOf));
+  const boundSlotOf = (step: SlotCollectionStep): string[] => {
+    const bound = presentBindingOf(step)?.slot;
+    return bound ? [bound] : [];
+  };
   const firstReferencerByKey = new Map<string, string>();
-  for (const step of sortedSteps) {
-    if (step.kind !== "chat") {
-      continue;
-    }
-    for (const key of collectSlotKeys(step.instruction)) {
-      if (!firstReferencerByKey.has(key)) {
-        firstReferencerByKey.set(key, step.stableStepId);
-      }
+  const claims = [
+    ...chatSteps.flatMap((step) => boundSlotOf(step).map((slot) => [slot, step.stableStepId] as const)),
+    ...chatSteps.flatMap((step) => collectSlotKeys(step.instruction).map((slot) => [slot, step.stableStepId] as const)),
+  ].filter(([slot]) => !assigned.has(slot));
+  for (const [slot, stepId] of claims) {
+    if (!firstReferencerByKey.has(slot)) {
+      firstReferencerByKey.set(slot, stepId);
     }
   }
 
   const collectedByStep = new Map<string, string[]>();
-  for (const step of sortedSteps) {
-    if (step.kind !== "chat") {
-      continue;
-    }
-    const collected = collectSlotKeys(step.instruction).filter(
+  for (const step of chatSteps) {
+    const collected = [...new Set([...boundSlotOf(step), ...collectSlotKeys(step.instruction)])].filter(
       (key) => firstReferencerByKey.get(key) === step.stableStepId,
     );
     if (collected.length > 0) {
@@ -715,14 +713,23 @@ export const endingNotifiesOperators = (terminal: {
  * enum so a transport cannot confuse the two kinds of finding, and so the contract test pinning
  * `routineValidationCodes` to the OpenAPI enum never has to carry one of these.
  */
-export const routineAdvisoryCodes = ["operator_notice_reply_to_unset", "sensitive_slot_unbound_skill_input"] as const;
+export const routineAdvisoryCodes = [
+  "operator_notice_reply_to_unset",
+  "sensitive_slot_unbound_skill_input",
+  "mutable_slot_not_correctable",
+  "ending_tells_no_one",
+] as const;
 export type RoutineAdvisoryCode = typeof routineAdvisoryCodes[number];
 
 export interface RoutineAdvisory {
   readonly code: RoutineAdvisoryCode;
   readonly location: string;
-  readonly stableStepId: string;
-  /** `sensitive_slot_unbound_skill_input`: the sensitive field the skill's input reads. */
+  /** The step or ending the advisory is about; absent on one about a field (`mutable_slot_not_correctable`). */
+  readonly stableStepId?: string;
+  /**
+   * `sensitive_slot_unbound_skill_input`: the sensitive field the skill's input reads.
+   * `mutable_slot_not_correctable`: the field marked editable after completion.
+   */
   readonly slotKey?: string;
   /** `sensitive_slot_unbound_skill_input`: the skill the step runs. */
   readonly skillName?: string;
@@ -730,6 +737,13 @@ export interface RoutineAdvisory {
 
 /** The input keys each skill reads from a step's arguments, by skill name. */
 export type RoutineSkillInputKeys = Readonly<Record<string, readonly string[]>>;
+
+/** What the agent's skill catalog tells {@link routineAdvisories} about the skills a routine's steps run. */
+export interface RoutineAdvisoryCatalog {
+  readonly skillInputKeys?: RoutineSkillInputKeys;
+  /** Skills that only read the agent's documents, such as a search: a step running one passes nothing on (#1820). */
+  readonly retrievalSkillNames?: readonly string[];
+}
 
 /**
  * A skill step with no input bindings hands the skill the routine's values by key, a sensitive
@@ -759,9 +773,82 @@ const unboundSensitiveSkillInputAdvisories = (
 interface RoutineAdvisoryStep {
   readonly stableStepId: string;
   readonly kind: RoutineStepKind;
+  /** Where the step sits; the lowest is where the routine starts. */
+  readonly ordinal?: number;
   readonly toolRef?: string | null;
   readonly metadata?: { readonly inputBindings?: Readonly<Record<string, unknown>> } | null;
 }
+
+interface RoutineAdvisoryTerminal {
+  readonly stableStepId: string;
+  readonly kind: RoutineTerminalKind;
+  // Only presence and `replyToSlot` are read, so an editing draft's partial notice qualifies too.
+  readonly operatorNotice?: Readonly<Partial<RoutineOperatorNotice>>;
+}
+
+// Partial, since a pre-parse draft leaves fields to Zod's defaults: off, no kinds, no destination.
+type RoutineAdvisoryCompletionExport = Readonly<Partial<Pick<RoutineCompletionExport, "enabled" | "triggerKinds" | "destinationRef">>>;
+
+/** Step kinds that hand the routine's values to someone outside the conversation when they run. */
+const stepKindsThatSendValues: ReadonlySet<RoutineStepKind> = new Set(["tool", "action", "approval"]);
+
+/**
+ * Whether ending here sends what the routine collected outside the conversation: the ending
+ * notifies operators (see {@link endingNotifiesOperators}), or the completion export fires on
+ * its kind. A run that ended this way, or ran a tool, action, or approval step on its way, can
+ * take no correction afterwards, since a changed value would reach none of those (#1714). The
+ * engine's `completedRunSentValues` applies the same rule to a finished run; a parity test in
+ * the backend keeps the two in step.
+ */
+export const endingSendsCollectedValues = (
+  terminal: Pick<RoutineAdvisoryTerminal, "kind" | "operatorNotice">,
+  completionExport?: RoutineAdvisoryCompletionExport | null,
+): boolean =>
+  endingNotifiesOperators(terminal) ||
+  (completionExport?.enabled === true &&
+    (completionExport.destinationRef ?? "").trim().length > 0 &&
+    (completionExport.triggerKinds ?? []).includes(terminal.kind));
+
+/**
+ * The endings that send nothing which some way through the routine reaches without passing a step
+ * that sends, in terminal order; null when the routine has no step to start from. Every exit
+ * counts, whatever its condition, so an exit no run takes can still put an ending here. A step
+ * `passesNothingOn` names, such as a search, is walked through as if it sent nothing.
+ */
+const quietlyReachedEndings = (
+  steps: ReadonlyArray<RoutineAdvisoryStep>,
+  transitions: ReadonlyArray<{ readonly fromStep: string; readonly toRef: string }>,
+  terminals: ReadonlyArray<RoutineAdvisoryTerminal>,
+  completionExport: RoutineAdvisoryCompletionExport | null | undefined,
+  passesNothingOn: (step: RoutineAdvisoryStep) => boolean = () => false,
+): RoutineAdvisoryTerminal[] | null => {
+  const first = [...steps].sort((left, right) => (left.ordinal ?? 0) - (right.ordinal ?? 0))[0];
+  if (!first) {
+    return null;
+  }
+  const stepsById = new Map(steps.map((step) => [step.stableStepId, step]));
+  const terminalIds = new Set(terminals.map((terminal) => terminal.stableStepId));
+  const reached = new Set([first.stableStepId]);
+  const queue = [first.stableStepId];
+  for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+    const step = stepsById.get(id);
+    if (terminalIds.has(id) || !step || (stepKindsThatSendValues.has(step.kind) && !passesNothingOn(step))) continue;
+    for (const transition of transitions) {
+      if (transition.fromStep === id && !reached.has(transition.toRef)) {
+        reached.add(transition.toRef);
+        queue.push(transition.toRef);
+      }
+    }
+  }
+  return terminals.filter((terminal) => reached.has(terminal.stableStepId) && !endingSendsCollectedValues(terminal, completionExport));
+};
+
+/**
+ * Whether some way through the routine reaches an ending that sends nothing without passing a
+ * step that sends: the only kind of run a visitor's change can still reach after it ends.
+ */
+const routineCanEndQuietly = (quietEndings: RoutineAdvisoryTerminal[] | null): boolean =>
+  quietEndings === null || quietEndings.length > 0;
 
 /**
  * Non-blocking findings; none affects compile, validation, or publish. The input is narrow so a
@@ -775,16 +862,32 @@ interface RoutineAdvisoryStep {
  * - `sensitive_slot_unbound_skill_input`: a skill step with no input bindings whose skill reads
  *   an input keyed like a sensitive field, which it receives as `[redacted]`. Reported only when
  *   the caller supplies `skillInputKeys`.
+ * - `mutable_slot_not_correctable`: a field marked editable after completion on a routine that
+ *   can't end without sending what it collected — every way through it passes a tool, action,
+ *   or approval step or reaches an ending that notifies, hands off, or exports — so no change
+ *   the visitor makes after it ends is ever taken. Reported only when the caller supplies the
+ *   routine's `steps` and `transitions`. `completionExport` in `options` is the export the routine
+ *   runs with when it differs from the one on the definition.
+ * - `ending_tells_no_one`: an ending that sends nothing which some way through reaches without a
+ *   tool, action, or approval step (#1820), a tool step running one of `retrievalSkillNames` in
+ *   `options` excepted. Nobody outside the chat hears of a run that ends there, so its reply
+ *   promises no follow-up; one that should needs a notice. Reported only when the caller supplies
+ *   the routine's `steps` and `transitions`.
  */
 export const routineAdvisories = (definition: {
-  readonly slots: ReadonlyArray<{ readonly key: string; readonly type: RoutineSlotType; readonly sensitivity?: RoutineSlotSensitivity }>;
-  readonly steps?: ReadonlyArray<RoutineAdvisoryStep>;
-  readonly terminals: ReadonlyArray<{
-    readonly stableStepId: string;
-    readonly kind: RoutineTerminalKind;
-    readonly operatorNotice?: { readonly replyToSlot?: string };
+  readonly slots: ReadonlyArray<{
+    readonly key: string;
+    readonly type: RoutineSlotType;
+    readonly sensitivity?: RoutineSlotSensitivity;
+    readonly mutable?: boolean;
   }>;
-}, options: { readonly skillInputKeys?: RoutineSkillInputKeys } = {}): RoutineAdvisory[] => {
+  readonly steps?: ReadonlyArray<RoutineAdvisoryStep>;
+  readonly transitions?: ReadonlyArray<{ readonly fromStep: string; readonly toRef: string }>;
+  readonly terminals: ReadonlyArray<RoutineAdvisoryTerminal>;
+  readonly completionExport?: RoutineAdvisoryCompletionExport | null;
+}, options: RoutineAdvisoryCatalog & {
+  readonly completionExport?: RoutineAdvisoryCompletionExport | null;
+} = {}): RoutineAdvisory[] => {
   const advisories: RoutineAdvisory[] = [];
   if (definition.slots.some((slot) => slot.type === "email" && slot.sensitivity !== "sensitive")) {
     for (const terminal of definition.terminals) {
@@ -800,11 +903,34 @@ export const routineAdvisories = (definition: {
     const sensitiveKeys = new Set(definition.slots.filter((slot) => slot.sensitivity === "sensitive").map((slot) => slot.key));
     advisories.push(...unboundSensitiveSkillInputAdvisories(definition.steps ?? [], sensitiveKeys, options.skillInputKeys));
   }
+  const completionExport = options.completionExport !== undefined ? options.completionExport : definition.completionExport;
+  const quietEndings = definition.steps && definition.transitions
+    ? quietlyReachedEndings(definition.steps, definition.transitions, definition.terminals, completionExport)
+    : undefined;
+  // For the reply, a search passes nothing on; for a correction it still counts as sending (#1714).
+  const retrievalSkills = new Set(options.retrievalSkillNames ?? []);
+  const endingsTellingNoOne = definition.steps && definition.transitions
+    ? quietlyReachedEndings(definition.steps, definition.transitions, definition.terminals, completionExport,
+      (step) => step.kind === "tool" && !!step.toolRef && retrievalSkills.has(step.toolRef))
+    : undefined;
+  const mutableKeys = definition.slots.filter((slot) => slot.mutable === true).map((slot) => slot.key);
+  if (mutableKeys.length > 0 && quietEndings !== undefined && !routineCanEndQuietly(quietEndings)) {
+    advisories.push(...mutableKeys.map((key): RoutineAdvisory => ({
+      code: "mutable_slot_not_correctable",
+      location: `slot:${key}.mutable`,
+      slotKey: key,
+    })));
+  }
+  advisories.push(...(endingsTellingNoOne ?? []).map((terminal): RoutineAdvisory => ({
+    code: "ending_tells_no_one",
+    location: `step:${terminal.stableStepId}.operatorNotice`,
+    stableStepId: terminal.stableStepId,
+  })));
   return advisories;
 };
-export type RoutineValidationCode = typeof routineValidationCodes[number];
 export type RoutineCompletionExportTriggerKind = typeof routineCompletionExportTriggerKinds[number];
 export type RoutineInputBinding = z.infer<typeof routineInputBindingSchema>;
+export type RoutineSlotSaveTo = z.infer<typeof routineSlotSaveToSchema>;
 export type RoutineStepMode = z.infer<typeof routineStepModeSchema>;
 export type RoutineStepMetadata = z.infer<typeof routineStepMetadataSchema>;
 export type RoutineCompletionExport = z.infer<typeof routineCompletionExportSchema>;

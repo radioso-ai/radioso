@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AbuseControlPolicy } from "../../../src/modules/security/contracts/abuseControl.js";
 import { admittedAbuseControlDecision } from "../../support/fakes.js";
 import {
+  AUDIENCE_PULSE_SHARE_CREATE_RATE_LIMIT,
   AudiencePulseRefreshRateLimiter,
   type AudiencePulseRefreshRateLimiterDependencies,
 } from "../../../src/modules/audiencePulse/infra/audiencePulseRefreshRateLimiter.js";
@@ -54,6 +55,29 @@ describe("Audience Pulse refresh rate limiter", () => {
         scope: "audience_pulse.refresh",
         subjectKey: "account-1:workspace-1",
       },
+    }]);
+  });
+
+  it("budgets share creation separately: ten links an hour per account and workspace", async () => {
+    const enforced: AbuseControlPolicy[] = [];
+    const limiter = new AudiencePulseRefreshRateLimiter({
+      abuseControlService: {
+        async enforce(input: AbuseControlPolicy) {
+          enforced.push(input);
+          return admittedAbuseControlDecision();
+        },
+      },
+      auditService: { async record() {} },
+      policy: AUDIENCE_PULSE_SHARE_CREATE_RATE_LIMIT,
+    });
+
+    await limiter.enforce({ accountId: "account-1", workspaceId: "workspace-1" });
+
+    expect(enforced).toEqual([{
+      scope: "audience_pulse.share_create",
+      subjectKey: "account-1:workspace-1",
+      limit: 10,
+      windowMs: 60 * 60 * 1000,
     }]);
   });
 });

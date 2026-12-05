@@ -5,7 +5,7 @@ import type { ModelInferencePipeline } from "../../../../shared/infra/llm/modelI
 import { renderPromptTemplate } from "../../../../shared/infra/prompts/promptLoader.js";
 import type { AppLogger } from "../../../../shared/observability/logger.js";
 import type { ConversationRepositoryPort } from "../../../../db/repositories/conversationRepository.js";
-import type { MessageRecord, MessageRepositoryPort } from "../../../../db/repositories/messageRepository.js";
+import type { MessageRecord, MessageRepositoryPort } from "../../../../shared/domain/messageRecord.js";
 import type {
   ConversationSummaryRecord,
   ConversationSummaryStore,

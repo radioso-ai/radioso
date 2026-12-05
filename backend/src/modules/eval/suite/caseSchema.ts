@@ -1,9 +1,11 @@
 import { z } from "zod";
 
 import type { InternalAgentConfig } from "../../agents/public.js";
-import type {
-  AssistantClientContextCapabilities,
-  AssistantPageContext,
+import {
+  pageReadCapabilitySchema,
+  replyBlocksCapabilitySchema,
+  type AssistantClientContextCapabilities,
+  type AssistantPageContext,
 } from "../../chat/contracts/index.js";
 import { renderRoutineInvocation } from "../../routines/public.js";
 import type { TurnExecutionMode } from "../../../shared/domain/turnExecutionMode.js";
@@ -84,7 +86,7 @@ export type VoiceEvalChatScriptEvent =
   | { type: "chunk"; text: string }
   | {
       type: "done";
-      handoff?: { reason: "routine_handoff" | "routine_stuck" | "retrieval_miss"; collectedSlotCount: number };
+      handoff?: { reason: "routine_handoff" | "routine_stuck" | "routine_consent_declined" | "retrieval_miss"; collectedSlotCount: number };
     }
   | { type: "stall" };
 
@@ -122,13 +124,8 @@ const pageContextSchema = z.object({
   content: z.string().trim().max(6000).nullable().optional(),
 });
 const clientContextCapabilitiesSchema = z.object({
-  "page.read": z.object({
-    available: z.boolean(),
-    mode: z.enum(["metadata", "content"]).nullable(),
-    supportedOperations: z
-      .array(z.enum(["metadata", "lookup", "summarize"]))
-      .max(3),
-  }).optional(),
+  "page.read": pageReadCapabilitySchema.optional(),
+  "reply.blocks": replyBlocksCapabilitySchema.optional(),
 });
 
 /**
@@ -136,6 +133,12 @@ const clientContextCapabilitiesSchema = z.object({
  * trace assertions). The TS `SuiteAssertion` union is authoritative for authoring; this
  * schema validates loaded/contributed data and catches drift in tests.
  */
+const passageExpectationShape = {
+  documentId: z.string().min(1),
+  passage: z.string().min(1),
+  k: z.number().int().positive(),
+};
+
 const suiteAssertionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("retrieval_includes_document"), documentId: z.string().min(1) }),
   z.object({ type: z.literal("retrieval_excludes_document"), documentId: z.string().min(1) }),
@@ -151,6 +154,7 @@ const suiteAssertionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("turn_skips_skill"), skillName: z.string().min(1) }),
   z.object({ type: z.literal("turn_activates_routine"), routineId: z.string().min(1) }),
   z.object({ type: z.literal("routine_step_reached"), routineId: z.string().min(1), stepId: z.string().min(1) }),
+  z.object({ type: z.literal("routine_skill_status"), routineId: z.string().min(1), stepId: z.string().min(1), status: z.string().min(1) }),
   z.object({ type: z.literal("routine_slots_filled"), routineId: z.string().min(1), slotKeys: z.array(z.string().min(1)).min(1) }),
   z.object({ type: z.literal("routine_slots_unfilled"), routineId: z.string().min(1), slotKeys: z.array(z.string().min(1)).min(1) }),
   z.object({ type: z.literal("routine_slots_returned"), routineId: z.string().min(1), slotKeys: z.array(z.string().min(1)).min(1) }),
@@ -162,6 +166,7 @@ const suiteAssertionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("turn_persists_no_reply") }),
   z.object({ type: z.literal("turn_reply_source"), source: z.enum(["turn_planning", "composer"]) }),
   z.object({ type: z.literal("turn_directive_committed"), directive: z.string().min(1) }),
+  z.object({ type: z.literal("turn_queries_exclude"), term: z.string().min(1) }),
   z.object({ type: z.literal("voice_bridge_emitted"), expected: z.boolean(), deterministicOnly: z.boolean().optional() }),
   z.object({ type: z.literal("voice_turn_limit_reached"), expected: z.boolean(), deterministicOnly: z.boolean().optional() }),
   z.object({
@@ -169,6 +174,23 @@ const suiteAssertionSchema = z.discriminatedUnion("type", [
     kind: z.enum(["continue", "callback_requested"]),
     deterministicOnly: z.boolean().optional(),
   }),
+  z.object({
+    type: z.literal("reply_block"),
+    layout: z.enum(["carousel", "grid", "list"]).optional(),
+    minItems: z.number().int().positive().optional(),
+    itemsFromEvidence: z.boolean().optional(),
+    itemsFromRecords: z.array(z.object({ title: z.string().min(1), link: z.string().url().optional() })).min(1).optional(),
+  }),
+  z.object({ type: z.literal("no_reply_block") }),
+  z.object({ type: z.literal("reply_block_without_pictures") }),
+  z.object({ type: z.literal("answer_excludes_image_url") }),
+  z.object({ type: z.literal("retrieval_lexical_top_k_includes_passage"), ...passageExpectationShape }),
+  z.object({
+    type: z.literal("retrieval_lexical_full_matches_exclude_passage"),
+    documentId: passageExpectationShape.documentId,
+    passage: passageExpectationShape.passage,
+  }),
+  z.object({ type: z.literal("retrieval_answer_top_k_includes_passage"), ...passageExpectationShape }),
 ]);
 
 const voiceEvalChatScriptEventSchema = z.discriminatedUnion("type", [
@@ -177,7 +199,7 @@ const voiceEvalChatScriptEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("done"),
     handoff: z.object({
-      reason: z.enum(["routine_handoff", "routine_stuck", "retrieval_miss"]),
+      reason: z.enum(["routine_handoff", "routine_stuck", "routine_consent_declined", "retrieval_miss"]),
       collectedSlotCount: z.number().int().nonnegative(),
     }).optional(),
   }),

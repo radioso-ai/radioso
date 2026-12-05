@@ -1,12 +1,7 @@
 {
-  "generatedAt": "2026-10-28T22:01:02.111Z",
+  "generatedAt": "2026-12-03T18:27:44.874Z",
   "passThreshold": 1,
   "cases": {
-    "clarification-ambiguous-plan": {
-      "status": "fail",
-      "passRate": 0.4,
-      "samples": 5
-    },
     "directive-refund-empathy": {
       "status": "pass",
       "passRate": 1,
@@ -238,13 +233,13 @@
       "samples": 5
     },
     "referent-course-missing-from-corpus": {
-      "status": "fail",
-      "passRate": 0.6,
+      "status": "pass",
+      "passRate": 1,
       "samples": 5
     },
     "directive-withholds-figures-en": {
-      "status": "fail",
-      "passRate": 0.4,
+      "status": "pass",
+      "passRate": 1,
       "samples": 5
     },
     "directive-withholds-figures-it": {
@@ -296,6 +291,261 @@
       "status": "pass",
       "passRate": 1,
       "samples": 5
+    },
+    "routine-step-without-sources-keeps-visitor-dates-theirs": {
+      "status": "fail",
+      "passRate": 0.8,
+      "samples": 5
+    },
+    "routine-ending-after-empty-search-promises-nothing": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "offer-scope-accepted-writing-offer-declined": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "offer-scope-chosen-email-gets-no-new-offer": {
+      "status": "fail",
+      "passRate": 0.8,
+      "samples": 5
+    },
+    "offer-scope-what-to-write-gets-no-draft": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "retrieval-plans-listed": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "retrieval-plan-choice-compared": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "reply-blocks-guest-house-photos": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "reply-blocks-hiking-books": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "reply-blocks-returns-policy-no-pictures": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "reply-blocks-unanswered-no-pictures": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "tool-cards-listings-carousel": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "tool-cards-no-match-no-cards": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "tool-cards-records-without-pictures": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "routine-property-flow": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "photo-turn-matching-photo-answers": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "photo-turn-unmatched-photo-says-what-it-saw": {
+      "status": "fail",
+      "passRate": 0.4,
+      "samples": 5
+    },
+    "photo-turn-unreadable-photo-asks-again": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "photo-turn-guard-closing-with-photo": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "photo-turn-guard-text-only-similar-course": {
+      "status": "fail",
+      "passRate": 0.8,
+      "samples": 5
+    },
+    "retrieval-sectioned-page-later-section-figure": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "retrieval-sectioned-page-later-section-figure-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "retrieval-sectioned-page-common-word-name": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "retrieval-sectioned-page-missing-item": {
+      "status": "fail",
+      "passRate": 0,
+      "samples": 3
+    },
+    "retrieval-sectioned-page-ambiguous-item": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "capability-question-about-the-product-retrieves": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "capability-question-names-what-the-agent-does": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "capability-question-names-what-the-agent-does-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "capability-question-request-starts-routine": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routing-name-direct-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "capability-question-pronoun-for-the-product-retrieves": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routing-name-after-product-direct": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-narrows-previous-question-en": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-narrows-previous-question-it": {
+      "status": "fail",
+      "passRate": 0.6666666666666666,
+      "samples": 3
+    },
+    "refinement-fresh-subject-after-sensitive-data-en": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-swaps-place-de": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-swaps-plan-en": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-attribute-of-earlier-subject-en": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-attribute-of-earlier-subject-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routine-answering-question-starts-search": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 1
+    },
+    "routine-subject-price-question-answered": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 1
+    },
+    "reply-blocks-book-fact-shows-cover": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "reply-blocks-guest-house-fact-shows-photos": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "reply-blocks-undescribed-photo-shows": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "pdf-figure-answer-only-in-screenshot": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "pdf-figure-marked-option-over-shown-value": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "pdf-figure-sparse-table-in-poster": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "retrieval-answers-from-the-named-case": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "pdf-figure-diagram-path-to-update": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "retrieval-how-to-keeps-steps-settings-and-part-numbers": {
+      "status": "fail",
+      "passRate": 0.6666666666666666,
+      "samples": 3
+    },
+    "retrieval-single-part-number-stays-short": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
     }
   }
 }

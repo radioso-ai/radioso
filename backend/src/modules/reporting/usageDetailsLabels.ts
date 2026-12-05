@@ -2,6 +2,7 @@ import type { UsageOperation, UsageOperationAttribution } from "./contracts/inde
 
 const knownLabels = new Map<string, string>([
   ["documents:document_enrichment", "Metadata generation"],
+  ["documents:document_page_read", "PDF page reading"],
   ["agent_wizard:analyze_website", "Agent setup"],
   ["agents:draft_directive", "Draft directive"],
   ["agents:directive_coherence", "Directive coherence"],
@@ -20,6 +21,7 @@ const contextPrefix = (input: {
   conversationSourceChannel?: string | null;
 }): string | null => {
   if (input.surface === "eval") return "Evaluation";
+  if (input.surface === "test_execution") return "Test chat";
   if (input.conversationSourceChannel === "authenticated_chat") return "Test chat";
   if (input.conversationSourceChannel === "workbench_replay") return "Workbench replay";
   return null;

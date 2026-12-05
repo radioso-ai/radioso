@@ -143,7 +143,7 @@ The long versions: [Conversational directives](./docs/architecture/conversationa
 
 ## Talking to your agent
 
-Five ways in: the web app, the REST API, the TypeScript SDK, an MCP client, and the website embed.
+Six ways in: the web app, the REST API, the TypeScript SDK, an MCP client, an [A2A client](https://docs.radioso.ai/guides/a2a-converse), and the website embed.
 
 **Choose the credential for the job.** Personal tokens carry the issuing user's live workspace membership and expire within 90 days. Service accounts are stable workspace identities for CI and unattended workloads; create them under **Settings → API access**, and give each credential an expiry of at most 365 days. Their credentials authorize eligible role-aware workspace APIs.
 
@@ -224,15 +224,15 @@ The package has no stdio MCP entrypoint. Hosted clients require a public HTTPS d
 
 ### Website embed
 
-One script tag, pasted on any page of an approved origin, opens a Radioso-hosted chat iframe — no backend work on the host site, and origin policy stays under your control. The widget, theming, and origin approval are part of the open-source build; Enterprise Edition adds human-contact routing on top. The **Web chat** page under an agent's Channels section holds both placements — public link and website widget — with each public-launch credential's status and last use; rotation stops new sessions on the old value immediately. Public-launch credentials are separate from personal and service API credentials. See the [website embed quickstart](https://docs.radioso.ai/quickstarts/website-embed).
+One script tag, pasted on any page of an approved origin, opens a Radioso-hosted chat iframe — no backend work on the host site, and origin policy stays under your control. The widget, its theming, origin approval, and handing a conversation to a person are all part of the open-source build. Enterprise Edition (`ee/`) holds what Radioso needs to run as a cloud service for many separate organizations: organization creation, plans and billing, usage limits, managed models, Google sign-in, and a staff console. The **Web chat** page under an agent's Channels section holds both placements — public link and website widget — with each public-launch credential's status and last use; rotation stops new sessions on the old value immediately. Public-launch credentials are separate from personal and service API credentials. See the [website embed quickstart](https://docs.radioso.ai/quickstarts/website-embed), [Customize the website widget](https://docs.radioso.ai/guides/customize-the-widget) for colors, position, the welcome message, and suggested questions, and [Install the widget on a site builder](https://docs.radioso.ai/guides/install-on-site-builders) for Wix, Shopify, Webflow, Squarespace, WordPress, and Google Tag Manager.
 
 ## Configuration and operations
 
 Short version here; every link goes to the full reference.
 
 - **Models and keys.** Workspaces store their own provider keys (encrypted with `CONNECTOR_ENCRYPTION_KEY`) and pick a model per capability — chat, rewrite, rerank — with no restart. Resolution at chat time is agent override → workspace preference → environment default. [Settings API →](https://docs.radioso.ai/api/settings)
-- **Ingestion.** Uploads create durable Postgres jobs first; chunking, parsing, and embedding run in a background worker. Optional metadata extraction classifies each document against a workspace-defined type catalog and writes typed tags that per-agent retrieval rules can filter and boost on. [Document metadata →](https://docs.radioso.ai/guides/document-metadata) · [Document processing →](https://docs.radioso.ai/operators/document-processing)
-- **Website crawler.** `POST /api/v1/document/crawl` crawls a site with the bundled provider and publishes pages through the normal ingestion pipeline. It identifies as `RadiosoCrawler/1.0` and records `401`/`403`/`429` responses as failed pages rather than ingesting them. [Website crawler →](./docs/website-crawler.md)
+- **Ingestion.** Uploads create durable Postgres jobs first; chunking, parsing, and embedding run in a background worker. Optional metadata extraction classifies each document against a workspace-defined type catalog and writes typed tags that per-agent retrieval rules can filter and boost on. PDF pages with a screenshot, a diagram, or a ruled table are read with the workspace's chat model, so an agent can answer from a highlighted setting or a table cell; it is on by default and each page read counts 0.3 of a conversation. [Document metadata →](https://docs.radioso.ai/guides/document-metadata) · [Document processing →](https://docs.radioso.ai/operators/document-processing)
+- **Website crawler.** `POST /api/v1/document/crawl` crawls a site with the bundled provider and publishes pages through the normal ingestion pipeline. It identifies as `RadiosoCrawler/1.0` and records `401`/`403`/`429` responses as failed pages rather than ingesting them. A website source can keep itself up to date: set **Keep up to date** to daily or weekly (`PUT /api/v1/document/sources/{sourceId}/recrawl-cadence`) and the document worker recrawls it with its saved settings, holding a large batch of vanished pages for you to remove or keep instead of deleting them. [Website crawler →](./docs/website-crawler.md)
 - **Deployment.** Backend, frontend, and workers are separate services; the backend migrates the database on startup. Worker dispatch polls by default, with Cloud Tasks and AMQP drivers for push; rate limits and reverse-proxy hops are environment-tuned. [Deployment →](https://docs.radioso.ai/operators/deployment) · [Self-hosting operations →](https://docs.radioso.ai/operators/self-hosting-operations)
 - **Observability.** Runtime flags, `/metrics`, and optional PostHog or Sentry sinks. [Observability →](./docs/oss-saas-observability.md)
 - **Authenticated LLM request limits.** Assistant chat and retrieval answer/search share a durable operator-configured limit. Browser sessions are scoped by account and workspace; personal and service credentials receive separate credential-specific buckets. [Deployment →](https://docs.radioso.ai/operators/deployment)
@@ -258,9 +258,10 @@ Found a security vulnerability? Report it privately — see [SECURITY.md](./SECU
 
 ## License
 
-Radioso is dual-licensed:
+Radioso is licensed in three parts:
 
 - The open-source edition is licensed under the [Apache License, Version 2.0](./LICENSE).
 - The files under [`ee/`](./ee) are Radioso Enterprise Edition, commercial source-available software governed by [`ee/LICENSE`](./ee/LICENSE), and are **not** covered by Apache 2.0. We are happy for everyone to run Radioso for business and personal purposes; `ee/` holds the features and setups we need to run Radioso as a cloud service, and using them requires a commercial license. Contact us for inquiries!
+- The files under [`packages/n8n-nodes-radioso/`](./packages/n8n-nodes-radioso) are the n8n community node, licensed under the [MIT License](./packages/n8n-nodes-radioso/LICENSE), which n8n requires of verified community nodes.
 
-See [NOTICE](./NOTICE) for attribution and the Enterprise Edition.
+See [NOTICE](./NOTICE) for attribution and these carve-outs.

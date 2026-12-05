@@ -21,7 +21,7 @@ const baseUsage = (
     capacity: 1000,
     grace: { limit: 100, borrowed: 0 },
     level: 'ok',
-    byKind: { conversation: 400, copilot: 0, test_run: 0, pulse_report: 0 },
+    byKind: { conversation: 400, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 },
     ...overrides,
   },
 })

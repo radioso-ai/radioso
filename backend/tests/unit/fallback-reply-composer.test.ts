@@ -42,7 +42,7 @@ describe("scope-neutral interpretation prompt contract", () => {
     const fusedRequest = buildTurnPlanningPrompt({
         query: "sqrt(5)",
         history: [],
-        routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0 }],
+        routineCandidates: [{ routineId: "book-call", title: "Book a call", triggerSummary: "wants a call", priority: 0, slotLines: [] }],
         directiveCandidates: [{ name: "refund-tone", condition: "when the customer asks for a refund" }],
         today: "2026-10-21",
     });
@@ -59,6 +59,9 @@ describe("scope-neutral interpretation prompt contract", () => {
       expect(prompt).toContain("Retrieval evidence decides whether the assistant has support");
       expect(prompt).toContain("definition_lookup: identification or one discrete fact or attribute about a named entity");
       expect(prompt).toContain("policy_answer: a procedural, compliance, eligibility, or support-policy question");
+      // A how-to or "which setting for which case" question is procedural, so its answer is laid
+      // out one line per step or case (the policy_answer shape's procedure layout).
+      expect(prompt).toContain("including how to install, set up, or configure something and which setting applies to which case");
       expect(prompt).toContain("Do not use policy_answer merely because the assistant has a behavioral directive about the topic");
       expect(prompt).toContain("semanticQuery must be a concise, self-contained retrieval formulation, not conversational wording");
       expect(prompt).toContain("After resolving a follow-up to a concrete subject, use the specialized shape that fits the resolved request");

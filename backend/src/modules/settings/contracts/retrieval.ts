@@ -7,6 +7,7 @@ export {
   defaultRetrievalSettings,
   getNormalizedMetadataConditions,
   inferMetadataValueType,
+  isDefaultRewriteInstructions,
   metadataRuleCombinators,
   metadataRuleEffects,
   metadataRuleOperators,

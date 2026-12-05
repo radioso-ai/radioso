@@ -9,11 +9,13 @@ import {
   PendingDecisionRepository,
   type PendingDecisionCreateInput,
 } from "../../../src/db/repositories/pendingDecisionRepository.js";
-import { WorkspaceRepository, type WorkspaceRecord } from "../../../src/db/repositories/workspaceRepository.js";
+import { WorkspaceRepository } from "../../../src/db/repositories/workspaceRepository.js";
+import type { WorkspaceRecord } from "../../../src/modules/settings/contracts/workspaceRecord.js";
 import { ConversationActivityRepository } from "../../../src/db/repositories/conversationActivityRepository.js";
 import { PostgresAssistantTurnPersistence } from "../../../src/modules/chat/infra/postgresAssistantTurnPersistence.js";
 import { Database } from "../../../src/shared/infra/database.js";
 import { runAllTestMigrations } from "../../support/databaseMigrations.js";
+import { postgresWorkspaceEventRecorder } from "../../../src/db/repositories/workspaceEventLogRepository.js";
 
 const integrationDatabaseUrl = process.env.INTEGRATION_DATABASE_URL;
 
@@ -98,9 +100,9 @@ describeIfDatabase("pending decision assistant-turn commit fence", () => {
     await runAllTestMigrations(database);
     accounts = new AccountRepository(database.kysely);
     workspaces = new WorkspaceRepository(database.kysely);
-    conversations = new ConversationRepository(database.kysely);
+    conversations = new ConversationRepository(database.kysely, postgresWorkspaceEventRecorder);
     pendingDecisions = new PendingDecisionRepository(database.kysely);
-    persistence = new PostgresAssistantTurnPersistence(database.kysely, new ConversationActivityRepository(database.kysely), 60_000);
+    persistence = new PostgresAssistantTurnPersistence(database.kysely, new ConversationActivityRepository(database.kysely), postgresWorkspaceEventRecorder, 60_000);
   });
 
   afterAll(async () => {

@@ -3,6 +3,8 @@ import {
   type CopilotAgentPort,
   type CopilotAgentSkillsPort,
   type CopilotOperatorNoticeDestinationsPort,
+  type CopilotNotificationDeliveriesPort,
+  type CopilotEventSubscriptionsPort,
   type CopilotConversationHistoryPort,
   type CopilotAgentTurnProbePort,
   type CopilotDocumentSearchPort,
@@ -22,6 +24,7 @@ import {
   type CopilotSkillCapabilityTargetsPort,
   type CopilotAudiencePulsePort,
   type CopilotContextVariablesPort,
+  type ConversationAttributeCopilotToolDependencies,
   type CopilotWorkspaceSettingsPort,
   type CopilotProductDocsPort,
   type CopilotEmailChannelPort,
@@ -53,7 +56,8 @@ import type { CopilotDocumentAuthoringPort, CopilotDocumentSummary, CopilotWorks
 import type { CopilotWorkspaceSettingPort } from "../../modules/operatorCopilot/contracts/workspaceSettingAuthoring.js";
 import type { PlatformSettingsService } from "../../modules/settings/composition.js";
 import { websiteCrawlerCopilotPrimitives } from "../../modules/websiteCrawler/public.js";
-import type { CopilotToolContribution, CopilotToolDescriptor } from "../../modules/operatorCopilot/public.js";
+import type { CopilotProposalAdapterContribution, CopilotProposalTargetTypeSet, CopilotToolContribution, CopilotToolDescriptor } from "../../modules/operatorCopilot/public.js";
+import { createContributedProposalToolContributions } from "../../modules/operatorCopilot/tools/contributedProposals.js";
 import { copilotApplicationPrimitiveRegistry, resolveCopilotToolContributions } from "../../modules/operatorCopilot/public.js";
 import type { CopilotRepositoryPort } from "../../modules/operatorCopilot/public.js";
 import type { CopilotAuditPort } from "../../modules/operatorCopilot/public.js";
@@ -63,7 +67,7 @@ import { assertOperatorMcpToolSchemas } from "../../modules/operatorCopilot/mcpT
 import { assertOperatorMcpOperationIdentities } from "../../modules/operatorCopilot/operatorMcpDisposition.js";
 import { createOpenApiDocument } from "../http/openapi/openApiDocument.js";
 import { operationPermissionRequirements } from "../http/openapi/operationPermissionRequirements.js";
-import { agentCopilotPrimitives } from "../../modules/agents/public.js";
+import { agentCopilotPrimitives, type AgentContextVariableUsersReader } from "../../modules/agents/public.js";
 import { agentWizardCopilotPrimitives } from "../../modules/agentWizard/public.js";
 import { agentSkillsCopilotPrimitives } from "../../modules/agentSkills/public.js";
 import { chatCopilotPrimitives } from "../../modules/chat/public.js";
@@ -76,7 +80,7 @@ import { productDocsCopilotPrimitives } from "../../modules/productDocs/public.j
 import { privacyCopilotPrimitives } from "../../modules/privacy/public.js";
 import { settingsCopilotPrimitives } from "../../modules/settings/public.js";
 import { contextVariableCopilotPrimitives } from "../../modules/context-variables/public.js";
-import type { WorkspaceRepositoryPort } from "../../db/repositories/workspaceRepository.js";
+import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
 import type { VoiceRecordingAvailabilityPort } from "../../modules/voiceChannel/public.js";
 
 /** Composition assembles module-owned reader contributions; it owns no tool behavior. */
@@ -179,7 +183,11 @@ export const createCopilotToolCatalog = (deps: {
   readonly agentSkillsService: CopilotAgentSkillsPort;
   readonly skillCapabilityRegistry: CopilotSkillCapabilityTargetsPort;
   readonly operatorNoticeDestinations: CopilotOperatorNoticeDestinationsPort;
+  readonly notificationDeliveries: CopilotNotificationDeliveriesPort;
+  readonly eventSubscriptions: CopilotEventSubscriptionsPort;
   readonly contextVariables: CopilotContextVariablesPort;
+  readonly contextVariableUsers: AgentContextVariableUsersReader;
+  readonly conversationAttributeEdits: ConversationAttributeCopilotToolDependencies["conversationAttributeEdits"];
   readonly workspaceSettings: CopilotWorkspaceSettingsPort;
   readonly workspaceSetupState: CopilotWorkspaceSetupStatePort;
   /** Null when the deployment has no email provider. */
@@ -215,6 +223,13 @@ export const createCopilotToolCatalog = (deps: {
    * duplicate-name rejection, and dashboard handoffs apply to them with no special case.
    */
   readonly toolContributions?: ReadonlyArray<CopilotToolContribution>;
+  /**
+   * Proposal adapters contributed by application modules. Ray builds a propose tool for each and
+   * merges it with the contributed tools, so the same governance holds it to its declared identities.
+   */
+  readonly proposalContributions?: ReadonlyArray<CopilotProposalAdapterContribution>;
+  /** The deployment's assembled target types, which `proposal_detail` reads. */
+  readonly proposalTargetTypes?: CopilotProposalTargetTypeSet;
 }): ReadonlyArray<CopilotToolDescriptor> => {
   const firstPartyDescriptors = createCopilotToolDescriptors(deps);
   const publicOperationIds = new Set(Object.values(createOpenApiDocument().paths ?? {})
@@ -242,7 +257,10 @@ export const createCopilotToolCatalog = (deps: {
   // Running it over the merged catalog would report every contributed descriptor as ungoverned and
   // force this repository to enumerate identities it does not own.
   assertCopilotCapabilityProvenanceRegistry(firstPartyDescriptors);
-  const contributed = resolveCopilotToolContributions(deps.toolContributions ?? [], {
+  const contributed = resolveCopilotToolContributions([
+    ...(deps.toolContributions ?? []),
+    ...createContributedProposalToolContributions(deps.proposalContributions ?? [], deps),
+  ], {
     operationIds: publicOperationIds,
     applicationPrimitiveIds: new Set(Object.keys(copilotApplicationPrimitiveRegistry)),
   });

@@ -1,6 +1,13 @@
 import type { Router } from "express";
 import type { QueryResultRow } from "pg";
-import type { ConversationChannelContext, ReplyDraft, ReplyOutcome, ReviewTurnFacts } from "@radioso/conversation-contract";
+import type {
+  ConversationChannelContext,
+  ReplyBlock,
+  ReplyBlockLayout,
+  ReplyDraft,
+  ReplyOutcome,
+  ReviewTurnFacts,
+} from "@radioso/conversation-contract";
 import type { ConfigFieldDefinition } from "./configSchema.js";
 
 /**
@@ -57,6 +64,9 @@ export interface ConnectorRespondInput {
   executionMode: ConnectorTurnExecutionMode;
   /** The most earlier messages the turn reads as conversation history. */
   historyWindow: { maxMessages: number };
+  /** The Markdown the channel the reply goes out on draws; without it, every Markdown the host writes. */
+  // Message-queue impact: synchronous host port only; no AMQP or worker payload changes.
+  replyMarkdown?: ConnectorReplyMarkdownCapability;
 }
 
 /**
@@ -83,7 +93,87 @@ export type ConnectorTurnResult =
   /** A person owns the conversation, so no turn ran. */
   | { kind: "human_owned"; conversationId: string; ownershipVersion: number };
 
+/**
+ * A photo the customer sent on the channel. `key` names it for the connector (for WhatsApp, the
+ * message id) and comes back on its receipt.
+ *
+ * It is the photo's `bytes` as the channel delivered them: the host reads the type from the bytes,
+ * re-encodes the photo and reads it with the agent's chat model, and a connector never judges
+ * whether the bytes are an image. Or it is the `receipt` an earlier attempt at the same message got
+ * for the same photo, so a retry neither downloads, reads nor pays for it again; the host uses the
+ * stored photo while it is unclaimed, and refuses with `visitor_images_stale` when it is not.
+ */
+export type ConnectorInboundImage =
+  | { key: string; bytes: Uint8Array; receipt?: undefined }
+  | { key: string; receipt: string; bytes?: undefined };
+
+/** A photo the host stored for a turn, and the receipt that names it for a retry. The receipt is opaque. */
+export interface ConnectorStoredImage {
+  key: string;
+  receipt: string;
+}
+
+/** What one turn may carry in photos. */
+export interface ConnectorImageAllowance {
+  /** The most photos `answer` takes in one turn. */
+  maxImages: number;
+}
+
+/**
+ * The reply blocks a connector's channel draws, as it declares them on a turn: each block kind,
+ * with the layouts it draws. `buttonLabels` says the channel has no copy of its own for buttons,
+ * so the reply writes their labels (`ReplyBlock.buttonLabels`). Declaring it offers cards only
+ * where the agent shows them; a reply carries no blocks otherwise.
+ */
+export interface ConnectorReplyBlocksCapability {
+  item_list?: { layouts: readonly ReplyBlockLayout[]; buttonLabels?: boolean };
+}
+
+/**
+ * The Markdown a connector's channel draws in a reply's text, as it declares it on a turn.
+ * `tables: false` says the channel shows a table's pipes as text, so a reply gives the rows a table
+ * would hold as lines instead. A channel that declares nothing gets tables.
+ */
+export interface ConnectorReplyMarkdownCapability {
+  tables: boolean;
+}
+
+/** A card the customer picked, by the ids of the reply that showed it (`ConnectorReplyBlocks`). */
+export interface ConnectorItemSelection {
+  messageId: string;
+  blockId: string;
+  itemKey: string;
+}
+
+/**
+ * Who the customer is, as the channel's provider attests it: the key the host keeps person-level
+ * values under for this channel, read only on this channel. The host binds each connector to the
+ * kind of key it may attest, and ignores a key from a connector it binds none to. The host never
+ * logs it.
+ */
+export interface ConnectorPersonKey {
+  id: string;
+}
+
+/** The blocks a reply carries, and the id of the message that stored them, which a pick names. */
+export interface ConnectorReplyBlocks {
+  messageId: string;
+  blocks: readonly ReplyBlock[];
+}
+
 export interface ConnectorChatPort {
+  /**
+   * Whether a turn on this conversation (a new one when `conversationId` is omitted) reads photos
+   * now, and how many: the agent that answers it has photos on and its chat model reads them.
+   * Null when it reads none. A connector asks before it downloads a photo, and treats photos as
+   * messages it does not support when the answer is null.
+   */
+  // Message-queue impact: synchronous host port only; no AMQP or worker payload changes.
+  imageAllowance(input: {
+    workspaceId: string;
+    agentId?: string;
+    conversationId?: string;
+  }): Promise<ConnectorImageAllowance | null>;
   /**
    * Records the customer's message, and the human ownership asked for, in one unit of work. Runs
    * no turn and reserves no usage.
@@ -105,9 +195,69 @@ export interface ConnectorChatPort {
     sourceChannel?: string | null;
     // Message-queue impact: synchronous connector chat port only; no AMQP or worker payload changes.
     channelContext?: ConversationChannelContext | null;
+    /**
+     * The person the message is from, when the channel's provider attests it. The turn reads the
+     * values kept for that person, and a routine saves its person values to them. Without it, or
+     * with one the host cannot read, the turn runs with no person key on this channel.
+     */
+    // Message-queue impact: synchronous connector chat port only; no AMQP or worker payload changes.
+    personKey?: ConnectorPersonKey;
+    /**
+     * The photos the customer sent with this message, at most `imageAllowance().maxImages`.
+     * `query` is what they typed with them and may be empty. The host stores and reads each photo,
+     * runs the turn on the text and the readings, and keeps the photos with the conversation. A
+     * photo it cannot use is left out. When none is usable and `query` is empty, the turn is
+     * refused with an error whose `code` is `visitor_images_unusable`, and when the agent stops
+     * taking photos between `imageAllowance` and the turn, with `visitor_images_unavailable`
+     * (409); a connector treats those messages as ones it does not support. A receipt the host
+     * cannot use is refused with `visitor_images_stale` (409); the connector sends the photos'
+     * bytes instead. Every other refusal (`usage_limit_exceeded`, and `visitor_image_busy` (503)
+     * when the host is decoding other photos) is the error a text turn would raise, so a connector
+     * retries it as it retries a text turn.
+     */
+    images?: readonly ConnectorInboundImage[];
+    /**
+     * Called with the photos the host has just stored, before the turn runs and even when the turn
+     * then fails: the connector keeps the receipts with the message and sends them back on a retry.
+     * Photos stored before another photo's upload failed are reported too.
+     */
+    onImagesStored?: (stored: readonly ConnectorStoredImage[]) => Promise<void>;
+    /**
+     * Called with the conversation's id as soon as the host has stored the customer's message in it,
+     * before the turn runs and even when the turn then fails: a connector records what it keeps
+     * about the conversation here, so readers find it from the first turn on. A rejection fails the
+     * turn.
+     */
+    // Message-queue impact: synchronous connector chat port only; no AMQP or worker payload changes.
+    onMessageStored?: (stored: { conversationId: string; messageId: string }) => Promise<void>;
+    /**
+     * The message `onMessageStored` reported for an earlier attempt of this same turn, which then
+     * failed, in `conversationId`. The turn answers that message instead of storing the text again,
+     * so a retry leaves one message. Only a text turn can resume: a turn with `images` or a `selection` is refused with a 400.
+     */
+    // Message-queue impact: synchronous connector chat port only; no AMQP or worker payload changes.
+    resumeMessageId?: string;
+    /** The reply blocks the channel draws; without it, a reply carries none. */
+    // Message-queue impact: synchronous connector chat port only; no AMQP or worker payload changes.
+    replyBlocks?: ConnectorReplyBlocksCapability;
+    /** The Markdown the channel draws in a reply's text; without it, every Markdown the host writes. */
+    // Message-queue impact: synchronous connector chat port only; no AMQP or worker payload changes.
+    replyMarkdown?: ConnectorReplyMarkdownCapability;
+    /**
+     * A card the customer picked from an earlier reply in `conversationId`, sent alone, with no
+     * images. The host reads the item from the block stored on that reply, never from the
+     * connector, exactly as the web chat's pick, and runs the turn on it; `query` is the card's
+     * title. A pick that names no card the conversation can pick (a reply from another
+     * conversation, another card of a reply already picked from) is refused, as the web chat
+     * refuses it, with an error whose `code` is `connector_pick_refused` (409): nothing is stored
+     * and no turn runs, and a connector treats the tap as a message it does not support.
+     */
+    selection?: ConnectorItemSelection;
   }): Promise<{
     conversationId: string;
     answer: string;
+    /** The reply's blocks, when the channel declared `replyBlocks` and the reply carries any. */
+    replyBlocks?: ConnectorReplyBlocks;
     /**
      * The turn's typed result. `no_context` is an in-remit content gap a connector may
      * escalate; `out_of_scope` is a correct decline for a request outside the agent's
@@ -116,6 +266,14 @@ export interface ConnectorChatPort {
      */
     outcome: ConnectorChatOutcome;
   }>;
+  /**
+   * Waits, up to `withinMs`, until every picture the blocks of reply `messageId` show is stored and
+   * served at its address, copying at once the ones that are still waiting (a skill's pictures are
+   * copied after the reply is written). True when they all are. A connector whose provider fetches
+   * a card's picture by its address when the cards are sent asks before it sends them.
+   */
+  // Message-queue impact: synchronous host port only; no AMQP or worker payload changes.
+  awaitReplyPictures(input: { workspaceId: string; messageId: string; withinMs: number }): Promise<boolean>;
 }
 
 export interface ConnectorStatePort {
@@ -149,7 +307,14 @@ export interface ConnectorPublicHttpPort {
 export interface ConnectorSourceDescriptor {
   externalId: string;
   name: string;
+  /**
+   * Merged over the stored config at the top level on every ingest, delete, and
+   * `ensureSource`: keys you supply win; keys you omit, including settings an
+   * operator set on the source, are kept. A nested value you supply replaces
+   * the stored one as a whole.
+   */
   config?: Record<string, unknown>;
+  /** Merged over the stored metadata the same way as `config`. */
   metadata?: Record<string, unknown>;
 }
 
@@ -199,6 +364,13 @@ export type ConnectorIngestContentFormat = "text" | "html";
  */
 export type ConnectorIndexedFieldValue = string | number | boolean;
 
+/** A picture of an ingested item, by its absolute http(s) address. */
+export interface ConnectorIngestImage {
+  url: string;
+  /** What the picture shows, as the source describes it; empty when it does not. */
+  alt?: string;
+}
+
 /**
  * Document ingestion port exposed to connectors. Encapsulates the full ingest
  * pipeline (sanitization, externalDocumentId upsert, queueing, audit, analytics,
@@ -230,6 +402,14 @@ export interface ConnectorIngestionPort {
      * only into a source that still exists and rejects otherwise.
      */
     source?: ConnectorSourceDescriptor | ConnectorSourceReference;
+    /**
+     * Pictures of the item itself, such as a post's featured image, by
+     * address. Radioso fetches each through its public-network policy and
+     * keeps a re-encoded copy an agent can show with an answer about the item.
+     * Absent leaves the document's images as they are; an empty list says the
+     * item has none.
+     */
+    images?: ConnectorIngestImage[];
   }): Promise<{ documentId: string; status: string }>;
 
   /**
@@ -249,6 +429,8 @@ export interface ConnectorIngestionPort {
    * Upsert the document source row for a connector channel without ingesting
    * any documents. Used by connector lifecycle hooks (e.g. onEnable) so the
    * Sources view reflects the wired channel before the first document arrives.
+   * On an existing source the descriptor's `config` and `metadata` merge over
+   * the stored ones, so a re-run keeps settings an operator set on the source.
    */
   ensureSource(input: {
     workspaceId: string;

@@ -7,6 +7,8 @@ interface AppErrorOptions {
    * misconfiguration or a rejected platform credential — those ARE faults.
    */
   isExpectedOutcome?: boolean;
+  /** The failure this AppError stands for, kept so error reporting can name it. */
+  cause?: unknown;
 }
 
 export class AppError extends Error {
@@ -16,7 +18,7 @@ export class AppError extends Error {
   readonly isExpectedOutcome: boolean;
 
   constructor(statusCode: number, code: string, message: string, details?: unknown, options?: AppErrorOptions) {
-    super(message);
+    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
     this.name = "AppError";
     this.statusCode = statusCode;
     this.code = code;
@@ -79,6 +81,17 @@ export const isReportableFault = (error: unknown): boolean => {
   return error.statusCode >= 500;
 };
 
+/**
+ * A request body that declared JSON and did not parse. It answers exactly as `badRequest` does; the
+ * type lets a protocol that names its own parse error (A2A's JSON-RPC binding) recognise it.
+ */
+export class RequestBodyParseError extends AppError {
+  constructor() {
+    super(400, "bad_request", "Invalid JSON request body");
+    this.name = "RequestBodyParseError";
+  }
+}
+
 export const badRequest = (message: string, details?: unknown): AppError =>
   new AppError(400, "bad_request", message, details);
 
@@ -103,5 +116,5 @@ export const tooManyRequests = (message: string, details?: unknown): AppError =>
 export const usageLimitExceeded = (message: string, details?: unknown): AppError =>
   new AppError(429, "usage_limit_exceeded", message, details);
 
-export const serviceUnavailable = (message: string, details?: unknown): AppError =>
-  new AppError(503, "service_unavailable", message, details);
+export const serviceUnavailable = (message: string, details?: unknown, options?: AppErrorOptions): AppError =>
+  new AppError(503, "service_unavailable", message, details, options);

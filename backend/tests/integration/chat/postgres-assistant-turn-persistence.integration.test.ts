@@ -6,7 +6,8 @@ import { AccountRepository } from "../../../src/db/repositories/accountRepositor
 import { ConversationRepository, type ConversationRecord } from "../../../src/db/repositories/conversationRepository.js";
 import { ConversationOwnershipRepository } from "../../../src/db/repositories/conversationOwnershipRepository.js";
 import { RoutineStateRepository } from "../../../src/db/repositories/routineStateRepository.js";
-import { WorkspaceRepository, type WorkspaceRecord } from "../../../src/db/repositories/workspaceRepository.js";
+import { WorkspaceRepository } from "../../../src/db/repositories/workspaceRepository.js";
+import type { WorkspaceRecord } from "../../../src/modules/settings/contracts/workspaceRecord.js";
 import { ConversationActivityRepository } from "../../../src/db/repositories/conversationActivityRepository.js";
 import { MessageRepository } from "../../../src/db/repositories/messageRepository.js";
 import { PostgresAssistantTurnPersistence } from "../../../src/modules/chat/infra/postgresAssistantTurnPersistence.js";
@@ -16,6 +17,7 @@ import { DefaultBackgroundJobQueue, type BackgroundJobWakePort } from "../../../
 import { projectVisitorRequestFacts, resolveContextForTurn } from "../../../src/modules/context-variables/public.js";
 import { Database } from "../../../src/shared/infra/database.js";
 import { runAllTestMigrations } from "../../support/databaseMigrations.js";
+import { postgresWorkspaceEventRecorder } from "../../../src/db/repositories/workspaceEventLogRepository.js";
 
 const integrationDatabaseUrl = process.env.INTEGRATION_DATABASE_URL;
 
@@ -85,8 +87,8 @@ describeIfDatabase("PostgresAssistantTurnPersistence Kysely integration", () => 
     await runAllTestMigrations(database);
     accounts = new AccountRepository(database.kysely);
     workspaces = new WorkspaceRepository(database.kysely);
-    conversations = new ConversationRepository(database.kysely);
-    persistence = new PostgresAssistantTurnPersistence(database.kysely, new ConversationActivityRepository(database.kysely), 60_000);
+    conversations = new ConversationRepository(database.kysely, postgresWorkspaceEventRecorder);
+    persistence = new PostgresAssistantTurnPersistence(database.kysely, new ConversationActivityRepository(database.kysely), postgresWorkspaceEventRecorder, 60_000);
   });
 
   afterAll(async () => {
@@ -460,7 +462,7 @@ describeIfDatabase("PostgresAssistantTurnPersistence Kysely integration", () => 
     const assistantMessageId = randomUUID();
     const failing = new PostgresAssistantTurnPersistence(database.kysely, {
       record: async () => { throw new Error("activity unavailable"); },
-    }, 60_000);
+    }, postgresWorkspaceEventRecorder, 60_000);
 
     await expect(failing.completeAssistantTurn({
       workspaceId: workspace.id,
@@ -971,7 +973,7 @@ describeIfDatabase("PostgresAssistantTurnPersistence Kysely integration", () => 
         calls.push(`requestDrain:${row.status}`);
       },
     };
-    const persistenceWithPush = new PostgresAssistantTurnPersistence(database.kysely, new ConversationActivityRepository(database.kysely), 60_000, undefined, actionDrainDispatcher);
+    const persistenceWithPush = new PostgresAssistantTurnPersistence(database.kysely, new ConversationActivityRepository(database.kysely), postgresWorkspaceEventRecorder, 60_000, undefined, actionDrainDispatcher);
 
     await persistenceWithPush.completeAssistantTurn({
       workspaceId: workspace.id,
@@ -1006,7 +1008,7 @@ describeIfDatabase("PostgresAssistantTurnPersistence Kysely integration", () => 
     const assistantMessageId = randomUUID();
     const requestDrain = { called: 0 };
     const actionDrainDispatcher = { requestDrain: async () => { requestDrain.called += 1; } };
-    const persistenceWithPush = new PostgresAssistantTurnPersistence(database.kysely, new ConversationActivityRepository(database.kysely), 60_000, undefined, actionDrainDispatcher);
+    const persistenceWithPush = new PostgresAssistantTurnPersistence(database.kysely, new ConversationActivityRepository(database.kysely), postgresWorkspaceEventRecorder, 60_000, undefined, actionDrainDispatcher);
 
     await persistenceWithPush.completeAssistantTurn({
       workspaceId: workspace.id,
@@ -1037,7 +1039,7 @@ describeIfDatabase("PostgresAssistantTurnPersistence Kysely integration", () => 
         throw new Error("cloud tasks unreachable");
       },
     };
-    const persistenceWithPush = new PostgresAssistantTurnPersistence(database.kysely, new ConversationActivityRepository(database.kysely), 60_000, undefined, actionDrainDispatcher);
+    const persistenceWithPush = new PostgresAssistantTurnPersistence(database.kysely, new ConversationActivityRepository(database.kysely), postgresWorkspaceEventRecorder, 60_000, undefined, actionDrainDispatcher);
 
     const { message } = await persistenceWithPush.completeAssistantTurn({
       workspaceId: workspace.id,
@@ -1170,7 +1172,7 @@ describeIfDatabase("PostgresAssistantTurnPersistence Kysely integration", () => 
       new PostgresAssistantTurnPersistence(
         database.kysely,
         new ConversationActivityRepository(database.kysely),
-        60_000,
+        postgresWorkspaceEventRecorder, 60_000,
         undefined,
         undefined,
         undefined,
@@ -1195,7 +1197,7 @@ describeIfDatabase("PostgresAssistantTurnPersistence Kysely integration", () => 
         payload: { workspaceId: workspace.id, conversationId: conversation.id },
       }]);
       expect(wake).not.toHaveBeenCalled();
-      receipt.wakeBackgroundJobs?.();
+      receipt.afterCommit?.();
       expect(wake).toHaveBeenCalledOnce();
     });
 
@@ -1226,7 +1228,7 @@ describeIfDatabase("PostgresAssistantTurnPersistence Kysely integration", () => 
       }
 
       expect(await summaryJobsFor(conversation.id)).toHaveLength(1);
-      expect(receipts.map((receipt) => receipt.wakeBackgroundJobs !== undefined)).toEqual([true, false]);
+      expect(receipts.map((receipt) => receipt.afterCommit !== undefined)).toEqual([true, false]);
     });
 
     it("in a caller's transaction, leaves the wake to the caller, whose commit makes the job visible", async () => {
@@ -1247,7 +1249,7 @@ describeIfDatabase("PostgresAssistantTurnPersistence Kysely integration", () => 
       expect(visibleBeforeCommit).toEqual([]);
       expect(wake).not.toHaveBeenCalled();
       expect(await summaryJobsFor(conversation.id)).toHaveLength(1);
-      receipt.wakeBackgroundJobs?.();
+      receipt.afterCommit?.();
       expect(wake).toHaveBeenCalledOnce();
     });
   });

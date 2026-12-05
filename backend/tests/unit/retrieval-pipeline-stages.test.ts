@@ -15,6 +15,8 @@ import { MetadataRuleScoringService } from "../../src/modules/retrieval/services
 import { ContextSelectionStageService } from "../../src/modules/retrieval/services/contextSelectionStage.js";
 import { RerankService } from "../../src/modules/retrieval/services/rerankService.js";
 import { PromptContextSelectorService } from "../../src/modules/retrieval/services/promptContextSelectorService.js";
+import { selectRetrievalAnswerShape } from "../../src/modules/retrieval/services/retrievalShapeResolver.js";
+import type { RetrievalQueryShape } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
 import type { TemporalCandidateRetrievalPort } from "../../src/modules/retrieval/domain/temporal/temporalCandidateRetrieval.js";
 import type { RetrievedChunk } from "../../src/modules/retrieval/domain/vectorSearch.js";
 import { RETRIEVAL_BEHAVIOR } from "../../src/shared/domain/behaviorConfig.js";
@@ -22,6 +24,7 @@ import {
   buildCandidatePreparationTraceAttributes,
   buildCandidateRetrievalTraceAttributes,
   buildContextSelectionTraceAttributes,
+  buildPromptAssemblyTraceAttributes,
   buildQueryInterpretationTraceAttributes,
   buildRetrievalPipelineTraceAttributes,
 } from "../../src/modules/retrieval/services/retrievalPipelineStages.js";
@@ -203,6 +206,7 @@ describe("retrieval pipeline stages", () => {
         responseIdentity: null,
         responseLanguage: "English",
         responseBehavior: { citationDisplayEnabled: true },
+        spokenReply: true,
       },
       settings: {
         workspaceId: "workspace-1",
@@ -247,7 +251,78 @@ describe("retrieval pipeline stages", () => {
 
     expect(calls[0]?.settings.responseLanguage).toBe("English");
     expect(calls[0]?.settings.responseLanguagePolicy).toBe("match_user_question");
+    expect(calls[0]?.answerLayout).toBe("spoken");
+    expect(result.answerLayout).toBe("spoken");
     expect(result.responseSettings.responseLanguagePolicy).toBe("match_user_question");
+  });
+
+  it("lays the answer out from the selected shape, the reader's channel, and for listening when the caller hears it", () => {
+    const calls: Array<Parameters<PromptBuilder["build"]>[0]> = [];
+    const promptBuilder = {
+      build(input: Parameters<PromptBuilder["build"]>[0]) {
+        calls.push(input);
+        return { systemPrompt: "system", prompt: "prompt", citations: [] };
+      },
+    } as unknown as PromptBuilder;
+    const stage = new PromptAssemblyStageService(promptBuilder);
+    const query = "How do I fit the relay module on a retrofit?";
+    const assemble = (queryShape: RetrievalQueryShape | undefined, spokenReply: boolean, markdownTables?: boolean) => {
+      const rewrittenQuery = {
+        originalQuery: query,
+        rewrittenQuery: query,
+        effectiveQuery: query,
+        semanticQuery: query,
+        lexicalQuery: query,
+        responseLanguagePolicy: "match_user_question" as const,
+        rewriteApplied: false,
+        retrievalEligible: true,
+        status: "skipped" as const,
+        confidence: 1,
+        ...(queryShape
+          ? {
+              structuredResult: {
+                rewrittenQuery: query,
+                queryShape,
+                turnKind: "fresh_subject" as const,
+                relatedEntities: [],
+                unresolved: false,
+                confidence: 1,
+              },
+            }
+          : {}),
+      };
+      return stage.execute({
+        request: {
+          workspaceId: "workspace-1",
+          query,
+          history: [],
+          responseIdentity: null,
+          spokenReply,
+          ...(markdownTables === undefined ? {} : { markdownTables }),
+        },
+        settings: { customInstruction: "", suggestedQuestionsEnabled: false, suggestedQuestionsCount: 0 },
+        rewrittenQuery,
+        ...(queryShape ? { shapeSelection: selectRetrievalAnswerShape({ query, rewrittenQuery }) } : {}),
+        activeQuery: query,
+        promptHistory: [],
+        contexts: [],
+      } as never);
+    };
+
+    expect(assemble("policy_answer", false).answerLayout).toBe("procedure");
+    expect(calls.at(-1)?.answerLayout).toBe("procedure");
+    expect(assemble("definition_lookup", false).answerLayout).toBe("written");
+    expect(calls.at(-1)?.answerLayout).toBe("written");
+    expect(assemble(undefined, false).answerLayout).toBe("written");
+    expect(assemble("policy_answer", true).answerLayout).toBe("spoken");
+    expect(calls.at(-1)?.answerLayout).toBe("spoken");
+    // A channel that draws no tables gets a procedure's table rows as lines.
+    expect(assemble("policy_answer", false, false).answerLayout).toBe("procedure_without_tables");
+    expect(calls.at(-1)?.answerLayout).toBe("procedure_without_tables");
+    expect(assemble("policy_answer", false, true).answerLayout).toBe("procedure");
+    expect(buildPromptAssemblyTraceAttributes(assemble("policy_answer", false))).toMatchObject({
+      "retrieval.assembly.answer_layout": "procedure",
+    });
   });
 
   it("applies documentScope at candidate preparation before rerank inputs are built", async () => {
@@ -863,6 +938,7 @@ describe("retrieval pipeline stages", () => {
       normalizedCandidates: new Array(4).fill({}),
       mergedCandidates: new Array(5).fill({}),
       scoredCandidates: new Array(6).fill({}),
+      semanticBestLiftedCount: 2,
       appliedConstraints: new Array(7).fill({}),
       candidateFallbackApplied: true,
     };
@@ -870,6 +946,7 @@ describe("retrieval pipeline stages", () => {
       "retrieval.candidates.normalized.count": 4,
       "retrieval.candidates.merged.count": 5,
       "retrieval.candidates.scored.count": 6,
+      "retrieval.candidates.semantic_best_lifted.count": 2,
       "retrieval.constraint.count": 7,
       "retrieval.candidate_fallback.applied": true,
     });
@@ -2228,6 +2305,7 @@ describe("retrieval pipeline stages", () => {
       contexts: [],
       systemPrompt: "system prompt",
       prompt: "prompt",
+      answerLayout: "written",
       citations: [],
       responseSettings: {
         citationDisplayEnabled: true,

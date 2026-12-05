@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 
-import { assertCandidateSnapshotIsRunnable, DEFAULT_AGENT_LOCALE_FALLBACK, equalScopedAuthoringSnapshots, parseAgentRevisionSnapshot, type AgentDraft, type AgentRevision, type AgentRevisionRepositoryPort, type AgentRevisionSnapshot, type AgentRevisionState, type PublicationResult } from "../../modules/agents/public.js";
+import { assertCandidateSnapshotIsRunnable, DEFAULT_AGENT_LOCALE_FALLBACK, equalScopedAuthoringSnapshots, parseAgentRevisionSnapshot, type AgentContextVariableUsersReader, type AgentDraft, type AgentRevision, type AgentRevisionRepositoryPort, type AgentRevisionSnapshot, type AgentRevisionState, type PublicationResult } from "../../modules/agents/public.js";
 import { AgentSkillRepository } from "../../modules/agentSkills/repository.js";
+import { resolveAvailableContextVariables, type AvailableContextVariable } from "../../modules/context-variables/public.js";
 import { currentTimestamp, toSanitizedJsonb, transactionAdvisoryLock } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { Db, DB } from "../../shared/infra/kysely/types.js";
 import { agentRevisionLockKey } from "./agentDraftMutation.js";
+import { contextVariableColumns, mapContextVariableRow, type ContextVariableRow } from "./contextVariableRepository.js";
 
 const mapRevision = (row: {
   id: string;
@@ -47,6 +49,28 @@ const liveAgentDefaultLocale = async (
 };
 
 /**
+ * The attributes a candidate's own enablements keep, by their definitions as they are now: what a
+ * routine field's save target (#1884) is checked against at release, read on the release's
+ * transaction. A release whose routines save nothing has nothing to check, and reads nothing.
+ */
+const saveTargetAttributes = async (
+  trx: Transaction<DB>,
+  workspaceId: string,
+  snapshot: AgentRevisionSnapshot,
+): Promise<ReadonlyMap<string, AvailableContextVariable>> => {
+  if (!snapshot.routines.some((routine) => routine.slots.some((slot) => slot.saveTo))) return new Map();
+  const enabled = snapshot.contextVariableEnablements.filter((enablement) => enablement.enabled);
+  const rows = enabled.length === 0
+    ? []
+    : await trx.selectFrom("context_variables").select(contextVariableColumns)
+      .where("workspace_id", "=", workspaceId)
+      .where("id", "in", enabled.map((enablement) => enablement.variableId))
+      .execute();
+  const variables = new Map(rows.map((row) => [row.id, mapContextVariableRow(row as ContextVariableRow)]));
+  return resolveAvailableContextVariables(enabled.map((enablement) => ({ ...enablement, variable: variables.get(enablement.variableId) })));
+};
+
+/**
  * The snapshot calling agents currently see, read on the same transaction as the candidate or
  * publish check so a concurrent publish cannot slip a different baseline in between. `null`
  * when the agent has never published. The revision gate freezes routine tool names against it.
@@ -72,8 +96,34 @@ const liveAgentSkillsSnapshot = (
 ): Promise<AgentRevisionSnapshot["agentSkills"]> =>
   new AgentSkillRepository(trx).listByAgent(workspaceId, agentId);
 
-export class AgentRevisionRepository implements AgentRevisionRepositoryPort {
+export class AgentRevisionRepository implements AgentRevisionRepositoryPort, AgentContextVariableUsersReader {
   constructor(private readonly db: Db) {}
+  /**
+   * One read over every agent's draft and published snapshot. The containment test is the
+   * snapshot schema's own shape (`contextVariableEnablements[].variableId`, `.enabled`), owned here.
+   */
+  async listContextVariableUsers(input: { workspaceId: string; variableId: string; limit: number }): ReturnType<AgentContextVariableUsersReader["listContextVariableUsers"]> {
+    const enabled = JSON.stringify([{ variableId: input.variableId, enabled: true }]);
+    const rows = await this.db.selectFrom("agents as a")
+      .leftJoin("agent_drafts as d", (join) => join.onRef("d.agent_id", "=", "a.id").onRef("d.workspace_id", "=", "a.workspace_id"))
+      .leftJoin("agent_revisions as r", (join) => join.onRef("r.id", "=", "a.published_revision_id").onRef("r.agent_id", "=", "a.id").onRef("r.workspace_id", "=", "a.workspace_id"))
+      .select([
+        "a.id as id", "a.name as name",
+        sql<boolean>`coalesce(d.snapshot -> 'contextVariableEnablements' @> ${enabled}::jsonb, false)`.as("in_draft"),
+        sql<boolean>`coalesce(r.snapshot -> 'contextVariableEnablements' @> ${enabled}::jsonb, false)`.as("in_published"),
+      ])
+      .where("a.workspace_id", "=", input.workspaceId)
+      .where(sql<boolean>`(d.snapshot -> 'contextVariableEnablements' @> ${enabled}::jsonb OR r.snapshot -> 'contextVariableEnablements' @> ${enabled}::jsonb)`)
+      .orderBy("a.name").orderBy("a.id")
+      .limit(input.limit + 1)
+      .execute();
+    return {
+      users: rows.slice(0, input.limit).map((row) => ({
+        agentId: row.id, agentName: row.name, uses: row.in_draft && row.in_published ? "both" : row.in_draft ? "draft" : "published",
+      })),
+      truncated: rows.length > input.limit,
+    };
+  }
   async initializeDraft(workspaceId: string, agentId: string, customInstruction: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       await transactionAdvisoryLock(agentRevisionLockKey(workspaceId, agentId)).execute(trx);
@@ -147,6 +197,7 @@ export class AgentRevisionRepository implements AgentRevisionRepositoryPort {
       assertCandidateSnapshotIsRunnable(parsedSnapshot, {
         agentDefaultLocale: await liveAgentDefaultLocale(trx, workspaceId, agentId),
         publishedSnapshot: await publishedSnapshot(trx, workspaceId, agentId, agent?.published_revision_id ?? null),
+        saveTargetAttributes: await saveTargetAttributes(trx, workspaceId, parsedSnapshot),
       });
       let existingQuery = trx.selectFrom("agent_revisions")
         .select(["id", "snapshot", "source_draft_generation", "source_base_published_revision_id", "created_at", "published_at", "published_version"])
@@ -175,9 +226,11 @@ export class AgentRevisionRepository implements AgentRevisionRepositoryPort {
         trx.selectFrom("agent_revisions").select(["id", "snapshot", "source_draft_generation", "source_base_published_revision_id", "published_at"]).where("id", "=", input.revisionId).where("agent_id", "=", input.agentId).where("workspace_id", "=", input.workspaceId).executeTakeFirst(),
       ]);
       if (!agent || !draft || !revision || revision.published_at !== null || draft.generation !== input.expectedDraftGeneration || agent.published_revision_id !== input.expectedPublishedRevisionId || revision.source_draft_generation !== draft.generation || revision.source_base_published_revision_id !== draft.base_published_revision_id) return "conflict";
-      assertCandidateSnapshotIsRunnable(parseAgentRevisionSnapshot(revision.snapshot), {
+      const candidateSnapshot = parseAgentRevisionSnapshot(revision.snapshot);
+      assertCandidateSnapshotIsRunnable(candidateSnapshot, {
         agentDefaultLocale: await liveAgentDefaultLocale(trx, input.workspaceId, input.agentId),
         publishedSnapshot: await publishedSnapshot(trx, input.workspaceId, input.agentId, agent.published_revision_id),
+        saveTargetAttributes: await saveTargetAttributes(trx, input.workspaceId, candidateSnapshot),
       });
       const publicationId = randomUUID(); const publishedAt = currentTimestamp();
       const latest = await trx.selectFrom("agent_revisions").select("published_version").where("workspace_id", "=", input.workspaceId).where("agent_id", "=", input.agentId).where("published_version", "is not", null).orderBy("published_version", "desc").executeTakeFirst();

@@ -3,7 +3,7 @@ import type {
   ConversationTurnInterpreter,
 } from "@radioso/conversation-contract";
 
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { CHAT_BEHAVIOR, RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { type Clock, formatPromptDate, systemClock } from "../../../shared/domain/clock.js";
 import type {

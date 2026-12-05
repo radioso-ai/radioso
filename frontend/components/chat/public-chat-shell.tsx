@@ -13,12 +13,7 @@ import {
   PublicChatConnectingView,
 } from '@/components/chat/public-chat-bubble-view'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { TypingIndicator } from '@/components/ui/typing-indicator'
 import {
   ChatMessageThread,
@@ -27,20 +22,19 @@ import {
   type ChatThreadMessage,
 } from '@/components/dashboard/chat-message-thread'
 import { AssistantMessageContent } from '@/components/dashboard/chat-citations'
-import {
-  AssistantAiChip,
-  buildAssistantIdentity,
-  PrivacyNoticeLine,
-  type PrivacyNoticeDisplay,
-} from '@/components/chat/assistant-identity'
+import { AssistantAiChip, buildAssistantIdentity, PrivacyNoticeLine, type PrivacyNoticeDisplay } from '@/components/chat/assistant-identity'
 import { ScrollToBottomButton } from '@/components/chat/scroll-to-bottom-button'
 import { VoiceCallBar, VoiceCallNotice, VoiceTalkButton } from '@/components/chat/voice-call-controls'
 import { useChatScroll } from '@/hooks/use-chat-scroll'
 import { useElementHeight } from '@/hooks/use-element-height'
 import { AnonymousChatProvider, useAnonymousChat } from '@/lib/anonymous-chat-context'
+import { visitorThreadMessages } from '@/lib/public-chat-messages'
 import { publicChatUnavailableMessage, type PublicChatUnavailableReason } from '@/lib/public-chat-unavailable'
+import { suggestionInputMetadata } from '@/lib/public-chat-suggestion'
 import { skillCatalogFromPublicIntakeActions } from '@/lib/skill-catalog'
 import { useCanAskForMicrophone, useVoiceSession } from '@/lib/use-voice-session'
+import { usePublicChatPhotos } from '@/lib/use-public-chat-photos'
+import { publicVoiceSessionCalls } from '@/lib/api-public-voice'
 import { interleaveVoiceTranscript } from '@/lib/voice-session'
 import {
   answerFeedbackApi,
@@ -66,6 +60,7 @@ import {
   type WebsiteEmbedThemeOverrides,
 } from '@/lib/embed-widget'
 import type { WebsiteEmbedAnalyticsInput } from '@/lib/embed-analytics'
+import { isTypingControl, readWebsiteEmbedViewportSnapshot } from '@/lib/embed-viewport'
 
 type PublicChatSurface = 'public' | 'embed'
 const HUMAN_CONTACT_SKILL_NAME = 'human_contact.request'
@@ -92,48 +87,6 @@ const LOADING_FIRST_MESSAGE: ChatThreadMessage = {
   content: '',
   createdAt: '1970-01-01T00:00:00.000Z',
   status: 'streaming',
-}
-
-const isEditableElement = (element: Element | null) => {
-  if (!element) {
-    return false
-  }
-
-  const tagName = element.tagName.toLowerCase()
-  return tagName === 'textarea' || tagName === 'input' || (element instanceof HTMLElement && element.isContentEditable)
-}
-
-const isTypingControl = (element: EventTarget | null) => {
-  if (!(element instanceof Element)) {
-    return false
-  }
-
-  if (isEditableElement(element)) {
-    return true
-  }
-
-  const tagName = element.tagName.toLowerCase()
-  return tagName === 'button' || tagName === 'a' || tagName === 'select'
-}
-
-function readWebsiteEmbedViewportSnapshot() {
-  if (typeof window === 'undefined') {
-    return {
-      viewportWidth: Number.POSITIVE_INFINITY,
-      layoutViewportHeight: Number.POSITIVE_INFINITY,
-      visualViewportHeight: null,
-      editableFocused: false,
-    }
-  }
-
-  const visualViewport = window.visualViewport
-
-  return {
-    viewportWidth: visualViewport?.width ?? window.innerWidth,
-    layoutViewportHeight: window.innerHeight,
-    visualViewportHeight: visualViewport?.height ?? null,
-    editableFocused: isEditableElement(document.activeElement),
-  }
 }
 
 function useWebsiteEmbedViewportLayout() {
@@ -251,6 +204,50 @@ function RateLimitBanner({
     >
       {message} {formatWebsiteEmbedRateLimitRetry(copy, remaining)}
     </div>
+  )
+}
+
+/** Full screen and collapse, for the panel an embed opens; each shows only when the host gave it a handler. */
+function PublicChatWindowButtons({
+  copy,
+  theme,
+  onRequestCollapse,
+  onOpenFullScreen,
+}: {
+  copy: ReturnType<typeof getWebsiteEmbedCopy>
+  theme: ReturnType<typeof getWebsiteEmbedTheme>
+  onRequestCollapse?: () => void
+  onOpenFullScreen?: () => void
+}) {
+  return (
+    <>
+      {onOpenFullScreen ? (
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          onClick={onOpenFullScreen}
+          className="h-8 w-8 hover:opacity-90"
+          style={{ color: theme.mutedForeground }}
+        >
+          <Maximize2 className="h-4 w-4" />
+          <span className="sr-only">{copy.publicChatOpenFullScreenLabel}</span>
+        </Button>
+      ) : null}
+      {onRequestCollapse ? (
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          onClick={onRequestCollapse}
+          className="h-8 w-8 hover:opacity-90"
+          style={{ color: theme.mutedForeground }}
+        >
+          <X className="h-4 w-4" />
+          <span className="sr-only">{copy.publicChatCollapseLabel}</span>
+        </Button>
+      ) : null}
+    </>
   )
 }
 
@@ -376,32 +373,7 @@ export function PublicChatThreadLoadingView({
               onClear={noop}
               onOpenNewTab={() => onOpenNewTab?.()}
             />
-            {onOpenFullScreen ? (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                onClick={onOpenFullScreen}
-                className="h-8 w-8 hover:opacity-90"
-                style={{ color: theme.mutedForeground }}
-              >
-                <Maximize2 className="h-4 w-4" />
-                <span className="sr-only">{copy.publicChatOpenFullScreenLabel}</span>
-              </Button>
-            ) : null}
-            {onRequestCollapse ? (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                onClick={onRequestCollapse}
-                className="h-8 w-8 hover:opacity-90"
-                style={{ color: theme.mutedForeground }}
-              >
-                <X className="h-4 w-4" />
-                <span className="sr-only">{copy.publicChatCollapseLabel}</span>
-              </Button>
-            ) : null}
+            <PublicChatWindowButtons copy={copy} theme={theme} onRequestCollapse={onRequestCollapse} onOpenFullScreen={onOpenFullScreen} />
           </>
         }
       />
@@ -519,6 +491,7 @@ function PublicChatCenteredIntro({
                 isStreaming={greetingMessage.status === 'streaming'}
                 showCitations={citationDisplayEnabled}
                 documentInteractivity="link-only"
+                copy={copy}
               />
             )}
           </div>
@@ -541,7 +514,7 @@ function PublicChatCenteredIntro({
                     disabled={isLoading}
                     className={`h-auto max-w-full whitespace-normal rounded-full px-3 py-1 text-left text-sm leading-snug shadow-none ${THEMED_SUGGESTION_BUTTON_CLASS}`}
                     style={getThemedSuggestionButtonStyle(theme)}
-                    onClick={() => onSuggestionSelect(suggestion, greetingMessage.id)}
+                    onClick={() => onSuggestionSelect(suggestion, greetingMessage.persistedAssistantMessageId ?? greetingMessage.id)}
                   >
                     {suggestion.text}
                   </Button>
@@ -610,6 +583,8 @@ function PublicChatContent({
     retryAfterSeconds,
     loadOlderMessages,
     sendMessage,
+    acceptsImages,
+    uploadImage,
     startNewChat,
     trackAnalyticsEvent,
     visitorLocale,
@@ -626,6 +601,7 @@ function PublicChatContent({
     () => getWebsiteEmbedCopy(localeOverride, resolvedCopyOverrides),
     [localeOverride, resolvedCopyOverrides],
   )
+  const photos = usePublicChatPhotos({ acceptsImages, uploadImage, sendMessage, publicChatToken, copy, input, setInput })
   const resolvedWorkspaceName = workspaceName ?? initialWorkspaceName ?? copy.embeddedChatTitle
   const resolvedAvatarUrl = assistantAvatarUrl ?? avatarUrl
   const resolvedThemeOverrides = assistantTheme ?? themeOverrides
@@ -641,24 +617,8 @@ function PublicChatContent({
     intakeActions.some((action) => action.skillName === HUMAN_CONTACT_SKILL_NAME)
   const clearDisabled = isLoading || isHydrating || isLoadingOlderMessages
   const isUnavailable = unavailable !== null
-  // A turn that failed before producing any text renders the localized failure copy —
-  // the cause-specific one when the agent is out of conversation quota, the generic one
-  // otherwise. Resolving it here (rather than in the chat context) keeps the string on
-  // the same path as every other visitor-facing string: built-in locale pack, then the
-  // agent's copy pack, then operator overrides.
-  const visibleMessages = useMemo(
-    () => messages.map((message) => (
-      message.status === 'error' && !message.content
-        ? {
-            ...message,
-            content: message.failure === 'unavailable'
-              ? copy.publicChatAgentUnavailableMessage
-              : copy.publicChatMessageFailedMessage,
-          }
-        : message
-    )),
-    [copy.publicChatAgentUnavailableMessage, copy.publicChatMessageFailedMessage, messages],
-  )
+  // Failed turns and withheld messages read in the visitor's language.
+  const visibleMessages = useMemo(() => visitorThreadMessages(messages, copy), [copy, messages])
   const messageIdsNewestFirstRef = useRef<readonly string[]>([])
   useEffect(() => {
     messageIdsNewestFirstRef.current = messages.map((message) => message.id).reverse()
@@ -667,7 +627,7 @@ function PublicChatContent({
   // Talk needs both the agent's voice and a page that can ask for the microphone.
   const microphoneAskable = useCanAskForMicrophone(surface === 'embed' && voiceAvailable)
   const voiceOffered = surface === 'embed' && voiceAvailable && microphoneAskable
-  const voice = useVoiceSession({ token: publicChatToken, locale: visitorLocale, privacyNotice, precedingMessageIds: readMessageIdsNewestFirst, offered: voiceOffered })
+  const voice = useVoiceSession({ calls: publicVoiceSessionCalls(publicChatToken, { locale: visitorLocale, privacyNotice }), precedingMessageIds: readMessageIdsNewestFirst, offered: voiceOffered })
   const { isActive: isVoiceCallActive, stop: stopVoiceCall, reset: resetVoiceCall } = voice
   useEffect(() => {
     if (!panelOpen && isVoiceCallActive) stopVoiceCall()
@@ -774,11 +734,9 @@ function PublicChatContent({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
 
-    if (!input.trim() || isLoading) return
+    if (!photos.canSend || isLoading) return
 
-    const nextInput = input.trim()
-    setInput('')
-    await sendMessage(nextInput, { method: 'typed' })
+    await photos.send(input.trim())
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent) => {
@@ -789,9 +747,8 @@ function PublicChatContent({
   }
 
   // The call bar stands in for the composer during a call, so typing goes nowhere then.
-  const composerShown = !(voiceOffered && isVoiceCallActive)
   useEffect(() => {
-    if (surface !== 'embed' || isHydrating || isUnavailable || !composerShown) {
+    if (surface !== 'embed' || isHydrating || isUnavailable || callInProgress) {
       return
     }
 
@@ -828,24 +785,12 @@ function PublicChatContent({
 
     window.addEventListener('keydown', handleTypingShortcut)
     return () => window.removeEventListener('keydown', handleTypingShortcut)
-  }, [composerShown, input.length, isHydrating, isUnavailable, surface])
+  }, [callInProgress, input.length, isHydrating, isUnavailable, surface])
 
   const handleSuggestionSelect = (suggestion: ChatSuggestion, messageId: string) => {
     if (isLoading || callInProgress) return
 
-    if (suggestion.action?.kind === 'start_intent') {
-      void sendMessage(suggestion.text, {
-        method: 'intent_click',
-        intent: suggestion.action.intent,
-        suggestionSourceMessageId: messageId,
-      })
-      return
-    }
-
-    void sendMessage(suggestion.text, {
-      method: 'suggestion_click',
-      suggestionSourceMessageId: messageId,
-    })
+    void sendMessage(suggestion.text, suggestionInputMetadata(suggestion, messageId))
   }
 
   const handleManualContact = () => {
@@ -862,6 +807,7 @@ function PublicChatContent({
 
   const handleStartNewChat = async () => {
     setInput('')
+    photos.clear()
     resetVoiceCall()
     if (onStartNewChat) {
       await onStartNewChat()
@@ -948,46 +894,7 @@ function PublicChatContent({
             onClear={() => void handleStartNewChat()}
             onOpenNewTab={() => onOpenNewTab?.()}
           />
-          {onRequestCollapse ? (
-            <>
-              {onOpenFullScreen ? (
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  onClick={onOpenFullScreen}
-                  className="h-8 w-8 hover:opacity-90"
-                  style={{ color: theme.mutedForeground }}
-                >
-                  <Maximize2 className="h-4 w-4" />
-                  <span className="sr-only">{copy.publicChatOpenFullScreenLabel}</span>
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                onClick={onRequestCollapse}
-                className="h-8 w-8 hover:opacity-90"
-                style={{ color: theme.mutedForeground }}
-              >
-                <X className="h-4 w-4" />
-                <span className="sr-only">{copy.publicChatCollapseLabel}</span>
-              </Button>
-            </>
-          ) : onOpenFullScreen ? (
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              onClick={onOpenFullScreen}
-              className="h-8 w-8 hover:opacity-90"
-              style={{ color: theme.mutedForeground }}
-            >
-              <Maximize2 className="h-4 w-4" />
-              <span className="sr-only">{copy.publicChatOpenFullScreenLabel}</span>
-            </Button>
-          ) : null}
+          <PublicChatWindowButtons copy={copy} theme={theme} onRequestCollapse={onRequestCollapse} onOpenFullScreen={onOpenFullScreen} />
         </div>
       ) : null}
 
@@ -1015,46 +922,7 @@ function PublicChatContent({
                 onClear={() => void handleStartNewChat()}
                 onOpenNewTab={() => onOpenNewTab?.()}
               />
-              {onRequestCollapse ? (
-                <>
-                  {onOpenFullScreen ? (
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      onClick={onOpenFullScreen}
-                      className="h-8 w-8 hover:opacity-90"
-                      style={{ color: theme.mutedForeground }}
-                    >
-                      <Maximize2 className="h-4 w-4" />
-                      <span className="sr-only">{copy.publicChatOpenFullScreenLabel}</span>
-                    </Button>
-                  ) : null}
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    onClick={onRequestCollapse}
-                    className="h-8 w-8 hover:opacity-90"
-                    style={{ color: theme.mutedForeground }}
-                  >
-                    <X className="h-4 w-4" />
-                    <span className="sr-only">{copy.publicChatCollapseLabel}</span>
-                  </Button>
-                </>
-              ) : onOpenFullScreen ? (
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  onClick={onOpenFullScreen}
-                  className="h-8 w-8 hover:opacity-90"
-                  style={{ color: theme.mutedForeground }}
-                >
-                  <Maximize2 className="h-4 w-4" />
-                  <span className="sr-only">{copy.publicChatOpenFullScreenLabel}</span>
-                </Button>
-              ) : null}
+              <PublicChatWindowButtons copy={copy} theme={theme} onRequestCollapse={onRequestCollapse} onOpenFullScreen={onOpenFullScreen} />
             </>
           }
         />
@@ -1085,6 +953,8 @@ function PublicChatContent({
             isLoading={isLoading}
             compact={false}
             hero
+            images={photos.composerImages}
+            canSend={photos.canSend}
           />
         </PublicChatCenteredIntro>
       ) : (
@@ -1138,6 +1008,7 @@ function PublicChatContent({
                   messages={threadMessages}
                   onOpenDocument={async () => 'unavailable'}
                   onSuggestionSelect={handleSuggestionSelect}
+                  onItemSelect={isLoading || callInProgress ? undefined : sendMessage}
                   onAnswerFeedback={editionController.canUseAssistantAnswerFeedback() ? handleAnswerFeedback : undefined}
                   onClearAnswerFeedback={editionController.canUseAssistantAnswerFeedback() ? handleClearAnswerFeedback : undefined}
                   assistantAvatarUrl={resolvedAvatarUrl}
@@ -1155,6 +1026,7 @@ function PublicChatContent({
                   onEmbedAnalyticsEvent={surface === 'embed' ? trackAnalyticsEvent : undefined}
                   skillCatalog={skillCatalog}
                   audience="visitor"
+                  visitorImages={photos.visitorImages}
                 />
                 <div ref={messagesEndRef} />
               </div>
@@ -1186,7 +1058,7 @@ function PublicChatContent({
             ) : null}
             <PublicChatBubbleComposerSurface theme={theme} compact={isCompactKeyboardLayout}>
               {voiceOffered ? <VoiceCallNotice theme={theme} copy={copy} state={voice.state} /> : null}
-              {!composerShown ? (
+              {callInProgress ? (
                 <VoiceCallBar theme={theme} copy={copy} state={voice.state} onStop={stopVoiceCall} recordingNotice={voice.recordingNotice} />
               ) : (
                 <PublicChatBubbleComposerForm
@@ -1199,6 +1071,8 @@ function PublicChatContent({
                   inputRef={inputRef}
                   isLoading={isLoading}
                   compact={isCompactKeyboardLayout}
+                  images={photos.composerImages}
+                  canSend={photos.canSend}
                   accessory={voiceOffered ? (
                     <VoiceTalkButton theme={theme} copy={copy} onPress={voice.talk} disabled={isLoading || isHydrating || isUnavailable} />
                   ) : null}
@@ -1270,6 +1144,7 @@ export function PublicChatShell({
       clientContextCapabilities={clientContextCapabilities}
       resolveSignedIdentity={resolveSignedIdentity}
       onAnalyticsEvent={surface === 'embed' ? onAnalyticsEvent : undefined}
+      panelOpen={panelOpen}
     >
       <div
         className="flex min-h-0 flex-1 flex-col overflow-hidden"

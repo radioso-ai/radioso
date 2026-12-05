@@ -18,6 +18,8 @@ import { startCrawlerWorkerTaskRuntime } from "../../src/runtime/startCrawlerWor
 import type { ConnectorPlugin } from "@radioso/connector-api";
 import { EmailChannelWorker } from "../../src/modules/connectors/plugins/email/emailChannelWorker.js";
 import { SLACK_INBOUND_EVENT_JOB } from "../../src/modules/connectors/plugins/slack/slackInboundEventJob.js";
+import { copilotProposalTargetTypes } from "../../src/modules/operatorCopilot/public.js";
+import { ALERT_THRESHOLD_TARGET_TYPE, ALERT_THRESHOLD_TOOL, createAlertThresholdModule, createAlertThresholdState } from "../support/contributedProposalModule.js";
 
 const createEnv = (): Env => ({
   NODE_ENV: "test",
@@ -81,10 +83,12 @@ const createEnv = (): Env => ({
   AGENT_REVISION_EVAL_RUN_RETENTION_DAYS: 0,
   SLACK_INBOUND_EVENT_RETENTION_DAYS: 7,
   EXTERNAL_MCP_TOOL_CALL_TIMEOUT_MS: 30_000,
+  LLM_MAX_CONCURRENT_TURN_CALLS: 64,
   ANSWER_COVERAGE_SHADOW_ASSESSOR_ENABLED: true,
   AGENT_BUNDLE_IMPORT_ORPHAN_AGE_MS: 15 * 60 * 1_000,
   PUBLIC_CHAT_RATE_LIMIT_WINDOW_MS: 60_000,
   PUBLIC_CHAT_SESSION_RATE_LIMIT_MAX_ATTEMPTS: 10,
+  PUBLIC_CHAT_SOURCE_RATE_LIMIT_MAX_ATTEMPTS: 120,
   PUBLIC_CHAT_SESSION_READ_RATE_LIMIT_MAX_ATTEMPTS: 120,
   PUBLIC_CHAT_GLOBAL_RATE_LIMIT_MAX_ATTEMPTS: 600,
   PUBLIC_VOICE_SESSION_START_RATE_LIMIT_MAX_ATTEMPTS: 3,
@@ -189,6 +193,8 @@ const createDependencies = () =>
       stop: vi.fn().mockResolvedValue(undefined),
     },
     closeApprovalResumeEffectJournal: vi.fn().mockResolvedValue(undefined),
+    conversationTurnCoordination: { shutdown: vi.fn().mockResolvedValue(undefined) },
+    notificationListener: { close: vi.fn().mockResolvedValue(undefined) },
     copilotRetentionWorker: {
       start: vi.fn(),
       stop: vi.fn(async () => {}),
@@ -301,6 +307,9 @@ describe("runtime startup", () => {
     expectCalledBefore(close, dependencies.realtimePublisherLifecycle.shutdown);
     expectCalledBefore(dependencies.realtimePublisherLifecycle.shutdown, dependencies.applicationModules.shutdownAll);
     expectCalledBefore(dependencies.applicationModules.shutdownAll, dependencies.connectorRegistry.shutdownAll);
+    expect(dependencies.conversationTurnCoordination.shutdown).toHaveBeenCalledOnce();
+    expectCalledBefore(dependencies.connectorRegistry.shutdownAll, dependencies.conversationTurnCoordination.shutdown);
+    expectCalledBefore(dependencies.conversationTurnCoordination.shutdown, dependencies.notificationListener.close);
   });
 
   it("starts the worker runtime without connector bootstrapping and fails fast on pending migrations", async () => {
@@ -379,6 +388,8 @@ describe("runtime startup", () => {
     expectCalledBefore(dependencies.credentialExpiryWarningLifecycle?.stop, dependencies.realtimePublisherLifecycle.shutdown);
     expectCalledBefore(dependencies.periodicTasksLifecycle?.stop, dependencies.realtimePublisherLifecycle.shutdown);
     expectCalledBefore(dependencies.realtimePublisherLifecycle.shutdown, dependencies.applicationModules.shutdownAll);
+    expect(dependencies.conversationTurnCoordination.shutdown).toHaveBeenCalledOnce();
+    expectCalledBefore(dependencies.actionDispatchJobRuntime.stop, dependencies.conversationTurnCoordination.shutdown);
   });
 
   it("starts the worker task runtime with only the internal task server", async () => {
@@ -414,6 +425,8 @@ describe("runtime startup", () => {
     expect(dependencies.applicationModules.shutdownAll).toHaveBeenCalledOnce();
     expectCalledBefore(close, dependencies.realtimePublisherLifecycle.shutdown);
     expectCalledBefore(dependencies.realtimePublisherLifecycle.shutdown, dependencies.applicationModules.shutdownAll);
+    expect(dependencies.conversationTurnCoordination.shutdown).toHaveBeenCalledOnce();
+    expectCalledBefore(close, dependencies.conversationTurnCoordination.shutdown);
   });
 
   // documentWorkerServer.ts (the production push-worker entrypoint) is the only caller that
@@ -674,6 +687,44 @@ describe("runtime startup", () => {
     });
 
     await dependencies.connectorDb.close();
+  });
+
+  describe("contributed Ray proposal target types", () => {
+    it("assembles a module's target type into the set every proposal reader uses, and offers its propose tool", async () => {
+      const dependencies = buildDependencies(createEnv(), { modules: [createAlertThresholdModule(createAlertThresholdState())] });
+      try {
+        expect(dependencies.copilotProposalTargetTypes.targetTypes).toContain(ALERT_THRESHOLD_TARGET_TYPE);
+        expect(dependencies.copilotProposalTargetTypes.permissionsFor(ALERT_THRESHOLD_TARGET_TYPE).manage).toEqual(["workspace.settings.manage"]);
+        expect(dependencies.copilotToolCatalog.map((descriptor) => descriptor.name)).toContain(ALERT_THRESHOLD_TOOL);
+      } finally {
+        await dependencies.connectorDb.close();
+      }
+    });
+
+    it("keeps the first-party set when no module contributes one", async () => {
+      const dependencies = buildDependencies(createEnv());
+      try {
+        expect(dependencies.copilotProposalTargetTypes.targetTypes).toEqual([...copilotProposalTargetTypes]);
+      } finally {
+        await dependencies.connectorDb.close();
+      }
+    });
+
+    it("refuses to boot when a module contributes an adapter for a first-party target type", () => {
+      expect(() => buildDependencies(createEnv(), {
+        modules: [createAlertThresholdModule(createAlertThresholdState(), { moduleId: "shadowing-module", adapter: { targetType: "routine" } })],
+      })).toThrow(/"shadowing-module".*first-party target type "routine"/u);
+    });
+
+    it("refuses to boot when two modules contribute the same target type", () => {
+      const state = createAlertThresholdState();
+      expect(() => buildDependencies(createEnv(), {
+        modules: [
+          createAlertThresholdModule(state, { moduleId: "first-alerts" }),
+          createAlertThresholdModule(state, { moduleId: "second-alerts" }),
+        ],
+      })).toThrow(/"second-alerts".*"alert_threshold".*"first-alerts"/u);
+    });
   });
 
   // The chat turn lifecycle keeps a no-transaction fallback for tests and non-DB hosts. It requests

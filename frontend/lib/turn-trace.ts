@@ -296,7 +296,10 @@ export const routineTurnSignalFromSpine = (
  * `requestFocus`/`unresolvedRequest` (kept out of traces by design) and has no
  * per-turn/request id to attribute the verdict to, so both id fields come
  * back empty; callers should prefer a persisted record when one exists and
- * fall back to this only to fill the gap.
+ * fall back to this only to fill the gap. A turn with no verdict stage reads
+ * its summary's `answerCoverageAvailability` (`not_recorded` when it measured
+ * none); a turn whose summary has no such field was recorded before the
+ * summary carried it, and resolves to nothing.
  */
 export const answerCoverageFromTurnTrace = (
   envelope: TurnTraceEnvelope | undefined,
@@ -310,10 +313,9 @@ export const answerCoverageFromTurnTrace = (
     // (`{ reason: "already_reported" }`) with no availability — skip it.
     return typeof outputs.availability === 'string'
   })
-  if (!stage) {
-    return undefined
-  }
-  const core = normalizeAnswerCoverageCore(stage.outputs)
+  const core = normalizeAnswerCoverageCore(
+    stage ? stage.outputs : { availability: record(envelope?.summary)?.answerCoverageAvailability },
+  )
   if (!core) {
     return undefined
   }
@@ -341,4 +343,34 @@ export const resolveAnswerCoverage = (
   }
   const traced = answerCoverageFromTurnTrace(turnTrace)
   return traced ? { assessment: traced, source: 'trace' } : { assessment: undefined, source: undefined }
+}
+
+/** One classified attribute after a Test Chat turn: its option key and label, and who set it. */
+export interface TestChatTurnAttribute {
+  name: string
+  value: string | null
+  label?: string
+  writtenBy: 'classifier' | 'operator' | null
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * The classified attributes a Test Chat turn's trace records (`attributes.values`), every one the
+ * revision has the AI set, or null for a trace that records none (a customer conversation's).
+ */
+export const testChatAttributesFromTrace = (envelope: unknown): TestChatTurnAttribute[] | null => {
+  const attributes = isRecord(envelope) && isRecord(envelope.attributes) ? envelope.attributes : null
+  if (!attributes || !Array.isArray(attributes.values)) return null
+  return attributes.values.flatMap((entry): TestChatTurnAttribute[] => {
+    if (!isRecord(entry) || typeof entry.name !== 'string') return []
+    const writtenBy = entry.writtenBy === 'classifier' || entry.writtenBy === 'operator' ? entry.writtenBy : null
+    return [{
+      name: entry.name,
+      value: typeof entry.value === 'string' ? entry.value : null,
+      ...(typeof entry.label === 'string' ? { label: entry.label } : {}),
+      writtenBy,
+    }]
+  })
 }

@@ -10,10 +10,7 @@ import type {
   ConversationRecord,
   ConversationRepositoryPort,
 } from "../../../db/repositories/conversationRepository.js";
-import type {
-  MessageRecord,
-  MessageRepositoryPort,
-} from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord, MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
 import type { AuditService } from "../../audit/contracts/index.js";
 import {
   commitDirectiveFirings,
@@ -23,6 +20,7 @@ import {
 } from "../../directives/public.js";
 import { callerKindForSourceChannel } from "../../../shared/domain/conversationSource.js";
 import { InMemoryRoutineStore } from "./routines/inMemoryRoutineStore.js";
+import { SessionRoutineConsentStore, type RoutineConsentSessionState } from "./routines/sessionRoutineConsentStore.js";
 
 const ephemeralConversation = (
   workspaceId: string,
@@ -58,14 +56,14 @@ const createEphemeralConversationRepository = (conversationId?: string): Convers
       purpose: input.purpose ?? "operator_test",
     };
   },
-  async createWithInitialAssistantMessage() {
-    throw new Error("ephemeral_turn_unexpected_initial_assistant_message");
-  },
   async listPageByWorkspaceId() {
     return { conversations: [], total: 0, nextCursor: null, hasMore: false };
   },
   async countByWorkspaceId() {
     return 0;
+  },
+  async hasAnyForWorkspace() {
+    return false;
   },
   async listPageByAnonymousSession() {
     return { conversations: [], total: 0, nextCursor: null, hasMore: false };
@@ -87,7 +85,17 @@ const createEphemeralConversationRepository = (conversationId?: string): Convers
   async touch() {},
 });
 
-const createEphemeralMessageRepository = (): MessageRepositoryPort => ({
+/** The turn's one user message takes `userMessageId` when the caller names one; every other message gets a fresh id. */
+const userMessageIds = (userMessageId?: string): (() => string) => {
+  let unclaimed = userMessageId;
+  return () => {
+    const id = unclaimed ?? randomUUID();
+    unclaimed = undefined;
+    return id;
+  };
+};
+
+const createEphemeralMessageRepository = (nextUserMessageId: () => string): MessageRepositoryPort => ({
   async findByIdAndWorkspaceId() {
     return null;
   },
@@ -117,7 +125,7 @@ const createEphemeralMessageRepository = (): MessageRepositoryPort => ({
   },
   async create(input) {
     return {
-      id: input.id ?? randomUUID(),
+      id: input.id ?? (input.role === "user" ? nextUserMessageId() : randomUUID()),
       conversationId: input.conversationId,
       workspaceId: input.workspaceId,
       role: input.role,
@@ -223,24 +231,28 @@ export interface EphemeralChatTurnEffectProfile {
   directiveStateStore: DirectiveStateStore;
   routineStore(seed?: RoutineState | null): InMemoryRoutineStore;
   clarificationStore(seed?: PendingClarification | null): InMemoryClarificationStore;
+  /** The session's own consent records (#1544), seeded with what earlier turns carried. */
+  consentStore(seed?: RoutineConsentSessionState | null): SessionRoutineConsentStore;
   snapshot(input: { sessionId: string; routineStore: InMemoryRoutineStore }): {
     routineState: RoutineState | null;
     pendingClarification: PendingClarification | null;
     directiveState: DirectiveFiringState | null;
+    consents: RoutineConsentSessionState | null;
   };
 }
 
 export const createEphemeralChatTurnEffectProfile = (
   history: readonly MessageRecord[],
-  input: { conversationId?: string; directiveState?: DirectiveFiringState | null } = {},
+  input: { conversationId?: string; userMessageId?: string; directiveState?: DirectiveFiringState | null } = {},
 ): EphemeralChatTurnEffectProfile => {
   const directiveStateStore = new EphemeralDirectiveStateStore(
     input.directiveState ?? directiveStateFromHistory(history),
   );
   let clarificationStore: InMemoryClarificationStore | null = null;
+  let consentStore: SessionRoutineConsentStore | null = null;
   return {
     conversationRepository: createEphemeralConversationRepository(input.conversationId),
-    messageRepository: createEphemeralMessageRepository(),
+    messageRepository: createEphemeralMessageRepository(userMessageIds(input.userMessageId)),
     auditService: {
       async record() {},
       async recordForLiveConversation() {},
@@ -255,10 +267,15 @@ export const createEphemeralChatTurnEffectProfile = (
       clarificationStore = new InMemoryClarificationStore(seed);
       return clarificationStore;
     },
+    consentStore: (seed) => {
+      consentStore = new SessionRoutineConsentStore(seed);
+      return consentStore;
+    },
     snapshot: ({ sessionId, routineStore }) => ({
       routineState: routineStore.snapshot(sessionId),
       pendingClarification: clarificationStore?.snapshot(sessionId) ?? null,
       directiveState: directiveStateStore.snapshot(),
+      consents: consentStore?.snapshot() ?? null,
     }),
   };
 };

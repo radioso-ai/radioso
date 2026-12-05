@@ -13,6 +13,7 @@ import { AuthService } from "../../../modules/auth/services/authService.js";
 import { PostgresOrganizationProvisioner } from "../../../modules/auth/infra/postgresOrganizationProvisioner.js";
 import { EmailVerificationService } from "../../../modules/auth/services/emailVerificationService.js";
 import { AuthFunnelService } from "../../../modules/auth/services/authFunnelService.js";
+import { SessionSignOutService } from "../../../modules/auth/services/sessionSignOutService.js";
 import { PasswordResetService } from "../../../modules/auth/services/passwordResetService.js";
 import { WorkspaceSessionService } from "../../../modules/auth/services/workspaceSessionService.js";
 import {
@@ -23,6 +24,7 @@ import {
 } from "../../../modules/security/credentials/services/workspaceProviderCredentialsService.js";
 import { WorkspaceService, WorkspaceSummaryService } from "../../../modules/workspace/public.js";
 import type { OrganizationCreationGuard } from "../../../shared/domain/organizationCreationGuard.js";
+import type { ChatReadiness } from "../../../shared/infra/llm/chatReadiness.js";
 import type { AccessGrantLifecycleUnitOfWorkPort } from "../../../modules/accessGrants/ports.js";
 import { type AppLogger } from "../../../shared/observability/logger.js";
 import type { Database } from "../../../shared/infra/database.js";
@@ -224,6 +226,7 @@ export const buildWorkspaceServices = (input: {
   personalCredentialLifecycle?: import("../../../modules/machineAccess/public.js").PersonalCredentialLifecyclePort;
   workspaceRepository: WorkspaceRepository;
   workspaceSetupStateRepository: WorkspaceSetupStateRepository;
+  chatReadiness: Pick<ChatReadiness, "isChatConfigured">;
 }) => {
   const workspaceService = new WorkspaceService(
     input.workspaceRepository,
@@ -237,6 +240,7 @@ export const buildWorkspaceServices = (input: {
     workspaceSessionService: new WorkspaceSessionService(workspaceService),
     workspaceSummaryService: new WorkspaceSummaryService(input.documentRepository, input.conversationRepository, input.workspaceSetupStateRepository, {
       websiteCrawlerEnabled: input.env.WEBSITE_CRAWLER_ENABLED,
+      chatReadiness: input.chatReadiness,
     }),
   };
 };
@@ -312,12 +316,19 @@ export const buildEmailVerificationService = (input: {
     logger: input.logger,
   });
 
-export const buildAuthFunnelService = (input: {
+/** The services that begin a session outside a password sign-in (the verification funnel) and end one (sign-out). */
+export const buildAuthSessionServices = (input: {
   auditService: AuditService;
   env: Env;
   repositories: ReturnType<typeof buildRepositories>;
-}): AuthFunnelService => new AuthFunnelService({
-  env: input.env,
-  repository: input.repositories.authFunnelRepository,
-  auditService: input.auditService,
+}): { authFunnelService: AuthFunnelService; sessionSignOutService: SessionSignOutService } => ({
+  authFunnelService: new AuthFunnelService({
+    env: input.env,
+    repository: input.repositories.authFunnelRepository,
+    auditService: input.auditService,
+  }),
+  sessionSignOutService: new SessionSignOutService({
+    sessionRepository: input.repositories.sessionRepository,
+    auditService: input.auditService,
+  }),
 });

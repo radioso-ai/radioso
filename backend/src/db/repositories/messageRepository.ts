@@ -5,14 +5,9 @@ import { z } from "zod";
 
 import type { MessageSource } from "@radioso/conversation-contract";
 
-import {
-  replyInterruptionSchema,
-  type ReplyInterruption,
-  type ReplyInterruptionMarker,
-} from "../../modules/chat/contracts/interruption.js";
+import type { ReplyInterruptionMarker } from "../../modules/chat/contracts/interruption.js";
 import type {
   OperatorReplyClaim,
-  OperatorReplySpeech,
   OperatorReplySpeechClaims,
   PendingOperatorReply,
 } from "../../modules/chat/contracts/operatorReplySpeech.js";
@@ -24,164 +19,23 @@ import {
 } from "../../modules/chat/contracts/voiceTurnFacts.js";
 import { VOICE_BEHAVIOR } from "../../shared/domain/behaviorConfig.js";
 import { HUMAN_AUTHORED_MESSAGE_SOURCES, isHumanAuthoredMessageSource } from "../../shared/domain/messageAuthorship.js";
-import { clockTimestamp, clockTimestampMinusSeconds, jsonbConcat, toJsonb } from "../../shared/infra/kysely/sqlHelpers.js";
+import { clockTimestamp, clockTimestampMinusSeconds, jsonbConcat, toJsonb, visibleMessagePhotoCountSql, visibleMessageTextSql } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import { CursorPaginationError, decodeCursorWithKeys, encodeCursor } from "../../shared/domain/cursorPagination.js";
 import type { GroundingDiagnosticSnapshot } from "../../shared/domain/groundingDiagnostic.js";
+import { parseStoredInputMetadata, type UserMessageInputMetadata } from "../../shared/domain/chatInputMetadata.js";
 import { carriesSensitiveValue, SENSITIVE_SLOT_KEYS_METADATA_KEY } from "../../shared/domain/sensitiveTranscript.js";
-
-export type MessageRole = "user" | "assistant" | "system";
-
-export interface MessageRecord {
-  id: string;
-  conversationId: string;
-  workspaceId: string;
-  role: MessageRole;
-  content: string;
-  source?: MessageSource;
-  metadata?: Record<string, unknown>;
-  inputMetadata?: UserMessageInputMetadata;
-  skillName?: string;
-  skillOutcome?: string;
-  skillStatus?: string;
-  /** Visitor-perceived time from request receipt through the final assistant answer, in milliseconds. */
-  totalLatencyMs?: number;
-  grounding?: GroundingDiagnosticSnapshot;
-  /** On an assistant reply the caller spoke over: how much of it they heard. */
-  interruption?: ReplyInterruption;
-  /** On a teammate's reply to a caller: whether the call has spoken it yet. */
-  speech?: OperatorReplySpeech;
-  createdAt: Date;
-}
-
-export type UserMessageInputMethod = "typed" | "suggestion_click" | "intent_click" | "routine_invocation";
-
-export interface UserMessageInputMetadata {
-  method: UserMessageInputMethod;
-  suggestionSourceMessageId?: string;
-  intent?: {
-    skillName: string;
-    intentName?: string;
-  };
-  /** The structured form of a calling agent's tool call (`method: "routine_invocation"`). */
-  routine?: {
-    toolName: string;
-    input: Record<string, unknown>;
-  };
-}
-
-const USER_MESSAGE_INPUT_METHODS: ReadonlySet<string> = new Set<UserMessageInputMethod>([
-  "typed",
-  "suggestion_click",
-  "intent_click",
-  "routine_invocation",
-]);
-
-export interface ConversationMessageSummary {
-  messageCount: number;
-  userMessageCount: number;
-  assistantMessageCount: number;
-  preview: string | null;
-}
-
-export interface TailReadInput {
-  /** The tail cursor's `createdAt` text, verbatim — see {@link MessageRepositoryPort.listSinceByConversationId}. */
-  sinceCreatedAt?: string;
-  sinceId?: string;
-  /** The `markedAt` key of the tail cursor: when the newest marker it delivered was recorded. */
-  sinceMarkedAt?: string;
-  limit: number;
-  redeliverMarkedReplies?: boolean;
-}
-
-export interface MessageRepositoryPort {
-  findByIdAndWorkspaceId(workspaceId: string, messageId: string): Promise<MessageRecord | null>;
-  listByConversationId(workspaceId: string, conversationId: string): Promise<MessageRecord[]>;
-  /**
-   * The newest `limit` messages, oldest first. `roles` filters before the limit, so a filtered-out
-   * row never takes a place in the window.
-   */
-  listRecentByConversationId(
-    workspaceId: string,
-    conversationId: string,
-    limit: number,
-    options?: { roles?: readonly MessageRole[] },
-  ): Promise<MessageRecord[]>;
-  /**
-   * The newest `limit` messages recorded before the conversation's message `beforeMessageId` in
-   * `(created_at, id)` order, oldest first. The boundary is that message's own `(created_at, id)`,
-   * read by id at the store's full timestamp precision, and applies before the limit, so messages
-   * recorded after it never take a place. A boundary that is not a message of the conversation has
-   * nothing before it.
-   */
-  listBeforeByConversationId(
-    workspaceId: string,
-    conversationId: string,
-    input: { beforeMessageId: string; limit: number },
-  ): Promise<MessageRecord[]>;
-  countByConversationId(workspaceId: string, conversationId: string): Promise<number>;
-  listWindowByConversationId(
-    workspaceId: string,
-    conversationId: string,
-    input: { limit: number; offset?: number; cursor?: string },
-  ): Promise<{ messages: MessageRecord[]; total: number; nextCursor: string | null; hasMore: boolean }>;
-  /**
-   * The messages after the `(sinceCreatedAt, sinceId)` cursor, oldest first. `sinceCreatedAt` is
-   * the cursor's `createdAt` text verbatim — full microsecond precision when the cursor was cut
-   * from this repository, millisecond precision for an older cursor — compared against the
-   * `created_at` column at that same precision; never convert it to a JS `Date` first, which
-   * would round it down to milliseconds and let the newest row in a page match its own cursor
-   * again on the next poll. With `redeliverMarkedReplies`, the read also returns, in the same
-   * order, the conversation's assistant replies at or before the cursor whose marker (an
-   * interruption, or a teammate's reply spoken to the caller) was recorded since the cursor's
-   * message (and after `sinceMarkedAt`, the newest marker the cursor already delivered); the
-   * returned cursor carries that newest marker as `markedAt`, so each marker arrives once.
-   */
-  listSinceByConversationId(
-    workspaceId: string,
-    conversationId: string,
-    input: TailReadInput,
-  ): Promise<{ messages: MessageRecord[]; latestCursor: string | null }>;
-  summarizeByConversationIds(
-    workspaceId: string,
-    conversationIds: string[],
-  ): Promise<Map<string, ConversationMessageSummary>>;
-  create(input: {
-    id?: string;
-    conversationId: string;
-    workspaceId: string;
-    role: MessageRole;
-    content: string;
-    source?: MessageSource;
-    operatorAccountId?: string;
-    operatorUserId?: string;
-    operatorDisplayName?: string;
-    /** A teammate's reply the conversation's caller hears on their next turn: stored as pending speech. */
-    pendingSpeech?: boolean;
-    /**
-     * A reply stored already cut short, such as the heard part of one cut off mid-stream: its
-     * marker, kept where a later mark keeps one, so no later mark changes it.
-     */
-    interruption?: ReplyInterruption;
-    inputMetadata?: UserMessageInputMetadata;
-    metadata?: Record<string, unknown>;
-    skillName?: string;
-    skillOutcome?: string;
-    skillStatus?: string;
-    totalLatencyMs?: number;
-    grounding?: GroundingDiagnosticSnapshot;
-  }): Promise<MessageRecord>;
-  /**
-   * Deletes one user message of the conversation, for a turn whose input a newer request replaced
-   * before it answered. Rows that reference the message follow their foreign keys: usage events
-   * keep the spend with the link cleared; coverage assessments, facets and facet jobs go with it.
-   * Resolves false when the conversation has no user message with that id.
-   */
-  deleteUserMessage(input: { workspaceId: string; conversationId: string; messageId: string }): Promise<boolean>;
-}
-
-/** What a stored message is created from. */
-export type MessageCreateInput = Parameters<MessageRepositoryPort["create"]>[0];
+import {
+  deriveMessageSourceFromRole,
+  replyInterruptionSchema,
+  type MessageRecord,
+  type MessageRole,
+  type OperatorReplySpeech,
+  type ReplyInterruption,
+  type ConversationMessageSummary,
+  type MessageRepositoryPort,
+  type TailReadInput,
+} from "../../shared/domain/messageRecord.js";
 
 export interface MessageRow {
   id: string;
@@ -202,56 +56,6 @@ export interface MessageRow {
   grounding_invalid_source_count: number | null;
   created_at: Date;
 }
-
-export const deriveMessageSourceFromRole = (role: MessageRole): MessageSource => {
-  switch (role) {
-    case "user":
-      return "customer";
-    case "assistant":
-      return "ai_agent";
-    case "system":
-      return "system";
-  }
-};
-
-const mapInputMetadata = (value: unknown): UserMessageInputMetadata | undefined => {
-  if (!value || typeof value !== "object") {
-    return undefined;
-  }
-
-  const candidate = value as { method?: unknown; suggestionSourceMessageId?: unknown; intent?: unknown; routine?: unknown };
-  if (typeof candidate.method !== "string" || !USER_MESSAGE_INPUT_METHODS.has(candidate.method)) {
-    return undefined;
-  }
-  const intent = candidate.intent && typeof candidate.intent === "object" && !Array.isArray(candidate.intent)
-    ? candidate.intent as { skillName?: unknown; intentName?: unknown }
-    : null;
-  const routine = candidate.routine && typeof candidate.routine === "object" && !Array.isArray(candidate.routine)
-    ? candidate.routine as { toolName?: unknown; input?: unknown }
-    : null;
-
-  return {
-    method: candidate.method as UserMessageInputMethod,
-    suggestionSourceMessageId:
-      typeof candidate.suggestionSourceMessageId === "string" && candidate.suggestionSourceMessageId.length > 0
-        ? candidate.suggestionSourceMessageId
-        : undefined,
-    intent: typeof intent?.skillName === "string" && intent.skillName.length > 0
-      ? {
-          skillName: intent.skillName,
-          intentName: typeof intent.intentName === "string" && intent.intentName.length > 0 ? intent.intentName : undefined,
-        }
-      : undefined,
-    routine: typeof routine?.toolName === "string" && routine.toolName.length > 0
-      ? {
-          toolName: routine.toolName,
-          input: routine.input && typeof routine.input === "object" && !Array.isArray(routine.input)
-            ? routine.input as Record<string, unknown>
-            : {},
-        }
-      : undefined,
-  };
-};
 
 /**
  * The marker as the metadata keeps it: `partial` only on a reply stored as its heard part, which
@@ -403,7 +207,7 @@ export const mapMessageRow = (row: MessageRow): MessageRecord => ({
   metadata: row.metadata_json && typeof row.metadata_json === "object" && !Array.isArray(row.metadata_json)
     ? row.metadata_json as Record<string, unknown>
     : undefined,
-  inputMetadata: row.role === "user" ? mapInputMetadata(row.metadata_json) : undefined,
+  inputMetadata: row.role === "user" ? parseStoredInputMetadata(row.metadata_json) : undefined,
   interruption: row.role === "assistant" ? mapInterruption(row.metadata_json) : undefined,
   speech: row.role === "assistant" && isHumanAuthoredMessageSource(row.source) ? mapSpeech(row.metadata_json) : undefined,
   skillName: row.skill_name ?? undefined,
@@ -432,6 +236,9 @@ const toPreview = (content: string): string => {
     : normalized;
 };
 
+/** A list preview from the text a person reads (see `visibleMessageTextSql`); null when there are no words. */
+const previewFromText = (text: string): string | null => toPreview(text) || null;
+
 export class MessageRepository
   implements MessageRepositoryPort, ReplyInterruptionMarker, OperatorReplySpeechClaims, VoiceTurnFactsRecorder {
   constructor(private readonly db: Db) {}
@@ -444,6 +251,30 @@ export class MessageRepository
       .where("id", "=", messageId)
       .executeTakeFirst();
     return row ? mapMessageRow(row as MessageRow) : null;
+  }
+
+  /**
+   * Whether a visitor message in the conversation already picked a card other than `itemKey` from
+   * `messageId`'s reply. The same card picked again is a retry, never another card.
+   */
+  async hasOtherItemSelectionFrom(input: {
+    workspaceId: string;
+    conversationId: string;
+    messageId: string;
+    itemKey: string;
+  }): Promise<boolean> {
+    const row = await this.db
+      .selectFrom("messages")
+      .select("id")
+      .where("workspace_id", "=", input.workspaceId)
+      .where("conversation_id", "=", input.conversationId)
+      .where("role", "=", "user")
+      .where(sql<string>`metadata_json ->> 'method'`, "=", "item_select")
+      .where(sql<string>`metadata_json -> 'selection' ->> 'messageId'`, "=", input.messageId)
+      .where(sql<string>`metadata_json -> 'selection' ->> 'itemKey'`, "<>", input.itemKey)
+      .limit(1)
+      .executeTakeFirst();
+    return row !== undefined;
   }
 
   async listByConversationId(workspaceId: string, conversationId: string): Promise<MessageRecord[]> {
@@ -463,7 +294,7 @@ export class MessageRepository
     workspaceId: string,
     conversationId: string,
     limit: number,
-    options: { roles?: readonly MessageRole[] } = {},
+    options: { roles?: readonly MessageRole[]; answeredOnly?: boolean } = {},
   ): Promise<MessageRecord[]> {
     const { roles } = options;
     if (limit <= 0 || roles?.length === 0) {
@@ -476,6 +307,13 @@ export class MessageRepository
       .where("workspace_id", "=", workspaceId)
       .where("conversation_id", "=", conversationId)
       .$if(roles !== undefined, (qb) => qb.where("role", "in", [...(roles ?? [])]))
+      .$if(options.answeredOnly === true, (qb) => qb.where(sql<boolean>`created_at <= (
+        SELECT max(answer.created_at)
+          FROM messages answer
+         WHERE answer.workspace_id = ${workspaceId}
+           AND answer.conversation_id = ${conversationId}
+           AND answer.role = 'assistant'
+      )`))
       .orderBy("created_at", "desc")
       .orderBy("id", "desc")
       .limit(limit)
@@ -738,25 +576,35 @@ export class MessageRepository
       .groupBy("conversation_id")
       .execute();
 
+    // The text and photo count of a user message are read in SQL, so a row is picked and shown by
+    // the same expression and no metadata (an agent reply's is large) leaves the database.
+    const visibleText = visibleMessageTextSql(sql.ref("content"), sql.ref("metadata_json"));
+    const photoCount = visibleMessagePhotoCountSql(sql.ref("metadata_json"));
+
+    // The conversation's first user message with words, or, when it has none, its first with photos.
     const firstUserMessageRows = await this.db
       .selectFrom("messages")
-      .select(["conversation_id", "content"])
+      .select(["conversation_id", visibleText.as("preview_text"), photoCount.as("photo_count")])
       .distinctOn("conversation_id")
       .where("workspace_id", "=", workspaceId)
       .where("conversation_id", "in", conversationIds)
       .where("role", "=", "user")
-      // Skip whitespace-only user messages so a blank first turn doesn't overwrite the
-      // newest-message fallback below with an empty preview; DISTINCT ON then naturally
-      // lands on the earliest *non-blank* user message, or none at all.
-      .where(sql<boolean>`btrim(content) <> ''`)
+      // Skip a user message with neither words nor photos so a blank first turn doesn't overwrite
+      // the newest-message fallback below with an empty preview. Messages with words come first,
+      // then photo-only ones, each earliest first; a conversation nobody wrote a word in previews
+      // as its first photo message, never as the agent's reply to it.
+      .where(sql<boolean>`(btrim(${visibleText}) <> '' or ${photoCount} > 0)`)
       .orderBy("conversation_id")
+      .orderBy(sql`btrim(${visibleText}) = ''`)
       .orderBy("created_at", "asc")
       .orderBy("id", "asc")
       .execute();
 
+    // Only reached for a conversation with no user message that has words or photos, so a photo
+    // count would always be zero here.
     const newestMessageRows = await this.db
       .selectFrom("messages")
-      .select(["conversation_id", "content"])
+      .select(["conversation_id", sql<string>`(case when role = 'user' then ${visibleText} else content end)`.as("preview_text")])
       .distinctOn("conversation_id")
       .where("workspace_id", "=", workspaceId)
       .where("conversation_id", "in", conversationIds)
@@ -765,19 +613,21 @@ export class MessageRepository
       .orderBy("id", "desc")
       .execute();
 
-    const previewByConversationId = new Map(
-      newestMessageRows.map((row) => [row.conversation_id, toPreview(row.content)]),
+    const previewByConversationId = new Map<string, { text: string | null; photoCount: number }>(
+      newestMessageRows.map((row) => [row.conversation_id, { text: previewFromText(row.preview_text), photoCount: 0 }]),
     );
     for (const row of firstUserMessageRows) {
-      previewByConversationId.set(row.conversation_id, toPreview(row.content));
+      previewByConversationId.set(row.conversation_id, { text: previewFromText(row.preview_text), photoCount: Number(row.photo_count) });
     }
 
     for (const row of countRows) {
+      const preview = previewByConversationId.get(row.conversation_id);
       summaries.set(row.conversation_id, {
         messageCount: Number(row.message_count),
         userMessageCount: Number(row.user_message_count),
         assistantMessageCount: Number(row.assistant_message_count),
-        preview: previewByConversationId.get(row.conversation_id) ?? null,
+        preview: preview?.text ?? null,
+        previewPhotoCount: preview?.photoCount ?? 0,
       });
     }
 

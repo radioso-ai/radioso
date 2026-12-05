@@ -99,7 +99,8 @@ const answerOnce = async (host: RoutineChatGateway, request: ChatGatewayInput): 
   const completionRecord: ChatGatewayCompletionRecord = {};
   const described = (text: string): ConversationModelCompletion => {
     const stopReason = toConversationStopReason(completionRecord.stopReason);
-    return { text, ...(stopReason ? { stopReason } : {}) };
+    const { model } = completionRecord;
+    return { text, ...(stopReason ? { stopReason } : {}), ...(model ? { model } : {}) };
   };
   try {
     return { completion: described(await host.answer({ ...request, completionRecord })), blank: false };
@@ -216,6 +217,7 @@ export class RoutineChatModelGateway implements ConversationModelGateway {
       workspaceContext: this.turn.workspaceContext,
       usageContext: withCallOrdinal(baseUsageContext, this.callCount),
       ...(routineActivation ? { generation: CHAT_BEHAVIOR.intentRouting } : {}),
+      ...(input.writesVisitorText === true ? { writesVisitorText: true } : {}),
       ...(this.turn.signal ? { signal: this.turn.signal } : {}),
     };
   }

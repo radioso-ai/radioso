@@ -225,6 +225,8 @@ describe("EmailReviewRunner", () => {
         executionMode: "review",
         // FR-024: ten messages in all, the answered one and the nine before it.
         historyWindow: { maxMessages: 9 },
+        // The draft goes out as a plain-text body, which shows a Markdown table's pipes as text.
+        replyMarkdown: { tables: false },
       });
     });
 

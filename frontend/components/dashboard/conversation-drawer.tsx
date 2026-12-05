@@ -24,9 +24,13 @@ import { LogoSpinner } from '@/components/ui/spinner'
 import { ActivityTraceDetail } from './activity-trace-detail'
 import { ActivityTraceGraph } from './activity-trace-graph'
 import { TurnFlowOverlay } from './turn-flow-overlay'
+import { operatorVisitorImages } from '@/components/chat/visitor-image-thumbnails'
 import { ChatMessageThread } from './chat-message-thread'
 import { ContinueInTestChatAction } from './workbench/continue-in-test-chat-action'
 import { DeleteConversationAction } from './delete-conversation-action'
+import { attributeEditingFor, ConversationAttributes } from './conversation-attributes'
+import { useLiveConversationAttributes } from './use-live-conversation-attributes'
+import { ConversationConsents } from './conversation-consents'
 import { VisitorPanel } from './visitor-panel'
 import { HistoryDocumentDialog } from '@/components/dashboard/history/history-document-dialog'
 import { MetadataBadges } from '@/components/dashboard/shared/metadata-badges'
@@ -62,6 +66,7 @@ import {
 import { useSkillCatalog } from '@/lib/skill-catalog'
 import { computeRoutineThreadMarkers } from '@/lib/routine-thread-grouping'
 import { useRoutineCatalog } from '@/lib/routine-catalog'
+import { withheldMessageView } from '@/lib/conversation-consents'
 import { routineTurnSignalFromSpine } from '@/lib/turn-trace'
 
 const contactStatusLabels: Record<ContactHistoryDetail['status'], string> = {
@@ -210,7 +215,11 @@ interface ConversationDrawerProps {
   selectedItem: SelectedHistoryItem
   onSelectedItemChange: (item: SelectedHistoryItem) => void
   anchorMessageId?: string | null
-  /** True only for the transient Audience Pulse evidence handoff. */
+  /**
+   * True when Audience Pulse opens the drawer on one of a report's questions: the thread stays as of
+   * that question, with no live tail, and a question older than the recent window loads through the
+   * bounded Audience Pulse evidence window.
+   */
   isAudiencePulseEvidence?: boolean
   /**
    * Optional caller-owned context rendered below the drawer chrome and above
@@ -258,6 +267,8 @@ export function ConversationDrawer({
   // `messages` — needs a stable callback now. `handleTailNotFound` reads this ref at call time,
   // always invoking whichever `closeDrawer` closure the latest render produced.
   const closeDrawerRef = useRef<() => void>(() => {})
+  // Bumped after a consent withdrawal, so the tail reads its window again with the withheld messages.
+  const [tailRestartKey, setTailRestartKey] = useState(0)
 
   const handleItemNotFound = useCallback(() => {
     onAfterClose?.()
@@ -277,6 +288,7 @@ export function ConversationDrawer({
     enabled: selectedChatConversationId !== null && !isAudiencePulseEvidence,
     intervalMs: 1000,
     onNotFound: handleTailNotFound,
+    restartKey: tailRestartKey,
   })
 
   const {
@@ -297,6 +309,7 @@ export function ConversationDrawer({
     setShowGraph,
     handleSelectThreadMessage,
     loadOlderMessages,
+    refetchDetail,
     effectiveConversationMessages,
   } = useHistoryDetailState({
     selectedItem,
@@ -305,6 +318,11 @@ export function ConversationDrawer({
     anchorMessageId,
     isAudiencePulseEvidence,
     additionalConversationMessages: conversationTail.messages,
+  })
+  const { attributes, applyChange: applyAttributeChange } = useLiveConversationAttributes({
+    conversationId: selectedChatConversationId,
+    loaded: conversationDetail?.attributes,
+    tail: conversationTail,
   })
   useCopilotEntity(
     'conversation',
@@ -324,7 +342,15 @@ export function ConversationDrawer({
 
   const [flowOpen, setFlowOpen] = useState(false)
 
-  const renderedConversationMessages = effectiveConversationMessages
+  // A message withheld after its consent was withdrawn reads as withheld, not as its redaction marker.
+  const renderedConversationMessages = useMemo(
+    () => effectiveConversationMessages.map(withheldMessageView),
+    [effectiveConversationMessages],
+  )
+  const handleConsentWithdrawn = useCallback(() => {
+    setTailRestartKey((key) => key + 1)
+    void refetchDetail()
+  }, [refetchDetail])
   // Held across renders so the thread re-places its events only when a read brings new ones.
   const conversationActivity = useConversationActivity({
     conversationId: selectedChatConversationId,
@@ -546,6 +572,19 @@ export function ConversationDrawer({
                     onSelectConversation={(conversationId) => onSelectedItemChange({ kind: 'chat', id: conversationId })}
                     className="mb-4"
                   />
+                  <ConversationAttributes
+                    attributes={attributes}
+                    editing={attributeEditingFor(conversationDetail, applyAttributeChange)}
+                    className="mb-4"
+                  />
+                  {selectedItem.kind === 'chat' ? (
+                    <ConversationConsents
+                      conversationId={selectedItem.id}
+                      routineNamesById={routineNamesById}
+                      onWithdrawn={handleConsentWithdrawn}
+                      className="mb-4"
+                    />
+                  ) : null}
                   {conversationDetail.hasOlderMessages ? (
                     <div className="mb-3 flex justify-center">
                       <Button
@@ -581,6 +620,7 @@ export function ConversationDrawer({
                     hasOlderMessages={conversationDetail.hasOlderMessages}
                     skillCatalog={skillCatalog}
                     routineMarkers={namedRoutineMarkers}
+                    visitorImages={operatorVisitorImages(conversationDetail.workspaceId, conversationDetail.conversationId)}
                   />
                 </div>
 

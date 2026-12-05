@@ -129,6 +129,55 @@ describe("agent revision presenters", () => {
     });
   });
 
+  it("lists skill changes by name, without their settings or write timestamps", () => {
+    const skill = (id: string, skillName: string, overrides: Partial<NonNullable<AgentRevisionSnapshot["agentSkills"]>[number]> = {}): NonNullable<AgentRevisionSnapshot["agentSkills"]>[number] => ({
+      id, agentId, workspaceId, skillName, kind: "notify", invocationMode: "agent_selectable", enabled: true, targetType: null, targetId: null,
+      config: { delivery: { recipientEmails: ["team@acme.example"] } },
+      createdAt: new Date("2026-09-01T00:00:00.000Z"), updatedAt: new Date("2026-09-01T00:00:00.000Z"), ...overrides,
+    });
+    const kept = skill(directiveId, "notify_team");
+    const base = revision({ id: baselineId, sourceDraftGeneration: 6, sourceBasePublishedRevisionId: null, snapshot: snapshot({ agentSkills: [kept, skill(removedDirectiveId, "old_lookup")] }) });
+    const candidate = revision({
+      snapshot: snapshot({ agentSkills: [skill(newRoutineId, "lookup_orders"), { ...kept, enabled: false, updatedAt: new Date("2026-09-08T00:00:00.000Z") }] }),
+    });
+
+    const changes = presentRevisionDetail(candidate, base).scopedChanges.agentSkills;
+
+    expect(changes).toEqual(expect.arrayContaining([
+      { skillId: newRoutineId, skillName: "lookup_orders", change: "added", after: expect.objectContaining({ name: "lookup_orders", enabled: true }) },
+      { skillId: removedDirectiveId, skillName: "old_lookup", change: "removed", before: expect.objectContaining({ name: "old_lookup" }) },
+      { skillId: directiveId, skillName: "notify_team", change: "changed", settingsChanged: false, before: expect.objectContaining({ enabled: true }), after: expect.objectContaining({ enabled: false }) },
+    ]));
+    expect(changes).toHaveLength(3);
+    expect(JSON.stringify(changes)).not.toContain("team@acme.example");
+  });
+
+  it("says a skill's settings changed when only its hidden settings did", () => {
+    const skill: NonNullable<AgentRevisionSnapshot["agentSkills"]>[number] = {
+      id: directiveId, agentId, workspaceId, skillName: "notify_team", kind: "notify", invocationMode: "agent_selectable", enabled: true,
+      targetType: null, targetId: null, config: { delivery: { recipientEmails: ["team@acme.example"] } },
+      createdAt: new Date("2026-09-01T00:00:00.000Z"), updatedAt: new Date("2026-09-01T00:00:00.000Z"),
+    };
+    const base = revision({ id: baselineId, sourceDraftGeneration: 6, sourceBasePublishedRevisionId: null, snapshot: snapshot({ agentSkills: [skill] }) });
+    const candidate = revision({ snapshot: snapshot({ agentSkills: [{ ...skill, config: { delivery: { recipientEmails: ["sales@acme.example"] } } }] }) });
+
+    const [change] = presentRevisionDetail(candidate, base).scopedChanges.agentSkills;
+
+    expect(change).toMatchObject({ skillName: "notify_team", change: "changed", settingsChanged: true });
+    expect(JSON.stringify(change)).not.toContain("acme.example");
+  });
+
+  it("reports no skill change when only a skill's write time moved", () => {
+    const skill: NonNullable<AgentRevisionSnapshot["agentSkills"]>[number] = {
+      id: directiveId, agentId, workspaceId, skillName: "notify_team", kind: "notify", invocationMode: "agent_selectable", enabled: true,
+      targetType: null, targetId: null, config: {}, createdAt: new Date("2026-09-01T00:00:00.000Z"), updatedAt: new Date("2026-09-01T00:00:00.000Z"),
+    };
+    const base = revision({ id: baselineId, sourceDraftGeneration: 6, sourceBasePublishedRevisionId: null, snapshot: snapshot({ agentSkills: [skill] }) });
+    const candidate = revision({ snapshot: snapshot({ agentSkills: [{ ...skill, updatedAt: new Date("2026-09-08T00:00:00.000Z") }] }) });
+
+    expect(presentRevisionDetail(candidate, base).scopedChanges.agentSkills).toEqual([]);
+  });
+
   it("reports no greeting change when neither revision authored one", () => {
     const base = revision({ id: baselineId, sourceDraftGeneration: 6, sourceBasePublishedRevisionId: null });
     const candidate = revision();
@@ -206,6 +255,21 @@ describe("agent revision HTTP routes", () => {
     await request(createApp(forbidden)).get(`/api/v1/agents/${agentId}/revisions`).set("Authorization", "Bearer token").expect(403);
 
     await request(createApp()).get(`/api/v1/agents/${otherAgentId}/revisions/${otherAgentId}`).set("Authorization", "Bearer token").expect(404);
+  });
+
+  it.each([
+    ["publish", "post", `/api/v1/agents/${agentId}/revisions/not-a-uuid/publish`, "revisionId"],
+    ["detail", "get", `/api/v1/agents/${agentId}/revisions/not-a-uuid`, "revisionId"],
+    ["state", "get", `/api/v1/agents/not-a-uuid/revision-state`, "agentId"],
+    ["candidates", "post", `/api/v1/agents/not-a-uuid/revisions/candidates`, "agentId"],
+    ["list query", "get", `/api/v1/agents/${agentId}/revisions?include=bogus`, "include"],
+  ] as const)("answers a malformed %s request with 400 naming the field", async (_name, method, path, field) => {
+    const response = await request(createApp())[method](path)
+      .set("Authorization", "Bearer token")
+      .send(method === "post" ? { expectedDraftGeneration: 7, ...(_name === "publish" ? { expectedPublishedRevisionId: baselineId, idempotencyKey: "release-1" } : {}) } : undefined);
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("bad_request");
+    expect(Object.keys(response.body.error.details.fieldErrors)).toEqual([field]);
   });
 
   it("returns the existing stale publication conflict without moving publication behavior into the route", async () => {

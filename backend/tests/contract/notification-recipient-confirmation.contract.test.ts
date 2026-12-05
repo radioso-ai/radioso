@@ -165,4 +165,67 @@ describe("notification recipient confirmation contract", () => {
       providerEventId: id,
     });
   });
+
+  it("records a Lettermint suppression of a recipient another deployment already bounced", async () => {
+    const secret = "whsec_notification-webhook-lettermint-test-0000";
+    const { app, dependencies } = createTestApp({
+      envOverrides: { EMAIL_CHANNEL_WEBHOOK_SECRET: secret, LETTERMINT_PROJECT_TOKEN: "lm_test_project_token" },
+    });
+    const suppress = vi.spyOn(dependencies.notificationRecipientSuppressions, "suppress");
+    const timestamp = Math.floor(Date.now() / 1000);
+    const body = JSON.stringify({
+      id: "lm-evt-suppressed",
+      event: "message.suppressed",
+      timestamp: new Date(timestamp * 1000).toISOString(),
+      data: {
+        message_id: "lm-msg-suppressed",
+        recipient: "recipient@example.com",
+        reason: "hard_bounce",
+        scope: "team",
+        tags: [{ name: "kind", value: "operator_notice" }],
+      },
+    });
+    const signature = createHmac("sha256", Buffer.from(secret, "utf8")).update(`${timestamp}.${body}`).digest("hex");
+
+    const response = await request(app).post("/api/connectors/email/webhook")
+      .set("content-type", "application/json")
+      .set("X-Lettermint-Signature", `t=${timestamp},v1=${signature}`)
+      .set("X-Lettermint-Delivery", String(timestamp))
+      .send(body);
+
+    expect(response.status).toBe(200);
+    expect(suppress).toHaveBeenCalledWith(expect.objectContaining({ email: "recipient@example.com", reason: "hard_bounce" }));
+  });
+
+  it("still records a signed Resend bounce when APP_BASE_URL is set", async () => {
+    const secret = `whsec_${Buffer.from("notification-webhook-test-key-000").toString("base64")}`;
+    const { app, dependencies } = createTestApp({
+      envOverrides: { EMAIL_CHANNEL_WEBHOOK_SECRET: secret, APP_BASE_URL: "https://app.example" },
+    });
+    const suppress = vi.spyOn(dependencies.notificationRecipientSuppressions, "suppress");
+    const body = Buffer.from(JSON.stringify({
+      type: "email.bounced",
+      created_at: new Date().toISOString(),
+      data: {
+        email_id: "email-id",
+        to: ["recipient@example.com"],
+        tags: { kind: "operator_notice" },
+        bounce: { type: "Permanent", subType: "General", message: "rejected" },
+      },
+    }));
+    const id = "webhook-id-bounce";
+    const timestamp = Math.floor(Date.now() / 1000);
+    const key = Buffer.from(secret.slice("whsec_".length), "base64");
+    const signature = createHmac("sha256", key).update(`${id}.${timestamp}.`).update(body).digest("base64");
+
+    const response = await request(app).post("/api/connectors/email/webhook")
+      .set("content-type", "application/json")
+      .set("svix-id", id)
+      .set("svix-timestamp", String(timestamp))
+      .set("svix-signature", `v1,${signature}`)
+      .send(body.toString("utf8"));
+
+    expect(response.status).toBe(200);
+    expect(suppress).toHaveBeenCalledWith(expect.objectContaining({ email: "recipient@example.com", reason: "hard_bounce", provider: "resend" }));
+  });
 });

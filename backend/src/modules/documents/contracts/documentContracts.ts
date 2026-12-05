@@ -1,5 +1,8 @@
 import type { EmbeddingSpaceRef } from "../../embeddingProfiles/contracts/embeddingConsumers.js";
+import type { RecrawlCadence } from "../../websiteCrawler/public.js";
+import type { DocumentImageSummary } from "./documentImages.js";
 import type { DocumentEnrichmentProvenance } from "../domain/enrichment/documentEnrichmentContract.js";
+import type { DocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
 import type {
   DocumentReviewedImportPlan,
   DocumentReviewedOperationPlan,
@@ -75,6 +78,9 @@ export interface WorkspaceDocumentSourceStatus {
   readonly config: Record<string, unknown>;
   readonly lastSyncStatus: string | null;
   readonly lastSyncedAt: Date | null;
+  /** How often a website source recrawls itself; `off` for every other kind. */
+  readonly recrawlCadence: RecrawlCadence;
+  readonly nextRecrawlAt: Date | null;
   readonly documentCount: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -143,6 +149,8 @@ export interface DocumentRecord extends DocumentSourceRecord {
   updatedAt: Date;
   metadata: Record<string, unknown>;
   enrichment?: DocumentEnrichmentProvenance | null;
+  /** What reading the PDF's pages did for this revision; null when no page was worth reading or the stage is off. */
+  pageReading?: DocumentPageReadingReport | null;
   retrievalEnabled: boolean;
   retrievalExpiresAt: Date | null;
 }
@@ -191,6 +199,7 @@ export interface DocumentDerivedContentUpdateInput {
   revision: number;
   sourceContent: string;
   markdownContent: string;
+  pageReading: DocumentPageReadingReport | null;
 }
 
 /**
@@ -256,11 +265,22 @@ export interface DocumentEnrichmentMetadataUpdateInput {
   enrichment?: Record<string, unknown> | null;
 }
 
+/** What a synced page's upsert fence reads: identity, size, and the hash and title it was last written with. */
+export interface DocumentPageState {
+  documentId: string;
+  revision: number;
+  contentSizeBytes: number | null;
+  contentHash: string | null;
+  title: string;
+}
+
 export interface DocumentRepositoryPort {
   countReprocessCandidates(input: { workspaceId: string; sourceId?: string | null; documentIds?: readonly string[] }): Promise<{ eligible: number; skipped: number }>;
   createAndQueue(input: DocumentCreateInput, options?: DocumentProcessingJobOptions | null, guard?: DocumentReviewedWriteGuard): Promise<DocumentRecord>;
   create(input: DocumentCreateInput & { status: string }): Promise<DocumentRecord>;
   summarizeWorkspace(workspaceId: string): Promise<DocumentWorkspaceSummaryRecord>;
+  /** Whether any document is ready, read with EXISTS so callers that only need that do not aggregate a workspace's documents. */
+  hasReadyDocuments(workspaceId: string): Promise<boolean>;
   setStatus(input: {
     documentId: string;
     workspaceId: string;
@@ -344,27 +364,26 @@ export interface DocumentRepositoryPort {
     workspaceId: string;
     sourceId?: string | null;
     externalDocumentId: string;
-  }): Promise<{
-    documentId: string;
-    revision: number;
-    contentSizeBytes: number | null;
-    contentHash: string | null;
-  } | null>;
+  }): Promise<DocumentPageState | null>;
   /** Includes failed rows so reviewed import can fence the same upsert target as normal ingestion. */
   findPageState(input: {
     workspaceId: string;
     sourceId?: string | null;
     externalDocumentId: string;
-  }): Promise<{
-    documentId: string;
-    revision: number;
-    contentSizeBytes: number | null;
-    contentHash: string | null;
-  } | null>;
-  deleteMissingPagesBySourceAndExternalIds(input: {
+  }): Promise<DocumentPageState | null>;
+  /** Deletes exactly the given pages of the source that a crawl found gone, never one the operator kept. */
+  deleteMissingSourcePages(input: {
     workspaceId: string;
     sourceId: string;
-    keepExternalDocumentIds: string[];
+    documentIds: readonly string[];
+  }): Promise<{ deletedCount: number; deletedContentBytes: number }>;
+  /**
+   * Deletes the source's pages a crawl holds for review the way {@link deleteMissingSourcePages}
+   * does: the ones still held when it runs.
+   */
+  deleteHeldSourcePages(input: {
+    workspaceId: string;
+    sourceId: string;
   }): Promise<{ deletedCount: number; deletedContentBytes: number }>;
 }
 
@@ -472,6 +491,7 @@ export interface DocumentSummary {
   contentSize?: number | null;
   contentSizeBytes?: number | null;
   enrichment?: DocumentEnrichmentProvenance | null;
+  pageReading?: DocumentPageReadingReport | null;
   retrievalEnabled: boolean;
   retrievalExpiresAt: Date | null;
 }
@@ -507,8 +527,20 @@ export interface EmbeddingCoverageReconciliationPort {
   reconcileWorkspace(workspaceId: string): Promise<{ enqueued: number; skipped: number }>;
 }
 
+/** The file an uploaded document keeps, as its detail names it. */
+export interface DocumentOriginal {
+  filename: string;
+  sizeBytes: number;
+  /** `pdf` when the file is read as a PDF. */
+  kind: "pdf" | "other";
+}
+
 export interface DocumentDetails extends DocumentSummary {
   content: string;
+  /** Null for a document that keeps no uploaded file. */
+  original: DocumentOriginal | null;
+  /** The pictures the content names, in document order. */
+  images?: DocumentImageSummary[];
 }
 
 export interface DocumentSummaryRecord extends DocumentSourceRecord {
@@ -526,6 +558,7 @@ export interface DocumentSummaryRecord extends DocumentSourceRecord {
   contentSize?: number | null;
   contentSizeBytes?: number | null;
   enrichment?: DocumentEnrichmentProvenance | null;
+  pageReading?: DocumentPageReadingReport | null;
   retrievalEnabled: boolean;
   retrievalExpiresAt: Date | null;
 }

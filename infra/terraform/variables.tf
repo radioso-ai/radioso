@@ -126,6 +126,32 @@ variable "db_require_encrypted_connections" {
   default     = false
 }
 
+variable "db_support_access_enabled" {
+  description = "Whether engineers reach this stack's database through the audited support job: an IAM-authenticated identity whose statements pgAudit records. Turning it on restarts the instance, and the foundation root must have created the db-support service account first."
+  type        = bool
+  default     = false
+}
+
+variable "db_maintenance_window" {
+  description = "Weekly hour in which Cloud SQL may restart the instance for planned maintenance. day is 1 (Monday) to 7 (Sunday) and hour is 0 to 23, both in UTC; update_track is \"stable\", \"canary\" or \"week5\". Null leaves the timing to Google, which can then restart the instance at any hour."
+  type = object({
+    day          = number
+    hour         = number
+    update_track = optional(string, "stable")
+  })
+  default = null
+
+  validation {
+    condition = var.db_maintenance_window == null || try(
+      contains([1, 2, 3, 4, 5, 6, 7], var.db_maintenance_window.day) &&
+      contains(range(0, 24), var.db_maintenance_window.hour) &&
+      contains(["stable", "canary", "week5"], var.db_maintenance_window.update_track),
+      false
+    )
+    error_message = "db_maintenance_window needs day 1-7, hour 0-23 (UTC) and update_track \"stable\", \"canary\" or \"week5\"."
+  }
+}
+
 variable "db_deletion_protection" {
   description = "Enable deletion protection on Cloud SQL instance (disable for dev/staging)"
   type        = bool
@@ -209,6 +235,12 @@ variable "worker_crawl_task_max_concurrent_dispatches" {
   description = "Maximum concurrent Cloud Tasks dispatches for website crawl jobs."
   type        = number
   default     = 5
+}
+
+variable "document_worker_memory" {
+  description = "Memory limit of the document worker service. PDF page reading and picture capture of figure-heavy documents peak near 512Mi, so a stack that takes such uploads raises it."
+  type        = string
+  default     = "512Mi"
 }
 
 variable "document_processing_job_lease_ms" {
@@ -429,6 +461,12 @@ variable "conversation_retention_schedule" {
 
 variable "voice_recording_erasure_recovery_schedule" {
   description = "Optional cron schedule for the voice recording erasure recovery sweep, which queues the erasure job again for recordings a deletion handed off that no job is working on. Defaults to every 15 minutes, the worker poll loop's own cadence."
+  type        = string
+  default     = null
+}
+
+variable "identity_nonce_prune_schedule" {
+  description = "Optional cron schedule for the visitor identity nonce prune, which deletes the single-use nonces of verified visitor identities once their window has passed. Defaults to every 15 minutes, the worker poll loop's own cadence."
   type        = string
   default     = null
 }
@@ -987,6 +1025,17 @@ variable "monitoring_voice_abandoned_turn_threshold" {
   validation {
     condition     = var.monitoring_voice_abandoned_turn_threshold >= 1 && floor(var.monitoring_voice_abandoned_turn_threshold) == var.monitoring_voice_abandoned_turn_threshold
     error_message = "monitoring_voice_abandoned_turn_threshold must be a whole number of at least 1."
+  }
+}
+
+variable "monitoring_model_call_pressure_threshold" {
+  description = "Attempts at conversation-turn model calls on the backend service that the provider rate-limited, refused for quota, or failed as unavailable, plus turn calls an instance shed at its concurrent call limit, in fifteen minutes, that trigger the model provider pressure alert."
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.monitoring_model_call_pressure_threshold >= 1 && floor(var.monitoring_model_call_pressure_threshold) == var.monitoring_model_call_pressure_threshold
+    error_message = "monitoring_model_call_pressure_threshold must be a whole number of at least 1."
   }
 }
 

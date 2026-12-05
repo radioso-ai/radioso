@@ -13,12 +13,18 @@ import type {
 import {
   deriveChunkSection,
   deriveDocumentSubject,
+  documentAttributeCharsForChunk,
+  extractLeadingDocumentAttributes,
   normalizeMarkdown,
   renderMetadataSearchText,
   renderSearchText,
   type ChunkingStrategy,
   type ChunkingStrategyId,
+  type WorkspaceTimeZoneReader,
+  withDocumentAttributes,
 } from "../../retrieval/public.js";
+import { formatIsoDate } from "../../../shared/domain/clock.js";
+import { resolveReferenceTimeZone, type ReferenceTimeZoneSource } from "../../../shared/domain/referenceTimeZone.js";
 import type {
   DocumentEmbeddingPort,
   EmbeddingSpaceRef,
@@ -55,7 +61,12 @@ import type {
 } from "./documentEnrichmentService.js";
 import { NoopDocumentJobDispatcher, type DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import type { MaterializedDocumentContent } from "./documentSourceContentService.js";
-import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
+import type { DocumentPageReadingStagePort } from "./documentPageReadingStage.js";
+import { withChunkFigureKeys } from "../domain/pageReading/chunkFigureKeys.js";
+import { withFigureOpening } from "../domain/pageReading/chunkFigureOpening.js";
+import { readFigureSpans } from "../domain/pageReading/figureMarkers.js";
+import { sameDocumentPageReadingReport } from "../domain/pageReading/pageReadingReport.js";
+import type { DocumentSourceRepositoryPort } from "../contracts/documentSources.js";
 
 interface IngestionSettingsReaderPort {
   getForWorkspace(workspaceId: string): Promise<IngestionSettingsRecord>;
@@ -66,12 +77,13 @@ interface ChunkingStrategyRegistryPort {
   get(strategyId: ChunkingStrategyId): ChunkingStrategy;
 }
 
-type DocumentProcessingOutcome = "completed" | "stale" | "deleted";
+// `continue`: the page-reading stage spent this run's time with pages left; the job runs again.
+type DocumentProcessingOutcome = "completed" | "stale" | "deleted" | "continue";
 
 // The processing service only needs to create the follow-up enrich job; it never
-// claims or fails jobs (the worker owns that lifecycle). ensureEnrichJob is
+// claims or fails jobs (the worker owns that lifecycle). ensureFollowUpJob is
 // idempotent so a vectorize retry cannot double-insert.
-type EnrichJobEnqueuePort = Pick<DocumentProcessingJobRepositoryPort, "ensureEnrichJob">;
+type EnrichJobEnqueuePort = Pick<DocumentProcessingJobRepositoryPort, "ensureFollowUpJob">;
 
 interface DocumentSourceContentServicePort {
   materialize(document: {
@@ -166,7 +178,7 @@ const enrichmentTraceInput = (result: DocumentEnrichmentStageResult) => {
 export const buildDocumentProcessingTraceAttributes = (
   job: Pick<DocumentProcessingJobRecord, "id" | "workspaceId" | "documentId" | "documentRevision" | "attemptCount" | "status" | "kind">,
   input: {
-    stage?: "claim" | "materialize" | "chunking" | "enrichment" | "embedding" | "storage" | "audit" | "complete";
+    stage?: "claim" | "materialize" | "page_reading" | "chunking" | "enrichment" | "embedding" | "storage" | "audit" | "complete";
     outcome?: DocumentProcessingOutcome | "completed" | "published";
     chunkCount?: number;
     enrichmentStatus?: string;
@@ -176,6 +188,8 @@ export const buildDocumentProcessingTraceAttributes = (
     enrichmentDroppedFactCount?: number;
     enrichmentAppliedChunkCount?: number;
     enrichmentModelAttemptCount?: number;
+    /** Which input decided the zone relative dates were read in: `workspace`, or `default` for UTC. */
+    enrichmentTimeZoneSource?: ReferenceTimeZoneSource;
   } = {},
 ): TraceAttributes => compactTraceAttributes({
   "radioso.workspace_id": job.workspaceId,
@@ -196,6 +210,7 @@ export const buildDocumentProcessingTraceAttributes = (
   "document.enrichment.dropped_fact_count": input.enrichmentDroppedFactCount,
   "document.enrichment.applied_chunk_count": input.enrichmentAppliedChunkCount,
   "document.enrichment.model_attempt_count": input.enrichmentModelAttemptCount,
+  "document.enrichment.time_zone_source": input.enrichmentTimeZoneSource,
 });
 
 export class DocumentProcessingService {
@@ -220,9 +235,14 @@ export class DocumentProcessingService {
     // Carries the enrichment outcome metric; absent in tests and tools that
     // run the pipeline without one.
     private readonly telemetry?: Pick<TelemetryService, "emit">,
+    // The zone relative dates in a document are read in. Absent means UTC.
+    private readonly workspaceTimeZones?: WorkspaceTimeZoneReader,
+    // Reads the tables and figures in a PDF's pages; absent leaves every file's text as parsed.
+    private readonly pageReadingStage?: DocumentPageReadingStagePort,
   ) {}
 
   async process(job: DocumentProcessingJobRecord): Promise<DocumentProcessingOutcome> {
+    const runStartedAt = Date.now();
     return traceActiveSpan("document.processing.process", buildDocumentProcessingTraceAttributes(job), async () => {
       const markedProcessing = await traceActiveSpan("document.processing.claim", buildDocumentProcessingTraceAttributes(job, {
         stage: "claim",
@@ -245,9 +265,14 @@ export class DocumentProcessingService {
         buildDocumentProcessingTraceAttributes(job, { stage: "materialize" }),
         () => this.documentSourceContentService.materialize(markedProcessing),
       );
+      const settings = await this.ingestionSettingsService.getForWorkspace(job.workspaceId);
+      const pageReading = await this.readPages(job, materializedContent, settings, runStartedAt);
+      if (pageReading.kind === "continue") return "continue";
+      const markdownContent = pageReading.kind === "merged" ? pageReading.markdownContent : materializedContent.markdownContent;
       const documentWithContent =
         materializedContent.sourceContent !== markedProcessing.sourceContent ||
-        materializedContent.markdownContent !== markedProcessing.markdownContent
+        markdownContent !== markedProcessing.markdownContent ||
+        !sameDocumentPageReadingReport(pageReading.report, markedProcessing.pageReading)
           ? await traceActiveSpan("document.processing.materialize.store", buildDocumentProcessingTraceAttributes(job, {
               stage: "materialize",
             }), () => this.documentRepository.updateDerivedContentForRevision({
@@ -255,7 +280,8 @@ export class DocumentProcessingService {
               workspaceId: job.workspaceId,
               revision: job.documentRevision,
               sourceContent: materializedContent.sourceContent,
-              markdownContent: materializedContent.markdownContent,
+              markdownContent,
+              pageReading: pageReading.report,
             }))
           : markedProcessing;
 
@@ -268,7 +294,6 @@ export class DocumentProcessingService {
         title: documentWithContent.title,
         content: normalizeMarkdown(documentWithContent.sourceContent),
       });
-      const settings = await this.ingestionSettingsService.getForWorkspace(job.workspaceId);
       // Canonical publication always belongs to the active profile. A pending
       // profile is populated only by generation-pinned embedding_profile jobs.
       const embeddingModel = settings.embeddingModel;
@@ -314,9 +339,12 @@ export class DocumentProcessingService {
       // Source-level tags are a chunk-projection concern only: they are merged
       // into the chunk metadata below and never written back to
       // documents.metadata, so a source retag never rewrites its documents.
-      const chunkMetadata = mergeDocumentMetadataForChunks(
-        parseSourceDocumentMetadata(source?.config),
-        revisionTags.projectedMetadata,
+      // The attributes the document states at its top ride on every chunk, so
+      // a chunk cut from deep in the text still names them.
+      const attributeExtraction = extractLeadingDocumentAttributes(normalizeMarkdown(documentWithContent.markdownContent));
+      const chunkMetadata = withDocumentAttributes(
+        mergeDocumentMetadataForChunks(parseSourceDocumentMetadata(source?.config), revisionTags.projectedMetadata),
+        attributeExtraction.attributes,
       );
       if (revisionTags.clearedDocument) {
         const updatedDocument = await this.documentRepository.updateMetadataForRevision({
@@ -330,17 +358,28 @@ export class DocumentProcessingService {
           return "stale";
         }
       }
+      // Figure blocks exist only in a text the page-reading merge wrote, read at the offsets the
+      // chunkers cut, which is the text trimmed.
+      const figureSpans = pageReading.kind === "merged" ? readFigureSpans(normalizeMarkdown(documentWithContent.markdownContent)) : [];
       const enrichedChunks = chunks.map((chunk) => {
-        const metadataSearchText = renderMetadataSearchText(chunkMetadata);
+        // A figure's reading can span several chunks: each names the pictures it covers, and
+        // one cut from inside a figure opens with the figure's description.
+        const content = withFigureOpening(chunk, figureSpans);
+        // Every chunk stores the document's full set; its embedded text carries only a
+        // share of the chunk's own length, so a short chunk still reads as itself.
+        const metadataSearchText = renderMetadataSearchText(chunkMetadata, {
+          documentAttributeChars: documentAttributeCharsForChunk(content),
+        });
         return {
           ...chunk,
-          metadata: chunkMetadata,
+          content,
+          metadata: withChunkFigureKeys(chunkMetadata, chunk, figureSpans),
           searchText: renderSearchText({
             title: documentWithContent.title,
             subjectLabel: documentSubject,
-            sectionPath: deriveChunkSection(chunk.content),
+            sectionPath: deriveChunkSection(content),
             attributeText: metadataSearchText,
-            content: chunk.content,
+            content,
           }),
         };
       });
@@ -380,6 +419,9 @@ export class DocumentProcessingService {
           chunkingStrategy: settings.chunkingStrategy,
           embeddingModel,
           chunkCount: enrichedChunks.length,
+          documentAttributeCount: attributeExtraction.attributes.length,
+          // Bounded outcome, so openings mistaken for (or missed as) attribute blocks show up.
+          documentAttributesExtracted: attributeExtraction.outcome,
           chunkingDurationMs,
           storageEmbeddingDurationMs,
         },
@@ -511,7 +553,12 @@ export class DocumentProcessingService {
         });
 
         const startedAt = Date.now();
-        const anchorDate = toIsoDate(document.createdAt);
+        // "Tomorrow" in a document means the calendar of the people the workspace serves, so the
+        // anchor is the creation date as it reads in the workspace's zone, not in UTC.
+        const anchorZone = resolveReferenceTimeZone({
+          workspaceTimeZone: await this.workspaceTimeZones?.readWorkspaceTimeZone(job.workspaceId),
+        });
+        const anchorDate = formatIsoDate(document.createdAt, anchorZone.timeZone);
         // Resolved at execution time, never carried on the job payload, so every
         // job that runs after a catalog edit sees the new catalog.
         const catalog = await this.documentTypeCatalogReader?.listEnabledTypes(job.workspaceId);
@@ -519,7 +566,7 @@ export class DocumentProcessingService {
         const source = await this.findDocumentSource(document.sourceId ?? null, job.workspaceId);
         const result = await traceActiveSpan(
           "document.processing.enrichment",
-          buildDocumentProcessingTraceAttributes(job, { stage: "enrichment" }),
+          buildDocumentProcessingTraceAttributes(job, { stage: "enrichment", enrichmentTimeZoneSource: anchorZone.source }),
           () => this.documentEnrichmentStage!.enrich({
             document: {
               id: document.id,
@@ -536,6 +583,7 @@ export class DocumentProcessingService {
             anchor: {
               source: "document_created_at",
               date: anchorDate,
+              timeZone: anchorZone.timeZone,
             },
             catalog,
             previousProvenance,
@@ -620,6 +668,26 @@ export class DocumentProcessingService {
     );
   }
 
+  /** The page-reading stage between parsing and chunking, traced; without one, the parsed text stands. */
+  private readPages(
+    job: DocumentProcessingJobRecord,
+    content: MaterializedDocumentContent,
+    settings: IngestionSettingsRecord,
+    runStartedAt: number,
+  ) {
+    const stage = this.pageReadingStage;
+    if (!stage) return Promise.resolve({ kind: "unchanged" as const, report: null });
+    return traceActiveSpan("document.processing.page_reading", buildDocumentProcessingTraceAttributes(job, {
+      stage: "page_reading",
+    }), () => stage.run({
+      job,
+      file: content.file ?? null,
+      textLayer: content.sourceContent,
+      enabled: settings.pdfPageReadingEnabled ?? true,
+      runStartedAt,
+    }), (result) => ({ "document.page_reading.result": result.kind }));
+  }
+
   // Fetches the document's source row once per job. Its document tags and its
   // enrichment override both read from it.
   private async findDocumentSource(
@@ -664,7 +732,8 @@ export class DocumentProcessingService {
     if (!this.jobRepository) {
       return "skipped";
     }
-    const enrichJob = await this.jobRepository.ensureEnrichJob({
+    const enrichJob = await this.jobRepository.ensureFollowUpJob({
+      kind: "enrich",
       documentId: job.documentId,
       workspaceId: job.workspaceId,
       documentRevision: job.documentRevision,
@@ -710,5 +779,3 @@ export class DocumentProcessingService {
 }
 
 const estimateTokensFromBytes = (bytes: number): number => Math.max(1, Math.ceil(bytes / 4));
-
-const toIsoDate = (date: Date): string => date.toISOString().slice(0, 10);

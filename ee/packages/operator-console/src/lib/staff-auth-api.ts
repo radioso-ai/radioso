@@ -24,6 +24,7 @@ export interface UsageLimitProfile {
   monthlyIndexedByteLimit: number | null;
   monthlyConversationLimit: number | null;
   repliesPerConversation: number;
+  publicChatMessagesPerMinute?: number | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -51,7 +52,7 @@ export interface AccountUsageSummary {
     limit: number;
     /** Remaining prepaid top-up conversations from grants made in the last 12 months. */
     credits: number;
-    byKind: Record<"conversation" | "copilot" | "test_run" | "pulse_report", number>;
+    byKind: Record<"conversation" | "copilot" | "test_run" | "pulse_report" | "page_read", number>;
   } | null;
 }
 
@@ -93,10 +94,11 @@ export interface OrganizationDirectoryRow {
     used: number;
     limit: number | null;
   };
-  /** Present when the tier meters conversations; `monthlyAnswers` is dormant then. */
+  /** Present unless the tier caps answers; `monthlyAnswers` is dormant then. `limit` is null
+   *  for an account without a conversation limit, untiered included. */
   monthlyConversations: {
     used: number;
-    limit: number;
+    limit: number | null;
   } | null;
   conversationSpend: ConversationSpend | null;
 }
@@ -120,6 +122,7 @@ interface TierPayload {
   monthlyIndexedByteLimit?: number | null;
   monthlyConversationLimit?: number | null;
   repliesPerConversation?: number;
+  publicChatMessagesPerMinute?: number | null;
 }
 
 interface StaffCreatePayload {

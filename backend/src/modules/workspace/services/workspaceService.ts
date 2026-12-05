@@ -1,5 +1,6 @@
 import type { AccountMembershipRepositoryPort } from "../../../db/repositories/accountMembershipRepository.js";
-import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../../db/repositories/workspaceRepository.js";
+import type { WorkspaceRecord } from "../../settings/contracts/workspaceRecord.js";
+import type { WorkspaceLifecyclePort } from "../contracts/workspaceRepository.js";
 import type { AuditService } from "../../audit/contracts/index.js";
 import { badRequest, notFound } from "../../../shared/domain/errors.js";
 import { createWorkspacePublicRouteKey } from "../domain/publicRouteKey.js";
@@ -13,9 +14,15 @@ export interface WorkspacePersonalCredentialTerminationPort {
   endWorkspace(input: { accountId: string; workspaceId: string; actorUserId?: string | null }): Promise<void>;
 }
 
+/**
+ * The name of an account's first workspace. A sign-in that names no workspace lands on the one by
+ * this name, or on the account's newest workspace when it has none.
+ */
+export const DEFAULT_WORKSPACE_NAME = "Default";
+
 export class WorkspaceService {
   constructor(
-    private readonly workspaceRepository: WorkspaceRepositoryPort,
+    private readonly workspaceRepository: WorkspaceLifecyclePort,
     private readonly auditService: AuditService,
     private readonly accountMembershipRepository?: AccountMembershipRepositoryPort,
     private readonly personalCredentialTermination?: WorkspacePersonalCredentialTerminationPort,
@@ -51,16 +58,16 @@ export class WorkspaceService {
   async createDefault(accountId: string): Promise<WorkspaceRecord> {
     const existing = await this.workspaceRepository.listByAccountId(accountId);
     if (existing.length > 0) {
-      return existing.find((workspace) => workspace.name === "Default") ?? existing[0];
+      return existing.find((workspace) => workspace.name === DEFAULT_WORKSPACE_NAME) ?? existing[0];
     }
 
-    return this.createWorkspaceWithPublicRouteKey(accountId, "Default");
+    return this.createWorkspaceWithPublicRouteKey(accountId, DEFAULT_WORKSPACE_NAME);
   }
 
   async resolveLoginWorkspace(accountId: string, preferredWorkspaceId?: string | null): Promise<WorkspaceRecord> {
     const existing = await this.workspaceRepository.listByAccountId(accountId);
     if (existing.length === 0) {
-      return this.createWorkspaceWithPublicRouteKey(accountId, "Default");
+      return this.createWorkspaceWithPublicRouteKey(accountId, DEFAULT_WORKSPACE_NAME);
     }
 
     if (preferredWorkspaceId) {
@@ -70,7 +77,7 @@ export class WorkspaceService {
       }
     }
 
-    return existing.find((workspace) => workspace.name === "Default") ?? existing.at(-1)!;
+    return existing.find((workspace) => workspace.name === DEFAULT_WORKSPACE_NAME) ?? existing.at(-1)!;
   }
 
   async listForAccount(accountId: string): Promise<WorkspaceRecord[]> {

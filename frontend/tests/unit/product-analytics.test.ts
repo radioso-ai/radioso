@@ -88,6 +88,7 @@ describe('frontend product analytics', () => {
     expect(sanitizePageViewPathname('/chat/public-launch-token')).toBe('/chat/[token]')
     expect(sanitizePageViewPathname('/embed-frame')).toBe('/embed-frame')
     expect(sanitizePageViewPathname('/embed/embed-token')).toBe('/embed/[token]')
+    expect(sanitizePageViewPathname('/pulse/abc_DEF-123')).toBe('/pulse/[token]')
     expect(sanitizePageViewPathname('/account/account-id/settings')).toBe('/account/[accountId]/settings')
     expect(sanitizePageViewPathname('/w/customer-key/chat')).toBe('/w/[workspaceKey]/chat')
     expect(sanitizePageViewPathname('/reset-password')).toBe('/reset-password')

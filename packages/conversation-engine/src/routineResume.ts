@@ -68,6 +68,7 @@ export const claimRoutineResume = async (input: {
     ...baseTurn,
     activeRoutineId: state.routineId,
     activeStepId: state.path.at(-1),
+    ...(state.executionId ? { activeRoutineExecutionId: state.executionId } : {}),
   };
   let directiveSteeringStage: ConversationTraceStage | null = null;
   // The activated routine's step prompt never itself emits a `coverage` field, so
@@ -130,7 +131,7 @@ export const claimRoutineResume = async (input: {
       routineExecution,
       ...(claim.effects.terminal ? { terminalKind: claim.effects.terminal.kind } : {}),
       ...(claim.effects.actions ? { actions: claim.effects.actions } : {}),
-      ...(claim.effects.awaitingDecision ? { awaitingDecision: claim.effects.awaitingDecision } : {}),
+      ...(claim.effects.hostEffects ? { hostEffects: claim.effects.hostEffects } : {}),
       ...(claim.effects.skillsWithExternalEffects ? { skillsWithExternalEffects: claim.effects.skillsWithExternalEffects } : {}),
       ...ending,
     },
@@ -229,7 +230,7 @@ const settleRoutineTurn = async (claimed: ClaimedRoutineTurn, response: Renderab
     actions: result.actions,
     ...ending,
     routineExecution: claimed.routineExecution,
-    awaitingDecision: result.awaitingDecision,
+    hostEffects: result.hostEffects,
     skillsWithExternalEffects: result.skillsWithExternalEffects,
     trace: createTrace(routineTraceStages),
   });

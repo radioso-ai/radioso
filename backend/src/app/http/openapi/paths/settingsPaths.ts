@@ -127,7 +127,7 @@ export const registerSettingsPaths = (
       204: { description: "Webhook destination deleted" },
       401: { description: "Authentication required", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
       404: { description: "Webhook destination not found", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
-      409: { description: "Destination is referenced by enabled routines", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+      409: { description: "`webhook_destination_in_use`: an enabled routine's completion export or a skill, in an agent's draft or published release, uses the destination; the message names each routine, skill and agent, and says to publish the agent when only its published release uses it", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
     },
   });
 
@@ -357,7 +357,7 @@ export const registerSettingsPaths = (
     summary: "Set the zone the workspace reads today's date in",
     operationId: "updateTimeZoneSettings",
     description:
-      "Sets the IANA zone relative dates resolve in: the query rewrite, the answer, the rerank, the date-range lookup, the `today()` metadata rule token, and a routine's date slots and lookups all read today's date in it. A visitor whose client reports a valid zone (the website embed sends the browser's; `userTimeZone` on a chat request) reads today in their own zone instead. Null, the default, reads today in UTC. Each change records a `workspace.time_zone_settings.updated` audit event. Requires workspace.settings.manage.",
+      "Sets the IANA zone relative dates resolve in: the query rewrite, the answer, the rerank, the date-range lookup, the `today()` metadata rule token, and a routine's date slots and lookups all read today's date in it, and a document's relative dates, such as next Friday, count from its creation day in it when the document is enriched. A visitor whose client reports a valid zone (the website embed and Test Chat send the browser's; `userTimeZone` on a chat request) reads today in their own zone instead, and a routine resumed by an approval click reads the zone of the visitor's last message first. Null, the default, reads today in UTC. Each change records a `workspace.time_zone_settings.updated` audit event. Requires workspace.settings.manage.",
     security: [{ [security.bearerAuthScheme.name]: [] }],
     request: {
       body: { required: true, content: { "application/json": { schema: schemas.UpdateTimeZoneSettingsRequestSchema } } },

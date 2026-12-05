@@ -59,10 +59,13 @@ CREATE INDEX idx_widgets_workspace ON widgets (workspace_id);
 
 Then regenerate the schema snapshot (see "Schema snapshot" below).
 
-### 2. Port — declare what the domain needs (in the module, not here)
+### 2. Port — declare what the domain needs (in the owning module's `contracts/`, not here)
 
-In the owning module (e.g. `modules/widgets/contracts/` or its service), define the
-narrow interface the domain consumes — only the methods it actually uses:
+In the owning module's `contracts/` (e.g. `modules/widgets/contracts/`), define the
+narrow interface the domain consumes — only the methods it actually uses. When code in
+`src/shared` reads the record or port too, it goes in `src/shared/domain/` instead,
+because `src/shared` never imports a module. The repository imports the port and
+record from there and implements the port:
 
 ```ts
 export interface WidgetRepositoryPort {
@@ -74,7 +77,8 @@ export interface WidgetRepositoryPort {
 
 (In this repo, `DocumentRepositoryPort` lives in
 `modules/documents/contracts/documentContracts.ts` and is re-exported from
-`modules/documents/contracts/index.ts`.)
+`modules/documents/contracts/index.ts`. `MessageRecord` and `MessageRepositoryPort` live
+in `shared/domain/messageRecord.ts`, because shared services read messages.)
 
 ### 3. Row + mapper — keep DB shape out of the domain
 

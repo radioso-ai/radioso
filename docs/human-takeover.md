@@ -1,7 +1,7 @@
 ---
 title: "Human Takeover"
 description: "Operator API and contract for taking over conversations, suppressing AI while handling manual responses, and reading who did what to a conversation."
-last_updated: 2026-10-19
+last_updated: 2026-11-16
 ---
 
 # Human Takeover
@@ -39,7 +39,7 @@ The AI stays suppressed until an operator explicitly hands the conversation back
 Handoff is request-driven. The AI does not silently decide to transfer a
 conversation to a human owner.
 
-There are three request triggers:
+There are four request triggers:
 
 - A routine reaches a `handoff` terminal. The terminal is authored in the
   routine, including cases where an LLM-selected transition chooses that branch,
@@ -50,6 +50,12 @@ There are three request triggers:
   visitor's reply still gives it nothing. The routine ends on that step without
   running its terminal or completion export, and the reason is `routine_stuck`.
   See [Conversational Routines](./architecture/conversational-routines.md#when-a-step-keeps-being-asked).
+- A visitor declines a routine's consent whose decline choice is `handoff`, or
+  leaves it unanswered after it was asked twice. The routine ends on its
+  consent without running its terminal or completion export, and the reason is
+  `routine_consent_declined`. The notice says the visitor declined consent and
+  carries none of the values that consent covers. See
+  [Authoring Routines](./authoring-routines.md#ask-for-consent-first).
 - An agent has `handoffOnRetrievalMiss` enabled and a turn produces a
   no-context grounded miss. This behavior is opt-in per agent and is off by
   default. The reason is `retrieval_miss`.
@@ -404,7 +410,7 @@ kind.
 
 | `kind` | What happened | Fields it fills |
 |---|---|---|
-| `handoff_requested` | The agent asked for a person | `handoffReason` (`routine_handoff`, `retrieval_miss`) |
+| `handoff_requested` | The agent asked for a person | `handoffReason` (`routine_handoff`, `routine_stuck`, `routine_consent_declined`, `retrieval_miss`) |
 | `claimed` | A teammate took the conversation, directly or by replying | `actor` |
 | `reassigned` | A teammate handed it to someone, themselves included | `actor`, `subject` (the new owner), `from` (the previous owner; `null` for a handoff nobody had claimed) |
 | `handed_back` | A teammate handed it back to the agent | `actor` |
@@ -652,6 +658,28 @@ transcript. The public visitor surface can also subscribe to push notifications.
 - Visitor push: `GET /api/v1/public/chat/{token}/events/{conversationId}`
 - Calling agent: `GET /api/v1/mcp/converse/messages?cursor=...&waitMs=...`
 
+The visitor push stream sends `ready` when it opens and `message.created` for
+each new message, whichever backend instance stored it: the instances relay
+these events to each other through Postgres. The stream sends `ready` again
+when the instance holding it may have missed a message: once that instance's
+database listener starts listening, if the stream opened before it did, and
+after the listener reconnects. After a reconnect the instance spreads those
+`ready`s over up to five seconds, so its visitors' tail reads reach the
+database a few at a time. Treat every `ready` and every `message.created` as a
+cue to read the visitor tail from your cursor, and retry a tail read that fails,
+with backoff: the message the event announced reaches the visitor only through
+that read.
+
+The server ends each push stream between three and a half and four minutes
+after it opens, inside the request deadline of the platform serving it: it
+sends `end` with a `retry:` field, the milliseconds to wait, and closes. The
+client opens a new stream after that delay, and the new stream's `ready` reads
+the tail, so a reply stored in the gap still reaches the visitor. The hosted
+chat page and website embed reopen the stream only while the chat is in view:
+the tab is showing and, in the embed, the chat panel is open. A background tab
+or a closed panel picks up the next stream, and any reply it missed, when the
+visitor comes back to it.
+
 Each tail call returns messages created after the cursor plus an advanced cursor.
 Conversation detail responses include `tailCursor`, which clients should use for
 follow-up tail calls. With no cursor, tail returns the newest bounded page and a
@@ -709,6 +737,28 @@ by written negative feedback ordered by its latest creation or edit.
 Automatically detected signals and uncommented feedback stay in **Quality**
 instead of creating an inbox row per answer.
 
+A handoff row names who holds it, so two teammates do not pick up the same
+conversation. One you hold reads "You are handling this" in the accent colour;
+one a teammate holds reads "Dana Scully is handling this" on a muted, dashed row.
+A handoff nobody holds names no one. Until the dashboard knows who you are, a held
+row names its holder without saying whether it is yours.
+
+Feedback rows carry a checkbox, and only feedback rows do: a handoff, an approval,
+and a delivery failure are not triage. Tick several rows, or tick one and choose
+**Select all** to take every visible feedback row, then choose **Dismiss** and pick
+why: **Expected behavior**, **Outside the agent's scope**, **Invalid or insufficient
+feedback**, **Other** with a short note, or **Close without reason**. The reason applies
+to every selected row. Each row is dismissed with its own
+`PUT /api/v1/quality/turns/{assistantMessageId}/triage` request, the call a single
+dismissal makes, so each one writes the same triage history entry and the same
+"dismissed the feedback" activity line, and each needs the same `workspace.quality.manage`
+permission. The queue and the counts update as each row lands. A row that fails stays in
+the queue, still selected, and is listed under **Not dismissed** with its own reason:
+"Could not dismiss. Try again.", "Another operator changed it. Try again." or "You do not
+have permission to dismiss feedback." A row a teammate closed first leaves the queue and is
+listed as "Another operator already closed it." Dismissing again retries the rows that
+stayed. A row a filter hides is never dismissed with the selection.
+
 Both lenses share the same reading pane. For an actionable conversation —
 one awaiting a human or already human-owned — selecting it shows a one-line
 header naming the visitor, the page they were on, and how long they have
@@ -723,7 +773,11 @@ the conversation to them, and they get an email with a link when email delivery
 is configured. When a teammate holds the conversation, the composer gives way to
 "Dana Scully is handling this · **Reassign**", so two people never reply blind;
 Reassign → **Me** transfers it to you and brings the composer back, with anything
-you had drafted still in it. Messages carry attribution: a human reply's badge
+you had drafted still in it. When a transfer's target can no longer take the
+conversation — the teammate was disabled or left the workspace since the list loaded —
+the pane says "That teammate can no longer take this." (or "You can no longer take this."
+for **Me**), keeps your draft, and reloads the teammate list; a conversation that is gone
+says "This conversation is no longer available." Messages carry attribution: a human reply's badge
 names the teammate who wrote it, by display name or email, and system messages
 have a badge of their own. Between the messages, short muted lines tell the
 conversation's story as it happened: "Handed off · No answer found", "Dana Scully
@@ -744,6 +798,11 @@ the same resolution-reason flow Quality → Review uses to classify it — closi
 it leaves ownership alone. An approval closes when you choose one
 of its decision options — it needs no separate Done step. For any other conversation, the
 reading pane is read-only, with an outcome footer in place of the composer.
+
+The reading pane's **Attributes** block lists what the conversation holds.
+Anyone who can take conversations over can change a Choice attribute there, or
+hand it back to the AI with **Reset to automatic**. Private, Text and JSON
+attributes stay read-only there.
 
 Below the queue, **Recently closed** lists the last ten items closed — handoffs
 handed back, approvals decided, and negative feedback resolved or dismissed —

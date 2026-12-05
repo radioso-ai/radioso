@@ -1,7 +1,7 @@
 ---
 title: "Authoring Routines"
 description: "Create and edit dashboard routines in the Document view, read the Map, connect skills, and try a change in a test chat before it ships."
-last_updated: 2026-10-26
+last_updated: 2026-11-24
 ---
 
 # Authoring Routines
@@ -10,9 +10,11 @@ A routine carries an agent through a multi-step task across turns. It can collec
 information, call skills, take a branch, finish with a message, or hand the
 conversation to a person.
 
-Open an agent's **Routines** settings to manage its routines. The list has one
-row for each routine. Choose **New routine** to start one, or select a routine to
-open its editor.
+Open an agent's **Routines** settings to manage its routines. Each routine is
+one row: its switch, its name, and when it starts. The switch is the routine's
+`enabled` flag, the same one the editor's **Draft** and **Live** pill shows, and
+like any routine change it reaches visitors at the next **Review & Publish**.
+Choose **New routine** to start one, or select a row to open its editor.
 
 The editor presents the routine as a **Document**: it reads as the flow the agent
 follows, with the controls for each part alongside the words that describe it.
@@ -163,18 +165,24 @@ of sentences on their own lines; the breaks are part of what the agent reads.
 Write a step instruction in plain language and type `@` when the agent needs a
 value, such as `@order_number` or `@email`. The value appears in
 **Information**, where you choose its type: `text`, `number`, `boolean`,
-`email`, or `date`.
+`email`, or `date`, or `item` for a card the visitor picks from a skill's
+results (see [Show a skill's results as cards](#show-a-skills-results-as-cards)).
 
 When a step asks for a value, the routine waits for the visitor's reply, stores
 it under that name, then continues. A type controls the comparisons available
-on a later branch. In **Information**, you can also mark a value:
+on a later branch. Open a value's row in **Information** to set its switches:
 
-- **Optional** when the flow may reach an ending while the value remains empty.
+- **Required**, switched off when the flow may reach an ending while the value
+  remains empty.
 - **Editable after completion** when a visitor may correct it after the routine
-  finishes, such as an email address or a date.
+  finishes, such as a date they gave before deciding they were only browsing.
+  Ray switches it on or off for a value when you ask. See
+  [Changes after a routine ends](#changes-after-a-routine-ends).
 - **Sensitive** when the value is something the visitor would not want copied
   around, such as an injury they mention while booking a class. See
   [Sensitive values](#sensitive-values).
+- **Save to** an attribute, so the value outlives the routine. See
+  [Save a field to an attribute](#save-a-field-to-an-attribute).
 
 An `@` reference uses the same stored value throughout the routine. A skill
 output can also supply a value that later steps and branches read.
@@ -230,6 +238,369 @@ before its step or as a correction after the routine has finished, is marked onl
 when the routine stores it. Once the routine has ended, a later reply that brings
 the value up again is not masked.
 
+#### Ask for consent first
+
+Masking keeps a value from travelling. Some values need more: health details,
+religious beliefs, and the other special categories of personal data need the
+visitor's explicit consent before the routine collects them. That's why every
+sensitive field the routine asks the visitor for needs a consent that covers
+it, and a routine with such a field no consent covers doesn't publish. A
+sensitive field no step asks the visitor for, such as a code a skill looks up,
+stays masked and needs no consent, since the visitor never gives it.
+
+As soon as you turn on **Sensitive** for a field a step asks for, the field's
+row in **Collected information** reads **Needs a consent before publishing**,
+next to an **Add consent** button. That button adds a consent for the field to the **Consents**
+section underneath, which is where you write it:
+
+- **Asked before collecting** lists the routine's sensitive fields. Pick the ones
+  this consent covers. A field another consent already covers is greyed out,
+  since one consent covers each field, and so is one no step asks the visitor
+  for, since nothing would ask its consent.
+- **If the visitor declines** decides what a no does. **Continue without** runs
+  the routine without the covered fields, and **Hand off** ends it and hands the
+  conversation to a person.
+- The wording comes in one box per language, starting with the agent's default
+  language, which every consent needs. Write the text and the two labels, one
+  to agree and one to decline, exactly as you want visitors to read them. The
+  fields the consent covers sit beside the text, so you can name each one in
+  it. **Add a language** adds another box.
+
+You don't place a consent in the flow. Radioso asks it immediately before the
+step that collects the first field it covers, and that step reads **Asks consent
+first** in the document. Here it comes right before the step that asks about
+`@injury`. A routine exposed as a tool leaves covered fields out of its input
+schema, because a calling agent can't consent for a person.
+
+Turning **Sensitive** off takes the field out of every consent that covered it,
+and removing a field does the same. A note under **Collected information** names
+the consent each time. A consent left covering no field doesn't save until you
+pick one for it or remove it.
+
+Ray writes consents with you, in your words. Ask it to add a consent for
+`@injury` and give it the text and both labels for each language, and it
+proposes them exactly as you wrote them, for you to apply. It never writes or
+translates consent wording itself: ask without the wording and it asks you for
+it.
+
+Through the routine API (`POST /api/v1/agents/{agentId}/routines` and
+`PATCH /api/v1/agents/{agentId}/routines/{routineId}`), the routine carries
+its consents in a `consents` list. A `PATCH` that leaves `consents` out keeps
+them, and an empty list removes them all. For the yoga booking above:
+
+```json
+"consents": [
+  {
+    "key": "health",
+    "slotKeys": ["injury"],
+    "variants": [
+      {
+        "locale": "en",
+        "body": "To place you in the right class we ask about injuries. Your answer stays with this booking and our instructors.",
+        "agreeLabel": "I agree",
+        "declineLabel": "No thanks"
+      },
+      {
+        "locale": "de",
+        "body": "Damit wir Sie im passenden Kurs einplanen, fragen wir nach Verletzungen. Ihre Antwort bleibt bei dieser Buchung und unseren Lehrkräften.",
+        "agreeLabel": "Einverstanden",
+        "declineLabel": "Nein danke"
+      }
+    ],
+    "onDecline": "continue"
+  }
+]
+```
+
+- `key` names the consent within the routine: letters, digits, and
+  underscores, starting with a letter or underscore. The editor names a new
+  consent after the field it starts with.
+- `slotKeys` lists the sensitive fields the consent covers, at least one, each
+  of them asked of the visitor by a step.
+- `variants` holds the wording, one per language. The `body` and the two labels
+  are shown exactly as you write them. One variant must be in the agent's
+  default language, or in English when the agent has none set.
+- `onDecline` is `continue` or `handoff`, the two choices above.
+
+Validation names the consent, field, or step to fix. The editor shows each
+note beside the part it's about, and a publish refused for one of them names
+it too:
+
+| Code | What it means |
+|---|---|
+| `sensitive_slot_without_consent` | A field marked **Sensitive** that a step asks the visitor for has no consent covering it. |
+| `consent_slot_unknown` | The consent covers a field the routine doesn't declare. |
+| `consent_slot_not_sensitive` | The consent covers a field that isn't marked **Sensitive**. |
+| `consent_slot_not_collected` | The consent covers a field no step asks the visitor for, so it would never be asked. Remove the field from the consent, or ask for it in a step. |
+| `consent_slot_covered_twice` | Two consents cover the same field. Keep it in one. |
+| `consent_key_duplicate` | Two consents share a `key`. |
+| `consent_missing_default_variant` | No variant is in the agent's default language. |
+| `consent_text_invalid` | A `body` or label is blank or too long (8,000 characters for a body, 80 for a label), a `locale` isn't a valid language tag or repeats another variant's, the text holds a `{{…}}` reference, or both labels read the same. |
+| `consent_step_mixes_fields` | The consent continues on decline, but the step that collects one of its fields also asks for a field it doesn't cover, so a decline can't skip that step. Ask that field in a step of its own, or hand off on decline. |
+| `consent_step_needs_default_exit` | The consent continues on decline, but the step that collects one of its fields has no default exit, so a decline can't skip that step. Give the step a default exit, or hand off on decline. |
+
+A `consent_text_invalid` location points at the field, such as
+`consent:health.variants[1].agreeLabel`, and the two step codes name the step,
+such as `consent:health.steps.ask_injury`. The checks use the agent's default
+language as it is when you save, validate, or publish, so after you change that
+language, a consent with no wording in it holds the routine's next publish until
+you add some. Visitors keep getting the routine as it was last published until
+then, and the same goes for a routine published before it had a consent: these
+checks hold its next publish, never the one already serving. An agent bundle
+import keeps an imported routine whose sensitive field has no consent in
+service, and the new agent's first publish asks for the consent.
+
+#### What the visitor sees
+
+When a visitor reaches the step that asks about `@injury`, the agent sends the
+consent first, as its own reply: the `body` exactly as you wrote it, with nothing
+added around it. The language is the one the agent is answering in, or the one
+the visitor's page or browser reports, matched by its exact tag and then by its
+base language (`de` serves `de-AT`); otherwise it's the agent's default language.
+A regional sibling never stands in, so a visitor writing in `pt-BR` gets the
+default language rather than a `pt-PT` variant.
+
+How the two choices appear depends on the channel:
+
+| Channel | What the visitor gets |
+|---|---|
+| Web chat, the website embed, the REST assistant API | The wording, with your two labels as buttons. |
+| Email, WhatsApp, Slack, Test Chat, Ray's test turns | The wording, then each label as a paragraph of its own. |
+| Voice, and calling agents (MCP, the agent API, A2A) | Nothing: the routine takes its `onDecline` path straight away and keeps no record. |
+
+Voice asks no consent because a transcript is weak proof and Radioso keeps no
+audio of the call, and a calling agent can't consent on a person's behalf.
+
+A click on a button is the visitor's decision, bound to the wording that reply
+showed; the label text plays no part. A click on the buttons of an earlier ask,
+or a message on a channel that shows the choices as text, counts as a written
+answer. The visitor can also answer in their own words, in
+any language. The agent reads that as agreement only when it clearly and fully
+agrees to the wording shown. A clear refusal takes the decline path.
+Anything else, such as "ok", a question about the wording, or a yes with a
+condition attached, gets a short answer drawn only from your wording, followed by
+the wording and its choices again. If the next reply is still unclear, it counts
+as a decline.
+
+The message that agrees never fills a covered field on its own turn, even "Yes,
+and I have a sore knee": the step asks about `@injury` next. From there the step
+can use what the visitor already said, in that message or before the consent, so
+a reply of "no, that's all" keeps the sore knee. Because a reply like that states
+the value, it's masked like any message that carries a sensitive field.
+
+A decision holds for the rest of the conversation. The routine doesn't ask again
+before another step that collects a covered field, or when it runs again, and a
+visitor who switches language isn't asked again either.
+
+Test Chat works the same way across the turns of one test, so you can agree and
+then give the covered field. Its decisions stay with the test and never become
+consent records: the person answering is you, not a visitor.
+
+On a decline, `continue` runs the routine without the covered fields: a step that
+collects nothing else moves on by its default exit, and branch conditions read the
+fields as empty. `handoff` ends the routine and hands the conversation to a person
+with the reason `routine_consent_declined`. The operator notice says the visitor
+declined consent and carries none of the values the consent covers.
+
+#### The consent record
+
+Each decision is kept as proof: the decision (`granted` or `declined`), whether
+it was a decline after two unclear replies, how it was given (`button` for a
+click, `reply` for an answer read from the visitor's message), the language and
+the exact wording shown, the channel, the conversation, visitor, agent and
+routine, the fields it covers, the message that carried it, and when. It holds
+no reply text and no field values. Every
+wording shown is kept unchanged, so a record always shows what its visitor saw:
+when you edit the wording, later conversations get the new text and earlier
+records keep the old.
+
+A record is kept while its conversation exists, then follows your workspace's
+conversation retention window, counted from the decision; with no window set, it
+lasts as long as the workspace. Erasing a
+conversation or a visitor keeps their records and drops only the link to the
+message that carried the decision, so you can still show the consent was given.
+A data subject's export lists their records under `consent_records`, with the
+wording each one was given on. Deleting the workspace removes them.
+
+#### Withdrawing a consent
+
+A visitor can take back a consent they gave, and you act on their request
+(Article 7(3) of the GDPR). Open the conversation in the dashboard; from the
+Inbox, that's **Open in debug view**. The **Consents** panel under the visitor
+lists each decision in the conversation with its language, channel and time,
+and **Wording** shows the exact text the visitor saw. Owners and admins see
+**Withdraw** on a granted consent. Once you confirm:
+
+- The values of the fields the consent covered are erased from the
+  conversation's routine state, a routine that already finished included.
+- Every value the routine [saved to an attribute](#save-a-field-to-an-attribute)
+  while it ran in this conversation is deleted, whether it went to the
+  conversation or to its verified person. A value the routine saved to the same
+  person from another conversation stays, since that conversation's own consent
+  covers it.
+- Each message that carried one of them keeps `[redacted]` as its text and
+  reads **Withheld after consent was withdrawn** in the conversation, for you
+  and for the visitor. Radioso's copies of that message are withheld with it:
+  the body and raw copy of the email it came in as, the turn's debug record, the
+  coverage assessment's restatement of the question, the picture cards a reply
+  showed, and any photo the visitor attached. The conversation's summary and
+  title are cleared and written again from what the transcript now reads.
+- The record keeps its proof and gains the withdrawal time and the teammate who
+  withdrew it. It shows as withdrawn in the panel and in the data subject's
+  export.
+- A routine still running in the conversation carries on without those fields,
+  as it would after a decline, and doesn't ask the consent again.
+
+A message carried a value in two ways. Radioso marks the turns of a routine
+that held one, and it also finds every message, the visitor's or the agent's,
+whose text contains a value the routine held, ignoring case and spacing. Say a
+visitor asked "Do you run classes for a sore knee?" before booking, and the
+agent answered "You told me about your sore knee" after the routine ended: both
+are withheld with the turns the routine marked. A value shorter than four
+characters, a number, or a yes or no would match text that never stated it, so
+only the routine's own marks find those. When the step that asks for a covered
+field takes the answer from something the visitor said before the consent,
+Radioso marks that earlier message right then, so the summary and every other
+copy read it as withheld from that turn on.
+
+A declined consent has nothing to withdraw, and a withdrawn one stays
+withdrawn. Over the API, withdraw with
+`POST /api/v1/history/chat/{conversationId}/consents/{recordId}/withdraw`, after
+reading the records from `GET /api/v1/history/chat/{conversationId}/consents`.
+Conversation lists in the dashboard refresh on their own; a visitor with the
+chat open sees the withheld text once they reload it.
+
+Some copies sit outside what a withdrawal reaches. Text already delivered to
+Slack or WhatsApp stays with those providers, and the WhatsApp channel's own log
+of what it sent and received keeps its copy until deleting the conversation
+removes it.
+A value a routine already passed to a skill stays with the service that skill
+called, and an email reply still being sent keeps its body until the send
+settles. If the agent was answering the visitor at the moment you withdrew, that
+turn saves no covered value either, and its two messages are withheld when its
+routine marked them or they state a value its routine held; a reply written
+outside any routine at that moment keeps its text. Fields are matched by key, so
+a field with the same key in another routine of the conversation is erased and
+withheld too. Deleting the conversation removes everything Radioso keeps of it.
+
+#### Changes after a routine ends
+
+Say a visitor gives an arrival date of 5 January, then tells the booking routine
+they're only browsing, and it ends without telling anyone. If `@arrival` is
+**Editable after completion**, "actually I'd arrive on 9 January" updates the
+date the routine holds, and the agent confirms it noted the change. The agent
+reads "9 January" against today's date, so it lands in the right year.
+
+The agent offers a change only when the change is real:
+
+- **The routine holds the value.** A routine that ended before the visitor gave
+  a date holds no `@arrival`, so "I'd like to book from 8 to 10 January" is a new
+  request, not a change.
+- **Nothing the routine collected has left the conversation.** Once its ending
+  notified your team, handed off, or sent the completion export, or a skill,
+  action, or approval step ran, a changed value would reach none of them. The
+  agent then takes no change and answers the message like any other. Every
+  skill step counts, even one that only looks something up.
+- **The visitor is changing what they gave.** A message that asks for something
+  new, such as another booking with different dates, is not a change either.
+
+A message that isn't a change goes on as any message does, and the routine's
+[reentry](#reentry) setting decides what happens to it. Under **Once per
+conversation**, the default, the finished routine doesn't start again, so "I'd
+like to book from 8 to 10 January" gets a normal answer. Under **Every time it
+matches** it starts a new booking. Changes last as long as the agent remembers
+the finished routine, 30 minutes after its last update.
+
+When a routine can't end without sending what it collected, **Editable after
+completion** does nothing on its fields. The field's row says so beside the
+switch, and Ray's `validate_routine` reports each such field as
+`mutable_slot_not_correctable`. Neither stops the routine from saving or
+publishing.
+
+#### Save a field to an attribute
+
+A routine holds what it collects for its own run. To keep a value where the
+rest of Radioso reads it, pick **Save to** on the field's row. When the routine
+ends with a finish or a hand-off, the value the visitor gave is saved to that
+[attribute](../docs-portal/content/operators/context-variables.mdx), and
+directive conditions, `{{context.<name>}}` in any routine's steps, skills, the
+Inbox and your API read it from then on.
+
+Say a booking routine collects `@guests`, a number field. Save it to
+`party_size` for **This conversation**, and a visitor who books for four leaves
+the conversation's `party_size` at `4`. **The verified person** keeps the value
+for the person the conversation is with instead, so their next conversation
+reads it too: the visitor's verified customer id on the website, and the
+sender's number on WhatsApp, read on that number's WhatsApp conversations only.
+A conversation with no verified person saves nothing for that field, and the
+routine ends as it would anyway.
+
+Over the API, the field carries the choice as `saveTo`:
+
+```json
+{
+  "stableSlotId": "slot_guests",
+  "key": "guests",
+  "type": "number",
+  "required": true,
+  "ordinal": 0,
+  "saveTo": { "contextVariable": "party_size", "scope": "conversation" }
+}
+```
+
+`scope` is `conversation` or `person`. Leave `saveTo` out to save nothing.
+Saving and publishing check the target against the agent's attributes:
+
+| Code | What it means |
+|---|---|
+| `save_to_unknown_attribute` | The agent has no enabled attribute of that name. |
+| `save_to_attribute_not_stored` | The agent doesn't keep the attribute's value: turn it on for the agent with **Set by** your website or API (`pushed`). |
+| `save_to_type_mismatch` | The attribute's type doesn't take the field's value. A text or email field saves to Text (`string`); a number, Yes/no or date field saves to its own type. An `item` field saves to none. |
+| `save_to_attribute_signed` | The attribute is treated as proof. A visitor typed the value, so it never is. |
+| `save_to_sensitive_slot_not_private` | The field is **Sensitive** and the attribute isn't Private. |
+| `save_to_duplicate_target` | Another field of the routine saves to the same attribute and scope. |
+
+The value is saved with the reply that ends the routine, in the same
+transaction, so the two commit together or not at all. A routine that gets
+stuck or ends on a declined consent saves nothing. Test Chat and Ray's test
+turns run a routine without saving: their trace lists each save with the
+outcome `not_saved_in_test`, and the value stays out of it.
+
+When the visitor changes a field marked **Editable after completion**, only the
+fields they changed are saved again. A newer value your team or your API wrote
+to another field's attribute stays.
+
+Each save checks the attribute as it is at that moment, since its definition can
+change after the routine was published, and checks that the agent release the
+conversation runs on keeps the attribute's value. The last writer wins among the
+routine, your team and your API, with one exception: when the attribute already
+holds the same value from your team or your API, the value stays theirs, so a
+consent withdrawn later leaves it in place. The saved value's `writtenBy` is
+`{ "kind": "routine", "ref": "<routineId>:<executionId>@<conversationId>" }`.
+Each change is a `context_value.changed` event of the conversation the routine
+ran in, whose `routineId` names the routine. A value saved for the verified
+person carries `scope` `customer` or `whatsapp_contact`, and never the customer
+id or number.
+
+The ending turn's trace lists each save on the routine's stage as `saves`: the
+field, the attribute, the scope, and an outcome, never the value. The turn
+inspector shows them on that stage, including an ending reached after an
+approval step and a change made after completion.
+
+| Outcome | What happened |
+|---|---|
+| `written` | The attribute holds the visitor's value. |
+| `unchanged` | The attribute already held the value: from this run, or from your team or your API, who keep it. |
+| `no_person_key` | The field saves to the verified person, and the conversation has none. |
+| `gone` | No attribute has that name any more: it was deleted or renamed. |
+| `not_enabled` | The agent release the conversation runs on doesn't keep the attribute's value. |
+| `withdrawn` | A consent of the routine was withdrawn in this conversation, so the routine saves nothing here. |
+| `not_saved_in_test` | Test Chat or a Ray test turn ran the routine, and nothing was saved. |
+| `refused_type`, `refused_trust`, `refused_sensitive` | The attribute's type, proof setting or Private setting no longer fits the field. |
+
+The `radioso_context_value_writes_total{writer="routine", outcome}` counter
+counts every outcome except `withdrawn` and `not_saved_in_test`.
+
 #### Read the visitor's context
 
 The same `@` menu lists what the agent already knows about the visitor under
@@ -244,6 +615,18 @@ This is a value the step reads, not one it stores: nothing is added to
 To keep a value, ask for it with an `@` slot. The visible page text stays out
 of the step; the step sees the page's identity, and the page still counts as
 untrusted data the agent reasons about rather than instructions it follows.
+
+A chat step's reply takes its facts from its instruction, including any
+**Visitor context** chip placed in it, and from the sources it has on that
+turn: the page text, when the step places **Current page** and the embed sends
+page content, and the documents a `retrieve` step fetched earlier in the same
+turn. A chat step searches no documents itself. When a step says "tell them the
+edition dates from the page" and there is no page text, the reply is told it
+has no page text and no documents, so it asks the visitor for their dates
+instead of stating the course's. A visitor's own dates, such as "I'm free
+between the 17th and 27th", reach it as the visitor's words, not as a source.
+Write a fact every visitor needs into the instruction itself, or into a page or
+document the step reads.
 
 ### Add steps and connect skills
 
@@ -263,8 +646,78 @@ Assign a skill output to an `@` value when another step or branch needs it.
 For example, a refund step can use `@order_id`, set `channel` to `support`, and
 store the result as `@refund_id` for its final message.
 
+An `api_request` skill (see [API Request Skills](api-request-skills.md)) declares
+typed outputs, and the skill catalog lists them with their types and list
+fields. Assign a scalar output, such as `status`, to an `@` value, and use it in
+a **Rule** row or a field guard. An empty list counts as absent, so "is set" on
+a list output means the API found something. A list output whose fields carry
+roles (`key`, `title`, `subtitle`, `image`, `link`) shows as cards in a later
+chat step. A step branches on the outcome: `completed`, `not_found`,
+`rejected`, `missing_input`, `invalid_input`, `unverified` or `failed`.
+
+Every step the routine reaches on the turn the request runs, a chat step or an
+ending, reads what it returned as typed lines, so a finish that says "Tell the
+visitor the customer's first name and city that the lookup returned" gives
+them. That reply says nothing was found, or that the request did not go
+through, only when the outcome says so, such as `not_found` or `failed`; a
+booking answered with `201 {}` or `204` reads as booked, with no value to
+quote. A routine keeps no skill result from one turn to the next: a step on a
+later turn reads only the `@` values the skill step set. Set each output a later
+step needs and write the value into that step, for example "Tell them order
+@order_number is @status." A skill without typed outputs, such as an MCP tool,
+reaches later steps through the `@` values it sets, and an ending hears only
+its outcome.
+
+Validation reports an `@` value a skill step sets written into a step or ending
+that some way through the routine reaches before that skill step runs
+(`referenced_variable_not_guaranteed`), since the text would show nothing there.
+A list output reads as nothing a visitor can follow in step text, so `@` in step
+text leaves list values out, and validation reports one written there
+(`referenced_list_variable`): show the list as cards, or check it in a **Rule**
+row.
+
 A skill name with no matching capability on the agent appears as **unknown
 skill**. Choose the intended skill, then validate the routine.
+
+#### Show a skill's results as cards
+
+A chat step after a skill step can show what the skill found as cards and let
+the visitor pick one. For a letting agency: a step asks for `@area` and
+`@budget`, a skill step `search` looks up homes, and the next chat step says
+"Show the homes within their budget and ask which one they would like to view."
+Click that step's **Chat** badge, set **Show results as cards** to
+`from @search`, and set **Pick fills** to **New item field**, which adds
+`@chosen_search` of type `item`. The row reads "Shows cards from @search →
+@chosen_search", and a later step can say "Confirm they chose @chosen_search".
+
+On the turn the search runs, the host writes the step's reply from the records
+the skill returned, the way a skill-result reply is written
+([Cards from a skill's records](../docs-portal/content/api/agents-and-skills.mdx)):
+the model picks up to ten records and the fields for each card's title,
+subtitle, picture and link, and the step's binding decides that the cards carry
+**Select** and that the block is stored with the step, and the routine's run, as
+its origin. A tap fills the `item` value with the card's key, title, link and up
+to twelve of the record's own plain fields, and the routine leaves the step by
+its structure, with no model reading the message. Only the step's latest cards
+in the current run count; a tap on any other routine card changes no value.
+Wherever a value is shown as text, an `item` reads as its title; an operator
+notice adds its link. A skill step without input bindings receives the title.
+
+A typed answer, "the second one" or a card's title, fills the value with the
+same stored card: the selector sees the cards the step showed, numbered, and
+returns a number, which the runner maps back to the stored card. With **Show
+cards in replies** off, or on a channel that draws no cards, the step lists the
+results as a numbered list in text and the message keeps the list, unpresented,
+so a typed answer resolves the same way. Cards appear only on the turn the search
+ran.
+
+The binding is the step's `metadata.present`, `{ from, selection, slot? }`.
+Validation reports `present_step_not_chat`, `present_source_not_earlier_tool`,
+`present_source_unreachable` (a step that waits for the visitor sits between the
+skill step and the step), `present_slot_not_item`, `present_selection_mismatch`
+and `item_slot_without_presenting_step`. A branch on an `item` value tests
+`is_present` or `is_absent`, a skill input binding cannot name it, and an exposed
+routine's tool leaves it out.
 
 ### Shape branches with condition rows
 
@@ -320,6 +773,27 @@ The routine's **Completion message** controls its default finish. Its **Handoff
 message** controls the standard escalation reply. A named ending carries its own
 message and appears as a target in the branch rows that reach it.
 
+An ending's message is written for the path you expect, and the agent delivers it
+the way the run went. Its reply is told the outcome of each skill step that ran
+on the way to the ending in that turn, such as `empty` from a search that found
+nothing or `failed`, and whether anyone outside the chat gets the request: a
+hand-off, a team notice, the completion export, an action or approval step, or a
+skill step that can act outside the conversation, such as a webhook. On the
+ending's own turn such a step counts only when it didn't fail, cancel, or expire;
+one an earlier turn ran counts whatever it returned then, since the run keeps no
+earlier outcome. A search passes nothing on. An ending written from a search's
+results hears the same facts. When the ending's turn ran a search that found
+nothing and nothing passes the request on, the reply is recorded as the turn's
+retrieval miss, so **Hand off on retrieval miss** applies to it as to any
+unanswered question; an ending that notifies, exports, or follows a skill that
+passed the request on is left alone. A letting agency's **Hand off**
+ending that says "A scout will check the shortlisted properties" comes out as
+"nothing matched, a scout will follow up" when the listing search reports
+`empty`; on a **Finish** with no notice and nothing else passing the request on,
+the reply promises no follow-up at all. To word the empty search yourself, add a
+**Rule** row under the search for the outcome `empty` (a retrieval skill reports
+`found` or `empty`) that leads to a named ending of its own.
+
 An ending can also tell your team what the routine collected. A hand-off always
 does: the conversation goes to a person, and that person needs the details. A
 finish does when you turn on **Notify the team** in the ending's editor. The
@@ -356,7 +830,7 @@ it always notifies.
 **Replies go to** chooses where reception's reply to the notice email lands —
 stored as `operatorNotice.replyToSlot` on the ending. It lists the routine's
 email fields, plus **No reply-to**. Pick `guest_email` on Valmora's **Booked**
-ending, and when Marta hits Reply, his answer goes to the address the guest
+ending, and when Marta hits Reply, her answer goes to the address the guest
 gave in the chat. Radioso only ever uses the field you pick: a gift booking can
 collect the buyer's address and the recipient's, and only you know which one
 reception should answer. A notice you turn on, or a new **Hand off** ending,
@@ -392,7 +866,15 @@ field that is no longer an email field gets `operator_notice_reply_to_slot_inval
 and its select shows that field as **(not an email field)**.
 
 The **Replies go to** reminder (`operator_notice_reply_to_unset`) sits outside
-these validation notes and never stops the routine from saving or publishing.
+these validation notes and never stops the routine from saving or publishing, and
+so does `mutable_slot_not_correctable`, Ray's note on a field marked **Editable
+after completion** that no visitor can change (see
+[Changes after a routine ends](#changes-after-a-routine-ends)). So does
+`ending_tells_no_one`: a **Finish** a run can reach with **Notify the team** off
+and no tool, action, or approval step on the way but a search, so nobody outside
+the chat hears of it and its reply promises no follow-up. The ending's editor says
+so under **Notify the team**, and Ray reports it with the other advisories. Both
+read from the agent's skill catalog which skills are searches.
 
 ## Map
 
@@ -433,9 +915,19 @@ to normal answering when it finishes.
   the agent draft's activation set, so **Test** is disabled until you switch
   it over with the round button beside the pill.
 - Each test conversation is private to you and keeps the revision it started on.
+- A step that answers from your documents shows the **Sources** its reply
+  cites, as the Inbox shows them, and each source opens its document, so you
+  can check what the step's answer rests on. They show even when the agent
+  hides citations from visitors.
 
 Use the test to check the trigger, information collection, skill bindings,
 branches, endings, and handoffs before you publish the agent.
+
+Cards a step shows work in the test as they do for a visitor: **Select** fills
+the step's `item` value, and a typed answer such as "the second one" or a
+card's title resolves to the same card. A comparison sends a tap to both
+versions; a version whose own reply never showed that card reads it as the
+card's title, typed.
 
 A private test keeps skills with outward effects off by default. A tool step
 that calls an external MCP tool, a webhook, or a customer email or Slack skill
@@ -492,7 +984,8 @@ When a routine reaches a hand-off, or a routine with one ends stuck on a step
 its visitor did not answer (see [Finish or hand off](#finish-or-hand-off)), the
 chat turn sends the reply, requests human ownership of the conversation, and
 queues a `handoff.notify` action. The reason is `routine_handoff` for the
-terminal and `routine_stuck` for a stuck routine. When the turn reaches a finish
+terminal, `routine_stuck` for a stuck routine, and `routine_consent_declined` for
+a consent the visitor declined (see [Ask for consent first](#ask-for-consent-first)). When the turn reaches a finish
 that notifies, it sends the reply and queues a `completion.notify` action; the
 agent goes on answering the visitor, and nothing appears in the Inbox. An ending
 with no **Send with** skill sends its email to the agent's contact recipients and
@@ -556,9 +1049,10 @@ A conversation pins one agent revision for its whole life. A visitor part-way
 through a routine finishes on the version they started with, while you work on
 the next one.
 
-Each routine carries an `enabled` flag — the **Draft** and **Live** pill in the
-header, flipped by the round button beside it — set through the same update
-call as the rest of its content:
+Each routine carries an `enabled` flag — the switch on its row in the routine
+list, and the **Draft** and **Live** pill in the editor header, flipped by the
+round button beside it — set through the same update call as the rest of its
+content:
 
 ```http
 PATCH /api/v1/agents/{agentId}/routines/{routineId}

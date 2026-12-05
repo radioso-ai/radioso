@@ -4,19 +4,13 @@ import { sql, type Transaction } from "kysely";
 
 import {
   routineDefinitionDraftInputSchema,
-  routineReentryModes,
+  routineMatchesDraft,
   type RoutineDefinition,
+  type RoutineDefinitionDraftUpdate,
   type RoutineDefinitionDraftInput,
   type RoutineDefinitionDeleteDraftResult,
-  type RoutineApprovalOption,
-  type RoutineFieldGuardOp,
-  type RoutineFieldGuardUnit,
-  type RoutineGuardKind,
-  type RoutineReentryMode,
-  type RoutineSlotType,
-  type RoutineStepKind,
-  type RoutineTerminalKind,
 } from "../../modules/routines/public.js";
+import type { RoutineExportUse } from "../../shared/domain/skillTargetUses.js";
 import {
   pgVectorCosineDistance,
   toPgVector,
@@ -30,31 +24,7 @@ import {
   projectDirectiveScopeTagsForSelectedRoutines,
   selectCanonicalRoutineDefinitions,
 } from "../../modules/routines/draftProjection.js";
-import { answerCoverageCriteriaSchema } from "../../modules/answerCoverage/public.js";
-
-interface RoutineDefinitionRow {
-  id: string;
-  agent_id: string;
-  lineage_id: string;
-  name: string;
-  version: number;
-  enabled: boolean;
-  activation_trigger_description: string;
-  activation_gate_ref: string | null;
-  activation_priority: number;
-  activation_reentry_mode: string;
-  activation_coverage_criteria: unknown;
-  slots: unknown;
-  steps: unknown;
-  transitions: unknown;
-  terminals: unknown;
-  completion_export: unknown;
-  exposure_enabled: boolean;
-  exposure_tool_name: string | null;
-  exposure_description: string | null;
-  created_at: Date;
-  updated_at: Date;
-}
+import { mapRoutineDefinitionRow, type RoutineDefinitionRow } from "./routineDefinitionRowMapper.js";
 
 interface RoutineTriggerEmbeddingSearchRow {
   routine_id: string;
@@ -106,90 +76,10 @@ const matchesExpectedUpdatedAt = (expectedUpdatedAt: Date) =>
 const nextAuthoredUpdatedAt = () =>
   sql<Date>`greatest(now(), updated_at + interval '1 millisecond')`;
 
-const asRecord = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-
-const readString = (record: Record<string, unknown>, key: string): string =>
-  typeof record[key] === "string" ? record[key] : "";
-
-const readNullableString = (record: Record<string, unknown>, key: string): string | null =>
-  typeof record[key] === "string" ? record[key] : null;
-
-const readNumber = (record: Record<string, unknown>, key: string): number =>
-  typeof record[key] === "number" ? record[key] : 0;
-
-const readBoolean = (record: Record<string, unknown>, key: string): boolean =>
-  typeof record[key] === "boolean" ? record[key] : false;
-
-const readOperatorNotice = (
-  terminal: Record<string, unknown>,
-): NonNullable<RoutineDefinition["terminals"][number]["operatorNotice"]> => {
-  const skillName = readNullableString(terminal, "operatorNoticeSkillName");
-  const replyToSlot = readNullableString(terminal, "operatorNoticeReplyToSlot");
-  const includeAiSummary = readBoolean(terminal, "operatorNoticeIncludeAiSummary");
-  return {
-    subject: readNullableString(terminal, "operatorNoticeSubject"),
-    intro: readNullableString(terminal, "operatorNoticeIntro"),
-    ...(skillName ? { skillName } : {}),
-    ...(replyToSlot ? { replyToSlot } : {}),
-    ...(includeAiSummary ? { includeAiSummary: true } : {}),
-  };
-};
-
-const readMetadata = (record: Record<string, unknown>, key: string): Record<string, unknown> =>
-  asRecord(record[key]);
-
-// A field guard's comparison value is a string, number, or boolean (or absent). It rides
-// in a jsonb column, so it arrives already typed — pass it through, drop anything else.
-const readFieldValue = (record: Record<string, unknown>, key: string): string | number | boolean | null => {
-  const value = record[key];
-  return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? value : null;
-};
-
-const readFieldValues = (record: Record<string, unknown>, key: string): (string | number | boolean)[] | null => {
-  const value = record[key];
-  if (!Array.isArray(value)) {
-    return null;
-  }
-  const primitives = value.filter((entry): entry is string | number | boolean =>
-    typeof entry === "string" || typeof entry === "number" || typeof entry === "boolean",
-  );
-  // An empty list is not a valid `in` guard (the domain enforces min(1)); surface it as
-  // absent rather than a never-matching `values: []` the compiler would still spread.
-  return primitives.length > 0 ? primitives : null;
-};
-
-const asArray = (value: unknown): Record<string, unknown>[] =>
-  Array.isArray(value) ? value.map(asRecord) : [];
-
-// An approval step's options ride in a jsonb column. Read back the {id,label,description?}
-// shape the domain expects, dropping anything malformed. Absent for non-approval steps.
-const readApprovalOptions = (record: Record<string, unknown>, key: string): RoutineApprovalOption[] | null => {
-  const value = record[key];
-  if (!Array.isArray(value)) {
-    return null;
-  }
-  const options = value
-    .map(asRecord)
-    .filter((option) => typeof option.id === "string" && typeof option.label === "string")
-    .map((option) => ({
-      id: option.id as string,
-      label: option.label as string,
-      description: typeof option.description === "string" ? option.description : null,
-    }));
-  return options.length > 0 ? options : null;
-};
-
-const normalizeStepKind = (kind: string): RoutineStepKind =>
-  kind === "fork" ? "chat" : kind as RoutineStepKind;
-
-const normalizeGuardKind = (kind: string): RoutineGuardKind =>
-  kind === "always" || kind === "fallback" ? "default" : kind as RoutineGuardKind;
-
 // The full definition projection: a routine plus its children rolled up via json_agg in
 // LATERAL subqueries. Expressed with the Kysely `sql` tag (the sanctioned escape hatch for
 // complex read SQL) rather than the builder — the LATERAL/json_build_object shape would be
-// far noisier in the query builder, and `mapRow` depends on these exact object keys. Runs
+// far noisier in the query builder, and `mapRoutineDefinitionRow` depends on these exact object keys. Runs
 // through Kysely on the shared pool, so it counts as migrated. The trailing WHERE/ORDER BY
 // is appended per call site as a `sql` fragment.
 const definitionSelect = sql`
@@ -213,6 +103,7 @@ const definitionSelect = sql`
     d.exposure_enabled,
     d.exposure_tool_name,
     d.exposure_description,
+    d.consents,
     d.created_at,
     d.updated_at
   FROM routine_definition d
@@ -225,7 +116,9 @@ const definitionSelect = sql`
       'description', s.description,
       'ordinal', s.ordinal,
       'mutable', s.mutable,
-      'sensitivity', s.sensitivity
+      'sensitivity', s.sensitivity,
+      'saveToContextVariable', s.save_to_context_variable,
+      'saveToScope', s.save_to_scope
     ) ORDER BY s.ordinal ASC, s.stable_slot_id ASC) AS items
     FROM routine_slot s
     WHERE s.definition_id = d.id
@@ -290,110 +183,21 @@ const definitionSelect = sql`
   ) completion_export ON true
 `;
 
-const mapRow = (row: RoutineDefinitionRow): RoutineDefinition => ({
-  id: row.id,
-  agentId: row.agent_id,
-  lineageId: row.lineage_id,
-  name: row.name,
-  version: row.version,
-  enabled: row.enabled,
-  activation: {
-    triggerDescription: row.activation_trigger_description,
-    gateRef: row.activation_gate_ref,
-    priority: row.activation_priority,
-    reentryMode: routineReentryModes.includes(row.activation_reentry_mode as RoutineReentryMode)
-      ? (row.activation_reentry_mode as RoutineReentryMode)
-      : "once_per_conversation",
-    ...(answerCoverageCriteriaSchema.safeParse(row.activation_coverage_criteria).success
-      ? { coverageCriteria: answerCoverageCriteriaSchema.parse(row.activation_coverage_criteria) }
-      : {}),
-  },
-  slots: asArray(row.slots).map((slot) => ({
-    stableSlotId: readString(slot, "stableSlotId"),
-    key: readString(slot, "key"),
-    type: readString(slot, "type") as RoutineSlotType,
-    required: readBoolean(slot, "required"),
-    description: readNullableString(slot, "description"),
-    ordinal: readNumber(slot, "ordinal"),
-    ...(readBoolean(slot, "mutable") ? { mutable: true } : {}),
-    // Like `mutable`, only the non-default value is carried, so a normal slot reads back in the
-    // shape it had before the column existed and published snapshots stay unchanged.
-    ...(readNullableString(slot, "sensitivity") === "sensitive" ? { sensitivity: "sensitive" as const } : {}),
-  })),
-  steps: asArray(row.steps).map((step) => {
-    // captureKey/options are only valid on approval steps; the domain rejects them on any
-    // other kind, so include them only when present (NULL columns on every other step).
-    const captureKey = readNullableString(step, "captureKey");
-    const options = readApprovalOptions(step, "options");
-    return {
-      stableStepId: readString(step, "stableStepId"),
-      kind: normalizeStepKind(readString(step, "kind")),
-      instruction: readString(step, "instruction"),
-      toolRef: readNullableString(step, "toolRef"),
-      actionType: readNullableString(step, "actionType"),
-      ...(captureKey !== null ? { captureKey } : {}),
-      ...(options !== null ? { options } : {}),
-      ordinal: readNumber(step, "ordinal"),
-      metadata: readMetadata(step, "metadata"),
-    };
-  }),
-  transitions: asArray(row.transitions).map((transition) => ({
-    fromStep: readString(transition, "fromStep"),
-    toRef: readString(transition, "toRef"),
-    guardKind: normalizeGuardKind(readString(transition, "guardKind")),
-    guardText: readNullableString(transition, "guardText"),
-    outcomeStatus: readNullableString(transition, "outcomeStatus"),
-    counterLimit: readNumber(transition, "counterLimit") || null,
-    fieldRef: readNullableString(transition, "fieldRef"),
-    fieldOp: readNullableString(transition, "fieldOp") as RoutineFieldGuardOp | null,
-    fieldValue: readFieldValue(transition, "fieldValue"),
-    fieldValues: readFieldValues(transition, "fieldValues"),
-    fieldUnit: readNullableString(transition, "fieldUnit") as RoutineFieldGuardUnit | null,
-    ordinal: readNumber(transition, "ordinal"),
-  })),
-  terminals: asArray(row.terminals).map((terminal) => ({
-    stableStepId: readString(terminal, "stableStepId"),
-    kind: readString(terminal, "kind") as RoutineTerminalKind,
-    instruction: readNullableString(terminal, "instruction"),
-    // Absent, not undefined, when the notice is off or names no skill or reply-to: the authoring shape
-    // compares terminals as JSON (operator MCP replace_terminal), and an undefined-valued key is
-    // not JSON.
-    ...(readBoolean(terminal, "operatorNoticeEnabled")
-      ? { operatorNotice: readOperatorNotice(terminal) }
-      : {}),
-    ordinal: readNumber(terminal, "ordinal"),
-  })),
-  completionExport: (() => {
-    const exportRecord = asRecord(row.completion_export);
-    return {
-      enabled: readBoolean(exportRecord, "enabled"),
-      triggerKinds: Array.isArray(exportRecord.triggerKinds)
-        ? exportRecord.triggerKinds.filter((kind): kind is RoutineTerminalKind =>
-            kind === "complete" || kind === "handoff"
-          )
-        : [],
-      destinationRef: readString(exportRecord, "destinationRef"),
-    };
-  })(),
-  // The block is present exactly when a tool name column is set; `exposure_enabled` alone
-  // says nothing without a name to be enabled under.
-  ...(row.exposure_tool_name === null ? {} : {
-    exposure: {
-      enabled: row.exposure_enabled,
-      toolName: row.exposure_tool_name,
-      description: row.exposure_description ?? "",
-    },
-  }),
-  createdAt: new Date(row.created_at),
-  updatedAt: new Date(row.updated_at),
-});
-
-/** The three routine_definition columns a draft's exposure block writes, cleared when absent. */
-const exposureColumns = (draft: RoutineDefinitionDraftInput) => ({
+/**
+ * The routine_definition columns a draft writes beside its graph: the exposure block, cleared when
+ * absent, and the consents, none when absent.
+ */
+const definitionColumns = (draft: RoutineDefinitionDraftInput) => ({
   exposure_enabled: draft.exposure?.enabled ?? false,
   exposure_tool_name: draft.exposure?.toolName ?? null,
   exposure_description: draft.exposure ? draft.exposure.description : null,
+  consents: toJsonb(draft.consents ?? []),
 });
+
+/** An operation's result when it wrote nothing: the agent draft is left as it was. */
+class UnchangedWrite<T> {
+  constructor(readonly value: T) {}
+}
 
 export class RoutineDefinitionRepository {
   constructor(private readonly db: Db) {}
@@ -409,7 +213,7 @@ export class RoutineDefinitionRepository {
       WHERE d.agent_id = ${agentId} AND d.enabled AND ${canonicalLineageRow}
       ORDER BY d.activation_priority DESC, d.created_at ASC, d.id ASC
     `.execute(this.db);
-    return result.rows.map(mapRow);
+    return result.rows.map(mapRoutineDefinitionRow);
   }
 
   /** The authoring read surface: one row per routine. */
@@ -458,7 +262,7 @@ export class RoutineDefinitionRepository {
         activation_priority: draft.activation.priority,
         activation_reentry_mode: draft.activation.reentryMode,
         activation_coverage_criteria: draft.activation.coverageCriteria ? toJsonb(draft.activation.coverageCriteria) : null,
-        ...exposureColumns(draft),
+        ...definitionColumns(draft),
         lineage_id: id,
       }).execute();
       await this.replaceChildren(trx, id, draft);
@@ -472,13 +276,19 @@ export class RoutineDefinitionRepository {
     id: string,
     input: RoutineDefinitionDraftInput,
     options: { expectedUpdatedAt?: Date } = {},
-  ): Promise<RoutineDefinition> {
+  ): Promise<RoutineDefinitionDraftUpdate> {
     const draft = routineDefinitionDraftInputSchema.parse(input);
-    return this.mutateAgentDraft(workspaceId, agentId, async (trx) => {
+    return this.mutateAgentDraft<RoutineDefinitionDraftUpdate>(workspaceId, agentId, async (trx) => {
       // Writes target the canonical row whatever its stored status says, so a routine authored
       // before the collapse stays editable through the id its lineage is addressed by.
       const current = await this.findByIdOn(trx, agentId, id);
       if (!current) throw new Error(`routine_definition_update_conflict:${id}`);
+      // A save that restates the stored routine changes nothing an operator could publish, so it
+      // must not bump updatedAt, which the draft-versus-release comparison reads. A stale
+      // write guard still conflicts: the caller's view of the routine is out of date either way.
+      const guardMatches = options.expectedUpdatedAt === undefined
+        || current.updatedAt.getTime() === options.expectedUpdatedAt.getTime();
+      if (guardMatches && routineMatchesDraft(current, draft)) return new UnchangedWrite({ routine: current, changed: false });
       const updated = await trx.updateTable("routine_definition")
         .set({
           name: draft.name,
@@ -488,7 +298,7 @@ export class RoutineDefinitionRepository {
           activation_priority: draft.activation.priority,
           activation_reentry_mode: draft.activation.reentryMode,
           activation_coverage_criteria: draft.activation.coverageCriteria ? toJsonb(draft.activation.coverageCriteria) : null,
-          ...exposureColumns(draft),
+          ...definitionColumns(draft),
           updated_at: nextAuthoredUpdatedAt(),
         })
         .where("agent_id", "=", agentId)
@@ -498,7 +308,7 @@ export class RoutineDefinitionRepository {
         .executeTakeFirst();
       if (!updated) throw new Error(`routine_definition_update_conflict:${id}`);
       await this.replaceChildren(trx, current.id, draft);
-      return this.requireDefinition(trx, agentId, current.id);
+      return { routine: await this.requireDefinition(trx, agentId, current.id), changed: true };
     });
   }
 
@@ -546,7 +356,7 @@ export class RoutineDefinitionRepository {
       WHERE ${canonicalRowForId(agentId, id)}
     `.execute(db);
     const row = result.rows[0];
-    return row ? mapRow(row) : null;
+    return row ? mapRoutineDefinitionRow(row) : null;
   }
 
   /** The scalar half of `findByIdOn`, for a caller that only needs the canonical row's own id. */
@@ -570,7 +380,7 @@ export class RoutineDefinitionRepository {
       WHERE d.agent_id = ${agentId} AND d.id = ${id}
     `.execute(this.db);
     const row = result.rows[0];
-    return row ? mapRow(row) : null;
+    return row ? mapRoutineDefinitionRow(row) : null;
   }
 
   async getTriggerEmbeddingMetadata(
@@ -685,7 +495,7 @@ export class RoutineDefinitionRepository {
           activation_priority: draft.activation.priority,
           activation_reentry_mode: draft.activation.reentryMode,
           activation_coverage_criteria: draft.activation.coverageCriteria ? toJsonb(draft.activation.coverageCriteria) : null,
-          ...exposureColumns(draft),
+          ...definitionColumns(draft),
           lineage_id: id,
         })
         .execute();
@@ -722,7 +532,7 @@ export class RoutineDefinitionRepository {
           activation_priority: draft.activation.priority,
           activation_reentry_mode: draft.activation.reentryMode,
           activation_coverage_criteria: draft.activation.coverageCriteria ? toJsonb(draft.activation.coverageCriteria) : null,
-          ...exposureColumns(draft),
+          ...definitionColumns(draft),
           updated_at: nextAuthoredUpdatedAt(),
         })
         .where("agent_id", "=", agentId)
@@ -822,27 +632,29 @@ export class RoutineDefinitionRepository {
   }
 
   /**
-   * Routines that reference a webhook destination, so deleting it cannot orphan one. Matches the
-   * `enabled`-gated delete-block trigger on `workspace_webhook_destinations` (migration 182):
-   * a disabled routine no longer holds the destination in service, so it must not appear here
-   * either, or the friendly pre-check would report a block the trigger itself would not enforce.
+   * The routines that export to a webhook destination, so deleting it cannot orphan one: those the
+   * agent's draft exports and those its published release still does, which is what completed
+   * conversations deliver to. Read through `routine_export_destination_uses`, the function the
+   * destination's delete trigger refuses on, so the 409 names what the database refuses for.
    */
-  async listRoutineNamesReferencingDestination(workspaceId: string, destinationId: string): Promise<string[]> {
-    const rows = await this.db
-      .selectFrom("routine_completion_export as ce")
-      .innerJoin("routine_definition as d", "d.id", "ce.definition_id")
-      .innerJoin("agents as a", "a.id", "d.agent_id")
-      .select("d.name")
-      .where("a.workspace_id", "=", workspaceId)
-      .where("d.enabled", "=", true)
-      .where("ce.enabled", "=", true)
-      .where(sql<boolean>`lower(ce.destination_ref) = lower(${destinationId})`)
-      .where(canonicalLineageRow)
-      .orderBy("d.name", "asc")
-      .orderBy("d.version", "asc")
-      .orderBy("d.id", "asc")
-      .execute();
-    return rows.map((row) => row.name);
+  async listRoutineExportUses(workspaceId: string, destinationId: string): Promise<RoutineExportUse[]> {
+    const { rows } = await sql<{
+      agent_id: string;
+      agent_name: string;
+      routine_name: string;
+      in_draft: boolean;
+      in_published_release: boolean;
+    }>`
+      SELECT agent_id, agent_name, routine_name, in_draft, in_published_release
+      FROM routine_export_destination_uses(${workspaceId}::uuid, ${destinationId})
+    `.execute(this.db);
+    return rows.map((row) => ({
+      agentId: row.agent_id,
+      agentName: row.agent_name,
+      routineName: row.routine_name,
+      inDraft: row.in_draft,
+      inPublishedRelease: row.in_published_release,
+    }));
   }
 
   /**
@@ -870,7 +682,7 @@ export class RoutineDefinitionRepository {
       WHERE d.agent_id = ${agentId} AND ${canonicalLineageRow}
       ORDER BY d.name ASC, d.created_at ASC, d.id ASC
     `.execute(db);
-    return result.rows.map(mapRow);
+    return result.rows.map(mapRoutineDefinitionRow);
   }
 
   private async listVersionsByAgentOn(db: Db, agentId: string): Promise<RoutineDefinition[]> {
@@ -879,7 +691,7 @@ export class RoutineDefinitionRepository {
       WHERE d.agent_id = ${agentId}
       ORDER BY d.name ASC, d.version ASC, d.created_at ASC, d.id ASC
     `.execute(db);
-    return result.rows.map(mapRow);
+    return result.rows.map(mapRoutineDefinitionRow);
   }
 
   private async requireDefinition(db: Db, agentId: string, id: string): Promise<RoutineDefinition> {
@@ -891,10 +703,11 @@ export class RoutineDefinitionRepository {
   private async mutateAgentDraft<T>(
     workspaceId: string,
     agentId: string,
-    operation: (trx: Transaction<DB>) => Promise<T>,
+    operation: (trx: Transaction<DB>) => Promise<T | UnchangedWrite<T>>,
   ): Promise<T> {
     return withAgentDraftMutation(this.db, workspaceId, agentId, async (trx, snapshot) => {
       const result = await operation(trx);
+      if (result instanceof UnchangedWrite) return { result: result.value, unchanged: true };
       if (result === null ||
         (typeof result === "object" && result !== null && "outcome" in result && result.outcome !== "deleted")) {
         return { result, unchanged: true };
@@ -955,6 +768,8 @@ export class RoutineDefinitionRepository {
           ordinal: slot.ordinal,
           mutable: slot.mutable ?? false,
           sensitivity: slot.sensitivity ?? "normal",
+          save_to_context_variable: slot.saveTo?.contextVariable ?? null,
+          save_to_scope: slot.saveTo?.scope ?? null,
         })
         .execute();
     }

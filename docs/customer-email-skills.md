@@ -1,7 +1,7 @@
 ---
 title: "Customer Email Connections"
 description: "Setup of workspace-owned outbound email connections and unified agent email skills for draft and send modes."
-last_updated: 2026-10-04
+last_updated: 2026-11-22
 ---
 
 # Customer Email Connections
@@ -47,6 +47,14 @@ If a provider's client id or secret is missing, that provider is not registered.
 3. Configure the sender email, optional sender name, and optional reply-to email.
 4. Use health check to verify the provider status without sending an email.
 
+In workspace settings, **Customer email** lists your connections one line each:
+the name, the sender, and the provider. A connection that needs
+re-authorization or reports an error carries a badge on its line. The switch on
+a line disables or re-enables that connection. Open a line to see the sender,
+provider, status, last health check, and last error code, to run **Check health**
+and read its result, or to delete the connection, which asks you to confirm. A
+delete that an email skill blocks explains why in the same panel.
+
 Customer email connection responses do not include OAuth access tokens, refresh
 tokens, client secrets, cookies, or raw provider credentials.
 
@@ -67,9 +75,11 @@ Customer email connections:
 - `POST /api/v1/workspaces/{workspaceId}/email-connections/{connectionId}/health-check`
 - `DELETE /api/v1/workspaces/{workspaceId}/email-connections/{connectionId}`
 
-Deleting a connection is blocked when an email skill references it. Disabling is
-allowed, so existing skill definitions can remain in place while runtime use is
-stopped.
+Deleting a connection is blocked while an email skill in an agent's draft or in
+its published release references it. The error names each agent and skill; when
+only the published release still uses the connection, change the skill and
+publish the agent before deleting. Disabling is allowed, so existing skill
+definitions can remain in place while runtime use is stopped.
 
 ## Skill Authoring
 

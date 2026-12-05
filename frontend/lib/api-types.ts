@@ -62,6 +62,7 @@ export type AgentGreetingValidationIssue = NonNullable<AgentGreetingValidation['
 export type AgentGreetingDraftResponse = ApiSchemas['AgentGreetingDraftResponse']
 
 export type ContextVariable = ApiSchemas['ContextVariable']
+export type ContextVariableOption = ApiSchemas['ContextVariableOption']
 export type ContextVariableCreateRequest = ApiSchemas['ContextVariableCreateRequest']
 export type ContextVariableUpdateRequest = ApiSchemas['ContextVariableUpdateRequest']
 export type ContextVariableResponse = ApiSchemas['ContextVariableResponse']
@@ -70,8 +71,11 @@ export type AgentContextVariableEnablement = ApiSchemas['AgentContextVariableEna
 export type AgentContextVariableEnablementRequest = ApiSchemas['AgentContextVariableEnablementRequest']
 export type AgentContextVariableEnablementResponse = ApiSchemas['AgentContextVariableEnablementResponse']
 export type AgentContextVariableEnablementListResponse = ApiSchemas['AgentContextVariableEnablementListResponse']
+export type ContextVariableSource = Extract<AgentContextVariableEnablementRequest['source'], 'pushed' | 'classified'>
+export type ContextVariableSurfacing = AgentContextVariableEnablementRequest['surfacing']
+export type ContextVariableValueType = ContextVariableCreateRequest['valueType']
 
-export type RoutineSlotType = 'text' | 'number' | 'boolean' | 'email' | 'date'
+export type RoutineSlotType = 'text' | 'number' | 'boolean' | 'email' | 'date' | 'item'
 export type RoutineStepKind = 'chat' | 'tool' | 'action' | 'approval'
 export type RoutineGuardKind = 'llm' | 'default' | 'slot_filled' | 'outcome' | 'counter' | 'field'
 export type RoutineReentryMode = 'once_per_conversation' | 'always' | 'semantic'
@@ -116,6 +120,7 @@ export type RoutineTerminal = Omit<ApiSchemas['RoutineDefinition']['terminals'][
 export type RoutineOperatorNotice = NonNullable<RoutineTerminal['operatorNotice']>
 export type RoutineCompletionExport = NonNullable<ApiSchemas['RoutineDefinition']['completionExport']>
 export type RoutineExposure = NonNullable<ApiSchemas['RoutineDefinition']['exposure']>
+export type RoutineConsent = NonNullable<ApiSchemas['RoutineDefinition']['consents']>[number]
 export type RoutineDefinitionDraft = {
   name: string
   // Whether the routine may activate. Optional on the draft shape so a caller that never reads
@@ -140,6 +145,9 @@ export type RoutineDefinitionDraft = {
   // How the routine is offered to calling AI agents as a named tool. Absent means not offered;
   // omitted from an update payload means unchanged, the same as completionExport.
   exposure?: RoutineExposure
+  // The consents visitors give before a sensitive field is collected (#1544). Omitted from an
+  // update payload means unchanged; an empty list removes them.
+  consents?: RoutineConsent[]
 }
 export type RoutineDefinition = RoutineDefinitionDraft & {
   id: string
@@ -182,6 +190,12 @@ export type AssistantBehaviorSettings = Pick<
   contactRequestsEnabled?: boolean
   webhookExportsEnabled?: boolean
   handoffOnRetrievalMiss?: boolean
+  // Per-agent "replies may carry cards" (reply blocks), such as pictures from the documents.
+  replyCardsEnabled?: boolean
+  // Per-agent "visitors may attach photos". It takes effect only when the agent's chat model reads images.
+  visitorImagesEnabled?: boolean
+  // Computed by the server from the agent's resolved chat model; read-only, never part of an update.
+  chatModelReadsImages?: boolean
   contactRequestDelivery?: AgentContactRequestDelivery
   theme: WebsiteEmbedThemeSettings
   branding?: AgentBrandingSettings
@@ -235,9 +249,13 @@ export type DocumentMetadataRecord = Record<string, string | number | boolean | 
 export type DocumentSourceListItem = ApiSchemas['DocumentSourceListItem']
 export type DocumentSourceListResponse = ApiSchemas['DocumentSourceListResponse']
 export type DocumentSourceCrawlSettings = ApiSchemas['DocumentSourceCrawlSettings']
+export type DocumentSourceRecrawlCadence = ApiSchemas['DocumentSourceRecrawlCadenceRequest']['recrawlCadence']
+export type DocumentSourceHeldPagesRemoved = ApiSchemas['DocumentSourceHeldPagesRemoved']
+export type DocumentSourceHeldPagesKept = ApiSchemas['DocumentSourceHeldPagesKept']
 export type SourceReprocessResponse = ApiSchemas['SourceReprocessResponse']
 export type DocumentSummary = ApiSchemas['DocumentSummary']
 export type DocumentDetails = ApiSchemas['DocumentDetails']
+export type DocumentReading = ApiSchemas['DocumentReading']
 export type DocumentRetrievalUpdateRequest = ApiSchemas['DocumentRetrievalUpdateRequest']
 export type DocumentListResponse = ApiSchemas['DocumentListResponse']
 
@@ -282,13 +300,7 @@ export type WebsiteCrawlEnqueueResponse = ApiSchemas['WebsiteCrawlJobResponse']
 export type WebsiteCrawlJobListResponse = ApiSchemas['WebsiteCrawlJobListResponse']
 
 export type WebsiteEmbedPageContext = NonNullable<ApiSchemas['PublicChatSessionRequest']['pageContext']>
-export interface ClientContextCapabilities {
-  'page.read'?: {
-    available: boolean
-    mode: 'metadata' | 'content' | null
-    supportedOperations: Array<'metadata' | 'lookup' | 'summarize'>
-  }
-}
+export type ClientContextCapabilities = NonNullable<ApiSchemas['PublicChatRequest']['clientContextCapabilities']>
 export interface PublicChatIntakeAction {
   skillName: string
   intentName?: string
@@ -315,12 +327,19 @@ type GeneratedChatUserInputMetadata = NonNullable<
 >
 /** A calling agent's tool call as recorded on a user message (history `UserMessageInputMetadata.routine`). */
 export type ChatUserRoutineInvocation = NonNullable<ApiSchemas['UserMessageInputMetadata']['routine']>
+/** What the visitor typed and the photos they sent, as a history message records them (`inputMetadata.imageInput`). */
+export type VisitorImageInput = ApiSchemas['VisitorImageInput']
+export type VisitorImageUploadResponse = ApiSchemas['VisitorImageUploadResponse']
 export type ChatUserInputMetadata = Omit<GeneratedChatUserInputMetadata, 'method' | 'intent'> & {
   method: ApiSchemas['UserMessageInputMetadata']['method']
   intent?: PublicChatIntakeAction
   routine?: ChatUserRoutineInvocation
+  /** Set by a history read, and on the visitor's own message once it is sent; never sent as part of a request. */
+  imageInput?: VisitorImageInput
 }
 export type Citation = ApiSchemas['Citation']
+/** A structured part of an assistant reply, such as picture cards, rendered beside its text. */
+export type ReplyBlock = ApiSchemas['ReplyBlock']
 export type SkillDisplayMetadata = NonNullable<ApiSchemas['SkillCatalogEntry']['display']>
 export type AnswerSegment = ApiSchemas['AnswerSegment']
 export type ChatSuggestionKind = ApiSchemas['ChatSuggestion']['kind']
@@ -371,6 +390,12 @@ export interface ChatStreamCancelled {
   stage: 'waiting' | 'preparing' | 'routing' | 'rendering' | 'persisting'
 }
 
+export interface ChatStreamBlock {
+  conversationId?: string
+  assistantMessageId?: string
+  block: ReplyBlock
+}
+
 export interface ChatStreamSuggestions {
   conversationId?: string
   suggestions?: ChatSuggestion[]
@@ -410,6 +435,7 @@ export interface ChatStreamCompletion {
   citations?: Citation[]
   answerSegments?: AnswerSegment[]
   suggestions?: ChatSuggestion[]
+  blocks?: ReplyBlock[]
   ownership?: ChatResponse['ownership']
   debug?: ChatResponse['debug']
   skill?: SkillStreamPayload
@@ -453,6 +479,7 @@ export type RecentlyClosedInboxItemsResponse = ApiSchemas['RecentlyClosedInboxIt
 export type ConversationRequestContext = ApiSchemas['ConversationRequestContext']
 export type ConversationVisitorProfile = ApiSchemas['ConversationVisitorProfile']
 export type ChatConversationMessage = ApiSchemas['ChatConversationMessage']
+export type ConversationConsent = ApiSchemas['ConversationConsent']
 export type ChatConversationTail = ApiSchemas['ChatConversationTail']
 export type PublicChatConversationTail = ApiSchemas['PublicChatConversationTail']
 
@@ -485,6 +512,8 @@ export type OperatorReplySpeech = ApiSchemas['OperatorReplySpeech']
 export type ChatConversationTurn = ApiSchemas['ChatConversationMessage'] & {
   answerFeedbackEntries?: AnswerFeedbackEntry[]
 }
+export type ConversationAttribute = ApiSchemas['ConversationAttribute']
+export type ConversationAttributeChange = ApiSchemas['ConversationAttributeChange']
 export type ChatConversationDetail = Omit<ApiSchemas['ChatConversationDetail'], 'messages' | 'channelContext'> & {
   messages: ChatConversationTurn[]
   tailCursor: string | null
@@ -528,6 +557,8 @@ export interface ContactHistoryDetailResponse {
   conversation: ChatConversationDetail
 }
 
+/** The list a public chat session reads: the history list plus whether the agent takes photos right now. */
+export type PublicChatHistoryList = ChatHistoryListResponse & Partial<Pick<ApiSchemas['PublicConversationListResponse'], 'acceptsImages'>>
 export type ChatHistoryListResponse = ApiSchemas['ChatHistoryListResponse'] & {
   workspaceName?: string
   assistantBootstrapActive?: boolean
@@ -619,6 +650,8 @@ export interface ChatStreamHandlers {
   onConversation?: (payload: ChatStreamConversation) => void
   onChunk?: (payload: ChatStreamChunk) => void
   onCancelled?: (payload: ChatStreamCancelled) => void
+  /** Called per `block` event, with every block the reply has sent so far, one per id. */
+  onBlock?: (payload: ChatStreamBlock & { blocks: ReplyBlock[] }) => void
   onDone?: (payload: ChatStreamCompletion) => void
   onSuggestions?: (payload: ChatStreamSuggestions) => void
   onSkill?: (payload: ChatStreamSkill) => void
@@ -732,7 +765,7 @@ export const agentToGeneralSettings = (agent: AgentSettings): GeneralSettings =>
   websiteEmbedExpertOverrides: agent.surfaceSettings.websiteEmbed.expertOverrides,
 })
 
-export const agentToAssistantBehaviorSettings = (agent: AgentSettings): AssistantBehaviorSettings => ({
+export const agentToAssistantBehaviorSettings = (agent: AgentSettings & Pick<AgentDetail, 'chatModelReadsImages'>): AssistantBehaviorSettings => ({
   suggestedQuestionsEnabled: agent.suggestedQuestionsEnabled,
   customInstruction: agent.customInstruction,
   assistantLinkUtmEnabled: agent.assistantLinkUtmEnabled,
@@ -740,6 +773,9 @@ export const agentToAssistantBehaviorSettings = (agent: AgentSettings): Assistan
   contactRequestsEnabled: agent.contactRequestsEnabled,
   webhookExportsEnabled: agent.webhookExportsEnabled,
   handoffOnRetrievalMiss: agent.handoffOnRetrievalMiss,
+  replyCardsEnabled: agent.replyCardsEnabled,
+  visitorImagesEnabled: agent.visitorImagesEnabled,
+  chatModelReadsImages: agent.chatModelReadsImages,
   contactRequestDelivery: agent.contactRequestDelivery,
   theme: agent.theme,
   branding: agent.branding,
@@ -810,7 +846,7 @@ export interface AccountUsageSummary {
     /** How far a customer conversation may still push the account-wide balance negative. */
     grace: { limit: number; borrowed: number }
     level: PlanUsageLevel
-    byKind: Record<'conversation' | 'copilot' | 'test_run' | 'pulse_report', number>
+    byKind: Record<'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read', number>
   } | null
 }
 

@@ -14,4 +14,5 @@ export {
 } from "./executor/webhookSkillExecutor.js";
 export {
   WebhookRoutineSkillResolver,
+  webhookSkillRuntime,
 } from "./routineSkillResolver.js";

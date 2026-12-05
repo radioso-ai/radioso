@@ -1,5 +1,6 @@
 import type { ExecutionState, TestExecution, TestExecutionEvent, TestExecutionHistoryDetail } from './api-agent-revisions'
-import type { TurnTraceEnvelope } from './api-types'
+import type { AnswerSegment, Citation, ReplyBlock, TurnTraceEnvelope, VisitorImageInput } from './api-types'
+import type { ItemSelection } from './reply-blocks'
 
 export interface TestExecutionSideState {
   id: string
@@ -21,6 +22,19 @@ interface TestExecutionMessage {
   attemptId: string
   persistedAssistantMessageId?: string
   turnTrace?: TurnTraceEnvelope
+  /** The reply's blocks, such as cards built from a skill's results, as the turn's completion carried them. */
+  blocks?: ReplyBlock[]
+  /** The sources the reply cites and where its text cites them, as live chat shows them. */
+  citations?: Citation[]
+  answerSegments?: AnswerSegment[]
+  /** Said on a call from Test Chat rather than typed. */
+  spoken?: true
+  /** The photos a message carried and what was typed with them; `content` is the turn text with the readings. */
+  imageInput?: VisitorImageInput
+  /** The message was just sent and the agent's readings of its photos are not back yet. */
+  readingsPending?: true
+  /** The card the message picked, which settles the reply it was picked from. */
+  selection?: ItemSelection
 }
 
 export interface TestExecutionState {
@@ -73,9 +87,18 @@ export const initializeTestExecutionState = (execution: TestExecution): TestExec
       attemptId: entry.attemptId,
       persistedAssistantMessageId: entry.role === 'assistant' ? entry.messageId : undefined,
       turnTrace: entry.role === 'assistant' ? entry.turnTrace : undefined,
+      ...(entry.role === 'assistant' ? answerSources(entry) : {}),
+      ...(entry.spoken ? { spoken: true as const } : {}),
+      ...(entry.role === 'user' && entry.imageInput ? { imageInput: entry.imageInput } : {}),
     })),
   }])),
 })
+
+/** A reply's sources: both fields when it cites any, neither when it cites none. */
+const answerSources = (answer: Pick<TestExecutionMessage, 'citations' | 'answerSegments'>): Pick<TestExecutionMessage, 'citations' | 'answerSegments'> =>
+  answer.citations?.length
+    ? { citations: answer.citations, ...(answer.answerSegments?.length ? { answerSegments: answer.answerSegments } : {}) }
+    : {}
 
 type PersistedAttempt = TestExecutionHistoryDetail['attempts'][number]
 type PersistedSide = TestExecutionHistoryDetail['sides'][number]
@@ -129,6 +152,9 @@ const hydrateSideMessages = (side: PersistedSide, latestByTurn: Map<string, Pers
       attemptId: entry.attemptId,
       persistedAssistantMessageId: entry.role === 'assistant' ? entry.messageId : undefined,
       turnTrace: entry.role === 'assistant' ? entry.turnTrace : undefined,
+      ...(entry.role === 'assistant' ? answerSources(entry) : {}),
+      ...(entry.spoken ? { spoken: true as const } : {}),
+      ...(entry.role === 'user' && entry.imageInput ? { imageInput: entry.imageInput } : {}),
     }
     const endsUnansweredTurn = lastIndexByTurn.get(entry.turnId) === index && !answeredTurnIds.has(entry.turnId)
     const placeholder = endsUnansweredTurn
@@ -173,8 +199,11 @@ export const hydrateTestExecutionState = (execution: TestExecutionHistoryDetail)
   }
 }
 
-/** Add the one operator message to every independently pinned test side. */
-export const beginTestExecutionTurn = (state: TestExecutionState, message: string, turnId: string, attemptId: string): TestExecutionState => ({
+/**
+ * Add the one operator message to every independently pinned test side. A message with photos shows
+ * them with what was typed until the test's stored readings replace them (`withStoredImageInputs`).
+ */
+export const beginTestExecutionTurn = (state: TestExecutionState, message: string, turnId: string, attemptId: string, imageIds: readonly string[] = [], selection?: ItemSelection): TestExecutionState => ({
   ...state,
   activeTurnId: turnId,
   activeAttemptId: attemptId,
@@ -184,11 +213,39 @@ export const beginTestExecutionTurn = (state: TestExecutionState, message: strin
     errorCode: undefined,
     retryable: false,
     messages: [...side.messages,
-      { id: `${sideId}-${turnId}-user`, role: 'user' as const, content: message, state: 'completed' as const, turnId, attemptId },
+      {
+        id: `${sideId}-${turnId}-user`, role: 'user' as const, content: message, state: 'completed' as const, turnId, attemptId,
+        ...(imageIds.length > 0 ? { imageInput: { typedText: message, images: imageIds.map((id) => ({ id, reading: null })) }, readingsPending: true as const } : {}),
+        ...(selection ? { selection } : {}),
+      },
       { id: `${sideId}-${turnId}-assistant`, role: 'assistant' as const, content: '', state: 'streaming' as const, turnId, attemptId },
     ],
   }])),
 })
+
+/** The photos on a side whose readings are not back yet: their messages show them as pending, never as unread. */
+export const pendingReadingImageIds = (side: TestExecutionSideState | undefined): ReadonlySet<string> =>
+  new Set(side?.messages.flatMap((message) => (message.readingsPending && message.imageInput ? message.imageInput.images.map((image) => image.id) : [])) ?? [])
+
+/** The photos each message of the test carries as the test stored them, with the agent's readings. */
+export const withStoredImageInputs = (state: TestExecutionState, stored: TestExecutionHistoryDetail): TestExecutionState => {
+  if (stored.id !== state.executionId) return state
+  const storedInputs = new Map(stored.sides.flatMap((side) => side.history.flatMap((entry) =>
+    entry.role === 'user' && entry.imageInput ? [[`${side.id}:${entry.turnId}`, entry.imageInput] as const] : [])))
+  return {
+    ...state,
+    sides: Object.fromEntries(Object.entries(state.sides).map(([sideId, side]) => [sideId, {
+      ...side,
+      messages: side.messages.map((message) => {
+        const imageInput = message.role === 'user' ? storedInputs.get(`${sideId}:${message.turnId}`) : undefined
+        if (!imageInput) return message
+        const read: TestExecutionMessage = { ...message, imageInput }
+        delete read.readingsPending
+        return read
+      }),
+    }])),
+  }
+}
 
 export const beginTestExecutionRetry = (
   state: TestExecutionState,
@@ -264,6 +321,15 @@ export const failTestExecutionSide = (state: TestExecutionState, sideId: string,
   }
 }
 
+/**
+ * The turn's message takes the id its side stores it under, the id the turn's trace names it by,
+ * so a live session lists it as a reopened one does.
+ */
+const withStoredUserMessageId = (messages: TestExecutionMessage[], turnId: string, userMessageId: string | undefined): TestExecutionMessage[] =>
+  userMessageId
+    ? messages.map((message) => message.role === 'user' && message.turnId === turnId ? { ...message, id: userMessageId } : message)
+    : messages
+
 /** Ignore delayed events from an execution that the operator has already replaced. */
 export const reduceTestExecutionEvent = (
   state: TestExecutionState,
@@ -290,7 +356,7 @@ export const reduceTestExecutionEvent = (
     : side.messages
 
   const nextSide: TestExecutionSideState = event.type === 'side_started'
-    ? { ...side, state: 'running', errorCode: undefined, retryable: false, messages: updateLastAssistant({ state: 'streaming' }) }
+    ? { ...side, state: 'running', errorCode: undefined, retryable: false, messages: withStoredUserMessageId(updateLastAssistant({ state: 'streaming' }), event.turnId, event.userMessageId) }
     : event.type === 'message_delta'
       ? {
         ...side,
@@ -308,6 +374,8 @@ export const reduceTestExecutionEvent = (
             state: 'completed',
             persistedAssistantMessageId: event.messageId,
             turnTrace: event.turnTrace,
+            ...answerSources(event),
+            ...(event.blocks?.length ? { blocks: event.blocks } : {}),
           }),
         }
       : event.type === 'side_failed'

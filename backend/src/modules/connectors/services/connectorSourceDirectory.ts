@@ -1,6 +1,6 @@
 import type { ConnectorRegisteredSource } from "@radioso/connector-api";
 
-import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../../documents/contracts/documentSources.js";
 
 /**
  * Host-side read of connector sources by external-id prefix. Plugins never get

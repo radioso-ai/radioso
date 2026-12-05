@@ -18,7 +18,7 @@ import {
 } from "../../routines/public.js";
 import type { CopilotToolDescriptor } from "../contracts.js";
 import { requireCurrentCopilotPermissions } from "../authorization.js";
-import { routineValidationRefusal } from "../routineValidationRefusal.js";
+import { diagnosticsIntroducedBy, routineValidationRefusal } from "../routineValidationRefusal.js";
 import { badRequest } from "../../../shared/domain/errors.js";
 import { reviewedConfirmationSchema } from "../reviewedOperation.js";
 import { persistReviewedPreparation, reviewedPreparationConfirmation, type ReviewedPreparationDependencies } from "./reviewedPreparation.js";
@@ -165,7 +165,7 @@ export interface RoutineStructuralPreparationDependencies extends ReviewedPrepar
   readonly routines: Pick<RoutineDefinitionService, "get" | "validateForDraftMutation"> & {
     readonly findCreateConflict?: RoutineDefinitionService["findCreateConflict"];
     // The agent's skill inputs, for the advisories that compare a step against its skill.
-    readonly skillInputKeys: RoutineDefinitionService["skillInputKeys"];
+    readonly advisoryCatalog: RoutineDefinitionService["advisoryCatalog"];
   };
   readonly scopedReferences: {
     assertNoScopedReferences(input: { readonly workspaceId: string; readonly agentId: string; readonly routineId: string; readonly removedNodeIds: readonly string[]; readonly removedSlotIds: readonly string[] }): Promise<void>;
@@ -175,7 +175,7 @@ export interface RoutineStructuralPreparationDependencies extends ReviewedPrepar
 }
 
 /** Prepares a structurally explicit routine draft; applying it remains the reviewed-operation path. */
-const routineStructuralPreparationDescription = "Prepare a routine change for review; this does not change the routine. Set kind to \"edit\" to apply explicit graph commands to an existing routine, \"create\" to draft a new one, or \"delete\" to retire one. An ending's `operatorNotice.includeAiSummary` adds a background summary of details not collected in fields. Its `operatorNotice.skillName` names the notify skill that sends its notice to the team (operator_notice_destinations lists them and where each sends); leave it out to send to the default destination. Its `operatorNotice.replyToSlot` is the key of the email field whose collected address replies to the notice go to; leave it out for no reply-to, and set it only to the field the operator names. To change either, use replace_terminal with the ending exactly as routine_definition's authoringDetail shows it as `previous`.";
+const routineStructuralPreparationDescription = "Prepare a routine change for review; this does not change the routine. Set kind to \"edit\" to apply explicit graph commands to an existing routine, \"create\" to draft a new one, or \"delete\" to retire one. An ending's `operatorNotice.includeAiSummary` adds a background summary of details not collected in fields. Its `operatorNotice.skillName` names the notify skill that sends its notice to the team (operator_notice_destinations lists them and where each sends); leave it out to send to the default destination. Its `operatorNotice.replyToSlot` is the key of the email field whose collected address replies to the notice go to; leave it out for no reply-to, and set it only to the field the operator names. To change either, use replace_terminal with the ending exactly as routine_definition's authoringDetail shows it as `previous`. A new routine's `draft.consents` carry only consent wording the operator gave, verbatim; never write it. An existing routine's consents change through propose_routine_edit. A message step shows a tool step's results as cards with `metadata.present`: `from` names a tool step before it, `selection` is \"single\" when the visitor picks one card, and then `slot` names the field of type `item` the pick fills.";
 
 export const createRoutineStructuralPreparationTool = (
   deps: RoutineStructuralPreparationDependencies,
@@ -217,9 +217,9 @@ export const createRoutineStructuralPreparationTool = (
         const payload = { kind: "create" as const, draft: input.draft };
         const versionToken = blocking ? `blocked:${blocking.id}:${blocking.updatedAt.toISOString()}` : "open";
         const after = boundedRoutineReview(input.draft);
-        const skillInputKeys = await deps.routines.skillInputKeys(context.workspaceId, input.agentId);
-        const reviewSnapshot = storedReviewSnapshot({ diagnostics: validation.diagnostics.slice(0, reviewLimit), advisories: routineAdvisoriesWithMessages(input.draft, { skillInputKeys }).slice(0, reviewLimit), review: { before: {}, after: after.summary, truncated: after.truncated, detailAvailable: after.truncated, beforeConnections: [], afterConnections: connectionsForReview(input.draft.transitions ?? []), connectionsTruncated: (input.draft.transitions?.length ?? 0) > reviewLimit, operations: [{ kind: "create" }], operationsTruncated: false }, fullReview: { before: {}, after: after.full } });
-        const stored = await persistReviewedPreparation({ deps, context, targetType: "routine", targetRef, payload, versionToken, reviewSnapshot, operation: "prepare_routine_structure", metadata: { kind: input.kind }, effect: routineDraftChangeEffect(input.kind) });
+        const catalog = await deps.routines.advisoryCatalog(context.workspaceId, input.agentId);
+        const reviewSnapshot = storedReviewSnapshot({ diagnostics: validation.diagnostics.slice(0, reviewLimit), advisories: routineAdvisoriesWithMessages(input.draft, catalog).slice(0, reviewLimit), review: { before: {}, after: after.summary, truncated: after.truncated, detailAvailable: after.truncated, beforeConnections: [], afterConnections: connectionsForReview(input.draft.transitions ?? []), connectionsTruncated: (input.draft.transitions?.length ?? 0) > reviewLimit, operations: [{ kind: "create" }], operationsTruncated: false }, fullReview: { before: {}, after: after.full } });
+        const stored = await persistReviewedPreparation({ deps, context, targetType: "routine", targetRef, payload, versionToken, reviewSnapshot, operation: "prepare_routine_structure", metadata: { kind: input.kind }, effect: routineDraftChangeEffect(input.kind), affectedAgents: { agents: [{ id: input.agentId }] } });
         return reviewOutput({ proposalId: stored.proposal.id, reviewDigest: stored.reviewDigest, expiresAt: stored.expiresAt, confirmation: stored.confirmation, snapshot: reviewSnapshot });
       }
       const current = await deps.routines.get(context.workspaceId, input.agentId, input.routineId);
@@ -231,7 +231,7 @@ export const createRoutineStructuralPreparationTool = (
         const before = boundedRoutineReview(current);
         // Nothing survives a delete to advise on.
         const reviewSnapshot = storedReviewSnapshot({ diagnostics: [], advisories: [], review: { before: before.summary, after: {}, truncated: before.truncated, detailAvailable: before.truncated, beforeConnections: connectionsForReview(current.transitions ?? []), afterConnections: [], connectionsTruncated: (current.transitions?.length ?? 0) > reviewLimit, operations: [{ kind: "delete" }], operationsTruncated: false }, fullReview: { before: before.full, after: {} } });
-        const stored = await persistReviewedPreparation({ deps, context, targetType: "routine", targetRef, payload, versionToken, reviewSnapshot, operation: "prepare_routine_structure", metadata: { kind: input.kind }, effect: routineDraftChangeEffect(input.kind) });
+        const stored = await persistReviewedPreparation({ deps, context, targetType: "routine", targetRef, payload, versionToken, reviewSnapshot, operation: "prepare_routine_structure", metadata: { kind: input.kind }, effect: routineDraftChangeEffect(input.kind), affectedAgents: { agents: [{ id: input.agentId }] } });
         return reviewOutput({ proposalId: stored.proposal.id, reviewDigest: stored.reviewDigest, expiresAt: stored.expiresAt, confirmation: stored.confirmation, snapshot: reviewSnapshot });
       }
       const removedReferences: { current: { readonly removedNodeIds: readonly string[]; readonly removedSlotIds: readonly string[] } | null } = { current: null };
@@ -258,8 +258,16 @@ export const createRoutineStructuralPreparationTool = (
           removedSlotIds: references.removedSlotIds,
         });
       }
-      const validation = await deps.routines.validateForDraftMutation(context.workspaceId, input.agentId, draft);
-      if (!validation.ok) throw routineValidationRefusal(ROUTINE_NOT_SERVABLE_MESSAGE, input.routineId, validation.diagnostics);
+      // Only findings the edit adds block it, the rule propose_routine_edit keeps, so a routine
+      // already failing validation can still take the edit that fixes it. Both sides go through
+      // the owner's draft rule, which validates only a routine in service: a parked routine
+      // carries nothing, so taking it into service answers for every finding it has.
+      const [carried, validation] = await Promise.all([
+        deps.routines.validateForDraftMutation(context.workspaceId, input.agentId, canonicalRoutineAuthoringDraft(current)),
+        deps.routines.validateForDraftMutation(context.workspaceId, input.agentId, draft),
+      ]);
+      const introduced = diagnosticsIntroducedBy(carried.diagnostics, validation.diagnostics);
+      if (introduced.length > 0) throw routineValidationRefusal(ROUTINE_NOT_SERVABLE_MESSAGE, input.routineId, introduced);
       await requireCurrentCopilotPermissions(context, ["workspace.agents.manage"]);
       const targetRef = { agentId: input.agentId, routineId: input.routineId };
       const payload = { kind: "structural", draft, operations: input.operations };
@@ -268,9 +276,9 @@ export const createRoutineStructuralPreparationTool = (
       const afterConnections = connectionsForReview(draft.transitions ?? []);
       const before = boundedRoutineReview(current);
       const after = boundedRoutineReview(draft);
-      const skillInputKeys = await deps.routines.skillInputKeys(context.workspaceId, input.agentId);
-      const reviewSnapshot = storedReviewSnapshot({ diagnostics: validation.diagnostics.slice(0, 40), advisories: routineAdvisoriesWithMessages(draft, { skillInputKeys }).slice(0, 40), review: { before: before.summary, after: after.summary, truncated: before.truncated || after.truncated, detailAvailable: before.truncated || after.truncated, beforeConnections, afterConnections, connectionsTruncated: (current.transitions?.length ?? 0) > reviewLimit || (draft.transitions?.length ?? 0) > reviewLimit, operations: input.operations.slice(0, reviewLimit), operationsTruncated: input.operations.length > reviewLimit }, fullReview: { before: before.full, after: after.full } });
-      const stored = await persistReviewedPreparation({ deps, context, targetType: "routine", targetRef, payload, versionToken, reviewSnapshot, operation: "prepare_routine_structure", metadata: { kind: input.kind }, effect: routineDraftChangeEffect("edit") });
+      const catalog = await deps.routines.advisoryCatalog(context.workspaceId, input.agentId);
+      const reviewSnapshot = storedReviewSnapshot({ diagnostics: validation.diagnostics.slice(0, 40), advisories: routineAdvisoriesWithMessages(draft, catalog).slice(0, 40), review: { before: before.summary, after: after.summary, truncated: before.truncated || after.truncated, detailAvailable: before.truncated || after.truncated, beforeConnections, afterConnections, connectionsTruncated: (current.transitions?.length ?? 0) > reviewLimit || (draft.transitions?.length ?? 0) > reviewLimit, operations: input.operations.slice(0, reviewLimit), operationsTruncated: input.operations.length > reviewLimit }, fullReview: { before: before.full, after: after.full } });
+      const stored = await persistReviewedPreparation({ deps, context, targetType: "routine", targetRef, payload, versionToken, reviewSnapshot, operation: "prepare_routine_structure", metadata: { kind: input.kind }, effect: routineDraftChangeEffect("edit"), affectedAgents: { agents: [{ id: input.agentId }] } });
       return reviewOutput({ proposalId: stored.proposal.id, reviewDigest: stored.reviewDigest, expiresAt: stored.expiresAt, confirmation: stored.confirmation, snapshot: reviewSnapshot });
     },
   }),

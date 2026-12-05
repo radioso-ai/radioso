@@ -14,7 +14,7 @@ Retrieval configuration is not a workspace setting. It lives on each agent's `re
 The setting groups are:
 
 - ingestion settings for chunking behavior
-- general settings for anonymous chat, assistant defaults, and Enterprise website widget behavior
+- general settings for anonymous chat, assistant defaults, and the website widget
 - the workspace time zone, the day "today" and "tomorrow" mean in answers
 - platform settings that merge assistant and channel behavior into one resource
 - model and credential settings for provider access
@@ -60,6 +60,7 @@ This payload includes fields such as:
 - `structuredMinChunkSize`
 - `structuredMaxChunkSize`
 - `documentEnrichmentEnabled`
+- `pdfPageReadingEnabled`
 
 Supported `chunkingStrategy` values are:
 
@@ -67,7 +68,7 @@ Supported `chunkingStrategy` values are:
 - `structured_semantic`, which uses embedding similarity and format-aware preprocessing
 - `recursive_text`, which uses natural text boundaries and format-aware preprocessing
 
-For `structured_semantic` and `recursive_text`, Markdown and HTML tables use table-aware chunking with repeated headers. Fenced code blocks and source-code documents use code-aware chunking when parser support is available. Fixed-window chunking does not use table-aware or code-aware chunking.
+For `structured_semantic` and `recursive_text`, Markdown and HTML tables use table-aware chunking with repeated headers. Fenced code blocks and source-code documents use code-aware chunking when parser support is available. Fixed-window chunking keeps Markdown tables intact: a table that fits within a chunk is never split, and a larger table splits only between rows, with its header and separator rows repeated at the start of each following chunk. Fixed-window chunking does not use code-aware chunking.
 
 Code-aware chunking is attempted for these language hints and file extensions:
 
@@ -104,6 +105,8 @@ POST /api/v1/settings/ingestion/reprocess
 ```
 
 The override can be `on` or `off`. It applies only to the processing jobs created by that reprocess request.
+
+`pdfPageReadingEnabled` is enabled by default. When enabled, document processing reads the pages of uploaded PDFs that carry pictures (screenshots, diagrams, photos) or ruled tables with the workspace's chat model, when that model reads images, and adds what those figures and tables show to the document's searchable text. The PDF's own text is kept verbatim. Each page read counts against the plan's usage, at 0.3 of a conversation per page on Radioso Cloud plans. When disabled, only the PDF's text is indexed. Documents already processed change only when they are reprocessed.
 
 ## Document types
 
@@ -197,7 +200,7 @@ This payload covers user-facing workspace behavior such as:
 - `websiteEmbedCopy`
 - `websiteEmbedExpertOverrides`
 
-<span style={{ display: 'inline-flex', alignItems: 'center', border: '1px solid rgba(79, 70, 229, 0.35)', borderRadius: '999px', padding: '0.125rem 0.55rem', fontSize: '0.72rem', fontWeight: 650, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#4f46e5', background: 'rgba(79, 70, 229, 0.08)' }}>Enterprise Edition</span> Website widget token rotation and hosted widget customization require the website-embed surface extension. Public chat has its own keys and its own rotation endpoint, so the two placements are enabled and rotated independently even though the dashboard configures both on the agent's **Web chat** page.
+The `websiteEmbed*` fields hold the widget's allowed origins, button text and position, wording packs, and expert overrides such as display mode and the greeting teaser. [Customize the website widget](/guides/customize-the-widget) maps each one to its control on the agent's **Web chat** page. Public chat and the website widget each have their own token and their own rotation endpoint, so the two placements are enabled and rotated independently even though the dashboard configures both on that page.
 
 Public link and embed token rotation use explicit endpoints:
 
@@ -210,7 +213,7 @@ These rotation endpoints accept the signed-in dashboard session. Personal and se
 
 ## Time zone
 
-A question like "what's on tomorrow?" is answered against today's date, and today depends on where the visitor is: at 18:00 in Los Angeles it is already tomorrow in UTC. The workspace time zone is the zone Radioso reads today's date in for a turn whose visitor reports no zone of their own. Email, Slack and voice conversations, Test Chat and evals, Retrieval API and MCP calls, and website visitors whose browser reports no zone all use it.
+A question like "what's on tomorrow?" is answered against today's date, and today depends on where the visitor is: at 18:00 in Los Angeles it is already tomorrow in UTC. The workspace time zone is the zone Radioso reads today's date in for a turn whose visitor reports no zone of their own. Email, Slack and voice conversations, evals, Retrieval API and MCP calls, and website visitors whose browser reports no zone all use it. Document enrichment reads it too: a relative date in a document, such as "next Friday", counts from the day the document was created in this zone.
 
 ```text
 PUT /api/v1/settings/time-zone
@@ -222,7 +225,7 @@ PUT /api/v1/settings/time-zone
 
 `timeZone` is an IANA zone name, and `GET /api/v1/settings/time-zone` reads back the name you saved: `Asia/Kolkata` stays `Asia/Kolkata`, though the server's zone data also knows that zone as `Asia/Calcutta`. A name the zone data lists comes back in its listed case, so `america/los_angeles` reads back as `America/Los_Angeles`. `null`, the default, reads today in UTC. A name the server's zone data does not know, or a fixed offset such as `+05:00`, answers `400`. Reading needs `workspace.settings.read` and setting it needs `workspace.settings.manage`; each change records a `workspace.time_zone_settings.updated` audit event with the zones it moved between.
 
-The zone decides every "today" a turn reads: the query rewrite that turns "this weekend" into dates, the answer and rerank prompts, the upcoming-events lookup, the `today()` token in metadata rules, and a routine's date slots and lookups. A visitor's own zone takes precedence for their turns: the website embed and the hosted chat page send the browser's zone, and the chat APIs take `userTimeZone` (see [Chat and history](/api/chat-and-history)). An unknown visitor zone is ignored and the workspace zone applies.
+The zone decides every "today" a turn reads: the query rewrite that turns "this weekend" into dates, the answer and rerank prompts, the upcoming-events lookup, the `today()` token in metadata rules, and a routine's date slots and lookups. A visitor's own zone takes precedence for their turns: the website embed and the hosted chat page send the browser's zone, Test Chat sends the operator's, and the chat APIs take `userTimeZone` (see [Chat and history](/api/chat-and-history)). A routine resumed by an approval click has no visitor request behind it, so it reads the zone of the visitor's last message, then the workspace zone. An unknown visitor zone is ignored and the workspace zone applies; UTC applies only when no zone is named at all.
 
 ## Provider credentials
 
@@ -249,11 +252,26 @@ Workspaces can supply their own provider API keys instead of relying on the depl
 
 `PUT /api/v1/settings/credentials/:provider` stores or replaces a key from the signed-in dashboard session. The body is `{ "apiKey": "..." }`. Valid `provider` values are the model providers `openai`, `openai-compatible`, `gemini`, and `claude`, and the voice runtime `elevenlabs`. The response is `204 No Content`.
 
-The `elevenlabs` key is the one Radioso creates and maintains an agent's ElevenLabs agent with (**Connect** on the agent's **Voice** card, which needs the key's Agents permission with write access) and starts ElevenLabs voice sessions with, so a web page can open a call without holding it. It is always the workspace's own: there is no deployment-level ElevenLabs key, so `envProviderAvailability` lists only the model providers. The dashboard shows it under **Settings → Providers → Voice runtime keys**.
+The `elevenlabs` key is the one Radioso creates and maintains an agent's ElevenLabs agent with (turning on **Voice channel** on the agent's **Voice** card, which needs the key's Agents permission with write access) and starts ElevenLabs voice sessions with, so a web page can open a call without holding it. It is always the workspace's own: there is no deployment-level ElevenLabs key, so `envProviderAvailability` lists only the model providers. The dashboard shows it under **Settings → Providers → Voice runtime keys**.
 
 `DELETE /api/v1/settings/credentials/:provider` removes a stored key. The response is `204 No Content`, or `404` if no credential was stored for that provider.
 
 If `CONNECTOR_ENCRYPTION_KEY` is not configured on the backend, writes return `503 encryption_not_configured` and `GET` reports `"encryptionConfigured": false`. The bootstrap command generates a key automatically; operators can also produce one with `openssl rand -base64 32`.
+
+## API connections
+
+API connections hold the base URL and credential an `api_request` skill calls. They are workspace-scoped and need a dashboard sign-in: reads require `workspace.settings.read`, writes require `workspace.settings.manage`, and machine credentials are refused. A read returns `credentialMask`, the last four characters behind asterisks (for `basic`, the username followed by `:****`), and never the credential. A `PATCH` that changes the base URL's origin, the auth scheme or the auth header name must send a new `credential` in the same request; otherwise it answers `400 credential_required`. A connection a skill uses cannot be deleted, whether the skill is in an agent's draft or only in its published release; the route answers `409 api_connection_in_use` and the message names each agent and skill.
+
+```text
+GET /api/v1/settings/api-connections
+POST /api/v1/settings/api-connections
+GET /api/v1/settings/api-connections/:connectionId
+PATCH /api/v1/settings/api-connections/:connectionId
+DELETE /api/v1/settings/api-connections/:connectionId
+POST /api/v1/settings/api-connections/:connectionId/test-request
+```
+
+`test-request` sends one real request exactly as a skill would, so a method other than `GET` acts on the target. It returns the HTTP status, duration, outcome, the declared outputs, any missing required outputs, and the response body as parsed JSON cut to 16 KB. The full field reference is in [Call a REST API from a routine](/automation/api-request-skills).
 
 ## Webhook destinations
 
@@ -299,8 +317,14 @@ secret. Rotation also returns the new plaintext secret once.
 Destination URLs must use HTTPS and must pass the same public-host SSRF policy used
 by outbound contact webhooks. Local HTTP endpoints are not accepted by default.
 
-Deleting a destination is blocked while a routine's completion export references
-it. The error names the routine so you can remove or change the reference first.
+Deleting a destination is blocked while an enabled routine exports to it, or
+while a webhook skill posts to it, in an agent's draft or in its published
+release. The route answers `409 webhook_destination_in_use`, and the message
+names each routine, skill and agent so you can remove or change the reference
+first. A routine export or skill that only the published release still uses
+clears once you publish the agent, because completed conversations deliver to
+the published release's destination. A release that only older conversations
+are pinned to does not hold the destination.
 
 When a routine reaches a terminal included in its completion export trigger set,
 Radioso dispatches `webhook.send` and posts a JSON body to the destination URL

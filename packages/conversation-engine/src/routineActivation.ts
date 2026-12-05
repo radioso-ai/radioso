@@ -11,7 +11,7 @@ import type {
   TurnContext,
 } from "@radioso/conversation-contract";
 import { clarificationStage } from "./clarification.js";
-import { verifySlotCorrection } from "./slotCorrection.js";
+import { correctableSlots, verifySlotCorrection } from "./slotCorrection.js";
 import { buildResolvedSteering, knownAnswerCoverage, steeringForKnownVerdict } from "./steering.js";
 import { claimRoutineResume } from "./routineResume.js";
 import {
@@ -138,7 +138,13 @@ const claimCompletedRoutineCorrection = async (
     return null;
   }
   const candidate = await routineSlotCorrection.detect({ turn: baseTurn, completedState });
-  if (!candidate) {
+  // A correction changes a value the run holds in a slot open to one. Anything else, a request
+  // for something new included, goes on to reentry and activation (#1714). A slot one of the
+  // routine's consents covers is never open to one (#1544).
+  if (
+    candidate.kind !== "correction" ||
+    !correctableSlots(candidate.slots, completedState.variables, candidate.consents).some((slot) => slot.key === candidate.slotKey)
+  ) {
     return null;
   }
   const verdict = verifySlotCorrection({
@@ -364,6 +370,14 @@ const claimRoutineWithMode = async (
     if (!activation) {
       return null;
     }
+    if (activation.kind === "decline") {
+      input.routineYieldSink?.declined?.({
+        sessionId: input.sessionId,
+        ...(input.inputEvent.id ? { inputEventId: input.inputEvent.id } : {}),
+        decisionMetadata: activation.decisionMetadata,
+      });
+      return null;
+    }
     if (activation.kind === "activate" && activation.decisionMetadata) {
       activationClarificationStage = clarificationStage({
         surface: "routine_activation",
@@ -371,6 +385,7 @@ const claimRoutineWithMode = async (
         consideredCandidates: activation.decisionMetadata.consideredCandidates,
         reason: activation.decisionMetadata.reason,
         margin: activation.decisionMetadata.margin,
+        undeclaredKeyCount: activation.decisionMetadata.undeclaredKeyCount,
       });
     }
     if (activation.kind === "clarify") {

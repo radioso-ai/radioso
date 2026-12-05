@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Response } from "express";
 
 import { badRequest, notFound } from "../../shared/domain/errors.js";
 import {
@@ -6,7 +6,34 @@ import {
   type DashboardWorkspaceSessionDependencies,
 } from "../../app/http/middleware/requireDashboardWorkspaceSession.js";
 import { requireWorkspacePermission } from "../../app/http/middleware/requirePermission.js";
-import { audiencePulseEvidenceAnchorRequestSchema, type AudiencePulsePort } from "./contracts.js";
+import {
+  audiencePulseEvidenceAnchorRequestSchema,
+  audiencePulseTopicDraftRequestSchema,
+  audiencePulseTopicParamsSchema,
+  audiencePulseTopicQuestionsParamsSchema,
+  audiencePulseTopicQuestionsQuerySchema,
+  type AudiencePulsePort,
+  type AudiencePulseTopicDraftLink,
+} from "./contracts.js";
+
+interface SessionLocals {
+  accountId: string;
+  userId: string;
+  workspaceId: string;
+}
+
+/** Writes are idempotent: a repeated call that changes nothing still succeeds. */
+const answerTopicWrite = (result: AudiencePulseTopicDraftLink, res: Response, next: NextFunction): void => {
+  if (result === "topic_not_found") {
+    next(notFound("Audience Pulse topic was not found"));
+    return;
+  }
+  if (result === "document_not_found") {
+    next(notFound("Document was not found"));
+    return;
+  }
+  res.status(204).end();
+};
 
 export type AudiencePulseRouteDependencies = DashboardWorkspaceSessionDependencies;
 
@@ -18,6 +45,83 @@ export const createAudiencePulseRoutes = (
   const dashboardSession = requireDashboardWorkspaceSession(dependencies);
   const qualityRead = requireWorkspacePermission(dependencies, "workspace.quality.read");
   const historyRead = requireWorkspacePermission(dependencies, "workspace.history.read");
+  const qualityManage = requireWorkspacePermission(dependencies, "workspace.quality.manage");
+  const documentsManage = requireWorkspacePermission(dependencies, "workspace.documents.manage");
+
+  // "Not for us": takes a topic out of the content queue; no count changes.
+  for (const [method, action] of [["put", "dismissTopic"], ["delete", "restoreTopic"]] as const) {
+    router[method]("/topics/:topicId/dismissal", dashboardSession, qualityManage, async (req, res, next) => {
+      try {
+        const params = audiencePulseTopicParamsSchema.safeParse(req.params);
+        if (!params.success) {
+          next(badRequest("Invalid Audience Pulse topic", params.error.flatten()));
+          return;
+        }
+        const { accountId, userId, workspaceId } = res.locals as SessionLocals;
+        answerTopicWrite(await service[action]({ accountId, userId, workspaceId, ...params.data }), res, next);
+      } catch (error) {
+        next(error);
+      }
+    });
+  }
+
+  // Writing Pulse state needs the Pulse permission; naming a document needs the documents one.
+  router.post("/topics/:topicId/drafts", dashboardSession, qualityManage, documentsManage, async (req, res, next) => {
+    try {
+      const params = audiencePulseTopicParamsSchema.safeParse(req.params);
+      const body = audiencePulseTopicDraftRequestSchema.safeParse(req.body ?? {});
+      if (!params.success || !body.success) {
+        next(badRequest("Invalid Audience Pulse draft link", (params.error ?? body.error)?.flatten()));
+        return;
+      }
+      const { accountId, userId, workspaceId } = res.locals as SessionLocals;
+      answerTopicWrite(
+        await service.linkTopicDraft({ accountId, userId, workspaceId, ...params.data, ...body.data }),
+        res,
+        next,
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Visitor question text, so the history permission rides beside the report's own.
+  router.get("/topics/:topicId/questions", dashboardSession, qualityRead, historyRead, async (req, res, next) => {
+    try {
+      const params = audiencePulseTopicQuestionsParamsSchema.safeParse(req.params);
+      const query = audiencePulseTopicQuestionsQuerySchema.safeParse(req.query);
+      if (!params.success || !query.success) {
+        next(badRequest("Invalid Audience Pulse topic question page", (params.error ?? query.error)?.flatten()));
+        return;
+      }
+      const { accountId, userId, workspaceId } = res.locals as SessionLocals;
+      const result = await service.listTopicQuestions({ accountId, userId, workspaceId, ...params.data, ...query.data });
+      if (result.kind === "report_changed") {
+        res.status(409).json({
+          error: { code: "AUDIENCE_PULSE_REPORT_CHANGED", message: "The saved Audience Pulse report has changed" },
+        });
+        return;
+      }
+      if (result.kind === "topic_not_in_report") {
+        res.status(404).json({
+          error: { code: "AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT", message: "The saved Audience Pulse report has no such topic" },
+        });
+        return;
+      }
+      if (result.kind === "report_predates_question_lists") {
+        res.status(409).json({
+          error: {
+            code: "AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS",
+            message: "Refresh Audience Pulse to list every question in a topic",
+          },
+        });
+        return;
+      }
+      res.status(200).json(result.page);
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.get("/", dashboardSession, qualityRead, async (_req, res, next) => {
     try {

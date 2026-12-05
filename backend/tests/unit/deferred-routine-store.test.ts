@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ConversationRoutineStore, RoutineState } from "@radioso/conversation-contract";
+import type { ConversationRoutineStore, Routine, RoutineState } from "@radioso/conversation-contract";
 
 import { DeferredRoutineStore } from "../../src/modules/chat/services/routines/deferredRoutineStore.js";
 
@@ -55,6 +55,78 @@ describe("DeferredRoutineStore", () => {
       kind: "save",
       state: { executionId: "execution-existing", startedMessageId: "original-message" },
     });
+  });
+
+  it("tells persistence whether the routine it saves asks consent, so only one that does pays for the withdrawal guard (#1544)", async () => {
+    const plain: Routine = { id: "contact.request", rootStepId: "ask_email", steps: [], transitions: [] };
+    const intake: Routine = { ...plain, id: "intake", consents: [{ key: "health", slotKeys: ["pregnant"], onDecline: "continue" }] };
+    const store = new DeferredRoutineStore(innerStore(), undefined, [plain, intake]);
+
+    await store.save(state());
+    expect(store.getTransition()).toMatchObject({ kind: "save", asksConsent: false });
+    await store.save(state({ routineId: "intake" }));
+    expect(store.getTransition()).toMatchObject({ kind: "save", asksConsent: true });
+    // A routine the turn does not know, or a store told no routines, cannot say: persistence guards it.
+    await store.save(state({ routineId: "unknown" }));
+    expect(store.getTransition()).not.toHaveProperty("asksConsent");
+    const unaware = new DeferredRoutineStore(innerStore());
+    await unaware.save(state());
+    expect(unaware.getTransition()).not.toHaveProperty("asksConsent");
+  });
+
+  it("captures an ended run for the workspace event log, its sensitive slots masked (#1851)", async () => {
+    const booking: Routine = {
+      id: "booking",
+      rootStepId: "ask_name",
+      steps: [],
+      transitions: [],
+      slots: [
+        { id: "slot-name", key: "name", type: "text", required: true },
+        { id: "slot-phone", key: "phone", type: "text", required: true, sensitivity: "sensitive" },
+      ],
+    };
+    const store = new DeferredRoutineStore(innerStore(), undefined, [booking]);
+    const variables = { name: "Ada", phone: "+44 20 7946 0000", toolOutput: { score: 7 } };
+
+    await store.save(state({ routineId: "booking", executionId: "run-1", variables, status: "completed", metadata: { terminalKind: "handoff" } }));
+    expect(store.getTransition()).toMatchObject({
+      ending: {
+        routineId: "booking",
+        executionId: "run-1",
+        outcome: "handoff",
+        values: { name: "Ada", phone: "[redacted]" },
+        sensitiveSlotKeys: ["phone"],
+      },
+      declaredSlotKeys: ["name", "phone"],
+    });
+
+    // A run still going, or a routine the turn does not know, ends nothing the log can describe.
+    await store.save(state({ routineId: "booking", variables }));
+    expect(store.getTransition()).not.toHaveProperty("ending");
+    await store.save(state({ routineId: "unknown", status: "completed" }));
+    expect(store.getTransition()).not.toHaveProperty("ending");
+  });
+
+  it("saves only the fields a correction to an ended run changed, by the run it read as ended (#1884)", async () => {
+    const booking: Routine = {
+      id: "booking",
+      rootStepId: "ask_guests",
+      steps: [],
+      transitions: [],
+      slots: [
+        { id: "s1", key: "guests", type: "number", required: true, saveTo: { contextVariable: "party_size", scope: "conversation" } },
+        { id: "s2", key: "email", type: "email", required: true, saveTo: { contextVariable: "contact_email", scope: "person" } },
+      ],
+    } as unknown as Routine;
+    const ended = state({ routineId: "booking", executionId: "execution-1", status: "completed", metadata: { terminalKind: "complete" }, variables: { guests: 4, email: "ada@guests.example" } });
+    const inner = { ...innerStore(), loadCompleted: vi.fn(async () => [ended]) };
+    const store = new DeferredRoutineStore(inner, undefined, [booking]);
+
+    await store.loadCompleted({ sessionId: "conv_1" });
+    await store.save({ ...ended, variables: { guests: 4, email: "ada.two@guests.example" } });
+
+    expect(store.getTransition()).toMatchObject({ kind: "save", slotSaves: [{ slotKey: "email", value: "ada.two@guests.example" }] });
+    expect(store.getTransition()).not.toMatchObject({ slotSaves: [{ slotKey: "guests" }] });
   });
 
   it("reads through loadActive but defers save until commit", async () => {

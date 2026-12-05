@@ -16,6 +16,7 @@ import {
   type ReasoningEffort,
   type ReusableInputBoundary,
   type TextGenerationClient,
+  type TextGenerationImage,
   type TextGenerationRequest,
   type TextGenerationResult,
   type TextGenerationStopReason,
@@ -24,7 +25,7 @@ import {
 import { normalizeCacheAccounting, reusableInputBoundaryMatchesSystemPrompt } from "./inputTokenCaching.js";
 import { streamWithUsage } from "./providerStreaming.js";
 import { EMBEDDING_REQUEST_TIMEOUT_MS, runProviderRequestWithTimeout } from "./providerTimeouts.js";
-import { normalizeOpenAIReasoningEffort } from "./knownModels.js";
+import { imageInputCapabilityFor, normalizeOpenAIReasoningEffort } from "./knownModels.js";
 import {
   isPromptCacheKeyKnownUnsupported,
   isReasoningEffortKnownUnsupported,
@@ -106,12 +107,30 @@ const aggregateProviderUsage = (
   };
 };
 
-const buildMessages = (input: { systemPrompt?: string; prompt: string }) => {
-  const messages: Array<{ role: "system" | "user"; content: string }> = [];
+type OpenAIUserContent =
+  | string
+  | Array<
+      | { type: "text"; text: string }
+      | { type: "image_url"; image_url: { url: string; detail: "auto" | "high" } }
+    >;
+
+const buildUserContent = (prompt: string, images: readonly TextGenerationImage[] | undefined): OpenAIUserContent =>
+  images && images.length > 0
+    ? [
+        { type: "text", text: prompt },
+        ...images.map((image) => ({
+          type: "image_url" as const,
+          image_url: { url: `data:${image.mediaType};base64,${image.base64Data}`, detail: image.detail ?? ("auto" as const) },
+        })),
+      ]
+    : prompt;
+
+const buildMessages = (input: { systemPrompt?: string; prompt: string; images?: readonly TextGenerationImage[] }) => {
+  const messages: Array<{ role: "system"; content: string } | { role: "user"; content: OpenAIUserContent }> = [];
   if (input.systemPrompt) {
     messages.push({ role: "system", content: input.systemPrompt });
   }
-  messages.push({ role: "user", content: input.prompt });
+  messages.push({ role: "user", content: buildUserContent(input.prompt, input.images) });
   return messages;
 };
 
@@ -474,7 +493,21 @@ export const createOpenAIClient = (config: LlmCapabilityConfig, overrides: OpenA
     ...(overrides.maxRetries !== undefined ? { maxRetries: overrides.maxRetries } : {}),
   });
 
-const withDispatchRecording = (client: OpenAI, input: TextGenerationRequest): OpenAI => {
+/**
+ * Per-request SDK options: the caller's abort signal, and the caller's SDK retry budget when it
+ * brings one. `undefined` when there are neither, so such a request keeps every SDK default.
+ */
+const sdkRequestOptions = (
+  input: Pick<TextGenerationRequest, "signal" | "maxProviderRetries">,
+): { signal?: AbortSignal; maxRetries?: number } | undefined =>
+  input.signal || input.maxProviderRetries !== undefined
+    ? {
+        ...(input.signal ? { signal: input.signal } : {}),
+        ...(input.maxProviderRetries !== undefined ? { maxRetries: input.maxProviderRetries } : {}),
+      }
+    : undefined;
+
+const withDispatchRecording =(client: OpenAI, input: TextGenerationRequest): OpenAI => {
   const dispatchRecord = input.dispatchRecord;
   if (!dispatchRecord) return client;
 
@@ -502,6 +535,7 @@ export class OpenAITextGenerationClient implements TextGenerationClient {
       provider: config.provider,
       model: config.model,
       cacheCapability: openAICacheCapability(config),
+      imageInputCapability: imageInputCapabilityFor(config.provider, config.model),
     };
   }
 
@@ -519,8 +553,9 @@ export class OpenAITextGenerationClient implements TextGenerationClient {
         ...buildResponseFormat(this.config.provider, input),
         messages,
       };
-      return (input.signal
-        ? client.chat.completions.create(request, { signal: input.signal })
+      const options = sdkRequestOptions(input);
+      return (options
+        ? client.chat.completions.create(request, options)
         : client.chat.completions.create(request)) as Promise<OpenAIChatCompletionResponse>;
     };
     let response = await createChatCompletionWithSamplingFallback(
@@ -566,8 +601,9 @@ export class OpenAITextGenerationClient implements TextGenerationClient {
         ...buildResponseFormat(config.provider, input),
         messages,
       };
-      return (input.signal
-        ? client.chat.completions.create(request, { signal: input.signal })
+      const options = sdkRequestOptions(input);
+      return (options
+        ? client.chat.completions.create(request, options)
         : client.chat.completions.create(request)) as Promise<AsyncIterable<OpenAIChatCompletionChunk>>;
     };
     return streamWithUsage(async function* () {

@@ -195,6 +195,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign out of the current session
+         * @description Revokes the session named by the session cookie, so the same cookie value is refused afterwards, and clears the cookie. Only that session ends; the user's other sessions stay signed in. The call succeeds without a live session, so a repeat, a missing cookie, or an unknown one all answer 204 and still clear the cookie. Every response, failures included, carries the cookie-clearing `Set-Cookie`, so the caller no longer holds the session; after a 5xx the server-side session may still be live until its lifetime ends, which is the case for a client that kept a copy of the cookie.
+         */
+        post: operations["logoutAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/profile": {
         parameters: {
             query?: never;
@@ -1070,7 +1090,7 @@ export interface paths {
         get: operations["getTimeZoneSettings"];
         /**
          * Set the zone the workspace reads today's date in
-         * @description Sets the IANA zone relative dates resolve in: the query rewrite, the answer, the rerank, the date-range lookup, the `today()` metadata rule token, and a routine's date slots and lookups all read today's date in it. A visitor whose client reports a valid zone (the website embed sends the browser's; `userTimeZone` on a chat request) reads today in their own zone instead. Null, the default, reads today in UTC. Each change records a `workspace.time_zone_settings.updated` audit event. Requires workspace.settings.manage.
+         * @description Sets the IANA zone relative dates resolve in: the query rewrite, the answer, the rerank, the date-range lookup, the `today()` metadata rule token, and a routine's date slots and lookups all read today's date in it, and a document's relative dates, such as next Friday, count from its creation day in it when the document is enriched. A visitor whose client reports a valid zone (the website embed and Test Chat send the browser's; `userTimeZone` on a chat request) reads today in their own zone instead, and a routine resumed by an approval click reads the zone of the visitor's last message first. Null, the default, reads today in UTC. Each change records a `workspace.time_zone_settings.updated` audit event. Requires workspace.settings.manage.
          */
         put: operations["updateTimeZoneSettings"];
         post?: never;
@@ -1258,6 +1278,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/api-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List workspace API connections */
+        get: operations["listApiConnections"];
+        put?: never;
+        /** Create a workspace API connection */
+        post: operations["createApiConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/api-connections/{connectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a workspace API connection */
+        get: operations["getApiConnection"];
+        put?: never;
+        post?: never;
+        /** Delete a workspace API connection */
+        delete: operations["deleteApiConnection"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a workspace API connection
+         * @description Changes only the fields sent; an omitted credential is kept. While a credential is stored, an update that changes the base URL's origin, the auth scheme or the auth header name must send a new credential in the same request, or it is refused with `credential_required`: a stored credential is only ever sent where it was entered for.
+         */
+        patch: operations["updateApiConnection"];
+        trace?: never;
+    };
+    "/api/v1/settings/api-connections/{connectionId}/test-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test request through an API connection
+         * @description Sends one real request the way an API request skill would and returns its outcome, the declared outputs and the parsed body. A method other than GET acts on the target.
+         */
+        post: operations["testApiConnectionRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agentId}/revision-state": {
         parameters: {
             query?: never;
@@ -1410,7 +1490,7 @@ export interface paths {
         put?: never;
         /**
          * Run chat through a REST credential bound to this agent
-         * @description Send `message` or `routine` (a tool call to one exposed routine; validated against the catalog of the release the conversation is pinned to before any turn state is written, with the same `routine_tool_unknown` / `routine_invocation_invalid` errors as the MCP converse ask route), never both. `startConversation: true` requests the bootstrap greeting instead of a turn: it accepts a `message` (ignored) but not a `routine`.
+         * @description Send `message` or `routine` (a tool call to one exposed routine; validated against the catalog of the release the conversation is pinned to before any turn state is written, with the same `routine_tool_unknown` / `routine_invocation_invalid` errors as the MCP converse ask route), never both. A message turn may carry `imageIds` the same credential uploaded with `POST /api/v1/agents/{agentId}/images`, with or without `message`. `startConversation: true` requests the bootstrap greeting instead of a turn: it accepts a `message` (ignored) but not a `routine` or `imageIds`.
          */
         post: operations["createAgentChannelChatResponse"];
         delete?: never;
@@ -1694,6 +1774,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agentId}/starter-pack/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Draft a starter pack of directives and one routine from the agent's purpose
+         * @description Suggests one to six directives and exactly one routine from a plain-language purpose, written in the language the purpose is detected to be in. Nothing is saved; send the items you keep to the apply operation.
+         */
+        post: operations["draftAgentStarterPack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agentId}/starter-pack/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the selected starter pack items
+         * @description Creates exactly the selected directives and routine in the agent's draft, all or nothing, in request order. Existing directives and routines are never overwritten. Names and excludes are checked before any model call. Each directive carries an advisory coherence verdict and the routine its validation result. Repeating a request with the same idempotency key returns the first result. Items are not published; publish the agent's draft as usual.
+         */
+        post: operations["applyAgentStarterPack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agentId}/routines/{routineId}/validate": {
         parameters: {
             query?: never;
@@ -1810,9 +1930,29 @@ export interface paths {
         post: operations["connectAgentVoice"];
         /**
          * Disconnect the agent's voice runtime
-         * @description Unbinds the agent's `voice.runtime`. A vendor agent Radioso created is deleted from the vendor account with its stored credential, and the credential is revoked; a runtime bound by hand is only unbound, and its vendor agent left alone. Unbinding never waits on the vendor: `vendorAgentLeft` says when the vendor agent may still be there. Records an `agent.voice_runtime.disconnected` audit event when there was something to disconnect. Dashboard session only.
+         * @description Unbinds the agent's `voice.runtime` and turns `voice.enabled` off. A vendor agent Radioso created is deleted from the vendor account with its stored credential, and the credential is revoked; a runtime bound by hand is only unbound, and its vendor agent left alone. Unbinding never waits on the vendor: `vendorAgentLeft` says when the vendor agent may still be there. Records an `agent.voice_runtime.disconnected` audit event when there was something to disconnect. Dashboard session only.
          */
         delete: operations["disconnectAgentVoice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agentId}/voice/channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn the agent's voice channel on or off
+         * @description Sets the agent's `voice.enabled`. Turning it on when no `voice.runtime` is bound first connects, exactly as `POST /api/v1/agents/{agentId}/voice/connection` does, and binds the runtime and turns voice on in one write; when that Connect fails, voice stays off and the answer names why with Connect's codes. Turning it on with a runtime bound only checks that the vendor accepts the stored key, and leaves voice off with Connect's key codes when it does not. Turning it off keeps the runtime and the vendor agent, so turning it on again creates nothing. Runs as one change of the agent's connection: while a Connect or Disconnect runs, it answers `409 voice_connection_busy`. Dashboard session only.
+         */
+        put: operations["switchAgentVoiceChannel"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2044,7 +2184,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List an agent's MCP connections */
+        /** List the workspace's MCP connections */
         get: operations["listMcpConnections"];
         put?: never;
         /** Create an MCP connection */
@@ -2945,6 +3085,94 @@ export interface paths {
         patch: operations["updateAgentSkill"];
         trace?: never;
     };
+    "/api/v1/notification-deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List notification deliveries
+         * @description What happened to each address of each notice, newest first: when it was handled, which kind of notice, which conversation, which address, and whether it was sent or why it was skipped. Recipient emails are personal data, so this route accepts workspace sessions only.
+         */
+        get: operations["listNotificationDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List workspace events
+         * @description Business events in this workspace, kept 30 days: a conversation started, a contact request, a handoff, a routine run ended, a decision waiting, a conversation's attribute changed. Without `after`, returns the newest events, oldest first, and a `nextCursor` at the end of the log; pass it back as `after` to page forward. Paging is complete: an event whose transaction commits after a later-numbered one is still returned to a client that paged past that number. Each type needs the permission that reads its subject elsewhere: `workspace.history.read`, and for `decision.pending` also `workspace.conversation.takeover`. Payloads carry ids and the values an automation acts on, never a transcript; fetch one with `GET /api/v1/history/chat/{conversationId}`. This is not the dashboard's `GET /api/v1/events` stream.
+         */
+        get: operations["listWorkspaceEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/event-subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List event subscriptions
+         * @description The workspace's subscriptions, newest first, active and disabled. Target URLs are never returned; `targetHost` names where events go. Requires `workspace.event_subscriptions.manage`.
+         */
+        get: operations["listEventSubscriptions"];
+        put?: never;
+        /**
+         * Subscribe a URL to workspace events
+         * @description Each event of `eventTypes` recorded from now on is POSTed to `targetUrl`, one event per request, in the order `GET /api/v1/workspace/events` lists them. The response carries `signingSecret` once; verify every push's `X-Radioso-Signature` with it. Subscribing a URL the workspace already subscribed replaces that subscription with a new one: a new `id` and a new secret, its place in the log carried over from an active one, the newest events for a disabled one. The replaced `id` answers `404` from then on, so a create retried after a lost response never leaves two subscriptions delivering the same events, and a late unsubscribe of the replaced `id` leaves the new one alone. The target must be https, without a username or password, on a host that resolves to a public address. A target that answers `410 Gone` is unsubscribed. Each type also needs the permission that reads it from the event log. A workspace holds at most 25 subscriptions. Requires `workspace.event_subscriptions.manage`.
+         */
+        post: operations["createEventSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/event-subscriptions/{subscriptionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an event subscription
+         * @description One subscription, to check it still exists and is `active`. Treat `404` or `disabled` as gone and subscribe the URL again. Requires `workspace.event_subscriptions.manage`.
+         */
+        get: operations["getEventSubscription"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an event subscription
+         * @description Stops pushes to its target. A push already in flight may still arrive. Requires `workspace.event_subscriptions.manage`.
+         */
+        delete: operations["deleteEventSubscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/retrieval/answer": {
         parameters: {
             query?: never;
@@ -3259,6 +3487,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/document/sources/{sourceId}/recrawl-cadence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set how often a website source recrawls itself
+         * @description Turning a cadence on or changing it schedules the next recrawl one interval after the last crawl, never before now, with up to an hour of jitter. Choosing the stored cadence again keeps the scheduled time; `off` clears it. A scheduled recrawl reuses the source's saved crawl settings. Like every crawl, it holds missing pages for review when they are more than a fifth of the source, and removes a page only once the site answers that it is gone.
+         */
+        put: operations["setDocumentSourceRecrawlCadence"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/document/sources/{sourceId}/held-pages/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove the pages a crawl held
+         * @description Deletes the source's pages still held for review, without asking the site again. A held page a crawl found again before this runs stays. A source with no held pages answers with a count of 0.
+         */
+        post: operations["removeDocumentSourceHeldPages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/document/sources/{sourceId}/held-pages/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep the pages a crawl held
+         * @description Keeps the source's held pages. Later crawls neither hold nor remove a kept page; a page that appears on the site again stops being kept.
+         */
+        post: operations["keepDocumentSourceHeldPages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/document/{documentId}/chunks": {
         parameters: {
             query?: never;
@@ -3285,6 +3573,46 @@ export interface paths {
         };
         /** Get a single document chunk */
         get: operations["getDocumentChunk"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/document/{documentId}/original": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a document's uploaded file
+         * @description The file the document was uploaded as, byte for byte; the detail's `original` says whether there is one. `Content-Type` is `application/pdf` when the bytes are a PDF and `application/octet-stream` otherwise, whatever type the upload declared; the response is always an attachment (`Content-Disposition: attachment` with the file's name), with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'` and `Cache-Control: private, no-store`.
+         */
+        get: operations["getDocumentOriginal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/document/{documentId}/reading": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a document's text as the agent reads it
+         * @description The stored text the document's chunks are cut from, in sections: an uploaded PDF whose pages were read comes page by page, with each table and figure read from a page's image as its own section; extracted text is plain text and authored text is Markdown. Each stored picture the text shows sits at its place as a `picture` section, except in a Markdown file, which shows its pictures in its own Markdown. A document's main picture and its site-wide pictures are listed in the detail's `images` only.
+         */
+        get: operations["getDocumentReading"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3539,6 +3867,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/history/chat/{conversationId}/consents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a conversation's consent records
+         * @description Every consent decision a visitor gave in the conversation, oldest first, each with the exact wording they were shown. Records outlive their conversation, so a conversation that was erased still lists its records; one with no routine consent lists none. Requires workspace.history.read.
+         */
+        get: operations["listHistoryConversationConsents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history/chat/{conversationId}/consents/{recordId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a visitor's consent
+         * @description Withdraws a granted consent on the visitor's request, in one transaction. The values of the fields it covered are erased from the conversation's routine state, a finished run's included. Each message that carried one, marked by a routine turn or stating a value the routine held (four characters or longer, ignoring case and spacing), keeps `[redacted]` as its text and is marked `withheld`, and so are the copies Radioso keeps of it: the inbound email's body and raw copy, the turn's content audit, its coverage text and any photo it carried. The conversation's summary and title are cleared and written again from the transcript. The record keeps its proof and gains `withdrawnAt` and the acting member. A routine still running in the conversation goes on without those fields and doesn't ask the consent again. Text already delivered to Slack or WhatsApp stays with those providers. Records one `routine_consent.withdrawn` audit event with ids only. Requires workspace.history.delete.
+         */
+        post: operations["withdrawHistoryConversationConsent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history/chat/{conversationId}/attributes/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a conversation's attribute
+         * @description Sets a Choice attribute's value for this conversation to one of its active options, with the signed-in teammate as its writer (`writtenBy.kind` `operator`). The AI never replaces a teammate's value. A value the visitor's session, verified customer or WhatsApp number holds stays as it is, and this conversation reads the one set here. Setting the option the AI, an API token or a routine already set keeps it as the teammate's value, which the AI then no longer changes; the value itself is unchanged, so it records no `context_value.changed`. Setting the option a teammate already set changes nothing and records nothing, so a retried request is safe. A change of value records `context_value.changed`; each write records a `conversation_attribute.set` audit event that names the attribute's id and the conversation, never the value. `404` when the conversation or an attribute by that exact name does not exist. `400` `attribute_not_editable` for an attribute a teammate doesn't edit here, with `details.reason`: `private` for a Private attribute, whose value a teammate never sees, and `not_choice` for a set of one that is not a Choice. An option that is archived or not the attribute's is refused with `400`, naming the active option keys. Dashboard sessions only. Requires workspace.conversation.takeover.
+         */
+        put: operations["setHistoryConversationAttribute"];
+        post?: never;
+        /**
+         * Reset a conversation's attribute
+         * @description Deletes the value this conversation holds for an attribute of any type that is not Private, whoever wrote it: a teammate's, the AI's, an API token's or a routine's. When the conversation's agent classifies the attribute, the AI is asked to fill it again now (`classificationQueued`), so a finished conversation gets a value back too. The conversation then reads what the visitor's session, verified customer or WhatsApp number holds, if anything. A conversation with no value of its own changes nothing and answers `200` the same way. A change records `context_value.changed` with `value: null` and a `conversation_attribute.reset` audit event with no value. `404` when the conversation or an attribute by that exact name does not exist. `400` `attribute_not_editable` for an attribute a teammate doesn't edit here, with `details.reason`: `private` for a Private attribute, whose value a teammate never sees, and `not_choice` for a set of one that is not a Choice. Dashboard sessions only. Requires workspace.conversation.takeover.
+         */
+        delete: operations["resetHistoryConversationAttribute"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/history/contact": {
         parameters: {
             query?: never;
@@ -3584,7 +3976,7 @@ export interface paths {
         put?: never;
         /**
          * Find a data subject's identities
-         * @description Returns every identity whose verified customer id, email address or Slack member id is exactly the query, each with its channel and conversation count. Identities are never merged: the caller confirms which belong to the subject and passes those to the other operations. Records one `data_subject.looked_up` audit event with identity references and counts.
+         * @description Returns every identity whose verified customer id, email address, Slack member id or WhatsApp number is exactly the query, each with its channel and conversation count. Identities are never merged: the caller confirms which belong to the subject and passes those to the other operations. Records one `data_subject.looked_up` audit event with identity references and counts.
          */
         post: operations["lookupDataSubject"];
         delete?: never;
@@ -3624,7 +4016,7 @@ export interface paths {
         put?: never;
         /**
          * Export a data subject's data
-         * @description One machine-readable JSON document holding everything the confirmed identities reach, read from one consistent snapshot. With `conversationIds`, the document holds those conversations and the identities' own records, such as their visitor records and customer-scoped values, so identities that reach more than 200 conversations export in pages. Records one `data_subject.exported` audit event with identity references and counts per section, never content.
+         * @description One machine-readable JSON document holding everything the confirmed identities reach, read from one consistent snapshot. With `conversationIds`, the document holds those conversations and the identities' own records, such as their visitor records and customer-scoped values; what is kept by WhatsApp number is in the one document that lists the reached conversation whose id sorts first. So identities that reach more than 200 conversations export in pages. Records one `data_subject.exported` audit event with identity references and counts per section, never content.
          */
         post: operations["exportDataSubject"];
         delete?: never;
@@ -3644,7 +4036,7 @@ export interface paths {
         put?: never;
         /**
          * Permanently erase a data subject's data
-         * @description Erases each web visitor among the confirmed identities as `DELETE /api/v1/history/visitors/{visitorId}` does, then every other conversation the identities reach as `DELETE /api/v1/history/chat/{conversationId}` does, each with its own audit event, and records one `data_subject.erased` audit event for the request with identity records and totals. One already erased is skipped. With `conversationIds`, erases only those conversations and no visitor, because a visitor's erasure takes all of their conversations; once the identities reach at most 200, a request without the list erases the rest and the visitors. There is no undo.
+         * @description Erases each web visitor among the confirmed identities as `DELETE /api/v1/history/visitors/{visitorId}` does, then every other conversation the identities reach as `DELETE /api/v1/history/chat/{conversationId}` does, each with its own audit event, and records one `data_subject.erased` audit event for the request with identity records and totals. One already erased is skipped. With `conversationIds`, erases only those conversations and no visitor, because a visitor's erasure takes all of their conversations; a WhatsApp number's logged messages and values go with the request that lists the reached conversation whose id sorts first. Once the identities reach at most 200, a request without the list erases the rest and the visitors. There is no undo.
          */
         post: operations["eraseDataSubject"];
         delete?: never;
@@ -3785,6 +4177,146 @@ export interface paths {
          * @description Streams the call's audio from the voice vendor, which keeps the recording, with the workspace's own vendor key; the key and the vendor's URL stay on the backend. A conversation has one when its call was started by the website embed and the page reported the vendor's conversation id: `recording.available` on the conversation's detail says so. Dashboard session only, from the dashboard's own pages: bearer API tokens are rejected, and so is a browser request whose `Sec-Fetch-Site` is anything but `same-origin`. An `<audio>` element cannot send `X-Workspace-Id`, so the optional `workspaceId` query selects the workspace instead. `HEAD` is refused with `405`. A `Range` header naming one byte range (`bytes=first-`, `bytes=first-last` or `bytes=-suffix`) goes on to the vendor, and the response is `206` with the vendor's `Content-Range` when the vendor answers it; a vendor that ignores it answers with the whole recording, and a range past the end is `416`. The response is `Cache-Control: private, no-store`. Every response that carries audio records a `conversation.recording_played` audit event with the teammate's user id; `partial` is true when the audio sent starts past the recording's first byte.
          */
         get: operations["getConversationRecording"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/chat/{token}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload an image for the visitor's next message
+         * @description For the website embed and the public link: send the public session as `x-radioso-public-session`, as for a chat message. The session's `acceptsImages` says whether the agent takes images. Send one image as the multipart field `image`: JPEG, PNG or WebP, at most 10 MiB, its type read from its bytes. Radioso stores it re-encoded as a JPEG at most 1,600 pixels on its long side and at most 512 KB, with its metadata (EXIF, GPS) dropped, and the agent's chat model reads it before the response, in `locale` when given, else in the agent's default locale. Send the returned `id` in the next message's `imageIds`, at most three per message; an image is sent once, and one never sent is deleted 24 hours after upload. Each image read counts as one answer against the workspace's plan; one the model could not read costs nothing. Uploads spend their own budgets, per visitor session and source and per workspace, before the agent is checked or the body read, so a refused upload still counts.
+         */
+        post: operations["uploadPublicChatImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/chat/{token}/images/{imageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an image the visitor uploaded
+         * @description Only the public session that uploaded the image can read it, whether or not a message carries it yet. The response is the stored JPEG with `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff` and a sandbox `Content-Security-Policy`.
+         */
+        get: operations["getPublicChatImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assistant/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload an image for a chat message
+         * @description The image belongs to the API credential (or the signed-in user) that uploads it, and only it can send the image, in `POST /api/v1/assistant/chat` with the same `agentId`. Whether the agent takes images is decided by its published revision. To test a draft's images first, upload for the test with `POST /api/v1/agents/{agentId}/test-executions/{executionId}/images`. Send one image as the multipart field `image`: JPEG, PNG or WebP, at most 10 MiB, its type read from its bytes. Radioso stores it re-encoded as a JPEG at most 1,600 pixels on its long side and at most 512 KB, with its metadata (EXIF, GPS) dropped, and the agent's chat model reads it before the response, in `locale` when given, else in the agent's default locale. Send the returned `id` in the next message's `imageIds`, at most three per message; an image is sent once, and one never sent is deleted 24 hours after upload. Each image read counts as one answer against the workspace's plan; one the model could not read costs nothing. Uploads spend their own budgets, per credential and per workspace, before the agent is checked or the body read, so a refused upload still counts.
+         */
+        post: operations["uploadAssistantChatImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agentId}/test-executions/{executionId}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload an image for a Test Chat message
+         * @description Whether the agent takes images is decided by the revisions the test runs, so a draft that turns images on can be tested before visitors get them; in a comparison, both versions must take them. The test must be this workspace's and agent's. The image belongs to the caller who uploads it, the API credential or the signed-in user, and only it can send the image, once, as `imageIds` in `POST /api/v1/agents/{agentId}/test-executions/{executionId}/messages`. Its reading counts against the plan as a test run, as a test turn does. Send one image as the multipart field `image`: JPEG, PNG or WebP, at most 10 MiB, its type read from its bytes. Radioso stores it re-encoded as a JPEG at most 1,600 pixels on its long side and at most 512 KB, with its metadata (EXIF, GPS) dropped, and the agent's chat model reads it before the response, in `locale` when given, else in the agent's default locale. Send the returned `id` in the next message's `imageIds`, at most three per message; an image is sent once, and one never sent is deleted 24 hours after upload. Each image read counts as one answer against the workspace's plan; one the model could not read costs nothing. Uploads spend the same per-caller and per-workspace budgets as `POST /api/v1/assistant/images`.
+         */
+        post: operations["uploadAgentTestExecutionImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agentId}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload an image through a REST credential bound to this agent
+         * @description The image belongs to the REST credential that uploads it, and only that credential can send the image, in `POST /api/v1/agents/{agentId}/chat`. Send one image as the multipart field `image`: JPEG, PNG or WebP, at most 10 MiB, its type read from its bytes. Radioso stores it re-encoded as a JPEG at most 1,600 pixels on its long side and at most 512 KB, with its metadata (EXIF, GPS) dropped, and the agent's chat model reads it before the response, in `locale` when given, else in the agent's default locale. Send the returned `id` in the next message's `imageIds`, at most three per message; an image is sent once, and one never sent is deleted 24 hours after upload. Each image read counts as one answer against the workspace's plan; one the model could not read costs nothing. Uploads spend the channel's source budget and their own, per credential and per workspace, before the agent is checked or the body read, so a refused upload still counts.
+         */
+        post: operations["uploadAgentChannelImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations/{conversationId}/images/{imageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * View an image a visitor sent in a conversation
+         * @description The image ids are in the user message's `inputMetadata.imageInput`. Dashboard session only, from the dashboard's own pages: bearer API tokens are rejected, and so is a browser request whose `Sec-Fetch-Site` is anything but `same-origin`. An `<img>` element cannot send `X-Workspace-Id`, so the optional `workspaceId` query selects the workspace instead. `HEAD` is refused with `405`. The response is the stored JPEG with `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff` and a sandbox `Content-Security-Policy`. Every response that carries the image records a `conversation.image_viewed` audit event with the teammate's user id.
+         */
+        get: operations["getConversationImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agentId}/test-executions/{executionId}/images/{imageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * View an image in a Test Chat transcript
+         * @description A test keeps its transcript apart from conversations, so its images are read here. The image ids are in a user entry's `imageInput` in the test's history. It serves an image sent in the test, or one the test's history names from the comparison it continues or the conversation it started from. Before the message that sends it is stored, it serves an image only to the caller who uploaded it. Dashboard session only, from the dashboard's own pages: bearer API tokens are rejected, and so is a browser request whose `Sec-Fetch-Site` is anything but `same-origin`. An `<img>` element cannot send `X-Workspace-Id`, so the optional `workspaceId` query selects the workspace instead. `HEAD` is refused with `405`. The response is the stored JPEG with `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff` and a sandbox `Content-Security-Policy`. Every response that carries an image records an audit event with the teammate's user id: `conversation.image_viewed` for a visitor's image copied in with a conversation, and `agent.test_execution.image_viewed`, naming the test, for any other.
+         */
+        get: operations["getAgentTestExecutionImage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4197,6 +4729,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/quality/audience-pulse/topics/{topicId}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List every question in a saved report's topic
+         * @description Pages through the topic's questions in the census run the saved report renders, the newest first, each with its answer status. reportGeneratedAt names the report the caller shows, by its generatedAt, so a page never mixes in a report saved since. A question is shown under the same rule the report's examples follow. Requires a browser dashboard session, workspace.quality.read and workspace.history.read; bearer/API authentication is intentionally not accepted.
+         */
+        get: operations["listAudiencePulseTopicQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quality/audience-pulse/topics/{topicId}/dismissal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark a topic "not for us"
+         * @description Takes the topic out of the report's content queue: the content gap reads back with dismissedAt set. No count changes, and the dismissal outlasts a refresh while the topic survives. Requires a browser dashboard session and workspace.quality.manage.
+         */
+        put: operations["dismissAudiencePulseTopic"];
+        post?: never;
+        /**
+         * Return a dismissed topic to the content queue
+         * @description Clears the topic's dismissal. Requires a browser dashboard session and workspace.quality.manage.
+         */
+        delete: operations["restoreAudiencePulseTopic"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quality/audience-pulse/topics/{topicId}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a document drafted from a topic
+         * @description Links a workspace document to the topic, so the content gap reads back with latestDraft set. Deleting the document removes the link. Requires a browser dashboard session, workspace.quality.manage and workspace.documents.manage.
+         */
+        post: operations["linkAudiencePulseTopicDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quality/audience-pulse/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List live Audience Pulse share links
+         * @description Returns the workspace's links that are neither revoked nor expired, newest first. A link's secret is never returned again; each carries a four-character hint. Requires a browser dashboard session and workspace.quality.read.
+         */
+        get: operations["listAudiencePulseShares"];
+        put?: never;
+        /**
+         * Share the saved report by public link
+         * @description Publishes a sanitised snapshot of the latest saved report behind a secret link anyone can open until it expires or is revoked. It never starts a refresh. The snapshot holds counts and topic titles, never visitor text or evidence; the model-written summary is included only when an automated review clears it. The secret is returned once, here. Requires a browser dashboard session and workspace.quality.manage; bearer/API authentication is intentionally not accepted.
+         */
+        post: operations["createAudiencePulseShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quality/audience-pulse/shares/{shareId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an Audience Pulse share link
+         * @description Ends the link at once. A repeated call, or one for a link that already expired, also answers 204. Requires a browser dashboard session and workspace.quality.manage.
+         */
+        delete: operations["revokeAudiencePulseShare"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/audience-pulse-shares/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a shared Audience Pulse report
+         * @description Unauthenticated: the secret in the link alone selects the share. A malformed, unknown, expired or revoked secret answers the same 404. The response is never cached or indexed.
+         */
+        get: operations["getPublicAudiencePulseShare"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/audience-pulse-shares/{token}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a shared report's brand logo
+         * @description Unauthenticated. The logo of the agent that brands the shared page; 404 when the link is not live or the agent has no logo.
+         */
+        get: operations["getPublicAudiencePulseShareLogo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/copilot/availability": {
         parameters: {
             query?: never;
@@ -4209,6 +4889,26 @@ export interface paths {
          * @description Dashboard session only; bearer API tokens are rejected.
          */
         get: operations["getCopilotAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/copilot/empty-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the greeting and suggestions Ray's empty panel shows
+         * @description Dashboard session only; bearer API tokens are rejected. The structure comes from the workspace setup state: while setup is open, each suggestion names a next incomplete step with the dashboard path that completes it; once setup is complete or dismissed, suggestions are open-ended requests to send Ray. The model writes only the words, in the requested locale. `greeting` is null when there is no copy to show.
+         */
+        get: operations["getCopilotEmptyState"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4689,6 +5389,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agentId}/test-executions/{executionId}/voice-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a voice session on a private test
+         * @description Test Chat's Talk. Opens a session on the vendor agent the agent's `voice.runtime` names, with the workspace's own vendor key, and returns what `createPublicVoiceSession` does, with a session key in the form Radioso reserves for Test Chat. Every turn of the session runs on the test's revision and is recorded in the test as spoken, never as a conversation: no Inbox, Activity, analytics, visitor or conversation metering. The session's turns are taken for 60 minutes; later ones are refused. A dashboard session only, with `X-Radioso-CSRF: 1`. The agent must take voice calls as the website embed's start requires: published, voice on, a vendor agent bound, and the vendor key stored. The call opens with the test's own greeting while no message has been sent, on a vendor agent Radioso maintains. The signed URL is a bearer credential: the response is `Cache-Control: no-store`.
+         */
+        post: operations["startAgentTestExecutionVoiceSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mcp/converse/session": {
         parameters: {
             query?: never;
@@ -5011,6 +5731,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/reply-images/{imageId}/{width}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a reply block's image
+         * @description Unauthenticated: the image id is an unguessable capability, so a page embedding the chat loads it cross-origin and a messaging provider can fetch it. Clients take the address from a reply block's `image.src`, `image.srcSet` or `image.fullSizeSrc` rather than building it. A width answers with the widest stored copy no wider than the one asked for, so a picture stored before the 2048-pixel copy existed answers that width with its 640-pixel copy. Responses are WebP, `Cache-Control: private`, and `Cross-Origin-Resource-Policy: cross-origin`. The picture on a card built from a skill's records is copied the first time it is asked for, so that request can take up to 6 seconds. Once the document the image came from is deleted, the image answers 404.
+         */
+        get: operations["getPublicReplyImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -5032,7 +5772,28 @@ export interface paths {
         trace?: never;
     };
 }
-export type webhooks = Record<string, never>;
+export interface webhooks {
+    workspaceEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A workspace event pushed to a subscription
+         * @description Radioso POSTs one event per request to the subscription's target, in log order. The body is the same envelope `GET /api/v1/workspace/events` lists. Verify `X-Radioso-Signature` before trusting the body: `sha256=` and the hex HMAC-SHA256, keyed by the subscription's `signingSecret`, of `{X-Radioso-Timestamp}.{raw body}`. Delivery is at-least-once: deduplicate on `Idempotency-Key`, which is the event's `id`. Answer 2xx within 10 seconds to accept it. `410 Gone` deletes the subscription. Any other answer, a timeout or a redirect to another origin is a failure: the event is retried no sooner than 30 seconds later, the wait doubling after each failure to at most an hour, and newer events wait behind it. A subscription failing for 24 hours, after at least 5 attempts, is disabled.
+         */
+        post: operations["receiveWorkspaceEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+}
 export interface components {
     schemas: {
         ErrorResponse: {
@@ -5173,6 +5934,8 @@ export interface components {
             sampleDocumentsImported: boolean;
             websiteCrawlerEnabled: boolean;
             setup: components["schemas"]["WorkspaceSetupState"];
+            /** @description Whether the platform's chat model can run for this workspace: the chat provider and model this deployment runs Ray and starter pack drafting on, with a readable API key for that provider (the workspace's own or the deployment's) and any base URL it needs. The provider the workspace chose for its own agents does not change it. Checked without calling the model, so a key the provider would reject still counts. When false, Ray reports itself unavailable with reason no_llm_capability, and starter pack drafting returns 503 provider_misconfigured naming the provider whose key is missing. */
+            llmConfigured: boolean;
         };
         RegisterRequest: {
             /** Format: email */
@@ -5451,6 +6214,8 @@ export interface components {
             structuredMinChunkSize: number;
             structuredMaxChunkSize: number;
             documentEnrichmentEnabled: boolean;
+            /** @description Read PDF pages that carry pictures or ruled tables with the workspace chat model and add what they show to the document's searchable text. Each page read counts against plan usage. */
+            pdfPageReadingEnabled: boolean;
             /**
              * @description Metadata extraction override for documents added by hand, which have no source of their own. 'inherit' follows documentEnrichmentEnabled.
              * @enum {string}
@@ -5484,6 +6249,7 @@ export interface components {
             /** @enum {string} */
             embeddingModel?: "text-embedding-3-small" | "text-embedding-3-large" | "text-embedding-ada-002" | "gemini-embedding-001";
             documentEnrichmentEnabled?: boolean;
+            pdfPageReadingEnabled?: boolean;
             /** @enum {string} */
             manualDocumentEnrichmentOverride?: "inherit" | "on" | "off";
         };
@@ -6029,6 +6795,10 @@ export interface components {
             contactRequestsEnabled: boolean;
             webhookExportsEnabled: boolean;
             handoffOnRetrievalMiss: boolean;
+            /** @description Whether visitors and API callers may attach photos to a message. This is the draft's value: visitors and API callers get it when the agent is published, and Test Chat tests it before then. The agent's chat model reads each photo at upload, so it takes effect only when that model reads images. */
+            visitorImagesEnabled: boolean;
+            /** @description Whether the agent's replies may carry cards (reply blocks), such as the pictures captured from the documents an answer draws on, on clients that declare `reply.blocks`. Off until an operator turns it on. */
+            replyCardsEnabled: boolean;
             contactRequestDelivery: components["schemas"]["AgentContactRequestDelivery"];
             theme: {
                 brand: string;
@@ -6077,6 +6847,8 @@ export interface components {
             surfaceSettings: components["schemas"]["ConversationAgentSurfaceSettings"];
         };
         AgentDetail: components["schemas"]["ConversationAgent"] & {
+            /** @description Computed, read-only: whether the model the agent answers with reads images. It is decided from the agent's `chatModelOverride`, the workspace's chat model and the plan, as a turn is, and without touching keys. Photos reach visitors only when this is true and the published revision has `visitorImagesEnabled` on; it is true or false whatever `visitorImagesEnabled` says, and a model Radioso cannot vet (an `openai-compatible` endpoint, or one outside the catalogue) reads as false. A request cannot set it. */
+            chatModelReadsImages: boolean;
             voiceCallReadiness?: components["schemas"]["VoiceCallReadiness"] & unknown;
         };
         AgentListResponse: {
@@ -6092,6 +6864,8 @@ export interface components {
             contactRequestsEnabled?: boolean;
             webhookExportsEnabled?: boolean;
             handoffOnRetrievalMiss?: boolean;
+            visitorImagesEnabled?: boolean;
+            replyCardsEnabled?: boolean;
             contactRequestDelivery?: components["schemas"]["AgentContactRequestDeliveryRequest"];
             theme?: {
                 brand?: string;
@@ -6233,6 +7007,16 @@ export interface components {
             greeting: components["schemas"]["AgentGreetingDraft"];
             validation: components["schemas"]["AgentGreetingValidation"];
         };
+        AgentRevisionSkill: {
+            name: string;
+            kind: string;
+            invocationMode: string;
+            enabled: boolean;
+            targetType: string | null;
+            targetId: string | null;
+            /** @description The skill has settings; they are not shown, since they can hold recipients, payloads and tool settings. */
+            configRedacted: boolean;
+        };
         AgentRevisionDetailResponse: {
             revision: components["schemas"]["AgentRevisionSummary"] & {
                 /** @enum {number} */
@@ -6284,9 +7068,27 @@ export interface components {
                         before?: unknown;
                         after?: unknown;
                     }[];
+                    /** @description Skills this revision adds, removes or changes against its base release, by name. The default-answer skill is not listed: retrieval settings apply without publishing. */
+                    agentSkills: {
+                        /** Format: uuid */
+                        skillId: string;
+                        skillName: string;
+                        /** @enum {string} */
+                        change: "added" | "removed" | "changed";
+                        /** @description For a changed skill: whether its settings changed. They are not shown. */
+                        settingsChanged?: boolean;
+                        before?: components["schemas"]["AgentRevisionSkill"];
+                        after?: components["schemas"]["AgentRevisionSkill"];
+                    }[];
                     greeting: {
                         before: components["schemas"]["AgentGreetingDraft"];
                         after: components["schemas"]["AgentGreetingDraft"];
+                        changed: boolean;
+                    };
+                    /** @description Whether the base release and this revision take photos. A release that holds no switch takes none. */
+                    visitorImagesEnabled: {
+                        before: boolean;
+                        after: boolean;
                         changed: boolean;
                     };
                 };
@@ -6362,6 +7164,8 @@ export interface components {
             /** Format: uuid */
             conversationId?: string;
             message?: string;
+            /** @description Images uploaded for this message, in the order they were attached; at most three, each sent once. The agent reads each image at upload, and the message runs on its text followed by those readings. */
+            imageIds?: string[];
             routine?: {
                 toolName: string;
                 input: {
@@ -6501,6 +7305,7 @@ export interface components {
         };
         BuiltInDirective: {
             name: string;
+            title: string;
             condition: components["schemas"]["AuthoredDirectiveCondition"];
             action: string;
             priority: number | null;
@@ -6546,13 +7351,23 @@ export interface components {
                 stableSlotId: string;
                 key: string;
                 /** @enum {string} */
-                type: "text" | "number" | "boolean" | "email" | "date";
+                type: "text" | "number" | "boolean" | "email" | "date" | "item";
                 required: boolean;
                 description?: string | null;
                 ordinal: number;
                 mutable?: boolean;
                 /** @enum {string} */
                 sensitivity?: "normal" | "sensitive";
+                /** @description The attribute this field's value is saved to when the routine ends complete or with a handoff. Set only to the attribute the operator names; never matched by the field's key or type. */
+                saveTo?: {
+                    /** @description The name of the attribute the value is saved to. It must be enabled for the agent as a stored attribute, of a type that fits the field, and not signed. */
+                    contextVariable: string;
+                    /**
+                     * @description conversation keeps the value on this conversation; person keeps it on the conversation's verified person, and nothing is saved when there is none.
+                     * @enum {string}
+                     */
+                    scope: "conversation" | "person";
+                };
             }[];
             steps: {
                 stableStepId: string;
@@ -6584,6 +7399,12 @@ export interface components {
                     };
                     /** @enum {string} */
                     mode?: "typed" | "untyped";
+                    present?: {
+                        from: string;
+                        /** @enum {string} */
+                        selection: "none" | "single";
+                        slot?: string;
+                    };
                 };
                 instruction: string;
                 options?: {
@@ -6637,6 +7458,18 @@ export interface components {
                 toolName: string;
                 description: string;
             };
+            consents?: {
+                key: string;
+                slotKeys: string[];
+                variants: {
+                    locale: string;
+                    body: string;
+                    agreeLabel: string;
+                    declineLabel: string;
+                }[];
+                /** @enum {string} */
+                onDecline: "continue" | "handoff";
+            }[];
         };
         RoutineDefinitionUpdateRequest: {
             enabled: boolean;
@@ -6659,13 +7492,23 @@ export interface components {
                 stableSlotId: string;
                 key: string;
                 /** @enum {string} */
-                type: "text" | "number" | "boolean" | "email" | "date";
+                type: "text" | "number" | "boolean" | "email" | "date" | "item";
                 required: boolean;
                 description?: string | null;
                 ordinal: number;
                 mutable?: boolean;
                 /** @enum {string} */
                 sensitivity?: "normal" | "sensitive";
+                /** @description The attribute this field's value is saved to when the routine ends complete or with a handoff. Set only to the attribute the operator names; never matched by the field's key or type. */
+                saveTo?: {
+                    /** @description The name of the attribute the value is saved to. It must be enabled for the agent as a stored attribute, of a type that fits the field, and not signed. */
+                    contextVariable: string;
+                    /**
+                     * @description conversation keeps the value on this conversation; person keeps it on the conversation's verified person, and nothing is saved when there is none.
+                     * @enum {string}
+                     */
+                    scope: "conversation" | "person";
+                };
             }[];
             steps: {
                 stableStepId: string;
@@ -6697,6 +7540,12 @@ export interface components {
                     };
                     /** @enum {string} */
                     mode?: "typed" | "untyped";
+                    present?: {
+                        from: string;
+                        /** @enum {string} */
+                        selection: "none" | "single";
+                        slot?: string;
+                    };
                 };
                 instruction: string;
                 options?: {
@@ -6747,6 +7596,18 @@ export interface components {
                 toolName: string;
                 description: string;
             };
+            consents?: {
+                key: string;
+                slotKeys: string[];
+                variants: {
+                    locale: string;
+                    body: string;
+                    agreeLabel: string;
+                    declineLabel: string;
+                }[];
+                /** @enum {string} */
+                onDecline: "continue" | "handoff";
+            }[];
         };
         RoutineDraftAssistRequest: {
             prose: string;
@@ -6755,7 +7616,7 @@ export interface components {
             ok: boolean;
             diagnostics: {
                 /** @enum {string} */
-                code: "unreachable_step" | "missing_terminal" | "dangling_action_reference" | "dangling_step_reference" | "unbounded_back_edge" | "missing_action_follow_up" | "declared_unused_slot" | "referenced_undeclared_slot" | "unregistered_action_type" | "unknown_skill" | "action_capability_denied" | "invalid_webhook_destination_ref" | "unknown_webhook_destination" | "attempt_limit_without_fallback" | "outcome_guard_on_non_tool_step" | "structured_guard_missing_parameter" | "field_guard_unknown_reference" | "field_guard_incompatible_type" | "completion_export_missing_destination" | "approval_step_llm_edge" | "approval_step_no_decision_edge" | "approval_step_unknown_option" | "approval_step_unreachable_option" | "unsatisfiable_required_input" | "input_type_mismatch" | "unknown_input_binding" | "unknown_variable_ref" | "unknown_context_variable" | "variable_name_collision" | "node_id_collision" | "exposure_tool_name_invalid" | "exposure_tool_name_reserved" | "exposure_tool_name_duplicate" | "exposure_tool_name_changed" | "exposure_requires_ungated_activation" | "operator_notice_skill_unavailable" | "operator_notice_reply_to_slot_invalid";
+                code: "unreachable_step" | "missing_terminal" | "dangling_action_reference" | "dangling_step_reference" | "unbounded_back_edge" | "missing_action_follow_up" | "declared_unused_slot" | "referenced_undeclared_slot" | "unregistered_action_type" | "unknown_skill" | "action_capability_denied" | "invalid_webhook_destination_ref" | "unknown_webhook_destination" | "attempt_limit_without_fallback" | "outcome_guard_on_non_tool_step" | "structured_guard_missing_parameter" | "field_guard_unknown_reference" | "field_guard_incompatible_type" | "completion_export_missing_destination" | "approval_step_llm_edge" | "approval_step_no_decision_edge" | "approval_step_unknown_option" | "approval_step_unreachable_option" | "unsatisfiable_required_input" | "input_type_mismatch" | "unknown_input_binding" | "unknown_variable_ref" | "unknown_context_variable" | "context_variable_option_not_accepted" | "variable_name_collision" | "node_id_collision" | "exposure_tool_name_invalid" | "exposure_tool_name_reserved" | "exposure_tool_name_duplicate" | "exposure_tool_name_changed" | "exposure_requires_ungated_activation" | "operator_notice_skill_unavailable" | "operator_notice_reply_to_slot_invalid" | "consent_slot_unknown" | "consent_slot_not_sensitive" | "consent_slot_not_collected" | "consent_slot_covered_twice" | "consent_key_duplicate" | "consent_missing_default_variant" | "consent_text_invalid" | "sensitive_slot_without_consent" | "consent_step_mixes_fields" | "consent_step_needs_default_exit" | "present_step_not_chat" | "present_source_not_earlier_tool" | "present_source_unreachable" | "present_slot_not_item" | "present_selection_mismatch" | "item_slot_without_presenting_step" | "referenced_variable_not_guaranteed" | "referenced_list_variable" | "save_to_unknown_attribute" | "save_to_attribute_not_stored" | "save_to_type_mismatch" | "save_to_attribute_signed" | "save_to_sensitive_slot_not_private" | "save_to_duplicate_target";
                 location: string;
                 message: string;
             }[];
@@ -6783,13 +7644,23 @@ export interface components {
                 stableSlotId: string;
                 key: string;
                 /** @enum {string} */
-                type: "text" | "number" | "boolean" | "email" | "date";
+                type: "text" | "number" | "boolean" | "email" | "date" | "item";
                 required: boolean;
                 description?: string | null;
                 ordinal: number;
                 mutable?: boolean;
                 /** @enum {string} */
                 sensitivity?: "normal" | "sensitive";
+                /** @description The attribute this field's value is saved to when the routine ends complete or with a handoff. Set only to the attribute the operator names; never matched by the field's key or type. */
+                saveTo?: {
+                    /** @description The name of the attribute the value is saved to. It must be enabled for the agent as a stored attribute, of a type that fits the field, and not signed. */
+                    contextVariable: string;
+                    /**
+                     * @description conversation keeps the value on this conversation; person keeps it on the conversation's verified person, and nothing is saved when there is none.
+                     * @enum {string}
+                     */
+                    scope: "conversation" | "person";
+                };
             }[];
             steps: {
                 stableStepId: string;
@@ -6821,6 +7692,12 @@ export interface components {
                     };
                     /** @enum {string} */
                     mode?: "typed" | "untyped";
+                    present?: {
+                        from: string;
+                        /** @enum {string} */
+                        selection: "none" | "single";
+                        slot?: string;
+                    };
                 };
                 instruction: string;
                 options?: {
@@ -6874,6 +7751,18 @@ export interface components {
                 toolName: string;
                 description: string;
             };
+            consents?: {
+                key: string;
+                slotKeys: string[];
+                variants: {
+                    locale: string;
+                    body: string;
+                    agreeLabel: string;
+                    declineLabel: string;
+                }[];
+                /** @enum {string} */
+                onDecline: "continue" | "handoff";
+            }[];
             /** Format: uuid */
             id: string;
             /** Format: uuid */
@@ -6923,13 +7812,23 @@ export interface components {
                     stableSlotId: string;
                     key: string;
                     /** @enum {string} */
-                    type: "text" | "number" | "boolean" | "email" | "date";
+                    type: "text" | "number" | "boolean" | "email" | "date" | "item";
                     required: boolean;
                     description?: string | null;
                     ordinal: number;
                     mutable?: boolean;
                     /** @enum {string} */
                     sensitivity?: "normal" | "sensitive";
+                    /** @description The attribute this field's value is saved to when the routine ends complete or with a handoff. Set only to the attribute the operator names; never matched by the field's key or type. */
+                    saveTo?: {
+                        /** @description The name of the attribute the value is saved to. It must be enabled for the agent as a stored attribute, of a type that fits the field, and not signed. */
+                        contextVariable: string;
+                        /**
+                         * @description conversation keeps the value on this conversation; person keeps it on the conversation's verified person, and nothing is saved when there is none.
+                         * @enum {string}
+                         */
+                        scope: "conversation" | "person";
+                    };
                 }[];
                 steps: {
                     stableStepId: string;
@@ -6961,6 +7860,12 @@ export interface components {
                         };
                         /** @enum {string} */
                         mode?: "typed" | "untyped";
+                        present?: {
+                            from: string;
+                            /** @enum {string} */
+                            selection: "none" | "single";
+                            slot?: string;
+                        };
                     };
                     instruction: string;
                     options?: {
@@ -7014,6 +7919,18 @@ export interface components {
                     toolName: string;
                     description: string;
                 };
+                consents?: {
+                    key: string;
+                    slotKeys: string[];
+                    variants: {
+                        locale: string;
+                        body: string;
+                        agreeLabel: string;
+                        declineLabel: string;
+                    }[];
+                    /** @enum {string} */
+                    onDecline: "continue" | "handoff";
+                }[];
             };
             validation: components["schemas"]["RoutineValidationResult"];
         };
@@ -7032,15 +7949,31 @@ export interface components {
             /** @enum {string} */
             status: "active" | "paused" | "awaiting_confirmation" | "awaiting_tool" | "completed" | "cancelled" | "expired" | "failed";
         };
+        SkillAuthoringOutput: {
+            name: string;
+            /** @enum {string} */
+            type: "text" | "number" | "boolean" | "date" | "email" | "list";
+            required: boolean;
+            description?: string;
+            fields?: {
+                name: string;
+                /** @enum {string} */
+                type: "text" | "number" | "boolean" | "date" | "email";
+                description?: string;
+                /** @enum {string} */
+                role?: "key" | "title" | "subtitle" | "image" | "link";
+            }[];
+        };
         SkillAuthoringDescriptor: {
             skillName: string;
             displayName: string;
             /** @enum {string} */
-            category: "retrieval" | "built_in" | "external_mcp" | "customer_email" | "webhook" | "slack" | "notify";
+            category: "retrieval" | "built_in" | "external_mcp" | "customer_email" | "webhook" | "slack" | "notify" | "api_request";
             description?: string;
             inputs: components["schemas"]["SkillAuthoringInput"][];
             outcomes: components["schemas"]["SkillAuthoringOutcome"][];
             hasDataOutputs: boolean;
+            outputs: components["schemas"]["SkillAuthoringOutput"][];
         };
         RoutineSkillCatalogResponse: {
             skills: components["schemas"]["SkillAuthoringDescriptor"][];
@@ -7058,6 +7991,8 @@ export interface components {
             resumeToken: string;
             assistantBootstrapActive: boolean;
             assistantAvatarUrl?: string | null;
+            /** @description Whether the visitor may attach photos to a message: the agent's published revision has `visitorImagesEnabled` on and its chat model reads images. Upload with `POST /api/v1/public/chat/{token}/images`. */
+            acceptsImages: boolean;
             theme?: {
                 brand: string;
                 brandText: string;
@@ -7113,6 +8048,12 @@ export interface components {
                     mode: "metadata" | "content" | null;
                     supportedOperations: ("metadata" | "lookup" | "summarize")[];
                 };
+                "reply.blocks"?: {
+                    item_list?: {
+                        /** @description The layouts the client draws an item list in: `carousel`, `grid`, `list`. A layout left out reaches the client as `list`. */
+                        layouts: string[];
+                    };
+                };
             };
         };
         /** @description `locale` is the caller's language tag; without it the agent's default language applies, then `en`. */
@@ -7134,6 +8075,36 @@ export interface components {
              * Format: uuid
              * @description Radioso's key for this session: a correlation handle, not a credential. The page hands it to the vendor, which sends it back on every turn so the whole call is one conversation that joins the website visitor who started it; on `elevenlabs` it travels as the custom LLM extra body's `session_key`.
              */
+            sessionKey: string;
+            /** @description The caller's language tag: the request's, else the agent's default language, else `en`. The page hands it to the vendor beside `sessionKey`. */
+            locale: string;
+            /**
+             * Format: date-time
+             * @description When `signedUrl` stops opening sessions: Radioso computes it from the validity the vendor documents (15 minutes on `elevenlabs`) and the time it asked for the URL.
+             */
+            expiresAt?: string;
+            /** @description The agent's `voice.recordingNotice` in the session's language, when the agent wrote one for it: the page shows it to the caller as the call starts. */
+            recordingNotice?: string;
+            /** @description What the call says first: the recording notice, then the agent's greeting in the session's language, as plain speech. Present only when the agent's vendor agent is one Radioso maintains (connected from the agent's Voice card) and there is something to say. Pass it as the session's first-message override, on `elevenlabs` the client's `overrides.agent.firstMessage`, and send no override when it is absent: a vendor agent set up outside Radioso closes a session that sets a first message it does not allow. */
+            firstMessage?: string;
+            /**
+             * @description The vendor's code for the language the call starts in: `locale` mapped onto the languages the vendor speaks, such as `it` for `it-CH` or `pt-br` for `pt-BR`. Present only when the agent's vendor agent is one Radioso maintains, that vendor agent lets a session set its language, the vendor's browser client can set `locale`'s language and the vendor agent's voice speaks it, and it is not the language the vendor agent starts calls in already. Pass it as the session's language override, on `elevenlabs` the client's `overrides.agent.language`, and send no override when it is absent: the call then starts in the vendor agent's own language, and a vendor agent that does not allow the override closes a session that sets one. The values are the codes the `elevenlabs` browser client's language override takes.
+             * @enum {string}
+             */
+            vendorLanguage?: "en" | "zh" | "es" | "hi" | "pt" | "fr" | "de" | "ja" | "ar" | "ko" | "id" | "it" | "nl" | "tr" | "pl" | "ru" | "sv" | "tl" | "ms" | "ro" | "uk" | "el" | "cs" | "da" | "fi" | "bg" | "hr" | "sk" | "ta" | "vi" | "no" | "hu" | "af" | "hy" | "as" | "az" | "be" | "bn" | "bs" | "ca" | "et" | "gl" | "ka" | "gu" | "ha" | "he" | "is" | "ga" | "jv" | "kn" | "kk" | "ky" | "lv" | "lt" | "lb" | "mk" | "ml" | "mr" | "ne" | "ps" | "fa" | "pa" | "sr" | "sd" | "sl" | "so" | "sw" | "te" | "th" | "ur" | "cy" | "pt-br";
+        };
+        TestChatVoiceSessionResponse: {
+            /**
+             * @description The voice runtime the session opens on: the agent's `voice.runtime.vendor`.
+             * @enum {string}
+             */
+            vendor: "elevenlabs";
+            /**
+             * Format: uri
+             * @description The vendor's URL for opening a session on the agent's vendor agent. On `elevenlabs` it is valid for 15 minutes and is not limited to one session: for that window anyone holding it can open sessions billed to the workspace's vendor account, so treat it as a bearer credential. Hand it to the vendor's client once and never store, log or share it.
+             */
+            signedUrl: string;
+            /** @description Radioso's key for this Test Chat session: a correlation handle, not a credential, in the form Radioso reserves for Test Chat (`radioso-test-chat_` before a UUID). The page hands it to the vendor, which sends it back on every turn, and every turn runs on the test; on `elevenlabs` it travels as the custom LLM extra body's `session_key`. */
             sessionKey: string;
             /** @description The caller's language tag: the request's, else the agent's default language, else `en`. The page hands it to the vendor beside `sessionKey`. */
             locale: string;
@@ -7234,7 +8205,7 @@ export interface components {
                 enabled: boolean;
             }[];
         };
-        /** @description The agent configuration projection (AgentConfig) at schemaVersion 4. Fields classified `ref` or `secret` in `portability` carry placeholders rather than values, so an exported bundle never contains a credential or a workspace-scoped id. `contactRequestDelivery` is always redacted: its recipients and webhook stay in the source workspace so an imported agent cannot deliver contact requests to another workspace's people, and import reports `contact_delivery_unbound` when contact requests are on. */
+        /** @description The agent configuration projection (AgentConfig) at schemaVersion 5. Fields classified `ref` or `secret` in `portability` carry placeholders rather than values, so an exported bundle never contains a credential or a workspace-scoped id. `contactRequestDelivery` is always redacted: its recipients and webhook stay in the source workspace so an imported agent cannot deliver contact requests to another workspace's people, and import reports `contact_delivery_unbound` when contact requests are on. */
         AgentBundleAgentConfig: {
             schemaVersion: number;
             /** @description Per-field classification, keyed by field path. `ref` and `secret` fields carry placeholders. */
@@ -7245,6 +8216,10 @@ export interface components {
             internalName: string | null;
             customInstruction: string;
             handoffOnRetrievalMiss: boolean;
+            /** @description Whether visitors may attach photos. Absent in a bundle exported before the field existed, which imports as off. */
+            visitorImagesEnabled?: boolean;
+            /** @description Whether the agent's replies may carry cards (reply blocks). An import of a bundle exported before the field existed reads it as off. */
+            replyCardsEnabled: boolean;
             contactRequestsEnabled: boolean;
             webhookExportsEnabled: boolean;
             contactRequestDelivery: components["schemas"]["AgentConfigSecretPlaceholder"];
@@ -7346,13 +8321,23 @@ export interface components {
                     stableSlotId: string;
                     key: string;
                     /** @enum {string} */
-                    type: "text" | "number" | "boolean" | "email" | "date";
+                    type: "text" | "number" | "boolean" | "email" | "date" | "item";
                     required: boolean;
                     description?: string | null;
                     ordinal: number;
                     mutable?: boolean;
                     /** @enum {string} */
                     sensitivity?: "normal" | "sensitive";
+                    /** @description The attribute this field's value is saved to when the routine ends complete or with a handoff. Set only to the attribute the operator names; never matched by the field's key or type. */
+                    saveTo?: {
+                        /** @description The name of the attribute the value is saved to. It must be enabled for the agent as a stored attribute, of a type that fits the field, and not signed. */
+                        contextVariable: string;
+                        /**
+                         * @description conversation keeps the value on this conversation; person keeps it on the conversation's verified person, and nothing is saved when there is none.
+                         * @enum {string}
+                         */
+                        scope: "conversation" | "person";
+                    };
                 }[];
                 steps: {
                     stableStepId: string;
@@ -7384,6 +8369,12 @@ export interface components {
                         };
                         /** @enum {string} */
                         mode?: "typed" | "untyped";
+                        present?: {
+                            from: string;
+                            /** @enum {string} */
+                            selection: "none" | "single";
+                            slot?: string;
+                        };
                     };
                     instruction: string;
                     options?: {
@@ -7437,12 +8428,24 @@ export interface components {
                     toolName: string;
                     description: string;
                 };
+                consents?: {
+                    key: string;
+                    slotKeys: string[];
+                    variants: {
+                        locale: string;
+                        body: string;
+                        agreeLabel: string;
+                        declineLabel: string;
+                    }[];
+                    /** @enum {string} */
+                    onDecline: "continue" | "handoff";
+                }[];
             };
         };
         AgentBundleContextVariable: {
             variableName: string;
             /** @enum {string} */
-            source: "pushed" | "browser" | "resolver" | "request";
+            source: "pushed" | "browser" | "resolver" | "request" | "classified";
             resolverSkillName: string | null;
             maxAgeSeconds: number | null;
             resolverTimeoutMs: number | null;
@@ -7473,6 +8476,7 @@ export interface components {
          *     rather than silently dropped: a bundle that imports quietly minus a skill binding is an agent that
          *     looks configured and answers wrong.
          *     - context_variable_missing: the bundle names a context variable that does not exist in this workspace.
+         *     - context_variable_not_classifiable: a classified enablement whose variable the AI cannot fill here (not a Choice, Private, or treated as proof), or past the agent's limit; not written.
          *     - resolver_skill_missing: the enablement's resolver skill did not survive import, so it stays unbound.
          *     - skill_target_unbound: the skill's connection target is a credential-bearing workspace row.
          *     - skill_capability_unknown: no capability with this id is registered in this deployment.
@@ -7487,7 +8491,7 @@ export interface components {
          *     - chat_model_unavailable: the agent's chat model override is one this workspace cannot run; the agent imports without it.
          * @enum {string}
          */
-        AgentBundleUnresolvedKind: "context_variable_missing" | "resolver_skill_missing" | "skill_target_unbound" | "skill_capability_unknown" | "routine_invalid" | "document_source_unresolved" | "surface_credential_unbound" | "mcp_connection_unbound" | "asset_not_portable" | "skill_config_not_portable" | "directive_binding_unbound" | "contact_delivery_unbound" | "chat_model_unavailable";
+        AgentBundleUnresolvedKind: "context_variable_missing" | "context_variable_not_classifiable" | "resolver_skill_missing" | "skill_target_unbound" | "skill_capability_unknown" | "routine_invalid" | "document_source_unresolved" | "surface_credential_unbound" | "mcp_connection_unbound" | "asset_not_portable" | "skill_config_not_portable" | "directive_binding_unbound" | "contact_delivery_unbound" | "chat_model_unavailable";
         AgentBundleUnresolvedReference: {
             kind: components["schemas"]["AgentBundleUnresolvedKind"];
             /** @description The bundle element the caller must fix, named the way they authored it. */
@@ -7517,6 +8521,10 @@ export interface components {
             internalName?: string | null;
             customInstruction: string;
             handoffOnRetrievalMiss?: boolean;
+            /** @description Whether visitors may attach photos. Absent in a bundle exported before the field existed, which imports as off. */
+            visitorImagesEnabled?: boolean;
+            /** @description Whether the agent's replies may carry cards (reply blocks). An import of a bundle exported before the field existed reads it as off. */
+            replyCardsEnabled?: boolean;
             contactRequestsEnabled: boolean;
             webhookExportsEnabled: boolean;
             contactRequestDelivery: components["schemas"]["AgentConfigSecretPlaceholder"];
@@ -7710,6 +8718,23 @@ export interface components {
                 [key: string]: string | number | boolean | null;
             };
             crawlSettings?: components["schemas"]["DocumentSourceCrawlSettings"];
+            /**
+             * @description Website sources only. How often the source recrawls itself with its saved crawl settings. `off` for every source until the operator chooses a cadence.
+             * @enum {string}
+             */
+            recrawlCadence?: "off" | "monthly" | "weekly" | "daily";
+            /**
+             * Format: date-time
+             * @description Website sources only. When the next scheduled recrawl is queued; null while the cadence is `off`.
+             */
+            nextRecrawlAt?: string | null;
+            /**
+             * @description Website sources only. The fastest cadence the workspace's plan allows. A stored cadence faster than this runs at this cadence.
+             * @enum {string}
+             */
+            fastestRecrawlCadence?: "daily" | "weekly";
+            /** @description Website sources only. Pages a crawl no longer found and held for review instead of removing, because they were more than a fifth of the source. */
+            heldPageCount?: number;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -7811,6 +8836,26 @@ export interface components {
             /** @description `true` when the run applied the reply an earlier extraction got for the same title, text, and catalog instead of calling the model; `model` names the model that gave that reply. */
             reusedReply?: boolean;
         };
+        /** @description What reading the PDF's pages did for the document's current revision. Null when the document has no page with a picture or a ruled table, is not a PDF, or the workspace turned PDF page reading off. */
+        DocumentPageReading: {
+            /**
+             * @description `read`: every page with a picture or a ruled table was read, and its figures and tables are in the document's text. `degraded`: some of those pages kept only their text, because reading them failed or the plan's usage ran out; reprocessing tries them again. `skipped`: no page was read; `reason` says why.
+             * @enum {string}
+             */
+            outcome: "read" | "degraded" | "skipped";
+            /**
+             * @description Why no page was read: the workspace's chat model cannot read images, or the file's layout could not be read in time. Null unless `outcome` is `skipped`.
+             * @enum {string|null}
+             */
+            reason: "model_cannot_read" | "layout_unreadable" | null;
+            /** @description Pages that carry a picture or a ruled table. */
+            pagesSelected: number;
+            pagesRead: number;
+            /** @description Pages whose reading failed twice and kept only their text. */
+            pagesFailed: number;
+            /** @description Pages left unread because the plan's usage ran out. */
+            pagesOverQuota: number;
+        };
         DocumentSummary: {
             /** Format: uuid */
             id: string;
@@ -7827,6 +8872,7 @@ export interface components {
                 [key: string]: string | number | boolean | null;
             };
             enrichment?: components["schemas"]["DocumentEnrichment"] | null;
+            pageReading?: components["schemas"]["DocumentPageReading"] | null;
             /** Format: uuid */
             sourceId?: string | null;
             source?: components["schemas"]["DocumentSourceSummary"] | null;
@@ -7853,8 +8899,51 @@ export interface components {
                 [key: string]: string | number | boolean | null;
             };
         };
+        DocumentImage: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description `primary` is the picture the document's metadata names for itself (a page's `og:image`, a post's featured image); `inline` sits in its text, including a picture embedded in an uploaded DOCX or PDF.
+             * @enum {string}
+             */
+            role: "primary" | "inline";
+            /**
+             * @description `stored` once Radioso keeps a copy; `pending` until the worker fetches it or reads it from the uploaded file; `skipped` when it was refused (smaller than 200 px on its short side, a type Radioso does not read, too large, or at an address it may not fetch), or when the worker's third attempt still could not capture a picture of an uploaded file (processing the file again tries it again); `over_limit` when 50 stored pictures come before it, so it is not fetched until the content drops one of them or one is skipped.
+             * @enum {string}
+             */
+            status: "pending" | "stored" | "skipped" | "over_limit";
+            alt: string;
+            caption: string | null;
+            /** @description The source's upright width in pixels; null until stored. */
+            width: number | null;
+            height: number | null;
+            /** @description The address the content names the picture by; for a picture embedded in an uploaded file, `embedded:` followed by the SHA-256 of its bytes. */
+            sourceUrl: string;
+            /** @description A stored picture that more than five documents in the workspace carry in the same role, such as a site banner or a logo on every upload: answers never show it as this document's own. */
+            siteWide: boolean;
+            /** @description The stored copy at its default width of 640 pixels, served by `GET /api/v1/public/reply-images/{imageId}/{width}`; present once stored. */
+            src?: string;
+            /** @description The card widths as an `srcset`; present once stored. */
+            srcSet?: string;
+            /** @description The stored full-size copy, 2048 pixels wide or the source's own width when narrower, for a viewer to open; present once stored. */
+            fullSizeSrc?: string;
+            /** @description A picture of an uploaded PDF: the page it is first painted on. Absent for any other picture, and for a PDF picture recorded before Radioso kept pages until the document is processed again. */
+            pageNumber?: number;
+        };
         DocumentDetails: components["schemas"]["DocumentSummary"] & {
             content: string;
+            /** @description The uploaded file Radioso keeps, served by `GET /api/v1/document/{documentId}/original`; null for a document with no stored file, such as a crawled page, a connector's document or typed text. */
+            original: {
+                filename: string;
+                sizeBytes: number;
+                /**
+                 * @description `pdf` when Radioso reads the file as a PDF.
+                 * @enum {string}
+                 */
+                kind: "pdf" | "other";
+            } | null;
+            /** @description The pictures the document's content names, in document order, with whether Radioso kept each one. An agent with `replyCardsEnabled` shows stored ones as cards in its replies. */
+            images?: components["schemas"]["DocumentImage"][];
         };
         DocumentChunkSummary: {
             /** Format: uuid */
@@ -8329,6 +9418,44 @@ export interface components {
                 activityTrace: components["schemas"]["ActivityTrace"];
             };
         };
+        /** @description A structured part of an assistant reply that a client renders beside its text. `item_list` is a list of items, such as picture cards, laid out as `carousel`, `grid` or `list`; a client renders a layout it does not know as `list`. A server sends only the block kinds a client declared under `clientContextCapabilities["reply.blocks"]`, and only the layouts it declared, sending `list` in place of any other. Each item is built from the content the answer used: its `image.src`, `image.srcSet` and `image.fullSizeSrc` are addresses this server serves, and an item's picture stops loading once the document it came from is deleted. */
+        ReplyBlock: {
+            /** @enum {string} */
+            type: "item_list";
+            id: string;
+            /** @enum {string} */
+            layout: "carousel" | "grid" | "list";
+            /** @enum {string} */
+            selection: "none" | "single";
+            caption: string;
+            items: {
+                key: string;
+                title: string;
+                description?: string;
+                image?: {
+                    /** Format: uri */
+                    src: string;
+                    alt: string;
+                    width: number;
+                    height: number;
+                    srcSet?: string;
+                    /**
+                     * Format: uri
+                     * @description The full-size copy, 2048 pixels wide at most, for a viewer that opens the picture; `srcSet` holds only the sizes a card shows.
+                     */
+                    fullSizeSrc?: string;
+                };
+                actions: ({
+                    /** @enum {string} */
+                    type: "open";
+                    /** Format: uri */
+                    url: string;
+                } | {
+                    /** @enum {string} */
+                    type: "select";
+                })[];
+            }[];
+        };
         /**
          * @description Whether a person or a calling agent is on the other side of the conversation.
          * @enum {string}
@@ -8675,6 +9802,7 @@ export interface components {
             citations?: components["schemas"]["Citation"][];
             answerSegments?: components["schemas"]["AnswerSegment"][];
             suggestions?: components["schemas"]["ChatSuggestion"][];
+            blocks?: components["schemas"]["ReplyBlock"][];
             ownership?: {
                 /** @enum {string} */
                 state: "ai_owned" | "human_owned";
@@ -8695,6 +9823,7 @@ export interface components {
             citations?: components["schemas"]["Citation"][];
             answerSegments?: components["schemas"]["AnswerSegment"][];
             suggestions?: components["schemas"]["ChatSuggestion"][];
+            blocks?: components["schemas"]["ReplyBlock"][];
             ownership?: {
                 /** @enum {string} */
                 state: "ai_owned" | "human_owned";
@@ -8703,7 +9832,7 @@ export interface components {
             debug?: components["schemas"]["AssistantChatDebug"];
         };
         AssistantChatResponse: components["schemas"]["ChatResponse"] | components["schemas"]["ChatBootstrapResponse"];
-        /** @description `message` is required unless `startConversation` is true; bootstrap requests cannot include `conversationId`. */
+        /** @description `message` is required unless `startConversation` is true or `imageIds` is present; bootstrap requests cannot include `conversationId`. `imageIds` needs `agentId`. */
         AssistantChatRequest: {
             /** Format: uuid */
             agentId?: string;
@@ -8712,6 +9841,8 @@ export interface components {
             /** Format: uuid */
             bootstrapGreetingId?: string;
             message?: string;
+            /** @description Images uploaded for this message, in the order they were attached; at most three, each sent once. The agent reads each image at upload, and the message runs on its text followed by those readings. */
+            imageIds?: string[];
             /** @default false */
             startConversation: boolean;
             /** @default false */
@@ -8723,12 +9854,19 @@ export interface components {
             userTimeZone?: string;
             inputMetadata?: {
                 /** @enum {string} */
-                method: "typed" | "suggestion_click" | "intent_click";
+                method: "typed" | "suggestion_click" | "intent_click" | "item_select";
                 /** Format: uuid */
                 suggestionSourceMessageId?: string;
+                suggestionId?: string;
                 intent?: {
                     skillName: string;
                     intentName?: string;
+                };
+                selection?: {
+                    /** Format: uuid */
+                    messageId: string;
+                    blockId: string;
+                    itemKey: string;
                 };
             };
             sourceContext?: {
@@ -8739,11 +9877,21 @@ export interface components {
             metadataFilter?: {
                 [key: string]: unknown;
             };
+            clientContextCapabilities?: {
+                "reply.blocks"?: {
+                    item_list?: {
+                        /** @description The layouts the client draws an item list in: `carousel`, `grid`, `list`. A layout left out reaches the client as `list`. */
+                        layouts: string[];
+                    };
+                };
+            };
             previewRoutineIds?: string[];
         };
-        /** @description `message` is required unless `startConversation` is true; bootstrap requests cannot include `conversationId`. */
+        /** @description `message` is required unless `startConversation` is true or `imageIds` is present; bootstrap requests cannot include `conversationId`. */
         PublicChatRequest: {
             message?: string;
+            /** @description Images uploaded for this message, in the order they were attached; at most three, each sent once. The agent reads each image at upload, and the message runs on its text followed by those readings. */
+            imageIds?: string[];
             /** @default false */
             stream: boolean;
             /** Format: uuid */
@@ -8768,17 +9916,30 @@ export interface components {
                     mode: "metadata" | "content" | null;
                     supportedOperations: ("metadata" | "lookup" | "summarize")[];
                 };
+                "reply.blocks"?: {
+                    item_list?: {
+                        /** @description The layouts the client draws an item list in: `carousel`, `grid`, `list`. A layout left out reaches the client as `list`. */
+                        layouts: string[];
+                    };
+                };
             };
             signedIdentity?: string;
             privacyNoticeVersion?: string;
             inputMetadata?: {
                 /** @enum {string} */
-                method: "typed" | "suggestion_click" | "intent_click";
+                method: "typed" | "suggestion_click" | "intent_click" | "item_select";
                 /** Format: uuid */
                 suggestionSourceMessageId?: string;
+                suggestionId?: string;
                 intent?: {
                     skillName: string;
                     intentName?: string;
+                };
+                selection?: {
+                    /** Format: uuid */
+                    messageId: string;
+                    blockId: string;
+                    itemKey: string;
                 };
             };
         };
@@ -8896,7 +10057,10 @@ export interface components {
             messageCount: number;
             userMessageCount: number;
             assistantMessageCount: number;
+            /** @description The words of the conversation's opening visitor message, never the readings of photos it carried. Null when no visitor message has words; see `previewPhotoCount`. */
             preview: string | null;
+            /** @description The photos of the message the preview is read from; a conversation nobody wrote a word in previews as its first photo message, with a null `preview`. */
+            previewPhotoCount: number;
             /** @description Short LLM-generated topic label refreshed alongside the rolling conversation summary. Null until the first successful regeneration; the dashboard falls back to `preview` until then. */
             title: string | null;
             ownership?: components["schemas"]["ConversationOwnership"];
@@ -9081,11 +10245,40 @@ export interface components {
         ClearAnswerFeedbackResponse: {
             cleared: boolean;
         };
+        /** @description The photos a message carries. Render `typedText` and the photos in the visitor's bubble; the readings are the agent's, not the visitor's words. */
+        VisitorImageInput: {
+            /** @description What the visitor typed, without the photo readings. Empty when they sent photos alone. */
+            typedText: string;
+            images: {
+                /**
+                 * Format: uuid
+                 * @description The image id; read the photo from the conversation's image route.
+                 */
+                id: string;
+                /** @description What the agent's chat model read in the photo, in the visitor's language; null when it could not read it. */
+                reading: string | null;
+            }[];
+        };
+        /** @description The card a visitor picked from a reply block whose `selection` is `single`. The server reads the item from the stored block; a later card that names the same message shows it as picked. */
+        ItemSelection: {
+            /**
+             * Format: uuid
+             * @description The assistant message whose reply showed the card.
+             */
+            messageId: string;
+            /** @description The block on that message. */
+            blockId: string;
+            /** @description The item's `key` in the block. */
+            itemKey: string;
+        };
         UserMessageInputMetadata: {
             /** @enum {string} */
-            method: "typed" | "suggestion_click" | "intent_click" | "routine_invocation";
+            method: "typed" | "suggestion_click" | "intent_click" | "item_select" | "routine_invocation";
             /** Format: uuid */
             suggestionSourceMessageId?: string;
+            /** @description The id of the chip clicked, such as a routine consent's `agree` or `decline`. */
+            suggestionId?: string;
+            selection?: components["schemas"]["ItemSelection"];
             intent?: {
                 skillName: string;
                 intentName?: string;
@@ -9096,6 +10289,7 @@ export interface components {
                     [key: string]: unknown;
                 };
             };
+            imageInput?: components["schemas"]["VisitorImageInput"];
         };
         /** @description Present on an assistant reply the caller cut short by speaking over it on the voice channel: how much of the reply they heard. Both counts are in the characters the channel spoke, so they do not index into `content`. `partial: false`: the reply had finished, and `content` keeps all of it. `partial: true`: the caller cut the reply off while it was still being said, so `content` keeps only the sentences they heard whole; `heardCharacterCount` follows the voice runtime's record of what it played, and `spokenCharacterCount` counts what reached the runtime. Without such a record, everything that reached the runtime counts as heard and the two counts are equal. */
         ReplyInterruption: {
@@ -9109,6 +10303,13 @@ export interface components {
             state: "pending" | "spoken" | "skipped";
             /** Format: date-time */
             spokenAt?: string;
+        };
+        /** @description Present on a message withheld after the consent that covered what it carried was withdrawn: `content` is `[redacted]`, and the message carries no answer segments, suggestions, reply blocks or photos. `at` is when the consent was withdrawn. */
+        MessageWithholding: {
+            /** @enum {string} */
+            reason: "consent_withdrawn";
+            /** Format: date-time */
+            at: string;
         };
         ChatConversationMessage: {
             /** Format: uuid */
@@ -9124,10 +10325,13 @@ export interface components {
             citations?: components["schemas"]["Citation"][];
             answerSegments?: components["schemas"]["AnswerSegment"][];
             suggestions?: components["schemas"]["ChatSuggestion"][];
+            /** @description On an assistant reply: the reply blocks it showed, read back from the message as they were sent. An item's picture stops loading once the document it came from is deleted. */
+            blocks?: components["schemas"]["ReplyBlock"][];
             answerFeedbackEntries?: components["schemas"]["AnswerFeedbackEntry"][];
             operatorDisplayName?: string;
             interruption?: components["schemas"]["ReplyInterruption"];
             speech?: components["schemas"]["OperatorReplySpeech"];
+            withheld?: components["schemas"]["MessageWithholding"];
             debug?: components["schemas"]["ChatConversationMessageDebug"];
             turnFailure?: components["schemas"]["ChatConversationTurnFailure"];
             /** @description Operator-only. On a human-agent reply, the teammate who wrote it: their display name, else their email, read from their profile now. A reply that names no teammate, or whose teammate is gone, carries its signature instead. Never returned by the public chat API. */
@@ -9147,10 +10351,13 @@ export interface components {
             citations?: components["schemas"]["Citation"][];
             answerSegments?: components["schemas"]["AnswerSegment"][];
             suggestions?: components["schemas"]["ChatSuggestion"][];
+            /** @description On an assistant reply: the reply blocks it showed, read back from the message as they were sent. An item's picture stops loading once the document it came from is deleted. */
+            blocks?: components["schemas"]["ReplyBlock"][];
             answerFeedbackEntries?: components["schemas"]["AnswerFeedbackEntry"][];
             operatorDisplayName?: string;
             interruption?: components["schemas"]["ReplyInterruption"];
             speech?: components["schemas"]["OperatorReplySpeech"];
+            withheld?: components["schemas"]["MessageWithholding"];
         };
         ConversationOwnershipResponse: {
             ownership: components["schemas"]["ConversationOwnership"];
@@ -9245,8 +10452,10 @@ export interface components {
             assistantMessageId: string | null;
             /** @description See ChatConversationSummary.title. */
             title: string | null;
-            /** @description The conversation's first-message preview. */
+            /** @description See ChatConversationSummary.preview. */
             preview: string | null;
+            /** @description See ChatConversationSummary.previewPhotoCount. */
+            previewPhotoCount: number;
         };
         RecentlyClosedInboxItemsResponse: {
             items: components["schemas"]["RecentlyClosedInboxItem"][];
@@ -9276,6 +10485,37 @@ export interface components {
         HumanReplyMessageResponse: {
             message: components["schemas"]["HumanReplyMessage"];
             ownership: components["schemas"]["ConversationOwnership"] & unknown;
+        };
+        ConversationAttribute: {
+            /** @description The attribute's name, as in `{{context.<name>}}`. */
+            name: string;
+            /** @enum {string} */
+            valueType: "string" | "json" | "enum" | "boolean" | "number" | "date";
+            /** @description The value, as `GET /api/v1/context-variables/{id}/values` returns it: an `enum` value is its option's key. Null when `redacted`. */
+            value?: unknown;
+            /** @description The option an `enum` value names, archived or not. Absent for other types, for a redacted value, and for a key no option has. */
+            option?: {
+                label: string;
+                archived: boolean;
+            };
+            /** @description True for a Private (`sensitive`) attribute: its value and option are left out, and who set it and when remain. */
+            redacted: boolean;
+            /**
+             * @description Where the value is kept: set for this conversation, the visitor's chat session, the verified customer, or the WhatsApp number the conversation is with (`whatsapp_contact`; the number itself is not returned). The most specific one wins. A value set for an agent or the workspace is a default and is not listed.
+             * @enum {string}
+             */
+            scope: "conversation" | "session" | "customer" | "whatsapp_contact";
+            /** @description The value's last writer. */
+            writtenBy: {
+                /** @enum {string} */
+                kind: "api" | "operator" | "routine" | "classifier";
+                /** @description What wrote the value: the API credential's or teammate's id for `api`, the teammate's user id for `operator` (in the Inbox, through Ray or through an operator MCP client), the version of the instructions for `classifier`. */
+                ref: string | null;
+            };
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description True when the AI fills this attribute on this conversation: the agent release the conversation runs classifies it. Resetting the conversation's value hands it back to the AI. */
+            classified: boolean;
         };
         ChatConversationDetail: {
             /** Format: uuid */
@@ -9322,6 +10562,10 @@ export interface components {
             recording?: {
                 available: boolean;
             };
+            /** @description On `getHistoryConversation` and `getLegacyHistoryConversation`, on the first page of messages: the conversation's attributes, in name order, each the value set for this conversation, its chat session or its verified customer, and who set it. Empty when none is set. An older page (`cursor`, or an `offset` above 0) leaves them out. */
+            attributes?: components["schemas"]["ConversationAttribute"][];
+            /** @description With `attributes`, on a dashboard session's read: true when the teammate holds `workspace.conversation.takeover` and so may set a Choice attribute with `setHistoryConversationAttribute` and reset any attribute that is not Private with `resetHistoryConversationAttribute`. Absent for an API credential, which writes values through the context variable values API. */
+            attributesEditable?: boolean;
         };
         ChatConversationTail: {
             messages: components["schemas"]["ChatConversationMessage"][];
@@ -9380,6 +10624,8 @@ export interface components {
         PublicConversationListResponse: {
             workspaceName: string;
             assistantBootstrapActive: boolean;
+            /** @description Whether the visitor may attach photos to a message, computed as the session response computes it: the agent's published revision has `visitorImagesEnabled` on and its chat model reads images. A chat that reloads reads it here, so it needs no new session to know. */
+            acceptsImages: boolean;
             conversations: components["schemas"]["PublicConversationSummary"][];
             total: number;
             nextCursor: string | null;
@@ -9406,7 +10652,7 @@ export interface components {
         RoutinePendingInput: {
             key: string;
             /** @enum {string} */
-            type: "text" | "number" | "boolean" | "email" | "date";
+            type: "text" | "number" | "boolean" | "email" | "date" | "item";
             required: boolean;
             description?: string;
         };
@@ -9446,6 +10692,12 @@ export interface components {
         };
         /** @description A chat turn carries the agent reply envelope core beside the answer; a bootstrap greeting (`startConversation`) has no turn and carries none. */
         AgentChannelChatResponse: components["schemas"]["AgentChannelChatTurnResponse"] | components["schemas"]["ChatBootstrapResponse"];
+        ConversationAttributeChange: {
+            /** @description The attribute as the conversation reads it now: the value just set, or after a reset the value the visitor's session, verified customer or WhatsApp number holds. Null when none of the conversation's rungs holds a value. */
+            attribute: components["schemas"]["ConversationAttribute"] | null;
+            /** @description True when a reset handed the attribute back to the AI: the conversation's agent classifies it, and a run that fills it is queued. */
+            classificationQueued: boolean;
+        };
         ContactHistorySummary: {
             /** Format: uuid */
             id: string;
@@ -9555,33 +10807,57 @@ export interface components {
             cursor: string | null;
             ownership: components["schemas"]["ConverseOwnershipState"];
         };
-        /** @description An A2A Agent Card for one agent: who it is, where its MCP endpoint is, how a caller authenticates, and one skill per exposed routine. */
+        /** @description An A2A v1.0 Agent Card for one agent: who it is, the JSON-RPC interface an A2A client sends messages to, how a caller authenticates, an `ask_agent` skill plus one skill per exposed routine, and under `capabilities.extensions` the Radioso converse extension, which names the agent's MCP endpoint and each routine's input schema. `securityRequirements` is absent while the agent accepts callers with no credential. */
         A2aAgentCard: {
-            protocolVersion: string;
             name: string;
             description: string;
-            url: string;
-            preferredTransport: string;
+            supportedInterfaces: {
+                url: string;
+                protocolBinding: string;
+                protocolVersion: string;
+            }[];
             version: string;
             documentationUrl?: string;
             capabilities: {
                 streaming: boolean;
                 pushNotifications: boolean;
-                stateTransitionHistory: boolean;
+                extendedAgentCard: boolean;
+                extensions: {
+                    uri: string;
+                    description: string;
+                    required: boolean;
+                    params: {
+                        mcp: {
+                            url: string;
+                            serverCardUrl: string;
+                        };
+                        tools: {
+                            toolName: string;
+                            description: string;
+                            inputSchema: {
+                                [key: string]: unknown;
+                            };
+                        }[];
+                    };
+                }[];
             };
-            defaultInputModes: string[];
-            defaultOutputModes: string[];
             securitySchemes: {
                 [key: string]: {
-                    /** @enum {string} */
-                    type: "http";
-                    scheme: string;
-                    description?: string;
+                    httpAuthSecurityScheme: {
+                        scheme: string;
+                        description?: string;
+                    };
                 };
             };
-            security: {
-                [key: string]: string[];
+            securityRequirements?: {
+                schemes: {
+                    [key: string]: {
+                        list: string[];
+                    };
+                };
             }[];
+            defaultInputModes: string[];
+            defaultOutputModes: string[];
             skills: {
                 id: string;
                 name: string;
@@ -9773,7 +11049,10 @@ export interface components {
             agentName: string | null;
             agentInternalName: string | null;
             channel: string | null;
+            /** @description The words the visitor typed in the message this turn answers. Readings of attached photos are never included; null when the message had no words. */
             question: string | null;
+            /** @description Photos the message this turn answers carried; 0 when it carried none. */
+            questionPhotoCount: number;
             answerPreview: string;
             skillName: string | null;
             skillOutcome: string | null;
@@ -10017,6 +11296,21 @@ export interface components {
             items: components["schemas"]["InternalUsageEvent"][];
             nextCursor: string | null;
         };
+        ContextVariableOption: {
+            /** @description What a value stores. It never changes. */
+            key: string;
+            label: string;
+            description: string | null;
+            /** @description An archived option is no longer offered or accepted as a new value; values that hold it keep it. */
+            archived: boolean;
+        };
+        ContextVariableOptionInput: {
+            /** @description What a value stores. It never changes. */
+            key: string;
+            label: string;
+            description?: string | null;
+            archived?: boolean;
+        };
         ContextVariable: {
             /** Format: uuid */
             id: string;
@@ -10025,7 +11319,9 @@ export interface components {
             name: string;
             description: string | null;
             /** @enum {string} */
-            valueType: "string" | "json";
+            valueType: "string" | "json" | "enum" | "boolean" | "number" | "date";
+            /** @description The options of an `enum` variable; null for every other type. */
+            options: components["schemas"]["ContextVariableOption"][] | null;
             /** @enum {string} */
             trustTier: "unverified" | "signed";
             /** @enum {string} */
@@ -10040,8 +11336,13 @@ export interface components {
         ContextVariableCreateRequest: {
             name: string;
             description?: string | null;
-            /** @enum {string} */
-            valueType: "string" | "json";
+            /**
+             * @description The type of every value: `string` (text), `enum` (one of `options`), `json` (any JSON), `boolean`, `number` or `date` (an ISO calendar date, no time). It cannot change while the variable has values.
+             * @enum {string}
+             */
+            valueType: "string" | "json" | "enum" | "boolean" | "number" | "date";
+            /** @description Required for `enum`, refused for other types. An update lists every existing key: archive an option instead of removing it. */
+            options?: components["schemas"]["ContextVariableOptionInput"][] | null;
             /** @enum {string} */
             trustTier: "unverified" | "signed";
             /** @enum {string} */
@@ -10052,8 +11353,13 @@ export interface components {
         ContextVariableUpdateRequest: {
             name?: string;
             description?: string | null;
-            /** @enum {string} */
-            valueType?: "string" | "json";
+            /**
+             * @description The type of every value: `string` (text), `enum` (one of `options`), `json` (any JSON), `boolean`, `number` or `date` (an ISO calendar date, no time). It cannot change while the variable has values.
+             * @enum {string}
+             */
+            valueType?: "string" | "json" | "enum" | "boolean" | "number" | "date";
+            /** @description Required for `enum`, refused for other types. An update lists every existing key: archive an option instead of removing it. */
+            options?: components["schemas"]["ContextVariableOptionInput"][] | null;
             /** @enum {string} */
             trustTier?: "unverified" | "signed";
             /** @enum {string} */
@@ -10075,7 +11381,7 @@ export interface components {
             /** Format: uuid */
             variableId: string;
             /** @enum {string} */
-            source: "pushed" | "browser" | "resolver" | "request";
+            source: "pushed" | "browser" | "resolver" | "request" | "classified";
             /** Format: uuid */
             resolverSkillId: string | null;
             maxAgeSeconds: number | null;
@@ -10090,8 +11396,11 @@ export interface components {
             variable?: components["schemas"]["ContextVariable"];
         };
         AgentContextVariableEnablementRequest: {
-            /** @enum {string} */
-            source: "pushed" | "browser" | "resolver";
+            /**
+             * @description Where the value comes from. `pushed`: your API writes it. `resolver`: a skill fetches it. `classified`: the AI picks one of an `enum` variable's options from the conversation after each reply, into the `conversation` scope; it never replaces a value your API or a teammate set for this visitor or conversation (`conversation`, `session`, `customer` or `whatsapp_contact` scope), and an `agent` or `workspace` value is a default that applies until the AI picks one. `classified` takes an `enum` variable that is neither `sensitive` nor `signed`, at most 8 per agent.
+             * @enum {string}
+             */
+            source: "pushed" | "browser" | "resolver" | "classified";
             /** Format: uuid */
             resolverSkillId?: string | null;
             maxAgeSeconds?: number | null;
@@ -10107,8 +11416,11 @@ export interface components {
             enablements: components["schemas"]["AgentContextVariableEnablement"][];
         };
         ContextVariableScope: {
-            /** @enum {string} */
-            type: "session" | "customer" | "agent" | "workspace";
+            /**
+             * @description Where a value is kept. A `conversation` scope id is the conversation's id. A `customer` scope id is the customer id your site verifies. A `whatsapp_contact` scope id is a WhatsApp number in international form, country code first (`+15550100101`); it is stored as its digits, and its values are read on that number's WhatsApp conversations only.
+             * @enum {string}
+             */
+            type: "conversation" | "session" | "customer" | "whatsapp_contact" | "agent" | "workspace";
             id: string;
         };
         ContextVariableValue: {
@@ -10119,14 +11431,21 @@ export interface components {
             /** Format: uuid */
             variableId: string;
             scope: components["schemas"]["ContextVariableScope"];
-            /** @description Arbitrary JSON value. The HTTP API rejects values above the serialized size limit. */
+            /** @description A value of the variable's type: a string for `string`, the key of an active option for `enum`, any JSON for `json`, `true` or `false` for `boolean`, a finite number for `number`, and an ISO calendar date such as `2026-11-24` for `date`. The HTTP API rejects values above the serialized size limit. */
             data?: unknown;
             /** Format: date-time */
             lastModified: string;
+            /** @description The last writer of the value. */
+            writtenBy: {
+                /** @enum {string} */
+                kind: "api" | "operator" | "routine" | "classifier";
+                /** @description What wrote the value: for `api`, the API credential's id, or the teammate's user id for a dashboard session. */
+                ref: string | null;
+            };
         };
         ContextVariableValueUpsertRequest: {
             scope: components["schemas"]["ContextVariableScope"];
-            /** @description Arbitrary JSON value. The HTTP API rejects values above the serialized size limit. */
+            /** @description A value of the variable's type: a string for `string`, the key of an active option for `enum`, any JSON for `json`, `true` or `false` for `boolean`, a finite number for `number`, and an ISO calendar date such as `2026-11-24` for `date`. The HTTP API rejects values above the serialized size limit. */
             data?: unknown;
         };
         ContextVariableValueDeleteRequest: {
@@ -10217,6 +11536,88 @@ export interface components {
          *     data: {"suggestedName":"Acme Support","sourceUrl":"https://acme.example.com","pagesAnalyzed":[]}
          */
         AgentWizardAnalysisStream: string;
+        /** @description The agent's purpose in plain language, in any language. The suggestions are written in the language it is detected to be in. */
+        StarterPackDraftRequest: {
+            purpose: string;
+        };
+        StarterPackDraftResponse: {
+            /** @description The detected language label, such as German, or null when it could not be detected and the suggestions mirror the purpose's language. */
+            outputLanguage: string | null;
+            /** @description One to 6 directives and exactly one routine. Nothing is saved. */
+            items: ({
+                /** @description Identifies the suggestion within one draft; send it back unchanged when applying. */
+                itemKey: string;
+                /** @enum {string} */
+                kind: "directive";
+                directive: components["schemas"]["AuthoredDirectiveCreateRequest"];
+                /**
+                 * @description name_exists when the agent already has a directive or routine with this name. Applying a pack that includes it is refused with 409 starter_pack_name_conflict; nothing existing is ever overwritten.
+                 * @enum {string|null}
+                 */
+                conflict: "name_exists" | null;
+            } | {
+                /** @description Identifies the suggestion within one draft; send it back unchanged when applying. */
+                itemKey: string;
+                /** @enum {string} */
+                kind: "routine";
+                routine: components["schemas"]["RoutineDefinitionCreateRequest"];
+                /** @description The plain-language procedure the routine definition was drafted from. */
+                procedure: string;
+                validation: components["schemas"]["RoutineValidationResult"];
+                /**
+                 * @description name_exists when the agent already has a directive or routine with this name. Applying a pack that includes it is refused with 409 starter_pack_name_conflict; nothing existing is ever overwritten.
+                 * @enum {string|null}
+                 */
+                conflict: "name_exists" | null;
+            })[];
+        };
+        StarterPackApplyRequest: {
+            /** @description Client-chosen key for this apply. Sending the same key with the same items returns the first result instead of creating anything again; the same key with different items is refused. */
+            idempotencyKey: string;
+            /** @description Only the items the user selected, possibly edited: at most 6 directives and one routine, with unique item keys and directive names. A draft's directive item sends its itemKey, kind, and directive; a draft's routine item sends its itemKey, kind, and routine, without procedure, validation, or conflict. */
+            items: ({
+                /** @description Identifies the suggestion within one draft; send it back unchanged when applying. */
+                itemKey: string;
+                /** @enum {string} */
+                kind: "directive";
+                directive: components["schemas"]["AuthoredDirectiveCreateRequest"];
+            } | {
+                /** @description Identifies the suggestion within one draft; send it back unchanged when applying. */
+                itemKey: string;
+                /** @enum {string} */
+                kind: "routine";
+                routine: components["schemas"]["RoutineDefinitionCreateRequest"];
+            })[];
+        };
+        /** @description Created items with their ids. Each directive item includes its advisory coherence verdict; a conflict's directiveId names the directive it conflicts with, including one created by the same apply. The routine item includes its validation, as the routine create endpoint returns it: a routine that is not ok is saved, and publishing the agent's draft is refused until it is fixed or disabled. */
+        StarterPackApplyResponse: {
+            applyId: string;
+            items: ({
+                itemKey: string;
+                /** @enum {string} */
+                kind: "directive";
+                id: string;
+                name: string;
+                coherence: {
+                    coherent: boolean;
+                    conflicts: {
+                        directiveId?: string;
+                        directiveName: string;
+                        reason: string;
+                    }[];
+                    rationale: string;
+                };
+            } | {
+                itemKey: string;
+                /** @enum {string} */
+                kind: "routine";
+                id: string;
+                name: string;
+                validation: components["schemas"]["RoutineValidationResult"];
+            })[];
+            /** @description True when this request repeated an earlier one with the same key; nothing new was created. */
+            replayed: boolean;
+        };
         AudiencePulseGrounding: {
             grounded: number;
             degraded: number;
@@ -10283,10 +11684,34 @@ export interface components {
             conversationId: string;
             /** Format: uuid */
             messageId: string;
+            /** @description The words the visitor typed. For a message with photos, never the readings of them; empty when they sent photos alone. */
             question: string;
+            /** @description The photos the question's message carried; 0 when it carried none. */
+            questionPhotoCount: number;
             occurrenceCount: number;
             answerCoverage?: components["schemas"]["AnswerCoverage"];
             answerStatus?: components["schemas"]["AudiencePulseAnswerStatus"];
+        };
+        AudiencePulseTopicQuestion: {
+            /** Format: uuid */
+            conversationId: string;
+            /** Format: uuid */
+            messageId: string;
+            /** @description The words the visitor typed. For a message with photos, never the readings of them; empty when they sent photos alone. */
+            question: string;
+            /** @description The photos the question's message carried; 0 when it carried none. */
+            questionPhotoCount: number;
+            /** Format: date-time */
+            askedAt: string;
+            answerStatus: components["schemas"]["AudiencePulseAnswerStatus"];
+        };
+        AudiencePulseTopicQuestionPage: {
+            /** @description The topic's questions on this page, the newest first. A question its conversation no longer shows to a report is left out, so a page can hold fewer than `limit`, or none. */
+            questions: components["schemas"]["AudiencePulseTopicQuestion"][];
+            /** @description The topic's members in the census run the saved report renders. A deleted question leaves the topic; one left out of a page still counts. */
+            total: number;
+            /** @description The `offset` of the next page, past every member this page covered; null after the last member. */
+            nextOffset: number | null;
         };
         AudiencePulseEvidenceAnchorRequest: {
             /** Format: uuid */
@@ -10301,7 +11726,10 @@ export interface components {
             role: "user";
             /** @enum {string} */
             source: "customer";
+            /** @description The words the visitor typed. For a message with photos, never the readings of them; empty when they sent photos alone. */
             content: string;
+            /** @description The photos the message carried; 0 when it carried none. */
+            photoCount: number;
             /** Format: date-time */
             createdAt: string;
         };
@@ -10342,10 +11770,71 @@ export interface components {
             answers: components["schemas"]["AudiencePulseAnswerSummary"];
             evidence: components["schemas"]["AudiencePulseEvidence"][];
         };
+        /** @description A document drafted from the topic. It disappears with the document. */
+        AudiencePulseTopicDraft: {
+            /** Format: uuid */
+            documentId: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
         AudiencePulseContentGap: {
             themeId: string;
             eligibleEvidenceCount: number;
             distinctConversationCount: number;
+            /** @description When an operator marked the topic "not for us", read at request time. A dismissal changes no count; null while the topic is in the queue. */
+            dismissedAt: string | null;
+            /** @description The newest document drafted from the topic that still exists, read at request time. */
+            latestDraft: components["schemas"]["AudiencePulseTopicDraft"] | null;
+        };
+        AudiencePulseAnswerTally: {
+            questionCount: number;
+            answers: components["schemas"]["AudiencePulseAnswerSummary"];
+            contentGapEligibleCount: number;
+        };
+        AudiencePulseReportTotals: {
+            /** @description Every eligible question in the period; equals coverage.populationSize. */
+            questionCount: number;
+            /** @description Distinct conversations with at least one eligible question. */
+            conversationCount: number;
+            answers: components["schemas"]["AudiencePulseAnswerSummary"];
+            /** @description Questions with no answer in the workspace's content. */
+            contentGapEligibleCount: number;
+            unclassified: components["schemas"]["AudiencePulseAnswerTally"] & unknown;
+        };
+        AudiencePulseDailyVolume: {
+            /**
+             * Format: date
+             * @description A UTC calendar day.
+             */
+            day: string;
+            questionCount: number;
+            conversationCount: number;
+            answeredCount: number;
+            contentGapEligibleCount: number;
+        };
+        /** @description The 30 days immediately before the report's period, counted by the same rule. */
+        AudiencePulsePreviousPeriod: {
+            period: {
+                /** Format: date-time */
+                start: string;
+                /** Format: date-time */
+                end: string;
+            };
+            questionCount: number;
+            conversationCount: number;
+            answeredCount: number;
+            contentGapEligibleCount: number;
+        };
+        AudiencePulseChannelVolume: {
+            /** @description The conversation's source channel; null when it records none. */
+            channel: string | null;
+            questionCount: number;
+            answeredCount: number;
+            contentGapEligibleCount: number;
+        };
+        AudiencePulseTopicDraftLinkRequest: {
+            /** Format: uuid */
+            documentId: string;
         };
         AudiencePulseDissolvedTopic: {
             id: string;
@@ -10386,6 +11875,15 @@ export interface components {
             contentGaps: components["schemas"]["AudiencePulseContentGap"][];
             recommendations: components["schemas"]["AudiencePulseRecommendation"][];
             caveats: string[];
+            totals?: components["schemas"]["AudiencePulseReportTotals"];
+            /** @description One entry per UTC day the period touches, zero-filled and ascending. */
+            dailyVolume?: components["schemas"]["AudiencePulseDailyVolume"][];
+            /** @description Null when the 30 days before the period had no eligible question. */
+            previousPeriod?: components["schemas"]["AudiencePulsePreviousPeriod"] | null;
+            /** @description By the conversation's source channel, the largest first. */
+            channels?: components["schemas"]["AudiencePulseChannelVolume"][];
+            /** @description generatedAt of the earlier report each topic's previousMemberCount and previousShare come from. */
+            previousGeneratedAt?: string | null;
         };
         AudiencePulseReadResponse: {
             /** @enum {string} */
@@ -10421,6 +11919,166 @@ export interface components {
         AudiencePulseRefreshStatusResponse: {
             pending: boolean;
         };
+        /** @description A sanitised copy of one saved Audience Pulse report: counts, audited topic titles and at most one audited summary. It carries no visitor text, no evidence, no recommendations and no conversation identifiers. */
+        AudiencePulseShareSnapshot: {
+            /** @enum {number} */
+            version: 1;
+            brand: {
+                name: string;
+                hasLogo: boolean;
+            } | null;
+            period: {
+                /** Format: date-time */
+                start: string;
+                /** Format: date-time */
+                end: string;
+            };
+            /** Format: date-time */
+            generatedAt: string;
+            isFirstCensus: boolean;
+            coverage: {
+                populationSize: number;
+                sampleSize: number;
+                sampled: boolean;
+                facetReadyQuestionCount: number;
+            };
+            unclassifiedQuestionCount: number;
+            weeklyVolume: {
+                /** Format: date-time */
+                weekStart: string;
+                visitorQuestionCount: number;
+                conversationCount: number;
+            }[];
+            summary?: string;
+            themes: {
+                id: string;
+                title: string;
+                memberCount: number;
+                previousMemberCount: number | null;
+                previousShare: number | null;
+                transition: {
+                    /** @enum {string} */
+                    kind: "survived" | "split" | "merged" | "emerged" | "dissolved";
+                    viaCentroidFallback: boolean;
+                } | null;
+                share: number;
+                distinctQuestionCount: number;
+                weeklyPulse: {
+                    /** Format: date-time */
+                    weekStart: string;
+                    count: number;
+                }[];
+                grounding: {
+                    grounded: number;
+                    degraded: number;
+                    noSupport: number;
+                    unknown: number;
+                    contentGapEligible: number;
+                };
+                answers: {
+                    answered: number;
+                    partial: number;
+                    unanswered: number;
+                    unclear: number;
+                    outOfScope: number;
+                    notAssessed: number;
+                };
+            }[];
+            contentGaps: {
+                themeId: string;
+                eligibleEvidenceCount: number;
+                distinctConversationCount: number;
+            }[];
+            totals?: {
+                questionCount: number;
+                answers: {
+                    answered: number;
+                    partial: number;
+                    unanswered: number;
+                    unclear: number;
+                    outOfScope: number;
+                    notAssessed: number;
+                };
+                contentGapEligibleCount: number;
+                conversationCount: number;
+                unclassified: {
+                    questionCount: number;
+                    answers: {
+                        answered: number;
+                        partial: number;
+                        unanswered: number;
+                        unclear: number;
+                        outOfScope: number;
+                        notAssessed: number;
+                    };
+                    contentGapEligibleCount: number;
+                };
+            };
+            dailyVolume?: {
+                /** Format: date */
+                day: string;
+                questionCount: number;
+                conversationCount: number;
+                answeredCount: number;
+                contentGapEligibleCount: number;
+            }[];
+            previousPeriod?: {
+                period: {
+                    /** Format: date-time */
+                    start: string;
+                    /** Format: date-time */
+                    end: string;
+                };
+                questionCount: number;
+                conversationCount: number;
+                answeredCount: number;
+                contentGapEligibleCount: number;
+            } | null;
+            channels?: {
+                channel: string | null;
+                questionCount: number;
+                answeredCount: number;
+                contentGapEligibleCount: number;
+            }[];
+            previousGeneratedAt?: string | null;
+        };
+        AudiencePulseShareSummary: {
+            /** Format: uuid */
+            id: string;
+            tokenHint: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            viewCount: number;
+            lastViewedAt: string | null;
+            reportPeriod: {
+                /** Format: date-time */
+                start: string;
+                /** Format: date-time */
+                end: string;
+            };
+            /** Format: date-time */
+            reportGeneratedAt: string;
+            summaryIncluded: boolean;
+        };
+        AudiencePulseShareCreateRequest: {
+            expiresInDays?: 7 | 30 | 90;
+        };
+        AudiencePulseShareCreateResponse: {
+            token: string;
+            share: components["schemas"]["AudiencePulseShareSummary"];
+        };
+        AudiencePulseShareListResponse: {
+            shares: components["schemas"]["AudiencePulseShareSummary"][];
+        };
+        AudiencePulsePublicShareResponse: {
+            /** Format: date-time */
+            sharedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            report: components["schemas"]["AudiencePulseShareSnapshot"];
+        };
         /** @enum {string} */
         WorkspaceInvalidationKind: "document.status_changed" | "crawl.status_changed" | "crawl.progress" | "conversation.created" | "conversation.turn_committed" | "conversation.contact_delivery_changed" | "conversation.ownership_changed" | "conversation.deleted" | "search.created" | "hitl.decision_created" | "hitl.decision_resolved" | "quality.feedback_changed" | "quality.triage_changed";
         WorkspaceEventReadyData: {
@@ -10449,6 +12107,114 @@ export interface components {
          *     data: {"protocolVersion":1}
          */
         WorkspaceEventStream: string;
+        ApiConnection: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            baseUrl: string;
+            /** @enum {string} */
+            authScheme: "none" | "bearer" | "header" | "basic";
+            authHeaderName: string | null;
+            /** @description The credential's last four characters behind asterisks; null when the connection has none. The credential itself is never returned. */
+            credentialMask: string | null;
+            defaultHeaders: {
+                [key: string]: string;
+            };
+            createdAt: string;
+            updatedAt: string;
+        };
+        ApiConnectionCreateRequest: {
+            name: string;
+            /** @description https base URL every request's path is appended to; no query or fragment. */
+            baseUrl: string;
+            /**
+             * @default none
+             * @enum {string}
+             */
+            authScheme: "none" | "bearer" | "header" | "basic";
+            /** @description The header the credential is sent in; required for the header scheme. */
+            authHeaderName?: string;
+            /** @description Write-only. A bearer token, a header value, or username:password for basic; required unless the scheme is none. */
+            credential?: string;
+            /** @default {} */
+            defaultHeaders: {
+                [key: string]: string;
+            };
+        };
+        ApiConnectionUpdateRequest: {
+            name?: string;
+            baseUrl?: string;
+            /** @enum {string} */
+            authScheme?: "none" | "bearer" | "header" | "basic";
+            authHeaderName?: string | null;
+            /** @description Write-only. Omit to keep the stored credential; required when the update changes the base URL's origin, the auth scheme or the auth header name. */
+            credential?: string;
+            defaultHeaders?: {
+                [key: string]: string;
+            };
+        };
+        ApiRequestOutput: {
+            path: string;
+            /** @enum {string} */
+            type: "text" | "number" | "boolean" | "date" | "email";
+            description?: string;
+            /** @default false */
+            required: boolean;
+        } | {
+            path: string;
+            /** @enum {string} */
+            type: "list";
+            description?: string;
+            /** @default false */
+            required: boolean;
+            /** @default 10 */
+            maxItems: number;
+            fields: {
+                [key: string]: {
+                    path: string;
+                    /** @enum {string} */
+                    type: "text" | "number" | "boolean" | "date" | "email";
+                    description?: string;
+                    /** @enum {string} */
+                    role?: "key" | "title" | "subtitle" | "image" | "link";
+                };
+            };
+        };
+        ApiRequestTestRequest: {
+            /** @enum {string} */
+            method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+            /** @description Path appended to the base URL; a {param} placeholder takes the param's value. */
+            path: string;
+            /** @default {} */
+            boundParams: {
+                [key: string]: unknown;
+            };
+            /** @default {} */
+            exposedSampleValues: {
+                [key: string]: unknown;
+            };
+            /** @default {} */
+            outputs: {
+                [key: string]: components["schemas"]["ApiRequestOutput"];
+            };
+        };
+        ApiRequestTestResult: {
+            httpStatus: number | null;
+            durationMs: number;
+            /** @enum {string} */
+            outcome: "completed" | "not_found" | "rejected" | "missing_input" | "invalid_input" | "unverified" | "failed";
+            /** @enum {string} */
+            reason?: "response_mismatch" | "outputs_too_large" | "non_json_response" | "timeout" | "network" | "upstream_error" | "auth_rejected" | "rate_limited" | "redirect_refused" | "connection_not_found" | "blocked" | "response_too_large" | "credential_unavailable" | "skill_not_found" | "invalid_config" | "context_missing";
+            /** @description The declared outputs projected to their types: what a routine step would get. */
+            outputs: {
+                [key: string]: unknown;
+            };
+            /** @description Required outputs the response left absent. */
+            mismatches: string[];
+            /** @description The parsed JSON body cut down to 16 KB; null when empty or not JSON. */
+            body?: unknown;
+            bodyTruncated: boolean;
+        };
         /** @description Where the agent's voice runtime stands. */
         AgentVoiceConnection: {
             /**
@@ -10481,6 +12247,8 @@ export interface components {
                 /** @enum {string} */
                 region: "us" | "eu" | "in" | "sg";
             } | null;
+            /** @description The agent's `voice.enabled` as stored after the request: whether pages may start calls with it. A client that saves the whole `voice` block sends this value. */
+            enabled: boolean;
         };
         /** @description Where the agent's voice runtime stands after Disconnect. */
         AgentVoiceDisconnection: components["schemas"]["AgentVoiceConnection"] & {
@@ -10723,18 +12491,677 @@ export interface components {
         EnableEmailDirectReceivingRequest: {
             confirmation: string;
         };
-        /** @description One identity a data subject is known by on one channel. `web_visitor`: a visitor record, keyed by its id. `email_address`: an email sender, keyed by the lowercased address. `slack_user`: a Slack member, keyed by the Slack workspace id and the member id. */
+        NotificationDelivery: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Null when the notice names no agent, or its agent was deleted.
+             */
+            agentId: string | null;
+            /**
+             * Format: uuid
+             * @description The conversation that raised the notice.
+             */
+            conversationId: string;
+            /**
+             * @description What raised the notice: a contact request, an approval, or a routine ending's hand-off or completion.
+             * @enum {string}
+             */
+            kind: "contact_request" | "approval" | "handoff" | "completion";
+            /** @description The normalized address the notice was meant for. */
+            recipientEmail: string;
+            /**
+             * @description `sent`: the mail provider accepted it. `skipped_unconfirmed`: the address has not confirmed. `skipped_revoked`: its owner stopped notifications. `skipped_suppressed`: an earlier mail bounced or was reported as spam. `skipped_cap`: a daily or per-conversation limit stopped it. `not_dispatched`: the deployment records mail without sending it. `failed`: the mail was attempted and did not go out, or the address's state could not be read.
+             * @enum {string}
+             */
+            outcome: "sent" | "skipped_unconfirmed" | "skipped_revoked" | "skipped_suppressed" | "skipped_cap" | "not_dispatched" | "failed";
+            /**
+             * Format: date-time
+             * @description When the notice was first handled.
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When its latest attempt settled.
+             */
+            updatedAt: string;
+        };
+        NotificationDeliveryPage: {
+            items: components["schemas"]["NotificationDelivery"][];
+            /** @description Pass back as `cursor` for the next page; null on the last one. */
+            nextCursor: string | null;
+        };
+        ConversationStartedEvent: {
+            /**
+             * Format: uuid
+             * @description The event's id: stable, and the key a delivery or a poller deduplicates on.
+             */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "conversation.started";
+            /**
+             * @description The version of this type's `data` schema the event was written with.
+             * @enum {number}
+             */
+            version: 1;
+            /**
+             * Format: date-time
+             * @description When the change the event records happened.
+             */
+            occurredAt: string;
+            /** Format: uuid */
+            workspaceId: string;
+            data: {
+                /** Format: uuid */
+                conversationId: string;
+                /**
+                 * Format: uuid
+                 * @description The agent the conversation was with when the event was recorded.
+                 */
+                agentId: string | null;
+                /** @description The channel the conversation arrived on, as history's `sourceChannel` names it. */
+                channel: string | null;
+                /**
+                 * @description `human` for a person, `agent` for software calling the agent.
+                 * @enum {string}
+                 */
+                callerKind: "human" | "agent";
+                /**
+                 * Format: uuid
+                 * @description The visitor the conversation belonged to when the event was recorded, when the channel identifies one.
+                 */
+                visitorId: string | null;
+            };
+        };
+        ContactRequestCreatedEvent: {
+            /**
+             * Format: uuid
+             * @description The event's id: stable, and the key a delivery or a poller deduplicates on.
+             */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "contact_request.created";
+            /**
+             * @description The version of this type's `data` schema the event was written with.
+             * @enum {number}
+             */
+            version: 1;
+            /**
+             * Format: date-time
+             * @description When the change the event records happened.
+             */
+            occurredAt: string;
+            /** Format: uuid */
+            workspaceId: string;
+            data: {
+                /** Format: uuid */
+                conversationId: string;
+                /**
+                 * Format: uuid
+                 * @description The agent the conversation was with when the event was recorded.
+                 */
+                agentId: string | null;
+                /** @description The channel the conversation arrived on, as history's `sourceChannel` names it. */
+                channel: string | null;
+                /**
+                 * @description `human` for a person, `agent` for software calling the agent.
+                 * @enum {string}
+                 */
+                callerKind: "human" | "agent";
+                /**
+                 * Format: uuid
+                 * @description The visitor the conversation belonged to when the event was recorded, when the channel identifies one.
+                 */
+                visitorId: string | null;
+                /**
+                 * Format: uuid
+                 * @description The queued contact request's stable id. Read the conversation it came from with `GET /api/v1/history/chat/{conversationId}`.
+                 */
+                contactRequestId: string;
+                /** @description Values keyed by slot key, as they left the conversation: a sensitive slot's value reads `[redacted]`. */
+                values: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        HandoffRequestedEvent: {
+            /**
+             * Format: uuid
+             * @description The event's id: stable, and the key a delivery or a poller deduplicates on.
+             */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "handoff.requested";
+            /**
+             * @description The version of this type's `data` schema the event was written with.
+             * @enum {number}
+             */
+            version: 1;
+            /**
+             * Format: date-time
+             * @description When the change the event records happened.
+             */
+            occurredAt: string;
+            /** Format: uuid */
+            workspaceId: string;
+            data: {
+                /** Format: uuid */
+                conversationId: string;
+                /**
+                 * Format: uuid
+                 * @description The agent the conversation was with when the event was recorded.
+                 */
+                agentId: string | null;
+                /** @description The channel the conversation arrived on, as history's `sourceChannel` names it. */
+                channel: string | null;
+                /**
+                 * @description `human` for a person, `agent` for software calling the agent.
+                 * @enum {string}
+                 */
+                callerKind: "human" | "agent";
+                /**
+                 * Format: uuid
+                 * @description The visitor the conversation belonged to when the event was recorded, when the channel identifies one.
+                 */
+                visitorId: string | null;
+                /**
+                 * @description Why the conversation went to a person, as a handoff reason code.
+                 * @enum {string}
+                 */
+                reason: "routine_handoff" | "routine_stuck" | "routine_consent_declined" | "retrieval_miss" | "operator_takeover" | "operator_only_mailbox" | "generation_budget" | "review_unavailable" | "policy_changed";
+            };
+        };
+        RoutineCompletedEvent: {
+            /**
+             * Format: uuid
+             * @description The event's id: stable, and the key a delivery or a poller deduplicates on.
+             */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "routine.completed";
+            /**
+             * @description The version of this type's `data` schema the event was written with.
+             * @enum {number}
+             */
+            version: 1;
+            /**
+             * Format: date-time
+             * @description When the change the event records happened.
+             */
+            occurredAt: string;
+            /** Format: uuid */
+            workspaceId: string;
+            data: {
+                /** Format: uuid */
+                conversationId: string;
+                /**
+                 * Format: uuid
+                 * @description The agent the conversation was with when the event was recorded.
+                 */
+                agentId: string | null;
+                /** @description The channel the conversation arrived on, as history's `sourceChannel` names it. */
+                channel: string | null;
+                /**
+                 * @description `human` for a person, `agent` for software calling the agent.
+                 * @enum {string}
+                 */
+                callerKind: "human" | "agent";
+                /**
+                 * Format: uuid
+                 * @description The visitor the conversation belonged to when the event was recorded, when the channel identifies one.
+                 */
+                visitorId: string | null;
+                routineId: string;
+                /** @description The routine run. A visitor's later correction to the run's values records the run again under the same id. */
+                executionId: string | null;
+                /**
+                 * @description How the run ended: at an authored `complete`, `handoff` or `action` ending, `stuck` past its re-ask limit, or `consent_declined`.
+                 * @enum {string}
+                 */
+                outcome: "complete" | "handoff" | "action" | "stuck" | "consent_declined";
+                /** @description Values keyed by slot key, as they left the conversation: a sensitive slot's value reads `[redacted]`. */
+                values: {
+                    [key: string]: unknown;
+                };
+                /** @description The keys in `values` that are sensitive, whose values are masked. */
+                sensitiveSlotKeys: string[];
+            };
+        };
+        DecisionPendingEvent: {
+            /**
+             * Format: uuid
+             * @description The event's id: stable, and the key a delivery or a poller deduplicates on.
+             */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "decision.pending";
+            /**
+             * @description The version of this type's `data` schema the event was written with.
+             * @enum {number}
+             */
+            version: 1;
+            /**
+             * Format: date-time
+             * @description When the change the event records happened.
+             */
+            occurredAt: string;
+            /** Format: uuid */
+            workspaceId: string;
+            data: {
+                /** Format: uuid */
+                conversationId: string;
+                /**
+                 * Format: uuid
+                 * @description The agent the conversation was with when the event was recorded.
+                 */
+                agentId: string | null;
+                /** @description The channel the conversation arrived on, as history's `sourceChannel` names it. */
+                channel: string | null;
+                /**
+                 * @description `human` for a person, `agent` for software calling the agent.
+                 * @enum {string}
+                 */
+                callerKind: "human" | "agent";
+                /**
+                 * Format: uuid
+                 * @description The visitor the conversation belonged to when the event was recorded, when the channel identifies one.
+                 */
+                visitorId: string | null;
+                decisionHandle: string;
+                routineId: string;
+                stepId: string;
+                /** @description The reason the routine's author wrote on the decision step. */
+                reason: string | null;
+                options: {
+                    id: string;
+                    label: string;
+                }[];
+                /** Format: date-time */
+                deadline: string | null;
+            };
+        };
+        ContextValueChangedEvent: {
+            /**
+             * Format: uuid
+             * @description The event's id: stable, and the key a delivery or a poller deduplicates on.
+             */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "context_value.changed";
+            /**
+             * @description The version of this type's `data` schema the event was written with.
+             * @enum {number}
+             */
+            version: 1;
+            /**
+             * Format: date-time
+             * @description When the change the event records happened.
+             */
+            occurredAt: string;
+            /** Format: uuid */
+            workspaceId: string;
+            data: {
+                /** Format: uuid */
+                conversationId: string;
+                /**
+                 * Format: uuid
+                 * @description The agent the conversation was with when the event was recorded.
+                 */
+                agentId: string | null;
+                /** @description The channel the conversation arrived on, as history's `sourceChannel` names it. */
+                channel: string | null;
+                /**
+                 * @description `human` for a person, `agent` for software calling the agent.
+                 * @enum {string}
+                 */
+                callerKind: "human" | "agent";
+                /**
+                 * Format: uuid
+                 * @description The visitor the conversation belonged to when the event was recorded, when the channel identifies one.
+                 */
+                visitorId: string | null;
+                /**
+                 * Format: uuid
+                 * @description The attribute's id, as `GET /api/v1/context-variables` lists it. It stays the same when the attribute is renamed.
+                 */
+                variableId: string;
+                /** @description The attribute's name when the value changed, as `GET /api/v1/context-variables` lists it. */
+                variable: string;
+                /**
+                 * @description The attribute's type. A Choice attribute is `enum`, and its value is an option's key.
+                 * @enum {string}
+                 */
+                valueType: "string" | "json" | "enum" | "boolean" | "number" | "date";
+                /**
+                 * @description Where the value is kept: `conversation` for the conversation's own value; `customer` (a verified customer) or `whatsapp_contact` (a WhatsApp number) for a value a routine saved in this conversation for the person it is with. The person's id or number is never sent.
+                 * @enum {string}
+                 */
+                scope: "conversation" | "customer" | "whatsapp_contact";
+                /** @description The value as stored now: an option key for `enum`, text for `string`, any JSON for `json`, `true` or `false` for `boolean`, a number for `number`, and an ISO calendar date (`2026-11-24`) for `date`. Null when the value was cleared, and always null for a Private attribute. */
+                value: unknown;
+                /** @description True for a Private attribute, whose value is never sent, whether it was set or cleared. Making an attribute Private redacts the events it already recorded. */
+                redacted: boolean;
+                /**
+                 * @description Who changed it: `classifier` (the AI), `operator` (a teammate, in the Inbox, through Ray or through an operator MCP client), `api` (an API token or the dashboard's values API) or `routine`.
+                 * @enum {string}
+                 */
+                writtenBy: "api" | "operator" | "routine" | "classifier";
+                /** @description The routine that wrote the value when `writtenBy` is `routine`; null otherwise. */
+                routineId: string | null;
+            };
+        };
+        DocumentProcessedEvent: {
+            /**
+             * Format: uuid
+             * @description The event's id: stable, and the key a delivery or a poller deduplicates on.
+             */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "document.processed";
+            /**
+             * @description The version of this type's `data` schema the event was written with.
+             * @enum {number}
+             */
+            version: 1;
+            /**
+             * Format: date-time
+             * @description When the change the event records happened.
+             */
+            occurredAt: string;
+            /** Format: uuid */
+            workspaceId: string;
+            data: {
+                /** Format: uuid */
+                documentId: string;
+                /** @description The document revision the event is about. A changed or reprocessed document is processed again as its next revision. */
+                revision: number;
+                /** @description The document's title when the event was recorded. An uploaded file's title comes from its file name. */
+                title: string;
+                /**
+                 * @description How the content arrived, as the document's own `sourceKind`: `inline_text` for text, `uploaded_file` for a file.
+                 * @enum {string}
+                 */
+                contentKind: "inline_text" | "uploaded_file";
+                /**
+                 * @description The kind of document source the document belongs to, as the document source's `kind`: `website` for a crawled site, `connector` for a synced connector, `upload` for the workspace's uploads, `api` for an API source. Null for a document with no source.
+                 * @enum {string|null}
+                 */
+                sourceKind: "website" | "api" | "connector" | "upload" | null;
+                /**
+                 * Format: uuid
+                 * @description The document source the document belongs to. Null for a document with no source.
+                 */
+                sourceId: string | null;
+            };
+        };
+        DocumentFailedEvent: {
+            /**
+             * Format: uuid
+             * @description The event's id: stable, and the key a delivery or a poller deduplicates on.
+             */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "document.failed";
+            /**
+             * @description The version of this type's `data` schema the event was written with.
+             * @enum {number}
+             */
+            version: 1;
+            /**
+             * Format: date-time
+             * @description When the change the event records happened.
+             */
+            occurredAt: string;
+            /** Format: uuid */
+            workspaceId: string;
+            data: {
+                /** Format: uuid */
+                documentId: string;
+                /** @description The document revision the event is about. A changed or reprocessed document is processed again as its next revision. */
+                revision: number;
+                /** @description The document's title when the event was recorded. An uploaded file's title comes from its file name. */
+                title: string;
+                /**
+                 * @description How the content arrived, as the document's own `sourceKind`: `inline_text` for text, `uploaded_file` for a file.
+                 * @enum {string}
+                 */
+                contentKind: "inline_text" | "uploaded_file";
+                /**
+                 * @description The kind of document source the document belongs to, as the document source's `kind`: `website` for a crawled site, `connector` for a synced connector, `upload` for the workspace's uploads, `api` for an API source. Null for a document with no source.
+                 * @enum {string|null}
+                 */
+                sourceKind: "website" | "api" | "connector" | "upload" | null;
+                /**
+                 * Format: uuid
+                 * @description The document source the document belongs to. Null for a document with no source.
+                 */
+                sourceId: string | null;
+                /** @description Why processing failed, as an error code such as `provider_misconfigured`. Null when the failure carried no code. The failure's message is never included. */
+                failureCode: string | null;
+            };
+        };
+        WorkspaceEvent: components["schemas"]["ConversationStartedEvent"] | components["schemas"]["ContactRequestCreatedEvent"] | components["schemas"]["HandoffRequestedEvent"] | components["schemas"]["RoutineCompletedEvent"] | components["schemas"]["DecisionPendingEvent"] | components["schemas"]["ContextValueChangedEvent"] | components["schemas"]["DocumentProcessedEvent"] | components["schemas"]["DocumentFailedEvent"];
+        WorkspaceEventPage: {
+            events: components["schemas"]["WorkspaceEvent"][];
+            /** @description Pass back as `after` for the events that follow. Present on every page, empty ones included, so a client keeps its place. */
+            nextCursor: string;
+            /** @description True when more events follow `nextCursor` now. */
+            hasMore: boolean;
+        };
+        EventSubscription: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Which client registered it.
+             * @enum {string}
+             */
+            label: "zapier" | "n8n" | "custom";
+            /** @description The host events are POSTed to. The full target URL is never returned after create. */
+            targetHost: string;
+            eventTypes: ("conversation.started" | "contact_request.created" | "handoff.requested" | "routine.completed" | "decision.pending" | "context_value.changed" | "document.processed" | "document.failed")[];
+            /**
+             * @description `disabled` receives nothing more until its client subscribes the same URL again.
+             * @enum {string}
+             */
+            status: "active" | "disabled";
+            /**
+             * @description `delivery_failing` after a day of failed deliveries; `creator_revoked` once the credential or teammate that created it may no longer read its types.
+             * @enum {string|null}
+             */
+            disabledReason: "delivery_failing" | "creator_revoked" | null;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy: {
+                /** @enum {string} */
+                kind: "service_account" | "personal_token" | "teammate";
+                /** @description The service account's or token's name, or the teammate's display name, as it reads now. Null for a teammate without a display name. */
+                label: string | null;
+            };
+            lastDelivery: {
+                /** Format: date-time */
+                at: string;
+                /** @enum {string} */
+                outcome: "delivered" | "failed";
+                /** @description The target's HTTP status, or null when no response came back (a timeout, a refused or unresolvable host). */
+                statusCode: number | null;
+            } | null;
+            /**
+             * Format: date-time
+             * @description When the current run of failed deliveries began; null while delivering.
+             */
+            failingSince: string | null;
+        };
+        EventSubscriptionCreated: {
+            subscription: components["schemas"]["EventSubscription"];
+            /** @description Verifies `X-Radioso-Signature` on every push. Returned only here; store it now. Subscribing the same URL again issues a new one. */
+            signingSecret: string;
+        };
+        CreateEventSubscriptionRequest: {
+            /** @description The https URL each event is POSTed to, without a username or password. Its host must resolve to a public address. Never returned after this response. Subscribing a URL the workspace already subscribed replaces that subscription with a new one under a new id. */
+            targetUrl: string;
+            /** @description The event types to receive. Each needs the permission that reads it from the event log. */
+            eventTypes: ("conversation.started" | "contact_request.created" | "handoff.requested" | "routine.completed" | "decision.pending" | "context_value.changed" | "document.processed" | "document.failed")[];
+            /**
+             * @description Which client registered it: `zapier`, `n8n`, or `custom`. Shown in Settings.
+             * @enum {string}
+             */
+            label: "zapier" | "n8n" | "custom";
+        };
+        EventSubscriptionList: {
+            subscriptions: components["schemas"]["EventSubscription"][];
+        };
+        EventSubscriptionResponse: {
+            subscription: components["schemas"]["EventSubscription"];
+        };
+        DocumentSourceRecrawlCadenceRequest: {
+            /**
+             * @description How often the source recrawls itself. `off` stops scheduled recrawls.
+             * @enum {string}
+             */
+            recrawlCadence: "off" | "monthly" | "weekly" | "daily";
+        };
+        DocumentSourceHeldPagesRemoved: {
+            /** Format: uuid */
+            sourceId: string;
+            removedPageCount: number;
+        };
+        DocumentSourceHeldPagesKept: {
+            /** Format: uuid */
+            sourceId: string;
+            keptPageCount: number;
+        };
+        DocumentReadingSection: {
+            /** @enum {string} */
+            kind: "text";
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "markdown";
+            markdown: string;
+        } | {
+            /** @enum {string} */
+            kind: "table";
+            /** @description Always empty: a table has no description. */
+            description: string;
+            markdown: string;
+        } | {
+            /** @enum {string} */
+            kind: "figure";
+            /** @description One sentence saying what the figure shows; empty when the reading gave none. */
+            description: string;
+            markdown: string;
+        } | {
+            /** @enum {string} */
+            kind: "picture";
+            /** Format: uuid */
+            imageId: string;
+        };
+        DocumentReading: {
+            /** Format: uuid */
+            documentId: string;
+            pages: {
+                /** @description Null for a document whose stored text has no pages; it then has exactly one entry. */
+                pageNumber: number | null;
+                sections: components["schemas"]["DocumentReadingSection"][];
+            }[];
+        };
+        /** @description One consent decision a visitor gave in a conversation (#1544): the proof, with no reply text and no field values. A record outlives its conversation. */
+        ConversationConsent: {
+            /** Format: uuid */
+            id: string;
+            /** @description The routine that asked the consent. */
+            routineId: string;
+            /** @description The consent's `key` within the routine. */
+            consentKey: string;
+            /** @description The sensitive fields the consent covered when it was decided: the values a withdrawal erases. */
+            slotKeys: string[];
+            /** @enum {string} */
+            decision: "granted" | "declined";
+            /**
+             * @description `button`: a click on one of the two choices. `reply`: an answer read from the visitor's message.
+             * @enum {string}
+             */
+            method: "button" | "reply";
+            /** @description True for a decline recorded because the visitor's replies stayed unclear after the consent was asked twice. */
+            defaulted: boolean;
+            /** @description The language of the wording the visitor was shown. */
+            locale: string;
+            /** @description The conversation's channel, such as `website_embed` or `email`. */
+            channel: string | null;
+            /** @description The immutable version of the wording shown: a hash of exactly what the visitor saw. */
+            wordingVersionId: string;
+            /** @description The wording exactly as the visitor was shown it. */
+            wording: {
+                body: string;
+                agreeLabel: string;
+                declineLabel: string;
+            };
+            /** Format: date-time */
+            decidedAt: string;
+            /**
+             * Format: date-time
+             * @description When an operator withdrew the consent; null while it stands.
+             */
+            withdrawnAt: string | null;
+        };
+        ConsentNotWithdrawableError: {
+            error: {
+                /** @enum {string} */
+                code: "consent_not_withdrawable";
+                message: string;
+                details: {
+                    /**
+                     * @description `declined`: the visitor never granted it, so nothing was collected under it. `already_withdrawn`: it was withdrawn before.
+                     * @enum {string}
+                     */
+                    reason: "declined" | "already_withdrawn";
+                    consent: components["schemas"]["ConversationConsent"];
+                };
+            };
+        };
+        ConversationConsentList: {
+            consents: components["schemas"]["ConversationConsent"][];
+        };
+        ConversationConsentWithdrawal: {
+            consent: components["schemas"]["ConversationConsent"];
+        };
+        /** @description One identity a data subject is known by on one channel. `web_visitor`: a visitor record, keyed by its id. `email_address`: an email sender, keyed by the lowercased address. `slack_user`: a Slack member, keyed by the Slack workspace id and the member id. `whatsapp_number`: a WhatsApp number, keyed by its digits, country code first. */
         DataSubjectIdentity: {
             /** @enum {string} */
-            kind: "web_visitor" | "email_address" | "slack_user";
+            kind: "web_visitor" | "email_address" | "slack_user" | "whatsapp_number";
             /** @description The identity's key, as the lookup returned it. */
             key: string;
         };
         DataSubjectIdentityCandidate: {
             identity: components["schemas"]["DataSubjectIdentity"];
-            /** @description The conversation channel the identity is on: `web`, `email` or `slack`. */
+            /** @description The conversation channel the identity is on: `web`, `email`, `slack` or `whatsapp`. */
             channel: string;
-            /** @description How the channel knows the person: a verified customer id, an address, or a Slack member id. */
+            /** @description How the channel knows the person: a verified customer id, an address, a Slack member id, or a WhatsApp number (`+15550100101`). */
             label: string;
             conversationCount: number;
             /** Format: date-time */
@@ -10766,7 +13193,7 @@ export interface components {
             /** Format: uuid */
             workspaceId: string;
             identities: components["schemas"]["DataSubjectIdentity"][];
-            /** @description Every section, keyed by name, each a list of records: `conversations` (each with its `messages`), `visitors`, `routine_values`, `routine_actions`, `conversation_summaries`, `context_values`, `email_messages`, `answer_feedback`. A section with nothing for the subject is an empty list. */
+            /** @description Every section, keyed by name, each a list of records: `conversations` (each with its `messages`), `visitors`, `routine_values`, `routine_actions`, `conversation_summaries`, `context_values`, `email_messages`, `whatsapp_contacts`, `whatsapp_messages`, `answer_feedback`. A section with nothing for the subject is an empty list. */
             sections: {
                 [key: string]: {
                     [key: string]: unknown;
@@ -10781,14 +13208,14 @@ export interface components {
             complete: boolean;
         };
         DataSubjectLookupRequest: {
-            /** @description A verified customer id, an email address, or a Slack member id. Matched exactly: an address without regard to case, the others as stored. */
+            /** @description A verified customer id, an email address, a Slack member id, or a WhatsApp number in international form. Matched exactly: an address without regard to case, a number by its digits whatever spaces, dashes or brackets it is written with, the others as stored. */
             query: string;
         };
         DataSubjectIdentitiesRequest: {
             /** @description The identities the operator confirmed belong to the data subject. */
             identities: {
                 /** @enum {string} */
-                kind: "web_visitor" | "email_address" | "slack_user";
+                kind: "web_visitor" | "email_address" | "slack_user" | "whatsapp_number";
                 /** @description The identity's key, as the lookup returned it. */
                 key: string;
             }[];
@@ -10797,12 +13224,33 @@ export interface components {
             /** @description The identities the operator confirmed belong to the data subject. */
             identities: {
                 /** @enum {string} */
-                kind: "web_visitor" | "email_address" | "slack_user";
+                kind: "web_visitor" | "email_address" | "slack_user" | "whatsapp_number";
                 /** @description The identity's key, as the lookup returned it. */
                 key: string;
             }[];
             /** @description One page of the identities' conversations, from the conversation list, for identities that reach more than 200. Every id must be one of theirs. Without it the request covers every conversation they reach. */
             conversationIds?: string[];
+        };
+        VisitorImageUploadRequest: {
+            /**
+             * Format: binary
+             * @description The image: JPEG, PNG or WebP, at most 10 MiB.
+             */
+            image: string;
+            /** @description BCP 47 tag of the language the agent writes the image's reading in. */
+            locale?: string;
+        };
+        VisitorImageUploadResponse: {
+            /**
+             * Format: uuid
+             * @description Send it in the message's `imageIds`.
+             */
+            id: string;
+            /**
+             * @description `read`: the agent's chat model described the image. `unread`: it could not; a message still carries the image, and its turn text marks it `<attached_photo index="n" status="unreadable"/>`.
+             * @enum {string}
+             */
+            readingStatus: "read" | "unread";
         };
         VoiceRecordingLeftAtVendor: {
             /** @description The voice vendor that keeps the recording, such as `elevenlabs`. */
@@ -11212,6 +13660,20 @@ export interface components {
                     answerSegments?: unknown[];
                     groundingSummary?: unknown;
                     directiveFirings?: string[];
+                    /** @description The photos a visitor's message carried; `content` is the turn text with their readings. Absent on a snapshot captured before photos were kept. */
+                    imageInput?: {
+                        /** @description What the visitor typed, without the photo readings. Empty when they sent photos alone. */
+                        typedText: string;
+                        images: {
+                            /**
+                             * Format: uuid
+                             * @description The image id; read the photo from the conversation's image route.
+                             */
+                            id: string;
+                            /** @description What the agent's chat model read in the photo, in the visitor's language; null when it could not read it. */
+                            reading: string | null;
+                        }[];
+                    };
                 }[];
                 originalInstructionBlock: string | null;
                 originalModelId: string | null;
@@ -11293,6 +13755,20 @@ export interface components {
                 answerSegments?: unknown[];
                 groundingSummary?: unknown;
                 directiveFirings?: string[];
+                /** @description The photos a visitor's message carried; `content` is the turn text with their readings. Absent on a snapshot captured before photos were kept. */
+                imageInput?: {
+                    /** @description What the visitor typed, without the photo readings. Empty when they sent photos alone. */
+                    typedText: string;
+                    images: {
+                        /**
+                         * Format: uuid
+                         * @description The image id; read the photo from the conversation's image route.
+                         */
+                        id: string;
+                        /** @description What the agent's chat model read in the photo, in the visitor's language; null when it could not read it. */
+                        reading: string | null;
+                    }[];
+                };
             }[];
             originalInstructionBlock: string | null;
             originalModelId: string | null;
@@ -11338,6 +13814,11 @@ export interface components {
             attemptId: string;
             /** Format: uuid */
             sideId: string;
+            /**
+             * Format: uuid
+             * @description The id this side's history stores the turn's message under, the id the turn's trace names it by. Absent for a message stored before messages had ids.
+             */
+            userMessageId?: string;
         } | {
             /** @enum {string} */
             type: "message_delta";
@@ -11367,6 +13848,12 @@ export interface components {
             messageId: string;
             /** @description The stored answer. It is authoritative over the message_delta text streamed before it, which the runtime's final presentation may normalize. */
             answer: string;
+            /** @description The sources the answer cites, as live chat attaches them to the same reply. Absent when it cites none. */
+            citations?: components["schemas"]["Citation"][];
+            /** @description The answer's text runs, each with the indices of the citations it rests on. Present only with citations. */
+            answerSegments?: components["schemas"]["AnswerSegment"][];
+            /** @description The reply blocks the turn presents beside its answer, such as cards built from a skill's records. Test Chat renders every block kind and layout. */
+            blocks?: components["schemas"]["ReplyBlock"][];
             turnTrace?: unknown;
         } | {
             /** @enum {string} */
@@ -11403,6 +13890,20 @@ export interface components {
             /** Format: uuid */
             attemptId: string;
         };
+        /** @description The photos a user message carries. `content` is the turn text the agent ran on: the typed text followed by one `<attached_photo>` block per photo. Show `typedText` and the photos; the readings are the agent's. */
+        TestExecutionImageInput: {
+            /** @description What was typed with the photos, without their readings. Empty for photos sent alone. */
+            typedText: string;
+            images: {
+                /**
+                 * Format: uuid
+                 * @description The image id; read the photo from the test's image route.
+                 */
+                id: string;
+                /** @description What the agent's chat model read in the photo; null when it could not read it. */
+                reading: string | null;
+            }[];
+        };
         TestExecutionSide: {
             /** Format: uuid */
             id: string;
@@ -11432,10 +13933,20 @@ export interface components {
                 /** Format: uuid */
                 messageId?: string;
                 turnTrace?: unknown;
+                /** @description The sources the answer cites, as live chat attaches them to the same reply. Absent when it cites none. */
+                citations?: components["schemas"]["Citation"][];
+                /** @description The answer's text runs, each with the indices of the citations it rests on. Present only with citations. */
+                answerSegments?: components["schemas"]["AnswerSegment"][];
                 /** Format: uuid */
                 attemptId: string;
                 /** Format: date-time */
                 createdAt: string;
+                /**
+                 * @description The operator spoke this turn on a call from Test Chat and heard its answer; absent on a typed turn.
+                 * @enum {boolean}
+                 */
+                spoken?: true;
+                imageInput?: components["schemas"]["TestExecutionImageInput"];
             }[];
         };
         StartTestExecutionRequest: {
@@ -11465,12 +13976,24 @@ export interface components {
             sides: components["schemas"]["TestExecutionSide"][];
         };
         TestExecutionMessageRequest: {
-            message: string;
             executionGeneration: number;
             /** Format: uuid */
             turnId: string;
             /** Format: uuid */
             attemptId: string;
+            /** @description The operator's IANA time zone, such as America/Los_Angeles, which Test Chat sends from the browser with every message and retry. The turn reads today, tomorrow and this weekend in it; without it, or with an unknown zone, the workspace's time zone applies, then UTC. */
+            userTimeZone?: string;
+            /** @description What the operator typed. Required unless `imageIds` is present. */
+            message?: string;
+            /** @description Photos uploaded with `POST /api/v1/assistant/images` for this agent by the same caller, in the order they were attached; at most three, each sent once. Every side runs on the message followed by what the agent read in each photo. */
+            imageIds?: string[];
+            /** @description The card the message picks: the answer that showed it (its `messageId`), the block and the item's key. Sent with the card's title as `message` and no photos. A side whose answer showed the card takes it as a pick, read from that answer's stored card, as live chat does; another side, such as the other version in a comparison, runs `message` as typed. */
+            selection?: {
+                /** Format: uuid */
+                messageId: string;
+                blockId: string;
+                itemKey: string;
+            };
         };
         TestExecutionRetryRequest: {
             executionGeneration: number;
@@ -11478,6 +14001,8 @@ export interface components {
             turnId: string;
             /** Format: uuid */
             attemptId: string;
+            /** @description The operator's IANA time zone, such as America/Los_Angeles, which Test Chat sends from the browser with every message and retry. The turn reads today, tomorrow and this weekend in it; without it, or with an unknown zone, the workspace's time zone applies, then UTC. */
+            userTimeZone?: string;
         };
         TestExecutionHistoryItem: {
             /** Format: uuid */
@@ -11563,10 +14088,20 @@ export interface components {
                     /** Format: uuid */
                     messageId?: string;
                     turnTrace?: unknown;
+                    /** @description The sources the answer cites, as live chat attaches them to the same reply. Absent when it cites none. */
+                    citations?: components["schemas"]["Citation"][];
+                    /** @description The answer's text runs, each with the indices of the citations it rests on. Present only with citations. */
+                    answerSegments?: components["schemas"]["AnswerSegment"][];
                     /** Format: uuid */
                     attemptId: string;
                     /** Format: date-time */
                     createdAt: string;
+                    /**
+                     * @description The operator spoke this turn on a call from Test Chat and heard its answer; absent on a typed turn.
+                     * @enum {boolean}
+                     */
+                    spoken?: true;
+                    imageInput?: components["schemas"]["TestExecutionImageInput"];
                 }[];
             }[];
             /** @description User messages copied in from the real conversation this test continues; 0 when it started fresh. */
@@ -11590,8 +14125,12 @@ export interface components {
         TestExecutionHistoryDetailResponse: {
             execution: components["schemas"]["TestExecutionHistoryDetail"];
         };
+        /** @description `locale` is the caller's language tag; without it the agent's default language applies, then `en`. */
+        TestChatVoiceSessionRequest: {
+            locale?: string;
+        };
         /**
-         * @description A server-sent event stream. Status payloads use the named ChatStatusEvent schema. Successful order: status(interpreting), conversation (when available), status(searching) for retrieval, status(composing), one or more chunk events, done, then optional suggestions. A cancelled event is terminal and no event follows it.
+         * @description A server-sent event stream. Status payloads use the named ChatStatusEvent schema. Successful order: status(interpreting), conversation (when available), status(searching) for retrieval, status(composing), one or more chunk events, one block event per reply block, done, then optional suggestions. A block event carries `conversationId`, `assistantMessageId` and one `block` (the ReplyBlock schema); `done.blocks` repeats them all. Blocks are sent only to a client that declared `clientContextCapabilities["reply.blocks"]`. A cancelled event is terminal and no event follows it.
          * @example event: status
          *     data: {"stage":"interpreting"}
          *
@@ -11604,7 +14143,7 @@ export interface components {
             error: "Connector not found";
         };
         /**
-         * @description A server-sent event stream. Status payloads use the named ChatStatusEvent schema. Successful order: status(interpreting), conversation (when available), status(searching) for retrieval, status(composing), one or more chunk events, done, then optional suggestions. A cancelled event is terminal and no event follows it.
+         * @description A server-sent event stream. Status payloads use the named ChatStatusEvent schema. Successful order: status(interpreting), conversation (when available), status(searching) for retrieval, status(composing), one or more chunk events, one block event per reply block, done, then optional suggestions. A block event carries `conversationId`, `assistantMessageId` and one `block` (the ReplyBlock schema); `done.blocks` repeats them all. Blocks are sent only to a client that declared `clientContextCapabilities["reply.blocks"]`. A cancelled event is terminal and no event follows it.
          * @example event: status
          *     data: {"stage":"interpreting"}
          *
@@ -12033,6 +14572,42 @@ export interface operations {
             };
             /** @description No active session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    logoutAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session ended, or none was live; the session cookie is cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The sign-out could not be completed; the session cookie is cleared in this response regardless */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The database is unavailable, so the session could not be revoked; the session cookie is cleared in this response regardless */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15807,7 +18382,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Destination is referenced by enabled routines */
+            /** @description `webhook_destination_in_use`: an enabled routine's completion export or a skill, in an agent's draft or published release, uses the destination; the message names each routine, skill and agent, and says to publish the agent when only its published release uses it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16803,6 +19378,296 @@ export interface operations {
             };
         };
     };
+    listApiConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description API connections returned */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connections: components["schemas"]["ApiConnection"][];
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    createApiConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiConnectionCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description API connection created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["ApiConnection"];
+                    };
+                };
+            };
+            /** @description Request validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Connection name already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getApiConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description API connection returned */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["ApiConnection"];
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description API connection not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteApiConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description API connection deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description API connection not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `api_connection_in_use`: a skill in an agent's draft or published version uses the connection; the message names each agent and skill */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateApiConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiConnectionUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description API connection updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["ApiConnection"];
+                    };
+                };
+            };
+            /** @description Request validation failed, or `credential_required`: the update moves the stored credential to another origin, scheme or header without a new one */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description API connection not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Connection name already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    testApiConnectionRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiRequestTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Test request settled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiRequestTestResult"];
+                };
+            };
+            /** @description Request validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description API connection not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     getAgentRevisionState: {
         parameters: {
             query?: never;
@@ -16821,6 +19686,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentRevisionState"];
+                };
+            };
+            /** @description bad_request when a path parameter is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -16843,6 +19717,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentGreetingDraft"];
+                };
+            };
+            /** @description bad_request when a path parameter is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Agent draft not found */
@@ -16880,7 +19763,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentGreetingDraftResponse"];
                 };
             };
-            /** @description bad_request when Exact words is enabled and the content fails validation */
+            /** @description bad_request when the agent id or request body is malformed, or when Exact words is enabled and the content fails validation */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16913,6 +19796,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentRevisionCandidateResponse"];
+                };
+            };
+            /** @description bad_request when the agent id or request body is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description revision_conflict when the saved draft generation changed */
@@ -16948,6 +19840,15 @@ export interface operations {
                     "application/json": components["schemas"]["AgentRevisionListResponse"];
                 };
             };
+            /** @description bad_request when a path parameter or query is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getAgentRevision: {
@@ -16969,6 +19870,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentRevisionDetailResponse"];
+                };
+            };
+            /** @description bad_request when a path parameter is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -16996,6 +19906,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentRevisionPublishResponse"];
+                };
+            };
+            /** @description bad_request when a path parameter or request body is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description revision_conflict when the revision, draft generation, pointer, or idempotency command is stale */
@@ -17161,7 +20080,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Request validation failed, or routine invocation input did not match the tool's schema */
+            /** @description Request validation failed, including `imageIds` with `routine` or `startConversation`, more than three, or one named twice; or routine invocation input did not match the tool's schema */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -17181,6 +20100,15 @@ export interface operations {
             };
             /** @description Routine tool is not in the agent's catalog; or `agent_not_published`: the agent has never been published, so it can answer nothing yet. Publishing it lifts this. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `chat_turn_superseded`: the turn was superseded by a newer message in the same conversation. `visitor_image_unavailable`: an `imageIds` entry is unknown, was uploaded by another credential or for another agent, or was already sent, or the agent no longer takes images (its `visitorImagesEnabled` was turned off, or its chat model cannot read images); nothing was sent. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17260,7 +20188,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConversationAgent"];
+                    "application/json": components["schemas"]["AgentDetail"];
                 };
             };
             /** @description Request validation failed */
@@ -18361,6 +21289,184 @@ export interface operations {
             };
         };
     };
+    draftAgentStarterPack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StarterPackDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description Suggestions returned; nothing saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterPackDraftResponse"];
+                };
+            };
+            /** @description Request validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The caller cannot manage agents */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description invalid_starter_pack_draft when the model did not return a valid pack or routine */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Starter pack drafting rate limit reached. Only a request that reaches its model calls counts against it. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description provider_misconfigured when the platform's chat model has no usable API key for this workspace (details.provider names the provider to add a key for), or llm_unavailable when the model call failed */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    applyAgentStarterPack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StarterPackApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description This idempotency key was already applied; the stored result is returned and nothing new is created */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterPackApplyResponse"];
+                };
+            };
+            /** @description Every selected item was created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterPackApplyResponse"];
+                };
+            };
+            /** @description Request validation failed, or a directive's excludes names a directive that is neither on the agent nor listed before it in the pack (details list the items). Nothing was created. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The caller cannot manage agents */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description starter_pack_name_conflict when a selected name is already used on the agent (details list the items), or idempotency_key_reused when the key was used for different items. Nothing was created. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Starter pack apply rate limit reached. A replay, or an apply refused for its names or excludes, does not count against it. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     validateAgentRoutine: {
         parameters: {
             query?: never;
@@ -18879,6 +21985,110 @@ export interface operations {
             };
         };
     };
+    switchAgentVoiceChannel: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required on writes from the dashboard session. */
+                "x-radioso-csrf": "1";
+            };
+            path: {
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description True turns voice on, connecting first when no runtime is bound; false turns it off. */
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The voice channel as switched */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentVoiceConnection"];
+                };
+            };
+            /** @description The body is not `{ "enabled": boolean }` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required; API tokens are refused, this is for dashboard sessions */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent manage permission required, or the CSRF header is missing */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `voice_vendor_key_missing`, `voice_vendor_key_unreadable`: turning voice on needs a readable stored key; `voice_connection_busy`: another change of this agent's connection is running, and this one changed nothing */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `voice_vendor_key_rejected`, `voice_vendor_key_lacks_agents_permission`: turning voice on and the vendor refused the stored key */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `voice_vendor_failed`: turning voice on needed a Connect and the vendor refused to set up the agent */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `voice_vendor_unreachable`, `voice_connection_unavailable`: turning voice on needed a Connect and the vendor, or this deployment, could not be reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     analyzeWebsiteForAgentWizard: {
         parameters: {
             query?: never;
@@ -19308,6 +22518,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The value type cannot change while the variable has values */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     listAgentContextVariables: {
@@ -19495,7 +22714,8 @@ export interface operations {
     getContextVariableValue: {
         parameters: {
             query: {
-                scopeType: "session" | "customer" | "agent" | "workspace";
+                /** @description Where a value is kept. A `conversation` scope id is the conversation's id. A `customer` scope id is the customer id your site verifies. A `whatsapp_contact` scope id is a WhatsApp number in international form, country code first (`+15550100101`); it is stored as its digits, and its values are read on that number's WhatsApp conversations only. */
+                scopeType: "conversation" | "session" | "customer" | "whatsapp_contact" | "agent" | "workspace";
                 scopeId: string;
             };
             header?: never;
@@ -19586,8 +22806,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Context variable not found */
+            /** @description Context variable, or the conversation a conversation scope names, not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The value was not written: the stored one was set by a writer this one does not replace, or the variable's type or options changed during the write */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19811,6 +23040,11 @@ export interface operations {
                             authMethod: string;
                             status: string;
                             hasCredential: boolean;
+                            /** @description Each agent whose draft or published release has a skill on the connection, once. While this is non-empty, deleting the connection answers 409. */
+                            usedByAgents: {
+                                id: string;
+                                name: string;
+                            }[];
                             createdAt: string;
                             updatedAt: string;
                         }[];
@@ -19887,6 +23121,11 @@ export interface operations {
                         authMethod: string;
                         status: string;
                         hasCredential: boolean;
+                        /** @description Each agent whose draft or published release has a skill on the connection, once. While this is non-empty, deleting the connection answers 409. */
+                        usedByAgents: {
+                            id: string;
+                            name: string;
+                        }[];
                         createdAt: string;
                         updatedAt: string;
                     };
@@ -20020,6 +23259,11 @@ export interface operations {
                         authMethod: string;
                         status: string;
                         hasCredential: boolean;
+                        /** @description Each agent whose draft or published release has a skill on the connection, once. While this is non-empty, deleting the connection answers 409. */
+                        usedByAgents: {
+                            id: string;
+                            name: string;
+                        }[];
                         createdAt: string;
                         updatedAt: string;
                     };
@@ -20082,7 +23326,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Connection is still referenced by a skill */
+            /** @description A skill in an agent's draft or published version uses the connection; the message names each agent and skill */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20126,6 +23370,11 @@ export interface operations {
                         authMethod: string;
                         status: string;
                         hasCredential: boolean;
+                        /** @description Each agent whose draft or published release has a skill on the connection, once. While this is non-empty, deleting the connection answers 409. */
+                        usedByAgents: {
+                            id: string;
+                            name: string;
+                        }[];
                         createdAt: string;
                         updatedAt: string;
                     };
@@ -20602,6 +23851,11 @@ export interface operations {
                         authMethod: string;
                         status: string;
                         hasCredential: boolean;
+                        /** @description Each agent whose draft or published release has a skill on the connection, once. While this is non-empty, deleting the connection answers 409. */
+                        usedByAgents: {
+                            id: string;
+                            name: string;
+                        }[];
                         createdAt: string;
                         updatedAt: string;
                     };
@@ -21274,7 +24528,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Customer email connection is still referenced by an email skill */
+            /** @description A skill in an agent's draft or published version uses the connection; the message names each agent and skill */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22319,6 +25573,15 @@ export interface operations {
             };
             /** @description Agent manage permission required */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `slack_installation_in_use`: a skill in an agent's draft or published version uses the installation; the message names each agent and skill */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24452,7 +27715,7 @@ export interface operations {
                     "application/json": {
                         capabilities: {
                             /** @enum {string} */
-                            id: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify";
+                            id: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify" | "api_request";
                             storedKind: string;
                             targetKind: string;
                             requiresTarget: boolean;
@@ -24629,7 +27892,7 @@ export interface operations {
                             agentId: string;
                             name: string;
                             /** @enum {string} */
-                            capability: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify";
+                            capability: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify" | "api_request";
                             storedKind: string;
                             target: {
                                 kind: string;
@@ -24698,7 +27961,7 @@ export interface operations {
                 "application/json": {
                     name: string;
                     /** @enum {string} */
-                    capability: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify";
+                    capability: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify" | "api_request";
                     target: {
                         kind: string;
                         /** Format: uuid */
@@ -24735,7 +27998,7 @@ export interface operations {
                             agentId: string;
                             name: string;
                             /** @enum {string} */
-                            capability: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify";
+                            capability: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify" | "api_request";
                             storedKind: string;
                             target: {
                                 kind: string;
@@ -25053,7 +28316,7 @@ export interface operations {
                             agentId: string;
                             name: string;
                             /** @enum {string} */
-                            capability: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify";
+                            capability: "retrieve" | "mcp_tool" | "email" | "slack_post" | "webhook_call" | "notify" | "api_request";
                             storedKind: string;
                             target: {
                                 kind: string;
@@ -25110,6 +28373,324 @@ export interface operations {
             };
             /** @description Default-answer already exists */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listNotificationDeliveries: {
+        parameters: {
+            query?: {
+                agentId?: string;
+                outcome?: "sent" | "skipped_unconfirmed" | "skipped_revoked" | "skipped_suppressed" | "skipped_cap" | "not_dispatched" | "failed";
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Notification deliveries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationDeliveryPage"];
+                };
+            };
+            /** @description An invalid query or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent read permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listWorkspaceEvents: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated event types to list, such as `routine.completed,contact_request.created`. Every type the caller may read when absent. */
+                types?: string;
+                /** @description A `nextCursor` this list returned for the same `types`. Without it, the newest events and a cursor at the end of the log. */
+                after?: string;
+                /** @description Events per page, 1 to 100. Defaults to 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of workspace events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceEventPage"];
+                };
+            };
+            /** @description An invalid query, an unknown event type, or a cursor issued for different types */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Event log read permission required, or a requested type the caller may not read */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The cursor is older than the log's retention window; start again without one */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listEventSubscriptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The workspace's subscriptions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventSubscriptionList"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Subscription permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    createEventSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateEventSubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description Subscribed, or the existing subscription for this URL replaced by a new one with a new `id`. `signingSecret` is shown only here. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventSubscriptionCreated"];
+                };
+            };
+            /** @description An invalid body, or `invalid_target_url`: not https, or not a public host */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Subscription permission required, or `event_type_not_permitted` for a type the caller may not read */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `event_subscription_limit_reached`: the workspace already holds 25 subscriptions */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `encryption_not_configured`: the deployment has no key to store the secret */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getEventSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subscriptionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subscription */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventSubscriptionResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Subscription permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such subscription in this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteEventSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subscriptionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Subscription permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such subscription in this workspace */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26260,6 +29841,184 @@ export interface operations {
             };
         };
     };
+    setDocumentSourceRecrawlCadence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DocumentSourceRecrawlCadenceRequest"];
+            };
+        };
+        responses: {
+            /** @description The source with its new cadence */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentSourceListItem"];
+                };
+            };
+            /** @description Request validation failed, or the source is not a website source */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workspace documents manage permission required, or `recrawl_cadence_not_in_plan`: the plan allows a slower cadence at most; `details.fastestRecrawlCadence` names it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Source not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    removeDocumentSourceHeldPages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Held pages removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentSourceHeldPagesRemoved"];
+                };
+            };
+            /** @description Request validation failed, or the source is not a website source */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workspace documents manage permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Source not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    keepDocumentSourceHeldPages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Held pages kept */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentSourceHeldPagesKept"];
+                };
+            };
+            /** @description Request validation failed, or the source is not a website source */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workspace documents manage permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Source not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     listDocumentChunks: {
         parameters: {
             query?: never;
@@ -26341,6 +30100,87 @@ export interface operations {
             };
         };
     };
+    getDocumentOriginal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The uploaded file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The document does not exist, or it keeps no uploaded file (a crawled page, a connector's document, typed text) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getDocumentReading: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The document's text as the agent reads it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentReading"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Document not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     createAssistantChatResponse: {
         parameters: {
             query?: never;
@@ -26371,7 +30211,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Request validation failed */
+            /** @description Request validation failed, including `imageIds` without `agentId`, with `startConversation`, more than three or one named twice; or `imageIds` from a caller that cannot own images (only an API credential or a signed-in user can). `item_selection_invalid`: an `item_select` names no card that can be picked in this conversation (an unknown message, block or item key, or a block whose `selection` is `none`); nothing was stored and no turn ran. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -26398,7 +30238,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Turn superseded by a newer message in the same conversation */
+            /** @description `chat_turn_superseded`: the turn was superseded by a newer message in the same conversation. `visitor_image_unavailable`: an `imageIds` entry is unknown, was uploaded by another caller or for another agent, or was already sent, or the agent no longer takes images (its `visitorImagesEnabled` was turned off, or its chat model cannot read images); nothing was sent. `item_already_selected`: a card was already picked from the reply an `item_select` names; nothing was stored and no turn ran. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26603,6 +30443,10 @@ export interface operations {
                 outcome?: "in_progress" | "completed" | "handed_off";
                 /** @description Narrows to conversations whose caller was a person or another AI agent. Narrows results to chat rows only: a contact request has no conversation behind it and so no caller. */
                 callerKind?: "human" | "agent";
+                /** @description The exact name of a Choice (`enum`) attribute that is not Private. With `attributeOption`, narrows to conversations whose own value of it (its `conversation` scope) is that option; a value set for the visitor's session or customer does not count. Send both or neither. Narrows results to chat rows only. */
+                attribute?: string;
+                /** @description An option key of `attribute`, archived or not, or `_not_set` for the conversations that hold no value of it in their `conversation` scope. An unknown attribute or option, or a Private or non-Choice attribute, is a 400. */
+                attributeOption?: string;
             };
             header?: never;
             path?: never;
@@ -26673,6 +30517,10 @@ export interface operations {
                      * @enum {string}
                      */
                     callerKind?: "human" | "agent";
+                    /** @description The exact name of a Choice (`enum`) attribute that is not Private. With `attributeOption`, narrows to conversations whose own value of it (its `conversation` scope) is that option; a value set for the visitor's session or customer does not count. Send both or neither. Narrows results to chat rows only. */
+                    attribute?: string;
+                    /** @description An option key of `attribute`, archived or not, or `_not_set` for the conversations that hold no value of it in their `conversation` scope. An unknown attribute or option, or a Private or non-Choice attribute, is a 400. */
+                    attributeOption?: string;
                     /** @description Case-insensitive substring search over a conversation's generated title or its first user message. Narrows results to chat rows only (search and contact rows carry neither). */
                     q?: string;
                 };
@@ -26720,6 +30568,10 @@ export interface operations {
                 ownership?: "human_owned";
                 agentId?: string;
                 channel?: string;
+                /** @description The exact name of a Choice (`enum`) attribute that is not Private. With `attributeOption`, narrows to conversations whose own value of it (its `conversation` scope) is that option; a value set for the visitor's session or customer does not count. Send both or neither. */
+                attribute?: string;
+                /** @description An option key of `attribute`, archived or not, or `_not_set` for the conversations that hold no value of it in their `conversation` scope. An unknown attribute or option, or a Private or non-Choice attribute, is a 400. */
+                attributeOption?: string;
             };
             header?: never;
             path?: never;
@@ -26734,6 +30586,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatHistoryListResponse"];
+                };
+            };
+            /** @description Invalid query, including an attribute filter no conversation can match */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Authentication required */
@@ -27159,6 +31020,248 @@ export interface operations {
             };
         };
     };
+    listHistoryConversationConsents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conversation's consent records */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationConsentList"];
+                };
+            };
+            /** @description Request validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.history.read */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    withdrawHistoryConversationConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversationId: string;
+                recordId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The consent, withdrawn */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationConsentWithdrawal"];
+                };
+            };
+            /** @description Request validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.history.delete */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The conversation has no such consent record */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `consent_not_withdrawable`: the consent was declined or is already withdrawn, so nothing changed. `details.reason` says which, and `details.consent` is the record as it stands. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentNotWithdrawableError"];
+                };
+            };
+        };
+    };
+    setHistoryConversationAttribute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversationId: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description The key of one of the attribute's active options, such as `billing`. */
+                    value: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The attribute as the conversation reads it now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationAttributeChange"];
+                };
+            };
+            /** @description Request validation failed, an option the attribute doesn't offer, or an attribute a teammate doesn't edit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A signed-in teammate is required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.conversation.takeover */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such conversation, or no attribute by that name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resetHistoryConversationAttribute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversationId: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attribute as the conversation reads it now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationAttributeChange"];
+                };
+            };
+            /** @description Request validation failed, or a Private attribute */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A signed-in teammate is required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.conversation.takeover */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such conversation, or no attribute by that name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     listContactRequests: {
         parameters: {
             query?: {
@@ -27278,7 +31381,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request validation failed */
+            /** @description Request validation failed, or a WhatsApp number is not its country code and number, such as one written with a leading `0` or `00` */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -27331,7 +31434,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Request validation failed */
+            /** @description Request validation failed, or a WhatsApp number is not its country code and number, such as one written with a leading `0` or `00` */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -27382,7 +31485,7 @@ export interface operations {
                     "application/json": components["schemas"]["DataSubjectExport"];
                 };
             };
-            /** @description Request validation failed, or `data_subject_conversations_not_reached`: `conversationIds` lists a conversation the identities do not reach. `details.conversationIds` names each one. */
+            /** @description Request validation failed, a `whatsapp_number` key that is not a country code and number, or `data_subject_conversations_not_reached`: `conversationIds` lists a conversation the identities do not reach. `details.conversationIds` names each one. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -27442,7 +31545,7 @@ export interface operations {
                     "application/json": components["schemas"]["DataSubjectErasure"];
                 };
             };
-            /** @description Request validation failed, or `data_subject_conversations_not_reached`: `conversationIds` lists a conversation the identities do not reach. `details.conversationIds` names each one. */
+            /** @description Request validation failed, a `whatsapp_number` key that is not a country code and number, or `data_subject_conversations_not_reached`: `conversationIds` lists a conversation the identities do not reach. `details.conversationIds` names each one. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -27953,6 +32056,545 @@ export interface operations {
             };
             /** @description `recording_unavailable`: the recording could not be read (the workspace's vendor key is missing or unreadable, or the vendor did not answer) */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    uploadPublicChatImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["VisitorImageUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Image stored and read */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitorImageUploadResponse"];
+                };
+            };
+            /** @description No `image` field, more than one file, or an invalid `locale` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `visitor_images_unavailable`: the agent does not take images (its `visitorImagesEnabled` is off, or its chat model cannot read images) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `image_too_large`: over 10 MiB; or `image_too_many_pixels`: too many pixels to decode */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `unsupported_image_type`: not a JPEG, PNG or WebP image */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The upload budget is spent (`rate_limit_exceeded`), or the plan has no answers left for the reading (`usage_limit_exceeded`, the refusal a chat message gets; without `details` on the public route). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitExceededResponse"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `visitor_image_busy`: the server is decoding as many images as it takes at once and none freed within a few seconds; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPublicChatImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description `imageId` is not a UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such image for this public session */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The public session's read budget is spent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitExceededResponse"];
+                };
+            };
+        };
+    };
+    uploadAssistantChatImage: {
+        parameters: {
+            query: {
+                agentId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["VisitorImageUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Image stored and read */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitorImageUploadResponse"];
+                };
+            };
+            /** @description `agentId` is missing or not a UUID; no `image` field, more than one file, or an invalid `locale`; or a caller that cannot own images (only an API credential or a signed-in user can) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workspace chat permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `visitor_images_unavailable`: the agent does not take images (its `visitorImagesEnabled` is off, or its chat model cannot read images) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `image_too_large`: over 10 MiB; or `image_too_many_pixels`: too many pixels to decode */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `unsupported_image_type`: not a JPEG, PNG or WebP image */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The upload budget is spent (`rate_limit_exceeded`), or the plan has no answers left for the reading (`usage_limit_exceeded`, the refusal a chat message gets; without `details` on the public route). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitExceededResponse"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `visitor_image_busy`: the server is decoding as many images as it takes at once and none freed within a few seconds; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    uploadAgentTestExecutionImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentId: string;
+                executionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["VisitorImageUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Image stored and read */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitorImageUploadResponse"];
+                };
+            };
+            /** @description No `image` field, more than one file, or an invalid `locale` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent management permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The test is not this workspace's and agent's; or `visitor_images_unavailable`: a revision the test runs has images off, or the agent's chat model cannot read images */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `image_too_large`: over 10 MiB; or `image_too_many_pixels`: too many pixels to decode */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `unsupported_image_type`: not a JPEG, PNG or WebP image */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The upload budget is spent (`rate_limit_exceeded`), or the plan has no answers left for the reading (`usage_limit_exceeded`, the refusal a chat message gets; without `details` on the public route). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitExceededResponse"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `visitor_image_busy`: the server is decoding as many images as it takes at once and none freed within a few seconds; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    uploadAgentChannelImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["VisitorImageUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Image stored and read */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitorImageUploadResponse"];
+                };
+            };
+            /** @description No `image` field, more than one file, or an invalid `locale` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The REST credential is missing, invalid, expired, or bound to a different agent */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `visitor_images_unavailable`: the agent does not take images (its `visitorImagesEnabled` is off, or its chat model cannot read images) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `image_too_large`: over 10 MiB; or `image_too_many_pixels`: too many pixels to decode */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `unsupported_image_type`: not a JPEG, PNG or WebP image */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The upload budget is spent (`rate_limit_exceeded`), or the plan has no answers left for the reading (`usage_limit_exceeded`, the refusal a chat message gets; without `details` on the public route). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitExceededResponse"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `visitor_image_busy`: the server is decoding as many images as it takes at once and none freed within a few seconds; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getConversationImage: {
+        parameters: {
+            query?: {
+                workspaceId?: string;
+            };
+            header?: never;
+            path: {
+                conversationId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description Invalid conversation or image id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workspace history read permission required, the caller is not a dashboard session, or another site started the request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The conversation carries no such image */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getAgentTestExecutionImage: {
+        parameters: {
+            query?: {
+                workspaceId?: string;
+            };
+            header?: never;
+            path: {
+                agentId: string;
+                executionId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description Invalid agent, test or image id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent management and history read permissions required, the caller is not a dashboard session, or another site started the request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The test is gone, or it carries no such image */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29299,6 +33941,509 @@ export interface operations {
             };
         };
     };
+    listAudiencePulseTopicQuestions: {
+        parameters: {
+            query: {
+                reportGeneratedAt: string;
+                offset?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                topicId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the topic's questions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudiencePulseTopicQuestionPage"];
+                };
+            };
+            /** @description Malformed topic id or page */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.read or workspace.history.read */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT: the saved report is the one named and does not show this topic */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description AUDIENCE_PULSE_REPORT_CHANGED: there is no saved report, or it is not the one reportGeneratedAt names. AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS: the saved report shows the topic but keeps no list of its questions; a refresh writes one */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dismissAudiencePulseTopic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topicId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done; a repeated call that changes nothing also answers 204 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed topic id or request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.manage */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The topic, or the document, is not in the selected workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restoreAudiencePulseTopic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topicId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done; a repeated call that changes nothing also answers 204 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed topic id or request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.manage */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The topic, or the document, is not in the selected workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    linkAudiencePulseTopicDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                topicId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AudiencePulseTopicDraftLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Done; a repeated call that changes nothing also answers 204 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed topic id or request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.manage or workspace.documents.manage */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The topic, or the document, is not in the selected workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listAudiencePulseShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Live share links */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudiencePulseShareListResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.read */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    createAudiencePulseShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AudiencePulseShareCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The link's secret and its summary */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudiencePulseShareCreateResponse"];
+                };
+            };
+            /** @description Request validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.manage */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No saved report to share (AUDIENCE_PULSE_NOT_GENERATED) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description AUDIENCE_PULSE_SHARE_LIMIT_REACHED when the workspace holds 20 live links, or AUDIENCE_PULSE_SHARE_REPORT_OUTDATED when the saved report predates sharing */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Share creation rate exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    revokeAudiencePulseShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shareId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked; a repeated call also answers 204 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed share id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.manage */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The link is not in the selected workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPublicAudiencePulseShare: {
+        parameters: {
+            query?: {
+                /** @description `true` marks a read that is not a viewer opening the page, such as a link preview image; it does not count as a view. */
+                preview?: "true" | "false";
+            };
+            header?: never;
+            path: {
+                /** @description The secret from the share link. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shared snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudiencePulsePublicShareResponse"];
+                };
+            };
+            /** @description The link is malformed, unknown, expired or revoked */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Public read rate exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPublicAudiencePulseShareLogo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The secret from the share link. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Logo image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/jpeg": string;
+                    "image/webp": string;
+                    "image/gif": string;
+                };
+            };
+            /** @description The link is not live, or its agent has no logo */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Public read rate exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     getCopilotAvailability: {
         parameters: {
             query?: never;
@@ -29319,12 +34464,87 @@ export interface operations {
                         /** @enum {string} */
                         reason: "ok" | "no_llm_capability";
                         canManage: boolean;
+                        /** @description The proposal target types this operator may apply. A deployment running an application module that contributes a proposal target type may also return that type, a lowercase identifier outside this list. */
                         applyableProposalTargets: ("directive" | "agent" | "agent_setting" | "routine" | "agent_skill" | "context_variable" | "document" | "document_operation" | "ingestion_settings" | "website_crawl" | "workspace_setting" | "agent_publication" | "agent_greeting" | "privacy_setting" | "time_zone_setting")[];
                     };
                 };
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getCopilotEmptyState: {
+        parameters: {
+            query?: {
+                /** @description A BCP 47 language tag naming the language to write in, such as `fr` or `pt-BR`. */
+                locale?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Empty state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        phase: "setup" | "open";
+                        /** @description Whether any conversation exists. A client shows retrospective copy only when this is true; null means the server could not say, which reads as no. */
+                        firstConversationHappened: boolean | null;
+                        greeting: string | null;
+                        suggestions: ({
+                            /** @enum {string} */
+                            kind: "setup_step";
+                            /** @enum {string} */
+                            step: "purpose" | "documents" | "conversation" | "directives_or_routines" | "notify_destination" | "credential";
+                            text: string;
+                            /** @description The dashboard path that completes the step. */
+                            href: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "prompt";
+                            /** @enum {string} */
+                            intent: "crawl_more" | "tighten_tone" | "draft_routine";
+                            text: string;
+                        })[];
+                    };
+                };
+            };
+            /** @description The locale is not a language tag */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Copilot rate limit exceeded for this operator */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No LLM capability */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29413,7 +34633,10 @@ export interface operations {
                             proposals: {
                                 /** Format: uuid */
                                 id: string;
-                                /** @enum {string} */
+                                /**
+                                 * @description What the proposal changes. A deployment running an application module that contributes a proposal target type may also return that type, a lowercase identifier outside this list. A proposal of such a contributed type also carries an optional `presentation` ({ label, dashboardPath }): the link label and a path inside the workspace dashboard that the applied card opens.
+                                 * @enum {string}
+                                 */
                                 targetType: "directive" | "agent" | "agent_setting" | "routine" | "agent_skill" | "context_variable" | "document" | "document_operation" | "ingestion_settings" | "website_crawl" | "workspace_setting" | "agent_publication" | "agent_greeting" | "privacy_setting" | "time_zone_setting";
                                 targetLabel: string;
                                 summary: string;
@@ -29559,11 +34782,17 @@ export interface operations {
                         id: string;
                         /** Format: uuid */
                         workspaceId: string;
-                        /** @enum {string} */
+                        /**
+                         * @description What the proposal changes. A deployment running an application module that contributes a proposal target type may also return that type, a lowercase identifier outside this list.
+                         * @enum {string}
+                         */
                         targetType: "directive" | "agent" | "agent_setting" | "routine" | "agent_skill" | "context_variable" | "document" | "document_operation" | "ingestion_settings" | "website_crawl" | "workspace_setting" | "agent_publication" | "agent_greeting" | "privacy_setting" | "time_zone_setting";
                         targetRef?: unknown;
                         target: {
-                            /** @enum {string} */
+                            /**
+                             * @description What the proposal changes. A deployment running an application module that contributes a proposal target type may also return that type, a lowercase identifier outside this list.
+                             * @enum {string}
+                             */
                             type: "directive" | "agent" | "agent_setting" | "routine" | "agent_skill" | "context_variable" | "document" | "document_operation" | "ingestion_settings" | "website_crawl" | "workspace_setting" | "agent_publication" | "agent_greeting" | "privacy_setting" | "time_zone_setting";
                             ref?: unknown;
                         };
@@ -29612,6 +34841,16 @@ export interface operations {
                             expiresAt: string | null;
                             approvedAt: string | null;
                             clientName: string | null;
+                            summary: string | null;
+                            reach: boolean;
+                            affectedAgents: {
+                                agents: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                }[];
+                                truncated: boolean;
+                            };
                             review?: unknown;
                         } | null;
                     };
@@ -31245,6 +36484,87 @@ export interface operations {
             };
         };
     };
+    startAgentTestExecutionVoiceSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentId: string;
+                executionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TestChatVoiceSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Voice session started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestChatVoiceSessionResponse"];
+                };
+            };
+            /** @description Request validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No dashboard session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The CSRF header is missing, or the operator may not manage the agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The test is gone, or the agent takes no voice calls: it has never been published, voice is off, or no vendor agent is bound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `test_execution_not_single`: a comparison test takes no spoken turns */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `voice_unavailable`: the session could not be started (the vendor key is missing or unreadable, or the vendor did not start it) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     createMcpConverseSession: {
         parameters: {
             query?: never;
@@ -31774,7 +37094,7 @@ export interface operations {
                     "text/event-stream": components["schemas"]["PublicChatSseStream"];
                 };
             };
-            /** @description Request validation failed */
+            /** @description Request validation failed, including `imageIds` with `startConversation`, more than three, or one named twice. `item_selection_invalid`: an `item_select` names no card that can be picked in this conversation (an unknown message, block or item key, or a block whose `selection` is `none`); nothing was stored and no turn ran. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -31792,7 +37112,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Turn superseded by a newer message in the same conversation */
+            /** @description `chat_turn_superseded`: the turn was superseded by a newer message in the same conversation. `visitor_image_unavailable`: an `imageIds` entry is unknown, was uploaded by another caller or for another agent, or was already sent, or the agent no longer takes images (its `visitorImagesEnabled` was turned off, or its chat model cannot read images); nothing was sent. `item_already_selected`: a card was already picked from the reply an `item_select` names; nothing was stored and no turn ran. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -32045,7 +37365,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Server-sent public conversation notifications. Events include ready and message.created. */
+            /** @description Server-sent public conversation notifications: ready, message.created, and end. The server closes the stream within four minutes of opening it, after an end event that carries a retry: reconnect hint; open a new stream after that delay and read the tail on its ready. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -32183,6 +37503,49 @@ export interface operations {
             };
         };
     };
+    getPublicReplyImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The image's id, from the `image.src` of a reply block item. */
+                imageId: string;
+                /** @description The rendition width in pixels, spelled exactly: 320 or 640 or 2048. The 2048-pixel copy is the full-size one. */
+                width: "320" | "640" | "2048";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image, re-encoded as WebP at the requested width */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
+                };
+            };
+            /** @description Unknown image, an image whose document was deleted, a skill card's picture that could not be copied, or a width other than 320 or 640 or 2048. A skill card's picture not copied within the request's time answers 404 too; a later request may serve it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The calling source has used its budget of public reads for the window */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     streamWorkspaceEvents: {
         parameters: {
             query?: never;
@@ -32280,6 +37643,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
+            };
+        };
+    };
+    receiveWorkspaceEvent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description `sha256=<hex HMAC-SHA256 of "{timestamp}.{raw body}" keyed by the signing secret>` */
+                "X-Radioso-Signature": string;
+                /** @description Unix seconds when the request was signed. Refuse one far from your clock to block replays. */
+                "X-Radioso-Timestamp": string;
+                /** @description The event's `id`. The same event always carries the same key. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceEvent"];
+            };
+        };
+        responses: {
+            /** @description Accepted: any 2xx moves the subscription past this event */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gone: the subscription is deleted and receives nothing more */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

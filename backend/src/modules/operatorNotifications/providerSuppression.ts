@@ -2,9 +2,22 @@ const SUPPRESSIBLE_EMAIL_KINDS = new Set([
   "contact_notification",
   "operator_notice",
   "recipient_confirmation",
+  "notification_alert",
 ]);
 
 type SuppressionReason = "hard_bounce" | "complaint";
+
+/**
+ * The provider already refuses to send to an address it has suppressed, across every deployment
+ * sharing its scope, and reports each refused send as a `suppressed` event carrying the
+ * suppression's reason. Hard-bounce and spam-complaint suppressions are mirrored here so the
+ * recipient reads as unreachable; other reasons (manual, unsubscribe, unknown) are the provider's
+ * own business.
+ */
+const PROVIDER_SUPPRESSION_REASONS: ReadonlyMap<string, SuppressionReason> = new Map([
+  ["hard_bounce", "hard_bounce"],
+  ["spam_complaint", "complaint"],
+]);
 
 const notificationProviderSuppressionReason = (input: {
   emailKind: string | null;
@@ -12,6 +25,7 @@ const notificationProviderSuppressionReason = (input: {
 }): SuppressionReason | null => {
   if (!input.emailKind || !SUPPRESSIBLE_EMAIL_KINDS.has(input.emailKind)) return null;
   if (input.status.type === "complained") return "complaint";
+  if (input.status.type === "suppressed") return PROVIDER_SUPPRESSION_REASONS.get(input.status.bounce?.type ?? "") ?? null;
   return input.status.type === "bounced" && input.status.bounce?.type.toLowerCase() === "permanent"
     ? "hard_bounce"
     : null;

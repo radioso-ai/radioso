@@ -1,10 +1,12 @@
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { RoutinePendingStep, SteeringRule } from "../../../shared/domain/steeringRule.js";
 import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";
 import { renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
 import type { ChatTurnRoute } from "../../../shared/domain/chatTurnRoute.js";
 import { appendRoutineLeadBack, appendSteeringBlock } from "../../../shared/infra/prompts/steeringPromptRenderer.js";
 import { renderConversationSummarySection } from "./summary/conversationSummarySection.js";
+import { attachedPhotoRules } from "./attachedPhotoRules.js";
+import { renderAgentCapabilities, type AgentCapabilities } from "./agentCapabilities.js";
 import type { TurnRouting } from "./turnRouter.js";
 import {
   renderPageContextCondition,
@@ -25,6 +27,10 @@ export interface AssistantReplyPromptInput {
   steering?: SteeringRule[];
   /** The step a routine that yielded this turn still waits on; the reply closes by pointing back to it. */
   pendingRoutineStep?: RoutinePendingStep;
+  /** The visitor's message carries photos, so the reply follows the rules for answering about one. */
+  photosAttached?: boolean;
+  /** What the agent can do; the direct reply reads it only when the user asks about the assistant. */
+  capabilities?: AgentCapabilities;
 }
 
 /** The answer instructions, visitor context, summary, history, and question every reply prompt carries. */
@@ -45,9 +51,16 @@ const turnSectionVariables = (input: AssistantReplyPromptInput): Record<string, 
   };
 };
 
-/** Closes a reply prompt with the turn's steering and, when a routine yielded the turn, the lead-back to its step. */
+/**
+ * Closes a reply prompt with a photo turn's photo rules, the turn's steering and, when a routine
+ * yielded the turn, the lead-back to its step.
+ */
 const withTurnSteering = (prompt: string, input: AssistantReplyPromptInput): string =>
-  appendRoutineLeadBack(appendSteeringBlock(prompt, input.steering), input.steering, input.pendingRoutineStep);
+  appendRoutineLeadBack(
+    appendSteeringBlock(input.photosAttached ? `${prompt}\n\n${attachedPhotoRules("reply")}` : prompt, input.steering),
+    input.steering,
+    input.pendingRoutineStep,
+  );
 
 export const buildAssistantReplyPrompt = (input: AssistantReplyPromptInput): string =>
   withTurnSteering(renderPromptTemplate("chat/non-retrieval-answer.md", {
@@ -59,6 +72,9 @@ export const buildAssistantReplyPrompt = (input: AssistantReplyPromptInput): str
     intent_topic: input.framing?.intentTopic || "not provided",
     in_scope_request: input.framing?.inScopeRequest || "none",
     outside_scope_request: input.framing?.outsideScopeRequest || "none",
+    capabilities_section: input.framing?.isIdentityQuestion && input.capabilities
+      ? `\n${renderAgentCapabilities(input.capabilities)}\n`
+      : "",
     ...turnSectionVariables(input),
   }), input);
 

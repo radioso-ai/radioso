@@ -11,7 +11,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { InboxBulkDismissBar } from './inbox-bulk-dismiss-bar'
 import { InboxQueueRow, InboxRecentlyClosedRow } from './inbox-queue-row'
+import type { BulkDismissController } from './use-bulk-dismiss'
 import {
   TAKEN_BY_ANYONE,
   TAKEN_BY_ME,
@@ -55,6 +57,10 @@ interface InboxQueueProps {
   channelOptions: InboxChannelOption[]
   operatorOptions: InboxOperatorOption[]
   now: Date
+  /** The signed-in teammate, so a row a teammate holds looks different from one I hold. */
+  currentUserId: string | null
+  /** Selection and one-action dismissal of the feedback rows. */
+  bulkDismiss: BulkDismissController
   selectedKey: string | null
   selectedRecentlyClosedKey: string | null
   onSelect: (item: InboxItem) => void
@@ -73,6 +79,8 @@ export function InboxQueue({
   channelOptions,
   operatorOptions,
   now,
+  currentUserId,
+  bulkDismiss,
   selectedKey,
   selectedRecentlyClosedKey,
   onSelect,
@@ -97,17 +105,14 @@ export function InboxQueue({
                 className="h-8 pl-8 text-sm"
               />
             </div>
-            {/* min-w-0 on each trigger lets it actually shrink to its 1/3 share
-                instead of overflowing the pane at its content width (flex
-                items default to min-width:auto); the trigger's own line-clamp
-                on the selected value then elides long labels within that
-                shrunk width. */}
-            <div className="flex gap-1.5">
+            {/* Each trigger keeps a readable minimum width; the row wraps instead of
+                squeezing the selected value into an ellipsis. */}
+            <div className="flex flex-wrap gap-1.5">
               <Select
                 value={filters.type}
                 onValueChange={(value) => onFiltersChange({ ...filters, type: value as EscalationType | 'all' })}
               >
-                <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 text-xs" aria-label="Filter by type">
+                <SelectTrigger size="sm" className="h-8 min-w-[7.5rem] flex-auto text-xs" aria-label="Filter by type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -122,7 +127,7 @@ export function InboxQueue({
                 value={filters.agentId}
                 onValueChange={(value) => onFiltersChange({ ...filters, agentId: value })}
               >
-                <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 text-xs" aria-label="Filter by agent">
+                <SelectTrigger size="sm" className="h-8 min-w-[7.5rem] flex-auto text-xs" aria-label="Filter by agent">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -138,7 +143,7 @@ export function InboxQueue({
                 value={filters.channel}
                 onValueChange={(value) => onFiltersChange({ ...filters, channel: value })}
               >
-                <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 text-xs" aria-label="Filter by channel">
+                <SelectTrigger size="sm" className="h-8 min-w-[7.5rem] flex-auto text-xs" aria-label="Filter by channel">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -152,7 +157,7 @@ export function InboxQueue({
                 value={filters.takenBy}
                 onValueChange={(value) => onFiltersChange({ ...filters, takenBy: value })}
               >
-                <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 text-xs" aria-label="Filter by taken by">
+                <SelectTrigger size="sm" className="h-8 min-w-[7.5rem] flex-auto text-xs" aria-label="Filter by taken by">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -184,17 +189,24 @@ export function InboxQueue({
             </button>
           </div>
         ) : (
-          <div className="flex flex-col gap-2">
-            {items.map((item) => (
-              <InboxQueueRow
-                key={item.key}
-                item={item}
-                now={now}
-                selected={item.key === selectedKey}
-                onSelect={onSelect}
-              />
-            ))}
-          </div>
+          <>
+            <InboxBulkDismissBar bulk={bulkDismiss} />
+            <div className="flex flex-col gap-2">
+              {items.map((item) => (
+                <InboxQueueRow
+                  key={item.key}
+                  item={item}
+                  now={now}
+                  currentUserId={currentUserId}
+                  selected={item.key === selectedKey}
+                  onSelect={onSelect}
+                  bulkSelection={bulkDismiss.isSelectable(item)
+                    ? { checked: bulkDismiss.isSelected(item), onToggle: bulkDismiss.toggle }
+                    : undefined}
+                />
+              ))}
+            </div>
+          </>
         )}
 
         {recentlyClosed.length > 0 ? (

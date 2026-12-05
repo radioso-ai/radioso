@@ -1,21 +1,10 @@
 import type { ConversationChannelContext } from "@radioso/conversation-contract";
-import { z } from "zod";
 
 /**
- * Where a teammate's reply stands on a conversation whose caller hears replies rather than reads
- * them, as readers see it: `pending` from the moment it is stored, `spoken` once a turn of the call
- * spoke it and the caller heard it to its end (`spokenAt`: when that turn ended), `skipped` when
- * it has no words a call can speak. A call speaks only when its caller does, so a reply waits for
- * the caller's next turn.
+ * Whether the conversation's caller hears replies rather than reads them: a teammate's reply then
+ * waits for a turn, and the assistant lays its answer out for speech.
  */
-export const operatorReplySpeechSchema = z.object({
-  state: z.enum(["pending", "spoken", "skipped"]),
-  spokenAt: z.string().datetime().optional(),
-});
-export type OperatorReplySpeech = z.infer<typeof operatorReplySpeechSchema>;
-
-/** Whether teammate replies on the conversation are spoken to its caller, and so wait for a turn. */
-export const operatorRepliesAreSpoken = (conversation: { channelContext: ConversationChannelContext | null }): boolean =>
+export const repliesAreSpoken = (conversation: { channelContext: ConversationChannelContext | null }): boolean =>
   conversation.channelContext?.provider === "voice";
 
 /** A teammate's reply the caller has not heard yet. */

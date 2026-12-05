@@ -17,6 +17,19 @@ describe("ingestion settings", () => {
     expect(defaults.embeddingModel).toBe("text-embedding-3-small");
     expect(defaults.pendingEmbeddingModel).toBeNull();
     expect(defaults.documentEnrichmentEnabled).toBe(false);
+    expect(defaults.pdfPageReadingEnabled).toBe(true);
+  });
+
+  it("defaults PDF page reading to on when omitted and preserves explicit updates", () => {
+    const base = {
+      chunkingStrategy: "fixed_window" as const,
+      fixedWindowChunkSize: 800,
+      fixedWindowChunkOverlap: 120,
+      structuredMinChunkSize: 24,
+      structuredMaxChunkSize: 220,
+    };
+    expect(validateIngestionSettings(base).pdfPageReadingEnabled).toBe(true);
+    expect(validateIngestionSettings({ ...base, pdfPageReadingEnabled: false }).pdfPageReadingEnabled).toBe(false);
   });
 
   it("defaults document enrichment to off when omitted and preserves explicit updates", () => {

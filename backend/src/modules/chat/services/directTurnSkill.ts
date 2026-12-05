@@ -23,6 +23,7 @@ const DIRECT_TURN_SKILL = builtInAnswerSkills.direct;
 export const DIRECT_REPLY_CONFIG: AssistantReplyConfig = {
   skillName: DIRECT_TURN_SKILL,
   outcomeKind: DIRECT_OUTCOME_KIND,
+  readsCapabilities: true,
 };
 
 /** What the direct skill needs besides its composer to send a planner-written reply. */
@@ -83,6 +84,8 @@ export const createDirectTurnSkill = (
   composer: AssistantReplyComposer,
   quickReplyPorts: DirectTurnSkillQuickReplyPorts,
 ): TurnSkill => {
+  // A quick reply is never guarded: its planner wording is rejected when it holds an address
+  // (`plannerQuickReplyTextRejection`), and its authored wording is the operator's own text.
   const presentQuickReply = (outcome: TurnOutcome): ChatPresentedAnswer | null => {
     const replySource = plannerReplySourceOf(outcome.outcome.metadata);
     const answer = outcome.outcome.answer;

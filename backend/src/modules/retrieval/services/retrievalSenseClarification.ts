@@ -7,10 +7,11 @@ import type {
 } from "@radioso/conversation-contract";
 
 import type { ModelCallUsageContext } from "../../../shared/domain/modelCallUsageContext.js";
+import { isLexicalRelaxation } from "../domain/lexicalQueryPlan.js";
 import type { RetrievalSubquery } from "../domain/retrievalPipelineTypes.js";
 import type { RetrievalPipelineResult } from "./retrievalPipelineService.js";
 import {
-  documentScopeFromClarificationCandidate,
+  documentScopeForPick,
   type RetrievalSenseClarificationCandidate,
   type SenseRelationship,
 } from "./senseGroupingService.js";
@@ -72,12 +73,10 @@ export const evaluateRetrievalSenseClarification = async (input: {
   // Multiple retrieval branches are an authored recall strategy, not evidence that
   // the visitor is unsure what they asked. Their results are intentionally flattened
   // into one answer context, so regrouping those documents as competing senses would
-  // expose an internal query plan as a confusing user-facing choice.
-  if (
-    !input.detector ||
-    input.suppressNewClarification ||
-    (input.retrievalSubqueries?.length ?? 0) > 1
-  ) {
+  // expose an internal query plan as a confusing user-facing choice. A relaxation searches
+  // the same item as the branch beside it, so it is no branch of its own here.
+  const branchCount = (input.retrievalSubqueries ?? []).filter((subquery) => !isLexicalRelaxation(subquery)).length;
+  if (!input.detector || input.suppressNewClarification || branchCount > 1) {
     return null;
   }
 
@@ -92,6 +91,9 @@ export const evaluateRetrievalSenseClarification = async (input: {
     return null;
   }
 
+  // Readings that leave out the question's closest match are no choice to offer: whichever is
+  // chosen scopes that match out of the answer.
+  //
   // Complementary facets and redundant (near-duplicate/versioned) sources are both
   // non-exclusive: the visitor's question is answered correctly by combining every
   // matched document, and clarifying which one is meant is either over-asking
@@ -101,8 +103,8 @@ export const evaluateRetrievalSenseClarification = async (input: {
   // candidate is redundant, even in a set that also has complementary members,
   // because a merged duplicate source is the more operationally interesting signal
   // for operators than a merged complementary facet.
-  const nonExclusiveReason = reasonForNonExclusiveSet(candidates);
-  if (nonExclusiveReason) {
+  const answerOverEveryReadingReason = candidates[0]?.unclarified ?? reasonForNonExclusiveSet(candidates);
+  if (answerOverEveryReadingReason) {
     return {
       kind: "proceed",
       candidates,
@@ -110,7 +112,7 @@ export const evaluateRetrievalSenseClarification = async (input: {
         surface: "retrieval_sense",
         decision: { kind: "none" },
         consideredCandidates: candidates,
-        reason: nonExclusiveReason,
+        reason: answerOverEveryReadingReason,
       }),
     };
   }
@@ -142,7 +144,7 @@ export const evaluateRetrievalSenseClarification = async (input: {
         consideredCandidates: candidates,
         reason: "label_fallback",
       }),
-      documentScope: documentScopeFromClarificationCandidate(labelFallbackCandidate),
+      documentScope: documentScopeForPick(labelFallbackCandidate),
     };
   }
 
@@ -158,7 +160,7 @@ export const evaluateRetrievalSenseClarification = async (input: {
       candidates: [decision.candidate, ...decision.alternatives],
       alternatives: decision.alternatives,
       stage,
-      documentScope: documentScopeFromClarificationCandidate(decision.candidate),
+      documentScope: documentScopeForPick(decision.candidate),
       pending: {
         sessionId: input.conversationId,
         source: "retrieval_sense",
@@ -175,7 +177,7 @@ export const evaluateRetrievalSenseClarification = async (input: {
       kind: "proceed",
       candidates,
       stage,
-      documentScope: documentScopeFromClarificationCandidate(decision.candidate),
+      documentScope: documentScopeForPick(decision.candidate),
     };
   }
 
@@ -334,7 +336,7 @@ export const phraseRetrievalSenseAsk = async (input: {
     }
   }
   const top = input.candidates[0];
-  const documentScope = documentScopeFromClarificationCandidate(top);
+  const documentScope = documentScopeForPick(top);
   return {
     kind: "fallback",
     ...(documentScope ? { documentScope } : {}),

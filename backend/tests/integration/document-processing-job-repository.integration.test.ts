@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 
+import { workspaceEventRecorder } from "../../src/app/composition/workspaceEventLog.js";
 import { DocumentProcessingJobRepository } from "../../src/db/repositories/documentProcessingJobRepository.js";
 import { Database } from "../../src/shared/infra/database.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
@@ -10,7 +11,7 @@ const { describeIntegration, integrationDatabaseUrl } = await resolveIntegration
 
 describeIntegration("DocumentProcessingJobRepository (Postgres)", () => {
   const database = new Database(integrationDatabaseUrl);
-  const repository = new DocumentProcessingJobRepository(database.kysely);
+  const repository = new DocumentProcessingJobRepository(database.kysely, workspaceEventRecorder);
 
   const accountId = randomUUID();
   const workspaceId = randomUUID();
@@ -302,10 +303,11 @@ describeIntegration("DocumentProcessingJobRepository (Postgres)", () => {
     expect(enrichJob.kind).toBe("enrich");
   });
 
-  it("ensureEnrichJob is idempotent for a revision and never violates the unique constraint", async () => {
+  it("ensureFollowUpJob is idempotent for a revision and never violates the unique constraint", async () => {
     const documentId = await insertDocument();
 
-    const first = await repository.ensureEnrichJob({
+    const first = await repository.ensureFollowUpJob({
+      kind: "enrich",
       documentId,
       workspaceId,
       documentRevision: 1,
@@ -313,24 +315,62 @@ describeIntegration("DocumentProcessingJobRepository (Postgres)", () => {
     });
     // A vectorize retry re-runs the follow-up creation; it must return the same
     // row rather than throwing on (document_id, document_revision, kind='enrich').
-    const second = await repository.ensureEnrichJob({ documentId, workspaceId, documentRevision: 1 });
+    const second = await repository.ensureFollowUpJob({ kind: "enrich", documentId, workspaceId, documentRevision: 1 });
 
     expect(first.kind).toBe("enrich");
     expect(second.id).toBe(first.id);
     expect(second.options).toEqual({ documentEnrichmentOverride: "on" });
   });
 
+  it("queues a finished image capture again when asked, and leaves a queued or running one alone", async () => {
+    const documentId = await insertDocument();
+    const capture = { kind: "images" as const, documentId, workspaceId, documentRevision: 1, requeueFinished: true };
+
+    const first = await repository.ensureFollowUpJob(capture);
+    // Claimed a minute ahead, as the other claims here: available_at is the database's now(), to the
+    // microsecond, and a claim in the same millisecond with the process's clock would not reach it.
+    const claimed = await repository.claimById(first.id, new Date(Date.now() + 60_000));
+    expect(claimed?.status).toBe("processing");
+    const whileRunning = await repository.ensureFollowUpJob(capture);
+    await repository.markCompleted(claimed!);
+    const again = await repository.ensureFollowUpJob(capture);
+
+    expect(first.kind).toBe("images");
+    expect(whileRunning).toMatchObject({ id: first.id, status: "processing" });
+    expect(again).toMatchObject({ id: first.id, status: "queued", attemptCount: 0, completedAt: null });
+  });
+
+  it("puts a run back in the queue for later only while it still holds its claim, keeping the attempt it spent", async () => {
+    const documentId = await insertDocument();
+    const queued = await repository.ensureFollowUpJob({ kind: "images", documentId, workspaceId, documentRevision: 1 });
+    const claimed = await repository.claimById(queued.id, new Date(Date.now() + 60_000));
+    const later = new Date(Date.now() + 120_000);
+
+    await expect(repository.retryLater(claimed!, later, "images_pending")).resolves.toBe(true);
+    await expect(repository.retryLater(claimed!, later, "images_pending")).resolves.toBe(false);
+    const retried = await repository.findById(queued.id);
+    expect(retried).toMatchObject({ status: "queued", attemptCount: 1, lastError: "images_pending", claimedAt: null });
+    expect(retried?.availableAt.getTime()).toBe(later.getTime());
+
+    const reclaimed = await repository.claimById(queued.id, new Date(Date.now() + 180_000));
+    // A run whose claim was taken over since retries nothing.
+    await expect(repository.retryLater(claimed!, later, "images_pending")).resolves.toBe(false);
+    expect(await repository.findById(queued.id)).toMatchObject({ status: "processing", attemptCount: reclaimed?.attemptCount });
+  });
+
   it("carries a fresh-extraction request to the enrich job, and reads its absence as none", async () => {
     const documentId = await insertDocument();
     const otherDocumentId = await insertDocument();
 
-    const refreshing = await repository.ensureEnrichJob({
+    const refreshing = await repository.ensureFollowUpJob({
+      kind: "enrich",
       documentId,
       workspaceId,
       documentRevision: 1,
       options: { documentEnrichmentOverride: "on", refreshDocumentEnrichment: true },
     });
-    const plain = await repository.ensureEnrichJob({
+    const plain = await repository.ensureFollowUpJob({
+      kind: "enrich",
       documentId: otherDocumentId,
       workspaceId,
       documentRevision: 1,

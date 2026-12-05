@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 
 import { isProviderCredentialError, machineCode, ProviderHttpError } from "./providerErrors.js";
+import { causeChainNodes } from "./causeChain.js";
 import { isProviderRequestTimeoutError } from "./providerTimeouts.js";
 
 /**
@@ -12,6 +13,7 @@ export type LlmProviderFailureKind =
   | "model_unavailable"
   | "auth_rejected"
   | "rate_limited"
+  | "quota_exhausted"
   | "provider_unavailable"
   | "provider_rejected";
 
@@ -34,6 +36,12 @@ interface ProviderErrorShape {
 // `DeploymentNotFound`; OpenAI's own hosted API reports an unknown model as
 // `model_not_found`. Both are structural provider codes, not product vocabulary.
 const MODEL_UNAVAILABLE_CODES = new Set(["DeploymentNotFound", "model_not_found"]);
+
+// The provider account has no credit or quota left. Providers send these with a 429,
+// but unlike a rate limit they do not clear with time: every call fails until someone
+// adds credit. OpenAI reports `insufficient_quota`; other providers report
+// `credit_balance_exhausted`. Structural provider codes, not product vocabulary.
+const QUOTA_EXHAUSTED_CODES = new Set(["credit_balance_exhausted", "insufficient_quota"]);
 
 // Node/undici errno codes for a provider endpoint that could not be reached at all.
 // Structural transport codes (not English prose) — the same set regardless of locale.
@@ -106,6 +114,9 @@ const classifySingleError = (error: unknown): LlmProviderFailureClassification |
   if (status === 404 || (code !== undefined && MODEL_UNAVAILABLE_CODES.has(code))) {
     return { kind: "model_unavailable", status, code };
   }
+  if (code !== undefined && QUOTA_EXHAUSTED_CODES.has(code)) {
+    return { kind: "quota_exhausted", status, code };
+  }
   if (status === 429) {
     return { kind: "rate_limited", status, code };
   }
@@ -120,28 +131,6 @@ const classifySingleError = (error: unknown): LlmProviderFailureClassification |
     return { kind: "provider_rejected", status, code };
   }
   return null;
-};
-
-// How many `.cause` hops past the original error this still looks at. A generic turn-
-// level wrapper (`RoutineActivationFailure`, a plain `Error` with no provider shape of
-// its own) carries the real provider error one hop down; this stays small because a
-// cause chain is attacker- or library-controlled depth, not something to walk unbounded.
-const MAX_CAUSE_CHAIN_DEPTH = 3;
-
-/** The error itself, then up to {@link MAX_CAUSE_CHAIN_DEPTH} hops of `.cause`, cycle-safe. */
-const causeChainNodes = (error: unknown): unknown[] => {
-  const nodes: unknown[] = [];
-  const visited = new Set<unknown>();
-  let current = error;
-  for (let depth = 0; depth <= MAX_CAUSE_CHAIN_DEPTH; depth += 1) {
-    if (current === null || current === undefined || visited.has(current)) {
-      break;
-    }
-    visited.add(current);
-    nodes.push(current);
-    current = typeof current === "object" && "cause" in current ? (current as { cause?: unknown }).cause : undefined;
-  }
-  return nodes;
 };
 
 /**

@@ -84,8 +84,11 @@ interface RunPreparedChatTurnWithConversationEngineInput {
   routineRunner?: ConversationRoutineRunner;
   clarifier?: ConversationClarifier;
   clarificationStore?: ConversationClarificationStore;
-  /** One info line per fallback dispatch: identifiers and reason codes, never content. */
-  logger?: Pick<AppLogger, "info">;
+  /**
+   * One info line per fallback dispatch, and a warning when a routine reply's blocks cannot be
+   * restored: identifiers and reason codes, never content.
+   */
+  logger?: Pick<AppLogger, "info" | "warn">;
 }
 
 interface RunPreparedChatTurnWithConversationEngineResult {
@@ -137,6 +140,7 @@ const toRenderableTurn = (
   answer: presentation.answer,
   citations: presentation.citations,
   suggestions: presentation.suggestions,
+  ...(presentation.replyBlocks ? { blocks: presentation.replyBlocks.presented } : {}),
   metadata: {
     skillName: presentation.skillName,
     skillOutcome: presentation.skillOutcome,
@@ -221,13 +225,15 @@ const turnSkillDispatch = (
 };
 
 /**
- * Once `processTurn` has answered, the engine has recorded the routine's yield and the
- * answer has led back to its step, so the session drops it. A failed turn keeps it, so a
- * retry of the same turn hands it back rather than asking the routine again.
+ * Once `processTurn` has answered, the engine has recorded the routine's yield (or the
+ * activation's decline) and the answer has led back to its step, so the session drops it. A
+ * failed turn keeps it, so a retry of the same turn hands it back rather than asking the
+ * routine again.
  */
 const releaseRoutineYield = (...sessions: PreparedSession[]): void => {
   for (const session of sessions) {
     delete session.routineYield;
+    delete session.routineDecline;
   }
 };
 
@@ -305,6 +311,7 @@ export const runPreparedChatTurnWithConversationEngine = async (
     rendered = presentRoutineRenderableAnswer(
       input.chatAnswerPresenter,
       result.response,
+      { logger: input.logger, conversation: input.session.conversation },
     );
   }
   if (!rendered) {
@@ -478,6 +485,7 @@ export const runPreparedChatTurnStreamWithConversationEngine = async function* (
           ? presentRoutineRenderableAnswer(
               input.chatAnswerPresenter,
               result.response,
+              { logger: input.logger, conversation: input.session.conversation },
             )
           : null);
         if (!presentation) {
@@ -554,7 +562,7 @@ export interface RoutineTurnWithConversationEngineClaim {
   };
 }
 
-const ROUTINE_TERMINAL_KINDS: ReadonlySet<string> = new Set<RoutineTerminalKind>(["complete", "handoff", "action", "stuck"]);
+const ROUTINE_TERMINAL_KINDS: ReadonlySet<string> = new Set<RoutineTerminalKind>(["complete", "handoff", "action", "stuck", "consent_declined"]);
 
 const isRoutineTerminalKind = (value: unknown): value is RoutineTerminalKind =>
   typeof value === "string" && ROUTINE_TERMINAL_KINDS.has(value);
@@ -575,7 +583,7 @@ const routineTurnEffectsOf = (result: ProcessTurnResult): RoutineTurnEffects => 
     ...(result.routineExecution ? { routineExecution: result.routineExecution } : {}),
     ...(terminalKind ? { terminalKind } : {}),
     ...(result.actions ? { actions: result.actions } : {}),
-    ...(result.awaitingDecision ? { awaitingDecision: result.awaitingDecision } : {}),
+    ...(result.hostEffects ? { hostEffects: result.hostEffects } : {}),
     ...(result.handoff ? { handoff: result.handoff } : {}),
     ...(result.operatorNotice ? { operatorNotice: result.operatorNotice } : {}),
     ...(result.skillsWithExternalEffects ? { skillsWithExternalEffects: result.skillsWithExternalEffects } : {}),

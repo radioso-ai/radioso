@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { z } from "zod";
 
+import type { AuthenticatedPrincipal } from "../../../modules/account/services/accountAccessService.js";
 import type { TestExecutionService, TestExecution, TestExecutionAttemptRecord, TestExecutionHistoryItem, TestExecutionSummary } from "../../../modules/test-execution/testExecution.js";
+import { badRequest } from "../../../shared/domain/errors.js";
 import type { EvalSnapshotService } from "../../../modules/eval/services/evalSnapshotService.js";
 import type { WorkspaceSessionDependencies } from "../middleware/requireWorkspaceSession.js";
 import { requireWorkspaceSession } from "../middleware/requireWorkspaceSession.js";
@@ -10,6 +12,7 @@ import { validateBody } from "../middleware/validate.js";
 import { presentRevisionSummary } from "./agentRevisionPresenters.js";
 import { retryTestExecutionSideSchema, sendTestExecutionMessageSchema, startTestExecutionSchema } from "./agentRevisionRequestSchemas.js";
 import { sendTestExecutionSse } from "../presenters/testExecutionPresenter.js";
+import { authenticatedVisitorImageOwner } from "../shared/visitorImageUpload.js";
 
 const agentParams = z.object({ agentId: z.string().uuid() });
 const executionParams = agentParams.extend({ executionId: z.string().uuid() });
@@ -23,12 +26,24 @@ interface TestExecutionRouteDependencies extends WorkspaceSessionDependencies {
   evalSnapshotService: Pick<EvalSnapshotService, "captureTestExecutionTurn">;
 }
 
+/** A message's photos and who uploaded them, the caller: only the caller who uploaded a photo can send it. */
+const photosOf = (imageIds: readonly string[] | undefined, principal: AuthenticatedPrincipal | undefined) => {
+  if (!imageIds) return {};
+  const owner = authenticatedVisitorImageOwner(principal);
+  if (!owner) throw badRequest("Photos are sent by the caller who uploaded them");
+  return { photos: { ids: imageIds, owner } };
+};
+
+/** A transcript entry as a client reads it: the runner's own record of a message stays on the server. */
+const presentHistoryEntry = ({ messageMetadata: _runnerOwned, ...entry }: TestExecution["sides"][number]["history"][number]) =>
+  ({ ...entry, createdAt: entry.createdAt.toISOString() });
+
 const presentSides = (sides: readonly (TestExecution["sides"][number] | TestExecutionHistoryItem["sides"][number])[]) =>
   sides.map((side) => ({
     id: side.id, revision: presentRevisionSummary(side.revision), conversationId: side.conversationId,
     state: side.state === "ready" ? "running" : side.state,
     retryable: side.retryable,
-    history: "history" in side ? side.history.map((entry) => ({ ...entry, createdAt: entry.createdAt.toISOString() })) : [],
+    history: "history" in side ? side.history.map(presentHistoryEntry) : [],
   }));
 
 const presentHistorySides = (sides: readonly (TestExecution["sides"][number] | TestExecutionHistoryItem["sides"][number])[]) =>
@@ -67,7 +82,7 @@ const presentDetail = (execution: TestExecution, attempts: readonly TestExecutio
     testValues: execution.testValues,
     sides: execution.sides.map((side, index) => ({
       ...historySides[index],
-      history: side.history.map((entry) => ({ ...entry, createdAt: entry.createdAt.toISOString() })),
+      history: side.history.map(presentHistoryEntry),
     })),
     attempts: attempts.map((attempt) => ({
       ...attempt,
@@ -117,12 +132,13 @@ export const createTestExecutionRoutes = (dependencies: TestExecutionRouteDepend
 
   router.post("/:agentId/test-executions/:executionId/messages", session, manage, validateBody(sendTestExecutionMessageSchema), async (req, res, next) => {
     try {
-      const { workspaceId, accountId } = res.locals as { workspaceId: string; accountId?: string | null };
+      const { workspaceId, accountId, authPrincipal } = res.locals as { workspaceId: string; accountId?: string | null; authPrincipal?: AuthenticatedPrincipal };
       const { agentId, executionId } = executionParams.parse(req.params);
+      const photos = photosOf(req.body.imageIds, authPrincipal);
       const disconnectAbort = new AbortController();
       await sendTestExecutionSse(
         res,
-        dependencies.testExecutionService.streamMessage({ workspaceId, agentId, accountId: accountId ?? null, executionId, message: req.body.message, generation: req.body.executionGeneration, turnId: req.body.turnId, attemptId: req.body.attemptId, signal: disconnectAbort.signal }),
+        dependencies.testExecutionService.streamMessage({ workspaceId, agentId, accountId: accountId ?? null, executionId, message: req.body.message ?? "", ...photos, ...(req.body.selection ? { selection: req.body.selection } : {}), generation: req.body.executionGeneration, turnId: req.body.turnId, attemptId: req.body.attemptId, userTimeZone: req.body.userTimeZone, signal: disconnectAbort.signal }),
         { onDisconnectCeilingExceeded: () => disconnectAbort.abort() },
       );
     } catch (error) { if (!res.headersSent) next(error); else res.end(); }
@@ -161,7 +177,7 @@ export const createTestExecutionRoutes = (dependencies: TestExecutionRouteDepend
       const disconnectAbort = new AbortController();
       await sendTestExecutionSse(
         res,
-        dependencies.testExecutionService.streamRetry({ workspaceId, agentId, accountId: accountId ?? null, executionId, sideId, generation: req.body.executionGeneration, turnId: req.body.turnId, attemptId: req.body.attemptId, signal: disconnectAbort.signal }),
+        dependencies.testExecutionService.streamRetry({ workspaceId, agentId, accountId: accountId ?? null, executionId, sideId, generation: req.body.executionGeneration, turnId: req.body.turnId, attemptId: req.body.attemptId, userTimeZone: req.body.userTimeZone, signal: disconnectAbort.signal }),
         { onDisconnectCeilingExceeded: () => disconnectAbort.abort() },
       );
     } catch (error) { if (!res.headersSent) next(error); else res.end(); }

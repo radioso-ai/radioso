@@ -2,45 +2,36 @@ import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import type { QueryResultRow } from "pg";
 
+import type { DocumentEventDraft, WorkspaceEventRecorder } from "../../shared/domain/workspaceEventLog.js";
 import { currentTimestamp, toJsonb } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import type {
   DocumentProcessingJobOptions,
 } from "../../modules/documents/contracts/documentContracts.js";
-import type {
-  WorkspaceCanonicalEmbeddingCoverage,
-} from "../../modules/embeddingProfiles/contracts/embeddingCoverage.js";
+import { DocumentProcessingJobOutcomes, type DocumentProcessingJobClaim } from "./documentProcessingJobOutcomes.js";
+import {
+  documentProcessingJobColumns,
+  mapJob,
+  type DocumentProcessingJobRecord,
+  type DocumentProcessingJobRow,
+  type FollowUpJobKind,
+  type RevisionProcessingJobKind,
+} from "./documentProcessingJobRows.js";
 
-export type DocumentProcessingJobStatus = "queued" | "processing" | "completed" | "failed" | "skipped";
-// Vectorize jobs make a document queryable (chunk + embed + publish). Enrich jobs
-// run the metadata-extraction LLM afterward at lower priority.
-export type DocumentProcessingJobKind =
-  | "vectorize"
-  | "enrich"
-  | "embedding_profile";
-type RevisionProcessingJobKind = Exclude<
-  DocumentProcessingJobKind,
-  "embedding_profile"
->;
-export interface DocumentProcessingJobRecord {
-  id: string;
+export type { DocumentProcessingJobRecord } from "./documentProcessingJobRows.js";
+export type { DocumentProcessingJobClaim } from "./documentProcessingJobOutcomes.js";
+
+export interface FollowUpJobInput {
+  kind: FollowUpJobKind;
   documentId: string;
   workspaceId: string;
   documentRevision: number;
-  kind: DocumentProcessingJobKind;
-  status: DocumentProcessingJobStatus;
-  attemptCount: number;
-  lastError: string | null;
-  lastErrorCode?: string | null;
-  availableAt: Date;
-  claimedAt: Date | null;
-  completedAt: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
   options?: DocumentProcessingJobOptions | null;
-  embeddingSpaceId?: string | null;
-  workspaceProfileGeneration?: string | null;
+  requeueFinished?: boolean;
 }
+import type {
+  WorkspaceCanonicalEmbeddingCoverage,
+} from "../../modules/embeddingProfiles/contracts/embeddingCoverage.js";
 
 export interface DocumentProcessingQueueSnapshot {
   queuedJobCount: number;
@@ -58,11 +49,12 @@ export type EnqueuedEmbeddingProfileJob = Pick<
 
 export interface DocumentProcessingJobRepositoryPort {
   enqueue(input: { documentId: string; workspaceId: string; documentRevision: number; kind?: RevisionProcessingJobKind; options?: DocumentProcessingJobOptions | null }): Promise<DocumentProcessingJobRecord>;
-  // Idempotently create the follow-up enrich job for a revision. Safe to call on
-  // a vectorize retry: if the (document_id, document_revision, kind='enrich') row
-  // already exists it is returned rather than inserted, so a re-run never fails on
-  // the unique constraint.
-  ensureEnrichJob(input: { documentId: string; workspaceId: string; documentRevision: number; options?: DocumentProcessingJobOptions | null }): Promise<DocumentProcessingJobRecord>;
+  // Idempotently create a follow-up job for a revision. Safe to call on a vectorize
+  // retry: if the (document_id, document_revision, kind) row already exists it is
+  // returned rather than inserted, so a re-run never fails on the unique constraint.
+  // `requeueFinished` queues a finished one again, for work the revision can need
+  // more than once (an image capture after the content names new images).
+  ensureFollowUpJob(input: FollowUpJobInput): Promise<DocumentProcessingJobRecord>;
   findById(jobId: string): Promise<DocumentProcessingJobRecord | null>;
   findByDocumentRevision(input: { documentId: string; workspaceId: string; documentRevision: number }): Promise<DocumentProcessingJobRecord | null>;
   claimNext(now?: Date): Promise<DocumentProcessingJobRecord | null>;
@@ -100,25 +92,37 @@ export interface DocumentProcessingJobRepositoryPort {
   }): Promise<DocumentProcessingJobRecord[]>;
   listProcessingJobs(): Promise<DocumentProcessingJobRecord[]>;
   getQueueSnapshot(now?: Date): Promise<DocumentProcessingQueueSnapshot>;
-  // Returns false when the row was no longer "processing" (already terminal,
-  // from a concurrent writer or an earlier call), so a late-finishing run
-  // never overwrites a terminal state.
-  markCompleted(jobId: string): Promise<boolean>;
-  // Fenced on status='processing': a job already resolved some other way
-  // (most commonly a legitimate completion racing a recovery sweep) is left
-  // alone rather than overwritten with "skipped".
-  markSkipped(jobId: string, reason: string): Promise<void>;
+  // Every terminal write is fenced on the caller's claim: the job still
+  // "processing" at the attempt that claim took, so a run that lost its lease
+  // never ends a job another run has claimed since.
+  // Returns false when the row was no longer "processing" under this claim
+  // (already terminal, from a concurrent writer or an earlier call, or
+  // claimed again), so a late-finishing run never overwrites a terminal
+  // state. `event` is recorded with the completion, only when this call is
+  // the one that completes the job.
+  markCompleted(claim: DocumentProcessingJobClaim, event?: DocumentEventDraft): Promise<boolean>;
+  // A job already resolved some other way (most commonly a legitimate
+  // completion racing a recovery sweep) is left alone rather than
+  // overwritten with "skipped".
+  markSkipped(claim: DocumentProcessingJobClaim, reason: string): Promise<void>;
+  // Puts a run that spent its time budget with work left back in the queue, available now, without
+  // spending an attempt; fenced like the terminal writes. False when the claim was lost.
+  requeueToContinue(claim: DocumentProcessingJobClaim): Promise<boolean>;
+  // Puts a run that left work for a later attempt back in the queue at `availableAt`, keeping the
+  // attempt it spent; fenced like the terminal writes. False when the claim was lost.
+  retryLater(claim: DocumentProcessingJobClaim, availableAt: Date, reason: string): Promise<boolean>;
   // Returns false when the row was no longer "processing" — the run this
   // was failing was not actually dead and already completed it first. The
   // caller must treat false as "leave it alone", not retry the write.
-  markFailed(jobId: string, errorMessage: string, errorCode?: string | null): Promise<boolean>;
+  markFailed(claim: DocumentProcessingJobClaim, errorMessage: string, errorCode?: string | null): Promise<boolean>;
   markFailedIfDocumentMatches(input: {
-    jobId: string;
+    claim: DocumentProcessingJobClaim;
     documentId: string;
     workspaceId: string;
     revision: number;
     errorMessage: string;
     errorCode?: string | null;
+    event: DocumentEventDraft;
   }): Promise<boolean>;
   reschedule(jobId: string, nextAttemptAt: Date, errorMessage: string): Promise<void>;
   // Atomically decides, for one expired claim, between releasing it back to the
@@ -337,87 +341,12 @@ export const insertEmbeddingProfileJobsForDocumentRevision = async (
   return result.rowCount ?? 0;
 };
 
-interface DocumentProcessingJobRow {
-  id: string;
-  document_id: string;
-  workspace_id: string;
-  document_revision: number;
-  kind: DocumentProcessingJobKind;
-  status: DocumentProcessingJobStatus;
-  attempt_count: number;
-  last_error: string | null;
-  last_error_code: string | null;
-  available_at: Date;
-  claimed_at: Date | null;
-  completed_at: Date | null;
-  created_at: Date;
-  updated_at: Date;
-  options: Record<string, unknown> | null;
-  embedding_space_id: string | null;
-  workspace_profile_generation: string | null;
-}
-
-const mapJob = (row: DocumentProcessingJobRow): DocumentProcessingJobRecord => ({
-  id: row.id,
-  documentId: row.document_id,
-  workspaceId: row.workspace_id,
-  documentRevision: row.document_revision,
-  kind: normalizeJobKind(row.kind),
-  status: row.status,
-  attemptCount: row.attempt_count,
-  lastError: row.last_error,
-  lastErrorCode: row.last_error_code,
-  availableAt: new Date(row.available_at),
-  claimedAt: row.claimed_at ? new Date(row.claimed_at) : null,
-  completedAt: row.completed_at ? new Date(row.completed_at) : null,
-  createdAt: new Date(row.created_at),
-  updatedAt: new Date(row.updated_at),
-  options: mapJobOptions(row.options),
-  embeddingSpaceId: row.embedding_space_id,
-  workspaceProfileGeneration: row.workspace_profile_generation === null
-    ? null
-    : String(row.workspace_profile_generation),
-});
-
-const normalizeJobKind = (value: unknown): DocumentProcessingJobKind =>
-  value === "enrich" || value === "embedding_profile" ? value : "vectorize";
-
-// Rows written before a key existed simply lack it: an absent key is the
-// default, never an error, so in-flight jobs keep running unchanged.
-const mapJobOptions = (value: Record<string, unknown> | null): DocumentProcessingJobOptions | null => {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-  const override = value.documentEnrichmentOverride;
-  const options: DocumentProcessingJobOptions = {
-    ...(override === "on" || override === "off" ? { documentEnrichmentOverride: override } : {}),
-    ...(value.refreshDocumentEnrichment === true ? { refreshDocumentEnrichment: true } : {}),
-  };
-  return Object.keys(options).length > 0 ? options : null;
-};
-
-const documentProcessingJobColumns = [
-  "id",
-  "document_id",
-  "workspace_id",
-  "document_revision",
-  "kind",
-  "status",
-  "attempt_count",
-  "last_error",
-  "last_error_code",
-  "available_at",
-  "claimed_at",
-  "completed_at",
-  "created_at",
-  "updated_at",
-  "options",
-  "embedding_space_id",
-  "workspace_profile_generation",
-] as const;
-
 export class DocumentProcessingJobRepository implements DocumentProcessingJobRepositoryPort {
-  constructor(private readonly db: Db) {}
+  private readonly outcomes: DocumentProcessingJobOutcomes;
+
+  constructor(private readonly db: Db, events: WorkspaceEventRecorder) {
+    this.outcomes = new DocumentProcessingJobOutcomes(db, events);
+  }
 
   async enqueue(input: { documentId: string; workspaceId: string; documentRevision: number; kind?: RevisionProcessingJobKind; options?: DocumentProcessingJobOptions | null }): Promise<DocumentProcessingJobRecord> {
     const row = await this.db
@@ -437,7 +366,7 @@ export class DocumentProcessingJobRepository implements DocumentProcessingJobRep
     return mapJob(row as DocumentProcessingJobRow);
   }
 
-  async ensureEnrichJob(input: { documentId: string; workspaceId: string; documentRevision: number; options?: DocumentProcessingJobOptions | null }): Promise<DocumentProcessingJobRecord> {
+  async ensureFollowUpJob(input: FollowUpJobInput): Promise<DocumentProcessingJobRecord> {
     const inserted = await this.db
       .insertInto("document_processing_jobs")
       .values({
@@ -445,29 +374,26 @@ export class DocumentProcessingJobRepository implements DocumentProcessingJobRep
         document_id: input.documentId,
         workspace_id: input.workspaceId,
         document_revision: input.documentRevision,
-        kind: "enrich",
+        kind: input.kind,
         status: "queued",
         options: input.options ? toJsonb(input.options) : null,
       })
-      .onConflict((oc) =>
-        oc
-          .columns(["document_id", "document_revision", "kind"])
-          .where("kind", "!=", sql.lit("embedding_profile"))
-          .doNothing(),
-      )
+      .onConflict((oc) => {
+        const revisionJob = oc.columns(["document_id", "document_revision", "kind"]).where("kind", "!=", sql.lit("embedding_profile"));
+        return input.requeueFinished
+          ? revisionJob.doUpdateSet({ status: "queued", attempt_count: 0, last_error: null, last_error_code: null, available_at: currentTimestamp(), claimed_at: null, completed_at: null, updated_at: currentTimestamp() })
+            .where("document_processing_jobs.status", "in", ["completed", "failed", "skipped"])
+          : revisionJob.doNothing();
+      })
       .returning(documentProcessingJobColumns)
       .executeTakeFirst();
-
-    if (inserted) {
-      return mapJob(inserted as DocumentProcessingJobRow);
-    }
-
+    if (inserted) return mapJob(inserted as DocumentProcessingJobRow);
     const existing = await this.db
       .selectFrom("document_processing_jobs")
       .select(documentProcessingJobColumns)
       .where("document_id", "=", input.documentId)
       .where("document_revision", "=", input.documentRevision)
-      .where("kind", "=", "enrich")
+      .where("kind", "=", input.kind)
       .executeTakeFirstOrThrow();
 
     return mapJob(existing as DocumentProcessingJobRow);
@@ -929,121 +855,28 @@ export class DocumentProcessingJobRepository implements DocumentProcessingJobRep
     };
   }
 
-  async markCompleted(jobId: string): Promise<boolean> {
-    // Fenced on status='processing' so a late-finishing run can never overwrite
-    // a terminal state another caller already committed (a recovery sweep's
-    // own terminal write, or a second completion attempt after this one).
-    const row = await this.db
-      .updateTable("document_processing_jobs")
-      .set({
-        status: "completed",
-        completed_at: currentTimestamp(),
-        updated_at: currentTimestamp(),
-      })
-      .where("id", "=", jobId)
-      .where("status", "=", "processing")
-      .returning("id")
-      .executeTakeFirst();
-    return Boolean(row);
+  markCompleted(claim: DocumentProcessingJobClaim, event?: DocumentEventDraft): Promise<boolean> {
+    return this.outcomes.markCompleted(claim, event);
   }
 
-  async markSkipped(jobId: string, reason: string): Promise<void> {
-    await this.db
-      .updateTable("document_processing_jobs")
-      .set({
-        status: "skipped",
-        last_error: reason,
-        completed_at: currentTimestamp(),
-        updated_at: currentTimestamp(),
-      })
-      .where("id", "=", jobId)
-      // A late-finishing run that already resolved this job some other way
-      // (most commonly a legitimate completion racing a recovery sweep's
-      // terminal write) must not be overwritten.
-      .where("status", "=", "processing")
-      .execute();
+  markSkipped(claim: DocumentProcessingJobClaim, reason: string): Promise<void> {
+    return this.outcomes.markSkipped(claim, reason);
   }
 
-  async markFailed(jobId: string, errorMessage: string, errorCode: string | null = null): Promise<boolean> {
-    const row = await this.db
-      .updateTable("document_processing_jobs")
-      .set({
-        status: "failed",
-        last_error: errorMessage,
-        last_error_code: errorCode,
-        completed_at: currentTimestamp(),
-        updated_at: currentTimestamp(),
-      })
-      .where("id", "=", jobId)
-      // See markSkipped — the same race applies here.
-      .where("status", "=", "processing")
-      .returning("id")
-      .executeTakeFirst();
-    return Boolean(row);
+  requeueToContinue(claim: DocumentProcessingJobClaim): Promise<boolean> {
+    return this.outcomes.requeueToContinue(claim);
   }
 
-  async markFailedIfDocumentMatches(input: {
-    jobId: string;
-    documentId: string;
-    workspaceId: string;
-    revision: number;
-    errorMessage: string;
-    errorCode?: string | null;
-  }): Promise<boolean> {
-    return this.db.transaction().execute(async (trx) => {
-      // Lock the job row and confirm it is still ours to fail before writing
-      // anything. A run that was not actually dead can complete the job
-      // between the caller's exhausted decision and this call — if it
-      // already has, this job update matches no row, so we return without
-      // touching the document at all; the document update below only ever
-      // runs once we know the job is still "processing".
-      const jobRow = await trx
-        .selectFrom("document_processing_jobs")
-        .select("id")
-        .where("id", "=", input.jobId)
-        .where("status", "=", "processing")
-        .forUpdate()
-        .executeTakeFirst();
+  retryLater(claim: DocumentProcessingJobClaim, availableAt: Date, reason: string): Promise<boolean> {
+    return this.outcomes.retryLater(claim, availableAt, reason);
+  }
 
-      if (!jobRow) {
-        return false;
-      }
+  markFailed(claim: DocumentProcessingJobClaim, errorMessage: string, errorCode: string | null = null): Promise<boolean> {
+    return this.outcomes.markFailed(claim, errorMessage, errorCode);
+  }
 
-      const document = await trx
-        .updateTable("documents")
-        .set({
-          status: "failed",
-          failed_at: currentTimestamp(),
-          failure_reason: input.errorMessage,
-          updated_at: currentTimestamp(),
-        })
-        .where("id", "=", input.documentId)
-        .where("workspace_id", "=", input.workspaceId)
-        .where("revision", "=", input.revision)
-        .returning("id")
-        .executeTakeFirst();
-
-      if (!document) {
-        // Stale revision or deleted: the job is still processing, but this
-        // is not the document to fail. Leave the job untouched — the
-        // caller's own fallback (markSkipped) resolves it instead.
-        return false;
-      }
-
-      await trx
-        .updateTable("document_processing_jobs")
-        .set({
-          status: "failed",
-          last_error: input.errorMessage,
-          last_error_code: input.errorCode ?? null,
-          completed_at: currentTimestamp(),
-          updated_at: currentTimestamp(),
-        })
-        .where("id", "=", input.jobId)
-        .execute();
-
-      return true;
-    });
+  markFailedIfDocumentMatches(input: Parameters<DocumentProcessingJobOutcomes["markFailedIfDocumentMatches"]>[0]): Promise<boolean> {
+    return this.outcomes.markFailedIfDocumentMatches(input);
   }
 
   async requeueProviderCredentialFailures(workspaceId: string, limit = 100): Promise<number> {

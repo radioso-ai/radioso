@@ -8,8 +8,10 @@ import { createAccountVoiceRecordingRoutes } from "./accountVoiceRecordingRoutes
 import { createAuthRoutes } from "./authRoutes.js";
 import { createConversationActivityRoutes } from "./conversationActivityRoutes.js";
 import { createConversationOwnershipRoutes } from "./conversationOwnershipRoutes.js";
+import { createConversationImageRoutes } from "./conversationImageRoutes.js";
 import { createConversationRecordingRoutes } from "./conversationRecordingRoutes.js";
 import { createDeliveryFailureRoutes } from "./deliveryFailureRoutes.js";
+import { createNotificationDeliveryRoutes } from "./notificationDeliveryRoutes.js";
 import { createHeldReplyRoutes } from "./heldReplyRoutes.js";
 import { createContextVariableRoutes } from "./contextVariableRoutes.js";
 import { createDecisionRoutes } from "./decisionRoutes.js";
@@ -20,6 +22,7 @@ import { createAgentExternalSkillsRoutes } from "./agentExternalSkillsRoutes.js"
 import { createAgentBundleRoutes } from "./agentBundleRoutes.js";
 import { createAgentPublicIdentityRoutes } from "./agentPublicIdentityRoutes.js";
 import { createDocumentRoutes } from "./documentRoutes.js";
+import { createHistoryAttributeRoutes } from "./historyAttributeRoutes.js";
 import { createHistoryRoutes } from "./historyRoutes.js";
 import { createMetricsRoutes } from "./metricsRoutes.js";
 import { createObservabilityRoutes } from "./observabilityRoutes.js";
@@ -28,7 +31,10 @@ import { createSettingsRoutes } from "./settingsRoutes.js";
 import { createSettingsCredentialsRoutes } from "./settingsCredentialsRoutes.js";
 import { createSettingsLlmModelsRoutes } from "./settingsLlmModelsRoutes.js";
 import { createSettingsWebhookDestinationRoutes } from "./settingsWebhookDestinationRoutes.js";
+import { createSettingsApiConnectionRoutes } from "./settingsApiConnectionRoutes.js";
 import { createWorkspaceRoutes } from "./workspaceRoutes.js";
+import { createWorkspaceEventRoutes } from "./workspaceEventLogRoutes.js";
+import { createWorkspaceEventSubscriptionRoutes } from "./workspaceEventSubscriptionRoutes.js";
 import { createOauthConnectionRoutes } from "./oauthConnectionRoutes.js";
 import { createCustomerEmailConnectionRoutes } from "./customerEmailConnectionRoutes.js";
 import { createSlackConnectionRoutes } from "./slackConnectionRoutes.js";
@@ -41,6 +47,8 @@ import { createEmailSkillActivityRoutes } from "./emailSkillActivityRoutes.js";
 import { createRetrievalRoutes } from "./retrievalRoutes.js";
 import { createConnectorRoutes } from "../../../modules/connectors/http/connectorRoutes.js";
 import { createPublicChatRoutes } from "./publicChatRoutes.js";
+import { REPLY_IMAGE_ROUTE_PATH } from "./replyImageAddress.js";
+import { createReplyImageRoutes } from "./replyImageRoutes.js";
 import { createSkillRoutes } from "./skillRoutes.js";
 import { createEvalRoutes } from "../../../modules/eval/composition.js";
 import { createCopilotRoutes } from "../../../modules/operatorCopilot/routes.js";
@@ -50,7 +58,9 @@ import { createOperatorMcpDashboardRoutes } from "../../../modules/operatorMcpAu
 import { createAgentDiscoveryRoutes } from "../../../modules/agentDiscovery/public.js";
 import { createOperatorMcpDiscoveryRoutes, createOperatorMcpOauthRoutes } from "../../../modules/operatorMcpAuthorization/routes.js";
 import { createOperatorMcpInternalRoutes } from "../../../modules/operatorCopilot/mcpRoutes.js";
+import { createTestChatImageRoutes } from "./testChatImageRoutes.js";
 import { createTestExecutionRoutes } from "./testExecutionRoutes.js";
+import { createTestChatVoiceSessionRoutes } from "./testChatVoiceSessionRoute.js";
 import { createNotificationRecipientConfirmationRoutes } from "./notificationRecipientConfirmationRoutes.js";
 import { createNotificationDeliveryWebhookRoutes } from "./notificationDeliveryWebhookRoutes.js";
 
@@ -77,6 +87,8 @@ export const createApiRouteMounts = (_dependencies: AppDependencies): readonly A
   { path: "/api/v1", createRouter: createOperatorMcpDashboardRoutes },
   { path: "/api/v1/operator-mcp/oauth", createRouter: createOperatorMcpOauthRoutes },
   { path: "/api/v1/internal/operator-copilot/mcp", createRouter: createOperatorMcpInternalRoutes },
+  { path: "/api/v1/workspace/events", createRouter: createWorkspaceEventRoutes },
+  { path: "/api/v1/workspace/event-subscriptions", createRouter: createWorkspaceEventSubscriptionRoutes },
   { path: "/api/v1/workspace", createRouter: createWorkspaceRoutes },
   { path: "/api/v1", createRouter: createOauthConnectionRoutes },
   { path: "/api/v1", createRouter: createCustomerEmailConnectionRoutes },
@@ -91,6 +103,8 @@ export const createApiRouteMounts = (_dependencies: AppDependencies): readonly A
       evalSnapshotService: appDependencies.evalSnapshotService,
     }),
   },
+  { path: "/api/v1/agents", createRouter: createTestChatVoiceSessionRoutes },
+  { path: "/api/v1/agents", createRouter: createTestChatImageRoutes },
   { path: "/api/v1", createRouter: createContextVariableRoutes },
   { path: "/api/v1/agents", createRouter: createDecisionRoutes },
   { path: "/api/v1/decisions", createRouter: createDecisionsQueryRoutes },
@@ -106,9 +120,12 @@ export const createApiRouteMounts = (_dependencies: AppDependencies): readonly A
   { path: "/api/v1/conversations", createRouter: createConversationActivityRoutes },
   { path: "/api/v1/conversations", createRouter: createConversationOwnershipRoutes },
   { path: "/api/v1/conversations", createRouter: createConversationRecordingRoutes },
+  { path: "/api/v1/conversations", createRouter: createConversationImageRoutes },
   { path: "/api/v1/delivery-failures", createRouter: createDeliveryFailureRoutes },
+  { path: "/api/v1/notification-deliveries", createRouter: createNotificationDeliveryRoutes },
   { path: "/api/v1", createRouter: createHeldReplyRoutes },
   { path: "/api/v1/history", createRouter: createHistoryRoutes },
+  { path: "/api/v1/history", createRouter: createHistoryAttributeRoutes },
   { path: "/api/v1/observability", createRouter: createObservabilityRoutes },
   { path: "/api/v1/privacy", createRouter: createPrivacyRoutes },
   { path: "/api/v1/retrieval", createRouter: createRetrievalRoutes },
@@ -117,6 +134,7 @@ export const createApiRouteMounts = (_dependencies: AppDependencies): readonly A
   { path: "/api/v1/settings/credentials", createRouter: createSettingsCredentialsRoutes },
   { path: "/api/v1/settings/llm-models", createRouter: createSettingsLlmModelsRoutes },
   { path: "/api/v1/settings/webhook-destinations", createRouter: createSettingsWebhookDestinationRoutes },
+  { path: "/api/v1/settings/api-connections", createRouter: createSettingsApiConnectionRoutes },
   { path: "/api/v1/connectors", createRouter: createConnectorRoutes },
   { path: "/api/v1/document", createRouter: createDocumentRoutes },
   {
@@ -133,6 +151,7 @@ export const createApiRouteMounts = (_dependencies: AppDependencies): readonly A
     }),
   },
   { path: "/api/v1/public/chat", createRouter: createPublicChatRoutes },
+  { path: REPLY_IMAGE_ROUTE_PATH, createRouter: createReplyImageRoutes },
 ];
 
 export const createApiRouter = (dependencies: AppDependencies): Router => {

@@ -1,7 +1,7 @@
 ---
 title: "Monitoring And Alerts"
 description: "Alert on a Radioso deployment: which signals exist, how to reach them through Prometheus metrics and the ops event feed, and example alert rules that work on any host."
-last_updated: 2026-11-03
+last_updated: 2026-11-16
 ---
 
 # Monitoring And Alerts
@@ -23,6 +23,8 @@ Radioso emits signals through standard interfaces — a Prometheus-compatible me
 | Is inbound email stuck past its processing deadline | `radioso_email_backlog{table="inbound_events",state="pending"}` | `/metrics` |
 | Is the email webhook being forged or misconfigured | `radioso_email_webhook_requests_total{result=~"bad_signature\|stale_timestamp"}` | `/metrics` |
 | Did an email sending domain stop verifying | `radioso_email_domain_readiness_transitions_total{capability="sending",to!="verified"}` | `/metrics` |
+| Is the model provider pushing back on chat turns | `radioso_llm_provider_pressure_total{lane="turn"}` | `/metrics`, `llm.call_pressure` log line |
+| Is an instance shedding chat turns' model calls | `radioso_llm_calls_shed_total{lane="turn"}`, `radioso_llm_calls_in_flight` | `/metrics`, `llm.call_pressure` log line |
 | Are voice turns hitting the turn limit | `radioso_voice_turn_limit_total` | `/metrics` |
 | Is the voice runtime closing requests before the answer reaches it | `radioso_voice_turn_abandoned_total` | `/metrics` |
 | Are email sends piling up with no resolved outcome | `radioso_email_send_intents_total{state="uncertain"}` | `/metrics` |
@@ -134,6 +136,16 @@ groups:
         annotations:
           summary: "An email sending domain lost its verified status"
 
+      - alert: RadiosoModelProviderPressure
+        expr: sum(increase(radioso_llm_provider_pressure_total{lane="turn"}[15m])) by (kind) > 10
+        annotations:
+          summary: "The model provider is pushing back on chat turns ({{ $labels.kind }})"
+
+      - alert: RadiosoModelCallsShed
+        expr: sum(increase(radioso_llm_calls_shed_total{lane="turn"}[15m])) > 0
+        annotations:
+          summary: "An API instance is at its concurrent model call limit and failing turns as busy"
+
       - alert: RadiosoVoiceTurnLimitReached
         expr: sum(increase(radioso_voice_turn_limit_total[15m])) > 5
         annotations:
@@ -173,9 +185,17 @@ The gauge exists only on an API with metrics enabled and the email channel confi
 
 The two voice rules watch whether calls get their answers in time. `radioso_voice_turn_limit_total` counts every turn that reached the voice turn limit before it spoke, whatever became of it. `radioso_voice_turn_abandoned_total` counts turns whose request the voice runtime closed before the answer reached it, however the turn itself ended, so a runtime that stops waiting at 20 seconds while the answer lands at 30 is counted. A caller who hangs up while the agent is thinking or speaking is counted too, so a few are normal; the threshold is for a burst, and a runtime timing out on slow answers shows as one.
 
+## Model provider pressure
+
+A chat turn's model calls are where a saturated provider hurts first: visitors wait, then see the chat's failure message. Each API instance caps the calls turns may have in flight (`LLM_MAX_CONCURRENT_TURN_CALLS`, 64 by default), retries a provider that pushed back once and only within 2 seconds, and fails a turn whose planning call was rate-limited, out of quota, unavailable, or too slow instead of asking the provider for more calls. [Deployment](../docs-portal/content/operators/deployment.mdx#model-provider-pressure) covers the behavior and the knob.
+
+`radioso_llm_provider_pressure_total` counts every attempt at a turn's model call the provider rate-limited (`kind="rate_limited"`), refused for quota (`quota_exhausted`), or failed with a 5xx or a dropped connection (`provider_unavailable`), with `retried` saying whether the call tried again, so a call retried once after a rate limit can count twice. The `lane` label separates the calls a turn waits on (`turn`) from best-effort work (`deferrable`). `quota_exhausted` is the one to wake for: the account behind the platform key has no credit left, and every turn on it fails until someone adds some. `radioso_llm_calls_shed_total` counts calls an instance refused to start: `lane="turn"` with `reason="queue_timeout"` is a turn that waited 2 seconds and failed as busy, and `reason="abandoned"` is one whose visitor had already left. The `deferrable` lane is best-effort work that is skipped by design under load, so its series in both metrics belong on a dashboard rather than an alert. `radioso_llm_calls_in_flight` shows how close each instance runs to its cap, and `radioso_llm_call_queue_wait_ms` how long admitted calls waited for a slot.
+
+Each `turn`-lane pressure event also writes one `llm.call_pressure` warning line, with `signal` set to `provider_rate_limited`, `provider_quota_exhausted`, `provider_unavailable`, or `capacity_shed`, plus `lane`, `provider`, `providerStatus`, `providerCode`, `retried`, and `reason`. The line never carries a prompt or an answer. A turn that fails this way also appears in `radioso_chat_turn_planning_outcomes_total` as `outcome="degraded"` when it was the planning call that failed.
+
 ## Rate limits
 
-Every throttled surface — sign-in, public chat, the agent channels, MCP, the copilot — shares one counter keyed by a scope and a subject such as an email, a session, or a workspace. A scope carries a limit, a window, and a block period: crossing the limit within the window blocks that subject for the block period and writes a `security.rate_limit_enforced` audit event, which is the signal to alert on if you care about who is being turned away.
+Every throttled surface — sign-in, public chat, the agent channels, MCP, the copilot — shares one counter keyed by a scope and a subject such as an email, a session, or a workspace. A scope carries a limit, a window, and a block period: crossing the limit within the window blocks that subject for the block period and writes a `security.rate_limit_enforced` audit event, which is the signal to alert on if you care about who is being turned away. Its metadata names the `scope` and `subjectKey` that refused. Where one request spends several budgets at once, as a public chat message does, a refusal spends none of them and sets no block, so the wait its `429` states is an upper bound and a retry can get in as soon as the window has room. The audit event then lists every budget in `scopes` and gives the refused budget's `limit`. A workspace whose public chat visitors together hit its cap shows up as `scope: "public.chat.global"` on that workspace, and a single address as `public.chat.source`.
 
 Postgres stores the counter by default. Set `ABUSE_CONTROL_REDIS_URL` to a standalone `redis://` or `rediss://` endpoint to move checks to Redis; `ABUSE_CONTROL_REDIS_COMMAND_TIMEOUT_MS` gives each Redis command 1,000 ms by default. The Redis store keeps subjects out of key names by hashing the scope and subject together, and an atomic Lua script applies the same sliding window and block period across API replicas. `rediss://` uses the operating system trust store. A private CA, including a managed Redis in-transit-encryption endpoint that requires one, is not supported yet. Redis Cluster is also unsupported because one atomic multi-key check cannot safely span cluster hash slots.
 
@@ -200,6 +220,8 @@ Responses carry the budget as headers, so a client can pace itself instead of di
 
 A client should honour `Retry-After` on a `429` and back off before `RateLimit-Remaining` reaches zero. The same wait is in the body as `error.details.retryAfterSeconds`, alongside the limit, what remains, and the reset instant, so a client that reads the JSON needs nothing else.
 
+When one request spends several budgets at once, the headers describe the one closest to running out among those that belong to the caller. A budget shared by many callers, such as public chat's per-workspace total, stays out of them: a `429` it raises carries `Retry-After` and `error.details.retryAfterSeconds` alone, so a visitor never learns that budget's size.
+
 ## Logs
 
 The backend writes one JSON object per line to stdout, with both a numeric Pino `level` and the `severity` string most log platforms classify on. Filtering for `severity>=ERROR` (or `level>=50`) gives you every stack trace, whichever collector you run — Loki, Elasticsearch, a cloud log service, or `docker logs`.
@@ -211,6 +233,20 @@ To ship logs and traces through OpenTelemetry instead, see the OTel flags in [OS
 Radioso reports on itself, not on the machine underneath it. Postgres saturation is the failure that hides best: a starved instance returns no errors, it just answers slowly enough that chat turns hit their statement timeout and die. The customer sees an agent that stopped replying, and the error logs are empty.
 
 Whatever you use for host monitoring, alert on Postgres memory, CPU, disk, and connection count. If those sit near their limit, that is your answer before you go looking in the application.
+
+When the backend can't get a database connection, an HTTP request answers `503 service_unavailable` rather than a generic `500` (a streaming chat reply that has already started ends its stream instead), and the error report for the request, or for the chat turn, is recorded as `database.unavailable` at `WARNING`. `radioso_errors_total{error_type="database.unavailable"}` then counts outages apart from code faults, and the report's `reason` says what failed:
+
+| `reason` | What happened |
+|---|---|
+| `connect_timeout` | Opening a connection took longer than `DB_POOL_CONNECTION_TIMEOUT_MS` |
+| `connect_failed` | Opening a connection failed before Postgres answered: refused (Postgres stopped), a host name that didn't resolve, a reset; or SQLSTATE `08001` or `08004` |
+| `connection_lost` | The server closed a connection the backend was using, reported by pg as `Connection terminated unexpectedly`, or SQLSTATE `08000`, `08003`, `08006` or `08007` |
+| `server_unavailable` | Postgres was shutting down or still starting (SQLSTATE `57P01`, `57P02`, `57P03`) |
+| `connection_limit` | Postgres refused the connection at its `max_connections` limit (SQLSTATE `53300`) |
+
+A socket reset in the middle of a statement (`ECONNRESET` or `EPIPE` on a connection that was already open) isn't classified, so it stays an unhandled `500`. So do failures where Postgres answered while the connection was opening, such as wrong credentials (`28P01`) or a missing database, because those are configuration to fix rather than an outage to wait out.
+
+`database.pool_exhausted` is the other connection failure, recorded at `ERROR` with the same `503` for the caller. It means every connection in the backend's own pool stayed checked out for `DB_POOL_CONNECTION_TIMEOUT_MS`. Postgres may be healthy: look for slow queries, a connection held across a slow call, or a `DB_POOL_MAX` too small for the instance's load before you look at the host.
 
 ## Common failure modes
 

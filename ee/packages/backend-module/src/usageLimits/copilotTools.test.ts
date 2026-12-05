@@ -14,6 +14,7 @@ const summary = (overrides: Partial<AccountUsageSummary> = {}): AccountUsageSumm
     monthlyIndexedByteLimit: null,
     monthlyConversationLimit: null,
     repliesPerConversation: 10,
+    publicChatMessagesPerMinute: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   },
@@ -109,6 +110,7 @@ describe("usage limit copilot contribution", () => {
         monthlyIndexedByteLimit: null,
         monthlyConversationLimit: 50,
         repliesPerConversation: 10,
+        publicChatMessagesPerMinute: null,
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-01T00:00:00.000Z",
       },
@@ -124,7 +126,7 @@ describe("usage limit copilot contribution", () => {
         capacity: 50,
         grace: { limit: 5, borrowed: 0 },
         level: "ok",
-        byKind: { conversation: 0, copilot: 12.5, test_run: 0, pulse_report: 0 },
+        byKind: { conversation: 0, copilot: 12.5, test_run: 0, pulse_report: 0, page_read: 0 },
       },
     }));
     const [descriptor] = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage } }).descriptors;
@@ -157,6 +159,7 @@ describe("usage limit copilot contribution", () => {
         monthlyIndexedByteLimit: null,
         monthlyConversationLimit: null,
         repliesPerConversation: 10,
+        publicChatMessagesPerMinute: null,
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-01T00:00:00.000Z",
       },
@@ -193,7 +196,7 @@ describe("usage limit copilot contribution", () => {
         capacity: 100,
         grace: { limit: 10, borrowed: 0 },
         level: "ok",
-        byKind: { conversation: 0, copilot: 0, test_run: 0.5, pulse_report: 0 },
+        byKind: { conversation: 0, copilot: 0, test_run: 0.5, pulse_report: 0, page_read: 0 },
       },
     }));
     const [descriptor] = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage } }).descriptors;
@@ -226,7 +229,7 @@ describe("usage limit copilot contribution", () => {
         capacity: 1300,
         grace: { limit: 100, borrowed: 0 },
         level: "ok",
-        byKind: { conversation: 1050, copilot: 0, test_run: 0, pulse_report: 0 },
+        byKind: { conversation: 1050, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 },
       },
     }));
     const [descriptor] = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage } }).descriptors;
@@ -249,7 +252,7 @@ describe("usage limit copilot contribution", () => {
         capacity: 110,
         grace: { limit: 10, borrowed: 10 },
         level: "grace_exhausted",
-        byKind: { conversation: 110, copilot: 0, test_run: 0, pulse_report: 0 },
+        byKind: { conversation: 110, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 },
       },
     }));
     const [descriptor] = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage } }).descriptors;

@@ -19,7 +19,11 @@ routine. Clarification chooses among options that already matched.
 The assistant can clarify on conversational chat surfaces in two cases:
 
 - **Routine overlap** — two or more eligible routines have triggers that match the
-  visitor's message closely, and they do not have a clear priority winner.
+  visitor's message closely, and they do not have a clear priority winner. Only
+  routines that are how the visitor gets what they ask for count: a question
+  about a fact a routine would not give, such as what a course costs, asked of a
+  booking routine, is answered without a choice, and another routine starts only
+  when it outranks that booking routine by a clear margin.
 - **Ambiguous corpus term** — conversational retrieval finds distinct document
   groups for the same query, such as two different senses of a term.
 
@@ -81,6 +85,12 @@ Radioso silently picks when:
 - the clarifying question could not be phrased as a real question, or fewer than
   two options remained presentable; the trace records `phrasing_fallback`
 
+A retrieval-sense pick narrows the answer to the picked reading's document. When
+Radioso picks the reading itself — silently, with an offer, or as a fallback — and
+the passage closest in meaning to the question is in another document, clearly
+closer than any passage in the picked one, the answer reads that document too.
+When the visitor chooses a reading, the answer reads that reading's document only.
+
 For routine activation, priority is explicit operator arbitration. If comparable
 routines also tie on priority, the assistant asks instead of guessing.
 
@@ -123,6 +133,21 @@ Radioso treats the whole set as competing readings and falls back to the normal
 ask-or-offer behavior — even if every other group in that set was judged
 complementary or redundant.
 
+Radioso also answers without clarifying when the passage closest in meaning to the
+question lies outside every reading. Each reading narrows the answer to its own
+document, so choosing any of them would leave that passage out. A short page is
+often the one left out: in a small knowledge base, a one-section opening-hours page
+fills one place among the matched passages while two longer pages fill two each,
+too small a share to count as a reading. When that passage is clearly closer to the
+question than any passage in the readings, Radioso answers once over every matched
+document. The trace records the decision `none` with the reason
+`closest_match_outside_readings`, and the ask-rate metric counts the turn as
+`not_clarified`. When it is about as close as a passage in one of the readings,
+Radioso clarifies as usual.
+
+Closeness here is semantic similarity to the question. A passage that only keyword
+search found has none, so it never counts as the closest match.
+
 For active routines, clarification asks are suppressed. This keeps the active
 routine as the only state waiting on the visitor's next message. When a visitor
 asks a question in the middle of a routine and the matched documents are too
@@ -130,7 +155,8 @@ close to call, the answer draws on all of them, because the visitor has no
 offer to redirect a wrong guess. The trace and the ask-rate metric record
 `suppressed` with the reason `all_senses_kept`, and the trace names no chosen
 candidate. A sense that clears the margin still narrows the answer to that
-document, recorded as `suppressed` with the reason `suppressed`.
+document, under the same closest-match rule as any pick Radioso makes, recorded as
+`suppressed` with the reason `suppressed`.
 
 ## Reading the debug view
 
@@ -158,7 +184,11 @@ The detail panel shows:
   `not_clarified`
 - `reason` — why the turn resolved the way it did, such as `clear_margin`,
   `priority`, `suppressed`, `all_senses_kept`, `loop_guard`, `label_fallback`,
-  `phrasing_fallback`, `compatible_facets`, or `redundant_sources`
+  `phrasing_fallback`, `compatible_facets`, `redundant_sources`,
+  `closest_match_outside_readings`, or `information_ask`. A `routine_activation`
+  node with `none` and `information_ask` sits on an answered turn: the listed
+  routines matched the message, and the visitor asked for a fact the routines
+  would not give
 - `candidates` — candidate ids, labels, and confidence values; the chosen winner
   and offered alternatives are labels only
 - `offerOutcome` — whether an inline offer was accepted as an alternative or
@@ -196,8 +226,8 @@ sum(rate(radioso_clarification_decisions_total{surface="retrieval_sense",decisio
 
 The denominator is the fresh ambiguity decisions on that surface: `asked`,
 `offered`, `auto_picked`, `suppressed`, and `not_clarified` (reason
-`compatible_facets` or `redundant_sources`). It deliberately excludes the
-reply-resolution decisions
+`compatible_facets`, `redundant_sources`, or `closest_match_outside_readings`). It
+deliberately excludes the reply-resolution decisions
 recorded on a later turn when a visitor answers a prior ask or offer — `mapped`,
 `declined`, `expired`, `offer_accepted_alternative`, and `offer_ignored`. Those
 are second increments for an ask that was already counted, so including them would

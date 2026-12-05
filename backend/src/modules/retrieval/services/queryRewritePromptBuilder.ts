@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { loadPromptTemplate, renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
 import type { RetrievalMetadataRule } from "../../settings/contracts/retrieval.js";
 import { getNormalizedMetadataConditions } from "../../settings/contracts/retrieval.js";

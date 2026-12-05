@@ -11,6 +11,7 @@ import { registerAgentToolCatalogSchemas } from "./schemas/agentToolCatalogSchem
 import { registerConverseMessagesSchemas } from "./schemas/converseMessagesSchemas.js";
 import { registerDocumentRetrievalSchemas } from "./schemas/documentRetrievalSchemas.js";
 import { registerAssistantHistorySchemas } from "./schemas/assistantHistorySchemas.js";
+import { registerReplyBlockSchemas } from "./schemas/replyBlockSchemas.js";
 import { registerHistoryContactSchemas } from "./schemas/historyContactSchemas.js";
 import { registerConnectorSchemas } from "./schemas/connectorSchemas.js";
 import { registerQualitySchemas } from "./schemas/qualitySchemas.js";
@@ -18,7 +19,9 @@ import { registerUsageTrendSchemas } from "./schemas/usageTrendSchemas.js";
 import { registerUsageDetailsSchemas } from "./schemas/usageDetailsSchemas.js";
 import { registerContextVariableSchemas } from "./schemas/contextVariableSchemas.js";
 import { registerAgentWizardSchemas } from "./schemas/agentWizardSchemas.js";
+import { registerAgentStarterPackSchemas } from "./schemas/agentStarterPackSchemas.js";
 import { registerAudiencePulseSchemas } from "./schemas/audiencePulseSchemas.js";
+import { registerAudiencePulseShareSchemas } from "./schemas/audiencePulseShareSchemas.js";
 import { registerWorkspaceEventsSchemas } from "./schemas/workspaceEventsSchemas.js";
 
 type RouteParameterSchema = z.ZodObject | z.ZodPipe<z.ZodObject>;
@@ -109,6 +112,7 @@ export interface OpenApiSchemaCatalog {
   SkillAuthoringDescriptorSchema: z.ZodTypeAny;
   RoutineValidationResultSchema: z.ZodTypeAny;
   AnswerSegmentSchema: z.ZodTypeAny;
+  ReplyBlockSchema: z.ZodTypeAny;
   AnswerFeedbackEntrySchema: z.ZodTypeAny;
   AnswerFeedbackRequestSchema: z.ZodTypeAny;
   AnswerFeedbackResponseSchema: z.ZodTypeAny;
@@ -143,6 +147,7 @@ export interface OpenApiSchemaCatalog {
   CandidateCountsSchema: z.ZodTypeAny;
   ChatBootstrapResponseSchema: z.ZodTypeAny;
   ChatConversationDetailSchema: z.ZodTypeAny;
+  ConversationAttributeChangeSchema: z.ZodTypeAny;
   ChatConversationMessageDebugSchema: z.ZodTypeAny;
   ChatConversationMessageSchema: z.ZodTypeAny;
   ChatConversationTailSchema: z.ZodTypeAny;
@@ -264,11 +269,27 @@ export interface OpenApiSchemaCatalog {
   AgentWizardAnalysisStreamSchema: z.ZodTypeAny;
   AgentWizardCreateRequestSchema: z.ZodTypeAny;
   AgentWizardCreateResponseSchema: z.ZodTypeAny;
+  StarterPackDraftRequestSchema: z.ZodTypeAny;
+  StarterPackDraftResponseSchema: z.ZodTypeAny;
+  StarterPackApplyRequestSchema: z.ZodTypeAny;
+  StarterPackApplyResponseSchema: z.ZodTypeAny;
   AudiencePulseEvidenceAnchorRequestSchema: z.ZodTypeAny;
   AudiencePulseEvidenceAnchorResponseSchema: z.ZodTypeAny;
   AudiencePulseReadResponseSchema: z.ZodTypeAny;
   AudiencePulseRefreshResponseSchema: z.ZodTypeAny;
   AudiencePulseRefreshStatusResponseSchema: z.ZodTypeAny;
+  AudiencePulseTopicDraftLinkRequestSchema: z.ZodTypeAny;
+  audiencePulseTopicParamsSchema: RouteParameterSchema;
+  AudiencePulseShareCreateRequestSchema: z.ZodTypeAny;
+  AudiencePulseShareCreateResponseSchema: z.ZodTypeAny;
+  AudiencePulseShareListResponseSchema: z.ZodTypeAny;
+  AudiencePulsePublicShareResponseSchema: z.ZodTypeAny;
+  AudiencePulsePublicShareQuerySchema: RouteParameterSchema;
+  AudiencePulsePublicShareParamsSchema: RouteParameterSchema;
+  audiencePulseShareParamsSchema: RouteParameterSchema;
+  AudiencePulseTopicQuestionPageSchema: z.ZodTypeAny;
+  audiencePulseTopicQuestionsParamsSchema: RouteParameterSchema;
+  audiencePulseTopicQuestionsQuerySchema: RouteParameterSchema;
   UsageTrendBucketSchema: z.ZodTypeAny;
   UsageTrendGranularitySchema: z.ZodTypeAny;
   UsageTrendsQuerySchema: RouteParameterSchema;
@@ -312,6 +333,7 @@ export interface OpenApiSchemaCatalog {
   PublicChatSessionRequestSchema: z.ZodTypeAny;
   PublicVoiceSessionRequestSchema: z.ZodTypeAny;
   PublicVoiceSessionResponseSchema: z.ZodTypeAny;
+  TestChatVoiceSessionResponseSchema: z.ZodTypeAny;
   PublicVoiceVendorConversationRequestSchema: z.ZodTypeAny;
 
   PublicChatSessionResponseSchema: z.ZodTypeAny;
@@ -453,6 +475,7 @@ export const createOpenApiRegistry = () => {
   registerSettingsSchemas(registry, schemas);
   registerAgentSchemas(registry, schemas);
   registerDocumentRetrievalSchemas(registry, schemas);
+  registerReplyBlockSchemas(registry, schemas);
   registerAssistantHistorySchemas(registry, schemas);
   registerHistoryContactSchemas(registry, schemas);
   registerAgentToolCatalogSchemas(registry, schemas);
@@ -464,7 +487,9 @@ export const createOpenApiRegistry = () => {
   registerUsageDetailsSchemas(registry, schemas);
   registerContextVariableSchemas(registry, schemas);
   registerAgentWizardSchemas(registry, schemas);
+  registerAgentStarterPackSchemas(registry, schemas);
   registerAudiencePulseSchemas(registry, schemas);
+  registerAudiencePulseShareSchemas(registry, schemas);
   registerWorkspaceEventsSchemas(registry, schemas);
 
   return {

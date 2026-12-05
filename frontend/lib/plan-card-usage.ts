@@ -4,7 +4,7 @@
 
 import type { PlanUsageLevel } from './api-types'
 
-export type PlanUsageKind = 'conversation' | 'copilot' | 'test_run' | 'pulse_report'
+export type PlanUsageKind = 'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read'
 
 /** A tone for a compact meter display. */
 export type PlanUsageTone = 'ok' | 'warning' | 'destructive'
@@ -14,12 +14,13 @@ interface PlanUsageBucket {
   capacity: number
 }
 
-/** Display labels for the four kinds the account usage response breaks conversations into. */
+/** Display labels for the kinds the account usage response breaks conversations into. */
 export const PLAN_USAGE_KIND_LABELS: Readonly<Record<PlanUsageKind, string>> = {
   conversation: 'Customer conversations',
   copilot: 'Ray',
   test_run: 'Test runs',
   pulse_report: 'Pulse',
+  page_read: 'PDF pages read',
 }
 
 /** `used / capacity` as a percent, clamped to [0, 100]. The server computes `capacity`

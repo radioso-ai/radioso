@@ -310,6 +310,30 @@ describe("activity trace assembler", () => {
     }
   });
 
+  it("counts the closest semantic matches candidate preparation moved back within the answer's reach", () => {
+    const assembler = new ActivityTraceAssembler();
+    const input = baseInput();
+    const preparationMetrics = () =>
+      assembler.assemble(input).stages.find((stage) => stage.kind === "candidate_preparation")?.metrics;
+
+    expect(preparationMetrics()).toMatchObject({ semanticBestLiftedCount: 0 });
+
+    input.prompt.semanticBestLiftedCount = 2;
+    expect(preparationMetrics()).toMatchObject({ semanticBestLiftedCount: 2 });
+  });
+
+  it("records the answer's layout on the prompt assembly stage", () => {
+    const assembler = new ActivityTraceAssembler();
+    const input = baseInput();
+    const promptAssemblySettings = () =>
+      assembler.assemble(input).stages.find((stage) => stage.kind === "prompt_assembly")?.settings;
+
+    expect(promptAssemblySettings()).toMatchObject({ answerLayout: "written" });
+
+    input.prompt.answerLayout = "procedure";
+    expect(promptAssemblySettings()).toMatchObject({ answerLayout: "procedure" });
+  });
+
   it("surfaces turnKind and resolutionNote in the interpretation stage output", () => {
     const assembler = new ActivityTraceAssembler();
     const input = baseInput();

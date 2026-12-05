@@ -3,12 +3,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 
 import { AssistantIdentityLine, type AssistantIdentity } from '@/components/chat/assistant-identity'
+import { ItemListBlock } from '@/components/chat/item-list-block'
+import { SkillChip, SkillReceiptCard } from '@/components/chat/skill-cards'
+import { VisitorImageReadings, type VisitorImageThreadConfig } from '@/components/chat/visitor-image-thumbnails'
+import { VisitorMessageBody } from '@/components/chat/visitor-message-body'
+import { InterruptedReplyBadge, OperatorReplySpeechBadge, SpokenMarker } from '@/components/chat/voice-markers'
+import { readVisitorImageInput, visibleMessageText } from '@/lib/visitor-image-input'
+import { isRenderableReplyBlock, replyPicks } from '@/lib/reply-blocks'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { TypingIndicator } from '@/components/ui/typing-indicator'
-import { Check, CircleCheckBig, Clock, Copy, Mic, PauseCircle, ThumbsDown, ThumbsUp, Volume2, VolumeX, Wrench, Workflow } from 'lucide-react'
+import { Check, CircleCheckBig, Copy, PauseCircle, ThumbsDown, ThumbsUp, Workflow } from 'lucide-react'
+import { appendAssistantLinkUtm, sanitizeDestinationForAnalytics } from '@/lib/assistant-link-analytics'
 import { DEFAULT_WEBSITE_EMBED_COPY, type WebsiteEmbedCopy, type WebsiteEmbedTheme } from '@/lib/embed-widget'
 import { computeSkillGroupInfo } from '@/lib/skill-thread-grouping'
 import type { RoutineThreadMarker } from '@/lib/routine-thread-grouping'
@@ -17,7 +24,6 @@ import {
   AssistantMessageContent,
   type AssistantLinkClickAnalyticsInput,
   type CitationOpenResult,
-  linkifyText,
 } from './chat-citations'
 import { SendToEvalAction, type SendToEvalActionProps } from './send-to-eval-action'
 import { API_BASE } from '@/lib/api-client'
@@ -27,7 +33,6 @@ import {
 } from '@/lib/product-analytics'
 import type { WebsiteEmbedAnalyticsInput } from '@/lib/embed-analytics'
 import { humanReplyAuthor, isHumanAuthoredSource, type ReplyAttributionAudience } from '@/lib/reply-attribution'
-import { heardPercent } from '@/lib/reply-interruption'
 import { activityLine, placeActivity, threadDayBreaks } from '@/lib/conversation-activity'
 import type { ConversationActivityEntry, OperatorReplySpeech, ReplyInterruption } from '@/lib/api-types'
 import type {
@@ -38,6 +43,7 @@ import type {
   ChatSuggestion,
   ChatUserInputMetadata,
   Citation,
+  ReplyBlock,
   SkillDisplayMetadata,
   SkillStreamPayload,
 } from '@/lib/api'
@@ -105,52 +111,6 @@ export const getThemedSuggestionButtonStyle = (theme: WebsiteEmbedTheme): CSSPro
 } as CSSProperties)
 type ChatLinkAnalyticsSurface = 'dashboard' | 'history' | 'eval' | 'public_chat' | 'embed'
 
-const toAssistantUtmMedium = (assistantName?: string | null) => {
-  const normalized = assistantName
-    ?.trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, '_')
-    .replace(/^_+|_+$/g, '')
-    .replace(/_+/g, '_')
-
-  return `${normalized || 'assistant'}_agent`
-}
-
-export const appendAssistantLinkUtm = (href: string, assistantName?: string | null) => {
-  try {
-    const url = new URL(href)
-    if (!['http:', 'https:'].includes(url.protocol)) {
-      return href
-    }
-
-    url.searchParams.set('utm_source', 'radioso')
-    url.searchParams.set('utm_medium', toAssistantUtmMedium(assistantName))
-    return url.toString()
-  } catch {
-    return href
-  }
-}
-
-const sanitizeDestinationForAnalytics = (destinationUrl?: string) => {
-  if (!destinationUrl) {
-    return {}
-  }
-
-  try {
-    const url = new URL(destinationUrl)
-    if (!['http:', 'https:', 'mailto:'].includes(url.protocol)) {
-      return {}
-    }
-
-    return {
-      destinationOrigin: url.protocol === 'mailto:' ? 'mailto:' : url.origin,
-      destinationPath: url.protocol === 'mailto:' ? '' : url.pathname,
-    }
-  } catch {
-    return {}
-  }
-}
-
 const removeUndefinedProperties = (record: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined))
 
@@ -164,6 +124,8 @@ export interface ChatThreadMessage {
   citations?: Citation[]
   answerSegments?: AnswerSegment[]
   suggestions?: ChatSuggestion[]
+  /** An assistant reply's blocks, such as picture cards, shown under its text. */
+  blocks?: ReplyBlock[]
   answerFeedback?: AnswerFeedbackState
   answerFeedbackEntries?: AnswerFeedbackEntry[]
   persistedAssistantMessageId?: string
@@ -181,98 +143,6 @@ export interface ChatThreadMessage {
   spokenLabel?: string
 }
 
-function SpokenMarker({ label, theme }: { label: string; theme?: WebsiteEmbedTheme | null }) {
-  return (
-    <span
-      className="inline-flex w-fit items-center gap-1 px-1 text-xs text-muted-foreground"
-      style={theme ? { color: theme.mutedForeground } : undefined}
-    >
-      <Mic aria-hidden="true" className="size-3" />
-      {label}
-    </span>
-  )
-}
-
-function InterruptedReplyBadge({ interruption }: { interruption: ReplyInterruption }) {
-  const percent = heardPercent(interruption.heardCharacterCount, interruption.spokenCharacterCount)
-  // A reply cut off mid-stream is stored as far as it was heard, so there is no share to state.
-  const tooltip = interruption.partial
-    ? 'Cut off while speaking. Only what was heard is stored.'
-    : `The caller spoke over this reply.${percent === undefined ? '' : ` About ${percent}% was heard.`}`
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge variant="outline" tabIndex={0} className="w-fit cursor-default gap-1 px-2 py-0 text-[11px] font-medium">
-          <VolumeX aria-hidden="true" className="size-3" />
-          Interrupted
-        </Badge>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{tooltip}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-const OPERATOR_REPLY_SPEECH_BADGES = {
-  pending: { Icon: Clock, label: 'Pending', tooltip: 'The caller hears this on their next turn.' },
-  spoken: { Icon: Volume2, label: 'Spoken', tooltip: 'Spoken to the caller on the call.' },
-  skipped: { Icon: VolumeX, label: 'Not spoken: no words to say', tooltip: 'A call speaks words only, and this reply has none.' },
-} as const satisfies Record<OperatorReplySpeech['state'], { Icon: typeof Clock; label: string; tooltip: string }>
-
-function OperatorReplySpeechBadge({ speech }: { speech: OperatorReplySpeech }) {
-  const { Icon, label, tooltip } = OPERATOR_REPLY_SPEECH_BADGES[speech.state]
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge variant="outline" tabIndex={0} className="w-fit cursor-default gap-1 px-2 py-0 text-[11px] font-medium">
-          <Icon aria-hidden="true" className="size-3" />
-          {label}
-        </Badge>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{tooltip}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-/**
- * A calling agent's tool call, recorded with its structured form. Renders the tool
- * name and each slot value it supplied; the message content stays the fallback.
- */
-const RoutineInvocationBlock = ({
-  invocation,
-  fallback,
-}: {
-  invocation: NonNullable<ChatUserInputMetadata['routine']>
-  fallback: string
-}) => {
-  const entries = Object.entries(invocation.input ?? {})
-  if (!invocation.toolName) {
-    return <p className="select-text whitespace-pre-wrap text-sm">{linkifyText(fallback)}</p>
-  }
-  return (
-    <div className="select-text text-sm" data-testid="routine-invocation-block">
-      <div className="flex items-center gap-1.5 font-mono text-xs">
-        <Wrench className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>{invocation.toolName}</span>
-      </div>
-      {entries.length > 0 ? (
-        <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-          {entries.map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt className="font-mono text-xs opacity-80">{key}</dt>
-              <dd className="break-words">{typeof value === 'string' ? value : JSON.stringify(value)}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-    </div>
-  )
-}
-
-const SKILL_ACCENT_FALLBACK = '#0f172a'
-
-const accentTint = (accent: string | undefined, percent: number): string =>
-  `color-mix(in srgb, ${accent ?? SKILL_ACCENT_FALLBACK} ${percent}%, transparent)`
-
 const skillDisplaySource = (
   skillName: string,
   display: SkillDisplayMetadata | undefined,
@@ -283,94 +153,6 @@ const skillDisplaySource = (
     displayName: catalogEntry?.displayName,
     display: display ?? catalogEntry?.display,
   }
-}
-
-function SkillChip({
-  skill,
-  displaySource,
-  theme,
-}: {
-  skill: SkillStreamPayload
-  displaySource: SkillDisplaySource
-  theme?: WebsiteEmbedTheme | null
-}) {
-  const display = getSkillDisplay(displaySource)
-  const Icon = display.icon
-  const title = skill.localizedTitle?.trim() || display.fallbackTitle
-  const accent = theme?.accent ?? SKILL_ACCENT_FALLBACK
-  return (
-    <div
-      data-skill-chip
-      data-skill-name={skill.skillName}
-      className="inline-flex w-fit items-center gap-1.5 self-start rounded-full border px-2.5 py-1 text-xs font-medium"
-      style={{
-        background: accentTint(accent, 6),
-        borderColor: accentTint(accent, 18),
-        color: accent,
-      }}
-    >
-      <Icon className="size-3.5" aria-hidden style={{ color: accent }} />
-      <span>{title}</span>
-    </div>
-  )
-}
-
-function SkillReceiptCard({
-  skill,
-  theme,
-  copy,
-}: {
-  skill: SkillStreamPayload
-  theme?: WebsiteEmbedTheme | null
-  copy: WebsiteEmbedCopy
-}) {
-  const isFailed = skill.phase === 'failed'
-  const statusLabel = skill.receipt?.statusLabel?.trim()
-    || (isFailed ? copy.skillReceiptFailedLabel : copy.skillReceiptSubmittedLabel)
-  const fields = skill.receipt?.fields ?? []
-  const accent = theme?.accent ?? SKILL_ACCENT_FALLBACK
-  const accentForeground = theme?.assistantBubbleForeground ?? '#0f172a'
-  const mutedForeground = theme?.mutedForeground ?? '#64748b'
-  return (
-    <div
-      data-skill-receipt
-      data-skill-name={skill.skillName}
-      data-skill-phase={skill.phase}
-      className="w-fit max-w-full self-start rounded-2xl border px-4 py-3 text-sm"
-      style={{
-        background: theme?.assistantBubbleBackground ?? '#ffffff',
-        borderColor: accentTint(accent, 18),
-        color: accentForeground,
-      }}
-    >
-      <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: accent }}>
-        <span
-          className="inline-flex size-5 items-center justify-center rounded-full"
-          style={{ background: accentTint(accent, 12) }}
-        >
-          <Check className="size-3" aria-hidden />
-        </span>
-        <span>{statusLabel}</span>
-      </div>
-      {fields.length > 0 ? (
-        <dl className="mt-1.5 flex flex-col gap-1">
-          {fields.map((field) => (
-            <div key={field.name} className="flex flex-col">
-              <dt
-                className="text-[10px] font-medium uppercase tracking-wider"
-                style={{ color: mutedForeground }}
-              >
-                {field.displayName}
-              </dt>
-              <dd className="text-sm" style={{ color: accentForeground }}>
-                {field.value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-    </div>
-  )
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -493,6 +275,7 @@ export function ChatMessageThread({
   messages,
   onOpenDocument,
   onSuggestionSelect,
+  onItemSelect,
   onMessageSelect,
   selectedMessageId,
   assistantAvatarLabel,
@@ -519,10 +302,13 @@ export function ChatMessageThread({
   audience = 'visitor',
   activity = NO_ACTIVITY,
   hasOlderMessages = false,
+  visitorImages,
 }: {
   messages: ChatThreadMessage[]
   onOpenDocument: (documentId: string) => Promise<CitationOpenResult>
   onSuggestionSelect?: (suggestion: ChatSuggestion, messageId: string) => void
+  // Sends a pick of a reply's card as the visitor's message. Without it the cards show what was picked, read-only.
+  onItemSelect?: (content: string, inputMetadata: ChatUserInputMetadata) => unknown
   onMessageSelect?: (messageId: string) => void
   onAnswerFeedback?: FeedbackHandler
   onClearAnswerFeedback?: (assistantMessageId: string) => Promise<void> | void
@@ -564,8 +350,11 @@ export function ChatMessageThread({
   activity?: readonly ConversationActivityEntry[]
   // Whether older messages exist above the loaded window, so older events are held back too.
   hasOlderMessages?: boolean
+  // Where the photos a visitor sent are read from. Without it a message with photos shows only the typed text.
+  visitorImages?: VisitorImageThreadConfig
 }) {
   const skillGroupInfo = useMemo(() => computeSkillGroupInfo(messages), [messages])
+  const replyPicksByMessage = useMemo(() => replyPicks(messages), [messages])
   const activityPlacement = useMemo(
     () => placeActivity(messages, audience === 'operator' ? activity : NO_ACTIVITY, { hasOlderMessages }),
     [messages, activity, audience, hasOlderMessages],
@@ -828,12 +617,11 @@ export function ChatMessageThread({
                           : undefined
                       }
                     >
-                      {message.inputMetadata?.method === 'routine_invocation' && message.inputMetadata.routine ? (
-                        <RoutineInvocationBlock invocation={message.inputMetadata.routine} fallback={message.content} />
-                      ) : (
-                        <p className="select-text whitespace-pre-wrap text-sm">{linkifyText(message.content)}</p>
-                      )}
+                      <VisitorMessageBody message={message} imageConfig={visitorImages} />
                     </div>
+                    {visitorImages?.readings ? (
+                      <VisitorImageReadings images={readVisitorImageInput(message.inputMetadata)?.images ?? []} {...visitorImages.readings} />
+                    ) : null}
                     {message.spokenLabel ? <SpokenMarker label={message.spokenLabel} theme={theme} /> : null}
                     {message.createdAt ? <p
                       className="px-1 text-xs text-muted-foreground"
@@ -913,10 +701,39 @@ export function ChatMessageThread({
                               isStreaming={message.status === 'streaming'}
                               showCitations={showCitations}
                               documentInteractivity={documentInteractivity}
+                              copy={copy}
                             />
                           </div>
                         )}
                       </div>
+                      {message.blocks?.filter(isRenderableReplyBlock).map((block) => (
+                        <ItemListBlock
+                          key={block.id}
+                          block={block}
+                          transformHref={assistantLinkUtmEnabled ? (href) => appendAssistantLinkUtm(href, assistantAvatarLabel) : undefined}
+                          onOpen={(href) => trackAssistantLinkClick({
+                            linkType: 'assistant_url',
+                            destinationUrl: href,
+                            assistantMessageId: message.persistedAssistantMessageId ?? message.id,
+                          })}
+                          pictureLabels={{
+                            expand: copy.publicChatPictureExpandLabel,
+                            close: copy.publicChatPictureCloseLabel,
+                            actualSize: copy.publicChatPictureActualSizeLabel,
+                            fit: copy.publicChatPictureFitLabel,
+                            original: copy.publicChatPictureOriginalLabel,
+                            previous: copy.publicChatPicturePreviousLabel,
+                            next: copy.publicChatPictureNextLabel,
+                          }}
+                          picking={{
+                            messageId: message.persistedAssistantMessageId ?? message.id,
+                            picks: replyPicksByMessage,
+                            label: copy.publicChatSelectItemLabel,
+                            // A reply is picked from by its stored id; one still streaming has none yet.
+                            onPick: message.persistedAssistantMessageId ? onItemSelect : undefined,
+                          }}
+                        />
+                      ))}
                       {showReceipt && groupInfo.skill ? (
                         <SkillReceiptCard skill={groupInfo.skill} theme={theme} copy={copy} />
                       ) : null}
@@ -954,7 +771,7 @@ export function ChatMessageThread({
                                   style={themedSuggestionButtons ? suggestionThemeVars : undefined}
                                   onClick={(event) => {
                                     event.stopPropagation()
-                                    onSuggestionSelect(suggestion, message.id)
+                                    onSuggestionSelect(suggestion, message.persistedAssistantMessageId ?? message.id)
                                   }}
                                 >
                                   {ActionIcon ? <ActionIcon className="mr-1.5 h-3.5 w-3.5 shrink-0" aria-hidden /> : null}
@@ -1001,7 +818,7 @@ export function ChatMessageThread({
                                 // Walk back to find the user message that triggered this assistant turn.
                                 for (let i = index - 1; i >= 0; i--) {
                                   const m = messages[i]
-                                  if (m?.role === 'user') return m.content
+                                  if (m?.role === 'user') return visibleMessageText(m).text
                                 }
                                 return undefined
                               })()}

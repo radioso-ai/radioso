@@ -2,6 +2,7 @@ import type {
   ConnectorChatOutcome,
   ConnectorChatPort,
   ConnectorLogger,
+  ConnectorReplyMarkdownCapability,
 } from "@radioso/connector-api";
 import type { ConversationChannelContext } from "@radioso/conversation-contract";
 
@@ -91,6 +92,9 @@ export type SlackWebApiClientFactory = (
   SlackWebApiClientInstance,
   "postMessage" | "addReaction" | "removeReaction" | "setAgentSessionStatus" | "renameAgentSession" | "setSuggestedPrompts"
 >;
+
+/** Slack's Markdown shows a table's pipes as text, so a reply gives table rows as lines. */
+const SLACK_REPLY_MARKDOWN: ConnectorReplyMarkdownCapability = { tables: false };
 
 const readSupersededTurn = (error: unknown): { conversationId?: string; stage?: string } | null => {
   if (!error || typeof error !== "object" || !("code" in error) || error.code !== "chat_turn_superseded") {
@@ -478,6 +482,7 @@ export class SlackMessageHandler {
           query,
           sourceChannel: "slack",
           channelContext,
+          replyMarkdown: SLACK_REPLY_MARKDOWN,
         });
       } catch (error) {
         const superseded = readSupersededTurn(error);

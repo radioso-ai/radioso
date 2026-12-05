@@ -9,7 +9,7 @@ import type {
   ConversationRepository,
   ConversationRepositoryPort,
 } from "../../db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../shared/domain/messageRecord.js";
 import { AppError, notFound } from "../../shared/domain/errors.js";
 import type { AuditService } from "../audit/contracts/index.js";
 import type { ConversationActivityEvent, ConversationActivityWriter } from "../conversationActivity/contracts/index.js";

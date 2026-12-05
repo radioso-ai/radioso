@@ -25,6 +25,8 @@ import {
   diagnoseImplicitCitationSupport,
   type ImplicitCitationDiagnostics,
 } from "./implicitCitationDiagnostics.js";
+import type { PresentedReplyBlocks } from "./replyBlocks/replyBlockTurn.js";
+import type { StoredReplyBlock } from "../contracts/replyBlocks.js";
 
 export interface ChatGroundingDiagnostics extends ImplicitCitationDiagnostics {
   parseStatus: GroundingSummary["parseStatus"];
@@ -64,6 +66,13 @@ export interface ChatPresentedAnswer {
    * chat→engine adapter forwards the recognized keys onto the trace.
    */
   metadata?: Record<string, unknown>;
+  /** The reply blocks the answer presents, such as picture cards; absent when it presents none. */
+  replyBlocks?: PresentedReplyBlocks;
+  /**
+   * What a routine step's reply listed in text where no cards are drawn (#1763): kept on the
+   * message, never presented, so a typed answer to the step resolves to one of these records.
+   */
+  listedItems?: StoredReplyBlock;
   /**
    * Set when a coverage verdict sink yielded this turn before any answer text was
    * composed (#1260): `answer` is empty and must not be shown — the host presents
@@ -334,11 +343,7 @@ export class ChatAnswerPresenter {
         throw new Error("retrieval_decline_reason_required");
       }
       return {
-        ...this.presentRetrievalDecline(
-          answer,
-          citationEvidence,
-          declineReason,
-        ),
+        ...this.presentRetrievalDeclineAnswer(answer, declineReason),
         grounding: groundingVerdict,
         groundingSummary,
         groundingDiagnostics,
@@ -436,15 +441,15 @@ export class ChatAnswerPresenter {
     };
   }
 
-  private presentRetrievalDecline(
+  /**
+   * A decline names no Result: its text is presented with every citation anchor removed
+   * and carries no citations or suggestions, even when the body that declined cited one.
+   */
+  presentRetrievalDeclineAnswer(
     answer: string,
-    citationEvidence: CitationEvidence[],
     declineReason: TurnDeclineReason,
   ): ChatPresentedAnswer {
-    const presented = this.answerPresentationService.present({
-      answer,
-      citations: citationEvidence,
-    });
+    const presented = this.answerPresentationService.present({ answer, citations: [] });
     const declineOutcome = declineReason === "out_of_scope"
       ? SKILL_TURN_OUTCOME.RETRIEVAL_OUT_OF_SCOPE
       : declineReason === "generation_unavailable"
@@ -459,12 +464,5 @@ export class ChatAnswerPresenter {
       skillOutcome: declineOutcome.outcome,
       skillStatus: declineOutcome.status,
     });
-  }
-
-  presentRetrievalDeclineAnswer(
-    answer: string,
-    declineReason: TurnDeclineReason,
-  ): ChatPresentedAnswer {
-    return this.presentRetrievalDecline(answer, [], declineReason);
   }
 }

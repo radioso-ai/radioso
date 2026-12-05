@@ -7,6 +7,9 @@ const meta = {
       pagination: false,
     },
   },
+  faq: {
+    title: 'FAQ',
+  },
   'why-radioso': {
     title: 'Why Radioso',
   },
@@ -19,6 +22,9 @@ const meta = {
   guides: {
     title: 'Guides',
   },
+  automation: {
+    title: 'Automation',
+  },
   api: {
     title: 'API',
   },
@@ -30,6 +36,9 @@ const meta = {
   },
   operators: {
     title: 'Operators',
+  },
+  reference: {
+    title: 'Reference',
   },
   'api-reference': {
     title: 'API Reference',

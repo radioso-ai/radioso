@@ -15,6 +15,9 @@ import { SKILL_RESULT_REPLY_CONFIG, createSkillResultTurnRenderer } from "./skil
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import { CONTEXT_VARIABLES_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
+import type { ReplyBlockTurnFactory } from "./replyBlocks/replyBlockTurn.js";
+import type { SkillResultReplyBlocks } from "./replyBlocks/skillResultReplyBlocks.js";
+import type { RoutinePresentingSteps } from "./routines/routinePresentingStepRenderer.js";
 import {
   createDirectiveAdherenceSideChannel,
   type DirectiveAdherenceTally,
@@ -29,6 +32,10 @@ export interface ChatTurnRuntimeDependencies {
   logger?: Pick<AppLogger, "debug" | "warn">;
   /** Composition's quick-reply kill switch (default true): false, every direct turn is composed. */
   quickReplyLaneEnabled?: boolean;
+  /** Offers grounded answers the `present` head; without it, answers carry no reply blocks. */
+  replyBlocks?: Pick<ReplyBlockTurnFactory, "forTurn">;
+  /** Offers a skill's records the `present` head; without it, skill-result replies carry no reply blocks. */
+  skillResultReplyBlocks?: Pick<SkillResultReplyBlocks, "offerFor">;
 }
 
 /**
@@ -48,6 +55,8 @@ export interface ChatTurnRuntime {
    * through it.
    */
   skillResultRenderer: TurnOutcomeRenderer;
+  /** Writes a routine step that shows a skill step's results, and counts how each came out (#1763). */
+  presentingSteps: RoutinePresentingSteps;
   metrics?: Pick<MetricsRegistry, "incrementCounter" | "observeHistogram"> | null;
 }
 
@@ -113,6 +122,7 @@ export const buildChatTurnRuntime = (
             onTally: (tally) => recordDirectiveAdherenceTally(deps.metrics, tally),
           }),
         },
+        deps.replyBlocks,
       ),
     ),
     createDirectTurnSkill(
@@ -122,6 +132,7 @@ export const buildChatTurnRuntime = (
         chatAnswerPresenter,
         deps.fallbackReplyComposer,
         DIRECT_REPLY_CONFIG,
+        deps.metrics,
       ),
       {
         presenter: chatAnswerPresenter,
@@ -138,13 +149,15 @@ export const buildChatTurnRuntime = (
       chatAnswerPresenter,
       deps.fallbackReplyComposer,
       SKILL_RESULT_REPLY_CONFIG,
+      deps.metrics,
     ),
-    { logger: deps.logger },
+    { logger: deps.logger, replyBlocks: deps.skillResultReplyBlocks },
   );
   return {
     chatAnswerPresenter,
     turnSkills,
     skillResultRenderer,
+    presentingSteps: { skillResultRenderer, metrics: deps.metrics },
     metrics: deps.metrics,
   };
 };

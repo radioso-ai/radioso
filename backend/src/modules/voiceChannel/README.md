@@ -8,8 +8,8 @@ session's conversation and hands the reply back as sentence-sized speech. It
 also starts a session for a page: it opens one on the vendor agent the Radioso
 agent is bound to, with the workspace's own vendor key, and mints the session
 key the runtime sends back on every turn. And it creates and maintains that
-vendor agent: Connect on the agent's Voice card has Radioso set one up on the
-workspace's own vendor account and bind the agent to it.
+vendor agent: turning on the voice channel on the agent's Voice card has Radioso
+set one up on the workspace's own vendor account and bind the agent to it.
 
 For the broader repository map, see
 [`docs/architecture/code-map.md`](../../../../docs/architecture/code-map.md).
@@ -28,6 +28,20 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   maintained vendor agent sets reaches it as `VoiceSessionLanguageSource` (the
   vendor's code, `default`, `unsupported` or `not_allowed`), so it knows no
   vendor's language list.
+- `runtimeConnectionDomain.ts` (re-exported by `domain.ts`) knows what the
+  Voice card and the website widget's calls switch ask of a runtime connection:
+  `VoiceRuntimeConnectionPort` (status, Connect, Disconnect, the voice channel
+  switch), the `VoiceRuntimeConnectionStatus` it answers, and the closed
+  `VoiceRuntimeConnectionFailure` codes.
+- `testChatSessionDomain.ts` (its types re-exported by `domain.ts`) knows a
+  session started from the dashboard's Test Chat: the private test it runs on,
+  by an opaque id (`VoiceTestChatSubject`, `VoiceTestChatBinding`), the start's
+  `VoiceSessionSurface` (`website_embed`, `test_chat`), the port its turns run
+  through (`VoiceTestChatTurns`, `VoiceTestChatTurnEvent`), and the key form
+  Radioso reserves for it (`testChatSessionKey`, `isTestChatSession`:
+  `radioso-test-chat_` before a lowercase version 4 UUID, reserved only on the
+  dialect of a vendor Radioso starts sessions for, so a runtime's own keys and
+  every `generic` key stay theirs).
 - `services/` runs the turn: `voiceTurnService.ts` resolves or binds the
   session's conversation, reads the agent's voice settings and the
   conversation's routine state and owner, starts the chat turn with
@@ -69,6 +83,27 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   `voiceSessionMemory.ts` is the in-process memory of each session between its
   requests (the newest request, the last bridge, the last exchange);
   `voiceTurnMetrics.ts` names the turn's series;
+  `voiceSessionTurnRouter.ts` is the `VoiceTurnPort` composition hands the
+  adapters: a session whose key is not in Test Chat's reserved form
+  (`isTestChatSession`) runs as a conversation on `VoiceTurnService` with no
+  extra read, and a Test Chat key reads its `VoiceTestChatBinding`
+  (`VoiceTestChatBindingLookup`) and runs on
+  `testChatVoiceTurns.ts` (`TestChatVoiceTurnService`), which runs the
+  utterance as a turn of the operator's private test through the narrow
+  `VoiceTestChatTurns` port and cuts the answer into speech with the same
+  sentence cutter; a binding that is gone or past its window is refused with a
+  `404`, and a Test Chat key never falls back to the conversation path. A Test
+  Chat turn speaks no bridge or fallback line, reads the test's stream to its
+  end (where the test settles and audits the turn) before its outcome, keeps a
+  turn whose answer was spoken whole when the test fails to settle it after
+  (logged as `settle_failed`), and a
+  newer utterance of the session waits in process for the running one to
+  settle (a test runs one turn at a time): one waits per session, a newer one
+  replaces it, and one whose request was aborted or whose runtime hung up runs
+  no turn;
+  each logs one `voice.test_chat_turn` line (ids, `result`, `durationMs`,
+  `firstSpeechMs`, the test's `failureCode`), apart from the `voice.turn` line
+  the turn health alert counts.
   `voiceSessionStartService.ts` starts a session: it reads whether the agent
   is published (the agents module's `AgentPublicationReader`, by a type-only
   import from its `public.ts`: every turn runs on the published release, so an
@@ -104,10 +139,10 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   once.
   `voiceRuntimeConnectionService.ts` connects an agent's voice channel to a
   vendor agent Radioso creates and maintains (`VoiceRuntimeConnectionPort`).
-  `connect`, `disconnect` and `syncPrimaryLanguage` each run holding the
-  agent's `VoiceRuntimeConnectionLock`, which never waits: while another holds
-  it, Connect and Disconnect fail as `connection_busy` having changed nothing,
-  and a sync is skipped and logged. `connect` reads the vendor key (`VoiceVendorCredentialReader`), finds the
+  `connect`, `disconnect`, `switchChannel` and `syncPrimaryLanguage` each run
+  holding the agent's `VoiceRuntimeConnectionLock`, which never waits: while
+  another holds it, Connect, Disconnect and the channel switch fail as
+  `connection_busy` having changed nothing, and a sync is skipped and logged. `connect` reads the vendor key (`VoiceVendorCredentialReader`), finds the
   key's region (`VoiceRuntimeProvisioner.locateAccount`), reuses the REST
   credential the connection holds while the vendor's copy of its secret still
   admits the agent's turns (`VoiceRuntimeChannelCredentials.admitsHeldSecret`:
@@ -126,8 +161,22 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   region's account gets a new vendor agent there. `disconnect`
   releases the vendor agent the connection names, revokes its credential and
   drops the record (best effort when the vendor or the key is gone, reported
-  as `vendorAgentLeft`), then unbinds; a runtime with no connection, or one
+  as `vendorAgentLeft`), then unbinds and turns voice off in one binder write; a runtime with no connection, or one
   naming another vendor agent, is the operator's and is only unbound.
+  `switchChannel` is the Voice card's **Voice channel** switch and the website
+  widget's calls switch. On with no runtime bound runs Connect's work under the
+  lock it already holds (`connectHoldingLock`), and the one `VoiceRuntimeBinder`
+  write sets `runtime` and `enabled: true` together, so a failed connect leaves
+  voice off and rejects with Connect's failure; on with a runtime bound reads
+  the key (`requireCredential`) and asks the vendor's `locateAccount` whether it
+  accepts it before writing `enabled: true`, so the switch never reads on while
+  every call would fail on the key; off writes `enabled: false` and keeps the
+  runtime, the connection record and the vendor agent. The binder's `enabled`
+  is optional, and composition spreads only the fields it is given, so a bind
+  that carries none leaves `voice.enabled` as stored. The status carries
+  `enabled` (the agent's `voice.enabled`, read through
+  `VoiceRuntimeAgentProfileSource`) so a client that saves the whole `voice`
+  block sends it back, as it does `runtime`.
   `syncPrimaryLanguage` sets a maintained vendor agent up again after its
   agent's default locale changed (no credential minted; a gone vendor agent
   waits for Connect), and `releaseForDeletedAgent`, before its agent is
@@ -359,7 +408,9 @@ helpers and the shared chat message limit from `app/http`
   `agents/public.ts`, and composition hands the turn service the agent's block
   and default locale.
 - `backend/src/app/http/routes/agentVoiceConnectionRoutes.ts` — mounts
-  `GET|POST|DELETE /api/v1/agents/:agentId/voice/connection` (dashboard
+  `GET|POST|DELETE /api/v1/agents/:agentId/voice/connection` and
+  `PUT /api/v1/agents/:agentId/voice/channel` (`{ "enabled": boolean }`, the
+  switch; operation `switchAgentVoiceChannel`) (dashboard
   sessions, `workspace.agents.manage`, `X-Radioso-CSRF` on writes,
   `sessionOnly` in `apiPrincipalRoutePolicy.ts`) and maps each
   `VoiceRuntimeConnectionFailure` to its answer (`409`
@@ -367,13 +418,27 @@ helpers and the shared chat message limit from `app/http`
   `voice_vendor_key_lacks_agents_permission`, `502` `voice_vendor_failed`,
   `503` `voice_vendor_unreachable`/`voice_connection_unavailable`); permanent
   copilot coverage exclusions (`getAgentVoiceConnection`, `connectAgentVoice`,
-  `disconnectAgentVoice`: Connect and Disconnect issue and revoke an access
-  grant).
+  `disconnectAgentVoice`, `switchAgentVoiceChannel`: Connect and Disconnect
+  issue and revoke an access grant, and the switch connects when it turns voice
+  on with no runtime bound).
 - `backend/src/app/http/routes/agentVoiceRoute.ts` — mounts
   `POST /api/v1/agents/:agentId/voice/:dialect/v1/chat/completions` beside the
   REST agent channel, behind `requireRestAgentChannelCredential` (an
   `agent-api` grant whose agent matches the path) and the REST agent-channel
   rate limiters.
+- `backend/src/app/http/routes/testChatVoiceSessionRoute.ts` — mounts
+  `POST /api/v1/agents/:agentId/test-executions/:executionId/voice-sessions`
+  (dashboard sessions, `workspace.agents.manage`, `X-Radioso-CSRF`,
+  `sessionOnly` in `apiPrincipalRoutePolicy.ts`): Test Chat's Talk. It asks the
+  test-execution module what the call opens with (`spokenSessionOpening`: the
+  test's greeting while no message was sent; a comparison is `409`, a test
+  that is gone `404`), then starts the session with a `test` start, which the
+  registry records as the session's `VoiceTestChatBinding` (`test_execution_id`
+  and `started_account_id` on `voice_sessions`, migration
+  `255_voice_sessions_test_chat.sql`), and mints its key in the form Radioso
+  reserves for Test Chat (`testChatSessionKey`). The answer is the website embed's, with that key, built
+  by `presenters/voiceSessionPresenter.ts`. A permanent copilot coverage
+  exclusion (`startAgentTestExecutionVoiceSession`).
 - `backend/src/app/http/routes/publicVoiceSessionRoute.ts` — mounts
   `POST /api/v1/public/chat/:token/voice/sessions` on the public chat router,
   behind the router's public session check (launch token, website embed
@@ -490,7 +555,7 @@ helpers and the shared chat message limit from `app/http`
   before the greeting, or a second greeting read on every call. A runtime the operator bound by hand gets no language,
   like no first message. Each started call on a maintained vendor agent logs
   `Voice session language prepared` (the vendor's code when set, and
-  `durationMs`) or a warn, and counts `voice_session_language_total{vendor,outcome}`
+  `durationMs`) or a warn, and counts `voice_session_language_total{vendor,surface,outcome}`
   (`set`, `default`, `unsupported`, `not_allowed`, `timed_out`, `failed`).
 - **The call's first message.** A maintained vendor agent keeps no first
   message of its own and allows the session to set one (the ElevenLabs
@@ -758,7 +823,7 @@ helpers and the shared chat message limit from `app/http`
   speaks only when the runtime asks, on the caller's next utterance, and there
   is no push channel, so an Inbox reply waits for that request. The handoff
   module stores a reply on a voice conversation with `speech: { state:
-  "pending" }` (`operatorRepliesAreSpoken` in
+  "pending" }` (`repliesAreSpoken` in
   `chat/contracts/operatorReplySpeech.ts`); `customerReplyDelivery.ts` has no
   `voice` deliverer and needs none. The voice domain knows one chat-side port
   of the reply, `OperatorReplySpeechClaims` (the turn service's mandatory
@@ -1037,7 +1102,7 @@ or an internal error message. Chat-side spans, metrics and failure logs cover th
 turn itself.
 
 A started session on a maintained vendor agent records
-`voice_session_greeting_total` (`vendor`; `outcome`: `spoken`, `none`,
+`voice_session_greeting_total` (`vendor`; `surface`; `outcome`: `spoken`, `none`,
 `timed_out`, `failed`) and logs `Voice session greeting prepared` at info
 (`spoken`, `none`) with `workspaceId`, `agentId`, `vendor`, `outcome`,
 `recordingNotice` (whether the agent had one for the call) and `durationMs`;
@@ -1049,7 +1114,7 @@ message at all, and counts `failed`) and `errorClass`. Never the greeting, the
 notice or the first message. A start whose vendor call fails records none.
 
 A session start records `voice_session_start_total` (`vendor`: the bound
-vendor or `none`; `outcome`: `started`, `agent_not_found`, `not_published`,
+vendor or `none`; `surface`: `website_embed` or `test_chat`; `outcome`: `started`, `agent_not_found`, `not_published`,
 `voice_off`, `no_runtime`, `credential_missing`, `credential_unreadable`,
 `credential_read_failed`, `registration_failed`, `vendor_failed`). A start
 that fails logs `Voice session start failed` at warn with `workspaceId`,
@@ -1110,11 +1175,15 @@ never the vendor's conversation id, and never the key, the vendor URL or any
 audio.
 
 A runtime connection logs each operation with `workspaceId`, `agentId`,
-`vendor`, `operation` (`connect`, `disconnect`, `sync`, `agent_deleted`) and
-`outcome`: `Voice runtime connected`, `Voice runtime disconnected` and `Voice
-runtime released after its agent was deleted` at info (`created`, `repaired`;
-`released`, `unbound`, `vendor_agent_left`), `Voice
-runtime connect failed`, `Voice runtime disconnect failed` and `Voice runtime
+`vendor`, `operation` (`connect`, `disconnect`, `channel_on`, `channel_off`,
+`sync`, `agent_deleted`) and `outcome`: `Voice runtime connected`, `Voice
+runtime disconnected`, `Voice channel switched` and `Voice runtime released
+after its agent was deleted` at info (`created`, `repaired`; `released`,
+`unbound`, `vendor_agent_left`; `switched`; the connect inside a switch on
+keeps its own `Voice runtime connected` line, count and audit event), `Voice
+runtime connect failed`, `Voice runtime disconnect failed`, `Voice runtime
+channel_on failed` (a connect inside a switch on fails as the switch, counted
+under `channel_on`), `Voice runtime channel_off failed` and `Voice runtime
 language sync failed` at warn with
 the `VoiceRuntimeConnectionFailure` (or `error`, `needs_connect`;
 `connection_busy` for a sync skipped while a Connect or Disconnect held the

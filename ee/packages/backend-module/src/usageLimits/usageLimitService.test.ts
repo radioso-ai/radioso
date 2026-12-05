@@ -15,6 +15,7 @@ const countsAsFixture = {
   copilot: 3,
   test_run: 0.4,
   pulse_report: 7,
+  page_read: 0.3,
   other: 0,
 };
 
@@ -24,7 +25,8 @@ vi.mock("@radioso/plan-catalog", () => ({
 }));
 
 const { PLAN_CATALOG } = await import("@radioso/plan-catalog");
-const { usageWeight, TENTHS_PER_CONVERSATION, USAGE_KINDS } = await import("./usageLimitService.js");
+const { usageWeight, USAGE_KINDS } = await import("./usageWeight.js");
+const { TENTHS_PER_CONVERSATION } = await import("./conversationUsageLevel.js");
 
 describe("usageWeight", () => {
   it("never charges the widget greeting", () => {
@@ -36,6 +38,7 @@ describe("usageWeight", () => {
       { usage: "copilot_turn", kind: "copilot", perConversationBlock: false },
       { usage: "test_run", kind: "test_run", perConversationBlock: false },
       { usage: "pulse_report", kind: "pulse_report", perConversationBlock: false },
+      { usage: "page_read", kind: "page_read", perConversationBlock: false },
       // Standalone answers over the API: each call is its own conversation.
       { usage: "standalone_answer", kind: "conversation", perConversationBlock: false },
       // Every customer channel: website_embed, anonymous, slack, whatsapp, agent_api, mcp, assistant.
@@ -54,9 +57,15 @@ describe("usageWeight", () => {
   });
 });
 
+describe("usageWeight page_read", () => {
+  it("weighs a page read at 0.3 of a conversation, in tenths", () => {
+    expect(usageWeight("page_read")?.tenths).toBe(0.3 * TENTHS_PER_CONVERSATION);
+  });
+});
+
 describe("USAGE_KINDS", () => {
   it("mirrors PLAN_CATALOG.countsAs, minus the catalog's reserved `other` kind", () => {
-    expect(new Set(USAGE_KINDS)).toEqual(new Set(["conversation", "copilot", "test_run", "pulse_report"]));
+    expect(new Set(USAGE_KINDS)).toEqual(new Set(["conversation", "copilot", "test_run", "pulse_report", "page_read"]));
     expect(USAGE_KINDS).not.toContain("other");
   });
 });

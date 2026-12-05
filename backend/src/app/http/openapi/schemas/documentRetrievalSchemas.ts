@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { recrawlCadences } from "../../../../modules/websiteCrawler/public.js";
 import {
   chunkParamsSchema,
   documentParamsSchema,
@@ -61,6 +62,21 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
           "Tags stamped onto every chunk produced from this source's documents. A document's own metadata wins on key collisions.",
       }),
       crawlSettings: DocumentSourceCrawlSettingsSchema.optional(),
+      recrawlCadence: z.enum(recrawlCadences).optional().openapi({
+        description:
+          "Website sources only. How often the source recrawls itself with its saved crawl settings. `off` for every source until the operator chooses a cadence.",
+      }),
+      nextRecrawlAt: z.string().datetime().nullable().optional().openapi({
+        description: "Website sources only. When the next scheduled recrawl is queued; null while the cadence is `off`.",
+      }),
+      fastestRecrawlCadence: z.enum(["daily", "weekly"]).optional().openapi({
+        description:
+          "Website sources only. The fastest cadence the workspace's plan allows. A stored cadence faster than this runs at this cadence.",
+      }),
+      heldPageCount: z.number().int().min(0).optional().openapi({
+        description:
+          "Website sources only. Pages a crawl no longer found and held for review instead of removing, because they were more than a fifth of the source.",
+      }),
       createdAt: z.string().datetime(),
       updatedAt: z.string().datetime(),
     }),
@@ -190,6 +206,27 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
     }),
   );
 
+  const DocumentPageReadingSchema = registry.register(
+    "DocumentPageReading",
+    z.object({
+      outcome: z.enum(["read", "degraded", "skipped"]).openapi({
+        description:
+          "`read`: every page with a picture or a ruled table was read, and its figures and tables are in the document's text. `degraded`: some of those pages kept only their text, because reading them failed or the plan's usage ran out; reprocessing tries them again. `skipped`: no page was read; `reason` says why.",
+      }),
+      reason: z.enum(["model_cannot_read", "layout_unreadable"]).nullable().openapi({
+        description:
+          "Why no page was read: the workspace's chat model cannot read images, or the file's layout could not be read in time. Null unless `outcome` is `skipped`.",
+      }),
+      pagesSelected: z.number().int().min(0).openapi({ description: "Pages that carry a picture or a ruled table." }),
+      pagesRead: z.number().int().min(0),
+      pagesFailed: z.number().int().min(0).openapi({ description: "Pages whose reading failed twice and kept only their text." }),
+      pagesOverQuota: z.number().int().min(0).openapi({ description: "Pages left unread because the plan's usage ran out." }),
+    }).openapi({
+      description:
+        "What reading the PDF's pages did for the document's current revision. Null when the document has no page with a picture or a ruled table, is not a PDF, or the workspace turned PDF page reading off.",
+    }),
+  );
+
   const DocumentSummarySchema = registry.register(
     "DocumentSummary",
     z.object({
@@ -202,6 +239,7 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
       updatedAt: z.string().datetime(),
       metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).default({}),
       enrichment: z.union([DocumentEnrichmentSchema, z.null()]).optional(),
+      pageReading: z.union([DocumentPageReadingSchema, z.null()]).optional(),
       sourceId: documentSourceIdSchema.nullable().optional(),
       source: z.union([DocumentSourceSummarySchema, z.null()]).optional(),
       externalDocumentId: z.string().nullable().optional(),
@@ -223,10 +261,45 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
     documentRetrievalUpdateSchema,
   );
 
+  const DocumentImageSchema = registry.register(
+    "DocumentImage",
+    z.object({
+      id: z.string().uuid(),
+      role: z.enum(["primary", "inline"]).openapi({
+        description: "`primary` is the picture the document's metadata names for itself (a page's `og:image`, a post's featured image); `inline` sits in its text, including a picture embedded in an uploaded DOCX or PDF.",
+      }),
+      status: z.enum(["pending", "stored", "skipped", "over_limit"]).openapi({
+        description: "`stored` once Radioso keeps a copy; `pending` until the worker fetches it or reads it from the uploaded file; `skipped` when it was refused (smaller than 200 px on its short side, a type Radioso does not read, too large, or at an address it may not fetch), or when the worker's third attempt still could not capture a picture of an uploaded file (processing the file again tries it again); `over_limit` when 50 stored pictures come before it, so it is not fetched until the content drops one of them or one is skipped.",
+      }),
+      alt: z.string(),
+      caption: z.string().nullable(),
+      width: z.number().int().positive().nullable().openapi({ description: "The source's upright width in pixels; null until stored." }),
+      height: z.number().int().positive().nullable(),
+      sourceUrl: z.string().openapi({ description: "The address the content names the picture by; for a picture embedded in an uploaded file, `embedded:` followed by the SHA-256 of its bytes." }),
+      siteWide: z.boolean().openapi({
+        description: "A stored picture that more than five documents in the workspace carry in the same role, such as a site banner or a logo on every upload: answers never show it as this document's own.",
+      }),
+      src: z.string().optional().openapi({ description: "The stored copy at its default width of 640 pixels, served by `GET /api/v1/public/reply-images/{imageId}/{width}`; present once stored." }),
+      srcSet: z.string().optional().openapi({ description: "The card widths as an `srcset`; present once stored." }),
+      fullSizeSrc: z.string().optional().openapi({ description: "The stored full-size copy, 2048 pixels wide or the source's own width when narrower, for a viewer to open; present once stored." }),
+      pageNumber: z.number().int().positive().optional().openapi({ description: "A picture of an uploaded PDF: the page it is first painted on. Absent for any other picture, and for a PDF picture recorded before Radioso kept pages until the document is processed again." }),
+    }),
+  );
+
   const DocumentDetailsSchema = registry.register(
     "DocumentDetails",
     DocumentSummarySchema.extend({
       content: z.string(),
+      original: z.object({
+        filename: z.string(),
+        sizeBytes: z.number().int().min(0),
+        kind: z.enum(["pdf", "other"]).openapi({ description: "`pdf` when Radioso reads the file as a PDF." }),
+      }).nullable().openapi({
+        description: "The uploaded file Radioso keeps, served by `GET /api/v1/document/{documentId}/original`; null for a document with no stored file, such as a crawled page, a connector's document or typed text.",
+      }),
+      images: z.array(DocumentImageSchema).optional().openapi({
+        description: "The pictures the document's content names, in document order, with whether Radioso kept each one. An agent with `replyCardsEnabled` shows stored ones as cards in its replies.",
+      }),
     }),
   );
 

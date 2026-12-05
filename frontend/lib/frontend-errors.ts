@@ -1,3 +1,5 @@
+import { createFrontendErrorReportLimiter } from '@/lib/frontend-error-report-limiter'
+
 type FrontendErrorType =
   | 'frontend.react.unhandled'
   | 'frontend.runtime.unhandled'
@@ -62,6 +64,7 @@ export const sanitizeFrontendErrorPath = (path: string | undefined): string | un
     .replace(/^\/invite\/[^/]+/u, '/invite/[token]')
     .replace(/^\/chat\/[^/]+/u, '/chat/[token]')
     .replace(/^\/embed\/[^/]+/u, '/embed/[token]')
+    .replace(/^\/pulse\/[^/]+/u, '/pulse/[token]')
     .replace(/^\/account\/[^/]+/u, '/account/[accountId]')
     .replace(/^\/w\/[^/]+/u, '/w/[workspaceKey]')
     .slice(0, 256)
@@ -178,8 +181,11 @@ interface FrontendErrorReporterOptions {
   sinks?: FrontendErrorSink[]
 }
 
+// The shell keeps a single reporter per document, so the limiter it is created
+// with paces everything that page sends.
 export const createFrontendErrorReporter = (
   options: FrontendErrorReporterOptions = {},
+  limiter = createFrontendErrorReportLimiter(),
 ): FrontendErrorReporter => ({
   async report(input: FrontendErrorInput): Promise<FrontendErrorEvent | null> {
     if (options.enabled === false) {
@@ -203,6 +209,10 @@ export const createFrontendErrorReporter = (
       componentStack: truncate(input.componentStack, FRONTEND_ERROR_COMPONENT_STACK_MAX_LENGTH),
       path: sanitizeFrontendErrorPath(input.path),
       source: input.source ?? 'frontend',
+    }
+
+    if (!limiter.admit(event)) {
+      return null
     }
 
     await Promise.all((options.sinks ?? [new NoopFrontendErrorSink()]).map(async (sink) => {

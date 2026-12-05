@@ -11,11 +11,7 @@ import {
   wireVoiceRuntimeConnections,
 } from "../composition/voiceChannel.js";
 import { createPostgresDeliveryFailures } from "../composition/deliveryFailures.js";
-import {
-  createEmailChannelComposition,
-  createEmailHeldReplyChannelRegistration,
-  type EmailChannelOptions,
-} from "../composition/emailChannel/index.js";
+import { createEmailChannelComposition, createEmailHeldReplyChannelRegistration } from "../composition/emailChannel/index.js";
 import {
   ConnectorManagementService,
   createConnectorChatPort,
@@ -28,39 +24,30 @@ import {
   createDefaultAgentSkillSettingsRegistry,
   createDefaultApplicationComposition,
   createDefaultEmailChannelDrainDispatcher,
+  buildTestExecutionService,
   createDefaultFacetExtractionDrainDispatcher,
-  createLiveAgentConfigReader,
   createRealtimePublisherComposition,
-  type ApplicationModule,
 } from "../composition/index.js";
 import { parseRealtimeConfig } from "../../modules/realtime/infrastructure/config.js";
 import { createRealtimeRolloutPolicy } from "../../modules/realtime/domain/realtimeRolloutPolicy.js";
 import { resolveGcpRedisCredentialsProvider } from "../../runtime/gcpMetadataRedisCredentials.js";
-import type { RealtimePublisherComposition } from "../composition/realtimePublisherComposition.js";
-import { AgentRevisionService, AgentService, AgentSurfaceExtensionRegistry, createRoutineScopedReferenceGuard, projectInternalAgentConfig, projectInternalAgentExternalSkills, serializeAuthoredDirectivesWithIds } from "../../modules/agents/public.js";
+import { AgentRevisionService, AgentService, AgentSurfaceExtensionRegistry, createRoutineScopedReferenceGuard, projectInternalAgentConfig, projectInternalAgentExternalSkills } from "../../modules/agents/public.js";
 import { AgentRetrievalAuthoringService } from "../../modules/agentSkills/public.js";
-import {
-  ConversationIngestService,
-  InMemoryPublicConversationEventBus,
-  TrustedTestExecutionRunnerAdapter,
-} from "../../modules/chat/composition.js";
-import { TestExecutionService } from "../../modules/test-execution/testExecution.js";
 import {
   createFacetExtractionBackgroundJobRuntime,
   createFacetExtractionWorkspaceDrainWorker,
   FacetExtractionService,
   FacetExtractionWorkspaceDrainService,
 } from "../../modules/facets/composition.js";
-import { RoutineTriggerEmbeddingService } from "../../modules/routines/public.js";
+import { ProbeRoutineReader, RoutineTriggerEmbeddingService } from "../../modules/routines/public.js";
 import { ProductDocsService } from "../../modules/productDocs/public.js";
 import { MetadataRuleFieldReferenceService } from "../../modules/retrieval/public.js";
 import { MetadataFieldSuggestionService } from "../../modules/settings/composition.js";
 import { resolveEmbedConfigCacheInvalidator } from "../composition/builtIn/cloudCdnEmbedConfigCacheInvalidator.js";
 import { ContextualStructuredInferenceFactory, createRewriteTierStructuredInferenceFactory } from "../../shared/infra/llm/contextualGateways.js";
 import type { EvalRunOverrides } from "../../modules/eval/composition.js";
-import { CopilotReplayEvidenceRepository } from "../../db/repositories/copilotReplayEvidenceRepository.js";
 import { OperatorMcpAuthorizationRepository } from "../../db/repositories/operatorMcpAuthorizationRepository.js";
-import type { AppDependencies } from "./types.js";
+import type { AppDependencies, BuildDependenciesOptions } from "./types.js";
 import {
   buildInfrastructure,
   buildLogger,
@@ -69,7 +56,7 @@ import {
 } from "./builders/infra.js";
 import {
   buildAccessServices,
-  buildAuthFunnelService,
+  buildAuthSessionServices,
   buildAuthService,
   buildEmailVerificationService,
   buildPasswordResetService,
@@ -77,8 +64,7 @@ import {
   readProviderCredentialHealth,
 } from "./builders/accessAuth.js";
 import { buildChatServices } from "./builders/chat.js";
-import { buildConnectorRegistry, buildSlackInboundJobComposition } from "./builders/integrations.js";
-import { buildIntegrationServices } from "./builders/integrations.js";
+import { buildConnectorRegistry, buildIntegrationServices, buildSlackInboundJobComposition } from "./builders/integrations.js";
 import { buildDocumentRetrievalGraph } from "./builders/documentRetrievalGraph.js";
 import { buildRetentionWorkers } from "./builders/retentionWorkers.js";
 import {
@@ -92,6 +78,7 @@ import { ContextVariableRepository } from "../../db/repositories/contextVariable
 import { AccessGrantLifecycleUnitOfWork } from "../../db/repositories/accessGrantRepository.js";
 import { ContextVariableService } from "../../modules/context-variables/public.js";
 import { createAgentBundleServices } from "../composition/agentBundleComposition.js";
+import { buildAgentStarterPackServices } from "./builders/agentStarterPack.js";
 import { resolveWebsiteCrawlerConfig } from "../../modules/websiteCrawler/config.js";
 import { assertPublicWebsiteUrl } from "../../modules/websiteCrawler/urlPolicy.js";
 import { normalizeBaseUrl } from "../../modules/websiteCrawler/public.js";
@@ -108,10 +95,13 @@ import {
 } from "../../modules/operatorCopilot/public.js";
 import { AgenticCapabilityRunner, DefaultAgentRuntime } from "../../shared/agent-runtime/index.js";
 import { loadPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
+import { createCopilotContext } from "../composition/copilotContext.js";
+import { createCopilotEvidencePorts } from "../composition/copilotEvidencePorts.js";
 import { createCopilotDocumentAuthoringPort, createCopilotToolCatalog, createCopilotWorkspaceAccountResolver, createCopilotWorkspaceRouteKeyResolver, createCopilotWorkspaceSettingPort } from "../composition/copilotToolCatalog.js";
-import { ProbeConversationReader, ReplyDraftRunner } from "../../modules/chat/composition.js";
+import { resolveCopilotContributions } from "../composition/copilotContributions.js";
+import { ConversationIngestService, ProbeConversationReader, ReplyDraftRunner } from "../../modules/chat/composition.js";
 import { ReviewTurnAuditReader } from "../../modules/chat/contracts/index.js";
-import { ProbeRoutineReader } from "../../modules/routines/public.js";
+import { buildWorkspaceEventDelivery, workspaceEventRecorder } from "../composition/workspaceEventLog.js";
 import { AgentRepository } from "../../db/repositories/agentRepository.js";
 import { createAgentGreetingCopilotProposalAdapter, createAgentSettingCopilotProposalAdapter, createAgentSkillCopilotProposalAdapter, createContextVariableCopilotProposalAdapter, createDirectiveCopilotProposalAdapter, createRoutineCopilotProposalAdapter } from "../../modules/operatorCopilot/proposalAdapters.js";
 import { createAgentPublicationProposalAdapter } from "../../modules/operatorCopilot/agentPublicationProposalAdapter.js";
@@ -142,6 +132,10 @@ import { QUALITY_RESOLUTION_REASONS } from "../../modules/quality/domain/resolut
 import { buildOperatorMcpServices } from "./builders/operatorMcp.js";
 import { createDefaultVisitorGeoResolver } from "../composition/visitorGeoResolver.js";
 import { createBackgroundJobComposition } from "../composition/backgroundJobs.js";
+import { backgroundJobHandlers } from "../composition/backgroundJobHandlers.js";
+import { buildContextClassification } from "../composition/contextClassification.js";
+import { buildConversationAttributeEdits } from "../composition/conversationAttributeEdits.js";
+import { lateBoundReviewedProposalPorts } from "../composition/lateBoundReviewedProposals.js";
 import { createConversationOperatorDirectory } from "../composition/conversationOperatorDirectory.js";
 import { createTeammateLabelReader } from "../composition/teammateLabelReader.js";
 import { createPostgresOwnershipReplyUnitOfWork } from "../composition/conversationOwnershipReplies.js";
@@ -149,31 +143,25 @@ import { createConversationActivityComposition } from "../composition/conversati
 import { createPostgresOwnershipChangeUnitOfWork } from "../composition/conversationOwnershipChanges.js";
 import { createPostgresHeldReplyUnitOfWork } from "../composition/heldReplyUnitOfWork.js";
 import { createPostgresConversationErasureUnitOfWork } from "../composition/conversationErasure.js";
-import { ConversationErasureService, DataSubjectAccessService, PrivacySettingsService } from "../../modules/privacy/public.js";
-import { conversationRetentionPeriodicTask, createConversationRetentionSweep } from "../composition/conversationRetention.js";
+import { createConsentWithdrawal } from "../composition/consentWithdrawal.js";
+import { ConversationErasureService, PrivacySettingsService } from "../../modules/privacy/public.js";
+import { buildPeriodicTaskEntries } from "../composition/periodicTasks.js";
 import { WorkspacePrivacySettingsRepository } from "../../db/repositories/workspacePrivacySettingsRepository.js";
-import { createPostgresDataSubjectReadUnitOfWork } from "../composition/dataSubjectAccess.js";
+import { createPostgresDataSubjectAccess } from "../composition/dataSubjectAccess.js";
 import { createPostgresConversationIngestUnitOfWork } from "../composition/conversationIngest.js";
 import { ConversationOwnershipService, HeldReplyService, OperatorIdentityResolver } from "../../modules/handoff/public.js";
 import { HeldReplyRepository } from "../../db/repositories/heldReplyRepository.js";
 import { DeliveryFailureDecisions } from "../../modules/customerReplyDelivery/public.js";
 import { buildConversationLinkResolver } from "../composition/conversationLinkResolver.js";
-import { buildNotificationRecipientPolicy, buildOperatorNoticeDestinationsReader } from "../composition/contactDelivery.js";
+import { buildNotificationDeliveryReader, buildNotificationRecipientPolicy, buildOperatorNoticeDestinationsReader } from "../composition/contactDelivery.js";
 import { resolveWorkspaceManagedLlmModels } from "../../shared/infra/llm/workspaceManagedModels.js";
-import type { OperatorMcpClientMetadataSnapshot } from "../../modules/operatorMcpAuthorization/public.js";
 import { NotificationRecipientStateRepository } from "../../db/repositories/notificationRecipientStateRepository.js";
 import { createAccountAdministratorDirectory } from "../composition/accountAdministratorDirectory.js";
 import { createNoticeMailAdapter } from "../composition/noticeMail.js";
-import { PeriodicTaskRunner, createPeriodicTasksLifecycle } from "../composition/periodicTaskRunner.js";
+import { createPeriodicTasks } from "../composition/periodicTaskRunner.js";
+import { wireVisitorImages } from "../composition/visitorImages.js";
 import { createAbuseControlComposition } from "../composition/abuseControl.js";
-
-interface BuildDependenciesOptions {
-  modules?: ApplicationModule[];
-  realtimePublisherComposition?: RealtimePublisherComposition;
-  operatorMcpPreregisteredClients?: ReadonlyMap<string, OperatorMcpClientMetadataSnapshot>;
-  /** Test and harness overrides of the email channel's fixed timings, limits and local spool. */
-  emailChannel?: EmailChannelOptions;
-}
+import { createPublicConversationEventBus } from "../composition/publicConversationEvents.js";
 
 export const buildDependencies = (env: Env = getEnv(), options: BuildDependenciesOptions = {}): AppDependencies => {
   const logger = buildLogger();
@@ -185,7 +173,6 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
       ? resolveGcpRedisCredentialsProvider(true)
       : undefined,
   });
-  const publicConversationEventBus = new InMemoryPublicConversationEventBus();
   const visitorGeoResolver = createDefaultVisitorGeoResolver();
   const composition = createDefaultApplicationComposition({
     logger,
@@ -195,6 +182,8 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     widgetOrigin: env.RADIOSO_WIDGET_ORIGIN ?? env.APP_BASE_URL,
   });
   const infrastructure = buildInfrastructure({ env, logger, composition });
+  const publicConversationEventBus = createPublicConversationEventBus({ db: infrastructure.database.kysely, notifications: infrastructure.notificationListener, logger });
+  const copilotContributions = resolveCopilotContributions(composition, { database: infrastructure.database, logger, auditService: infrastructure.auditService });
   const agentSurfaceExtensions = new AgentSurfaceExtensionRegistry();
   for (const extension of composition.agentSurfaceExtensions) {
     agentSurfaceExtensions.register(extension);
@@ -210,10 +199,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     errorReporter: infrastructure.errorReportingService,
     audit: infrastructure.auditService,
   });
-  const repositories = buildRepositories(infrastructure.database, {
-    agentSurfaceExtensions,
-    agentSkillSettings,
-  });
+  const repositories = buildRepositories(infrastructure.database, { agentSurfaceExtensions, agentSkillSettings, copilotProposalTargetTypes: copilotContributions.proposals.targetTypes, logger });
   const abuseControlComposition = createAbuseControlComposition({
     env,
     logger,
@@ -253,6 +239,8 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     personalCredentialLifecycle,
     lifecycleUnitOfWork: new AccessGrantLifecycleUnitOfWork(infrastructure.database.kysely),
   });
+  // Event subscriptions (#1852): their service, the drain job's handler, and the delivery sweep.
+  const workspaceEventDelivery = buildWorkspaceEventDelivery({ infrastructure, env, queue: backgroundJobs.queue, access, workspaces: repositories.workspaceRepository, logger });
   const notificationRecipientSuppressions = new NotificationRecipientStateRepository(infrastructure.database.kysely);
   const notificationRecipientPolicy = buildNotificationRecipientPolicy({
     database: infrastructure.database,
@@ -274,6 +262,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
   const {
     agentSkillRepository,
     agentSkillsService,
+    apiConnections,
     customerEmailConnectionService,
     customerEmailOAuthService,
     emailSkillDefinitionService,
@@ -289,17 +278,15 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     webhookDestinations,
     webhookSkillDefinitionService,
   } = integrations;
-  const operatorNoticeDestinations = buildOperatorNoticeDestinationsReader(
-    infrastructure.database,
-    notificationRecipientPolicy,
-    infrastructure.usageLimitPolicy,
-  );
+  const notificationDeliveries = buildNotificationDeliveryReader(infrastructure.database);
+  const operatorNoticeDestinations = buildOperatorNoticeDestinationsReader(infrastructure.database, notificationRecipientPolicy, infrastructure.usageLimitPolicy);
   const documentRetrievalGraph = buildDocumentRetrievalGraph({
     composition,
     env,
     infrastructure,
     logger,
     repositories,
+    workspaceEventDelivery: workspaceEventDelivery.wake,
     personalCredentialTermination: access.personalCredentialTenureService,
     personalCredentialLifecycle: access.personalCredentialLifecycle,
     workspaceInvalidationPublisher: realtimePublisherComposition.publisher,
@@ -310,6 +297,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     documents,
     embeddingBindingResolver,
     embeddingPorts,
+    chatReadiness,
     llmCapabilityResolver,
     llmRegistry,
     retrieval,
@@ -322,9 +310,8 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     workspaceModelAvailability,
     workspaceTimeZones,
   } = documentRetrievalGraph;
-  // Field suggestions for metadata rules are the catalog's declarations unioned
-  // with the keys already observed on document metadata; the advisory reference
-  // list is the same rules read the other way round.
+  // Field suggestions for metadata rules are the catalog's declarations unioned with the keys
+  // already observed on document metadata; the advisory reference list is the same rules read the other way round.
   const metadataFieldSuggestionProvider = new MetadataFieldSuggestionService(
     settings.documentTypeCatalogService,
     repositories.documentRepository,
@@ -345,9 +332,8 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     notificationRecipientPolicy,
     workspaceModelAvailability,
   );
-  // Shared by routine publishing (write-time trigger embedding) and the chat
-  // activation prefilter (lazy self-heal of unembedded/stale rows) so both
-  // paths dedup concurrent embedding work through one instance.
+  // Shared by routine publishing (write-time trigger embedding) and the chat activation prefilter
+  // (lazy self-heal of unembedded/stale rows) so both paths dedup concurrent embedding work through one instance.
   const routineTriggerEmbeddingGateway = llmRegistry.createEmbeddingGateway(
     infrastructure.usageEventRecorder,
   );
@@ -365,12 +351,11 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     logger,
   });
   const teammateLabels = createTeammateLabelReader({ users: repositories.userRepository });
-  const conversationActivity = createConversationActivityComposition({
-    store: repositories.conversationActivityRepository,
-    teammateLabels,
-    messages: repositories.messageRepository,
-  });
+  const conversationActivity = createConversationActivityComposition({ repositories, teammateLabels });
+  // Photos visitors and API callers attach: stored under the workspace, read with the agent's chat model.
+  const visitorImages = wireVisitorImages({ infrastructure, storage: documents.documentStorage, agents: repositories.agentRepository, resolver: llmCapabilityResolver, logger });
   const chat = buildChatServices({
+    assistantChat: { visitorImages: visitorImages.service },
     abuseControlService: abuseControlComposition.service,
     accountAccessService: access.accountAccessService,
     agentRetrievalScope,
@@ -379,6 +364,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     auditEventRepository: infrastructure.auditEventRepository,
     auditService: infrastructure.auditService,
     backgroundJobs: backgroundJobs.queue,
+    workspaceEventDelivery: workspaceEventDelivery.wake,
     bootstrapGreetingCacheRepository: repositories.bootstrapGreetingCacheRepository,
     composition,
     conversationActivity,
@@ -386,6 +372,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     conversationRepository: repositories.conversationRepository,
     clusteringEmbeddings: embeddingPorts,
     database: infrastructure.database,
+    documentStorage: documents.documentStorage,
     env,
     historyItemsRepository: repositories.historyItemsRepository,
     llmRegistry,
@@ -395,8 +382,10 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     messageRepository: repositories.messageRepository,
     facetExtractionJobs: repositories.facetExtractionJobRepository,
     metricsRegistry: infrastructure.metricsRegistry,
+    notificationListener: infrastructure.notificationListener,
     telemetryService: infrastructure.telemetryService,
     webhookDestinations,
+    apiConnections,
     productAnalyticsService: infrastructure.productAnalyticsService,
     publicConversationEventBus,
     routineDefinitionRepository: repositories.routineDefinitionRepository,
@@ -405,7 +394,6 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     emailSkillActivityRepository: repositories.emailSkillActivityRepository,
     webhookSkillDefinitionRepository: repositories.webhookSkillDefinitionRepository,
     slackSkillDefinitionRepository: repositories.slackSkillDefinitionRepository,
-    routineInvocableSkillNames,
     retrievalPipeline: retrieval.retrievalPipeline,
     retrievalDefaultsProvider,
     skillSettingsResolver,
@@ -482,7 +470,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     logger,
     repositories,
   });
-  const authFunnelService = buildAuthFunnelService({
+  const authSessionServices = buildAuthSessionServices({
     auditService: infrastructure.auditService,
     env,
     repositories,
@@ -529,11 +517,10 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     emailPlugin: emailChannel?.plugin,
     slackBackgroundJobs: backgroundJobs.queue,
   });
-  const connectorManagementService = new ConnectorManagementService({
-    database: infrastructure.database,
-    registry: connectorRegistry,
-  });
-  const contextVariableRepository = new ContextVariableRepository(infrastructure.database.kysely);
+  const connectorManagementService = new ConnectorManagementService({ database: infrastructure.database, registry: connectorRegistry });
+  const contextVariableRepository = new ContextVariableRepository(infrastructure.database.kysely, { recorder: workspaceEventRecorder, delivery: workspaceEventDelivery.wake });
+  const contextClassification = buildContextClassification({ infrastructure, repositories, contextVariableRepository, resolver: llmCapabilityResolver, logger });
+  const conversationAttributeEdits = buildConversationAttributeEdits({ db: infrastructure.database.kysely, values: contextVariableRepository, queue: backgroundJobs.queue, audit: infrastructure.auditService, metrics: infrastructure.metricsRegistry, logger });
   const contextVariableService = new ContextVariableService({
     repository: contextVariableRepository,
     agentReader: { get: agentService.get.bind(agentService) },
@@ -565,40 +552,26 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     skillAuthoringCatalog,
     webhookDestinations,
   });
-  const {
-    authoredDirectiveService,
-    directiveAuthorService,
-    routineDefinitionService,
-    routineDraftAssistService,
-  } = routineAuthoring;
-  // Constructed only once the routine authoring services exist: the agent-revision release
-  // gate needs RoutineDefinitionService's skill/capability/webhook-aware validation
-  // (validateForServing) to reject a candidate or publish whose enabled routine references a
-  // skill, capability, or webhook destination the workspace no longer has.
+  const { authoredDirectiveService, directiveAuthorService, routineDefinitionService, routineDraftAssistService } = routineAuthoring;
+  const starterPack = buildAgentStarterPackServices({ infrastructure, repositories, routineAuthoring, chatInferencePipeline, llmRegistry, chatReadiness, logger });
+  // Built after routine authoring: the agent-revision release gate validates through RoutineDefinitionService
+  // (validateForServing), refusing a release whose routine names a skill, capability or webhook destination now gone.
   const agentRevisionService = new AgentRevisionService(repositories.agentRevisionRepository, randomUUID, {
     validateForServing: routineDefinitionService.validateForServing.bind(routineDefinitionService),
-    // Batched form: a candidate/publish snapshot's enabled routines all belong to one agent, so
-    // this resolves the workspace-scoped skill/context-variable state once for the whole release
-    // check instead of once per routine (item 8 of the routine-lifecycle-collapse review).
+    // Batched: a snapshot's enabled routines all belong to one agent, so the workspace-scoped skill and
+    // context-variable state resolves once per release check, not once per routine.
     validateManyForServing: routineDefinitionService.validateManyForServing.bind(routineDefinitionService),
   }, logger);
-  const testExecutionService = new TestExecutionService({
-    revisions: repositories.testExecutionRepository,
-    // The agents module owns which revision a test runs when the caller names none.
-    defaultRevision: { resolveDefault: ({ workspaceId, agentId }) => agentRevisionService.resolveDefaultTestRevision(workspaceId, agentId) },
+  const testExecutionService = buildTestExecutionService({
+    db: infrastructure.database.kysely,
+    agentRevisions: agentRevisionService,
     contextCatalog: contextVariableRepository,
-    repository: repositories.testExecutionRepository,
-    runner: new TrustedTestExecutionRunnerAdapter({
-      replay: chat.workbenchReplayRunner,
-      liveAgentConfig: createLiveAgentConfigReader({ agentRepository: repositories.agentRepository }),
-      revisions: repositories.testExecutionRepository,
-      bootstrap: chat.chatBootstrapService,
-    }),
-    seedSource: chat.testExecutionSeedSource,
+    agentRepository: repositories.agentRepository,
+    chat, classifier: contextClassification.classifier,
+    visitorImages: visitorImages.service,
     usageLimitPolicy: infrastructure.usageLimitPolicy,
     audit: infrastructure.auditService,
     logger,
-    createId: randomUUID,
   });
   const operatorIdentityResolver = new OperatorIdentityResolver({
     users: repositories.userRepository,
@@ -803,8 +776,8 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     documents.workspaceIngestionReprocessService,
   );
   const copilotProposalAdapters = [
-    createDirectiveCopilotProposalAdapter({ authoredDirectiveService, directiveAuthorService, agentService, reviewedReceipt: createReviewedReceiptSettlement(infrastructure.database.kysely) }),
-    createAgentSettingCopilotProposalAdapter({ agentService, reviewedReceipt: createReviewedReceiptSettlement(infrastructure.database.kysely) }),
+    createDirectiveCopilotProposalAdapter({ authoredDirectiveService, directiveAuthorService, agentService, reviewedReceipt: createReviewedReceiptSettlement(infrastructure.database.kysely, copilotContributions.proposals.targetTypes) }),
+    createAgentSettingCopilotProposalAdapter({ agentService, reviewedReceipt: createReviewedReceiptSettlement(infrastructure.database.kysely, copilotContributions.proposals.targetTypes) }),
     createAgentGreetingCopilotProposalAdapter({ agentService, agentRevisions: agentRevisionService }),
     createAgentCopilotProposalAdapter({
       agentCreation: { createFromWizard: (input) => agentWizardService.createAgentFromWizard(input) },
@@ -814,7 +787,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
       agentService,
       routineDraftAssistService,
       routineDefinitionService,
-      routineMcpApply: createRoutineMcpApplyPort(infrastructure.database.kysely, {
+      routineMcpApply: createRoutineMcpApplyPort(infrastructure.database.kysely, { proposalTargetTypes: copilotContributions.proposals.targetTypes,
         validateScopedReferences: async (input, db) => createRoutineScopedReferenceGuard({
           listDirectiveTags: async ({ workspaceId, agentId }) => (await new AgentRepository(db).listDirectives(agentId, workspaceId)).map((directive) => directive.tags),
           buildStepScopeTag: scopeTag.step,
@@ -827,18 +800,18 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
       agentService,
       agentSkillsService,
       skillCapabilityRegistry,
-      atomicMcpApply: createAgentSkillMcpApplyPort(infrastructure.database.kysely),
+      atomicMcpApply: createAgentSkillMcpApplyPort(infrastructure.database.kysely, copilotContributions.proposals.targetTypes),
       retrievalAuthoring,
     }),
-    createAgentPublicationProposalAdapter({ revisions: agentRevisionService }),
-    createContextVariableCopilotProposalAdapter({ contextVariables: contextVariableService }),
+    createAgentPublicationProposalAdapter({ revisions: agentRevisionService, agents: agentService }),
+    createContextVariableCopilotProposalAdapter({ contextVariables: contextVariableService, reviewedReceipt: createReviewedReceiptSettlement(infrastructure.database.kysely, copilotContributions.proposals.targetTypes) }),
     createDocumentCopilotProposalAdapter({
       documentAuthoring: createCopilotDocumentAuthoringPort(documents.documentIngestionService),
       documentDeletion: documents.documentDeletionService,
       workspaceAccount: createCopilotWorkspaceAccountResolver({ workspaceRepository: repositories.workspaceRepository }),
     }),
     createDocumentReviewedOperationAdapter({ operations: documentReviewedOperations }),
-    createIngestionSettingsCopilotProposalAdapter({ ingestionSettings: settings.ingestionSettingsService, reviewedReceipt: createReviewedReceiptSettlement(infrastructure.database.kysely) }),
+    createIngestionSettingsCopilotProposalAdapter({ ingestionSettings: settings.ingestionSettingsService, reviewedReceipt: createReviewedReceiptSettlement(infrastructure.database.kysely, copilotContributions.proposals.targetTypes) }),
     createWorkspaceSettingCopilotProposalAdapter({ workspaceSetting: createCopilotWorkspaceSettingPort(platformSettingsService) }),
     createPrivacySettingCopilotProposalAdapter({ privacySettings: privacySettingsService }),
     createTimeZoneSettingCopilotProposalAdapter({ timeZoneSettings: settings.timeZoneSettingsService }),
@@ -884,7 +857,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
           const agent = await repositories.agentRepository.findByIdAndWorkspaceId(agentId, workspaceId);
           if (!agent) return null;
           const [connections, skills] = await Promise.all([
-            mcpConnectionRepository.listByAgent(agentId),
+            mcpConnectionRepository.listUsedByAgent(workspaceId, agentId),
             externalSkillDefinitionRepository.listByAgent(agentId),
           ]);
           // An agent rebuilt without its external skills would draft as a different agent, which is
@@ -965,38 +938,13 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
       windowMs: env.EXPENSIVE_AUTHENTICATED_RATE_LIMIT_WINDOW_MS,
     },
   });
-  const copilotReplayEvidenceRepository = new CopilotReplayEvidenceRepository(infrastructure.database.kysely);
-  const copilotAgentVersion = { get: (workspaceId: string, agentId: string) => agentService.get(workspaceId, agentId) };
-  // Shared by the replay service (dates a run's baseline) and proposal-evidence resolution (reads
-  // an agent_skill proposal's captured baseline skill config) — both need the case's frozen
-  // snapshot, never the live agent.
-  const copilotEvalCaseReader = {
-    findCase: (workspaceId: string, caseId: string) => evalCaseService.findCaseWithSourceAgent(workspaceId, caseId),
-  };
-  // The live counterpart copilotEvalCaseReader's captured snapshot is compared against: an
-  // agent_skill proposal's evidence is stale when this drifts from what a cited case captured.
-  // A skill edit persists through agent_skills, a table agents.updated_at never reflects, so this
-  // reads the skill directly rather than leaning on copilotAgentVersion.
-  const copilotAgentSkillConfig = {
-    getDefaultAnswerSkill: async (workspaceId: string, agentId: string) => {
-      const skill = await agentSkillRepository.findDefaultAnswer(workspaceId, agentId);
-      return skill ? { enabled: skill.enabled, config: skill.config ?? {} } : null;
-    },
-  };
-  // Directive removal evidence needs a directive's real id and content from the live agent, never
-  // from a model-supplied replay override, so this reads through the same resolver the agent's
-  // own config serialization uses rather than trusting anything the copilot sends.
-  const copilotAgentDirectives = {
-    listDirectives: async (workspaceId: string, agentId: string) => {
-      const agent = await agentService.resolve(workspaceId, agentId);
-      // The port takes an opaque record — Ray's replay tool schema does too — so the widening from
-      // the agents module's typed config to that shape belongs at this composition boundary.
-      return serializeAuthoredDirectivesWithIds(agent).map((directive) => ({
-        id: directive.id,
-        config: directive.config as unknown as Record<string, unknown>,
-      }));
-    },
-  };
+  const {
+    replayEvidenceRepository: copilotReplayEvidenceRepository,
+    agentVersion: copilotAgentVersion,
+    evalCaseReader: copilotEvalCaseReader,
+    agentSkillConfig: copilotAgentSkillConfig,
+    agentDirectives: copilotAgentDirectives,
+  } = createCopilotEvidencePorts({ database: infrastructure.database.kysely, agentService, agentSkillRepository, evalCaseService });
   const evalCaseReplayService = new EvalCaseReplayService({
     cases: copilotEvalCaseReader,
     evidence: copilotReplayEvidenceRepository,
@@ -1026,15 +974,11 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
   // Named rather than inlined so the copilot's behavioural eval suite can drive a real turn through
   // the same catalog, prompt, and runner the dashboard uses. A suite that assembled its own would
   // measure a copilot nobody talks to.
-  // Resolved here rather than at registration time so a contributing module receives the same
-  // constructed infrastructure every other application-module provider does.
-  const copilotToolContributions = composition.copilotToolRegistrations.map((registration) =>
-    typeof registration === "function"
-      ? registration({ database: infrastructure.database, logger, auditService: infrastructure.auditService })
-      : registration);
   const copilotToolCatalog = createCopilotToolCatalog({
     appBaseUrl: env.APP_BASE_URL,
-    toolContributions: copilotToolContributions,
+    toolContributions: copilotContributions.toolContributions,
+    proposalContributions: copilotContributions.proposals.contributions,
+    proposalTargetTypes: copilotContributions.proposals.targetTypes,
     emailChannel: emailChannel?.copilotView ?? null,
     deliveryFailures: deliveryFailureRecords,
     heldReplies,
@@ -1047,7 +991,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
       get: routineDefinitionService.get.bind(routineDefinitionService),
       list: routineDefinitionService.list.bind(routineDefinitionService),
       validate: routineDefinitionService.validate.bind(routineDefinitionService),
-      skillInputKeys: routineDefinitionService.skillInputKeys.bind(routineDefinitionService),
+      advisoryCatalog: routineDefinitionService.advisoryCatalog.bind(routineDefinitionService),
     },
     chatHistoryService: chat.chatHistoryService,
     voiceRecordings: voiceRecordings.recordings,
@@ -1056,11 +1000,11 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     documentInventory: {
       listInventoryForWorkspace: documents.documentIngestionService.listInventoryForWorkspace.bind(documents.documentIngestionService),
     },
-    documentChunks: repositories.chunkRepository,
-    documentMaintenance: {
+    documentChunks: repositories.chunkRepository, documentMaintenance: {
       reprocessDocument: documents.documentIngestionService.reprocessEligible.bind(documents.documentIngestionService),
       reprocessSource: (input) => documents.documentSourceReprocessService.reprocessSource(input),
       recrawlSource: documents.documentSourceRecrawlService.recrawlSource.bind(documents.documentSourceRecrawlService),
+      setRecrawlCadence: (input) => documents.websiteRecrawl.scheduleService.setRecrawlCadence(input),
     },
     evalResultsService: evalCaseService,
     pendingApprovals: chat.approvalDecisionService,
@@ -1089,7 +1033,9 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     agentSkillsService,
     skillCapabilityRegistry,
     operatorNoticeDestinations: { read: (input) => operatorNoticeDestinations.read(input) },
-    contextVariables: contextVariableService,
+    notificationDeliveries,
+    eventSubscriptions: workspaceEventDelivery.subscriptions,
+    contextVariables: contextVariableService, contextVariableUsers: repositories.agentRevisionRepository, conversationAttributeEdits,
     productDocs: new ProductDocsService(),
     workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver,
     workspaceSetupState: workspace.workspaceSummaryService,
@@ -1126,37 +1072,11 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
       findCreateConflict: routineDefinitionService.findCreateConflict.bind(routineDefinitionService),
       get: routineDefinitionService.get.bind(routineDefinitionService),
       validateForDraftMutation: routineDefinitionService.validateForDraftMutation.bind(routineDefinitionService),
-      skillInputKeys: routineDefinitionService.skillInputKeys.bind(routineDefinitionService),
+      advisoryCatalog: routineDefinitionService.advisoryCatalog.bind(routineDefinitionService),
     },
     scopedReferences: scopedRoutineReferences,
-    reviewedProposalExecution: {
-      executeMcpReviewedProposal: async (input) => {
-        if (!operatorCopilotService) throw new Error("Operator Copilot execution service is not initialized");
-        return operatorCopilotService.executeMcpReviewedProposal(input);
-      },
-    },
-    reviewedProposalOutcome: {
-      getMcpReviewedProposal: async (input) => {
-        if (!operatorCopilotService) throw new Error("Operator Copilot execution service is not initialized");
-        return operatorCopilotService.getMcpReviewedProposal(input);
-      },
-      isDashboardReviewedProposal: async (input) => {
-        if (!operatorCopilotService) throw new Error("Operator Copilot proposal service is not initialized");
-        return operatorCopilotService.isDashboardReviewedProposal(input);
-      },
-    },
-    cancelReviewedProposal: {
-      cancelMcpReviewedProposal: async (input) => {
-        if (!operatorCopilotService) throw new Error("Operator Copilot execution service is not initialized");
-        return operatorCopilotService.cancelMcpReviewedProposal(input);
-      },
-    },
-    proposalDetail: {
-      getProposalDetail: async (input) => {
-        if (!operatorCopilotService) throw new Error("Operator Copilot proposal service is not initialized");
-        return operatorCopilotService.getProposalDetail(input);
-      },
-    },
+    // The copilot service is built after this catalog, so the ports reach it at call time.
+    ...lateBoundReviewedProposalPorts(() => operatorCopilotService),
     retrievalAuthoring,
     agentSettings: agentService,
     ingestionSettings: settings.ingestionSettingsService,
@@ -1165,13 +1085,16 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     documents: documentReviewedOperations,
     logger,
   });
+  const copilotContext = createCopilotContext({ workspaceSetupState: workspace.workspaceSummaryService, capabilityRunner: copilotCapabilityRunner, usageLimitPolicy: infrastructure.usageLimitPolicy, prompt: copilotPrompt, workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver, logger });
   const operatorCopilotService: OperatorCopilotService = new OperatorCopilotService({
+    contextContributors: copilotContext.contributors,
     repository: repositories.copilotRepository,
     capabilityRunner: copilotCapabilityRunner,
     usageLimitPolicy: infrastructure.usageLimitPolicy,
     auditService: infrastructure.auditService,
     workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver,
     proposalAdapters: copilotProposalAdapters,
+    contributedProposals: copilotContributions.proposals,
     prompt: copilotPrompt,
     tools: copilotToolCatalog,
     probeBudgetPerTurn: env.COPILOT_PROBE_BUDGET_PER_TURN,
@@ -1231,61 +1154,29 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
   const accountAdministrators = createAccountAdministratorDirectory(repositories.accountMembershipRepository);
   const conversationErasure = new ConversationErasureService({
     unitOfWork: createPostgresConversationErasureUnitOfWork({
-      db: infrastructure.database.kysely,
-      logger,
+      db: infrastructure.database.kysely, logger,
       // Call recordings the voice vendor keeps: read and locked in the erasure's transaction.
       vendorHeldData: (trx) => voiceRecordings.erasureIn(trx),
     }),
-    invalidation: realtimePublisherComposition.publisher,
-    auditLog: infrastructure.auditService,
+    invalidation: realtimePublisherComposition.publisher, auditLog: infrastructure.auditService,
   });
-  const periodicTaskEntries = [
-    // Built in: every deployment enforces the retention its workspaces set, through the erasure.
-    conversationRetentionPeriodicTask(createConversationRetentionSweep({
-      db: infrastructure.database.kysely,
-      erasure: conversationErasure,
-      audit: infrastructure.auditService,
-      logger,
-      metrics: infrastructure.metricsRegistry,
-    })),
-    // Built in: recordings a deletion left pending with no job working on them are queued again.
-    voiceRecordings.erasureRecoveryTask,
-    ...composition.periodicTaskRegistrations.map((registration) => ({
-      id: registration.id,
-      intervalMs: registration.intervalMs,
-      handle: registration.create({
-        database: infrastructure.database,
-        logger,
-        audit: infrastructure.auditService,
-        noticeMail,
-        accountAdministrators,
-        appBaseUrl: env.APP_BASE_URL ?? null,
-      }),
-    })),
-  ];
-  // The poll worker's interval loop wraps each handle in a `PeriodicTaskRunner`; the push
-  // worker's task route looks the same handle up by id instead (`periodicTaskHandlesById`
-  // below), so a registration is built exactly once regardless of which runtime drives it.
-  const periodicTasksLifecycle = createPeriodicTasksLifecycle(
-    periodicTaskEntries.map(
-      ({ id, intervalMs, handle }) =>
-        new PeriodicTaskRunner({
-          id,
-          intervalMs,
-          run: () => handle.run(),
-          logger,
-        }),
-    ),
-  );
-  const periodicTaskHandlesById = new Map(periodicTaskEntries.map(({ id, handle }) => [id, handle]));
-  const conversationLinks = buildConversationLinkResolver({
-    database: infrastructure.database,
-    appBaseUrl: env.APP_BASE_URL,
+  const periodicTaskEntries = buildPeriodicTaskEntries({
+    retention: { db: infrastructure.database.kysely, erasure: conversationErasure, audit: infrastructure.auditService, logger, metrics: infrastructure.metricsRegistry },
+    identityNonces: { nonces: repositories.identityNonceRepository, logger },
+    voiceRecordingErasureRecovery: voiceRecordings.erasureRecoveryTask,
+    workspaceEventDelivery: workspaceEventDelivery.periodicTask, websiteRecrawl: documents.websiteRecrawl.periodicTask,
+    contributed: {
+      registrations: composition.periodicTaskRegistrations,
+      context: { database: infrastructure.database, logger, audit: infrastructure.auditService, noticeMail, accountAdministrators, appBaseUrl: env.APP_BASE_URL ?? null },
+    },
   });
+  const { lifecycle: periodicTasksLifecycle, handlesById: periodicTaskHandlesById } = createPeriodicTasks(periodicTaskEntries, logger);
+  const conversationLinks = buildConversationLinkResolver({ database: infrastructure.database, appBaseUrl: env.APP_BASE_URL });
   // Built here (not only inside the API-only `SlackPlugin`) so the worker can dispatch
   // `slack.inbound_event` jobs: the webhook now only verifies, dedupes, and enqueues.
   const slackInboundJobs = buildSlackInboundJobComposition({
     db: infrastructure.database.kysely,
+    workspaceEvents: infrastructure.workspaceEvents,
     logger,
     chatService: chat.chatService,
     conversationIngestService,
@@ -1296,20 +1187,20 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     starterPrompts: chat.agentStarterPromptReader,
     conversationLinks,
   });
-  const backgroundJobRuntime = backgroundJobs.createRuntime([
-    ...chat.backgroundJobHandlers,
-    ...slackInboundJobs.backgroundJobHandlers,
-    // The recordings a deletion handed off, deleted at the voice vendor with the key held beside them.
-    voiceRecordings.erasureJobHandler,
-    // A deleted workspace's stored files: handed off by its deletion, or queued by an operator.
-    workspaceStoragePurgeHandler({
+  const backgroundJobRuntime = backgroundJobs.createRuntime(backgroundJobHandlers({
+    chat: chat.backgroundJobHandlers,
+    slackInbound: slackInboundJobs.backgroundJobHandlers, contextClassification: contextClassification.jobHandler,
+    voiceRecordingErasure: voiceRecordings.erasureJobHandler,
+    visitorImageObjectDeletion: visitorImages.objectDeletionJobHandler,
+    workspaceEventDelivery: workspaceEventDelivery.jobHandler,
+    workspaceStoragePurge: workspaceStoragePurgeHandler({
       storage: documents.documentStorage,
       owners: repositories.documentStorageOwnerRepository,
       queue: backgroundJobs.queue,
       audit: infrastructure.auditService,
       logger,
     }),
-  ]);
+  }));
   refreshEmbedConfigsOnVoiceReadinessChange({ credentials: workspaceProviderCredentialsService, publications: agentRevisionService, embedConfigs: agentService });
   const { voiceSessionStarts, voiceRuntimeConnections } = wireVoiceRuntimeConnections({
     database: infrastructure.database,
@@ -1354,7 +1245,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     accessGrantService: access.accessGrantService,
     passwordResetService,
     emailVerificationService,
-    authFunnelService,
+    ...authSessionServices,
     accountAccessService: access.accountAccessService,
     accountInvitationService: access.accountInvitationService,
     apiPrincipalAuthenticator: access.apiPrincipalAuthenticator,
@@ -1380,8 +1271,10 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     mcpConnectionService,
     externalSkillDefinitionService,
     webhookDestinations,
+    apiConnections,
     workspaceLlmCapabilitySettingsService,
     llmCapabilityResolver,
+    chatReadiness,
     auditService: infrastructure.auditService,
     mailService: infrastructure.mailService,
     noticeMail,
@@ -1397,30 +1290,20 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     embeddingCoverageReport,
     chunkRepository: repositories.chunkRepository,
     documentRepository: repositories.documentRepository,
-    documentIngestionService: documents.documentIngestionService,
+    ...documents,
     documentSourceRepository: repositories.documentSourceRepository,
-    documentImportService: documents.documentImportService,
     documentSearchService: retrieval.documentSearchService,
-    documentSearchHistoryService: documents.documentSearchHistoryService,
-    workspaceIngestionReprocessService: documents.workspaceIngestionReprocessService,
     embeddingBindingResolver,
-    documentSourceRecrawlService: documents.documentSourceRecrawlService,
-    documentSourceReprocessService: documents.documentSourceReprocessService,
-    documentProcessingWorker: documents.documentProcessingWorker,
-    documentJobConsumer: documents.documentJobConsumer,
     facetExtractionBackgroundJobRuntime,
     facetExtractionWorkspaceDrainWorker,
     facetExtractionWorkspaceDrain,
-    websiteCrawlerProvider: documents.websiteCrawlerProvider,
-    websiteCrawlJobService: documents.websiteCrawlJobService,
-    websiteCrawlWorker: documents.websiteCrawlWorker,
-    websiteCrawlJobConsumer: documents.websiteCrawlJobConsumer,
-    documentDeletionService: documents.documentDeletionService,
-    documentStorage: documents.documentStorage,
+    replyImageObjectLookup: chat.replyImageObjectLookup,
     chatService: chat.chatService,
     approvalDecisionService: chat.approvalDecisionService,
     closeApprovalResumeEffectJournal: chat.closeApprovalResumeEffectJournal,
     closeAbuseControlRepository: () => abuseControlComposition.shutdown(),
+    conversationTurnCoordination: chat.conversationTurnCoordination,
+    notificationListener: infrastructure.notificationListener,
     conversationOwnershipService,
     conversationIngestService,
     conversationOperatorDirectory,
@@ -1437,12 +1320,12 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
       agentRepository: repositories.agentRepository,
       agentRevisionReader: publishedRevisionReader,
       agentToolCatalog,
-      mcpBaseUrl: env.PUBLIC_MCP_CONVERSE_URL,
+      env,
     }),
     chatHistoryService: chat.chatHistoryService,
     assistantChatService: chat.assistantChatService,
     voiceTurns: createVoiceChannelComposition({
-      sessions: voiceSessions,
+      sessions: voiceSessions, testExecutions: testExecutionService,
       assistantChatService: chat.assistantChatService,
       agentRepository: repositories.agentRepository,
       routineStates: new RoutineStateRepository(infrastructure.database.kysely),
@@ -1456,17 +1339,14 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     voiceSessionAvailability: voiceSessionStarts,
     voiceRecordings: voiceRecordings.recordings,
     voiceRecordingsLeftAtVendor: voiceRecordingErasures,
+    ...visitorImages.ports,
     voiceRuntimeConnections,
     assistantHistoryService: chat.assistantHistoryService,
-    conversationErasure,
+    conversationErasure, conversationAttributeEdits,
+    conversationConsents: createConsentWithdrawal({ db: infrastructure.database.kysely, logger, metricsRegistry: infrastructure.metricsRegistry, auditLog: infrastructure.auditService, invalidation: realtimePublisherComposition.publisher }),
     privacySettingsService,
     timeZoneSettingsService: settings.timeZoneSettingsService,
-    dataSubjectAccess: new DataSubjectAccessService({
-      reads: createPostgresDataSubjectReadUnitOfWork({ db: infrastructure.database.kysely }),
-      erasure: conversationErasure,
-      audit: infrastructure.auditService,
-      logger,
-    }),
+    dataSubjectAccess: createPostgresDataSubjectAccess({ db: infrastructure.database.kysely, erasure: conversationErasure, audit: infrastructure.auditService, logger }),
     retrievalSearchService: retrieval.retrievalSearchService,
     retrievalAnswerService: chat.retrievalAnswerService,
     retrievalDefaultsProvider,
@@ -1495,12 +1375,16 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     routineDefinitionService,
     routineDraftAssistService,
     directiveAuthorService,
+    ...starterPack,
     agentSurfaceExtensions,
     skillCatalogService,
     skillAuthoringCatalog,
     skillCapabilityRegistry,
     agentSkillsService,
     operatorNoticeDestinations,
+    notificationDeliveries,
+    workspaceEventLog: infrastructure.workspaceEventLog,
+    workspaceEventSubscriptions: workspaceEventDelivery.subscriptions,
     notificationRecipientPolicy,
     notificationRecipientSuppressions,
     accountRepository: repositories.accountRepository,
@@ -1521,9 +1405,12 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     connectorDb: infrastructure.database,
     chatInferencePipeline,
     operatorCopilotService,
+    copilotContextContributors: copilotContext.contributors,
+    copilotEmptyStateService: copilotContext.emptyState,
     ...retentionWorkers,
     revisionEvalRunRetentionWorker,
     copilotToolCatalog,
+    copilotProposalTargetTypes: copilotContributions.proposals.targetTypes,
     copilotCapabilityRunner,
     copilotPrompt,
     copilotWorkspaceRouteKeyResolver,

@@ -97,7 +97,21 @@ directives as subordinate guidance, as the routine step renderer does (#1351).
   and maps survivors to an ordered `SteeringRule[]`; chat can also reuse its
   filtering after the engine matcher has already produced matches.
 - `defaultAnswerDirectives.ts`: built-in answer steering registered by
-  application composition.
+  application composition, plus the operator view of each built-in
+  (`BuiltInDirectiveView`), which adds a display `title` the engine `Directive`
+  does not carry. Steering tells the model the earlier rule wins a genuine
+  conflict, so a built-in ranked above the authored default priority (50) that
+  asks for content outranks an authored directive that withholds it (#1743).
+  `concise-readable-formatting` (60) and `represent-organization` (40) ask only
+  for how the answer reads; `represent-organization` has the answer speak in
+  the organization's own voice, never attributing what it says to a page or
+  document. It ranks below the authored default, so an authored directive at
+  the default priority or above lists ahead of it, and steering gives that
+  directive any conflict between them; one ranked below 40 still lists after
+  it (#1959). `inline-supported-links` (90) is the exception: it asks the
+  answer to include a supported link when it points the visitor to a resource,
+  so it can outrank an authored "never link X" directive below 90.
+  Keep any new built-in's action to how the answer reads.
 - `../chat/services/routeScopedDirectiveSteering.ts`: host-side route enactment
   for composition-registered answer directives; it exposes the candidate catalog
   and matcher used by the conversation engine.

@@ -66,13 +66,19 @@ const routineExposureCarriedFlat = permanent(
   "Carried flat as `enabled`, `toolName`, and `description` — the three fields of the exposure block — rather than as a nested `exposure` object, because the tool transport renders a nested input object as the bare word \"object\" (routineExposureInputSchema in tools/routines.ts). `enabled` on this tool is the exposure's own switch, not the routine's; the routine's stays as stored.",
 );
 const routineExposureLeavesFieldsAlone = permanent(
-  "propose_routine_exposure changes only the exposure block of an already-authored routine. Its wording, trigger, fields, steps, endings, branches, and completion export stay whatever the stored routine already has — the same one-concern shape propose_directive_enablement takes toward a directive.",
+  "propose_routine_exposure changes only the exposure block of an already-authored routine. Its wording, trigger, fields, steps, endings, branches, completion export, and consents stay whatever the stored routine already has — the same one-concern shape propose_directive_enablement takes toward a directive.",
 );
 const routineStructuralPreparationNesting = permanent(
   "Carried nested: each of these is set either as an `operations[]` entry (set_enabled, insert/replace/remove_step, insert/replace/remove_slot, insert/replace/remove_terminal, insert/replace/remove_transition) or, for a brand-new routine, nested under `draft` — never as a same-named top-level field.",
 );
 const routineStructuralPreparationExposureViaOwnTool = permanent(
   "Reachable nested under `draft.exposure` when creating a routine; for an existing routine, exposure is one concern with its own reviewed card, propose_routine_exposure, rather than an `operations[]` entry here.",
+);
+const routineIntentNeverDraftsConsents = permanent(
+  "A routine's consents (#1544) carry the operator's own wording, shown to visitors verbatim, and Ray never writes consent wording. propose_routine has a model draft the whole routine from free-text `intent`, so it drafts none; a new routine's consents arrive through propose_routine_edit's `changes.consents`, in the operator's words.",
+);
+const routineStructuralPreparationConsentsViaEdit = permanent(
+  "Reachable nested under `draft.consents` when creating a routine; for an existing routine, consents are one concern edited whole through propose_routine_edit's `changes.consents` rather than an `operations[]` entry here.",
 );
 const routineStructuralPreparationCompletionExportUnreachable = deferred(
   "Reachable only when creating a routine, nested under `draft.completionExport`; no `operations[]` entry updates an existing routine's completion-export destination, so editing one waits on the same Wave 5 webhook-destination review as propose_routine_edit's gap.",
@@ -106,6 +112,9 @@ const turnProbeNoTransportChoice = permanent(
 const turnProbeNoLiveChannel = permanent(
   "sourceContext identifies which real customer-facing surface (authenticated_chat/public_chat/website_embed) sent the message, for visitor-context directive matching. test_agent_turn is a copilot-run synthetic probe, not a live customer channel, so it has no surface to report.",
 );
+const turnProbeNoImageUpload = permanent(
+  "imageIds names images a caller uploaded for the message, each owned by the credential or public session that uploaded it. test_agent_turn sends a synthetic text turn under Ray's own principal and has no upload of its own; an image's reading reaches the turn as text, which a probe message can carry directly.",
+);
 const turnProbeUnreviewedMetadataFilter = deferred(
   "test_agent_turn does not yet let Ray scope a test turn's retrieval to a metadata filter. Nobody has reviewed whether that belongs on this probe, the same open question document_search's metadataFilter gap carries.",
 );
@@ -134,6 +143,12 @@ const testChatMintsItsOwnIdentities = permanent(
 );
 const testChatSkillEffectsAlwaysSuppressed = permanent(
   "send_test_chat_message always runs with skill effects suppressed: letting a skill act outward would make a probe an act. It also refuses to continue a session that was started with effects allowed, which continues only in the dashboard.",
+);
+const testChatSendsText = permanent(
+  "send_test_chat_message sends text. `imageIds` names photos the caller uploaded with POST /api/v1/assistant/images, and Ray uploads none; the operator attaches photos in Test Chat, and test_chat_transcript gives Ray each photo's reading as the text of the turn it was sent in.",
+);
+const testChatPicksCardsByText = permanent(
+  "send_test_chat_message sends text. `selection` is the tap on a card the dashboard drew; a typed answer naming the card by its place or title resolves to the same stored card, so Ray picks a card by writing it.",
 );
 
 const retrievalSettingsOnlyPatchesTheDefaultSkill = permanent(
@@ -176,13 +191,16 @@ export const fieldExclusions: Record<string, Record<string, FieldParityExclusion
     ...fields([
       "name", "internalName", "customInstruction", "suggestedQuestionsEnabled", "assistantLinkUtmEnabled",
       "citationDisplayEnabled", "contactRequestsEnabled", "webhookExportsEnabled", "handoffOnRetrievalMiss",
-      "contactRequestDelivery", "theme", "branding", "retrievalEnabled", "sourceScope", "greetingInstruction",
+      "visitorImagesEnabled", "replyCardsEnabled", "contactRequestDelivery", "theme", "branding", "retrievalEnabled", "sourceScope", "greetingInstruction",
       "assistantDefaultLocale", "proactiveGreetingEnabled", "chatModelOverride", "skillSettings", "surfaceSettings",
       "publicDescription", "agentCardEnabled", "publicAgentAccessEnabled", "walkInConversationsPerHour",
       "voice", "mechanicsReplies",
     ], agentSettingGenericKeyValue),
   },
   propose_context_variable: {
+    ...fields(["source", "resolverSkillId", "maxAgeSeconds", "resolverTimeoutMs", "surfacing", "enabled"], contextVariableEnablementNesting),
+  },
+  prepare_context_variable: {
     ...fields(["source", "resolverSkillId", "maxAgeSeconds", "resolverTimeoutMs", "surfacing", "enabled"], contextVariableEnablementNesting),
   },
   propose_directive: {
@@ -208,20 +226,22 @@ export const fieldExclusions: Record<string, Record<string, FieldParityExclusion
   },
   propose_routine: {
     ...fields(["name", "enabled", "activation", "slots", "steps", "transitions", "terminals", "completionExport", "exposure"], routineIntentDrafted),
+    ...fields(["consents"], routineIntentNeverDraftsConsents),
   },
   propose_routine_edit: {
-    ...fields(["name", "enabled", "activation", "slots", "steps", "terminals", "exposure"], routineEditFieldPatchNesting),
+    ...fields(["name", "enabled", "activation", "slots", "steps", "terminals", "exposure", "consents"], routineEditFieldPatchNesting),
     ...fields(["transitions"], routineCannotReworkBranching),
     ...fields(["completionExport"], routineEditCompletionExportUnreachable),
   },
   propose_routine_exposure: {
     ...fields(["exposure"], routineExposureCarriedFlat),
-    ...fields(["name", "activation", "slots", "steps", "transitions", "terminals", "completionExport"], routineExposureLeavesFieldsAlone),
+    ...fields(["name", "activation", "slots", "steps", "transitions", "terminals", "completionExport", "consents"], routineExposureLeavesFieldsAlone),
   },
   prepare_routine_structure: {
     ...fields(["name", "enabled", "activation", "slots", "steps", "terminals", "transitions"], routineStructuralPreparationNesting),
     ...fields(["exposure"], routineStructuralPreparationExposureViaOwnTool),
     ...fields(["completionExport"], routineStructuralPreparationCompletionExportUnreachable),
+    ...fields(["consents"], routineStructuralPreparationConsentsViaEdit),
   },
   propose_skill_config: {
     ...fields(["replaceConfig"], skillConfigAlwaysMergesNeverReplaces),
@@ -245,6 +265,7 @@ export const fieldExclusions: Record<string, Record<string, FieldParityExclusion
     ...fields(["includeDebug"], internalDebugTraceNeverToModel),
     ...fields(["sourceContext"], turnProbeNoLiveChannel),
     ...fields(["metadataFilter"], turnProbeUnreviewedMetadataFilter),
+    ...fields(["imageIds"], turnProbeNoImageUpload),
   },
   prepare_agent_publication: {
     ...fields(["expectedDraftGeneration"], publicationFenceIsReadFresh),
@@ -256,7 +277,7 @@ export const fieldExclusions: Record<string, Record<string, FieldParityExclusion
     ...fields(["embeddingModel"], ingestionEmbeddingModelNeverList),
   },
   prepare_agent_settings: {
-    ...fields(["name", "internalName", "customInstruction", "assistantLinkUtmEnabled", "citationDisplayEnabled", "contactRequestsEnabled", "webhookExportsEnabled", "handoffOnRetrievalMiss", "contactRequestDelivery", "theme", "branding", "greetingInstruction", "assistantDefaultLocale", "proactiveGreetingEnabled", "publicDescription", "agentCardEnabled", "publicAgentAccessEnabled", "walkInConversationsPerHour", "voice", "mechanicsReplies"], reviewedAgentSettingsPatch),
+    ...fields(["name", "internalName", "customInstruction", "assistantLinkUtmEnabled", "citationDisplayEnabled", "contactRequestsEnabled", "webhookExportsEnabled", "handoffOnRetrievalMiss", "visitorImagesEnabled", "replyCardsEnabled", "contactRequestDelivery", "theme", "branding", "greetingInstruction", "assistantDefaultLocale", "proactiveGreetingEnabled", "publicDescription", "agentCardEnabled", "publicAgentAccessEnabled", "walkInConversationsPerHour", "voice", "mechanicsReplies"], reviewedAgentSettingsPatch),
     ...fields(["suggestedQuestionsEnabled", "retrievalEnabled", "sourceScope", "chatModelOverride", "skillSettings", "surfaceSettings"], reviewedAgentSettingsDedicatedOwnerFlow),
   },
   send_test_chat_message: {
@@ -267,6 +288,8 @@ export const fieldExclusions: Record<string, Record<string, FieldParityExclusion
     ...fields(["seedConversationId"], testChatSeedUnreachable),
     ...fields(["idempotencyKey", "executionGeneration", "turnId", "attemptId"], testChatMintsItsOwnIdentities),
     ...fields(["skillEffects"], testChatSkillEffectsAlwaysSuppressed),
+    ...fields(["imageIds"], testChatSendsText),
+    ...fields(["selection"], testChatPicksCardsByText),
   },
 };
 
@@ -291,4 +314,11 @@ export const fieldExclusions: Record<string, Record<string, FieldParityExclusion
 //   15 -> 11 agentInputFieldSchemas and the reviewed agent-settings patch gained `voice` and
 //            `mechanicsReplies`, so propose_agent_setting and prepare_agent_settings both carry
 //            them; the four deferrals the two blocks added (two each) are retired.
+//   11 -> 14 the routine create and update bodies gained `consents` (#1544), which propose_routine,
+//            propose_routine_edit, and prepare_routine_structure (for an existing routine) do not
+//            carry until Ray's consent descriptor exists.
+//   14 -> 11 propose_routine_edit carries `consents` in its `changes` patch, under a descriptor that
+//            takes consent wording only verbatim from the operator. propose_routine never drafts
+//            consents and prepare_routine_structure leaves them to propose_routine_edit, both by
+//            design, so the three deferrals are retired.
 export const maxDeferredFieldParityExclusions = 11;

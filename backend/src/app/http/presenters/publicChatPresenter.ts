@@ -29,6 +29,8 @@ interface PublicChatSessionPresentationInput {
     expiresAt: string;
   };
   assistantAvatarUrl: string | null;
+  /** Whether the chat offers to attach photos: the agent takes them, and its chat model reads images. */
+  acceptsImages: boolean;
   intakeActions?: unknown;
 }
 
@@ -39,6 +41,7 @@ export const presentPublicChatSession = ({
   session,
   resume,
   assistantAvatarUrl,
+  acceptsImages,
   intakeActions,
 }: PublicChatSessionPresentationInput) => {
   const websiteEmbed = getWebsiteEmbedSurfaceSettings(agent);
@@ -57,6 +60,7 @@ export const presentPublicChatSession = ({
     resumeToken: resume.token,
     assistantBootstrapActive: isAgentBootstrapActive(agent),
     assistantAvatarUrl,
+    acceptsImages,
     theme: agent.theme,
     copy: websiteEmbed.copy,
     branding: agent.branding,
@@ -146,7 +150,9 @@ export const stripPublicChatCitationArtifacts = <T extends {
   interactionTrace?: unknown;
   debug?: unknown;
   handoff?: unknown;
-}>(payload: T, exposeCitations: boolean): Omit<T, "citations" | "answerSegments" | "suggestions" | "route" | "activitySummary" | "activityTrace" | "answerCoverage" | "interactionTrace" | "debug" | "handoff"> & {
+  routineExecutionId?: unknown;
+  requestMessageId?: unknown;
+}>(payload: T, exposeCitations: boolean): Omit<T, "citations" | "answerSegments" | "suggestions" | "route" | "activitySummary" | "activityTrace" | "answerCoverage" | "interactionTrace" | "debug" | "handoff" | "routineExecutionId" | "requestMessageId"> & {
   citations?: ChatCitation[];
   answerSegments?: AnswerSegment[];
   suggestions?: ChatSuggestion[];
@@ -162,6 +168,8 @@ export const stripPublicChatCitationArtifacts = <T extends {
     interactionTrace: _interactionTrace,
     debug: _debug,
     handoff: _handoff,
+    routineExecutionId: _routineExecutionId,
+    requestMessageId: _requestMessageId,
     ...publicPayload
   } = payload;
 

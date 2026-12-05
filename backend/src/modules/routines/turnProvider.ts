@@ -11,7 +11,10 @@ import type {
   TurnContext,
 } from "@radioso/conversation-contract";
 import {
+  RoutineConsentReplyReader,
+  RoutineConsentUnclearAnswerer,
   RoutineRegistry,
+  startableRoutineRegistrations,
   RoutineNextStepSelector,
   RoutineReentryGate,
   RoutineSlotCorrector,
@@ -20,14 +23,15 @@ import {
   type RoutineRegistration,
 } from "@radioso/conversation-defaults";
 
-import type { AgentSkillRepositoryPort } from "../agentSkills/public.js";
+import { ConversationSkills, countLiveSkillFallbacks, type AgentSkillRepositoryPort } from "../agentSkills/public.js";
+import type { ConversationSkillSet } from "../../shared/domain/conversationSkills.js";
 import { routineContextRenderer } from "../context-variables/public.js";
 import type { ClusteringEmbeddingPort } from "../embeddingProfiles/contracts/embeddingConsumers.js";
 import type { CapabilityPolicy } from "../../shared/domain/capabilityPolicy.js";
 import { registeredCapabilityNames } from "../../shared/domain/capabilityPolicy.js";
 import type { AppLogger } from "../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../shared/observability/metrics/metricsRegistry.js";
-import type { RoutineInvocableSkillNames, SkillExecutorRegistry } from "../skills/public.js";
+import { routineInvocableSkillNamesByKind, type SkillExecutorRegistry } from "../skills/public.js";
 import { RoutineSkillExecutorDispatcher } from "./skillDispatcher.js";
 import { ApprovalResumeEffectJournalDispatcher, type ApprovalResumeEffectJournal } from "./approvalResumeEffectJournal.js";
 import type { ConversationDurability, SkillEffectPolicy } from "../../shared/domain/turnExecutionMode.js";
@@ -35,11 +39,20 @@ import { createRoutineSkillResolverChain } from "./routineSkillResolverChain.js"
 import type { RoutineTriggerEmbeddingService } from "./routineTriggerEmbeddingService.js";
 import { createRoutineActivationPrefilter } from "./routineActivationPrefilter.js";
 import { createRoutineTurnReporter } from "./routineTurnReporter.js";
+import { startableRoutineCapabilities, type RoutineCapability } from "./routineCapabilities.js";
+import { itemPickTelemetry } from "./itemPickTelemetry.js";
+import { routineRankingTelemetry } from "./routineRankingTelemetry.js";
+import { selectorCompletionTelemetry } from "./selectorCompletionTelemetry.js";
 import { loadPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import { setTraceAttributes } from "../../shared/observability/tracing/operations.js";
 import type { RoutineTurnReporter } from "./turnReport.js";
 import { createDirectInvocationTurnPorts } from "./exposure/directInvocationTurn.js";
 import type { RoutineInvocation } from "./exposure/routineInvocationValidator.js";
+import {
+  createRoutineConsentTurnPort,
+  type RoutineConsentStore,
+  type RoutineConsentTurnFacts,
+} from "./consent/consentTurnPort.js";
 
 interface RoutineRegistrationSource {
   load(input: { agentId: string; workspaceId?: string; agentRevisionId?: string }): Promise<RoutineRegistration[]>;
@@ -72,12 +85,16 @@ interface RoutineTurnProviderDependencies {
   metricsRegistry?: MetricsRegistry | null;
   publishedRoutineSource: RoutineRegistrationSource;
   routineDefinitionRepository: Parameters<typeof createRoutineActivationPrefilter>[0]["routineDefinitionRepository"];
-  routineInvocableSkillNames: RoutineInvocableSkillNames;
   routineRegistrations: readonly RoutineRegistration[];
   routineTriggerEmbeddingService: Pick<RoutineTriggerEmbeddingService, "persistPublished">;
   skillExecutorRegistry: SkillExecutorRegistry;
   approvalResumeEffectJournal: ApprovalResumeEffectJournal;
   turnPlanAdapters: RoutineTurnPlanAdapters;
+  /**
+   * What durable conversations recorded of their consents (#1544), never read for one no row is
+   * kept for. Absent, no consent can be asked: a routine that reaches one takes its decline path.
+   */
+  consentStore?: RoutineConsentStore;
 }
 
 interface RoutineTurnScope {
@@ -96,6 +113,13 @@ interface RoutineTurnProvider {
    * agent has no routine at all.
    */
   reporterFor(input: RoutineTurnScope & { routineInvocation?: RoutineInvocation }): Promise<RoutineTurnReporter | null>;
+  /**
+   * The routines this conversation could start, by name and trigger, for a reply about what the
+   * agent can do: the registrations `forTurn` activates through, narrowed by the same
+   * eligibility gates and completed-routine suppression the routine registry ranks after. It
+   * throws when the agent's routines cannot be read, so a caller never mistakes that for none.
+   */
+  describeStartable(input: RoutineTurnScope & { turn: TurnContext; completedRoutineIds: readonly string[] }): Promise<RoutineCapability[]>;
   forTurn(input: {
     modelGateway: ConversationModelGateway;
     agentId: string;
@@ -123,6 +147,19 @@ interface RoutineTurnProvider {
      * Chat, eval) sets this.
      */
     includeSlotValues?: boolean;
+    /**
+     * The skills the conversation runs: the release's (`authoredAgentSkills` of the turn's agent).
+     * Absent when the release recorded none, which reads the agent's live skills.
+     */
+    conversationSkills?: ConversationSkillSet;
+    /** The conversation as consents read it (#1544); absent, no consent can be asked this turn. */
+    consent?: RoutineConsentTurnFacts;
+    /**
+     * The consents of a conversation no row is kept for, held by its own session (Test Chat).
+     * Absent, a durable conversation's consents are the workspace's records, and one no row is
+     * kept for asks none.
+     */
+    consentStore?: RoutineConsentStore;
   }): Promise<{
     routines?: readonly Routine[];
     activator: ConversationRoutineActivator;
@@ -137,6 +174,28 @@ interface RoutineTurnProvider {
 }
 
 const routineActivationPolicy = { floor: 0.4, margin: 0.15, askMargin: 0.15, maxOptions: 4 };
+
+/**
+ * Records on the turn spine what became of a message after a routine ended (#1714): `correction`,
+ * `invalid_value` when the engine refused the new value for its type, or why no correction was
+ * offered (`not_held`, `already_sent`, `new_request`, ...). The engine claims every correction
+ * the corrector offers, since both read the slot through `correctableSlots`, so the value type
+ * is the one check left that can turn an offer down, and it always does so through
+ * `rejectInvalid`. An attribute on the active span, never a new span; never a value.
+ */
+const SLOT_CORRECTION_DECISION = "routine.slot_correction.decision";
+const tracedSlotCorrection = (corrector: ConversationRoutineSlotCorrection): ConversationRoutineSlotCorrection => ({
+  detect: async (input) => {
+    const detection = await corrector.detect(input);
+    setTraceAttributes({ [SLOT_CORRECTION_DECISION]: detection.kind === "correction" ? "correction" : detection.reason });
+    return detection;
+  },
+  confirm: (input) => corrector.confirm(input),
+  rejectInvalid: (input) => {
+    setTraceAttributes({ [SLOT_CORRECTION_DECISION]: "invalid_value" });
+    return corrector.rejectInvalid(input);
+  },
+});
 
 const coverageCriteriaMatches = (criteria: AnswerCoverageCriteria, turn: TurnContext): boolean => {
   const assessment = turn.metadata?.answerCoverage;
@@ -178,12 +237,14 @@ const authoredPinnedRoutineIds = (
 const loadEffectiveRegistrations = async (
   dependencies: Pick<RoutineTurnProviderDependencies, "capabilityPolicy" | "logger" | "publishedRoutineSource" | "routineRegistrations">,
   { agentId, agentRevisionId, workspaceId, pinnedRoutineIds = [], previewRoutineIds = [] }: RoutineTurnScope,
+  // Strict, an unreadable published or pinned set throws instead of reading as no routines.
+  { strict = false }: { strict?: boolean } = {},
 ): Promise<RoutineRegistration[]> => {
   let publishedRegistrations: RoutineRegistration[];
   try {
     publishedRegistrations = await dependencies.publishedRoutineSource.load({ agentId, workspaceId, agentRevisionId });
   } catch (error) {
-    if (agentRevisionId) throw error;
+    if (agentRevisionId || strict) throw error;
     dependencies.logger.warn(
       { agentId, err: error },
       "Published routine definitions failed to load; continuing without DB-backed routines",
@@ -220,7 +281,7 @@ const loadEffectiveRegistrations = async (
       routineIds: authoredPins,
     });
   } catch (error) {
-    if (agentRevisionId) throw error;
+    if (agentRevisionId || strict) throw error;
     dependencies.logger.warn(
       { agentId, routineIds: authoredPins, err: error },
       "Pinned routine definitions failed to load; continuing without resume-only DB-backed routines",
@@ -263,7 +324,12 @@ const loadEffectiveRegistrations = async (
 
 export const createRoutineTurnProvider = (
   dependencies: RoutineTurnProviderDependencies,
-): RoutineTurnProvider => ({
+): RoutineTurnProvider => {
+  const skillsForTurn = new ConversationSkills({
+    live: dependencies.agentSkillRepository,
+    onLiveFallback: countLiveSkillFallbacks(dependencies.metricsRegistry),
+  });
+  return {
   async reporterFor({ routineInvocation, ...scope }) {
     const effectiveRegistrations = await loadEffectiveRegistrations(dependencies, scope);
     if (effectiveRegistrations.length === 0) {
@@ -274,6 +340,10 @@ export const createRoutineTurnProvider = (
     return createRoutineTurnReporter(routines, routineInvocation
       ? { invocation: { toolName: routineInvocation.toolName, outcome: () => null } }
       : {});
+  },
+  async describeStartable({ turn, completedRoutineIds, ...scope }) {
+    const registrations = await loadEffectiveRegistrations(dependencies, scope, { strict: true });
+    return startableRoutineCapabilities(startableRoutineRegistrations(registrations, turn, completedRoutineIds));
   },
   async forTurn({
     modelGateway,
@@ -292,6 +362,9 @@ export const createRoutineTurnProvider = (
     conversationDurability,
     approvalResume,
     includeSlotValues,
+    conversationSkills,
+    consent,
+    consentStore = consent?.durable ? dependencies.consentStore : undefined,
   }) {
     const effectiveRegistrations = await loadEffectiveRegistrations(dependencies, {
       agentId,
@@ -323,6 +396,12 @@ export const createRoutineTurnProvider = (
       policy: routineActivationPolicy,
       promptTemplate: loadPromptTemplate("chat/routine-ranked-activation.md"),
       ...(activationPrefilter ? { activationPrefilter } : {}),
+      onRankings: routineRankingTelemetry({
+        logger: dependencies.logger,
+        metricsRegistry: dependencies.metricsRegistry ?? null,
+        agentId,
+        workspaceId,
+      }),
     };
     // Coverage-gated candidates are already narrowed to a structural, coverage-
     // criteria match before this ranking step runs. The legacy ranked-activation
@@ -355,57 +434,49 @@ export const createRoutineTurnProvider = (
       return null;
     }
 
-    let emailSkillNames: string[] = [];
-    let webhookSkillNames: string[] = [];
-    let slackSkillNames: string[] = [];
-    let retrieveSkills: Array<{
-      skillName: string;
-      enabled: boolean;
-      invocationMode: string;
-      config?: Record<string, unknown>;
-    }> = [];
-    let notifySkills: Array<{ skillName: string; enabled: boolean; invocationMode: string }> = [];
+    // The skills this conversation runs: the release's, so a skill edit since that release changes
+    // neither which names a routine resolves nor the row its executor reads. One set serves every
+    // resolver in the chain and the executors the dispatcher reaches.
+    let turnSkills: ConversationSkillSet | undefined = conversationSkills;
     try {
-      if (workspaceId) {
-        const byKind = await dependencies.routineInvocableSkillNames.listByKindForAgent({ workspaceId, agentId });
-        emailSkillNames = [...byKind.customer_email];
-        webhookSkillNames = [...byKind.webhook];
-        slackSkillNames = [...byKind.slack];
+      if (!turnSkills && workspaceId) {
+        turnSkills = await skillsForTurn.forTurn({ workspaceId, id: agentId });
       }
     } catch (error) {
       dependencies.logger.warn(
         { agentId, err: error },
-        "Routine-invocable skill names failed to load for routine routing; continuing without webhook, customer email, and Slack skills",
+        "Agent skills failed to load for routine routing; continuing without skill-backed steps",
       );
     }
-    try {
-      if (workspaceId) {
-        // One read serves both retrieve and notify: each applies its own
-        // enabled && routine_named filter (matching the authoring catalog),
-        // so both can be derived from the same agent-skill spine.
-        const agentSkills = await dependencies.agentSkillRepository.listByAgent(workspaceId, agentId);
-        retrieveSkills = agentSkills
-          .filter((skill) => skill.kind === "retrieve")
-          .map((skill) => ({
-            skillName: skill.skillName,
-            enabled: skill.enabled,
-            invocationMode: skill.invocationMode,
-            config: skill.config,
-          }));
-        notifySkills = agentSkills
-          .filter((skill) => skill.kind === "notify")
-          .map((skill) => ({
-            skillName: skill.skillName,
-            enabled: skill.enabled,
-            invocationMode: skill.invocationMode,
-          }));
-      }
-    } catch (error) {
-      dependencies.logger.warn(
-        { agentId, err: error },
-        "Retrieve and notify skill definitions failed to load for routine routing; continuing without them",
-      );
-    }
+    const byKind = routineInvocableSkillNamesByKind(turnSkills ?? []);
+    const emailSkillNames = [...byKind.customer_email];
+    const webhookSkillNames = [...byKind.webhook];
+    const slackSkillNames = [...byKind.slack];
+    // One set serves retrieve, notify and API request: each applies its own
+    // enabled && routine_named filter (matching the authoring catalog).
+    const retrieveSkills = (turnSkills ?? [])
+      .filter((skill) => skill.kind === "retrieve")
+      .map((skill) => ({
+        skillName: skill.skillName,
+        enabled: skill.enabled,
+        invocationMode: skill.invocationMode,
+        config: skill.config,
+      }));
+    const notifySkills = (turnSkills ?? [])
+      .filter((skill) => skill.kind === "notify")
+      .map((skill) => ({
+        skillName: skill.skillName,
+        enabled: skill.enabled,
+        invocationMode: skill.invocationMode,
+      }));
+    const apiRequestSkills = (turnSkills ?? [])
+      .filter((skill) => skill.kind === "api_request")
+      .map((skill) => ({
+        skillName: skill.skillName,
+        enabled: skill.enabled,
+        invocationMode: skill.invocationMode,
+        config: skill.config,
+      }));
 
     const reentryGate = dependencies.turnPlanAdapters.reentryGate({
       handle: turnPlan,
@@ -455,26 +526,35 @@ export const createRoutineTurnProvider = (
         slotsPromptTemplate: loadPromptTemplate("chat/routine-next-step-slots.md"),
         filledSlotsPromptTemplate: loadPromptTemplate("chat/routine-next-step-filled-slots.md"),
         dateRulePromptTemplate: loadPromptTemplate("chat/routine-next-step-date-rule.md"),
-        // Ids, the reason, and the completion's stop reason and sizes; never prompt or completion text.
-        onUnreadable: ({ routineId, stepId, sessionId, reason, attempt, stopReason, outputChars, promptChars }) => {
-          dependencies.logger.warn(
-            { agentId, workspaceId, routineId, stepId, sessionId, reason, attempt, stopReason, outputChars, promptChars },
-            "Routine next-step decision was unreadable",
-          );
-        },
+        itemRulePromptTemplate: loadPromptTemplate("chat/routine-next-step-item-rule.md"),
+        earlierSlotsPromptTemplate: loadPromptTemplate("chat/routine-next-step-earlier-slots.md"),
+        slotFallbackPromptTemplate: loadPromptTemplate("chat/routine-next-step-slot-fallback.md"),
+        onCompletion: selectorCompletionTelemetry({
+          logger: dependencies.logger,
+          metricsRegistry: dependencies.metricsRegistry ?? null,
+          agentId,
+          workspaceId,
+        }),
       }),
       new RoutineStepRenderer(modelGateway, {
         promptTemplate: loadPromptTemplate("chat/routine-step-reply.md"),
         terminalHandoffWithMessagePromptTemplate: loadPromptTemplate("chat/routine-step-terminal-handoff-with-message.md"),
         terminalHandoffDefaultPromptTemplate: loadPromptTemplate("chat/routine-step-terminal-handoff-default.md"),
         reaskPromptTemplate: loadPromptTemplate("chat/routine-step-reask.md"),
+        reaskUnansweredPromptTemplate: loadPromptTemplate("chat/routine-step-reask-unanswered.md"),
+        reaskUnreadablePromptTemplate: loadPromptTemplate("chat/routine-step-reask-unreadable.md"),
         reaskGapPromptTemplate: loadPromptTemplate("chat/routine-step-reask-gap.md"),
         reaskExhaustedGapPromptTemplate: loadPromptTemplate("chat/routine-step-reask-exhausted-gap.md"),
         reaskMissingSlotsPromptTemplate: loadPromptTemplate("chat/routine-step-reask-missing-slots.md"),
         reaskExhaustedPromptTemplate: loadPromptTemplate("chat/routine-step-reask-exhausted.md"),
         stuckHandoffPromptTemplate: loadPromptTemplate("chat/routine-step-stuck-handoff.md"),
         stepProgressPromptTemplate: loadPromptTemplate("chat/routine-step-progress.md"),
+        stepEndingPromptTemplate: loadPromptTemplate("chat/routine-step-ending.md"),
+        stepToolResultsPromptTemplate: loadPromptTemplate("chat/routine-step-tool-results.md"),
         contextEvidencePromptTemplate: loadPromptTemplate("chat/routine-step-context-evidence.md"),
+        stepSourcesPromptTemplate: loadPromptTemplate("chat/routine-step-sources.md"),
+        stepSourcesToolResultsPromptTemplate: loadPromptTemplate("chat/routine-step-sources-tool-results.md"),
+        stepSourcesNonePromptTemplate: loadPromptTemplate("chat/routine-step-sources-none.md"),
         responseLanguage,
         groundedAnswerRenderer,
         steeringPromptTemplate: loadPromptTemplate("chat/routine-step-steering.md"),
@@ -487,6 +567,7 @@ export const createRoutineTurnProvider = (
             slackSkillNames,
             retrieveSkills,
             notifySkills,
+            apiRequestSkills,
           }),
           dependencies.skillExecutorRegistry,
           {
@@ -497,6 +578,7 @@ export const createRoutineTurnProvider = (
             throwIfCancelled,
             skillEffects,
             conversationDurability,
+            ...(turnSkills ? { conversationSkills: turnSkills } : {}),
           },
         );
         return approvalResume
@@ -510,7 +592,26 @@ export const createRoutineTurnProvider = (
       })(),
       // `{{context.<name>}}` in a step instruction reads staged visitor context through
       // the context-variables module, which owns what each variable may show.
-      { contextRenderer: routineContextRenderer, includeSlotValues, ...direct?.runnerOptions },
+      {
+        contextRenderer: routineContextRenderer,
+        includeSlotValues,
+        onItemPick: itemPickTelemetry({ logger: dependencies.logger, metricsRegistry: dependencies.metricsRegistry ?? null, agentId, workspaceId }),
+        ...(consent && consentStore
+          ? {
+              consent: createRoutineConsentTurnPort({
+                facts: consent,
+                store: consentStore,
+                reader: new RoutineConsentReplyReader(modelGateway, {
+                  promptTemplate: loadPromptTemplate("chat/routine-consent-reply.md"),
+                }),
+                answerer: new RoutineConsentUnclearAnswerer(modelGateway, {
+                  promptTemplate: loadPromptTemplate("chat/routine-consent-unclear-answer.md"),
+                }),
+              }),
+            }
+          : {}),
+        ...direct?.runnerOptions,
+      },
     );
 
     if (routineInvocation && direct) {
@@ -574,14 +675,15 @@ export const createRoutineTurnProvider = (
         : {}),
       slotCorrection: dependencies.turnPlanAdapters.slotCorrection({
         handle: turnPlan,
-        fallback: new RoutineSlotCorrector(routines, modelGateway, {
+        fallback: tracedSlotCorrection(new RoutineSlotCorrector(routines, modelGateway, {
           detectPromptTemplate: loadPromptTemplate("chat/routine-slot-correction-detect.md"),
           confirmPromptTemplate: loadPromptTemplate("chat/routine-slot-correction-confirm.md"),
           invalidPromptTemplate: loadPromptTemplate("chat/routine-slot-correction-invalid.md"),
-        }),
+        })),
       }),
       reentryGate: preEvidenceReentryGate,
       runner,
     };
   },
-});
+  };
+};

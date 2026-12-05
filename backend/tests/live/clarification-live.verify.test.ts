@@ -39,7 +39,7 @@ const promptTemplate = readFileSync(
 );
 
 /** Production policy values from dependencyBuilders.ts. */
-const POLICY = { minGroupShare: 0.3, separationThreshold: 0.4, maxOptions: 4 };
+const POLICY = { minGroupShare: 0.3, separationThreshold: 0.4, maxOptions: 4, closestMatchLead: 0.05 };
 const ASK_POLICY = { floor: 0, margin: 0.15, askMargin: 0.01, maxOptions: 4 };
 
 const openai = async (body: unknown): Promise<Record<string, unknown>> => {

@@ -22,6 +22,10 @@ const SOURCE_BADGES: Record<string, ConversationSourceBadge> = {
     className: 'rounded-full bg-emerald-500/15 px-2.5 py-1 text-emerald-700 dark:text-emerald-300',
     label: 'MCP',
   },
+  a2a: {
+    className: 'rounded-full bg-indigo-500/15 px-2.5 py-1 text-indigo-700 dark:text-indigo-300',
+    label: 'A2A',
+  },
   voice: {
     className: 'rounded-full bg-rose-500/15 px-2.5 py-1 text-rose-700 dark:text-rose-300',
     label: 'Voice',
@@ -144,6 +148,8 @@ export const formatConversationLocation = (
       return { text: 'No page recorded', href: null, title: null }
     case 'mcp':
       return { text: 'No page recorded', href: null, title: null }
+    case 'a2a':
+      return { text: 'No page recorded', href: null, title: null }
     case 'voice':
       return { text: 'Voice session', href: null, title: null }
     case 'authenticated_chat':
@@ -177,6 +183,10 @@ export function formatConversationSource(
     return 'MCP'
   }
 
+  if (sourceChannel === 'a2a') {
+    return 'A2A'
+  }
+
   if (sourceChannel === 'voice') {
     return 'Voice'
   }
@@ -187,3 +197,23 @@ export function formatConversationSource(
 
   return sourceChannel
 }
+
+/** Names for the stored channel ids that have no badge (`backend/src/shared/domain/conversationSource.ts`). */
+const CHANNEL_NAMES: ReadonlyMap<string, string> = new Map([
+  ['email', 'Email'],
+  ['whatsapp', 'WhatsApp'],
+  ['agent_api', 'Agent API'],
+  ['workbench_replay', 'Workbench replay'],
+  ['operator_copilot_probe', 'Ray probe'],
+])
+
+/**
+ * A conversation's channel as one short name, from its stored source channel alone: the badge's
+ * label, else the channel's name, else the source description, else the dashboard chat a
+ * channel-less conversation came from.
+ */
+export const conversationChannelLabel = (sourceChannel: string | null): string =>
+  getConversationSourceBadge(sourceChannel)?.label
+  ?? (sourceChannel === null ? undefined : CHANNEL_NAMES.get(sourceChannel))
+  ?? formatConversationSource(sourceChannel)
+  ?? 'Dashboard chat'

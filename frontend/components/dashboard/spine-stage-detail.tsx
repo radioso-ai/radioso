@@ -4,12 +4,15 @@ import type { ConversationTraceStage } from '@/lib/api'
 import { normalizeAnswerCoverageCore, normalizeAnswerCoverageHeadStageFields } from '@/lib/answer-coverage'
 import { spineStageLabel, spineStageTelemetry } from '@/lib/turn-trace'
 import { skillDispatchOutcome } from '@/lib/skill-dispatch-outcome'
+import { buildRoutineRunTrace, type RoutineRunTraceView } from '@/lib/routine-run-trace'
+import { RejectedSlotChips } from './rejected-slot-chips'
+import { RoutineFilledSlots, StageOutputSaves } from './routine-filled-slots'
 import {
-  buildRoutineRunTrace,
-  type RoutineRunTraceView,
-  type RoutineStepSelectionOutcome,
-  type RoutineTraceStepView,
-} from '@/lib/routine-run-trace'
+  routineEventDescription,
+  routineEventLabel,
+  routineEventTone,
+  routineSelectionOutcomeLabel,
+} from '@/lib/routine-trace-labels'
 import { AnswerCoverageSection } from './turn-inspector/answer-coverage-section'
 
 /**
@@ -878,64 +881,6 @@ function ComposeStageDetail({
   )
 }
 
-const ROUTINE_EVENT_LABELS: Record<string, string> = {
-  resumed: 'Resumed',
-  advanced: 'Advanced',
-  reasked: 'Re-asked',
-  fast_forwarded: 'Skipped',
-  skill_dispatched: 'Tool ran',
-  action_emitted: 'Action sent',
-  rendered: 'Replied here',
-  reask_limit_reached: 'Re-ask limit',
-  reask_limit_handoff: 'Stuck, handed off',
-}
-
-// Plain-language one-liners so the timeline reads without knowing the engine's terms.
-const ROUTINE_EVENT_DESCRIPTIONS: Record<string, string> = {
-  resumed: 'Where the routine picked up this turn.',
-  advanced: 'The step was satisfied, so the routine moved on.',
-  reasked: 'The routine stayed on this step and asked again.',
-  fast_forwarded: 'Skipped without asking — it already had what this step asks for.',
-  skill_dispatched: 'Ran this step’s tool.',
-  action_emitted: 'Emitted a fire-and-forget action.',
-  rendered: 'The reply you saw was generated from this step.',
-  reask_limit_reached: 'Asked too many times in a row, so the reply asked differently.',
-  reask_limit_handoff: 'Still unanswered after asking differently, so the routine ended and a person takes over.',
-}
-
-// A step the first turn read the opening message for (#1370), flagged explicitly rather
-// than inferred from captured keys (a step can read the message and still come up empty).
-// It either moved on, or is rendered as a first ask — the value it did read is filled into
-// its own instruction, not repeated in this line. What it moved on with can also come from
-// an earlier run of a re-entered routine, so that line does not credit the message.
-const routineEventDescription = (step: RoutineTraceStepView): string | undefined => {
-  if (step.readOpeningMessage) {
-    return step.event === 'rendered'
-      ? 'Read the opening message first; it did not give everything this step asks for.'
-      : 'Read the opening message first, then moved on without asking.'
-  }
-  return ROUTINE_EVENT_DESCRIPTIONS[step.event]
-}
-
-const ROUTINE_SELECTION_OUTCOME_LABELS: Record<RoutineStepSelectionOutcome, string> = {
-  transition: 'Chose an exit',
-  stay: 'Stayed on step',
-  off_topic: 'Read as off-topic',
-  unreadable: 'Unreadable model output',
-  authority_claim: 'Held: posed as a system notice',
-}
-
-const ROUTINE_EVENT_TONE: Record<string, string> = {
-  advanced: 'bg-emerald-500/10 text-emerald-600',
-  reasked: 'bg-amber-500/10 text-amber-600',
-  fast_forwarded: 'bg-sky-500/10 text-sky-600',
-  skill_dispatched: 'bg-primary/10 text-primary',
-  action_emitted: 'bg-primary/10 text-primary',
-  rendered: 'bg-muted text-muted-foreground',
-  reask_limit_reached: 'bg-amber-500/10 text-amber-600',
-  reask_limit_handoff: 'bg-amber-500/10 text-amber-600',
-}
-
 function SlotKeyChips({ keys, tone }: { keys: string[]; tone: string }) {
   return (
     <ul className="flex flex-wrap gap-1">
@@ -965,10 +910,10 @@ function RoutineStepsTimeline({ trace }: { trace: RoutineRunTraceView }) {
                 <code className="text-xs text-foreground">{step.stepId}</code>
                 <span
                   className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${
-                    ROUTINE_EVENT_TONE[step.event] ?? 'bg-muted text-muted-foreground'
+                    routineEventTone(step)
                   }`}
                 >
-                  {ROUTINE_EVENT_LABELS[step.event] ?? step.event}
+                  {routineEventLabel(step)}
                 </span>
                 <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{step.kind}</span>
                 {step.viaSelector ? (
@@ -982,7 +927,7 @@ function RoutineStepsTimeline({ trace }: { trace: RoutineRunTraceView }) {
               </div>
               {step.selection ? (
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                  <span>{ROUTINE_SELECTION_OUTCOME_LABELS[step.selection.outcome]}</span>
+                  <span>{routineSelectionOutcomeLabel(step.selection.outcome)}</span>
                   <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
                     {/* off_topic captures nothing this turn, so returned keys must not read as saved. */}
                     {step.selection.outcome === 'off_topic' && step.selection.returnedSlotKeys.length > 0
@@ -1025,17 +970,7 @@ function RoutineStepsTimeline({ trace }: { trace: RoutineRunTraceView }) {
                   <SlotKeyChips keys={step.replacedSlotKeys} tone="bg-sky-500/10 text-sky-600" />
                 </div>
               ) : null}
-              {step.rejectedSlotKeys ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className="text-[10px] uppercase tracking-wide text-muted-foreground"
-                    title="The value did not fit the slot's type, so it was not stored."
-                  >
-                    not stored, wrong type
-                  </span>
-                  <SlotKeyChips keys={step.rejectedSlotKeys} tone="bg-amber-500/10 text-amber-600" />
-                </div>
-              ) : null}
+              {step.rejectedSlots ? <RejectedSlotChips slots={step.rejectedSlots} /> : null}
             </li>
           ))}
         </ol>
@@ -1057,8 +992,6 @@ function RoutineStageDetail({
   const routineId = asString(outputs.routineId)
   const completed = typeof outputs.completed === 'boolean' ? outputs.completed : undefined
   const trace = buildRoutineRunTrace(stage)
-  const capturedThisTurn = new Set(trace?.capturedSlotKeys ?? [])
-  const replacedThisTurn = new Set(trace?.replacedSlotKeys ?? [])
   return (
     <div className="space-y-4">
       <StageHeader stage={stage} />
@@ -1073,31 +1006,10 @@ function RoutineStageDetail({
           </p>
         )}
       </Section>
-      {trace ? <RoutineStepsTimeline trace={trace} /> : null}
+      {trace ? <RoutineStepsTimeline trace={trace} /> : <StageOutputSaves outputs={outputs} />}
       {trace && (trace.filledSlotKeys.length > 0 || trace.capturedSlotKeys.length > 0) ? (
         <Section label={`Slots filled (${trace.filledSlotKeys.length})`}>
-          {trace.filledSlotKeys.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No slots filled yet.</p>
-          ) : (
-            <ul className="flex flex-wrap gap-1.5">
-              {trace.filledSlotKeys.map((key) => (
-                <li
-                  key={key}
-                  className={`rounded-full px-2 py-0.5 font-mono text-[11px] ${
-                    capturedThisTurn.has(key)
-                      ? 'bg-emerald-500/10 text-emerald-600'
-                      : replacedThisTurn.has(key)
-                        ? 'bg-sky-500/10 text-sky-600'
-                        : 'bg-muted text-muted-foreground'
-                  }`}
-                >
-                  {key}
-                  {capturedThisTurn.has(key) ? <span className="ml-1 not-italic">• new</span> : null}
-                  {replacedThisTurn.has(key) ? <span className="ml-1 not-italic">• replaced</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
+          <RoutineFilledSlots trace={trace} />
         </Section>
       ) : null}
       {(routineId || typeof completed === 'boolean' || typeof answerLength === 'number' || trace?.terminalKind) ? (
@@ -1166,7 +1078,7 @@ function GenericStageDetail({ stage }: { stage: ConversationTraceStage }) {
       {[dispatched?.outcome, dispatched?.fallbackNote].filter(Boolean).map((line) => (
         <p key={line} className="text-sm text-muted-foreground">{line}</p>
       ))}
-
+      <StageOutputSaves outputs={outputs} />
       {Object.keys(outputs).length ? (
         <Section label="Outputs">
           <KeyValueGrid record={outputs} />

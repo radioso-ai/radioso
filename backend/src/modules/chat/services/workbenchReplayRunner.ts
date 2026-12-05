@@ -1,4 +1,10 @@
+import { randomUUID } from "node:crypto";
+
 import type { ChatSuggestion } from "../types/chatResponses.js";
+import type { ReplyBlock } from "../contracts/replyBlocks.js";
+import type { ToolImageSource } from "../../toolImages/contracts/index.js";
+import type { SelectedItem } from "./replyBlocks/itemSelection.js";
+import { messageReplyBlocks, type MessageReplyBlocks } from "./replyBlocks/messageReplyBlocks.js";
 import type {
   ClarificationPolicy,
   ConversationClarifier,
@@ -7,10 +13,16 @@ import type {
   RoutineState,
 } from "@radioso/conversation-contract";
 
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { AgentRevision } from "../../agents/public.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
+import {
+  createModelCallTraceCollector,
+  runAsyncIterableWithModelCallTrace,
+  runWithModelCallTrace,
+  type ModelCallTraceCollector,
+} from "../../../shared/observability/tracing/modelCallTraceContext.js";
 import type { ModelCallUsageAttribution } from "../../../shared/domain/modelCallUsageContext.js";
 import type { ResponseLanguageDetector } from "../../../shared/services/responseLanguageDetector.js";
 import {
@@ -68,6 +80,7 @@ import {
   exportTestExecutionReplayContinuation,
   type TestExecutionReplayContinuationV1,
 } from "./testExecutionContinuation.js";
+import type { RoutineConsentSessionState, SessionRoutineConsentStore } from "./routines/sessionRoutineConsentStore.js";
 import { buildTurnTraceForPresentation } from "./chatTurnLifecycle.js";
 import { observeReplayFirstAnswerChunkLatency } from "./streamPerformanceMetrics.js";
 import {
@@ -101,6 +114,9 @@ import type {
 } from "../types/assistantApi.js";
 import { pageReadCapabilityFromRequest } from "./pageRead/pageReadCapabilityResolver.js";
 import { buildAgentChatWorkspaceContext } from "./agentChatWorkspaceContext.js";
+import { sensitiveSlotKeysForTurn } from "./routines/sensitiveTurnMarker.js";
+import { withUnwrittenRoutineSavesOnTrace } from "./routines/routineSaveTrace.js";
+import type { CapturedRoutineTransition } from "./routines/deferredRoutineStore.js";
 
 const DEFAULT_RETRIEVAL_SENSE_CLARIFICATION_POLICY: ClarificationPolicy = {
   floor: 0,
@@ -152,13 +168,19 @@ export interface WorkbenchReplayResolvedConfig {
 
 export interface WorkbenchReplayResult {
   answer: string;
-  /** Ephemeral turn identity; never a production conversation-message row. */
+  /** The answer's own ephemeral id, apart from the visitor message's; never a production conversation-message row. */
   messageId?: string;
   citations?: ChatCitation[];
   answerSegments?: AnswerSegment[];
   /** Follow-up questions the replayed turn would offer, for previewing a directive
    * addressed to that generator rather than to the answer. */
   suggestions?: ChatSuggestion[];
+  /** The reply blocks the replayed turn would present, for a request that declared it renders them. */
+  blocks?: ReplyBlock[];
+  /** The pictures those blocks show from a skill's result; server-only, for a caller that copies them. */
+  toolImages?: ToolImageSource[];
+  /** What the reply's message would keep of its blocks, origin included; server-only, for a caller that keeps a transcript. */
+  messageReplyBlocks?: MessageReplyBlocks;
   groundingSummary?: GroundingSummary;
   turnTrace?: TurnTraceEnvelope;
   actions?: RoutineActionRequest[];
@@ -166,6 +188,8 @@ export interface WorkbenchReplayResult {
   handoff?: ChatTurnAssemblyRoutineResult["handoff"];
   /** Present only for the trusted multi-turn test-execution adapter. */
   continuation?: TestExecutionReplayContinuationV1;
+  /** The sensitive slots the turn's routine held, the ones live chat marks a turn's messages with; server-only. */
+  sensitiveSlotKeys?: string[];
   resolvedConfig: WorkbenchReplayResolvedConfig;
 }
 
@@ -232,21 +256,32 @@ export interface WorkbenchReplayInput {
   sourceAgentId: string;
   /** Stable private identity supplied by a trusted execution aggregate. */
   conversationId?: string;
+  /**
+   * The id the trusted execution aggregate's transcript stores the turn's message under, so the
+   * trace's `message` stage names a message the caller can show. A fresh id when absent.
+   */
+  userMessageId?: string;
   /** Trusted runner-only immutable candidate. Public chat never accepts this input. */
   candidateRevision?: AgentRevision;
   baselineAgentConfig: InternalAgentConfig;
   agentConfigOverride?: Partial<InternalAgentConfig>;
   /** The turn's text; for a `routineInvocation` this is its rendered form (`renderRoutineInvocation`). */
   query: string;
+  /** The card the turn picks, read by the caller from the reply in `history` that stored it, as live chat reads it. */
+  itemSelection?: SelectedItem;
   /** Drive the turn as a calling agent's tool call: the named routine is admitted directly with this input. */
   routineInvocation?: RoutineInvocation | null;
   history: MessageRecord[];
   pageContext?: AssistantPageContext | null;
   clientContextCapabilities?: AssistantClientContextCapabilities;
   userExpectedLocale?: string | null;
+  /** The IANA zone of the person chatting, when their client reports one; read before the workspace's zone. */
+  visitorTimeZone?: string | null;
   routineStartState?: WorkbenchReplayRoutineStartState | null;
   pendingClarificationStartState?: Omit<import("@radioso/conversation-contract").PendingClarification, "sessionId"> | null;
   directiveStateStartState?: import("../../directives/public.js").DirectiveFiringState | null;
+  /** The routine consents earlier turns of the session decided and showed (#1544); Test Chat carries them. */
+  consentStartState?: RoutineConsentSessionState | null;
   /** Already validated safe-test samples. They bypass every live resolver. */
   preResolvedHostVariables?: readonly import("../../context-variables/public.js").ResolvedVariableInput[];
   retrievalSettingsOverride?: Partial<RetrievalSettingsRecord>;
@@ -284,6 +319,7 @@ interface PreparedReplayTurn {
   assembly: ChatTurnAssembly;
   effects: EphemeralChatTurnEffectProfile;
   routineStore: ReturnType<EphemeralChatTurnEffectProfile["routineStore"]>;
+  consentStore: SessionRoutineConsentStore;
   clarificationStore: DeferredClarificationStore;
   clarification: ChatTurnAssemblyClarification;
   coordination?: ReplayCoordination;
@@ -293,6 +329,10 @@ interface PreparedReplayTurn {
   engineInput: Parameters<ChatTurnAssembly["renderPreparedByEngine"]>[1];
   requestReceivedAt: number;
   answerStartedAt: number;
+  /** The turn's model calls, collected as a live turn's are, so its trace counts and times them. */
+  modelCalls: ModelCallTraceCollector;
+  /** The id the turn's answer goes out under (`WorkbenchReplayResult.messageId`); the visitor's message keeps its own. */
+  replyMessageId: string;
 }
 
 /**
@@ -305,7 +345,12 @@ export class WorkbenchReplayRunner {
   constructor(private readonly options: WorkbenchReplayRunnerOptions) {}
 
   async run(input: WorkbenchReplayInput): Promise<WorkbenchReplayResult> {
-    const turn = await this.prepareTurn(input);
+    const modelCalls = createModelCallTraceCollector();
+    return runWithModelCallTrace(modelCalls, () => this.runTurn(input, modelCalls));
+  }
+
+  private async runTurn(input: WorkbenchReplayInput, modelCalls: ModelCallTraceCollector): Promise<WorkbenchReplayResult> {
+    const turn = await this.prepareTurn(input, modelCalls);
     const routineResult = await this.routineTurn(turn);
     if (routineResult) {
       return routineResult;
@@ -321,7 +366,15 @@ export class WorkbenchReplayRunner {
    * expand them.
    */
   async *stream(input: WorkbenchReplayInput): AsyncGenerator<string, WorkbenchReplayResult> {
-    const turn = await this.prepareTurn(input);
+    const modelCalls = createModelCallTraceCollector();
+    return yield* runAsyncIterableWithModelCallTrace(modelCalls, () => this.streamTurn(input, modelCalls));
+  }
+
+  private async *streamTurn(
+    input: WorkbenchReplayInput,
+    modelCalls: ModelCallTraceCollector,
+  ): AsyncGenerator<string, WorkbenchReplayResult> {
+    const turn = await this.prepareTurn(input, modelCalls);
     const observeFirstChunk = this.firstAnswerChunkObserver(turn.requestReceivedAt);
     const routineResult = yield* this.routineTurnStream(turn, observeFirstChunk);
     if (routineResult) {
@@ -357,7 +410,7 @@ export class WorkbenchReplayRunner {
     };
   }
 
-  private async prepareTurn(input: WorkbenchReplayInput): Promise<PreparedReplayTurn> {
+  private async prepareTurn(input: WorkbenchReplayInput, modelCalls: ModelCallTraceCollector): Promise<PreparedReplayTurn> {
     input.signal?.throwIfAborted();
     const requestReceivedAt = Date.now();
     if (input.candidateRevision && input.executionMode !== "safe_test") {
@@ -373,6 +426,7 @@ export class WorkbenchReplayRunner {
     });
     const effects = createEphemeralChatTurnEffectProfile(input.history, {
       conversationId: input.conversationId,
+      userMessageId: input.userMessageId,
       directiveState: input.directiveStateStartState,
     });
     const coordination: ReplayCoordination | undefined = input.signal
@@ -410,7 +464,9 @@ export class WorkbenchReplayRunner {
         input.clientContextCapabilities,
         input.pageContext,
       ),
+      clientContextCapabilities: input.clientContextCapabilities,
       sourceChannel: "workbench_replay",
+      visitorTimeZone: input.visitorTimeZone,
       executionMode: input.executionMode,
       skillEffects: input.skillEffects,
       // This runner builds the ephemeral in-memory effect profile (createEphemeralChatTurnEffectProfile)
@@ -419,6 +475,7 @@ export class WorkbenchReplayRunner {
       retrievalSettingsOverride: input.retrievalSettingsOverride,
       usageAttribution: input.usageAttribution,
       ...(input.routineInvocation ? { routineInvocation: input.routineInvocation } : {}),
+      ...(input.itemSelection ? { itemSelection: input.itemSelection } : {}),
     };
     const session = await preparer.prepare(prepareInput, {
       skipRetrieval: true,
@@ -439,6 +496,7 @@ export class WorkbenchReplayRunner {
         ? { ...input.routineStartState, sessionId: session.conversation.id }
         : null,
     );
+    const consentStore = effects.consentStore(input.consentStartState);
     const clarificationStore = new DeferredClarificationStore(
       effects.clarificationStore(
         input.pendingClarificationStartState
@@ -468,6 +526,7 @@ export class WorkbenchReplayRunner {
       chatSessionPreparer: preparer,
       directiveStateStore: effects.directiveStateStore,
       routineStore,
+      routineConsentStore: consentStore,
       coverageHeadRecorder: this.options.coverageHeadRecorder,
       includeSlotValues: input.includeSlotValues === true,
     }) ?? new ChatTurnAssembly({
@@ -482,6 +541,7 @@ export class WorkbenchReplayRunner {
       turnRouter: this.options.turnRouter,
       turnInterpreter: this.options.turnInterpreter,
       routineStore,
+      routineConsentStore: consentStore,
       routineProvider,
       includeSlotValues: input.includeSlotValues === true,
       clarifier,
@@ -505,6 +565,7 @@ export class WorkbenchReplayRunner {
       assembly,
       effects,
       routineStore,
+      consentStore,
       clarificationStore,
       clarification,
       coordination,
@@ -526,6 +587,8 @@ export class WorkbenchReplayRunner {
       },
       requestReceivedAt,
       answerStartedAt: Date.now(),
+      modelCalls,
+      replyMessageId: randomUUID(),
     };
   }
 
@@ -618,9 +681,12 @@ export class WorkbenchReplayRunner {
     await routineResult.commitRoutineState();
     await routineResult.commitClarificationState?.();
     await turn.session.directiveStateStore?.commit();
+    turn.consentStore.record({ events: routineResult.consentEvents, replyMessageId: turn.replyMessageId });
     return this.presentResult({
       input: turn.input,
       agent: turn.agent,
+      replyMessageId: turn.replyMessageId,
+      modelCalls: turn.modelCalls,
       session: withCommittedPageRead(turn.session, routineResult.pageRead),
       presentation: routineResult.presentation,
       engineTrace: delivery.reply
@@ -634,6 +700,7 @@ export class WorkbenchReplayRunner {
       handoff: routineResult.handoff,
       operatorNotice: routineResult.operatorNotice,
       routineReporter: routineResult.routineReporter,
+      routineStateTransition: routineResult.routineStateTransition,
       continuation: this.continuation(turn.effects, turn.session.conversation.id, turn.routineStore),
     });
   }
@@ -654,9 +721,12 @@ export class WorkbenchReplayRunner {
     await rendered.commitRoutineState?.();
     await turn.clarificationStore.commit();
     await rendered.session.directiveStateStore?.commit();
+    turn.consentStore.record({ events: rendered.consentEvents, replyMessageId: turn.replyMessageId });
     return this.presentResult({
       input: turn.input,
       agent: turn.agent,
+      replyMessageId: turn.replyMessageId,
+      modelCalls: turn.modelCalls,
       session: rendered.session,
       presentation: rendered.presentation,
       engineTrace: rendered.engineTrace,
@@ -668,6 +738,7 @@ export class WorkbenchReplayRunner {
       handoff: rendered.handoff,
       operatorNotice: rendered.operatorNotice,
       routineReporter: rendered.routineReporter,
+      routineStateTransition: rendered.routineStateTransition,
       continuation: this.continuation(turn.effects, turn.session.conversation.id, turn.routineStore),
     });
   }
@@ -692,6 +763,7 @@ export class WorkbenchReplayRunner {
         pendingClarification: input.pendingClarificationStartState != null,
         suspendedRoutine:
           input.routineStartState != null && input.routineStartState.status !== "active",
+        itemSelection: Boolean(session.itemSelection),
       },
       plan: () => ({
         query,
@@ -835,6 +907,8 @@ export class WorkbenchReplayRunner {
   private presentResult(input: {
     input: WorkbenchReplayInput;
     agent: ReturnType<typeof materializeAgentFromConfig>;
+    replyMessageId: string;
+    modelCalls: ModelCallTraceCollector;
     session: PreparedSession;
     presentation: ChatPresentedAnswer;
     engineTrace?: Parameters<typeof buildTurnTraceForPresentation>[0]["engineTrace"];
@@ -847,6 +921,7 @@ export class WorkbenchReplayRunner {
     handoff?: ChatTurnAssemblyRoutineResult["handoff"];
     operatorNotice?: ChatTurnAssemblyRoutineResult["operatorNotice"];
     routineReporter?: ChatRoutineTurnReporter;
+    routineStateTransition?: CapturedRoutineTransition | null;
     continuation?: TestExecutionReplayContinuationV1;
   }): WorkbenchReplayResult {
     const tracePresentation = buildTurnTraceForPresentation({
@@ -858,6 +933,7 @@ export class WorkbenchReplayRunner {
       answerStartedAt: input.answerStartedAt,
       stream: input.stream,
       engineTrace: input.engineTrace,
+      modelCallTrace: input.modelCalls,
     });
     // A replay never dispatches this turn's actions, so an operator notice never actually sends;
     // Test Chat carries its message content on the trace instead. That content lists the
@@ -866,22 +942,26 @@ export class WorkbenchReplayRunner {
     // `includeSlotValues` (Test Chat) gets a preview. Eval replay persists its trace to
     // append-only evidence no conversation erasure reaches, so it gets none.
     const handoffPreview = input.input.includeSlotValues === true ? this.operatorNoticePreviewFor(input) : undefined;
+    // A replay writes no attribute, so its trace shows where the routine's saves would have gone (#1884).
+    const turnTrace = withUnwrittenRoutineSavesOnTrace(tracePresentation.turnTrace, input.routineStateTransition);
     return {
       answer: input.presentation.answer,
-      messageId: input.session.userMessage.id,
+      messageId: input.replyMessageId,
       citations: input.presentation.citations,
       answerSegments: input.presentation.answerSegments,
       // Carried so a coach preview can show the effect of a directive addressed to
       // the follow-up question generator, which leaves the answer untouched.
       suggestions: input.presentation.suggestions,
+      ...(input.presentation.replyBlocks ? { blocks: input.presentation.replyBlocks.presented } : {}),
+      ...(input.presentation.replyBlocks?.toolImages ? { toolImages: input.presentation.replyBlocks.toolImages } : {}),
+      messageReplyBlocks: messageReplyBlocks(input.presentation),
       groundingSummary: input.presentation.groundingSummary,
-      turnTrace: handoffPreview && tracePresentation.turnTrace
-        ? { ...tracePresentation.turnTrace, handoffPreview }
-        : tracePresentation.turnTrace,
+      turnTrace: handoffPreview && turnTrace ? { ...turnTrace, handoffPreview } : turnTrace,
       actions: input.actions,
       pendingDecisionTransition: input.pendingDecisionTransition,
       handoff: input.handoff,
       ...(input.continuation ? { continuation: input.continuation } : {}),
+      sensitiveSlotKeys: sensitiveSlotKeysForTurn(input),
       resolvedConfig: {
         composedInstructions: input.session.retrieval.systemPrompt,
         modelProvider: input.agent.chatModelOverride?.provider,

@@ -4,10 +4,11 @@ import { createConversationEngine } from "@radioso/conversation-engine";
 
 import type { AuditService } from "../../src/modules/audit/contracts/index.js";
 import type { ConversationRepositoryPort } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../src/shared/domain/messageRecord.js";
 import type { ConversationOwnershipRecord } from "../../src/modules/handoff/public.js";
 import type { ChatAnswerCoverageAssessment } from "../../src/modules/chat/contracts/answerCoverage.js";
-import type { ChatReviewResult } from "../../src/modules/chat/types/chatReview.js";
+import type { ChatReviewInput, ChatReviewResult } from "../../src/modules/chat/types/chatReview.js";
+import type { RetrievalPipelineRequest } from "../../src/modules/retrieval/public.js";
 import type { ChatPresentedAnswer } from "../../src/modules/chat/services/chatAnswerPresenter.js";
 import type { PreparedSession } from "../../src/modules/chat/services/chatSessionPreparer.js";
 import { ChatService, type ChatServiceOptions } from "../../src/modules/chat/services/chatService.js";
@@ -57,9 +58,10 @@ export const aiOwnedRecord = (conversationId: string, version: number): Conversa
   takenOverAt: null,
 });
 
-const directOnlyRetrievalTurn = (): ChatServiceOptions["retrievalTurn"] =>
+const directOnlyRetrievalTurn = (requests: RetrievalPipelineRequest[]): ChatServiceOptions["retrievalTurn"] =>
   new RetrievalTurnController({
-    async interpret() {
+    async interpret(request: RetrievalPipelineRequest) {
+      requests.push(request);
       return { retrievalQuery: "hello", shouldRetrieve: false, reason: "direct" };
     },
     async runInterpreted() {
@@ -125,6 +127,7 @@ export const reviewServiceHarness = async (options: ReviewServiceHarnessOptions 
   });
   const auditRepository = new InMemoryAuditEventRepository();
   const gatewayHistories: number[] = [];
+  const retrievalRequests: RetrievalPipelineRequest[] = [];
   const chatGateway: ChatServiceOptions["chatGateway"] = {
     answer: vi.fn(async (input) => {
       gatewayHistories.push(input.history.length);
@@ -155,6 +158,7 @@ export const reviewServiceHarness = async (options: ReviewServiceHarnessOptions 
     clear: vi.fn(async () => {}),
   };
   const routineProvider: NonNullable<ChatServiceOptions["routineProvider"]> = {
+    describeStartable: async () => [],
     forTurn: vi.fn(async () => null),
   };
   const suspendedRoutineReader: NonNullable<ChatServiceOptions["suspendedRoutineReader"]> = {
@@ -177,7 +181,7 @@ export const reviewServiceHarness = async (options: ReviewServiceHarnessOptions 
   const service = new ChatService({
     conversationRepository,
     messageRepository,
-    retrievalTurn: directOnlyRetrievalTurn(),
+    retrievalTurn: directOnlyRetrievalTurn(retrievalRequests),
     chatGateway,
     auditService: createAuditService(auditRepository),
     turnRuntime: buildChatTurnRuntime({
@@ -201,12 +205,15 @@ export const reviewServiceHarness = async (options: ReviewServiceHarnessOptions 
     ...(options.directiveStateStore ? { directiveStateStore: options.directiveStateStore } : {}),
     ...(options.turnPlanCoordinator ? { turnPlanCoordinator: options.turnPlanCoordinator } : {}),
   });
-  const review = (overrides: { maxMessages?: number; existingUserMessageId?: string } = {}) => service.review({
+  const review = (
+    overrides: Partial<Pick<ChatReviewInput, "existingUserMessageId" | "clientContextCapabilities">> & { maxMessages?: number } = {},
+  ) => service.review({
     workspaceId: REVIEW_WORKSPACE_ID,
     agentId: REVIEW_AGENT_ID,
     conversationId: conversation.id,
     existingUserMessageId: overrides.existingUserMessageId ?? requestMessage.id,
     historyWindow: { maxMessages: overrides.maxMessages ?? 2 },
+    ...(overrides.clientContextCapabilities ? { clientContextCapabilities: overrides.clientContextCapabilities } : {}),
   });
   return {
     service,
@@ -218,6 +225,7 @@ export const reviewServiceHarness = async (options: ReviewServiceHarnessOptions 
     auditRepository,
     chatGateway,
     gatewayHistories,
+    retrievalRequests,
     usageLimitPolicy,
     reservation,
     conversationOwnershipReader,

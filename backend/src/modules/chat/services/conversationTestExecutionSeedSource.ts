@@ -1,8 +1,9 @@
 import { redactSensitiveValues, type PendingClarification, type RoutineState } from "@radioso/conversation-contract";
 
 import type { ConversationRecord } from "../../../db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { DirectiveFiringState } from "../../directives/public.js";
+import { storedAnswerSegments, storedCitations } from "../../../shared/domain/answerCitation.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { carriesSensitiveValue, transcriptCopyContent } from "../../../shared/domain/sensitiveTranscript.js";
 import type {
@@ -48,11 +49,27 @@ interface ConversationTestExecutionSeedSourceOptions {
 
 // System messages are runtime scaffolding, not part of the human-visible thread an operator
 // continues in a private test. A message of a turn whose routine held a sensitive value (#1543)
-// is copied withheld: the test execution is a stored copy of the conversation.
-const seedMessage = (message: MessageRecord): TestExecutionSeedMessage | null =>
-  message.role === "user" || message.role === "assistant"
-    ? { role: message.role, content: transcriptCopyContent(message), messageId: message.id, createdAt: message.createdAt }
-    : null;
+// is copied withheld: the test execution is a stored copy of the conversation. A visitor's photos
+// come with their message, so the copy shows what they typed and their photos; a withheld message
+// leaves them out, since what the visitor typed and the readings are what it withholds. A reply
+// keeps the sources it cites, as the Inbox shows them; a withheld reply keeps its citations but
+// not its text runs, which repeat the text it withholds.
+const seedMessage = (message: MessageRecord): TestExecutionSeedMessage | null => {
+  if (message.role !== "user" && message.role !== "assistant") return null;
+  const withheld = carriesSensitiveValue(message.metadata);
+  const imageInput = withheld ? undefined : message.inputMetadata?.imageInput;
+  const citations = message.role === "assistant" ? storedCitations(message.metadata) : undefined;
+  const answerSegments = citations && !withheld ? storedAnswerSegments(message.metadata) : undefined;
+  return {
+    role: message.role,
+    content: transcriptCopyContent(message),
+    messageId: message.id,
+    createdAt: message.createdAt,
+    ...(imageInput ? { imageInput } : {}),
+    ...(citations ? { citations } : {}),
+    ...(answerSegments ? { answerSegments } : {}),
+  };
+};
 
 // A seeded side is replayed in full on every test turn (there is no rolling summary behind
 // it), so the seed is the same recent-message window a live turn reads. One extra row is

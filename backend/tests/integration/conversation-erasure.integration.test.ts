@@ -9,6 +9,7 @@ import {
 import { AccountRepository } from "../../src/db/repositories/accountRepository.js";
 import { AuditEventRepository } from "../../src/db/repositories/auditEventRepository.js";
 import { PersonalCredentialLifecycleRepository } from "../../src/db/repositories/personalCredentialLifecycleRepository.js";
+import { RoutineConsentRepository } from "../../src/db/repositories/routineConsentRepository.js";
 import { WorkspaceRepository } from "../../src/db/repositories/workspaceRepository.js";
 import { ConversationErasureService } from "../../src/modules/privacy/public.js";
 import { Database } from "../../src/shared/infra/database.js";
@@ -224,6 +225,11 @@ describeIntegration("conversation erasure (Postgres)", () => {
       [workspaceId, tenant.variableId, chatSessionId],
     );
     await database.query(
+      `INSERT INTO context_variable_values (workspace_id, variable_id, scope_type, scope_id, data, written_by_kind, written_by_ref)
+       VALUES ($1, $2, 'conversation', $3, '{"items": ["laces"]}'::jsonb, 'api', 'credential-1')`,
+      [workspaceId, tenant.variableId, conversationId],
+    );
+    await database.query(
       `INSERT INTO audit_events (id, account_id, workspace_id, event_type, event_status, metadata_json) VALUES
          ($1, $4, $5, 'chat.answer', 'success', jsonb_build_object('conversationId', $6::text, 'suggestions', '["Track order 1182"]'::jsonb, 'rewriteContinuityState', '{"query": "order 1182"}'::jsonb)),
          ($2, $4, $5, 'chat.suspended', 'success', jsonb_build_object('conversationId', $6::text, 'suggestions', '["Approve refund"]'::jsonb)),
@@ -272,6 +278,17 @@ describeIntegration("conversation erasure (Postgres)", () => {
        VALUES ($1, $2, $3, '{}'::jsonb, '{"messages": [{"content": "My order 1182 never arrived"}]}'::jsonb, 'completed', 'pass')`,
       [randomUUID(), sideId, evalCaseId],
     );
+    // A turn whose instance stopped before ending it: its lease and the conversation's head stay
+    // until pruned.
+    await database.query(
+      `WITH head AS (
+         INSERT INTO conversation_turn_heads (conversation_id, turn_id) VALUES ($1, nextval('conversation_turn_id_seq'))
+         RETURNING turn_id
+       )
+       INSERT INTO conversation_turn_leases (turn_id, conversation_id, owner_instance_id, supersede_after_emission, lease_expires_at)
+       SELECT turn_id, $1, 'stopped-instance', false, now() + interval '30 seconds' FROM head`,
+      [conversationId],
+    );
     return {
       conversationId,
       userMessageId,
@@ -306,6 +323,10 @@ describeIntegration("conversation erasure (Postgres)", () => {
       [seeded.conversationId],
     ),
     email_inbound_events: await count("email_inbound_events WHERE id = $1", [seeded.inboundEventId]),
+    conversation_context_values: await count(
+      "context_variable_values WHERE scope_type = 'conversation' AND scope_id = $1",
+      [seeded.conversationId],
+    ),
     session_context_values: await count(
       "context_variable_values WHERE scope_type = 'session' AND scope_id = $1",
       [seeded.chatSessionId],
@@ -314,6 +335,8 @@ describeIntegration("conversation erasure (Postgres)", () => {
     eval_cases: await count("eval_cases WHERE id = $1", [seeded.evalCaseId]),
     eval_runs: await count("eval_runs WHERE case_id = $1", [seeded.evalCaseId]),
     revision_eval_run_cases: await count("revision_eval_run_cases WHERE case_id = $1", [seeded.evalCaseId]),
+    conversation_turn_leases: await count("conversation_turn_leases WHERE conversation_id = $1", [seeded.conversationId]),
+    conversation_turn_heads: await count("conversation_turn_heads WHERE conversation_id = $1", [seeded.conversationId]),
     chat_turn_audit_events: await count(
       "audit_events WHERE event_type IN ('chat.answer', 'chat.suspended') AND metadata_json->>'conversationId' = $1",
       [seeded.conversationId],
@@ -341,7 +364,7 @@ describeIntegration("conversation erasure (Postgres)", () => {
     expect(receipt).toEqual({
       conversationCount: 1,
       messageCount: 2,
-      rowsByOwner: { "context-variables": 1, audit: 2, "email-channel": 4, "customer-email": 1, eval: 3, whatsapp: 0, "audience-pulse": 0, "voice-channel": 0 },
+      rowsByOwner: { "context-variables": 2, audit: 2, "email-channel": 4, "customer-email": 1, eval: 3, whatsapp: 0, "audience-pulse": 0, "voice-channel": 0, "visitor-images": 0, "tool-images": 0, "chat-turns": 2 },
     });
   });
 
@@ -364,6 +387,42 @@ describeIntegration("conversation erasure (Postgres)", () => {
     expect(await count("ee_usage_limit_conversation_replies WHERE conversation_id = $1", [erased.conversationId])).toBe(1);
   });
 
+  it("keeps the consent proof with its conversation and visitor ids, dropping only the link to the message (#1544)", async () => {
+    const tenant = await seedTenant();
+    const visitorId = await seedVisitor(tenant, null);
+    const erased = await seedConversation(tenant, { visitorId });
+    const consents = new RoutineConsentRepository(database.kysely);
+    const wordingVersionId = await consents.upsertWordingVersion({
+      workspaceId: tenant.workspaceId,
+      wording: { locale: "en", body: "We ask about your order history to help.", agreeLabel: "I agree", declineLabel: "No thanks" },
+    });
+    await consents.insertRecord({
+      workspaceId: tenant.workspaceId,
+      agentId: tenant.agentId,
+      conversationId: erased.conversationId,
+      visitorId,
+      routineId: "refund",
+      consentKey: "order_history",
+      slotKeys: ["order"],
+      wordingVersionId,
+      locale: "en",
+      decision: "granted",
+      method: "reply",
+      defaulted: false,
+      channel: "web",
+      decisionMessageId: erased.userMessageId,
+    });
+
+    await erasure.eraseConversation({ workspaceId: tenant.workspaceId, conversationId: erased.conversationId, actor: actor(tenant) });
+
+    const records = await database.query<{ conversation_id: string | null; visitor_id: string | null; decision_message_id: string | null; decision: string }>(
+      "SELECT conversation_id, visitor_id, decision_message_id, decision FROM routine_consent_records WHERE workspace_id = $1",
+      [tenant.workspaceId],
+    );
+    expect(records).toEqual([{ conversation_id: erased.conversationId, visitor_id: visitorId, decision_message_id: null, decision: "granted" }]);
+    expect(await count("routine_consent_wording_versions WHERE workspace_id = $1 AND id = $2", [tenant.workspaceId, wordingVersionId])).toBe(1);
+  });
+
   it("records one content-free audit event and keeps the content-free events that name the conversation", async () => {
     const tenant = await seedTenant();
     const erased = await seedConversation(tenant);
@@ -380,7 +439,7 @@ describeIntegration("conversation erasure (Postgres)", () => {
       conversationId: erased.conversationId,
       conversationCount: 1,
       messageCount: 2,
-      rowsByOwner: { "context-variables": 1, audit: 2, "email-channel": 4, "customer-email": 1, eval: 3, whatsapp: 0, "audience-pulse": 0, "voice-channel": 0 },
+      rowsByOwner: { "context-variables": 2, audit: 2, "email-channel": 4, "customer-email": 1, eval: 3, whatsapp: 0, "audience-pulse": 0, "voice-channel": 0, "visitor-images": 0, "tool-images": 0, "chat-turns": 2 },
     });
     expect(invalidation.enqueue).toHaveBeenCalledWith(tenant.workspaceId, ["conversation.deleted"]);
   });
@@ -682,8 +741,9 @@ describeIntegration("conversation erasure (Postgres)", () => {
     expect(values).toEqual([
       { scope_type: "customer", scope_id: "customer-7" },
       { scope_type: "agent", scope_id: tenant.agentId },
+      { scope_type: "conversation", scope_id: someoneElse.conversationId },
     ].sort((a, b) => a.scope_id.localeCompare(b.scope_id)));
-    expect(receipt).toMatchObject({ conversationCount: 2, messageCount: 4, rowsByOwner: { "context-variables": 3 } });
+    expect(receipt).toMatchObject({ conversationCount: 2, messageCount: 4, rowsByOwner: { "context-variables": 5 } });
     const [event] = await database.query<{ metadata_json: Record<string, unknown> }>(
       "SELECT metadata_json FROM audit_events WHERE workspace_id = $1 AND event_type = 'visitor.erased'",
       [tenant.workspaceId],

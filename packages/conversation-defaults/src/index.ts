@@ -44,6 +44,8 @@ export {
 } from "./directiveMatchRanking.js";
 export {
   resolveDirectiveBinding,
+  runnableSkillDirectives,
+  type DirectiveBindingAvailability,
   type DirectiveBindingOutcome,
   type DirectiveBindingResolution,
   type DirectiveBindingSkillState,
@@ -120,6 +122,7 @@ export type {
 export {
   conversationRoutineActivatorFromCandidate,
   RoutineRegistry,
+  startableRoutineRegistrations,
   type PreparedRoutineCandidates,
   type RankableRoutineCandidates,
   type RankedRoutineMatch,
@@ -128,13 +131,16 @@ export {
   type RoutineActivationResult,
   type RoutineActivationTrigger,
   type RoutineCandidateSummary,
+  type RoutineRankingObserver,
+  type RoutineRankingReport,
   type RoutineRegistration,
 } from "./routineRegistry.js";
 export {
   DEFAULT_ROUTINE_NEXT_STEP_PROMPT,
   RoutineNextStepSelector,
-  type RoutineUnreadableEvent,
-  type RoutineUnreadableObserver,
+  type RoutineSelectorCall,
+  type RoutineSelectorCompletionEvent,
+  type RoutineSelectorCompletionObserver,
   type RoutineUnreadableReason,
 } from "./routineNextStepSelector.js";
 export {
@@ -148,6 +154,11 @@ export {
 } from "./routineStepRenderer.js";
 export { RoutineSlotCorrector } from "./routineSlotCorrector.js";
 export { RoutineReentryGate } from "./routineReentryGate.js";
+export {
+  RoutineConsentReplyReader,
+  RoutineConsentUnclearAnswerer,
+  type RoutineConsentWordingText,
+} from "./routineConsentReplies.js";
 export {
   DEFAULT_CLARIFICATION_QUESTION_PROMPT,
   DEFAULT_CLARIFICATION_REPLY_MAP_PROMPT,

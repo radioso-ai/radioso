@@ -27,7 +27,7 @@ import type { SuppressedSkillEffect } from "../../../shared/domain/suppressedSki
 import { turnExecutionCapabilities } from "../../../shared/domain/turnExecutionMode.js";
 import type { buildPendingDecisionTransition } from "../../approvals/public.js";
 import type { ChatStatusStage } from "../contracts/streamEvents.js";
-import type { ChatRoutineProvider } from "../contracts/routineProvider.js";
+import type { ChatRoutineConsentStore, ChatRoutineProvider } from "../contracts/routineProvider.js";
 import type { ChatRoutineTurnReporter } from "../contracts/routineTurnState.js";
 import type { ChatAnswerPresenter, ChatPresentedAnswer } from "./chatAnswerPresenter.js";
 import { ChatAnswerSupport } from "./chatAnswerSupport.js";
@@ -48,8 +48,10 @@ import {
   type TurnSkill,
   type TurnStreamSuggestions,
 } from "./turnOutcome.js";
+import type { RoutinePresentingSteps } from "./routines/routinePresentingStepRenderer.js";
 import type { TurnSelectionStrategy } from "./turnSelectionStrategy.js";
 import { ChatTurnSkillSelector } from "./turnSkillSelector.js";
+import { agentCapabilitiesHandle } from "./agentCapabilities.js";
 import type { AgentSkillTurnRuntime, AgentSkillTurnSkillProvider } from "./agentSkillTurnSkillProvider.js";
 import type {
   ChatConversationTurnInterpreter,
@@ -58,6 +60,7 @@ import type {
 import { RoutineChatModelGateway, type RoutineChatGateway } from "./routines/routineChatModelGateway.js";
 import { pageReadAwareRoutineRunner, type CommittedPageRead } from "./routines/pageReadAwareRoutineRunner.js";
 import { routineAwaitingDecisionEffects } from "./routines/routinePendingDecision.js";
+import { routineTurnRequest } from "./routines/routineTurnRequest.js";
 import {
   createRoutineGroundedAnswerRenderer,
   presentRoutineRenderableAnswer,
@@ -231,6 +234,8 @@ export interface ChatTurnAssemblyRoutineResult {
   routineStateTransition?: CapturedRoutineTransition | null;
   routineReporter?: ChatRoutineTurnReporter;
   pendingDecisionTransition?: ReturnType<typeof buildPendingDecisionTransition> | null;
+  /** What the routine did with its consents this turn (#1544), for the turn's transaction to record. */
+  consentEvents?: NonNullable<ProcessTurnResult["hostEffects"]>["consentEvents"];
   suspended?: boolean;
   clarificationTransition?: CapturedClarificationTransition | null;
   commitRoutineState: () => Promise<void>;
@@ -290,6 +295,8 @@ export interface ChatTurnAssemblyOptions {
   chatSessionPreparer: ChatSessionPreparer;
   conversationEngine: ConversationEngine;
   turnSkills: TurnSkill[];
+  /** Writes a routine step that shows a skill step's results (#1763). */
+  presentingSteps?: RoutinePresentingSteps;
   selectionStrategy: TurnSelectionStrategy;
   directiveRuntime: RouteScopedDirectiveRuntime;
   directiveStateStore: DirectiveStateStore;
@@ -321,21 +328,14 @@ export interface ChatTurnAssemblyOptions {
    * eval persists its trace into an append-only, longer-retained record.
    */
   includeSlotValues?: boolean;
+  /** The consents of a conversation no row is kept for, held by its session (Test Chat); absent, the workspace's records. */
+  routineConsentStore?: ChatRoutineConsentStore;
 }
 
-type ChatTurnAssemblySharedOptions = Omit<
-  ChatTurnAssemblyOptions,
-  "chatSessionPreparer" | "directiveStateStore" | "routineStore" | "includeSlotValues"
->;
-
-interface ChatTurnAssemblyEffectPorts {
-  chatSessionPreparer: ChatSessionPreparer;
-  directiveStateStore: DirectiveStateStore;
-  routineStore?: ConversationRoutineStore;
-  coverageHeadRecorder?: AnswerCoverageHeadRecorder;
-  coverageShadowAssessor?: AnswerCoverageShadowAssessor;
-  includeSlotValues?: boolean;
-}
+/** What each surface brings to an assembly: its persistence and state effects. */
+type ChatTurnAssemblyEffectKey = "chatSessionPreparer" | "directiveStateStore" | "routineStore" | "routineConsentStore" | "includeSlotValues";
+type ChatTurnAssemblySharedOptions = Omit<ChatTurnAssemblyOptions, ChatTurnAssemblyEffectKey>;
+type ChatTurnAssemblyEffectPorts = Pick<ChatTurnAssemblyOptions, ChatTurnAssemblyEffectKey | "coverageHeadRecorder" | "coverageShadowAssessor">;
 
 /**
  * Binds the runtime behavior shared by durable chat and ephemeral replay once.
@@ -401,7 +401,7 @@ export class ChatTurnAssembly {
     }
     const described = reporter.describe({ state: suspendedRoutine, awaitingDecision: true });
     if (described) {
-      session.suspendedRoutine = described;
+      session.suspendedRoutine = { routine: described, executionId: suspendedRoutine.executionId };
     }
     const invocationReport = reporter.describeInvocation();
     if (invocationReport) {
@@ -435,32 +435,18 @@ export class ChatTurnAssembly {
       usageContext: this.answerSupport.buildChatUsageContext(session, input.accountId, "routine_turn"),
       signal: input.coordination?.signal,
     });
-    const routineTurnPorts = await this.options.routineProvider.forTurn({
+    const routineTurnPorts = await this.options.routineProvider.forTurn(routineTurnRequest(session, {
       modelGateway,
-      agentId: session.agent.id,
-      agentRevisionId: session.conversation.agentRevisionId ?? undefined,
-      workspaceId: session.conversation.workspaceId,
       accountId: input.accountId,
       pinnedRoutineIds: await this.routineCatalogPinIds(session, input.activeRoutine),
-      previewRoutineIds: session.previewRoutineIds,
-      routineInvocation: session.routineInvocation,
-      skillEffects: session.skillEffects,
-      conversationDurability: session.conversationDurability,
       responseLanguage: input.responseLanguage,
-      groundedAnswerRenderer: createRoutineGroundedAnswerRenderer({
-        session,
-        accountId: input.accountId,
-        responseLanguage: input.responseLanguage,
-        turnSkills: this.options.turnSkills,
-        chatAnswerPresenter: this.options.chatAnswerPresenter,
-        signal: input.coordination?.signal,
-      }),
+      groundedAnswerRenderer: this.routineAnswerRenderer(session, input, input.coordination?.signal),
       throwIfCancelled: input.coordination
         ? () => input.coordination?.checkpoint("routing")
         : undefined,
-      turnPlan: session.turnPlan,
       includeSlotValues: this.options.includeSlotValues,
-    });
+      consentStore: this.options.routineConsentStore,
+    }));
     if (!routineTurnPorts) {
       return null;
     }
@@ -472,7 +458,7 @@ export class ChatTurnAssembly {
     session.routineStartMessageId = input.activeRoutine
       ? input.activeRoutine.startedMessageId
       : session.userMessage.id;
-    const deferredStore = new DeferredRoutineStore(this.options.routineStore, session.routineStartMessageId);
+    const deferredStore = new DeferredRoutineStore(this.options.routineStore, session.routineStartMessageId, routineTurnPorts.routines);
     const deferredClarificationStore = input.clarification?.store;
     input.coordination?.checkpoint("routing");
     const routineRunner = pageReadAwareRoutineRunner({
@@ -499,8 +485,8 @@ export class ChatTurnAssembly {
         : undefined,
       suppressNewClarification: input.clarification?.resolution?.suppressNewClarification,
       progress: input.progress,
-      presentRoutineReply: (response) =>
-        presentRoutineRenderableAnswer(this.options.chatAnswerPresenter, response),
+      presentRoutineReply: (response) => presentRoutineRenderableAnswer(
+        this.options.chatAnswerPresenter, response, { logger: this.options.logger, conversation: session.conversation }),
     });
     // The tool call's outcome is known once the engine ran, whether or not a
     // routine claimed the turn; the lifecycle reports it from the session.
@@ -516,7 +502,7 @@ export class ChatTurnAssembly {
       // turn answers normally and the envelope still names the completed routine.
       const declinedRoutine = routineTurnPorts.reporter?.describeDeclined() ?? null;
       if (declinedRoutine) {
-        session.declinedRoutine = declinedRoutine;
+        session.declinedRoutine = { routine: declinedRoutine };
       }
       return null;
     }
@@ -526,7 +512,7 @@ export class ChatTurnAssembly {
       const routineStateTransition = deferredStore.getTransition();
       const { pendingDecisionTransition, actions } = routineAwaitingDecisionEffects({
         session,
-        awaitingDecision: outcome.result.awaitingDecision,
+        awaitingDecision: outcome.result.hostEffects?.awaitingDecision,
         routineStateTransition,
         actions: outcome.result.actions,
       });
@@ -539,7 +525,8 @@ export class ChatTurnAssembly {
         routineStateTransition,
         routineReporter: routineTurnPorts.reporter,
         pendingDecisionTransition,
-        suspended: Boolean(outcome.result.awaitingDecision),
+        consentEvents: outcome.result.hostEffects?.consentEvents,
+        suspended: Boolean(outcome.result.hostEffects?.awaitingDecision),
         clarificationTransition: deferredClarificationStore?.getTransition(),
         commitRoutineState: () => deferredStore.commit(),
         commitClarificationState: deferredClarificationStore
@@ -657,31 +644,18 @@ export class ChatTurnAssembly {
       usageContext: this.answerSupport.buildChatUsageContext(session, input.accountId, "routine_coverage_turn"),
       signal: input.coordination?.signal,
     });
-    const routineTurnPorts = await this.options.routineProvider.forTurn({
+    const routineTurnPorts = await this.options.routineProvider.forTurn(routineTurnRequest(session, {
       modelGateway,
-      agentId: session.agent.id,
-      agentRevisionId: session.conversation.agentRevisionId ?? undefined,
-      workspaceId: session.conversation.workspaceId,
       accountId: input.accountId,
       pinnedRoutineIds: await this.routineCatalogPinIds(session, null),
-      previewRoutineIds: session.previewRoutineIds,
-      routineInvocation: session.routineInvocation,
-      skillEffects: session.skillEffects,
-      conversationDurability: session.conversationDurability,
       responseLanguage: input.responseLanguage,
-      groundedAnswerRenderer: createRoutineGroundedAnswerRenderer({
-        session,
-        accountId: input.accountId,
-        responseLanguage: input.responseLanguage,
-        turnSkills: this.options.turnSkills,
-        chatAnswerPresenter: this.options.chatAnswerPresenter,
-      }),
+      groundedAnswerRenderer: this.routineAnswerRenderer(session, input),
       throwIfCancelled: input.coordination
         ? () => input.coordination?.checkpoint("routing")
         : undefined,
-      turnPlan: session.turnPlan,
       includeSlotValues: this.options.includeSlotValues,
-    });
+      consentStore: this.options.routineConsentStore,
+    }));
     if (!routineTurnPorts?.coverageActivator) {
       return {
         coverageReactionRecorder: deferredReactionRecorder,
@@ -691,7 +665,7 @@ export class ChatTurnAssembly {
     }
     const routineStartMessageId = getSession().userMessage.id;
     getSession().routineStartMessageId = routineStartMessageId;
-    const deferredStore = new DeferredRoutineStore(this.options.routineStore, routineStartMessageId);
+    const deferredStore = new DeferredRoutineStore(this.options.routineStore, routineStartMessageId, routineTurnPorts.routines);
     const deferredClarificationStore = input.clarification?.store;
     return {
       coverageRoutineActivator: routineTurnPorts.coverageActivator,
@@ -705,7 +679,7 @@ export class ChatTurnAssembly {
         const routineStateTransition = deferredStore.getTransition();
         const { pendingDecisionTransition, actions } = routineAwaitingDecisionEffects({
           session: getSession(),
-          awaitingDecision: result.awaitingDecision,
+          awaitingDecision: result.hostEffects?.awaitingDecision,
           routineStateTransition,
           actions: result.actions,
         });
@@ -717,7 +691,8 @@ export class ChatTurnAssembly {
           routineStateTransition,
           routineReporter: routineTurnPorts.reporter,
           pendingDecisionTransition,
-          suspended: Boolean(result.awaitingDecision),
+          consentEvents: result.hostEffects?.consentEvents,
+          suspended: Boolean(result.hostEffects?.awaitingDecision),
           commitRoutineState: () => deferredStore.commit(),
           clarificationTransition: deferredClarificationStore?.getTransition(),
           commitClarificationState: deferredClarificationStore
@@ -1036,15 +1011,13 @@ export class ChatTurnAssembly {
           },
         }))
       : availableTurnSkills;
-    return {
-      turnSkills,
-      turnSkillSelector: new ChatTurnSkillSelector(turnSkills, this.options.selectionStrategy, {
-        agentSkillStates: agentSkillRuntime?.skillStates,
-        logger: this.options.logger,
-        forceSkillName: input.forceSkillName,
-      }),
-      ...(agentSkillRuntime ? { agentSkillRuntime } : {}),
-    };
+    const turnSkillSelector = new ChatTurnSkillSelector(turnSkills, this.options.selectionStrategy, {
+      agentSkillStates: agentSkillRuntime?.skillStates,
+      logger: this.options.logger,
+      forceSkillName: input.forceSkillName,
+    });
+    session.agentCapabilities = agentCapabilitiesHandle(this.options, session, turnSkillSelector.bindingAvailability);
+    return { turnSkills, turnSkillSelector, ...(agentSkillRuntime ? { agentSkillRuntime } : {}) };
   }
 
   private buildEnginePreparationPorts(input: {
@@ -1407,6 +1380,12 @@ export class ChatTurnAssembly {
     }
   }
 
+  /** The host's replies for a routine step: grounded on a staged retrieval, or from a skill step's results. */
+  private routineAnswerRenderer(session: PreparedSession, input: Pick<ChatTurnAssemblyRoutineTurnInput, "accountId" | "responseLanguage">, signal?: AbortSignal) {
+    const { turnSkills, presentingSteps, chatAnswerPresenter } = this.options;
+    return createRoutineGroundedAnswerRenderer({ session, accountId: input.accountId, responseLanguage: input.responseLanguage, turnSkills, presentingSteps, chatAnswerPresenter, signal });
+  }
+
   private async routineCatalogPinIds(
     session: PreparedSession,
     activeRoutine: RoutineState | null,
@@ -1440,14 +1419,8 @@ export class ChatTurnAssembly {
     };
   }
 
-  private withResponseLanguage(
-    session: PreparedSession,
-    responseLanguage: string | undefined,
-  ): PreparedSession {
-    return {
-      ...session,
-      responseLanguage,
-    };
+  private withResponseLanguage(session: PreparedSession, responseLanguage: string | undefined): PreparedSession {
+    return { ...session, responseLanguage };
   }
 
   private async routeTurn(

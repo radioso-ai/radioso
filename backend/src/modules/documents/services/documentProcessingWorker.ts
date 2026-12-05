@@ -3,6 +3,7 @@ import {
   type WorkspaceInvalidationPublisher,
 } from "@radioso/workspace-invalidation-contract";
 
+import type { WorkspaceEventDeliveryWake } from "../../../shared/domain/workspaceEventSubscriptions.js";
 import type { ErrorReporter } from "../../../shared/errors/errorReporter.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { TelemetryService } from "../../../shared/observability/telemetry/telemetryService.js";
@@ -19,6 +20,7 @@ import { DocumentProcessingService } from "./documentProcessingService.js";
 import { getProviderFailureReason, isPermanentProviderFailure } from "../../../shared/infra/llm/providerErrors.js";
 import { AppError } from "../../../shared/domain/errors.js";
 import { NoopDocumentJobDispatcher, type DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
+import { documentFailedEvent, documentProcessedEvent } from "./documentWorkspaceEvents.js";
 import type {
   EmbeddingProfileJobService,
   EmbeddingProfileTerminalFailureKind,
@@ -29,12 +31,38 @@ import {
   type EmbeddingProfileCleanupService,
 } from "../../embeddingProfiles/public.js";
 
+/**
+ * The image stage of the worker: it captures a revision's images as their own `images` job, queues
+ * that job once a vectorize job has published the chunks the images anchor to, once a minute on the
+ * worker's tick sweeps the stored copies of images whose document is gone, and, at start and then
+ * every ten minutes on the tick, queues capture again for uploads with pictures still to capture and
+ * no job to capture them. Queueing, sweeping and requeueing never throw. A capture that left
+ * pictures only another run can finish answers `continue` when it settled some (the worker runs it again at once, giving its attempt back) or
+ * `retry` when it settled none (the worker runs it again after the retry delay); told it is the
+ * job's last attempt, a capture that settled none settles them instead.
+ */
+export interface DocumentImageCaptureStage {
+  capture(job: DocumentProcessingJobRecord, attempt: { lastAttempt: boolean }): Promise<"completed" | "continue" | "retry" | "stale" | "deleted">;
+  afterRevisionPublished(job: DocumentProcessingJobRecord): Promise<void>;
+  sweepReleased(): Promise<void>;
+  /** Queues capture again for uploads with pictures still to capture and no job to capture them; returns how many. */
+  requeueAwaitingUploads(): Promise<number>;
+  /** After an `images` job fails terminally: skips the document's pictures still pending, so none waits for a job that will not run. */
+  settleAfterFailure(job: DocumentProcessingJobRecord): Promise<void>;
+}
+
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
 const DEFAULT_JOB_LEASE_MS = 300_000;
 const EMBEDDING_CLEANUP_INTERVAL_MS = 60_000;
+const RELEASED_IMAGE_SWEEP_INTERVAL_MS = 60_000;
+const UPLOAD_CAPTURE_REQUEUE_INTERVAL_MS = 600_000;
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAYS_MS = [1_000, 5_000, 15_000] as const;
+const retryDelayMs = (attemptCount: number, fallbackMs: number): number =>
+  RETRY_DELAYS_MS[Math.min(attemptCount - 1, RETRY_DELAYS_MS.length - 1)] ?? fallbackMs;
 const CLAIM_EXPIRED_REASON = "claim_expired";
+// Structural code, not prose: an images job that left pictures for another attempt.
+const IMAGES_PENDING_REASON = "images_pending";
 // Structural failure code, not prose — a job whose claim expired after it had
 // already exhausted every attempt. Distinct from "claim_expired" (attempts
 // remain; the job is released back to the queue instead).
@@ -74,6 +102,8 @@ export class DocumentProcessingWorker {
   private running = false;
   private lastActivityState: "idle" | "processing" | null = null;
   private lastEmbeddingCleanupAt = 0;
+  private lastReleasedImageSweepAt = 0;
+  private lastUploadCaptureRequeueAt = 0;
 
   constructor(
     private readonly documentRepository: DocumentRepositoryPort,
@@ -97,6 +127,9 @@ export class DocumentProcessingWorker {
     private readonly embeddingProfileTerminalFailures?: EmbeddingProfileTerminalFailurePort,
     private readonly workspaceInvalidationPublisher: WorkspaceInvalidationPublisher =
       createNoopWorkspaceInvalidationPublisher(),
+    private readonly imageCapture?: DocumentImageCaptureStage,
+    /** Asks for a workspace's event subscriptions to be delivered now, after a document event commits. */
+    private readonly workspaceEventDelivery?: WorkspaceEventDeliveryWake,
   ) {}
 
   async runPostJobMaintenance(
@@ -143,6 +176,7 @@ export class DocumentProcessingWorker {
     const inFlightJobs = await this.jobRepository.listProcessingJobs();
     await Promise.all(inFlightJobs.map((job) => this.reconcileInFlightJobAtStartupSafely(job)));
     await this.repairQueueGaps();
+    await this.requeueAwaitingUploadsIfDue(new Date());
     await this.logQueueState("Document processing worker started", "document.worker.started", "started");
     this.scheduleNextTick(0);
   }
@@ -188,12 +222,12 @@ export class DocumentProcessingWorker {
   private async reconcileInFlightJobAtStartup(job: DocumentProcessingJobRecord): Promise<void> {
     const document = await this.documentRepository.findByIdAndWorkspaceId(job.documentId, job.workspaceId);
     if (!document) {
-      await this.jobRepository.markSkipped(job.id, "document_deleted");
+      await this.jobRepository.markSkipped(job, "document_deleted");
       return;
     }
 
     if (document.revision !== job.documentRevision) {
-      await this.jobRepository.markSkipped(job.id, "stale_revision");
+      await this.jobRepository.markSkipped(job, "stale_revision");
       return;
     }
 
@@ -210,7 +244,7 @@ export class DocumentProcessingWorker {
     }
 
     if (document.status === "ready") {
-      await this.jobRepository.markCompleted(job.id);
+      await this.markJobCompleted(job);
       return;
     }
 
@@ -252,6 +286,8 @@ export class DocumentProcessingWorker {
 
   async runOnce(now: Date = new Date()): Promise<boolean> {
     await this.runEmbeddingCleanupIfDue(now);
+    await this.sweepReleasedImagesIfDue(now);
+    await this.requeueAwaitingUploadsIfDue(now);
     await this.releaseStaleClaims(now);
     const job = await this.claimNextAvailableJob(now);
     if (!job) {
@@ -410,9 +446,18 @@ export class DocumentProcessingWorker {
           ? await this.requireEmbeddingProfileJobService().process(job)
           : job.kind === "enrich"
             ? await this.processingService.processEnrichment(job)
-            : await this.processingService.process(job);
-        if (outcome === "completed") {
-          await this.jobRepository.markCompleted(job.id);
+            : job.kind === "images"
+              ? await this.requireImageCapture().capture(job, { lastAttempt: job.attemptCount >= MAX_ATTEMPTS })
+              : await this.processingService.process(job);
+        if (outcome === "continue") {
+          await this.continueJob(job, Date.now() - startedAt);
+        } else if (outcome === "retry" && job.attemptCount < MAX_ATTEMPTS) {
+          await this.retryJobLater(job, Date.now() - startedAt);
+        } else if (outcome === "completed" || outcome === "retry") {
+          // A `retry` with no attempt left ends the job: the retries stay bounded whatever the stage answers.
+          await this.markJobCompleted(job);
+          // After completion, so a failure to queue capture can never send the vectorize job round again.
+          if (job.kind === "vectorize") await this.imageCapture?.afterRevisionPublished(job);
           await this.runPostJobMaintenance(10, job.workspaceId);
           await this.emitJobTelemetry("document.worker.job_completed", job, {
             durationMs: Date.now() - startedAt,
@@ -424,7 +469,7 @@ export class DocumentProcessingWorker {
             : outcome === "superseded"
               ? "profile_superseded"
               : "document_deleted";
-          await this.jobRepository.markSkipped(job.id, skipReason);
+          await this.jobRepository.markSkipped(job, skipReason);
           await this.emitJobTelemetry("document.worker.job_skipped", job, {
             durationMs: Date.now() - startedAt,
             outcome,
@@ -434,6 +479,40 @@ export class DocumentProcessingWorker {
         await this.handleFailure(job, error, Date.now() - startedAt);
       }
     });
+  }
+
+  /**
+   * A run with work left that it could not reach goes back to the queue without spending an
+   * attempt, and is woken again at once: a vectorize run that spent its request's time with pages
+   * left to read (the document stays `processing`), or an images run that stored some of an
+   * uploaded file's pictures with more still pending.
+   */
+  private async continueJob(job: DocumentProcessingJobRecord, durationMs: number): Promise<void> {
+    if (!(await this.jobRepository.requeueToContinue(job))) return;
+    await this.jobDispatcher.dispatch({
+      jobId: job.id,
+      documentId: job.documentId,
+      workspaceId: job.workspaceId,
+      revision: job.documentRevision,
+    });
+    await this.emitJobTelemetry("document.worker.job_continued", job, { durationMs, outcome: "continued" });
+  }
+
+  /**
+   * A run that left work for another attempt goes back to the queue after the retry delay, spending
+   * the attempt it used, and is dispatched for then. A run that lost its claim leaves the job alone.
+   */
+  private async retryJobLater(job: DocumentProcessingJobRecord, durationMs: number): Promise<void> {
+    const nextAttemptAt = new Date(Date.now() + retryDelayMs(job.attemptCount, this.pollIntervalMs));
+    if (!(await this.jobRepository.retryLater(job, nextAttemptAt, IMAGES_PENDING_REASON))) return;
+    await this.jobDispatcher.dispatch({
+      jobId: job.id,
+      documentId: job.documentId,
+      workspaceId: job.workspaceId,
+      revision: job.documentRevision,
+      scheduleAt: nextAttemptAt,
+    });
+    await this.emitJobTelemetry("document.worker.job_retry_scheduled", job, { durationMs, outcome: "retry_scheduled" });
   }
 
   private async handleFailure(job: DocumentProcessingJobRecord, error: unknown, durationMs: number): Promise<void> {
@@ -447,9 +526,7 @@ export class DocumentProcessingWorker {
 
     if (hasRetriesRemaining) {
       return traceActiveSpan("document.worker.job_failure", buildDocumentWorkerJobTraceAttributes(job), async () => {
-        const delayMs =
-          RETRY_DELAYS_MS[Math.min(job.attemptCount - 1, RETRY_DELAYS_MS.length - 1)] ?? this.pollIntervalMs;
-        const nextAttemptAt = new Date(Date.now() + delayMs);
+        const nextAttemptAt = new Date(Date.now() + retryDelayMs(job.attemptCount, this.pollIntervalMs));
         await this.jobRepository.reschedule(job.id, nextAttemptAt, message);
         // Enrich jobs run against an already-ready document; a retry must never
         // knock it back to "queued" — only the vectorize path owns document status.
@@ -548,10 +625,11 @@ export class DocumentProcessingWorker {
         // no document-readiness signal to check first), this is a no-op —
         // leave the completion alone and skip the embedding-profile side
         // effect below rather than recording a failure after a success.
-        const stillProcessing = await this.jobRepository.markFailed(job.id, message, errorCode);
+        const stillProcessing = await this.jobRepository.markFailed(job, message, errorCode);
         if (!stillProcessing) {
           return;
         }
+        if (job.kind === "images") await this.imageCapture?.settleAfterFailure(job);
         if (job.kind === "embedding_profile") {
           if (!terminalProfileFailureKind) {
             throw new Error(
@@ -574,21 +652,23 @@ export class DocumentProcessingWorker {
         }
       } else {
         const markedFailed = await this.jobRepository.markFailedIfDocumentMatches({
-          jobId: job.id,
+          claim: job,
           documentId: job.documentId,
           workspaceId: job.workspaceId,
           revision: job.documentRevision,
           errorMessage: message,
           errorCode,
+          event: documentFailedEvent(job, errorCode),
         });
         if (!markedFailed) {
           // Fenced the same way: this also no-ops if the job already resolved
           // some other way, in which case markSkipped's own status='processing'
           // fence leaves it alone.
           const currentDocument = await this.documentRepository.findByIdAndWorkspaceId(job.documentId, job.workspaceId);
-          await this.jobRepository.markSkipped(job.id, currentDocument ? "stale_revision" : "document_deleted");
+          await this.jobRepository.markSkipped(job, currentDocument ? "stale_revision" : "document_deleted");
         } else {
           this.publishDocumentStatusChanged(job.workspaceId);
+          this.workspaceEventDelivery?.requestDelivery(job.workspaceId);
         }
       }
       await this.auditService.record({
@@ -631,7 +711,7 @@ export class DocumentProcessingWorker {
     if (!document || document.revision !== job.documentRevision || document.status !== "ready") {
       return false;
     }
-    const completed = await this.jobRepository.markCompleted(job.id);
+    const completed = await this.markJobCompleted(job);
     if (completed) {
       await this.emitJobTelemetry("document.worker.job_completed", job, {
         durationMs,
@@ -639,6 +719,16 @@ export class DocumentProcessingWorker {
       });
     }
     return true;
+  }
+
+  // Every path that completes a job: a vectorize job's completion records
+  // `document.processed` with it, once per revision, and wakes the
+  // workspace's event delivery once it has committed.
+  private async markJobCompleted(job: DocumentProcessingJobRecord): Promise<boolean> {
+    const event = job.kind === "vectorize" ? documentProcessedEvent(job) : undefined;
+    const completed = await this.jobRepository.markCompleted(job, event);
+    if (completed && event) this.workspaceEventDelivery?.requestDelivery(job.workspaceId);
+    return completed;
   }
 
   // Claim-expiry recovery (the push-worker recovery route, the periodic
@@ -692,6 +782,13 @@ export class DocumentProcessingWorker {
     });
   }
 
+  private requireImageCapture(): DocumentImageCaptureStage {
+    if (!this.imageCapture) {
+      throw new Error("Document image capture is not configured");
+    }
+    return this.imageCapture;
+  }
+
   private requireEmbeddingProfileJobService(): Pick<EmbeddingProfileJobService, "process"> {
     if (!this.embeddingProfileJobService) {
       throw new Error("Embedding profile job service is not configured");
@@ -735,6 +832,32 @@ export class DocumentProcessingWorker {
     }
 
     return repairedJobCount;
+  }
+
+  /**
+   * Deletes the stored copies of a batch of images that deleted documents or re-syncs released.
+   * On every tick, idle or not, so cleanup never waits for a job: the poll loop ticks in a local
+   * deployment and the recovery task ticks in a task-server one.
+   */
+  private async sweepReleasedImagesIfDue(now: Date): Promise<void> {
+    if (!this.imageCapture || now.getTime() - this.lastReleasedImageSweepAt < RELEASED_IMAGE_SWEEP_INTERVAL_MS) {
+      return;
+    }
+    this.lastReleasedImageSweepAt = now.getTime();
+    await this.imageCapture.sweepReleased();
+  }
+
+  /**
+   * Queues capture again for uploads with pictures still to capture and no job to capture them: at
+   * start, then at most every ten minutes on the worker's tick, idle or not, since each sweep reads
+   * every published upload's image counts.
+   */
+  private async requeueAwaitingUploadsIfDue(now: Date): Promise<void> {
+    if (!this.imageCapture || now.getTime() - this.lastUploadCaptureRequeueAt < UPLOAD_CAPTURE_REQUEUE_INTERVAL_MS) {
+      return;
+    }
+    this.lastUploadCaptureRequeueAt = now.getTime();
+    await this.imageCapture.requeueAwaitingUploads();
   }
 
   private async runEmbeddingCleanupIfDue(now: Date): Promise<void> {
@@ -811,11 +934,16 @@ export class DocumentProcessingWorker {
   }
 
   private async emitJobTelemetry(
-    eventType: "document.worker.job_completed" | "document.worker.job_failed" | "document.worker.job_skipped",
+    eventType:
+      | "document.worker.job_completed"
+      | "document.worker.job_failed"
+      | "document.worker.job_skipped"
+      | "document.worker.job_continued"
+      | "document.worker.job_retry_scheduled",
     job: DocumentProcessingJobRecord,
     input: {
       durationMs: number;
-      outcome: "completed" | "stale" | "deleted" | "superseded" | "retry_scheduled" | "failed" | "failed_permanent";
+      outcome: "completed" | "continued" | "stale" | "deleted" | "superseded" | "retry_scheduled" | "failed" | "failed_permanent";
       reason?: string;
       embeddingProfileFailureKind?: EmbeddingProfileTerminalFailureKind;
     },

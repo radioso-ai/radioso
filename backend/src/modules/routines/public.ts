@@ -5,7 +5,9 @@ export {
   routineDefinitionDraftUpdateInputSchema,
   routineDefinitionSchema,
   routineGuardProvenance,
+  routineConsentStoredSchema,
   routineReentryModes,
+  routineSlotSaveScopes,
   routineSlotTypes,
   routineStepSchema,
   routineSlotSchema,
@@ -19,13 +21,16 @@ export {
   type RoutineFieldGuardUnit,
   type RoutineGuardKind,
   type RoutineReentryMode,
-  type RoutineSkillInputKeys,
+  type RoutineAdvisoryCatalog,
+  type RoutineSlotSaveScope,
+  type RoutineSlotSaveTo,
   type RoutineSlotType,
   type RoutineStepKind,
   type RoutineTerminalKind,
 } from "./domain.js";
 export { routineAdvisoriesWithMessages } from "./advisories.js";
 export { compileRoutineDefinition, legacyCompiledRoutineId, routineCanActivate } from "./compiler.js";
+export { startableRoutineCapabilities, withCapabilityLabel, type RoutineCapability } from "./routineCapabilities.js";
 export { routineDraftChangeEffect } from "./reviewedChangeEffect.js";
 export { selectCanonicalRoutineDefinitions } from "./draftProjection.js";
 export {
@@ -34,6 +39,7 @@ export {
   canonicalRoutineAuthoringDraft,
   describeRoutineFieldPatch,
   projectRoutineForReview,
+  routineMatchesDraft,
   routineFieldPatchSchema,
 } from "./authoringEdit.js";
 export { RoutineTriggerEmbeddingService } from "./routineTriggerEmbeddingService.js";
@@ -41,7 +47,9 @@ export { ProbeRoutineReader, type ProbeRoutineReadPort } from "./probeRoutineRea
 export { createRoutineActivationPrefilter } from "./routineActivationPrefilter.js";
 export { createRoutineTurnProvider } from "./turnProvider.js";
 export { createRoutineTurnReporter } from "./routineTurnReporter.js";
-export { sensitiveSlotsAwaited } from "./sensitiveSlots.js";
+export { endedRunValues, sensitiveSlotsAwaited } from "./sensitiveSlots.js";
+export { routineSlotSaves, type RoutineSlotSave } from "./slotSaves.js";
+export { endedRunTerminalKind } from "./domain.js";
 export type { RoutineInvocationReport, RoutineTurnReporter, RoutineTurnState } from "./turnReport.js";
 export {
   RoutineSkillExecutorDispatcher,
@@ -65,24 +73,30 @@ export { renderRoutineInvocation } from "./exposure/renderRoutineInvocation.js";
 export { createDirectInvocationTurnPorts } from "./exposure/directInvocationTurn.js";
 export {
   routineValidationCodes,
+  routineValidationResultSchema,
   validateRoutineDefinition,
   toSafeRoutineValidationDiagnostic,
   type RoutineValidationDiagnostic,
   type RoutineValidationResult,
 } from "./validator.js";
+export { consentPublishRuleCodes } from "./consentValidation.js";
 export {
   RoutineDefinitionService,
   translateRoutineDefinitionWriteConflict,
   type RoutineDefinitionDeleteDraftResult,
+  type RoutineDefinitionDraftUpdate,
   type RoutineDefinitionRepositoryPort,
   type RoutineDefinitionWriteGuard,
 } from "./service.js";
 export { projectRoutineToPortableDocument } from "./portableDocument.js";
 export { applyOperatorMcpRoutineTransform, RoutineTransformError, type OperatorMcpRoutineTransformReferenceGuard } from "./operatorMcpRoutineTransform.js";
 export {
+  INVALID_ROUTINE_DRAFT_CODE,
   RoutineDraftAssistService,
   routineDraftAssistRequestSchema,
   type RoutineDraftAssistActionCatalogEntry,
   type RoutineDraftAssistTextGenerationPort,
 } from "./assist.js";
 export * from "./copilotPrimitiveRegistry.js";
+export type { RoutineConsentStore, RoutineConsentTurnFacts } from "./consent/consentTurnPort.js";
+export { createRoutineConsentTelemetry } from "./consent/consentTelemetry.js";

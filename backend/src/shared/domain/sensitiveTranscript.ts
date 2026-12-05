@@ -1,4 +1,4 @@
-import { REDACTED_VALUE } from "@radioso/conversation-contract";
+import { readableSlotValue, REDACTED_VALUE } from "@radioso/conversation-contract";
 
 /**
  * Which messages of a transcript may hold a sensitive routine value (#1543), and how a copy of
@@ -31,3 +31,35 @@ export const sensitiveTurnMetadata = (sensitiveSlotKeys: readonly string[]): Rec
 /** A message's text as a copy of the transcript carries it. */
 export const transcriptCopyContent = (message: { content: string; metadata?: unknown }): string =>
   carriesSensitiveValue(message.metadata) ? REDACTED_VALUE : message.content;
+
+/**
+ * The shortest stored value, in characters, that a message's text is searched for (#1544). A
+ * shorter one, a number or a yes or no would match text that never stated it, so a message that
+ * carried one is found by its sensitive marker alone.
+ */
+const MIN_MATCHED_VALUE_LENGTH = 4;
+
+const collapseWhitespace = (text: string): string => text.replace(/\s+/gu, " ").trim();
+
+/**
+ * The texts a message that stated these slot values contains, each with its whitespace collapsed:
+ * every string value, and every string in a list value, at least {@link MIN_MATCHED_VALUE_LENGTH}
+ * characters long, a picked card's title among them (its pick's message is the title, #1763). A
+ * number, a yes or no, any other object and a shorter string have none. Structural matching on what
+ * the visitor gave, never a list of words.
+ */
+export const matchableValueTexts = (values: readonly unknown[]): string[] => {
+  const texts = values
+    .flatMap((value) => (Array.isArray(value) ? value : [value]))
+    .map(readableSlotValue)
+    .filter((value): value is string => typeof value === "string")
+    .map(collapseWhitespace)
+    .filter((text) => [...text].length >= MIN_MATCHED_VALUE_LENGTH);
+  return [...new Set(texts)];
+};
+
+/** Whether `text` states one of `valueTexts`: a substring, ignoring case, with whitespace collapsed on both sides. */
+export const containsValueText = (text: string, valueTexts: readonly string[]): boolean => {
+  const haystack = collapseWhitespace(text).toLowerCase();
+  return valueTexts.some((value) => haystack.includes(value.toLowerCase()));
+};

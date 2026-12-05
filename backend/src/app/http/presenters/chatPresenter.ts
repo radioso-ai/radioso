@@ -13,6 +13,7 @@ import {
   type ChatTurnHandoff,
   type ChatAnswerCoverageAssessment,
   type ChatAnswerCoverageInteractionTrace,
+  type ReplyBlock,
 } from "../../../modules/chat/contracts/index.js";
 import type { ActivitySummary, ActivityTrace } from "../../../modules/retrieval/public.js";
 import type { TurnTraceEnvelope } from "../../../modules/chat/contracts/index.js";
@@ -41,6 +42,7 @@ type ChatPayload = {
   citations?: ChatCitation[];
   answerSegments?: AnswerSegment[];
   suggestions?: ChatSuggestion[];
+  blocks?: ReplyBlock[];
   activitySummary: ActivitySummary;
   activityTrace: ActivityTrace;
   ownership?: ChatOwnershipAck;
@@ -52,10 +54,16 @@ type ChatPayload = {
   invocation?: ChatRoutineInvocationReport;
   /** For the channel that delivers the reply in-process; no HTTP response carries it. */
   handoff?: ChatTurnHandoff;
+  /** For the doors that track routine runs and turn messages in-process; no HTTP response carries them. */
+  routineExecutionId?: string;
+  requestMessageId?: string;
 };
 
 type PresentedChatPayload =
-  Omit<ChatPayload, "route" | "activitySummary" | "activityTrace" | "turnTrace" | "routine" | "invocation" | "handoff"> & {
+  Omit<
+    ChatPayload,
+    "route" | "activitySummary" | "activityTrace" | "turnTrace" | "routine" | "invocation" | "handoff" | "routineExecutionId" | "requestMessageId"
+  > & {
     debug?: ChatDiagnosticPayload;
   };
 
@@ -91,6 +99,8 @@ export const presentChatPayload = (payload: ChatPayload, options: { includeDebug
     routine: _routine,
     invocation: _invocation,
     handoff: _handoff,
+    routineExecutionId: _routineExecutionId,
+    requestMessageId: _requestMessageId,
     ...publicPayload
   } = payload;
 
@@ -185,6 +195,12 @@ export const sendChatSse = (
       return;
     }
 
+    // Each reply block arrives in its own event before `done`, which carries them all again.
+    for (const block of event.blocks ?? []) {
+      res.write("event: block\n");
+      res.write(`data: ${JSON.stringify({ conversationId: event.conversationId, assistantMessageId: event.assistantMessageId, block })}\n\n`);
+    }
+
     const donePayload = presentChatPayload({
       conversationId: event.conversationId,
       agentId: event.agentId,
@@ -196,6 +212,7 @@ export const sendChatSse = (
       citations: event.citations,
       answerSegments: event.answerSegments,
       suggestions: event.suggestions,
+      ...(event.blocks ? { blocks: event.blocks } : {}),
       activitySummary: event.activitySummary,
       activityTrace: event.activityTrace,
       turnTrace: event.turnTrace,

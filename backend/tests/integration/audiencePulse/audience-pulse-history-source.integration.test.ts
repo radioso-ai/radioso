@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
   PostgresAudiencePulseHistorySource,
@@ -11,6 +11,7 @@ import {
   buildAudiencePulseQuestionAnswerQuery,
 } from "../../../src/modules/chat/audiencePulseHistorySource.js";
 import { AnswerCoverageRepository } from "../../../src/db/repositories/answerCoverageRepository.js";
+import { summarizeAudiencePulsePeriod } from "../../../src/modules/audiencePulse/domain/periodTotals.js";
 import { Database } from "../../../src/shared/infra/database.js";
 import { resolveIntegrationDatabase } from "../support/integrationDatabase.js";
 
@@ -26,6 +27,7 @@ interface MessageFixture {
   skillName?: string | null;
   skillOutcome?: string | null;
   grounding?: "grounded" | "degraded" | "no_support" | null;
+  metadata?: Record<string, unknown>;
 }
 
 describeIntegration("PostgresAudiencePulseHistorySource", () => {
@@ -51,8 +53,8 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
         id, conversation_id, role, content, created_at, workspace_id, source,
         skill_name, skill_outcome, grounding_verdict,
         grounding_claim_count, grounding_sourced_claim_count,
-        grounding_unsourced_claim_count, grounding_invalid_source_count
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        grounding_unsourced_claim_count, grounding_invalid_source_count, metadata_json
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb)`,
       [
         id,
         fixture.conversationId,
@@ -68,6 +70,7 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
         completeGrounding ? 0 : null,
         completeGrounding ? 1 : null,
         completeGrounding ? 0 : null,
+        JSON.stringify(fixture.metadata ?? {}),
       ],
     );
     return id;
@@ -108,7 +111,6 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
       question: {
         id: "00000000-0000-0000-0000-000000000001",
         conversation_id: "10000000-0000-0000-0000-000000000001",
-        created_at: analysisInput.analysisStart,
       },
     }).compile().sql;
 
@@ -512,6 +514,149 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
     expect(evidence.get(confirmedQuestionId)).toMatchObject({ legacyCoverage: false, contentGapEligible: true, answerCoverage: { assistantMessageId: confirmedAssistantMessageId } });
   });
 
+  it("dates each question by its UTC day and files it under its conversation's channel", async () => {
+    const webConversation = await createConversation("web");
+    const legacyConversation = await createConversation();
+    const lateQuestionId = await createMessage({ conversationId: webConversation, role: "user", content: "Late question", createdAt: "2026-07-14T23:59:59.000Z", source: "customer" });
+    const earlyQuestionId = await createMessage({ conversationId: legacyConversation, role: "user", content: "Early question", createdAt: "2026-07-15T00:00:00.000Z", source: null });
+
+    const snapshot = await source.read({ workspaceId, analysisStart: new Date("2026-07-01T00:00:00.000Z"), analysisEnd: new Date("2026-07-31T00:00:00.000Z") });
+    const evidence = new Map(snapshot.evidence.map((item) => [item.id, item]));
+
+    expect(evidence.get(lateQuestionId)).toMatchObject({ day: "2026-07-14", channel: "web" });
+    expect(evidence.get(earlyQuestionId)).toMatchObject({ day: "2026-07-15", channel: null });
+  });
+
+  /** One window of every kind of outcome, plus questions the eligibility rule leaves out. */
+  const seedOutcomeWindow = async () => {
+    const conversationId = await createConversation("web");
+    const secondConversationId = await createConversation();
+    const operatorConversationId = await createConversation("authenticated_chat");
+    await createMessage({ conversationId, role: "user", content: "Answered question", createdAt: "2026-06-10T10:00:00.000Z", source: "customer" });
+    await createMessage({ conversationId, role: "assistant", content: "Grounded answer", createdAt: "2026-06-10T10:00:01.000Z", source: "ai_agent", skillName: "retrieval.answer", skillOutcome: "grounded", grounding: "grounded" });
+    await createMessage({ conversationId, role: "user", content: "Unsupported question", createdAt: "2026-06-11T10:00:00.000Z", source: "customer" });
+    await createMessage({ conversationId, role: "assistant", content: "No context", createdAt: "2026-06-11T10:00:01.000Z", source: "ai_agent", skillName: "retrieval.answer", skillOutcome: "no_context", grounding: "no_support" });
+    const assessedId = await createMessage({ conversationId: secondConversationId, role: "user", content: "Assessed question", createdAt: "2026-06-12T10:00:00.000Z", source: null });
+    const assessedReplyId = await createMessage({ conversationId: secondConversationId, role: "assistant", content: "Answer", createdAt: "2026-06-12T10:00:01.000Z", source: "ai_agent", skillName: "retrieval.answer", skillOutcome: "grounded", grounding: "degraded" });
+    await database.query(
+      `INSERT INTO answer_coverage_assessments(id, workspace_id, conversation_id, request_message_id, originating_turn_id, contextualized_request, assistant_message_id, availability, coverage, reason, unresolved_request, schema_version) VALUES ($1, $2, $3, $4, $4, 'Contextualized assessed question', $5, 'assessed', 'partial', 'insufficient_evidence', 'Unresolved visitor detail', 1)`,
+      [randomUUID(), workspaceId, secondConversationId, assessedId, assessedReplyId],
+    );
+    // Not counted: an operator test channel, a teammate's message, and a question outside the window.
+    await createMessage({ conversationId: operatorConversationId, role: "user", content: "Operator probe", createdAt: "2026-06-13T10:00:00.000Z", source: "customer" });
+    await createMessage({ conversationId, role: "user", content: "Teammate note", createdAt: "2026-06-14T10:00:00.000Z", source: "human_agent" });
+    await createMessage({ conversationId, role: "user", content: "Current window question", createdAt: "2026-07-02T10:00:00.000Z", source: "customer" });
+    return { workspaceId, analysisStart: new Date("2026-06-01T00:00:00.000Z"), analysisEnd: new Date("2026-07-01T00:00:00.000Z") };
+  };
+
+  it("reads another window's outcomes with the same eligibility and classification, and no text", async () => {
+    const window = await seedOutcomeWindow();
+    const historySource = new PostgresAudiencePulseHistorySource(database.kysely, new AnswerCoverageRepository(database.kysely));
+
+    const outcomes = await historySource.readPeriodOutcomes(window);
+
+    expect(summarizeAudiencePulsePeriod(outcomes)).toEqual({
+      questionCount: 3,
+      conversationCount: 2,
+      answeredCount: 1,
+      contentGapEligibleCount: 2,
+    });
+    const serialized = JSON.stringify(outcomes);
+    for (const text of ["Answered question", "Unsupported question", "Assessed question", "Contextualized", "Unresolved visitor detail"]) {
+      expect(serialized).not.toContain(text);
+    }
+  });
+
+  it("counts a window's outcomes exactly as it counts the evidence read() returns for it", async () => {
+    const window = await seedOutcomeWindow();
+    const historySource = new PostgresAudiencePulseHistorySource(database.kysely, new AnswerCoverageRepository(database.kysely));
+
+    const fromOutcomes = summarizeAudiencePulsePeriod(await historySource.readPeriodOutcomes(window));
+    const fromEvidence = summarizeAudiencePulsePeriod((await historySource.read(window)).evidence);
+
+    expect(fromOutcomes).toEqual(fromEvidence);
+    expect(fromOutcomes.questionCount).toBe(3);
+  });
+
+  it("reads no outcomes for an empty window, and stops at an aborted signal", async () => {
+    const window = {
+      workspaceId,
+      analysisStart: new Date("2026-05-01T00:00:00.000Z"),
+      analysisEnd: new Date("2026-06-01T00:00:00.000Z"),
+    };
+    await expect(source.readPeriodOutcomes(window)).resolves.toEqual([]);
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(source.readPeriodOutcomes({ ...window, signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("reads listed questions by id with the outcome a report counts, and withholds what a report would not show", async () => {
+    const window = await seedOutcomeWindow();
+    const historySource = new PostgresAudiencePulseHistorySource(database.kysely, new AnswerCoverageRepository(database.kysely));
+    const evidence = (await historySource.read(window)).evidence;
+    const idOf = (text: string) => evidence.find((item) => item.question === text)!.id;
+    const [operatorProbe] = await database.query<{ id: string }>("SELECT id FROM messages WHERE content = 'Operator probe'");
+    const [teammateNote] = await database.query<{ id: string }>("SELECT id FROM messages WHERE content = 'Teammate note'");
+    const [reply] = await database.query<{ id: string }>("SELECT id FROM messages WHERE content = 'Grounded answer'");
+    const listed = [idOf("Unsupported question"), idOf("Answered question"), idOf("Assessed question")];
+
+    const questions = await historySource.readQuestions({
+      workspaceId,
+      messageIds: [...listed, operatorProbe.id, teammateNote.id, reply.id, randomUUID()],
+      analysisEnd: window.analysisEnd,
+    });
+
+    expect([...questions.keys()].sort()).toEqual([...listed].sort());
+    for (const item of evidence.filter((entry) => listed.includes(entry.id))) {
+      const { answerCoverage, ...question } = questions.get(item.id)!;
+      expect(question).toMatchObject({
+        messageId: item.reference.messageId,
+        conversationId: item.reference.conversationId,
+        question: item.displayQuestion,
+        questionPhotoCount: 0,
+        grounding: item.grounding,
+        legacyCoverage: item.legacyCoverage,
+        contentGapEligible: item.contentGapEligible,
+      });
+      expect(answerCoverage?.availability).toBe(item.answerCoverage?.availability);
+    }
+    expect(questions.get(idOf("Answered question"))?.askedAt.toISOString()).toBe("2026-06-10T10:00:00.000Z");
+    expect(JSON.stringify([...questions.values()])).not.toContain("Unresolved visitor detail");
+    await expect(historySource.readQuestions({ workspaceId: randomUUID(), messageIds: listed, analysisEnd: window.analysisEnd }))
+      .resolves.toEqual(new Map());
+    await expect(historySource.readQuestions({ workspaceId, messageIds: [], analysisEnd: window.analysisEnd }))
+      .resolves.toEqual(new Map());
+  });
+
+  it("pairs a listed question only with an answer inside the report's window", async () => {
+    const conversationId = await createConversation();
+    const questionId = await createMessage({ conversationId, role: "user", content: "Late answer question", createdAt: "2026-07-30T23:59:00.000Z", source: "customer" });
+    await createMessage({ conversationId, role: "assistant", content: "Grounded answer", createdAt: "2026-07-31T00:00:01.000Z", source: "ai_agent", skillName: "retrieval.answer", skillOutcome: "grounded", grounding: "grounded" });
+
+    const inside = await source.readQuestions({ workspaceId, messageIds: [questionId], analysisEnd: new Date("2026-07-31T00:00:00.000Z") });
+    const after = await source.readQuestions({ workspaceId, messageIds: [questionId], analysisEnd: new Date("2026-08-01T00:00:00.000Z") });
+
+    expect(inside.get(questionId)?.grounding).toBe("unknown");
+    expect(after.get(questionId)?.grounding).toBe("grounded");
+  });
+
+  // Postgres keeps microseconds and a JS Date milliseconds: the question's own row must not open its answer window.
+  it("pairs a question stored with sub-millisecond precision with the reply after it", async () => {
+    const conversationId = await createConversation("web");
+    const questionId = await createMessage({ conversationId, role: "user", content: "Precise question", createdAt: "2026-07-20T10:00:00.123456Z", source: "customer" });
+    const replyId = await createMessage({ conversationId, role: "assistant", content: "Grounded answer", createdAt: "2026-07-20T10:00:01.000Z", source: "ai_agent", skillName: "retrieval.answer", skillOutcome: "grounded", grounding: "grounded" });
+    const analysisEnd = new Date("2026-07-31T00:00:00.000Z");
+
+    const report = await source.read({ workspaceId, analysisStart: new Date("2026-07-01T00:00:00.000Z"), analysisEnd });
+    const listed = await source.readQuestions({ workspaceId, messageIds: [questionId], analysisEnd });
+    const anchor = await source.readEvidenceAnchor({ workspaceId, conversationId, messageId: questionId });
+
+    expect(report.evidence.find((item) => item.id === questionId)?.grounding).toBe("grounded");
+    expect(listed.get(questionId)?.grounding).toBe("grounded");
+    expect(anchor?.nextAssistant?.messageId).toBe(replyId);
+  });
+
   it("reads an exact bounded anchor from its workspace and conversation after a long history", async () => {
     const conversationId = await createConversation();
     const otherConversationId = await createConversation();
@@ -545,9 +690,9 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
     const nextAssistantSql = buildAudiencePulseEvidenceAnchorNextAssistantQuery(database.kysely, {
       workspaceId,
       conversationId,
-      source: { id: targetId, created_at: new Date("2026-07-15T10:00:00.000Z") },
+      source: { id: targetId },
     }).compile().sql;
-    expect(targetSql).toContain("left(m.content");
+    expect(targetSql).toContain("left(");
     expect(targetSql).toMatch(/limit \$\d+/i);
     expect(nextAssistantSql).toContain('"m"."role" in');
     expect(nextAssistantSql).toContain("left(m.content");
@@ -566,6 +711,7 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
         role: "user",
         source: "customer",
         content: "q".repeat(1_200),
+        photoCount: 0,
         createdAt: "2026-07-15T10:00:00.000Z",
       },
       nextAssistant: {
@@ -586,6 +732,66 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
       conversationId,
       messageId: targetId,
     })).resolves.toBeNull();
+  });
+
+  describe("a visitor question with photos", () => {
+    const READING = "A landscape photo of rolling countryside.";
+    const IMAGE_ID = "6c3e9f2a-1d4b-4b8e-9f0a-2a4c6e8b0d12";
+    const photoQuestion = (typedText: string, photos = 1) => ({
+      content: [typedText, ...Array.from({ length: photos }, (_, index) => `<attached_photo index="${index + 1}">${READING}</attached_photo>`)].filter(Boolean).join("\n"),
+      metadata: { method: "typed", imageInput: { typedText, images: Array.from({ length: photos }, () => ({ id: IMAGE_ID, reading: READING })) } },
+    });
+    const analysis = () => ({ workspaceId, analysisStart: new Date("2026-07-01T00:00:00.000Z"), analysisEnd: new Date("2026-07-31T00:00:00.000Z") });
+
+    it("reads the full question for the census and a display question of the typed words, with the photo count", async () => {
+      const typed = photoQuestion("Something like this, please");
+      const photoOnly = photoQuestion("", 2);
+      const typedId = await createMessage({ conversationId: await createConversation(), role: "user", createdAt: "2026-07-15T10:00:00.000Z", source: "customer", ...typed });
+      const photoOnlyId = await createMessage({ conversationId: await createConversation(), role: "user", createdAt: "2026-07-15T11:00:00.000Z", source: "customer", ...photoOnly });
+      const plainId = await createMessage({ conversationId: await createConversation(), role: "user", content: "What are your hours?", createdAt: "2026-07-15T12:00:00.000Z", source: "customer" });
+
+      const snapshot = await source.read(analysis());
+      const byId = new Map(snapshot.evidence.map((item) => [item.id, item]));
+
+      expect(byId.get(typedId)).toMatchObject({ question: typed.content, displayQuestion: "Something like this, please", questionPhotoCount: 1 });
+      expect(byId.get(photoOnlyId)).toMatchObject({ question: photoOnly.content, displayQuestion: "", questionPhotoCount: 2 });
+      expect(byId.get(plainId)).toMatchObject({ question: "What are your hours?", displayQuestion: "What are your hours?", questionPhotoCount: 0 });
+    });
+
+    it("rehydrates a saved report's question as the typed words, with the photo count, never the readings", async () => {
+      const conversationId = await createConversation();
+      const typed = photoQuestion("Something like this, please");
+      const id = await createMessage({ conversationId, role: "user", createdAt: "2026-07-15T10:00:00.000Z", source: "customer", ...typed });
+
+      const hydrated = await source.rehydrate({
+        workspaceId,
+        references: [{ evidenceId: "evidence-1", messageId: id, conversationId }],
+      });
+
+      expect(hydrated.get("evidence-1")).toMatchObject({ question: "Something like this, please", questionPhotoCount: 1 });
+      expect(JSON.stringify([...hydrated.values()])).not.toContain("attached_photo");
+    });
+
+    it("lists a question as the typed words, with the photo count, never the readings", async () => {
+      const typed = photoQuestion("Something like this, please", 2);
+      const id = await createMessage({ conversationId: await createConversation(), role: "user", createdAt: "2026-07-15T10:00:00.000Z", source: "customer", ...typed });
+
+      const questions = await source.readQuestions({ workspaceId, messageIds: [id], analysisEnd: analysis().analysisEnd });
+
+      expect(questions.get(id)).toMatchObject({ question: "Something like this, please", questionPhotoCount: 2 });
+      expect(JSON.stringify([...questions.values()])).not.toContain("attached_photo");
+    });
+
+    it("reads an evidence anchor's visitor message as the typed words, with the photo count, never the readings", async () => {
+      const conversationId = await createConversation();
+      const photoOnly = photoQuestion("", 3);
+      const id = await createMessage({ conversationId, role: "user", createdAt: "2026-07-15T10:00:00.000Z", source: "customer", ...photoOnly });
+
+      const anchor = await source.readEvidenceAnchor({ workspaceId, conversationId, messageId: id });
+
+      expect(anchor?.source).toMatchObject({ content: "", photoCount: 3 });
+      expect(JSON.stringify(anchor)).not.toContain("attached_photo");
+    });
   });
 
   it("stops an anchor context at the next visitor turn", async () => {

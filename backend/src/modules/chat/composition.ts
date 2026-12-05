@@ -5,13 +5,15 @@ export {
   ModelConversationSummaryGenerator,
   ModelConversationEarlyTitleGenerator,
 } from "./services/summary/conversationSummaryService.js";
-// The worker runs the refresh as a background job; composition registers its handler.
-export { conversationSummaryRefreshHandler } from "./services/summary/conversationSummaryRefreshJob.js";
+// The worker runs the refresh as a background job; composition registers its handler, and a
+// consent withdrawal queues one for the summary it clears.
+export { conversationSummaryRefreshHandler, conversationSummaryRefreshRequest } from "./services/summary/conversationSummaryRefreshJob.js";
 // App-wiring entrypoints for the MCP converse surface (composed in app/composition).
 export { AgentConverseAudit } from "./services/agentConverseAudit.js";
 export { AgentConverseService } from "./services/agentConverseService.js";
 export { AssistantHistoryService } from "./services/assistantHistoryService.js";
 export { ChatBootstrapService } from "./services/chatBootstrapService.js";
+export { ContextClassificationExcerptReader } from "./services/contextClassificationExcerptReader.js";
 export { RevisionGreetingStarterPromptReader } from "./services/agentStarterPromptReader.js";
 export type { AgentStarterPromptReader } from "./contracts/index.js";
 export { ChatService } from "./services/chatService.js";
@@ -26,12 +28,8 @@ export { replyLanguageTagOf, reviewedDraftWriter } from "./services/reviewDraft.
 export type { ChatRoutineProvider } from "./contracts/routineProvider.js";
 export { ChatTurnAssemblyFactory } from "./services/chatTurnAssembly.js";
 export type { PreparedSession } from "./services/chatSessionPreparer.js";
-export {
-  AGENT_SKILL_OUTCOME_KIND,
-  hasAnswerText,
-  type AgentSkillTurnRuntime,
-  type AgentSkillTurnSkillProvider,
-} from "./services/agentSkillTurnSkillProvider.js";
+export { AGENT_SKILL_OUTCOME_KIND } from "./services/agentSkillTurnSkillProvider.js";
+export { RepositoryAgentSkillTurnSkillProvider } from "./services/repositoryAgentSkillTurnSkillProvider.js";
 export {
   WorkbenchReplayRunner,
   type WorkbenchReplayResult,
@@ -77,6 +75,7 @@ export {
 } from "./services/actions/webhookSendActionHandler.js";
 export {
   contactRoutineDefinition,
+  CONTACT_ROUTINE_CAPABILITY_LABEL,
   CONTACT_SEND_ACTION_TYPE,
   HANDOFF_NOTIFY_ACTION_TYPE,
   COMPLETION_NOTIFY_ACTION_TYPE,
@@ -84,18 +83,10 @@ export {
   CONTACT_INTENT_NAME,
 } from "./services/routines/contactRoutine.js";
 export { buildChatTurnRuntime } from "./services/chatTurnRuntime.js";
-export type {
-  TurnOutcome,
-  TurnOutcomeRenderer,
-  TurnSkill,
-} from "./services/turnOutcome.js";
-export { buildPreparedTurnOutcome } from "./services/preparedTurnOutcome.js";
-export {
-  toConversationAgentConfig,
-  toConversationInputEvent,
-  toConversationMessages,
-  turnReferenceTimeZone,
-} from "./services/conversationContractMappers.js";
+export { ReplyBlockTurnFactory } from "./services/replyBlocks/replyBlockTurn.js";
+export { SkillResultReplyBlocks } from "./services/replyBlocks/skillResultReplyBlocks.js";
+export { ReplyPictureReadiness } from "./services/replyBlocks/replyPictureReadiness.js";
+export { ItemSelectionTurns } from "./services/replyBlocks/itemSelectionTurn.js";
 export { createRouteScopedDirectiveSteering } from "./services/routeScopedDirectiveSteering.js";
 export {
   DefaultTurnSelectionStrategy,
@@ -133,6 +124,7 @@ export { ReplyDraftRunner } from "./services/replyDraftRunner.js";
 // Audience Pulse receives conversation history only through this Chat-owned read port.
 export { PostgresAudiencePulseHistorySource } from "./audiencePulseHistorySource.js";
 export { ConversationTestExecutionSeedSource } from "./services/conversationTestExecutionSeedSource.js";
+export { createTestChatPhotoTurns } from "./services/testChatPhotoTurns.js";
 export {
   ChainedPublicChatActionAdvertiser,
   NoopPublicChatActionAdvertiser,
@@ -144,6 +136,8 @@ export {
   InMemoryPublicConversationEventBus,
   type PublicConversationEventBus,
 } from "./services/publicConversationEventBus.js";
+export { CrossInstancePublicConversationEventBus } from "./services/crossInstancePublicConversationEventBus.js";
+export { PostgresPublicConversationEventRelay } from "./infra/postgresPublicConversationEventRelay.js";
 export { createConversationUpdateReader } from "./services/conversationUpdateReader.js";
 export { createConversationUpdateWaiter } from "./services/conversationUpdateWaiter.js";
 export {
@@ -159,4 +153,11 @@ export { ChatAnswerSupport } from "./services/chatAnswerSupport.js";
 export {
   InMemoryConversationTurnRegistry,
   LoggingConversationTurnInterruptionObserver,
+  type ConversationTurnRegistry,
 } from "./services/conversationTurnRegistry.js";
+export { CrossInstanceConversationTurnRegistry } from "./services/crossInstanceConversationTurnRegistry.js";
+export {
+  ConversationTurnLeaseEraser,
+  PostgresConversationTurnLeaseStore,
+  PostgresConversationTurnNotices,
+} from "./infra/postgresConversationTurnLeases.js";

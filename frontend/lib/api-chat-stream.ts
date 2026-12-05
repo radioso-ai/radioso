@@ -1,6 +1,7 @@
 import type {
   AnswerSegment,
   ChatResponse,
+  ChatStreamBlock,
   ChatStreamChunk,
   ChatStreamCancelled,
   ChatStreamCompletion,
@@ -12,6 +13,7 @@ import type {
   Citation,
   ActivitySummary,
   ActivityTrace,
+  ReplyBlock,
 } from './api-types'
 
 export const parseSseEvent = (rawEvent: string) => {
@@ -19,6 +21,7 @@ export const parseSseEvent = (rawEvent: string) => {
   const lines = normalized.split('\n')
   let eventName = 'message'
   const dataLines: string[] = []
+  let retryMs: number | null = null
 
   for (const line of lines) {
     if (line.startsWith('event:')) {
@@ -28,14 +31,28 @@ export const parseSseEvent = (rawEvent: string) => {
 
     if (line.startsWith('data:')) {
       dataLines.push(line.slice(5).trim())
+      continue
+    }
+
+    // The server's reconnect delay in milliseconds; the SSE spec ignores a value that is not all digits.
+    const retry = line.startsWith('retry:') ? line.slice(6).trim() : ''
+    if (/^\d+$/.test(retry)) {
+      retryMs = Number(retry)
     }
   }
 
   return {
     eventName,
     data: dataLines.join('\n'),
+    retryMs,
   }
 }
+
+/** The reply's blocks with one more: a block sent again under the same id takes its first place. */
+const withReplyBlock = (blocks: ReplyBlock[], block: ReplyBlock): ReplyBlock[] =>
+  blocks.some(({ id }) => id === block.id)
+    ? blocks.map((shown) => (shown.id === block.id ? block : shown))
+    : [...blocks, block]
 
 export const streamChatEvents = async (
   response: Response,
@@ -53,6 +70,8 @@ export const streamChatEvents = async (
   let citations: Citation[] | undefined
   let answerSegments: AnswerSegment[] | undefined
   let suggestions: ChatSuggestion[] | undefined
+  // Each `block` event carries one reply block, kept once per id; `done.blocks` repeats them all and wins.
+  let blocks: ReplyBlock[] | undefined
   let assistantMessageId: string | undefined
   let agentId: string | undefined
   let agentName: string | undefined
@@ -79,6 +98,7 @@ export const streamChatEvents = async (
       | (ChatStreamCancelled & { type?: 'cancelled' })
       | (ChatStreamSuggestions & { type?: 'suggestions' })
       | (ChatStreamSkill & { type?: 'skill' })
+      | (ChatStreamBlock & { type?: 'block' })
       | (ChatStreamCompletion & { type?: 'done' })
 
     const normalizedEventName =
@@ -111,6 +131,15 @@ export const streamChatEvents = async (
       return
     }
 
+    if (normalizedEventName === 'block') {
+      const blockPayload = payload as ChatStreamBlock
+      conversationId = blockPayload.conversationId ?? conversationId
+      assistantMessageId = blockPayload.assistantMessageId ?? assistantMessageId
+      blocks = withReplyBlock(blocks ?? [], blockPayload.block)
+      handlers.onBlock?.({ conversationId, assistantMessageId, block: blockPayload.block, blocks })
+      return
+    }
+
     if (normalizedEventName === 'done') {
       const completionPayload = payload as ChatStreamCompletion
       conversationId = completionPayload.conversationId ?? conversationId
@@ -121,6 +150,7 @@ export const streamChatEvents = async (
       citations = completionPayload.citations
       answerSegments = completionPayload.answerSegments
       suggestions = completionPayload.suggestions
+      blocks = completionPayload.blocks ?? blocks
       activitySummary = completionPayload.debug?.activitySummary
       activityTrace = completionPayload.debug?.activityTrace
       route = completionPayload.debug?.route
@@ -135,6 +165,7 @@ export const streamChatEvents = async (
         citations,
         answerSegments,
         suggestions,
+        blocks,
         ownership,
         debug: completionPayload.debug,
         skill: completionPayload.skill,
@@ -198,6 +229,7 @@ export const streamChatEvents = async (
     citations,
     answerSegments,
     suggestions,
+    ...(blocks ? { blocks } : {}),
     ownership,
     ...(debug ? { debug } : {}),
     ...(activitySummary ? { activitySummary } : {}),

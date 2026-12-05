@@ -3,16 +3,17 @@ import { Router } from "express";
 
 import type { AppDependencies } from "../../server/types.js";
 import { sendChatSse } from "../presenters/chatPresenter.js";
+import { sendPublicConversationEvents } from "../presenters/publicConversationEventsPresenter.js";
 import { AppError, badRequest, notFound, serviceUnavailable } from "../../../shared/domain/errors.js";
-import { isUsageLimitExceededError, USAGE_LIMIT_EXCEEDED_CODE } from "../../../shared/domain/usageLimitPolicy.js";
 import { resolveAnonymousSession } from "../middleware/resolveAnonymousSession.js";
 import { requirePublicChatPermission } from "../middleware/requirePermission.js";
 import {
-  anonymousRateLimiters,
+  publicChatTurnRateLimiter,
   publicChatEmbedConfigRateLimiter,
   publicChatSessionExchangeRateLimiter,
   publicChatSessionReadRateLimiter,
   type AnonymousRateLimiterDependencies,
+  type PublicChatTurnRateLimiterDependencies,
 } from "../middleware/anonymousRateLimiter.js";
 import { buildAgentCardUrl } from "../../../modules/agentDiscovery/public.js";
 import { requireSurfaceExtension } from "../shared/requireSurfaceExtension.js";
@@ -21,7 +22,6 @@ import { validateBody } from "../middleware/validate.js";
 import { collectionPageQuerySchema, conversationTailQuerySchema, conversationWindowQuerySchema } from "./conversationRouteSchemas.js";
 import { isAllowedWebsiteEmbedOrigin } from "../../../shared/domain/websiteEmbed.js";
 import { agentNotPublished, getWebsiteEmbedSurfaceSettings, resolveAgentDisplayName } from "../../../modules/agents/public.js";
-import { verifySignedIdentity } from "../../../modules/context-variables/public.js";
 import {
   issuePublicChatResumeToken,
   issuePublicChatSession,
@@ -45,10 +45,15 @@ import {
   websiteEmbedLaunchDeniedAuditEvent,
 } from "../presenters/publicChatPresenter.js";
 import { resolveConversationRequestContext } from "../shared/conversationRequestContext.js";
+import { verifyPublicChatIdentity } from "../shared/publicChatIdentity.js";
+import { answeredPublicUsageLimit } from "../shared/publicUsageLimit.js";
+import { clientDisconnectSignal } from "../shared/clientDisconnectSignal.js";
 import { registerPublicVoiceSessionRoute } from "./publicVoiceSessionRoute.js";
+import { registerPublicVisitorImageRoutes } from "./publicVisitorImageRoutes.js";
+import { publicVisitorImageOwner } from "../shared/visitorImageUpload.js";
 import type { PublicVoiceSessionRateLimiterDependencies } from "../middleware/publicVoiceSessionRateLimiter.js";
 
-type PublicChatRouteDependencies = AnonymousRateLimiterDependencies & PublicVoiceSessionRateLimiterDependencies & Pick<
+type PublicChatRouteDependencies = AnonymousRateLimiterDependencies & PublicChatTurnRateLimiterDependencies & PublicVoiceSessionRateLimiterDependencies & Pick<
   AppDependencies,
   | "env"
   | "agentPublication"
@@ -71,44 +76,10 @@ type PublicChatRouteDependencies = AnonymousRateLimiterDependencies & PublicVoic
   | "accessGrantService"
   | "voiceSessionStarts"
   | "voiceRecordings"
-
+  | "visitorImages"
+  | "visitorImageAvailability"
   | "voiceSessionAvailability"
 >;
-
-const verifyRequestSignedIdentity = async (
-  dependencies: PublicChatRouteDependencies,
-  input: {
-    token?: string;
-    workspaceId: string;
-    agentId: string;
-    chatSessionId: string;
-    sourceOrigin: string | null;
-  },
-) => {
-  if (!input.token || !input.sourceOrigin) {
-    return null;
-  }
-
-  try {
-    return await verifySignedIdentity({
-      token: input.token,
-      workspaceId: input.workspaceId,
-      agentId: input.agentId,
-      boundSessionId: input.chatSessionId,
-      boundOrigin: input.sourceOrigin,
-      now: Date.now(),
-      secrets: [
-        dependencies.env.WORKSPACE_TOKEN_SECRET,
-        dependencies.env.WORKSPACE_TOKEN_SECRET_PREVIOUS,
-      ].filter((secret): secret is string => Boolean(secret)),
-      isNonceUsed: (nonce) => dependencies.identityNonceRepository.isUsed(nonce),
-      markNonceUsed: (nonce, expiresAt) =>
-        dependencies.identityNonceRepository.markUsed(nonce, input.workspaceId, new Date(expiresAt)),
-    });
-  } catch {
-    return null;
-  }
-};
 
 export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies): Router => {
   const router = Router();
@@ -121,7 +92,7 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
     dependencies.agentService,
     dependencies.accessGrantService,
   );
-  const rateLimitAnonymousChat = anonymousRateLimiters(dependencies);
+  const rateLimitPublicChatTurn = publicChatTurnRateLimiter(dependencies);
   const rateLimitPublicChatSessionExchange = publicChatSessionExchangeRateLimiter(dependencies);
   const rateLimitPublicChatEmbedConfig = publicChatEmbedConfigRateLimiter(dependencies);
   const rateLimitPublicChatSessionRead = publicChatSessionReadRateLimiter(dependencies);
@@ -217,6 +188,9 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
   // Every turn runs on the agent's published release, so a session for an agent nobody published
   // could get no answer: the exchange refuses it with its own code, before the visitor types.
   const isPublished = (input: { workspaceId: string; agentId: string }) => dependencies.agentPublication.isPublished(input);
+  // Whether the chat shows an attach control: the agent takes photos, and its chat model reads them.
+  const acceptsImages = async (input: { workspaceId: string; agentId: string }) =>
+    (await dependencies.visitorImageAvailability.forAgent(input)) === "available";
   /**
    * Spec 1277 decision 6: `visitorKey` is an unauthenticated, client-persisted
    * grouping id — deliberately never usable to key or continue a *session* (that
@@ -440,6 +414,7 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
           session,
           resume: resumeSession,
           assistantAvatarUrl: buildAssistantLogoUrl(req, publicChatToken, agent.logo),
+          acceptsImages: await acceptsImages({ workspaceId: workspace.id, agentId: agent.id }),
           intakeActions: await resolvePublicIntakeActions({
             workspaceId: workspace.id,
             agentId: agent.id,
@@ -628,6 +603,7 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
         session,
         resume: resumeSession,
         assistantAvatarUrl: buildAssistantLogoUrl(req, publicChatToken, agent.logo),
+        acceptsImages: await acceptsImages({ workspaceId: workspace.id, agentId: agent.id }),
         intakeActions: await resolvePublicIntakeActions({
           workspaceId: workspace.id,
           agentId: agent.id,
@@ -646,12 +622,15 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
     sessionRequestRateLimit: rateLimitPublicChatSessionRead,
   });
 
+  // POST /api/v1/public/chat/:token/images, GET /api/v1/public/chat/:token/images/:imageId — a visitor's photos
+  registerPublicVisitorImageRoutes(router, { ...dependencies, publicSession: sessionMiddleware, sessionReadRateLimit: rateLimitPublicChatSessionRead });
+
   // POST /api/v1/public/chat/:token — send a message
   router.post(
     "/:token",
     sessionMiddleware,
     requirePublicChatPermission(dependencies, "public_chat.turn.create"),
-    ...rateLimitAnonymousChat,
+    rateLimitPublicChatTurn,
     validateBody(anonymousChatSchema),
     async (req, res, next) => {
       try {
@@ -695,7 +674,7 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
           return;
         }
 
-        const verifiedIdentity = await verifyRequestSignedIdentity(dependencies, {
+        const verifiedIdentity = await verifyPublicChatIdentity(dependencies, {
           token: req.body.signedIdentity,
           workspaceId,
           agentId,
@@ -707,7 +686,9 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
         const input = {
           workspaceId,
           agentId,
-          message: req.body.message!,
+          message: req.body.message,
+          imageIds: req.body.imageIds,
+          imageOwner: publicVisitorImageOwner(chatSessionId),
           stream: req.body.stream,
           userExpectedLocale: req.body.userExpectedLocale,
           conversationId: req.body.conversationId,
@@ -727,6 +708,7 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
           entryReferrer: req.body.pageContext?.referrer ?? null,
           privacyNoticeVersion: req.body.privacyNoticeVersion,
           visitorKey,
+          clientDisconnected: clientDisconnectSignal(res),
         };
 
         if (input.stream) {
@@ -751,20 +733,8 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
       } catch (error) {
         // The usage-limit reservation always throws before any answer or SSE byte is
         // produced (bootstrap greeting and both send paths above), so this is reached
-        // for the proactive greeting, non-streaming replies, and streaming replies
-        // alike. Its `details` (profileKey, limit, used, period) describe the
-        // customer's plan — an anonymous visitor is not the customer, so the public
-        // route answers with the bare code and message, unlike the authenticated
-        // assistant/retrieval routes, which keep `details` for the caller who owns it.
-        if (isUsageLimitExceededError(error)) {
-          res.status(429).json({
-            error: {
-              code: USAGE_LIMIT_EXCEEDED_CODE,
-              message: error.message ?? "Usage limit exceeded",
-            },
-          });
-          return;
-        }
+        // for the proactive greeting, non-streaming replies, and streaming replies alike.
+        if (answeredPublicUsageLimit(res, error)) return;
         next(error);
       }
     },
@@ -814,6 +784,7 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
           assistantLinkUtmEnabled: Boolean((res.locals as { assistantLinkUtmEnabled?: boolean }).assistantLinkUtmEnabled ?? true),
           citationDisplayEnabled: Boolean((res.locals as { citationDisplayEnabled?: boolean }).citationDisplayEnabled ?? true),
           assistantBootstrapActive: Boolean((res.locals as { assistantBootstrapActive?: boolean }).assistantBootstrapActive),
+          acceptsImages: await acceptsImages({ workspaceId, agentId }),
           intakeActions: await resolvePublicIntakeActions({
             workspaceId,
             agentId,
@@ -888,47 +859,21 @@ export const createPublicChatRoutes = (dependencies: PublicChatRouteDependencies
         return;
       }
 
-      let closed = false;
-      const writeEvent = (eventName: string, payload: unknown) => {
-        if (closed || res.writableEnded) {
-          return;
-        }
-        res.write(`event: ${eventName}\n`);
-        res.write(`data: ${JSON.stringify(payload)}\n\n`);
-      };
-
-      res.status(200);
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache, no-transform");
-      res.setHeader("Connection", "keep-alive");
-      res.setHeader("X-Accel-Buffering", "no");
-      res.flushHeaders();
-      const unsubscribe = dependencies.publicConversationEventBus.subscribe(conversationId, (event) => {
-        if (event.workspaceId !== workspaceId) {
-          return;
-        }
-        writeEvent(event.type, {
-          conversationId: event.conversationId,
-          messageId: event.messageId,
-          createdAt: event.createdAt,
-        });
-      });
-      writeEvent("ready", { conversationId });
-      const heartbeat = setInterval(() => {
-        if (!closed && !res.writableEnded) {
-          res.write(": heartbeat\n\n");
-        }
-      }, 25_000);
-      const cleanup = () => {
-        if (closed) {
-          return;
-        }
-        closed = true;
-        clearInterval(heartbeat);
-        unsubscribe();
-      };
-      req.on("close", cleanup);
-      res.on("close", cleanup);
+      sendPublicConversationEvents(res, conversationId, (send) => dependencies.publicConversationEventBus.subscribe(
+        conversationId,
+        (event) => {
+          if (event.workspaceId !== workspaceId) {
+            return;
+          }
+          send({
+            name: event.type,
+            payload: { conversationId: event.conversationId, messageId: event.messageId, createdAt: event.createdAt },
+          });
+        },
+        // This instance could not hear the others for a while. `ready` sends the client back to
+        // the conversation tail, as when it reconnects, so a message it was not told about shows.
+        () => send({ name: "ready", payload: { conversationId } }),
+      ));
     } catch (error) {
       next(error);
     }

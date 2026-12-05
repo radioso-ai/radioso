@@ -28,6 +28,7 @@ frontend/app/embed-test/
 frontend/app/radioso-embed.js/
 frontend/app/operator/
 frontend/public/agent-creation-actions.json
+frontend/public/pdfjs/
 frontend/public/enterprise-agent-creation-actions.json
 
 # Editor and OS files

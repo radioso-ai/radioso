@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { ModelCallUsageContext } from "../../../shared/domain/modelCallUsageContext.js";
 import type {
   JsonSchemaResponseFormat,
@@ -19,10 +19,12 @@ export interface ChatGatewayGenerationOptions {
 /**
  * For a caller that reports how a completion ended. Only `answer` fills it: every call the
  * provider answers overwrites `stopReason` with that completion's (undefined when the provider
- * gives none), including a blank one that `answer` then fails. `streamAnswer` ignores it.
+ * gives none) and `model` with the model that answered, including a blank one that `answer`
+ * then fails. `streamAnswer` ignores it.
  */
 export interface ChatGatewayCompletionRecord {
   stopReason?: TextGenerationStopReason;
+  model?: string;
 }
 
 export interface ChatGatewayInput {
@@ -41,6 +43,12 @@ export interface ChatGatewayInput {
   generation?: ChatGatewayGenerationOptions;
   signal?: AbortSignal;
   completionRecord?: ChatGatewayCompletionRecord;
+  /**
+   * The visitor reads the completion as written, as plain text. A gateway that guards visitor
+   * text removes addresses nothing in this input holds. Unset for a completion something else
+   * reads first, such as a structured envelope.
+   */
+  writesVisitorText?: boolean;
 }
 
 export interface ChatGateway {

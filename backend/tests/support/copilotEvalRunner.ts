@@ -24,7 +24,8 @@ import { defaultRetrievalSettings } from "../../src/modules/settings/contracts/r
 import { defaultIngestionSettings } from "../../src/modules/settings/contracts/ingestion.js";
 import { ProductDocsService } from "../../src/modules/productDocs/public.js";
 import { enrichCopilotToolCatalog } from "../../src/modules/operatorCopilot/catalog.js";
-import { OperatorCopilotService } from "../../src/modules/operatorCopilot/public.js";
+import { OperatorCopilotService, WorkspaceSetupContext, type CopilotContextContributor } from "../../src/modules/operatorCopilot/public.js";
+import type { CopilotWorkspaceSetupSignals } from "../../src/modules/operatorCopilot/tools/workspaceSetupState.js";
 import { copilotProposalTargetTypes } from "../../src/modules/operatorCopilot/contracts.js";
 import { createPrivacySettingCopilotProposalAdapter } from "../../src/modules/operatorCopilot/privacySettingProposalAdapter.js";
 import { PrivacySettingsService } from "../../src/modules/privacy/public.js";
@@ -41,10 +42,12 @@ import { InMemoryCopilotRepository } from "./inMemoryCopilotRepository.js";
 import type { CopilotRepositoryPort } from "../../src/modules/operatorCopilot/public.js";
 import type {
   CopilotEvalCase,
+  CopilotEvalSetupState,
   CopilotObservedProposal,
   CopilotObservedToolCall,
   CopilotObservedTurn,
 } from "./copilotEvalSuite.js";
+import { noContributedCopilotProposals } from "../../src/modules/operatorCopilot/proposalContribution.js";
 
 export const COPILOT_EVAL_WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 export const COPILOT_EVAL_WORKSPACE_KEY = "sunny-co";
@@ -63,6 +66,34 @@ export const copilotSystemPrompt = (): string =>
 
 export const copilotEvalWorkspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResolver = {
   resolveWorkspaceKey: async () => COPILOT_EVAL_WORKSPACE_KEY,
+};
+
+const setupSummary = (overrides: { hasReadyDocuments?: boolean; hasCompletedChat?: boolean; setup?: Partial<CopilotWorkspaceSetupSignals["setup"]> } = {}): CopilotWorkspaceSetupSignals => ({
+  hasReadyDocuments: overrides.hasReadyDocuments ?? false,
+  hasCompletedChat: overrides.hasCompletedChat ?? false,
+  setup: {
+    purpose: null,
+    dismissed: false,
+    skippedSteps: [],
+    shouldShowFirstRun: !overrides.hasCompletedChat,
+    hasDirectivesOrRoutines: false,
+    hasNotifyDestination: false,
+    hasNotifyDeliveryConfirmed: false,
+    hasCredential: false,
+    ...overrides.setup,
+  },
+});
+
+/** The summaries a case's `setupState` names. The context Ray receives is derived from them by the real contributor. */
+export const COPILOT_EVAL_SETUP_STATES: Record<CopilotEvalSetupState, CopilotWorkspaceSetupSignals> = {
+  fresh: setupSummary(),
+  partly_set_up: setupSummary({ hasReadyDocuments: true, hasCompletedChat: true }),
+  complete: setupSummary({
+    hasReadyDocuments: true,
+    hasCompletedChat: true,
+    setup: { purpose: "Answer product questions", hasDirectivesOrRoutines: true, hasNotifyDestination: true, hasNotifyDeliveryConfirmed: true, hasCredential: true },
+  }),
+  dismissed_before_first_conversation: setupSummary({ setup: { dismissed: true } }),
 };
 
 /**
@@ -94,6 +125,11 @@ export interface CopilotTurnObservationDependencies {
   readonly tools: ReadonlyArray<CopilotToolDescriptor>;
   readonly capabilityRunner: Pick<AgenticCapabilityRunner, "runStreaming">;
   readonly workspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResolver;
+  /**
+   * What the runtime tells Ray on every turn. A case that names a `setupState` replaces these with
+   * the fixture-backed setup contributor, because a live workspace holds whatever state it holds.
+   */
+  readonly contextContributors?: ReadonlyArray<CopilotContextContributor>;
   readonly workspaceId?: string;
   readonly accountId?: string;
   readonly operatorUserId?: string;
@@ -156,7 +192,7 @@ export const observeCopilotTurn = async (
   };
 
   const repository = deps.repository ?? new InMemoryCopilotRepository();
-  const service = new OperatorCopilotService({
+  const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
     repository,
     capabilityRunner,
     usageLimitPolicy: {
@@ -166,6 +202,9 @@ export const observeCopilotTurn = async (
     workspaceRouteKeyResolver: deps.workspaceRouteKeyResolver,
     prompt: deps.prompt,
     tools: deps.tools,
+    contextContributors: evalCase.setupState
+      ? [new WorkspaceSetupContext({ workspaceSetupState: { getSetupSignals: async () => COPILOT_EVAL_SETUP_STATES[evalCase.setupState!] } })]
+      : deps.contextContributors ?? [],
     currentAuthorization: {
       hasAllPermissions: async ({ requiredPermissions }) =>
         requiredPermissions.every((permission) => evalCase.permissions.includes(permission)),
@@ -320,10 +359,10 @@ const fixtureRoutine = () => ({
   enabled: true,
   name: COPILOT_EVAL_ROUTINE_NAME,
   activation: { triggerDescription: "When a customer asks where their order is", gateRef: null, priority: 10, reentryMode: "always" as const },
-  slots: [],
+  slots: [{ stableSlotId: "slot_order_number", key: "order_number", type: "text" as const, required: true, description: "The order the customer is asking about", mutable: true, ordinal: 0 }],
   steps: [{ stableStepId: "ask_order_number", kind: "chat" as const, instruction: "Ask for the order number.", toolRef: null, actionType: null, ordinal: 0, metadata: {} }],
   transitions: [{ fromStep: "ask_order_number", toRef: "done", guardKind: "default" as const, guardText: null, outcomeStatus: null, counterLimit: null, ordinal: 0 }],
-  terminals: [{ stableStepId: "done", kind: "complete" as const, instruction: "Give the status.", ordinal: 0 }],
+  terminals: [{ stableStepId: "done", kind: "complete" as const, instruction: "Give the status of order {{slot.order_number}}.", ordinal: 0 }],
   createdAt: evalDate("2026-08-20T09:00:00.000Z"),
   updatedAt: evalDate("2026-08-25T09:00:00.000Z"),
 });
@@ -333,6 +372,7 @@ const fixtureConversationSummaries = () => [{
   agentId: COPILOT_EVAL_AGENT_ID,
   agentName: "Support",
   preview: "I still have not had an answer about my refund.",
+  previewPhotoCount: 0,
   createdAt: "2026-08-26T07:30:00.000Z",
   updatedAt: "2026-08-26T08:10:00.000Z",
   ownership: {
@@ -361,7 +401,7 @@ export const copilotEvalCatalogDependencies = (): Parameters<typeof createCopilo
       list: async () => [fixtureRoutine()],
       get: async () => fixtureRoutine(),
       validate: async () => ({ ok: true, diagnostics: [] }),
-      skillInputKeys: async () => ({}),
+      advisoryCatalog: async () => ({}),
     },
     voiceRecordings: { availability: async () => null },
     chatHistoryService: {
@@ -413,6 +453,7 @@ callerKind: "human" as const,
       }),
       reprocessSource: unusedPort("documentMaintenance.reprocessSource"),
       recrawlSource: unusedPort("documentMaintenance.recrawlSource"),
+      setRecrawlCadence: unusedPort("documentMaintenance.setRecrawlCadence"),
     },
     documentStatusService: {
       summarizeWorkspace: async () => ({ documentCount: 12, readyDocumentCount: 10, pendingDocumentCount: 1, failedDocumentCount: 1 }),
@@ -441,6 +482,7 @@ callerKind: "human" as const,
           agentId: COPILOT_EVAL_AGENT_ID,
           agentName: "Support",
           question: "How much is shipping to Italy?",
+          questionPhotoCount: 0,
           answerPreview: "Shipping to Italy is nine euro.",
           createdAt: "2026-08-26T07:30:05.000Z",
           feedback: { downCount: 1, latestDownUpdatedAt: "2026-08-26T07:40:00.000Z", comments: [{ value: "down", comment: "That price is wrong.", updatedAt: "2026-08-26T07:40:00.000Z" }] },
@@ -484,7 +526,11 @@ callerKind: "human" as const,
     agentSkillsService: { list: async () => [] },
     skillCapabilityRegistry: { list: () => [] },
     operatorNoticeDestinations: { read: unusedPort("operatorNoticeDestinations.read") },
+    notificationDeliveries: { list: unusedPort("notificationDeliveries.list") },
+    eventSubscriptions: { list: unusedPort("eventSubscriptions.list") },
     contextVariables: { listByWorkspace: async () => [], listByAgent: async () => [] },
+    contextVariableUsers: { listContextVariableUsers: unusedPort("contextVariableUsers.listContextVariableUsers") },
+    conversationAttributeEdits: { set: unusedPort("conversationAttributeEdits.set"), reset: unusedPort("conversationAttributeEdits.reset") },
     productDocs: new ProductDocsService(),
     emailChannel: null,
     workspaceSettings: {
@@ -590,7 +636,7 @@ callerKind: "human" as const,
     routines: {
       get: unusedPort("routines.get"),
       validateForDraftMutation: unusedPort("routines.validateForDraftMutation"),
-      skillInputKeys: unusedPort("routines.skillInputKeys"),
+      advisoryCatalog: unusedPort("routines.advisoryCatalog"),
     },
     scopedReferences: { assertNoScopedReferences: unusedPort("scopedReferences.assertNoScopedReferences") },
     revisions: {
@@ -612,7 +658,7 @@ callerKind: "human" as const,
       prepareRemoval: unusedPort("documents.prepareRemoval"),
       prepareReprocess: unusedPort("documents.prepareReprocess"),
     },
-    workspaceSetupState: { getSummary: unusedPort("workspaceSetupState.getSummary") },
+    workspaceSetupState: { getSetupSignals: unusedPort("workspaceSetupState.getSetupSignals") },
     reviewedProposalExecution: { executeMcpReviewedProposal: unusedPort("reviewedProposalExecution.executeMcpReviewedProposal") },
     reviewedProposalOutcome: { getMcpReviewedProposal: unusedPort("reviewedProposalOutcome.getMcpReviewedProposal") },
     cancelReviewedProposal: { cancelMcpReviewedProposal: unusedPort("cancelReviewedProposal.cancelMcpReviewedProposal") },

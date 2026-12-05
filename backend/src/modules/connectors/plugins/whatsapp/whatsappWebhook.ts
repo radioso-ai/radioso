@@ -4,19 +4,36 @@ import { Router, type Request } from "express";
 
 import type { ConnectorLogger, ConnectorStatePort } from "@radioso/connector-api";
 
+import { errorClassOf } from "../../../../shared/observability/errorClass.js";
 import type { WhatsAppInboundMessage, WhatsAppMessageHandler } from "./whatsappMessageHandler.js";
 import type { WhatsAppPersistencePort } from "./whatsappPersistence.js";
+import { extractNumberChanges, type WhatsAppNumberChanges } from "./whatsappNumberChanges.js";
+import { readTap } from "./whatsappReplyTaps.js";
 
 interface WhatsAppWebhookRouterOptions {
   logger: ConnectorLogger;
   state: Pick<ConnectorStatePort, "getConfig">;
-  persistence: Pick<WhatsAppPersistencePort, "createInboundMessageLog">;
-  messageHandler: Pick<WhatsAppMessageHandler, "handleInboundMessage">;
+  persistence: Pick<WhatsAppPersistencePort, "createInboundMessageLog" | "findMessageLogByWamid">;
+  messageHandler: Pick<WhatsAppMessageHandler, "handleInboundMessage" | "handleFailedStatus">;
+  /** Forgets what is kept under a number its sender left; without it, a number change is not acted on. */
+  numberChanges?: Pick<WhatsAppNumberChanges, "forget">;
 }
 
 interface WebhookRequest extends Request {
   rawBody?: Buffer;
 }
+
+/** The media id Graph resolves to the photo's bytes, and the caption the sender typed with it. */
+const readImage = (value: unknown): { mediaId: string; caption: string | undefined } | undefined => {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+  const { id, caption } = value as { id?: unknown; caption?: unknown };
+  if (typeof id !== "string" || id.length === 0) {
+    return undefined;
+  }
+  return { mediaId: id, caption: typeof caption === "string" && caption.trim().length > 0 ? caption : undefined };
+};
 
 const extractInboundMessages = (
   workspaceId: string,
@@ -69,13 +86,15 @@ const extractInboundMessages = (
           ? new Date(Number(message.timestamp) * 1000)
           : new Date();
         const type = typeof message.type === "string" ? message.type : "unknown";
+        const image = type === "image" ? readImage(message.image) : undefined;
+        const tap = readTap(message);
         const textBody =
           type === "text" &&
           message.text &&
           typeof message.text === "object" &&
           typeof (message.text as { body?: unknown }).body === "string"
             ? (message.text as { body: string }).body
-            : undefined;
+            : image?.caption;
 
         if (!wamid || !from) {
           continue;
@@ -90,6 +109,8 @@ const extractInboundMessages = (
           timestamp,
           type,
           textBody,
+          ...(image ? { image: { mediaId: image.mediaId } } : {}),
+          ...(tap ? { tap } : {}),
           payload,
         });
       }
@@ -97,6 +118,39 @@ const extractInboundMessages = (
   }
 
   return results;
+};
+
+/** A message Graph reports it could not deliver: its id, the number it went from, and Graph's error code. */
+interface FailedDelivery {
+  wamid: string;
+  phoneNumberId: string | null;
+  errorCode: number | null;
+}
+
+/** The `failed` delivery statuses of a webhook body; every other status is not acted on. */
+const extractFailedDeliveries = (payload: Record<string, unknown>): FailedDelivery[] => {
+  if (payload.object !== "whatsapp_business_account" || !Array.isArray(payload.entry)) {
+    return [];
+  }
+  const values = payload.entry.flatMap((entry: unknown) => {
+    const changes = entry && typeof entry === "object" ? (entry as { changes?: unknown }).changes : undefined;
+    return Array.isArray(changes) ? changes.map((change: unknown) => (change as { value?: unknown } | null)?.value) : [];
+  });
+  return values.flatMap((value) => {
+    if (!value || typeof value !== "object" || !Array.isArray((value as { statuses?: unknown }).statuses)) {
+      return [];
+    }
+    const metadata = (value as { metadata?: { phone_number_id?: unknown } }).metadata;
+    const phoneNumberId = typeof metadata?.phone_number_id === "string" ? metadata.phone_number_id : null;
+    return ((value as { statuses: unknown[] }).statuses).flatMap((status): FailedDelivery[] => {
+      const { id, status: state, errors } = (status ?? {}) as { id?: unknown; status?: unknown; errors?: unknown };
+      if (state !== "failed" || typeof id !== "string" || id.length === 0) {
+        return [];
+      }
+      const code = Array.isArray(errors) ? (errors[0] as { code?: unknown } | undefined)?.code : undefined;
+      return [{ wamid: id, phoneNumberId, errorCode: typeof code === "number" ? code : null }];
+    });
+  });
 };
 
 export const findInboundMessageInPayload = (
@@ -111,6 +165,7 @@ export const createWhatsAppWebhookRouter = ({
   state,
   persistence,
   messageHandler,
+  numberChanges,
 }: WhatsAppWebhookRouterOptions): Router => {
   const router = Router({ mergeParams: true });
 
@@ -192,7 +247,6 @@ export const createWhatsAppWebhookRouter = ({
           logger.warn(
             {
               workspaceId,
-              wamid: message.wamid,
               receivedPhoneNumberId: message.phoneNumberId,
               configuredPhoneNumberId: config.config.phone_number_id,
             },
@@ -209,8 +263,9 @@ export const createWhatsAppWebhookRouter = ({
           payload: message.payload,
         });
         if (!inserted) {
-          // Named by the message id: the visitor's WhatsApp id is their phone number.
-          logger.info({ workspaceId, wamid: message.wamid }, "WhatsApp duplicate webhook skipped");
+          // Named by the log row: a WhatsApp message id encodes the sender's phone number.
+          const existing = await persistence.findMessageLogByWamid(message.wamid);
+          logger.info({ workspaceId, messageLogId: existing?.id }, "WhatsApp duplicate webhook skipped");
           continue;
         }
 
@@ -219,11 +274,32 @@ export const createWhatsAppWebhookRouter = ({
             logger.error(
               {
                 workspaceId: message.workspaceId,
-                wamid: message.wamid,
                 err: error,
               },
               "WhatsApp inbound message processing failed",
             );
+          });
+        });
+      }
+
+      for (const change of numberChanges ? extractNumberChanges(req.body) : []) {
+        if (change.phoneNumberId && change.phoneNumberId !== config.config.phone_number_id) {
+          continue;
+        }
+        queueMicrotask(() => {
+          void numberChanges?.forget({ workspaceId, previousNumber: change.previousNumber }).catch((error) => {
+            logger.error({ workspaceId, errorClass: errorClassOf(error) }, "WhatsApp number change could not be acted on");
+          });
+        });
+      }
+
+      for (const failed of extractFailedDeliveries(req.body as Record<string, unknown>)) {
+        if (failed.phoneNumberId && failed.phoneNumberId !== config.config.phone_number_id) {
+          continue;
+        }
+        queueMicrotask(() => {
+          void messageHandler.handleFailedStatus({ workspaceId, wamid: failed.wamid, errorCode: failed.errorCode }).catch((error) => {
+            logger.error({ workspaceId, errorClass: errorClassOf(error) }, "WhatsApp failed delivery status processing failed");
           });
         });
       }

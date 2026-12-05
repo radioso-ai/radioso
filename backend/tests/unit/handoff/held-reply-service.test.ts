@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { ConversationRecord } from "../../../src/db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../src/shared/domain/messageRecord.js";
 import type { ConversationActivityEvent } from "../../../src/modules/conversationActivity/contracts/index.js";
 import type { CustomerReplyRoute } from "../../../src/modules/customerReplyDelivery/public.js";
 import { heldReplyEventSources, heldReplyEventTarget, isHeldReplyAttentionOpen } from "../../../src/modules/handoff/heldReplies/heldReplyState.js";

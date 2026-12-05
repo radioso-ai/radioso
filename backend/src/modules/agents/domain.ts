@@ -1,10 +1,7 @@
 import { badRequest } from "../../shared/domain/errors.js";
 import { normalizeLocaleTag } from "../../shared/domain/locale.js";
 import { PUBLIC_ASSISTANT_FALLBACK_NAME } from "../../shared/domain/responseIdentity.js";
-import {
-  defaultWebsiteEmbedTheme,
-  type WebsiteEmbedThemeSettings,
-} from "../../shared/domain/websiteEmbed.js";
+import { defaultWebsiteEmbedTheme, type WebsiteEmbedThemeSettings } from "../../shared/domain/websiteEmbed.js";
 import { isKnownModelForProvider } from "../../shared/infra/llm/knownModels.js";
 import type { LlmProviderName } from "../../shared/infra/llm/providerTypes.js";
 import { stringifyUnknown } from "../../shared/text/stringifyUnknown.js";
@@ -22,6 +19,7 @@ import {
   defaultAgentMechanicsReplies,
   type AgentMechanicsReplies,
 } from "./mechanicsReplies.js";
+import { AGENT_SWITCH_DEFAULTS } from "./agentDefaults.js";
 import { normalizePrivacyNotices, type AgentPrivacyNotices } from "./privacyNotice.js";
 
 const AGENT_PROVIDER_NAMES: readonly LlmProviderName[] = [
@@ -60,14 +58,6 @@ interface ValidateAgentInputOptions {
 export const agentSurfacePositions = ["bottom-right", "bottom-left"] as const;
 export type AgentSurfacePosition = (typeof agentSurfacePositions)[number];
 
-const DEFAULT_SUGGESTED_QUESTIONS_ENABLED = true;
-const DEFAULT_ASSISTANT_LINK_UTM_ENABLED = true;
-const DEFAULT_CITATION_DISPLAY_ENABLED = true;
-// Contact requests are opt-in per assistant — off until an operator enables the
-// capability in the assistant's Skills settings.
-const DEFAULT_CONTACT_REQUESTS_ENABLED = false;
-const DEFAULT_WEBHOOK_EXPORTS_ENABLED = false;
-const DEFAULT_HANDOFF_ON_RETRIEVAL_MISS = false;
 const MAX_CONTACT_REQUEST_RECIPIENT_EMAILS = 5;
 const DEFAULT_AGENT_SURFACE_POSITION: AgentSurfacePosition = "bottom-right";
 const MAX_EMBED_COPY_LOCALES = 10;
@@ -102,62 +92,12 @@ export const DEFAULT_CONTACT_REQUEST_DELIVERY: AgentContactRequestDelivery = {
  * predicate to cover every available contact capability is tracked as a
  * follow-up.
  *
- * Pass the *effective* delivery from {@link resolveEffectiveContactDelivery} so
+ * Pass the *effective* delivery from `resolveEffectiveContactDelivery` (contactHumanSkill.ts) so
  * the gate matches the source dispatch sends to, not just the legacy field.
  */
 export const hasConfiguredContactDestination = (
   delivery: AgentContactRequestDelivery,
 ): boolean => delivery.recipientEmails.length > 0 || delivery.webhook !== null;
-
-/** Minimal view of a `contact_human` notify skill needed to resolve its delivery. */
-interface ContactNotifySkillView {
-  kind: string;
-  enabled?: boolean;
-  config?: Record<string, unknown>;
-}
-
-/**
- * Parses the delivery target carried on a `contact_human` notify skill
- * (`config.delivery`). Returns null when the skill has no delivery object, which
- * signals that the legacy agent-level delivery should be consulted instead. This
- * is the single reader shared with dispatch's contact delivery resolver so the
- * activation gate and the actual send cannot drift apart.
- */
-export const readNotifyContactDelivery = (
-  config?: Record<string, unknown>,
-): AgentContactRequestDelivery | null => {
-  const delivery = config?.delivery;
-  if (!delivery || typeof delivery !== "object" || Array.isArray(delivery)) {
-    return null;
-  }
-  const record = delivery as { recipientEmails?: unknown; webhook?: unknown };
-  const recipientEmails = Array.isArray(record.recipientEmails)
-    ? record.recipientEmails.filter((email): email is string => typeof email === "string")
-    : [];
-  const webhook =
-    record.webhook && typeof record.webhook === "object" && !Array.isArray(record.webhook)
-    && typeof (record.webhook as { url?: unknown }).url === "string"
-      ? { url: (record.webhook as { url: string }).url }
-      : null;
-  return { recipientEmails, webhook };
-};
-
-/**
- * The effective contact delivery for an agent, mirroring dispatch precedence: an
- * enabled `contact_human` notify skill that carries its own `config.delivery` is
- * authoritative; otherwise the legacy agent-level `contactRequestDelivery`
- * applies. The workspace-owner fallback is not folded in — callers decide whether
- * an explicit destination exists via {@link hasConfiguredContactDestination}.
- */
-export const resolveEffectiveContactDelivery = (
-  notifySkill: ContactNotifySkillView | null | undefined,
-  legacyDelivery: AgentContactRequestDelivery,
-): AgentContactRequestDelivery => {
-  if (notifySkill?.kind !== "notify" || !notifySkill.enabled) {
-    return legacyDelivery;
-  }
-  return readNotifyContactDelivery(notifySkill.config) ?? legacyDelivery;
-};
 
 export interface AgentBehaviorSettings {
   customInstruction: string;
@@ -175,6 +115,11 @@ export interface AgentBehaviorSettings {
   webhookExportsEnabled: boolean;
   // Whether a structured retrieval no-context outcome should request human ownership.
   handoffOnRetrievalMiss?: boolean;
+  // Whether visitors and API callers may attach photos to a message, which the agent's chat model
+  // reads at upload. Takes effect only when that model reads images.
+  visitorImagesEnabled?: boolean;
+  // Whether the agent's replies may carry cards (reply blocks), such as the pictures of the documents an answer draws on.
+  replyCardsEnabled?: boolean;
   contactRequestDelivery: AgentContactRequestDelivery;
   retrievalEnabled: boolean;
   logo: AgentLogo | null;
@@ -911,12 +856,14 @@ export const validateAgentInput = (
     name: normalizeText(input.name ?? "Agent", "name", 200),
     internalName: normalizeText(input.internalName ?? "", "internalName", 200),
     customInstruction: normalizeLongText(input.customInstruction, "customInstruction", 2000),
-    suggestedQuestionsEnabled: input.suggestedQuestionsEnabled ?? DEFAULT_SUGGESTED_QUESTIONS_ENABLED,
-    assistantLinkUtmEnabled: input.assistantLinkUtmEnabled ?? DEFAULT_ASSISTANT_LINK_UTM_ENABLED,
-    citationDisplayEnabled: input.citationDisplayEnabled ?? DEFAULT_CITATION_DISPLAY_ENABLED,
-    contactRequestsEnabled: input.contactRequestsEnabled ?? DEFAULT_CONTACT_REQUESTS_ENABLED,
-    webhookExportsEnabled: input.webhookExportsEnabled ?? DEFAULT_WEBHOOK_EXPORTS_ENABLED,
-    handoffOnRetrievalMiss: input.handoffOnRetrievalMiss ?? DEFAULT_HANDOFF_ON_RETRIEVAL_MISS,
+    suggestedQuestionsEnabled: input.suggestedQuestionsEnabled ?? AGENT_SWITCH_DEFAULTS.suggestedQuestionsEnabled,
+    assistantLinkUtmEnabled: input.assistantLinkUtmEnabled ?? AGENT_SWITCH_DEFAULTS.assistantLinkUtmEnabled,
+    citationDisplayEnabled: input.citationDisplayEnabled ?? AGENT_SWITCH_DEFAULTS.citationDisplayEnabled,
+    contactRequestsEnabled: input.contactRequestsEnabled ?? AGENT_SWITCH_DEFAULTS.contactRequestsEnabled,
+    webhookExportsEnabled: input.webhookExportsEnabled ?? AGENT_SWITCH_DEFAULTS.webhookExportsEnabled,
+    handoffOnRetrievalMiss: input.handoffOnRetrievalMiss ?? AGENT_SWITCH_DEFAULTS.handoffOnRetrievalMiss,
+    visitorImagesEnabled: input.visitorImagesEnabled ?? AGENT_SWITCH_DEFAULTS.visitorImagesEnabled,
+    replyCardsEnabled: input.replyCardsEnabled ?? AGENT_SWITCH_DEFAULTS.replyCardsEnabled,
     contactRequestDelivery: normalizeContactRequestDelivery(input.contactRequestDelivery),
     retrievalEnabled: input.retrievalEnabled ?? true,
     sourceScope: normalizeSourceScope(input.sourceScope),

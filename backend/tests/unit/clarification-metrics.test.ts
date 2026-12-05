@@ -63,6 +63,13 @@ describe("clarification metrics", () => {
     expect(clarificationDecisionMetric("suppressed", "page_capture")).toEqual({ decision: "suppressed", reason: "page_capture" });
   });
 
+  it("counts a turn answered over every document because the closest match is no reading as not clarified", () => {
+    expect(clarificationDecisionMetric("none", "closest_match_outside_readings")).toEqual({
+      decision: "not_clarified",
+      reason: "closest_match_outside_readings",
+    });
+  });
+
   it("keeps ask-rate derivable and free of content", () => {
     const registry = new MetricsRegistry();
 

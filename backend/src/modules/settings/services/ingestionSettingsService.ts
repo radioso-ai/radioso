@@ -35,7 +35,7 @@ interface IngestionSettingsSnapshot {
 
 const ingestionProposalFields = [
   "chunkingStrategy", "fixedWindowChunkSize", "fixedWindowChunkOverlap", "structuredMinChunkSize",
-  "structuredMaxChunkSize", "documentEnrichmentEnabled", "manualDocumentEnrichmentOverride",
+  "structuredMaxChunkSize", "documentEnrichmentEnabled", "pdfPageReadingEnabled", "manualDocumentEnrichmentOverride",
 ] as const;
 const ingestionProposalSurface = (settings: IngestionSettingsRecord): Record<string, unknown> => ({
   chunkingStrategy: settings.chunkingStrategy,
@@ -44,6 +44,7 @@ const ingestionProposalSurface = (settings: IngestionSettingsRecord): Record<str
   structuredMinChunkSize: settings.structuredMinChunkSize,
   structuredMaxChunkSize: settings.structuredMaxChunkSize,
   ...(settings.documentEnrichmentEnabled !== undefined ? { documentEnrichmentEnabled: settings.documentEnrichmentEnabled } : {}),
+  ...(settings.pdfPageReadingEnabled !== undefined ? { pdfPageReadingEnabled: settings.pdfPageReadingEnabled } : {}),
   ...(settings.manualDocumentEnrichmentOverride !== undefined ? { manualDocumentEnrichmentOverride: settings.manualDocumentEnrichmentOverride } : {}),
 });
 

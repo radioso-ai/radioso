@@ -2,9 +2,20 @@ import type { Kysely, RawBuilder } from "kysely";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 
 import type { AppLogger } from "../observability/logger.js";
+import { markConnectFailure } from "./databaseConnectionFailure.js";
 import { createKyselyDatabase } from "./kysely/kyselyDatabase.js";
 import type { DB } from "./kysely/schema.js";
 import { sessionAdvisoryUnlock, trySessionAdvisoryLock } from "./kysely/sqlHelpers.js";
+
+/**
+ * How long a connection may sit idle inside an open transaction before Postgres ends it. A write
+ * transaction holds back the workspace event log's snapshot horizon for every workspace while it is
+ * open, so one left open by a stalled process must not stay open for long. Five minutes sits well
+ * above the longest legitimate idle-in-transaction wait, a decision resolution whose resumed routine
+ * turn calls the model inside the decision's transaction; one that waits longer fails and leaves
+ * the decision pending, to be resolved again.
+ */
+const IDLE_IN_TRANSACTION_TIMEOUT_MS = 5 * 60 * 1_000;
 
 interface DatabaseOptions {
   poolMax?: number;
@@ -40,18 +51,52 @@ const describeIdleConnectionLoss = (error: Error, applicationName?: string): Idl
   };
 };
 
+type ConnectCallback = (error: Error | undefined, client: PoolClient | undefined, done: (release?: unknown) => void) => void;
+
+/**
+ * The pool `Database` owns. Every borrowed connection comes through `connect`, including the ones
+ * `pool.query` and Kysely borrow, so a failure here is a connection that could not be had, never a
+ * statement that failed. It is marked as such for `classifyDatabaseConnectionFailure`.
+ */
+class DatabasePool extends Pool {
+  override connect(): Promise<PoolClient>;
+  override connect(callback: ConnectCallback): void;
+  override connect(callback?: ConnectCallback): Promise<PoolClient> | undefined {
+    if (callback) {
+      super.connect((error, client, done) => callback(markConnectFailure(error), client, done));
+      return undefined;
+    }
+    return this.connectMarked();
+  }
+
+  private async connectMarked(): Promise<PoolClient> {
+    try {
+      return await super.connect();
+    } catch (error) {
+      markConnectFailure(error);
+      throw error;
+    }
+  }
+}
+
 export class Database {
   readonly pool: Pool;
   #kysely?: Kysely<DB>;
+  // Optional so the structural Database doubles in the integration tests still type-check.
+  readonly #logger?: DatabaseOptions["logger"] | undefined;
+  readonly #applicationName?: string | undefined;
 
   constructor(connectionString: string, options: DatabaseOptions = {}) {
-    this.pool = new Pool({
+    this.#logger = options.logger;
+    this.#applicationName = options.applicationName;
+    this.pool = new DatabasePool({
       connectionString,
       max: options.poolMax,
       idleTimeoutMillis: options.idleTimeoutMs,
       connectionTimeoutMillis: options.connectionTimeoutMs,
       lock_timeout: options.lockTimeoutMs,
       statement_timeout: options.statementTimeoutMs,
+      idle_in_transaction_session_timeout: IDLE_IN_TRANSACTION_TIMEOUT_MS,
       query_timeout: options.queryTimeoutMs,
       application_name: options.applicationName,
       keepAlive: true,
@@ -84,6 +129,7 @@ export class Database {
     });
     this.pool.on("release", (_error, client) => {
       client.removeListener("error", onCheckedOutClientError);
+      discardUnsettledClient(client, options);
     });
   }
 
@@ -133,7 +179,14 @@ export class Database {
       await client.query("COMMIT");
       return value;
     } catch (error) {
-      await client.query("ROLLBACK");
+      // A failed ROLLBACK must not replace the error that caused it; the release guard in the
+      // constructor discards the connection it leaves inside the transaction.
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        this.#logger?.warn(
+          { applicationName: this.#applicationName, ...errorIdentity(rollbackError) },
+          "database_rollback_failed",
+        );
+      });
       throw error;
     } finally {
       client.release();
@@ -144,6 +197,41 @@ export class Database {
     await this.pool.end();
   }
 }
+
+/** The name and SQLSTATE of a failure, never its message, which can carry statement text. */
+const errorIdentity = (error: unknown): { errorName: string; code?: string } => {
+  const code = typeof error === "object" && error !== null && "code" in error ? (error as { code?: unknown }).code : undefined;
+  return {
+    errorName: error instanceof Error ? error.name : "unknown",
+    ...(typeof code === "string" ? { code } : {}),
+  };
+};
+
+/** `pg` keeps `readyForQuery` false while a statement it sent is still running on the server. */
+type ReleasedClient = PoolClient & { readyForQuery?: boolean };
+
+/**
+ * Ends a client that is released before its connection has settled, instead of letting the pool
+ * hand it to the next borrower. `query_timeout` is a client-side timer: it can fire while the
+ * statement still runs on the server, and `pg` then drops a queued ROLLBACK unsent when that
+ * query's own timer fires. A client released inside a transaction fails every later borrower with
+ * 25P02, on any route. A client released with a statement still in flight makes the next borrower
+ * queue behind it, or run inside a transaction whose BEGIN only lands after the release. Ending it
+ * here works because pg-pool emits "release" before it decides whether to keep the client, and it
+ * does not keep one that is ending; the integration test pins that ordering.
+ */
+const discardUnsettledClient = (client: PoolClient, options: Pick<DatabaseOptions, "logger" | "applicationName">): void => {
+  const transactionStatus = client.getTransactionStatus();
+  const statementInFlight = (client as ReleasedClient).readyForQuery === false;
+  if (transactionStatus !== "T" && transactionStatus !== "E" && !statementInFlight) {
+    return;
+  }
+  options.logger?.warn(
+    { applicationName: options.applicationName, transactionStatus, statementInFlight },
+    "database_connection_discarded_on_release",
+  );
+  void client.end().catch(() => undefined);
+};
 
 /** pg-pool closes a client released with an error instead of pooling it. */
 const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)));

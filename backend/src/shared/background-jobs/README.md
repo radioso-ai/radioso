@@ -207,6 +207,9 @@ rather than discovering in an incident:
   store has no distinct row state for it and just completes the job as usual.
   A store backing a table with its own terminal "skipped" state (the action
   outbox's `routine_action_requests.status`) records it there instead.
+  `{ skipped: "reason", partial: true }` means some of the work was delivered and
+  the rest left out by design: the run counts as `completed`, and the action
+  outbox records `partially_dispatched` with the reason.
 
 ## Time Budget
 
@@ -259,8 +262,10 @@ each tick runs up to ten jobs, each under its own deadline.
 
 3. Export a handler factory from the module's composition entry point,
    `backgroundJobHandler(MY_JOB, (payload, { signal }) => service.run(payload, { signal }))`,
-   and add it to the handler list `backend/src/app/server/dependencies.ts`
-   passes to `backgroundJobs.createRuntime`. The runtime refuses two handlers
+   and add it to the handler list: an input field and a list entry in
+   `backend/src/app/composition/backgroundJobHandlers.ts`, and the matching
+   argument where `backend/src/app/server/dependencies.ts` calls it and
+   passes the list to `backgroundJobs.createRuntime`. The runtime refuses two handlers
    for one kind, and a worker claims only kinds it has handlers for. Let a
    failure the job should retry reject; resolve with nothing when the work is
    done, or `{ skipped: "reason" }` when it ran but a configured transport

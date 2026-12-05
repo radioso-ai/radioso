@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../shared/domain/messageRecord.js";
 import type { ModelCallUsageContext } from "../../shared/domain/modelCallUsageContext.js";
 import type { ReferenceTimeZone } from "../../shared/domain/referenceTimeZone.js";
 import type { AgenticRetrievalToolFactory } from "./services/agenticRetrievalRunner.js";
@@ -36,6 +36,7 @@ export type {
 export type {
   RetrievalSourceScope,
 } from "./domain/retrievalSourceFilter.js";
+export { REWRITE_TURN_KINDS } from "./domain/retrievalPipelineTypes.js";
 export * from "./copilotPrimitiveRegistry.js";
 export { resolveAgentRetrievalScope } from "./domain/agentRetrievalScope.js";
 export type { AgentRetrievalScopePort } from "./domain/agentRetrievalScope.js";
@@ -80,7 +81,10 @@ export {
   MetadataRuleFieldReferenceService,
   type MetadataRuleFieldReferencePort,
 } from "./services/metadataRuleFieldReferenceService.js";
-export { resolveContextSourceUrl } from "./services/contextSourceUrl.js";
+export { resolveContextSourceUrl } from "./domain/contextSourceUrl.js";
+export { EvidenceImageAttacher } from "./services/evidenceImageAttacher.js";
+export type { EvidenceContext, EvidenceImage, EvidenceItemImages } from "./domain/evidenceImages.js";
+export { isSiteBanner, SHARED_DOCUMENT_COUNT_LIMIT } from "./domain/evidenceImages.js";
 export { SharedAnswerInstructionBuilder } from "./services/sharedAnswerInstructionBuilder.js";
 export type { RetrievalDefaultsProvider } from "./domain/retrievalDefaultsProvider.js";
 export type { SkillSettingsResolver } from "./services/retrievalContextStage.js";
@@ -112,6 +116,11 @@ export {
   deriveChunkSection,
   deriveDocumentSubject,
 } from "./services/subjectIdentityService.js";
+export {
+  documentAttributeCharsForChunk,
+  extractLeadingDocumentAttributes,
+  withDocumentAttributes,
+} from "./domain/documentAttributes.js";
 export { documentScopeFromClarificationCandidate } from "./services/senseGroupingService.js";
 export {
   evaluateRetrievalSenseClarification,
@@ -134,6 +143,13 @@ export interface RetrievalPipelineRequest {
   responseBehavior?: RetrievalResponseBehavior;
   responseLanguagePolicy?: ResponseLanguagePolicy;
   responseLanguage?: string;
+  /** The caller hears the answer rather than reads it, so it is laid out for speech. */
+  spokenReply?: boolean;
+  /**
+   * Whether the reader's channel draws Markdown tables. False where it shows a table's pipes as
+   * text, and a procedure then gives its table rows as lines. Drawn when absent.
+   */
+  markdownTables?: boolean;
   metadataFilter?: Record<string, unknown>;
   documentScope?: string[];
   sourceScope?: RetrievalSourceScope;
@@ -190,6 +206,7 @@ export type { RetrievalPipelinePort } from "./services/retrievalPipelineService.
 export type { AgenticRetrievalToolFactory } from "./services/agenticRetrievalRunner.js";
 export {
   RetrieveRoutineSkillResolver,
+  retrieveSkillRuntime,
   type RetrieveRoutineSkillRecord,
 } from "./services/retrieveRoutineSkillResolver.js";
 // Snippet building for chunk previews in skill-provider wiring; exposed here so

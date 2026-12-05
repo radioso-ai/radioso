@@ -3,6 +3,11 @@ export {
   AmqpDocumentJobDispatcher,
 } from "./infra/amqpDocumentJobQueue.js";
 export { ChunkRepository } from "./infra/chunkRepository.js";
+export { DocumentImageRepository } from "./infra/documentImageRepository.js";
+export { encodeDocumentImage, fetchDocumentImage } from "./infra/documentImageCodec.js";
+export { DocumentImageCaptureQueue, type DocumentImageCandidatesPort } from "./services/documentImageCaptureQueue.js";
+export { DocumentImageCaptureService } from "./services/documentImageCaptureService.js";
+export { UploadedFileImages, type UploadedDocumentFile } from "./services/uploadedFileImages.js";
 export { CloudTasksDocumentJobDispatcher } from "./infra/cloudTasksDocumentJobDispatcher.js";
 export {
   type DocumentJobDispatcherPort,
@@ -32,11 +37,14 @@ export {
   type EmbeddingCoverageReconciliationPort,
 } from "./services/documentIngestionService.js";
 export { DocumentProcessingService } from "./services/documentProcessingService.js";
+export { DocumentViewService } from "./services/documentViewService.js";
+export { DocumentPageReadingStage, type DocumentPageReadingStagePort } from "./services/documentPageReadingStage.js";
+export { DocumentPageReadingRepository } from "./infra/documentPageReadingRepository.js";
 export {
   EmbeddingProfileJobService,
   type EmbeddingProfileTerminalFailurePort,
 } from "./services/embeddingProfileJobService.js";
-export { DocumentProcessingWorker } from "./services/documentProcessingWorker.js";
+export { DocumentProcessingWorker, type DocumentImageCaptureStage } from "./services/documentProcessingWorker.js";
 export { DocumentSearchHistoryService } from "./services/documentSearchHistoryService.js";
 export { DocumentSearchService } from "./services/documentSearchService.js";
 export { DocumentSourceReprocessService } from "./services/documentSourceReprocessService.js";

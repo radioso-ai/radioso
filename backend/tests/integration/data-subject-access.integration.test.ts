@@ -10,6 +10,7 @@ import { createPostgresDataSubjectReadUnitOfWork } from "../../src/app/compositi
 import { AccountRepository } from "../../src/db/repositories/accountRepository.js";
 import { AuditEventRepository } from "../../src/db/repositories/auditEventRepository.js";
 import { PersonalCredentialLifecycleRepository } from "../../src/db/repositories/personalCredentialLifecycleRepository.js";
+import { RoutineConsentRepository } from "../../src/db/repositories/routineConsentRepository.js";
 import { WorkspaceRepository } from "../../src/db/repositories/workspaceRepository.js";
 import { ConversationErasureService, DataSubjectAccessService } from "../../src/modules/privacy/public.js";
 import type { DataSubjectIdentity } from "../../src/shared/domain/dataSubjectAccess.js";
@@ -17,6 +18,17 @@ import { Database } from "../../src/shared/infra/database.js";
 import { runAllTestMigrations } from "../support/databaseMigrations.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
+
+/** A reply block an assistant message stored: the export carries what it showed. */
+const CLINIC_CARDS = {
+  type: "item_list",
+  id: "b1",
+  layout: "list",
+  selection: "none",
+  caption: "Open slots",
+  origin: { kind: "skill_result", skillName: "find_slots" },
+  items: [{ key: "/slots/0", title: "Tuesday 10:00", description: "Physiotherapy", actions: [{ type: "open", url: "https://clinic.example/slots/tue-10" }] }],
+};
 const { describeIntegration, integrationDatabaseUrl } = await resolveIntegrationDatabase();
 
 /** The address Jane writes from, which is also the customer id the host verifies her by on the website. */
@@ -128,10 +140,10 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
       await database.query("UPDATE visitors SET conversation_count = conversation_count + 1 WHERE id = $1", [input.visitorId]);
     }
     await database.query(
-      `INSERT INTO messages (id, conversation_id, workspace_id, role, content, created_at) VALUES
-         ($1, $3, $4, 'user', $5, now() - interval '1 minute'),
-         ($2, $3, $4, 'assistant', 'Let me check that for you.', now())`,
-      [randomUUID(), randomUUID(), conversationId, t.workspaceId, input.text],
+      `INSERT INTO messages (id, conversation_id, workspace_id, role, content, metadata_json, created_at) VALUES
+         ($1, $3, $4, 'user', $5, '{}'::jsonb, now() - interval '1 minute'),
+         ($2, $3, $4, 'assistant', 'Let me check that for you.', $6::jsonb, now())`,
+      [randomUUID(), randomUUID(), conversationId, t.workspaceId, input.text, JSON.stringify({ blocks: [CLINIC_CARDS] })],
     );
     return conversationId;
   };
@@ -188,6 +200,29 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
       "INSERT INTO routine_states (session_id, routine_id, variables, status) VALUES ($1, 'booking', $2::jsonb, 'completed')",
       [webConversationId, JSON.stringify({ injury: "knee", phone: "+372 5555 0000" })],
     );
+    await database.query(
+      `INSERT INTO a2a_tasks (id, workspace_id, conversation_id, context_token, state, reason, state_at)
+       VALUES ($1, $2, $3, 'sealed-context', 'completed', 'routine_completed', now())`,
+      [`task${randomUUID().replaceAll("-", "")}`, t.workspaceId, webConversationId],
+    );
+    const consents = new RoutineConsentRepository(database.kysely);
+    const wording = { locale: "en", body: "We ask about injuries to place you in the right class.", agreeLabel: "I agree", declineLabel: "No thanks" };
+    await consents.insertRecord({
+      workspaceId: t.workspaceId,
+      agentId: t.agentId,
+      conversationId: webConversationId,
+      visitorId: visitor.id,
+      routineId: "booking",
+      consentKey: "health",
+      slotKeys: ["injury"],
+      wordingVersionId: await consents.upsertWordingVersion({ workspaceId: t.workspaceId, wording }),
+      locale: "en",
+      decision: "granted",
+      method: "button",
+      defaulted: false,
+      channel: "web",
+      decisionMessageId: null,
+    });
     const queueAction = (type: string, payload: Record<string, unknown>) => database.query(
       `INSERT INTO routine_action_requests (type, payload, workspace_id, conversation_id, status)
        VALUES ($1, $2::jsonb, $3, $4, 'dispatched')`,
@@ -210,8 +245,9 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
     await database.query(
       `INSERT INTO context_variable_values (workspace_id, variable_id, scope_type, scope_id, data) VALUES
          ($1, $2, 'session', $3, '{"items": ["yoga mat"]}'::jsonb),
-         ($1, $2, 'customer', $4, '{"items": ["membership"]}'::jsonb)`,
-      [t.workspaceId, t.variableId, sessionId, who.verifiedCustomerId],
+         ($1, $2, 'customer', $4, '{"items": ["membership"]}'::jsonb),
+         ($1, $2, 'conversation', $5, '{"items": ["knee brace"]}'::jsonb)`,
+      [t.workspaceId, t.variableId, sessionId, who.verifiedCustomerId, webConversationId],
     );
     const [assistantMessage] = await database.query<{ id: string }>(
       "SELECT id FROM messages WHERE conversation_id = $1 AND role = 'assistant'",
@@ -340,14 +376,19 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
       expect(document).toMatchObject({ format: "radioso.data_subject_export", formatVersion: 1, workspaceId: tenant.workspaceId });
       const { sections } = document;
       expect(Object.keys(sections).sort()).toEqual([
+        "a2a_tasks",
         "answer_feedback",
+        "consent_records",
         "context_values",
         "conversation_summaries",
         "conversations",
         "email_messages",
         "routine_actions",
         "routine_values",
+        "visitor_images",
         "visitors",
+        "whatsapp_contacts",
+        "whatsapp_messages",
       ]);
       const conversationIds = sections.conversations.map((conversation) => conversation.id);
       expect([...conversationIds].sort()).toEqual([jane.webConversationId, ...jane.emailConversationIds, jane.slackConversationId].sort());
@@ -356,12 +397,35 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
         channel: "web",
         messages: [
           expect.objectContaining({ role: "user", content: `I hurt my knee, can I still book? (${JANE})` }),
-          expect.objectContaining({ role: "assistant", content: "Let me check that for you." }),
+          expect.objectContaining({
+            role: "assistant",
+            content: "Let me check that for you.",
+            // The cards the reply showed, as the subject saw them, without the server's origin.
+            blocks: [{
+              id: "b1",
+              layout: "list",
+              caption: "Open slots",
+              items: [{ title: "Tuesday 10:00", description: "Physiotherapy", link: "https://clinic.example/slots/tue-10", imageId: null }],
+            }],
+          }),
         ],
       });
       expect(sections.visitors).toEqual([expect.objectContaining({ id: jane.visitorId, verifiedCustomerId: JANE, lastCountry: "EE" })]);
       expect(sections.routine_values).toEqual([
         expect.objectContaining({ conversationId: jane.webConversationId, routineId: "booking", status: "completed", values: { injury: "knee", phone: "+372 5555 0000" } }),
+      ]);
+      expect(sections.consent_records).toEqual([
+        expect.objectContaining({
+          conversationId: jane.webConversationId,
+          routineId: "booking",
+          consentKey: "health",
+          decision: "granted",
+          method: "button",
+          wording: { body: "We ask about injuries to place you in the right class.", agreeLabel: "I agree", declineLabel: "No thanks" },
+        }),
+      ]);
+      expect(sections.a2a_tasks).toEqual([
+        expect.objectContaining({ conversationId: jane.webConversationId, state: "completed", reason: "routine_completed" }),
       ]);
       expect(sections.routine_actions).toEqual([
         expect.objectContaining({ conversationId: jane.webConversationId, type: "completion.notify", routineId: "booking", values: { injury: "knee" } }),
@@ -382,10 +446,11 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
         expect.objectContaining({ conversationId: jane.webConversationId, summary: `Asked about booking with a knee injury (${JANE})` }),
       ]);
       expect(sections.context_values).toEqual(expect.arrayContaining([
-        expect.objectContaining({ variable: "cart", scope: "session", value: { items: ["yoga mat"] } }),
+        expect.objectContaining({ variable: "cart", scope: "session", value: { items: ["yoga mat"] }, writtenBy: "api" }),
         expect.objectContaining({ variable: "cart", scope: "customer", value: { items: ["membership"] } }),
+        expect.objectContaining({ variable: "cart", scope: "conversation", value: { items: ["knee brace"] } }),
       ]));
-      expect(sections.context_values).toHaveLength(2);
+      expect(sections.context_values).toHaveLength(3);
       expect(sections.answer_feedback).toEqual([
         expect.objectContaining({ conversationId: jane.webConversationId, value: "down", comment: "Too slow" }),
       ]);

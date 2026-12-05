@@ -1,5 +1,7 @@
 import { connectorEncryptionKeys, parseEmailChannelConfig, type Env } from "../config/env.js";
+import { ContextVariableValueEraser } from "../../db/repositories/contextVariableRepository.js";
 import { registerBuiltInConnectors } from "../../modules/connectors/plugins/index.js";
+import { workspaceEventRecorder } from "./workspaceEventLog.js";
 import { ConnectorRegistry } from "../../modules/connectors/services/public.js";
 import type { ConnectorPlugin } from "@radioso/connector-api";
 import {
@@ -69,6 +71,7 @@ import { createAnswerFeedbackApplicationModule } from "./builtIn/answerFeedbackM
 import { createWebsiteEmbedApplicationModule } from "./builtIn/websiteEmbedModule.js";
 import { createAgentWizardApplicationModule } from "./builtIn/agentWizardModule.js";
 import { createMcpConverseApplicationModule } from "./builtIn/mcpConverseModule.js";
+import { createA2aApplicationModule } from "./builtIn/a2aModule.js";
 import { createQualityApplicationModule } from "./builtIn/qualityModule.js";
 import { createAudiencePulseApplicationModule } from "./builtIn/audiencePulseModule.js";
 import { createUsageReportingApplicationModule } from "./builtIn/usageReportingModule.js";
@@ -139,6 +142,7 @@ export interface ApplicationComposition {
   chatActionSuggestionProviders: ReturnType<typeof createApplicationExtensionRegistry>["chatActionSuggestionProviders"];
   oauthProviders: ReturnType<typeof createApplicationExtensionRegistry>["oauthProviders"];
   copilotToolRegistrations: ReturnType<typeof createApplicationExtensionRegistry>["copilotToolRegistrations"];
+  copilotProposalAdapterRegistrations: ReturnType<typeof createApplicationExtensionRegistry>["copilotProposalAdapterRegistrations"];
   periodicTaskRegistrations: ReturnType<typeof createApplicationExtensionRegistry>["periodicTaskRegistrations"];
   lifecycle: ApplicationModuleCoordinator;
   modules: ApplicationModule[];
@@ -174,6 +178,7 @@ export const createDefaultApplicationComposition = (options: {
     createWebsiteEmbedApplicationModule({ widgetOrigin: options.widgetOrigin }),
     createAgentWizardApplicationModule(),
     createMcpConverseApplicationModule(),
+    createA2aApplicationModule(),
     createUsageReportingApplicationModule(),
     createQualityApplicationModule(),
     createAudiencePulseApplicationModule(),
@@ -236,6 +241,7 @@ export const createDefaultApplicationComposition = (options: {
     chatActionSuggestionProviders: registry.chatActionSuggestionProviders,
     oauthProviders: registry.oauthProviders,
     copilotToolRegistrations: registry.copilotToolRegistrations,
+    copilotProposalAdapterRegistrations: registry.copilotProposalAdapterRegistrations,
     periodicTaskRegistrations: registry.periodicTaskRegistrations,
     lifecycle: coordinator,
     modules: coordinator.registeredModules,
@@ -266,8 +272,10 @@ export const createDefaultConnectorRegistry = (
       SLACK_SIGNING_SECRET: env?.SLACK_SIGNING_SECRET,
       encryptionKey: env ? connectorEncryptionKeys(env) : undefined,
       backgroundJobs: builtIn.slackBackgroundJobs,
+      workspaceEvents: workspaceEventRecorder,
     },
     email: builtIn.email,
+    whatsapp: { personValues: (db) => new ContextVariableValueEraser(db) },
   });
   for (const connector of connectors) {
     registry.register(connector);
@@ -543,7 +551,7 @@ export const createDefaultChunkingStrategyRegistry = (
   chunkingProvider: TextChunkingProviderPort = new ChonkieChunkingProvider(clusteringEmbeddings),
 ): ChunkingStrategyRegistry =>
   new ChunkingStrategyRegistry([
-    new FixedWindowChunkingStrategy(chunkingProvider),
+    new FixedWindowChunkingStrategy(),
     new StructuredSemanticChunkingStrategy(chunkingProvider),
     new RecursiveTextChunkingStrategy(chunkingProvider),
   ]);

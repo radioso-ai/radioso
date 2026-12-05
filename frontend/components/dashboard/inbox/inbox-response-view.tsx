@@ -3,7 +3,9 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { ExternalLink } from 'lucide-react'
 
+import { operatorVisitorImages } from '@/components/chat/visitor-image-thumbnails'
 import { ChatMessageThread } from '@/components/dashboard/chat-message-thread'
+import { attributeEditingFor, ConversationAttributes } from '@/components/dashboard/conversation-attributes'
 import { HistoryDocumentDialog } from '@/components/dashboard/history/history-document-dialog'
 import {
   useHistoryDetailState,
@@ -21,6 +23,7 @@ import { Button } from '@/components/ui/button'
 import { LogoSpinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useConversationActivity } from '@/hooks/use-conversation-activity'
+import { useLiveConversationAttributes } from '@/components/dashboard/use-live-conversation-attributes'
 import { useConversationTail } from '@/hooks/use-conversation-tail'
 import { hitlApi } from '@/lib/api-hitl'
 import { useOptionalAuth } from '@/lib/auth-context'
@@ -51,6 +54,7 @@ import { DeliveryFailurePanel } from './delivery-failure-panel'
 import { EmailConversationHeader, useConversationEmailFacts } from './email-conversation-header'
 import { ConversationRecordingPlayer, ListenToRecordingButton } from './conversation-recording'
 import { HeldReplyPanel } from './held-reply-panel'
+import { withheldMessageView } from '@/lib/conversation-consents'
 import { InboxReadOnlyFooter } from './inbox-readonly-footer'
 import { InboxSituationCard } from './inbox-situation-card'
 import { useConversationOperators } from './use-conversation-operators'
@@ -93,18 +97,10 @@ interface InboxResponseViewProps {
   onItemNotFound?: () => void
   /**
    * Scrolls the thread to this message once it loads (e.g. a Usage Details
-   * "open message" deep link, or an Audience Pulse evidence handoff). Only
-   * meaningful alongside a `readonly` selection; the Needs-you lens never
-   * passes one.
+   * "open message" deep link). Only meaningful alongside a `readonly`
+   * selection; the Needs-you lens never passes one.
    */
   anchorMessageId?: string | null
-  /**
-   * True when `anchorMessageId` came from an Audience Pulse evidence handoff —
-   * lets the detail fetch fall back to the bounded evidence-anchor endpoint when
-   * the cited question has scrolled out of the conversation's normal
-   * recent-messages window (see `useHistoryDetailState`).
-   */
-  isAudiencePulseEvidence?: boolean
   /**
    * Rendered centered in this pane in place of the default "select an item"
    * prompt when nothing is selected. The Needs-you lens uses this to show its
@@ -134,7 +130,6 @@ export function InboxResponseView({
   onOpenDebugView,
   onItemNotFound,
   anchorMessageId = null,
-  isAudiencePulseEvidence = false,
   emptyPlaceholder,
 }: InboxResponseViewProps) {
   const item = selection?.source === 'item' ? selection.item : null
@@ -177,7 +172,12 @@ export function InboxResponseView({
     onItemNotFound,
     additionalConversationMessages: conversationTail.messages,
     anchorMessageId,
-    isAudiencePulseEvidence,
+  })
+
+  const { attributes, applyChange: applyAttributeChange } = useLiveConversationAttributes({
+    conversationId,
+    loaded: conversationDetail?.attributes,
+    tail: conversationTail,
   })
 
   // The freshest ownership the pane has seen: the detail fetch loads once (then
@@ -305,7 +305,11 @@ export function InboxResponseView({
     [effectiveItem, pendingDecisions],
   )
 
-  const renderedMessages = effectiveConversationMessages.map((message) =>
+  const visitorImages = useMemo(
+    () => (conversationId ? operatorVisitorImages(workspaceId, conversationId) : undefined),
+    [workspaceId, conversationId],
+  )
+  const renderedMessages = effectiveConversationMessages.map(withheldMessageView).map((message) =>
     message.role === 'assistant' ? { ...message, persistedAssistantMessageId: message.id } : message)
   // A reply, a released draft and a resend all wait until the conversation's channel is known, and
   // an email one until a successful read of its mailbox says it can send: unknown or stale facts
@@ -458,6 +462,7 @@ export function InboxResponseView({
                 firstVisitorMessage={findFirstVisitorMessage(effectiveConversationMessages)}
               />
             ) : null}
+            <ConversationAttributes attributes={attributes} editing={attributeEditingFor(conversationDetail, applyAttributeChange)} />
             {effectiveItem?.type === 'approval' && !effectiveItem.heldReplyId ? (
               approvalDecision ? (
                 <ApprovalDecisionPanel
@@ -482,6 +487,7 @@ export function InboxResponseView({
               audience="operator"
               activity={activity}
               hasOlderMessages={conversationDetail?.hasOlderMessages ?? false}
+              visitorImages={visitorImages}
             />
           </div>
         )}

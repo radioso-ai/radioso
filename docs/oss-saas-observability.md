@@ -1,7 +1,7 @@
 ---
 title: "OSS And SaaS Observability"
 description: "Vendor-neutral observability strategy separating telemetry, analytics, and error reporting via internal contracts with OSS defaults and optional SaaS exporters."
-last_updated: 2026-10-27
+last_updated: 2026-11-16
 ---
 
 # OSS And SaaS Observability
@@ -98,6 +98,10 @@ The Prometheus-style surface is intentionally small and low-cardinality:
 - `radioso_product_events_total`
 - `radioso_errors_total`
 - `radioso_abuse_control_store_fallback_total`
+- `radioso_llm_calls_in_flight`
+- `radioso_llm_call_queue_wait_ms`
+- `radioso_llm_calls_shed_total`
+- `radioso_llm_provider_pressure_total`
 
 The two HTTP metrics label a request by the route pattern it matched, such as
 `/api/v1/public/chat/:token/messages`. Requests no route matched, a 404 or a
@@ -239,11 +243,39 @@ Normalize crashes into a Radioso-owned shape before any external export:
 - service
 - request metadata
 - workspace or account identifiers
-- normalized exception type
-- message
-- stack trace
+- the error's class, and its code when it carries one in a safe shape: an
+  `AppError` code such as `service_unavailable`, an errno such as
+  `ECONNREFUSED`, or a SQLSTATE such as `25P02`
+- the class and code of each error it wraps (`causes`)
+- a message built from safe parts: the report's type followed by the error's
+  class and code, such as
+  `http.request.unhandled: AppError [service_unavailable] caused by DatabaseError [25P02]`,
+  or a message the caller wrote with `errorReportMessage`
+- the stack's frames: function, file, line and column
+- a fingerprint: the service, the report's type, and the error's class and code
 - tags
 - selected breadcrumbs
+
+An error's own message can quote a provider response, a document, a SQL
+statement, or a visitor's words, so it stays in the process. Every sink gets
+the shape above and nothing more: the audit log, metrics, the ops webhook,
+PostHog, and Sentry. The stack loses its first line, which restates the
+message. The `ErrorEvent` type holds this in place: its `message` and `stack`
+are branded types that only `errorReportMessage` and the reporting service
+build, so passing `error.message` as a report's message fails to compile. A
+value interpolated into `errorReportMessage` must be an error summary as
+`errorSummaryOf` writes it (`AppError [internal_error] caused by Error [ECONNRESET]`),
+a code, an id, or an integer below 2^31; anything else reads as `[REDACTED]`.
+
+A report's metadata is what its caller supplies. Values under sensitive keys
+such as `token` or `prompt` read as `[REDACTED]`, and an `Error` value is
+reduced to the same class, code, causes and frames. Product analytics
+properties get the same treatment.
+
+PostHog groups reports into issues by the fingerprint. A document worker tick
+that fails with `AppError [service_unavailable]` and one that fails with a
+`TypeError` are two issues, and the same failure recurring with different
+message text stays one.
 
 ### Default OSS behavior
 
@@ -273,6 +305,16 @@ not limited to the HTTP request path:
   message, an Enterprise error shaped the same way, or an unexpected exception
   answered with a generic `500`. The same `isReportableFault` rule as chat turns
   (next bullet) decides what counts: anything under 500 stays a client outcome.
+  A failure to get a database connection, by itself or as the cause an error
+  wraps, is reported under its own type instead (see
+  [`backend/src/shared/errors/databaseFailureReport.ts`](../backend/src/shared/errors/databaseFailureReport.ts)):
+  `database.unavailable` at warning level, with a bounded `reason` in its
+  metadata and its message (`Database unavailable (connect_timeout): Error caused by Error`),
+  when Postgres could not be reached, so a database restart groups apart from
+  code faults; `database.pool_exhausted` at error level when every pooled
+  connection stayed checked out, which is this process holding them rather than
+  the database being down. Unless the error carries its own status, the client
+  gets `503 service_unavailable`.
   A request whose response already started (an SSE chat turn failing
   mid-stream, or any other response that started writing its body) also gets
   exactly one report there. Each failure is reported once, even when a caller
@@ -295,17 +337,32 @@ not limited to the HTTP request path:
   marker says the client caused it (a dropped connection). Reporting never waits
   on the sink: it is fire-and-forget, so a slow exporter cannot hold up the
   turn's response. The report carries a bounded failure kind
-  (`model_unavailable`, `auth_rejected`, `rate_limited`, `provider_unavailable`,
-  or `provider_rejected`) plus the provider's HTTP status and machine code, only
-  once the failure is confirmed to be an actual LLM provider call — the OpenAI
+  (`model_unavailable`, `auth_rejected`, `rate_limited`, `quota_exhausted`,
+  `provider_unavailable`, or `provider_rejected`) plus the provider's HTTP status
+  and machine code. `quota_exhausted` means the provider account has no credit
+  left (`insufficient_quota`, `credit_balance_exhausted`): each turn fails until
+  someone adds credit. A `rate_limited` turn clears on retry. A turn its API
+  instance shed at the model call limit fails with `503 model_capacity_busy`, an
+  expected outcome that `radioso_llm_calls_shed_total` counts instead of error
+  tracking (see [Monitoring And Alerts](monitoring-alerts.md#model-provider-pressure)). The kind is set
+  only once the failure is confirmed to be an actual LLM provider call — the OpenAI
   SDK's own error types, this backend's `ProviderHttpError` for the Gemini/Claude
   adapters, or one wrapped a hop or two down a routine activation failure's
   `.cause` chain — never a database or connector error that merely looks the
   same shape. Both the report's message and the matching `chat.failed` product
   analytics event carry a fixed string naming the failure kind in place of the
   provider's own error text, which can echo back the customer's rejected prompt.
+  Any other failure is named by its class and code in both, such as `TypeError`
+  or `AppError [internal_error] caused by Error [ECONNRESET]` in the event's
+  `errorMessage`. Product analytics leave Radioso the same way error reports do,
+  so `document.ingest_failed` names its `reason` the same way. A turn that
+  failed for want of a database connection is reported the way such a request
+  is, as `database.unavailable` or `database.pool_exhausted`, with the turn's
+  workspace and conversation in its metadata.
 - **Browser errors** — posted to `/api/v1/observability/frontend-errors`
-  (`frontend.*.unhandled`).
+  (`frontend.*.unhandled`). The report keeps the browser error's class and the
+  frames of its stack and component stack. The browser's message text is left
+  out, because it can quote what a visitor typed.
 - **Process-level crashes** — every entrypoint installs
   [`installProcessErrorHandlers`](../backend/src/runtime/processErrorHandlers.ts),
   which reports `process.uncaughtException` and `process.unhandledRejection`
@@ -532,6 +589,29 @@ The browser posts sanitized error envelopes to
 `/api/v1/observability/frontend-errors`; the backend records them through the
 generic error reporting service and configured error sinks. React components do
 not import PostHog, Sentry, or any other vendor SDK.
+
+Each page paces its reports in
+[`frontend/lib/frontend-error-report-limiter.ts`](../frontend/lib/frontend-error-report-limiter.ts).
+An error with the same type, class, message and path as one the page reported
+in the last ten minutes is held back, and a page reports at most ten errors in
+any rolling minute. A script that rejects hundreds of promises at once
+therefore costs ten reports, well inside the relay's limit of 120 per client a
+minute, and an operator tab left open all day still reports an error that
+first appears in the afternoon. A repeating error shows up about once every ten
+minutes per tab. Errors held back in the browser are dropped and never counted.
+
+A page that stays open across a deploy asks the new build for chunks it no
+longer serves, and the browser raises `ChunkLoadError`. When that failure breaks
+a render, the boundary treats it as deploy skew: it reloads the page once and
+sends no report. The reload adds a `radioso_chunk_reload=<timestamp>` parameter
+to the address, so the guard keeps working in a website embed whose browser
+blocks Web Storage. A render failure on an address that carries a marker younger
+than a minute means the reload did not help, so the boundary shows its error
+fallback and reports the failure like any other. A chunk that fails in the
+background, as a window error or an unhandled rejection, leaves the page
+working, so it is reported and the page stays as the person left it. The
+decision lives in
+[`frontend/lib/chunk-load-recovery.ts`](../frontend/lib/chunk-load-recovery.ts).
 
 ## Rollout Plan
 

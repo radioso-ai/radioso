@@ -418,6 +418,19 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
     await deliver({ statuses: [{ id: encodedWamid(NUMBER), status: "failed", recipient_id: NUMBER, errors: [{ code: 131026, title: `Undeliverable to ${NUMBER}` }] }] });
     await deliver({ messages: [{ id: encodedWamid(NUMBER), from: NUMBER, timestamp: "1763632800", type: "system", system: { type: "user_changed_number", wa_id: "15550100109", body: `Ada changed from ${NUMBER}` } }] });
     await vi.waitFor(async () => expect(await personValues()).toEqual([]), { timeout: 15_000, interval: 25 });
+    // The webhook answers 200 before the delivery is processed, so the photo, the card tap and the
+    // phone-number-id mismatch log after deliver() returns. Wait for each line to exist before
+    // snapshotting, so the no-leak scan below always covers the lines it is meant to check.
+    const expectedLogLines = [
+      "WhatsApp media download finished",
+      "WhatsApp card tap answered as text: it names no card",
+      "WhatsApp webhook phone number id mismatch",
+      "WhatsApp outbound delivery completed",
+    ];
+    await vi.waitFor(() => {
+      const written = logLines.join("\n");
+      for (const line of expectedLogLines) expect(written, `the path that logs "${line}" ran`).toContain(line);
+    }, { timeout: 15_000, interval: 25 });
 
     const observed = {
       logs: logLines.join("\n"),
@@ -431,12 +444,7 @@ describeIntegration("a WhatsApp turn from Meta's webhook (Postgres, #1884)", () 
     expect(sent.map((reply) => reply.to)).toContain(NUMBER);
     expect(observed.logs).toContain("request completed");
     // Each path that once logged a message id ran.
-    for (const line of [
-      "WhatsApp media download finished",
-      "WhatsApp card tap answered as text: it names no card",
-      "WhatsApp webhook phone number id mismatch",
-      "WhatsApp outbound delivery completed",
-    ]) expect(observed.logs, `the path that logs "${line}" ran`).toContain(line);
+    for (const line of expectedLogLines) expect(observed.logs, `the path that logs "${line}" ran`).toContain(line);
     expect(observed.metrics).toMatch(/connector_person_keys_unused_total\{[^}]*reason="unreadable"[^}]*\} 1/u);
     expect(observed.metrics).toMatch(/context_value_writes_total\{[^}]*outcome="written"[^}]*\} 1/u);
     expect(observed.metrics).toMatch(/whatsapp_number_changes_total\{[^}]*outcome="forgotten"[^}]*\} 1/u);

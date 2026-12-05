@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -13,6 +14,19 @@ const reachable = async (): Promise<boolean> => {
   if (!databaseUrl) return false;
   const database = new Database(databaseUrl);
   try { await database.query("SELECT 1"); return true; } catch { return false; } finally { await database.close().catch(() => undefined); }
+};
+
+// The OS hands out a port nothing else holds right now; a fixed or random range collides with other
+// test files and CI neighbours (EADDRINUSE).
+const freePort = async (): Promise<number> => {
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const address = probe.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  probe.close();
+  await once(probe, "close");
+  return port;
 };
 
 const describeIfDatabase = await reachable() ? describe : describe.skip;
@@ -28,7 +42,7 @@ describeIfDatabase("operator authoring acceptance backend entry", () => {
     await admin.query(`CREATE DATABASE ${scratchName}`);
     const scratchUrl = new URL(databaseUrl!);
     scratchUrl.pathname = `/${scratchName}`;
-    const port = 39000 + Math.floor(Math.random() * 900);
+    const port = await freePort();
     const child = spawn(process.execPath, ["--import", "tsx", entry], {
       cwd: backendDir,
       env: {

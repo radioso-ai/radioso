@@ -673,7 +673,7 @@ export const registerAssistantPublicChatPaths = (
     },
     responses: {
       200: {
-        description: "Server-sent public conversation notifications. Events include ready and message.created.",
+        description: "Server-sent public conversation notifications: ready, message.created, and end. The server closes the stream within four minutes of opening it, after an end event that carries a retry: reconnect hint; open a new stream after that delay and read the tail on its ready.",
         content: {
           "text/event-stream": {
             schema: z.string(),

@@ -91,7 +91,8 @@ constructing ad hoc fetches.
   draft text out of the URL. `stat-tile.ts` holds the sparkline point and delta shapes the shared
   stat tile reads.
 - Embedded/public chat: `api-public-chat.ts`, `public-chat-session-handoff.ts`,
-  `public-chat-suggestion.ts` (what a clicked suggestion chip sends, and which chips a restored thread keeps), `embed-widget.ts`.
+  `public-chat-suggestion.ts` (what a clicked suggestion chip sends, and which chips a restored thread keeps), `embed-widget.ts`,
+  `public-chat-event-stream.ts` (reopens the visitor's event stream after the server ends it, while the tab is showing and the embed's panel is open).
 
 ## Tests
 

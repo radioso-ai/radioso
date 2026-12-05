@@ -346,7 +346,11 @@ export const publicChatApi = {
   async streamConversationEvents(
     token: string,
     conversationId: string,
-    handlers: { onEvent?: (event: PublicChatConversationEvent) => void } = {},
+    handlers: {
+      onEvent?: (event: PublicChatConversationEvent) => void
+      /** Each `retry:` the server sends: how long to wait before opening the next stream. */
+      onRetry?: (delayMs: number) => void
+    } = {},
     options: { signal?: AbortSignal } = {},
   ): Promise<void> {
     const response = await fetch(`${API_BASE}/public/chat/${token}/events/${conversationId}`, {
@@ -383,7 +387,10 @@ export const publicChatApi = {
       if (!rawEvent.trim()) {
         return
       }
-      const { eventName, data } = parseSseEvent(rawEvent)
+      const { eventName, data, retryMs } = parseSseEvent(rawEvent)
+      if (retryMs !== null) {
+        handlers.onRetry?.(retryMs)
+      }
       if (!data) {
         return
       }

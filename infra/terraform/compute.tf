@@ -18,6 +18,9 @@ data "google_service_account" "worker" {
 
 # --- Backend Cloud Run service ---
 
+# The template sets no `timeout`, so requests run under Cloud Run's 300 s default. The visitor
+# event stream ends itself inside that (CHAT_BEHAVIOR.streaming.visitorEventStreamLifetimeMs in
+# backend/src/shared/domain/behaviorConfig.ts); keep the two in step if either changes.
 resource "google_cloud_run_v2_service" "backend" {
   count    = var.deploy_services ? 1 : 0
   name     = "${local.resource_name_prefix}-backend"
@@ -936,6 +939,9 @@ resource "google_cloud_run_v2_service_iam_member" "mcp_public" {
 
 # --- Frontend Cloud Run service ---
 
+# The template sets no `timeout`, so requests run under Cloud Run's 300 s default. The frontend
+# proxies the visitor event stream, which the backend ends inside that
+# (CHAT_BEHAVIOR.streaming.visitorEventStreamLifetimeMs); keep the two in step if either changes.
 resource "google_cloud_run_v2_service" "frontend" {
   count    = var.deploy_services ? 1 : 0
   name     = "${local.resource_name_prefix}-frontend"

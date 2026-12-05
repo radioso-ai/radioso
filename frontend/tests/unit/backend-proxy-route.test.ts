@@ -196,6 +196,42 @@ describe('backend proxy route', () => {
     expect(upstreamSignal?.aborted).toBe(true)
   })
 
+  it("passes a visitor's event stream through as the backend ends it, retry hint and end event included", async () => {
+    vi.stubEnv('BACKEND_INTERNAL_URL', BACKEND_URL)
+    const frames = [
+      'event: ready\ndata: {"conversationId":"c-1"}\n\n',
+      ': heartbeat\n\n',
+      'event: end\nretry: 2500\ndata: {"conversationId":"c-1"}\n\n',
+    ]
+    let upstreamSignal: AbortSignal | undefined
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      upstreamSignal = init.signal ?? undefined
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const frame of frames) controller.enqueue(encoder.encode(frame))
+          controller.close()
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform' } })
+    }))
+    const { GET } = await import('@/app/backend/[...path]/route')
+    const browser = new AbortController()
+    const path = ['api', 'v1', 'public', 'chat', 'chat-token', 'events', 'c-1']
+
+    const response = await GET(new Request(`https://frontend.example.com/backend/${path.join('/')}`, { signal: browser.signal }), {
+      params: Promise.resolve({ path }),
+    })
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('text/event-stream')
+    expect(await response.text()).toBe(frames.join(''))
+
+    // A visitor who leaves mid-stream lets go of the backend's stream too.
+    browser.abort()
+    expect(upstreamSignal?.aborted).toBe(true)
+  })
+
   it('buffers proxied request bodies so backend auth failures propagate', async () => {
     vi.stubEnv('BACKEND_INTERNAL_URL', BACKEND_URL)
 

@@ -21,6 +21,7 @@ export const parseSseEvent = (rawEvent: string) => {
   const lines = normalized.split('\n')
   let eventName = 'message'
   const dataLines: string[] = []
+  let retryMs: number | null = null
 
   for (const line of lines) {
     if (line.startsWith('event:')) {
@@ -30,12 +31,20 @@ export const parseSseEvent = (rawEvent: string) => {
 
     if (line.startsWith('data:')) {
       dataLines.push(line.slice(5).trim())
+      continue
+    }
+
+    // The server's reconnect delay in milliseconds; the SSE spec ignores a value that is not all digits.
+    const retry = line.startsWith('retry:') ? line.slice(6).trim() : ''
+    if (/^\d+$/.test(retry)) {
+      retryMs = Number(retry)
     }
   }
 
   return {
     eventName,
     data: dataLines.join('\n'),
+    retryMs,
   }
 }
 

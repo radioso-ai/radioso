@@ -1,7 +1,7 @@
 ---
 title: "Enterprise usage limits"
 description: "How Enterprise Edition meters and caps indexed storage, monthly indexed content, and monthly answers or conversations per account, and enforces the caps before work begins."
-last_updated: 2026-11-22
+last_updated: 2026-12-05
 ---
 
 # Enterprise usage limits
@@ -37,7 +37,7 @@ A website source can also recrawl itself on a schedule. The plan sets how often 
 
 ## Configuring a profile
 
-Profiles are managed through the admin API. Each profile can set:
+Profiles are managed through the admin API, which takes 120 requests a minute per source. Each profile can set:
 
 - `monthlyAnswerLimit` (integer, nullable)
 - `storedDocumentLimit` (integer, nullable)

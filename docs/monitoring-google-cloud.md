@@ -1,7 +1,7 @@
 ---
 title: "Monitoring On Google Cloud"
-description: "Terraform-managed Cloud Monitoring alerting for a Radioso deployment on Google Cloud: uptime check, alert policies, log-based error, voice turn and model provider pressure metrics, and Cloud Run health probes."
-last_updated: 2026-11-16
+description: "Terraform-managed Cloud Monitoring alerting for a Radioso deployment on Google Cloud: uptime check, alert policies, log-based error, voice turn, model provider pressure and staff sign-in metrics, and Cloud Run health probes."
+last_updated: 2026-12-05
 ---
 
 # Monitoring On Google Cloud
@@ -70,6 +70,10 @@ Every policy delivers to the union of the email channels and this list.
 Both thresholds count turns per window rather than a share of all voice turns, so a busy deployment wants a higher number than a quiet one; a true ratio would need a third log metric counting every voice turn. To see the turns behind an incident, search the backend's logs for `jsonPayload.event="voice.turn"` with `jsonPayload.turnLimitReached=true` or `jsonPayload.streamAbandoned=true`. Each line carries `agentId`, `vendor`, `conversationId`, `durationMs` and `result`, never what was said. The Quality page's Voice card shows the period's turn-limit turns out of all its voice turns; see [Call numbers on the Quality page](voice-channel.md#call-numbers-on-the-quality-page). The card has no row for closed requests: they show in the logs and this alert.
 
 **Model provider pressure.** A log-based metric on the backend service counts its `event: "llm.call_pressure"` lines: one per attempt at a model call a conversation turn waits on that the provider rate-limited, refused for quota, or failed as unavailable (a call retried once after a rate limit can write two), and one per turn call an instance shed at `LLM_MAX_CONCURRENT_TURN_CALLS`. Best-effort work, such as the coverage shadow assessment, is counted by `radioso_llm_provider_pressure_total{lane="deferrable"}` and writes no line. The policy fires when more than `monitoring_model_call_pressure_threshold` (default 10) arrive in fifteen minutes. A provider that pushes back now and then stays under it; a saturated or out-of-credit provider crosses it within minutes, because turns then fail fast instead of retrying into it. Search the backend's logs for `jsonPayload.event="llm.call_pressure"` and read `jsonPayload.signal`: `provider_quota_exhausted` means the platform key has no credit left and every turn on it fails until someone adds some; `provider_rate_limited` and `provider_unavailable` mean the provider is saturated or down; `capacity_shed` means an instance reached its call limit, usually because provider latency rose. Each line carries `lane`, `provider`, `providerStatus`, `providerCode`, `retried` and `reason`, never a prompt or an answer.
+
+**Operator console sign-in failures.** A log-based metric on the backend service counts the console's one log line per refused sign-in, `event: "staff_console.sign_in"` with `outcome: "failure"`. The policy fires above 20 in fifteen minutes, which a person mistyping a password stays well under and someone guessing at staff accounts does not. Search the backend's logs for `jsonPayload.event="staff_console.sign_in"`: `reason` says why each attempt failed, and `targetStaffId` names the account when the address matched one. Lines never carry the address.
+
+**Operator console staff access changed.** This policy matches log entries directly and fires on every `event: "staff_console.privileged_change"` line in the stack's region: a staff identity created, its role or status changed, or the bootstrap command run. It watches Cloud Run jobs as well as the backend service, because the bootstrap command runs as a job. Unlike the other alerts, one match is enough; if nobody on your team made the change, disable the identity and rotate access. `eventType` says what changed, and `actorStaffId` and `targetStaffId` say who.
 
 ## Health probes
 

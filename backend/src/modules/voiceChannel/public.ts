@@ -58,7 +58,13 @@ export {
 } from "./domain.js";
 export { createElevenLabsSessionStarter } from "./adapters/elevenlabs/sessionStarter.js";
 export { ELEVENLABS_SESSION_LANGUAGES, createElevenLabsRuntimeProvisioner } from "./adapters/elevenlabs/runtimeProvisioner.js";
+export { CrossInstanceVoiceSessionSharing } from "./services/voiceSessionSharing.js";
 export { VoiceSessionRepository } from "./persistence/voiceSessionRepository.js";
+export {
+  PostgresVoiceSessionMemoryStore,
+  PostgresVoiceSessionNotices,
+  VoiceSessionMemoryRetention,
+} from "./persistence/postgresVoiceSessionMemoryStore.js";
 export { VoiceSessionEraser } from "./persistence/voiceSessionEraser.js";
 export { VoiceRecordingErasureRepository } from "./persistence/voiceRecordingErasureRepository.js";
 export { VoiceRuntimeConnectionRepository } from "./persistence/voiceRuntimeConnectionRepository.js";

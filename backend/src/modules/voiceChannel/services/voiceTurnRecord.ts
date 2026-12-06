@@ -1,4 +1,4 @@
-import type { ChatTurnHandoffReason, DeliveredReplyPart } from "../../chat/contracts/index.js";
+import type { ChatTurnHandoffReason, DeliveredReplyPart, VoiceTurnFacts } from "../../chat/contracts/index.js";
 import type { AgentVoiceSettings } from "../../agents/public.js";
 import type {
   VoiceLanguageSwitchOutcome,
@@ -7,7 +7,7 @@ import type {
   VoiceTurnLanguage,
   VoiceTurnOutcome,
 } from "../domain.js";
-import type { HeardSpeech } from "./heardSpeech.js";
+import type { HeardSpeech, ReachedSpeech } from "./heardSpeech.js";
 import type { OperatorReplySpeaker } from "./operatorReplySpeaker.js";
 import { splitCompleteSentences } from "./speechSegmenter.js";
 import type { SwitchedReply } from "./switchedTurns.js";
@@ -133,6 +133,48 @@ export const chatTurnOf = (record: VoiceTurnRecord): VoiceTurnRecord => record.s
 
 /** The record whose request spoke the answer: the follow-up's, for a switched turn it took. */
 export const speakerOf = (record: VoiceTurnRecord): VoiceTurnRecord => record.switched?.speaker ?? record;
+
+/** The speech that reached the runtime before the turn lost its caller, in order. */
+export const reachedSpeechOf = (record: VoiceTurnRecord): ReachedSpeech => ({
+  operatorReplies: record.spoken.operatorReplies.filter((piece) => piece.reached).map((piece) => piece.text),
+  bridge: record.spoken.bridge,
+  answer: record.spoken.answer.filter((piece) => piece.reached).map((piece) => piece.text),
+});
+
+/** Whether any of the turn's speech reached the runtime before the turn lost its caller. */
+export const anyReached = (record: VoiceTurnRecord): boolean =>
+  [...record.spoken.operatorReplies, ...record.spoken.answer].some((piece) => piece.reached);
+
+/**
+ * When the caller first heard the turn, from its start: the policy's first speech, timed from the
+ * switched turn's start on a follow-up that speaks a switched turn's answer. Unknown (null) on a
+ * follow-up that holds no switched turn here, which can time only its own request, and on a
+ * response that is not streamed, whose speech reaches the runtime only with the outcome.
+ */
+export const firstSpeechMsOf = (record: VoiceTurnRecord): number | null =>
+  record.languageSwitch === "unheld" || !record.streamsSpeech ? null : record.policy?.firstSpeechMs ?? null;
+
+/**
+ * The facts the turn keeps on the reply it spoke of its own, with that reply's id; null when it
+ * stored none. A replay speaks an earlier turn's reply, which keeps that turn's facts, and a turn
+ * that switched the call's language speaks nothing: its follow-up keeps the facts of its answer.
+ */
+export const turnFactsOf = (record: VoiceTurnRecord): { assistantMessageId: string; facts: VoiceTurnFacts } | null => {
+  const assistantMessageId = chatTurnOf(record).reply?.messageId;
+  if (!assistantMessageId || record.result === "replayed" || record.languageSwitch === "emitted") {
+    return null;
+  }
+  const outcome = record.switched?.reply.outcome() ?? record.outcome;
+  return {
+    assistantMessageId,
+    facts: {
+      firstSpeechMs: firstSpeechMsOf(record),
+      bridged: record.policy?.bridged ?? false,
+      turnLimitReached: record.policy?.turnLimitReached ?? false,
+      outcome: outcome?.kind ?? null,
+    },
+  };
+};
 
 export const emptyRecord = (operatorReplyClaims: OperatorReplySpeaker, streamsSpeech: boolean): VoiceTurnRecord => ({
   conversationId: null,

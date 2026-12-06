@@ -34,7 +34,7 @@ For a public link:
 }
 ```
 
-For an Enterprise website embed, call the route from an origin admitted by the website embed origin setting:
+For the website widget, call the route from an origin admitted by the website embed origin setting:
 
 ```json
 {
@@ -89,11 +89,30 @@ An Exact words greeting is delivered verbatim with no model call; its chips use 
 }
 ```
 
-The public chat request also supports `startConversation: true` for bootstrap greeting requests, `userExpectedLocale`, and `inputMetadata`.
+The public chat request also supports `startConversation: true` for bootstrap greeting requests, `userExpectedLocale`, `inputMetadata`, and `imageIds` (see [Send photos](#send-photos)).
 
 `pageContext.browserTimeZone` carries the visitor's IANA time zone, so "today" and "tomorrow" in a question mean the visitor's own day. The website embed and the hosted chat page send the browser's zone with every message. A message without one, or with a zone the server does not know, reads today in the workspace time zone (see [Settings](/api/settings#time-zone)); a value longer than 64 characters is dropped rather than failing the message.
 
 Bootstrap greetings are not saved as conversations by themselves. A `startConversation: true` response can omit `conversationId` and include `bootstrapGreetingId`. If the visitor replies, send that `bootstrapGreetingId` with the first normal message and no `conversationId`; Radioso will save the displayed greeting before the user's message. Use the `conversationId` returned by that first normal message for history and follow-up continuity.
+
+### Send photos
+
+The website widget and the public chat link attach photos for you. A page of your own does it like this: when `acceptsImages` is `true` on the session, or on the conversation list `GET /api/v1/public/chat/{token}` that a reload reads, the visitor can attach up to three photos to a message. Upload each one first, as multipart with the photo in the field `image`, and the visitor's public session in `x-radioso-public-session`:
+
+```bash
+curl -sS -X POST "https://api.radioso.ai/api/v1/public/chat/$TOKEN/images" \
+  -H "x-radioso-public-session: $PUBLIC_SESSION_TOKEN" \
+  -F "image=@farmhouse.jpg" -F "locale=it"
+# 201 {"id":"6c3e9f2a-1d4b-4b8e-9f0a-2a4c6e8b0d12","readingStatus":"read"}
+```
+
+The response comes once the agent's chat model has read the photo, so upload as soon as the visitor attaches it. Then send the ids with the message, in the order the visitor attached them; `message` may be left out:
+
+```json
+{ "message": "Something like this, near the coast", "imageIds": ["6c3e9f2a-1d4b-4b8e-9f0a-2a4c6e8b0d12"], "stream": false }
+```
+
+`GET /api/v1/public/chat/{token}/images/{imageId}` returns a photo as a JPEG to the public session that uploaded it, sent or not, with `Cache-Control: private, no-store`; fetch it with the session header and show it from a blob URL. In history, a message with photos carries `inputMetadata.imageInput`: show its `typedText` and the photos in the visitor's bubble rather than `content`, which also holds the agent's readings. Limits and error codes are in [Let visitors send photos](/guides/image-input).
 
 ### Sending a newer message while a turn is running
 
@@ -138,17 +157,20 @@ JSON error instead of an empty `204` response:
 
 A chat response can include `suggestions`. Each suggestion has `text`, a
 provider-defined `kind` string, and an optional `action`. `id` appears only on
-the authored exact-content chips described in [Bootstrap greeting
-response](#bootstrap-greeting-response); the follow-up and action chips below
-carry no `id`.
+authored chips: the exact-content chips described in [Bootstrap greeting
+response](#bootstrap-greeting-response), and the two buttons a routine shows
+with a consent. The follow-up and action chips below carry no `id`.
 
 Two kinds of chips can appear together:
 
 - **Follow-up question chips** have no `action` (or `action.kind` is
   `"ask_followup"`). They are pure text prompts: render `suggestion.text` and,
   when the visitor selects one, send it as a new user message with
-  `inputMetadata.method = "suggestion_click"` and
-  `suggestionSourceMessageId = <assistant message id>`.
+  `inputMetadata.method = "suggestion_click"`,
+  `suggestionSourceMessageId = <assistant message id>`, and, when the chip
+  has one, `suggestionId = <chip id>`. `suggestionId` goes only with
+  `suggestion_click`; any other method with it gets a `400`. An id longer
+  than 200 characters is dropped, and the click goes through without it.
 - **Action chips** carry `action.kind === "start_intent"` with an
   `intent.skillName` (and an optional `intent.intentName`). They route to a
   specific assistant skill instead of asking a follow-up question. When the
@@ -159,6 +181,15 @@ Two kinds of chips can appear together:
 
 At most one action chip is returned per assistant turn. Action chips are
 in addition to the up-to-two follow-up question chips.
+
+A routine that asks for consent before a sensitive field sends the operator's
+wording as the answer, with two chips whose ids are `agree` and `decline`.
+Send a click on one with its `suggestionId` and the `assistantMessageId` of
+that answer as `suggestionSourceMessageId`. The agent records the decision from
+the chip id, against the wording that message showed, whatever `message` says.
+A click that names an earlier consent message, or another chip id, is read as
+a typed answer from `message`, and so is any message on a conversation whose
+channel shows the consent as text (email, WhatsApp, Slack) rather than chips.
 
 Example response fragment:
 
@@ -185,6 +216,85 @@ The set of action `kind` values is open: new modules can register additional
 providers, so clients should treat `kind` as an opaque string and decide
 behavior from `action` rather than from `kind`.
 
+## Reply blocks
+
+A reply block is a structured part of a reply that your client renders itself, beside the answer text. An `item_list` block is a set of cards, each with a picture, a title and a link. Declare the blocks your client renders on every message:
+
+```json
+{
+  "message": "Which hiking books do you have?",
+  "stream": true,
+  "clientContextCapabilities": {
+    "reply.blocks": { "item_list": { "layouts": ["carousel", "grid"] } }
+  }
+}
+```
+
+A client that sends no `reply.blocks` gets the answer as text alone. `POST /api/v1/assistant/chat` takes the same declaration. Cards come only from an agent with `replyCardsEnabled` on, and only when the answer draws on documents Radioso kept pictures of; [Show picture cards in replies](/guides/reply-cards) covers the setting and which pictures are kept.
+
+A reply that carries blocks returns them in `blocks`. Each block is an `item_list` with a `caption` (its accessible label, written by the agent) and up to ten `items`. An item has a `title` and an `image` taken from the document it came from, and an `open` action with the document's address when the document has one:
+
+```json
+{
+  "type": "item_list",
+  "id": "b1",
+  "layout": "carousel",
+  "selection": "none",
+  "caption": "Three hiking books",
+  "items": [
+    {
+      "key": "3f6c2b9e-1d4a-4c8e-9b7a-2e5d8f1a6c40",
+      "title": "Hut to Hut: Ten Classic Treks",
+      "image": {
+        "src": "https://radioso.example/backend/api/v1/public/reply-images/3f6c2b9e-1d4a-4c8e-9b7a-2e5d8f1a6c40/640",
+        "srcSet": "https://radioso.example/backend/api/v1/public/reply-images/3f6c2b9e-1d4a-4c8e-9b7a-2e5d8f1a6c40/320 320w, https://radioso.example/backend/api/v1/public/reply-images/3f6c2b9e-1d4a-4c8e-9b7a-2e5d8f1a6c40/640 640w",
+        "fullSizeSrc": "https://radioso.example/backend/api/v1/public/reply-images/3f6c2b9e-1d4a-4c8e-9b7a-2e5d8f1a6c40/2048",
+        "width": 800,
+        "height": 1200,
+        "alt": ""
+      },
+      "actions": [{ "type": "open", "url": "https://shop.example/books/hut-to-hut" }]
+    }
+  ]
+}
+```
+
+The layout follows from what the items show: the main pictures of several documents, such as product covers, come as a `carousel`, and pictures from within one page as a `grid`. A layout your client did not declare reaches it as `list`, and a client that meets a layout it does not know should draw a `list` too. Render the blocks together with the reply's text, which introduces them.
+
+A card's `open` link is the item's own page, not a citation, so it stays on the card when the agent hides citations (`citationDisplayEnabled: false`).
+
+The website embed and the hosted chat page declare `item_list` with `carousel` and `grid` and draw each block under the reply's text: a carousel is a row of cards the visitor scrolls sideways, a grid is a gallery with each picture's title beneath it, and a list is a column of rows with a small picture. In the chat, a picture shown smaller than its stored size opens in a viewer, fitted to the chat, with a toggle to actual size and a link to the full-size copy. A card with an `open` link opens its page in a new tab, and the cards come back with the conversation's history, in the chat and in the dashboard's Inbox.
+
+On a stream, each block arrives as a `block` event after the last `chunk` and before `done`, carrying `conversationId`, `assistantMessageId` and the `block`; `done.blocks` repeats them. History returns the same blocks on the assistant message.
+
+Images are served by `GET /api/v1/public/reply-images/{imageId}/{width}` as WebP, at a `width` of exactly `320`, `640` or `2048` pixels. `src` is the 640 copy, the size a card shows, and `srcSet` lists the 320 and 640 copies, so a client that loads the best candidate for a card never downloads the large one. `fullSizeSrc` is the 2048 copy, for a viewer that opens the picture; a source narrower than 2048 pixels keeps its own width in it. A request for a width answers with the widest stored copy no wider than the one asked for. A picture stored before the full-size copy existed gets it when its document is processed again; a recrawl of a page whose content did not change queues no capture, so it does not. The address is the permission: it needs no session, so an `<img>` on any page can load it, and responses are `Cache-Control: private`. Take `src` and `srcSet` from the block rather than building them. The picture on a card built from a skill's records is copied the first time it is asked for, so that request can take up to 6 seconds; keep the card's frame in place while it loads. Once the document an image came from is deleted, its address answers `404`. So does a skill's picture that could not be copied, and one the server did not copy in time, which a later request may serve. An older conversation keeps the card and its link, so draw the card without its picture when the image fails to load.
+
+### Let the visitor pick a card
+
+Selection applies to cards from the agent's documents, and to the cards of a routine step that lets the visitor pick one of a skill's results ([Show a skill's results as cards](/guides/authoring-routines#show-a-skills-results-as-cards)). When the reply asks the visitor to choose, such as one of three tours to hear more about, the agent sends the block with `"selection": "single"`, and each item carries a `select` action after its `open` link. A block of a skill's records outside a routine always comes with `"selection": "none"`. Draw a **Select** button on the cards that carry `select`. When the visitor picks one, send it as the next message of the conversation, with the card's title as `message` (or its picture's `alt` when the title is empty, else its `key`):
+
+```json
+{
+  "conversationId": "c1a2b3c4-5d6e-4f70-8a9b-0c1d2e3f4a5b",
+  "message": "Lighthouse Loop",
+  "stream": true,
+  "inputMetadata": {
+    "method": "item_select",
+    "selection": {
+      "messageId": "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5",
+      "blockId": "b1",
+      "itemKey": "8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c42"
+    }
+  }
+}
+```
+
+`messageId` is the `assistantMessageId` of the reply that showed the card, `blockId` the block's `id`, and `itemKey` the item's `key`. Radioso reads the item from the block it stored on that reply, in this conversation, and stores the visitor's message as the card's own title, in the same order of fallbacks, whatever `message` says. The pick names the card's page as the subject of the next reply, which answers in the language of what the visitor wrote before, whatever language the title is in. A pick of a routine step's card fills the step's value when the routine still waits on that step and the card comes from the step's latest reply in the current run of the routine; the routine then goes on to its next step. Any other pick of a routine step's card, such as one from an older reply, changes nothing the routine holds, and the routine's current step replies.
+
+A reply is picked from once. A pick that names a reply, block or key the conversation does not have, or a block whose `selection` is `none`, answers `400 item_selection_invalid`; a pick of another card from a reply already picked from answers `409 item_already_selected`. Both store nothing and run no turn. The same card sent again runs as a retry, so a pick whose reply failed can be sent once more. Two picks of different cards sent at the same moment can both go through; the website embed and the hosted chat page send one at a time. `POST /api/v1/assistant/chat` takes the same pick.
+
+In history, the visitor's message carries `inputMetadata.selection`. Mark the card it names as picked and settle the rest of that reply's cards, so a reload shows the pick. The website embed and the hosted chat page do this: the picked card's button shows pressed, and the others are disabled. When a pick is refused, they take back the message they drew for it, and after a `409` they read history again to show the card that was picked. Its label is the `publicChatSelectItemLabel` copy key, translated in every built-in language pack, and the card's title follows it for screen readers.
+
 ## History in the anonymous flow
 
 Use `GET /api/v1/public/chat/{token}` to list conversations for the current anonymous session.
@@ -193,7 +303,9 @@ Use `GET /api/v1/public/chat/{token}/history/{conversationId}` to fetch one conv
 
 Use `GET /api/v1/public/chat/{token}/tail/{conversationId}` to read messages created after a cursor. A conversation detail response includes `tailCursor`; send that cursor to receive only later visitor, AI, or human-agent messages. If `cursor` is omitted, tail returns the newest bounded page and a cursor for the newest returned message. Public tail responses do not include operator ownership metadata.
 
-Use `GET /api/v1/public/chat/{token}/events/{conversationId}` to open a server-sent event stream for the same anonymous session. The stream emits `ready` after subscription and `message.created` when a new message is available. Browser clients that store the public session in local storage should consume this stream with `fetch`, not native `EventSource`, so they can send `x-radioso-public-session`.
+Use `GET /api/v1/public/chat/{token}/events/{conversationId}` to open a server-sent event stream for the same anonymous session. The stream emits `ready` after subscription and `message.created` when a new message is available, whichever backend instance stored it. It emits `ready` again when the instance holding the stream may have missed a message: once that instance's database listener starts listening, if the stream opened before it did, and after the listener reconnects. After a reconnect the instance spreads those `ready`s over up to five seconds. Read the tail from your cursor on every `ready` as well as on every `message.created`, and retry a tail read that fails, with backoff: the message the event announced reaches you only through that read. Browser clients that store the public session in local storage should consume this stream with `fetch`, not native `EventSource`, so they can send `x-radioso-public-session`.
+
+Each stream lasts between three and a half and four minutes, which keeps it inside the request deadline of the platform serving it. The server then sends `end`, with `data: {"conversationId": "..."}` and a `retry:` field giving the milliseconds to wait, and closes the stream. Open a new one after that delay; its `ready` sends you to the tail, so a message stored in the gap still reaches you. The hosted chat page and website embed open the new stream only while the chat is in view: the visitor's tab is showing and, in the embed, the chat panel is open. A chat out of view lets its stream run out and opens the next one when the visitor comes back to it, reading the tail on that `ready` as usual. A stream that fails to open is tried again after a wait that doubles each time, up to a minute.
 
 ## Endpoint reference
 
@@ -208,6 +320,9 @@ GET  /api/v1/public/chat/{token}/tail/{conversationId}
 GET  /api/v1/public/chat/{token}/events/{conversationId}
 GET  /api/v1/public/chat/{token}/embed-config
 GET  /api/v1/public/chat/{token}/assistant-logo
+POST /api/v1/public/chat/{token}/images
+GET  /api/v1/public/chat/{token}/images/{imageId}
+GET  /api/v1/public/reply-images/{imageId}/{width}
 POST /api/v1/public/chat/{token}/voice/sessions
 POST /api/v1/public/chat/{token}/voice/sessions/{sessionKey}/vendor-conversation
 ```
@@ -221,9 +336,14 @@ Once the vendor's client has opened the session, `POST /api/v1/public/chat/{toke
 - `403` on a website embed session usually means the origin is not admitted by the website embed origin setting.
 - `404` usually means the public token is unknown or not active.
 - `409` with `chat_turn_superseded` means a newer message replaced this turn before its reply started.
+- `400` with `item_selection_invalid` means a pick names a card the conversation's stored replies do not have; send the ids from the block as history returns it.
+- `409` with `item_already_selected` means another card was already picked from that reply; history shows which.
+- `409` with `visitor_image_unavailable` means a photo id is unknown, belongs to another session, or a message already carried it, so upload the photo again; or the agent stopped taking photos after the upload, so send the message without them.
+- `404` with `visitor_images_unavailable` on a photo upload means the agent does not take photos; `acceptsImages` on the session and on the conversation list says so before the visitor tries.
 - `503` on a public chat message means Radioso accepted the public session but could not produce a response body.
 - `429` on public chat means the optional server-side public chat rate limit has been reached.
 - If history appears empty, the browser or cookie jar is probably not preserving the HttpOnly anonymous session cookie.
+- An event stream that closes after about four minutes, right after an `end` event, is the server ending it on schedule. Reconnect after its `retry:` delay and read the tail on the new stream's `ready`.
 
 ## Read next
 

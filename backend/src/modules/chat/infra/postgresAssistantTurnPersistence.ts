@@ -5,27 +5,39 @@ import type { RoutineState } from "@radioso/conversation-contract";
 
 import { DEFAULT_ROUTINE_STATE_TTL_MS } from "../../../db/repositories/routineStateRepository.js";
 import { ConversationRepository } from "../../../db/repositories/conversationRepository.js";
-import { MessageRepository, type MessageRecord } from "../../../db/repositories/messageRepository.js";
-import type { PendingDecisionCreateInput } from "../../../db/repositories/pendingDecisionRepository.js";
+import { MessageRepository } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { ConversationOwnershipRepository } from "../../../db/repositories/conversationOwnershipRepository.js";
+import { RoutineConsentRepository } from "../../../db/repositories/routineConsentRepository.js";
 import type { ConversationActivityRecorder } from "../../conversationActivity/contracts/index.js";
 import { toJsonb, toSanitizedJsonb } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
-import {
-  actionIdempotencyKey,
-  type AssistantTurnPersistenceReceipt,
-  type AssistantTurnPersistencePort,
-  type CutReplyStore,
-  type CutReplyStoreInput,
-} from "../services/chatTurnLifecycle.js";
+import type { WorkspaceEventRecorder } from "../../../shared/domain/workspaceEventLog.js";
+import type { WorkspaceEventDeliveryWake } from "../../../shared/domain/workspaceEventSubscriptions.js";
+import type { AssistantTurnPersistenceReceipt, AssistantTurnPersistencePort } from "../services/chatTurnLifecycle.js";
+import { enqueueActions, recordTurnWorkspaceEvents, savePendingDecision } from "./turnOutboxWrites.js";
+import { saveRoutineSlotValues, turnRoutineValueWriterRef } from "./routineSlotSaveWrites.js";
+import type { CutReplyStore, CutReplyStoreInput } from "../services/cutReplyMessage.js";
 import type { CapturedRoutineTransition } from "../services/routines/deferredRoutineStore.js";
 import type { CapturedClarificationTransition } from "../services/clarification/deferredClarificationStore.js";
 import type { GroundingDiagnosticSnapshot } from "../../../shared/domain/groundingDiagnostic.js";
-import { sensitiveTurnMetadata } from "../../../shared/domain/sensitiveTranscript.js";
+import { withholdMessagesWithCopies, type MessageWithholdingScope } from "../../../shared/domain/messageWithholding.js";
+import { matchableValueTexts, SENSITIVE_SLOT_KEYS_METADATA_KEY, sensitiveTurnMetadata } from "../../../shared/domain/sensitiveTranscript.js";
+import type { RoutineConsentCommitted, RoutineConsentWritten } from "../../../shared/domain/routineConsentTurn.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
-import type { BackgroundJobQueue, BackgroundJobWakePort } from "../../../shared/background-jobs/index.js";
+import type { BackgroundJobQueue, BackgroundJobRequest, BackgroundJobWakePort } from "../../../shared/background-jobs/index.js";
+import type { ToolImageRowWriter } from "../../toolImages/contracts/index.js";
+import type { ContextValueSaver } from "../../context-variables/public.js";
 
 type CompleteAssistantTurnInput = Parameters<AssistantTurnPersistencePort["completeAssistantTurn"]>[0];
+
+/** Told, once a turn has committed, what it recorded of its routine's consents (#1544). */
+interface RoutineConsentCommitObserver {
+  committed(input: RoutineConsentCommitted): void;
+}
+
+/** A consent withdrawal's message withholding, bound to the turn's transaction (#1544). */
+type MessageWithholdingBinding = (db: Db) => MessageWithholdingScope;
 
 interface MessageRow {
   id: string;
@@ -70,35 +82,6 @@ const mapMessage = (row: MessageRow): MessageRecord => ({
       },
   createdAt: new Date(row.created_at),
 });
-
-const enqueueActions = async (
-  db: Db,
-  input: CompleteAssistantTurnInput,
-): Promise<readonly string[]> => {
-  if (!input.actions?.length) {
-    return [];
-  }
-  const insertedActionTypes: string[] = [];
-  for (const action of input.actions) {
-    const result = await sql`
-      INSERT INTO routine_action_requests (type, payload, workspace_id, account_id, conversation_id, idempotency_key, skill_name)
-      VALUES (
-        ${action.type},
-        ${toJsonb(action.payload ?? {})},
-        ${input.workspaceId},
-        ${input.accountId ?? null},
-        ${input.conversationId},
-        ${actionIdempotencyKey(input.conversationId, action.type, action.payload)},
-        ${action.skillName ?? null}
-      )
-      ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
-    `.execute(db);
-    if (Number(result.numAffectedRows ?? 0) > 0) {
-      insertedActionTypes.push(action.type);
-    }
-  }
-  return insertedActionTypes;
-};
 
 const saveRoutineState = async (
   db: Db,
@@ -147,45 +130,14 @@ const applyRoutineStateTransition = async (
   }
   if (transition.kind === "save") {
     await saveRoutineState(db, transition.state, ttlMs);
+    // A consent withdrawn while this turn ran never leaves its covered values in the state it saved
+    // (#1544). Only a routine that asks consent can hold one, so no other pays for the guard.
+    if (transition.asksConsent !== false) {
+      await new RoutineConsentRepository(db).stripWithdrawnSlots({ conversationId: transition.state.sessionId });
+    }
     return;
   }
   await sql`DELETE FROM routine_states WHERE session_id = ${transition.sessionId}`.execute(db);
-};
-
-const savePendingDecision = async (
-  db: Db,
-  input: PendingDecisionCreateInput,
-): Promise<void> => {
-  await sql`
-    INSERT INTO pending_decisions (
-        handle,
-        conversation_id,
-        session_id,
-        workspace_id,
-        agent_id,
-        routine_id,
-        step_id,
-        reason,
-        options,
-        decider_scope,
-        content_hash,
-        deadline
-      )
-      VALUES (
-        ${input.handle},
-        ${input.conversationId},
-        ${input.sessionId},
-        ${input.workspaceId},
-        ${input.agentId},
-        ${input.routineId},
-        ${input.stepId},
-        ${input.reason ?? null},
-        ${toJsonb(input.options)},
-        ${toJsonb(input.deciderScope)},
-        ${input.contentHash},
-        ${input.deadline ?? null}
-      )
-  `.execute(db);
 };
 
 const saveClarificationState = async (
@@ -254,23 +206,59 @@ const applyClarificationTransition = async (
  * Marks the visitor message of a turn whose routine holds a sensitive slot value (#1543), so every
  * copy of the transcript that leaves reads it as withheld, and drops a facet the extractor may have
  * stored from it before this turn committed (the extractor runs off the turn's path; its own write
- * refuses a marked message once this commits, see MessageFacetRepository.upsertFacet).
+ * refuses a marked message once this commits, see MessageFacetRepository.upsertFacet). The earlier
+ * messages the turn read a covered value from (#1544) gain those slots on the marker they have.
  */
-const markSensitiveVisitorMessage = async (db: Db, input: CompleteAssistantTurnInput): Promise<void> => {
+const markSensitiveVisitorMessages = async (db: Db, input: CompleteAssistantTurnInput): Promise<void> => {
   const marked = input.sensitiveVisitorMessage;
-  if (!marked) {
-    return;
+  if (marked) {
+    await sql`
+      UPDATE messages
+      SET metadata_json = metadata_json || ${toJsonb(sensitiveTurnMetadata(marked.sensitiveSlotKeys))}
+      WHERE id = ${marked.id}
+        AND workspace_id = ${input.workspaceId}
+        AND conversation_id = ${input.conversationId}
+    `.execute(db);
   }
-  await sql`
-    UPDATE messages
-    SET metadata_json = metadata_json || ${toJsonb(sensitiveTurnMetadata(marked.sensitiveSlotKeys))}
-    WHERE id = ${marked.id}
-      AND workspace_id = ${input.workspaceId}
-      AND conversation_id = ${input.conversationId}
-  `.execute(db);
-  await sql`
-    DELETE FROM message_facets WHERE message_id = ${marked.id} AND workspace_id = ${input.workspaceId}
-  `.execute(db);
+  for (const earlier of input.sensitiveEarlierMessages ?? []) {
+    await sql`
+      UPDATE messages
+      SET metadata_json = coalesce(metadata_json, '{}'::jsonb) || jsonb_build_object(${SENSITIVE_SLOT_KEYS_METADATA_KEY}::text, (
+            SELECT jsonb_agg(DISTINCT slot_key) FROM (
+              SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(metadata_json -> ${SENSITIVE_SLOT_KEYS_METADATA_KEY}::text) = 'array'
+                                                    THEN metadata_json -> ${SENSITIVE_SLOT_KEYS_METADATA_KEY}::text ELSE '[]'::jsonb END)
+              UNION SELECT unnest(${sql.val(earlier.sensitiveSlotKeys)}::text[])
+            ) AS keys(slot_key)))
+      WHERE id = ${earlier.id}
+        AND workspace_id = ${input.workspaceId}
+        AND conversation_id = ${input.conversationId}
+        AND role = 'user'
+    `.execute(db);
+  }
+  const ids = [...(marked ? [marked.id] : []), ...(input.sensitiveEarlierMessages ?? []).map((earlier) => earlier.id)];
+  if (ids.length > 0) {
+    await sql`
+      DELETE FROM message_facets WHERE message_id = ANY(${sql.val(ids)}::uuid[]) AND workspace_id = ${input.workspaceId}
+    `.execute(db);
+  }
+};
+
+/**
+ * The slots of the conversation's withdrawn consents, and the values of them this turn's routine
+ * state held, as text a message would state them in.
+ */
+const withdrawnCoverage = (
+  withdrawn: ReadonlyArray<{ routineId: string; slotKeys: readonly string[] }>,
+  transition: CapturedRoutineTransition | null | undefined,
+): { slotKeys: string[]; valueTexts: string[]; withdrawnRoutineSlots: Array<{ routineId: string; slotKeys: readonly string[] }> } => {
+  const states = transition ? [transition.kind === "save" ? transition.state : null, transition.startedFrom ?? null] : [];
+  const values = withdrawn.flatMap((record) => states.flatMap((state) =>
+    state && state.routineId === record.routineId ? record.slotKeys.map((key) => state.variables[key]) : []));
+  return {
+    slotKeys: [...new Set(withdrawn.flatMap((record) => record.slotKeys))],
+    valueTexts: matchableValueTexts(values),
+    withdrawnRoutineSlots: withdrawn.map((record) => ({ routineId: record.routineId, slotKeys: record.slotKeys })),
+  };
 };
 
 const insertAuditEvent = async (
@@ -295,6 +283,8 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
     private readonly db: Db,
     // Records the handoff a turn requests in the turn's own transaction.
     private readonly conversationActivity: ConversationActivityRecorder,
+    // Records what the turn committed that automations act on, in the turn's own transaction.
+    private readonly workspaceEvents: WorkspaceEventRecorder,
     private readonly routineStateTtlMs: number = DEFAULT_ROUTINE_STATE_TTL_MS,
     private readonly conversationOwnershipRepository = new ConversationOwnershipRepository(db),
     // Optional: when wired, a turn that enqueued routine actions (contact.send,
@@ -307,12 +297,24 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
     // Writes the background jobs a turn hands to the worker inside the turn's transaction, and
     // wakes a worker once it commits.
     private readonly backgroundJobs?: Pick<BackgroundJobQueue, "enqueueInTransaction" | "wake">,
+    // Told what a committed turn recorded of its routine's consents, for logs and metrics.
+    private readonly routineConsentObserver?: RoutineConsentCommitObserver,
+    // Withholds what the turn wrote once a consent of its conversation was withdrawn (#1544).
+    private readonly consentMessageWithholding?: MessageWithholdingBinding,
+    // Records the pictures a reply's cards show from a skill's result, with the reply.
+    private readonly toolImageRows?: ToolImageRowWriter,
+    // Asks, once the turn has committed, for the workspace's event subscriptions to be delivered:
+    // what the turn recorded, and the conversation's start, which its first turn follows.
+    private readonly eventDeliveryWake?: WorkspaceEventDeliveryWake,
+    // Saves the slot values an ending routine saves to attributes, in the turn's transaction (#1884).
+    private readonly routineValueSaves?: ContextValueSaver,
   ) {}
 
   async completeAssistantTurn(input: CompleteAssistantTurnInput): Promise<AssistantTurnPersistenceReceipt> {
     let insertedBackgroundJobs = 0;
+    let consentWritten: RoutineConsentWritten[] = [];
     const run = async (db: Db): Promise<AssistantTurnPersistenceReceipt> => {
-      const insertedActionTypes = await enqueueActions(db, input);
+      const { insertedActionTypes, contactRequests } = await enqueueActions(db, input);
       insertedBackgroundJobs = await this.enqueueBackgroundJobs(db, input);
       await applyRoutineStateTransition(db, input.routineStateTransition, this.routineStateTtlMs);
       if (input.pendingDecisionTransition) {
@@ -329,7 +331,7 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
         )
         : null;
       await applyClarificationTransition(db, input.clarificationTransition);
-      await markSensitiveVisitorMessage(db, input);
+      await markSensitiveVisitorMessages(db, input);
 
       const messageId = input.assistantMessage.id ?? randomUUID();
       const result = await sql<MessageRow>`
@@ -366,6 +368,23 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
       if (!message) {
         throw new Error("Expected inserted assistant message");
       }
+      if (input.toolImages?.length && this.toolImageRows) {
+        const captures = await this.toolImageRows.record(db, {
+          workspaceId: input.workspaceId,
+          conversationId: input.conversationId,
+          messageId,
+          sources: input.toolImages,
+        });
+        insertedBackgroundJobs += await this.enqueueJobs(db, captures, input.conversationId);
+      }
+      if (input.routineConsent) {
+        consentWritten = await new RoutineConsentRepository(db).writeTurnEvents({
+          ...input.routineConsent,
+          workspaceId: input.workspaceId,
+          conversationId: input.conversationId,
+          assistantMessageId: messageId,
+        });
+      }
       // Recorded after the reply that announced it, so the handoff dates after that reply.
       if (input.ownershipHandoff && ownershipResult?.changed) {
         await this.conversationActivity.record(db, {
@@ -395,19 +414,23 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
         UPDATE conversations SET updated_at = now() WHERE id = ${input.conversationId} AND workspace_id = ${input.workspaceId}
       `.execute(db);
 
-      await insertAuditEvent(db, input.auditEvent);
+      // Before the audit event, whose routine trace records what each save did.
+      await insertAuditEvent(db, await saveRoutineSlotValues(db, this.routineValueSaves, input));
       if (input.ownershipAuditEvent) {
         await insertAuditEvent(db, input.ownershipAuditEvent);
       }
       if (input.additionalAuditEvent) {
         await insertAuditEvent(db, input.additionalAuditEvent);
       }
+      // Before the withholding, so a value a consent withdrawal raced this turn for leaves the log too.
+      await recordTurnWorkspaceEvents(db, this.workspaceEvents, input, contactRequests);
+      const stored = await this.withholdAfterWithdrawal(db, input, message);
       // Last, inside the transaction: a turn the fence refuses rolls back whole, and one it admits
       // stays latched against a newer turn while COMMIT runs.
       input.commitFence?.();
 
       return {
-        message: mapMessage(message),
+        message: mapMessage(stored),
         committedFacts: {
           insertedActionTypes,
           decisionCreated: input.pendingDecisionTransition !== undefined && input.pendingDecisionTransition !== null,
@@ -425,30 +448,116 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
       ? await run(input.transaction)
       : await this.db.transaction().execute(async (trx) => run(trx));
 
-    await this.requestActionDrain(input.actions);
-    const queue = this.backgroundJobs;
-    if (insertedBackgroundJobs === 0 || !queue) {
+    // A transaction this method opened has committed, so the drain goes now. A supplied one commits
+    // after this returns, so its drain waits for `afterCommit`: pushed now, the Cloud Tasks round
+    // trip would hold that transaction, and its id, open.
+    const drainsAfterCommit = input.transaction !== undefined && this.requestsActionDrain(input.actions);
+    if (!input.transaction) {
+      await this.requestActionDrain(input.actions);
+    }
+    const queue = insertedBackgroundJobs > 0 ? this.backgroundJobs : undefined;
+    const consentReport = this.consentReport(input, consentWritten);
+    const eventDelivery = this.eventDeliveryWake;
+    if (!queue && !consentReport && !drainsAfterCommit && !eventDelivery) {
       return result;
     }
     // Whoever owns the transaction fires this after commit (the lifecycle for its own, the caller
     // for one it supplied). Never awaited by a turn: the queue swallows and counts a failed wake,
-    // and the worker's sweep runs a job whose wake was lost.
-    return { ...result, wakeBackgroundJobs: () => void queue.wake() };
+    // the drain logs a failed push, and the worker's sweeps run what a lost wake or push left; a
+    // lost event delivery wake waits for the delivery sweep.
+    return {
+      ...result,
+      afterCommit: () => {
+        if (queue) void queue.wake();
+        if (drainsAfterCommit) void this.requestActionDrain(input.actions);
+        consentReport?.();
+        eventDelivery?.requestDelivery(input.workspaceId);
+      },
+    };
+  }
+
+  /**
+   * A consent of the conversation withdrawn while this turn ran (#1544): the withdrawal committed
+   * first, so it never saw what the turn writes now. The turn's visitor message and reply are
+   * withheld, with their copies, the way the withdrawal withholds its own, when they are marked
+   * with a slot it covered or state a value of one the turn's routine state held. Only a turn that
+   * marks a sensitive slot or saves a routine that asks consent can carry one. Its saved state
+   * locks the routine state the withdrawal erases, so one of the two always sees the other. Returns
+   * the reply as stored.
+   */
+  private async withholdAfterWithdrawal(db: Db, input: CompleteAssistantTurnInput, reply: MessageRow): Promise<MessageRow> {
+    const transition = input.routineStateTransition;
+    const mayCarry = input.sensitiveVisitorMessage !== undefined || (transition?.kind === "save" && transition.asksConsent !== false);
+    if (!this.consentMessageWithholding || !mayCarry) {
+      return reply;
+    }
+    const withdrawn = await new RoutineConsentRepository(db).withdrawnInConversation({ conversationId: input.conversationId });
+    const latest = withdrawn.at(-1);
+    if (!latest) {
+      return reply;
+    }
+    const { messageIds } = await withholdMessagesWithCopies(this.consentMessageWithholding(db), {
+      workspaceId: input.workspaceId,
+      conversationId: input.conversationId,
+      ...withdrawnCoverage(withdrawn, transition),
+      at: latest.withdrawnAt,
+      among: [reply.id, ...(input.visitorMessageId ? [input.visitorMessageId] : [])],
+      // Only what this turn's run saved: an earlier run's values went with the withdrawal itself.
+      savedByRuns: [turnRoutineValueWriterRef(transition, input.conversationId)].filter((ref) => ref !== null),
+    });
+    if (!messageIds.includes(reply.id)) {
+      return reply;
+    }
+    const reread = await sql<MessageRow>`
+      SELECT id, conversation_id, workspace_id, role, content, metadata_json,
+        skill_name, skill_outcome, skill_status, total_latency_ms,
+        grounding_verdict, grounding_claim_count, grounding_sourced_claim_count,
+        grounding_unsourced_claim_count, grounding_invalid_source_count, created_at
+      FROM messages WHERE id = ${reply.id}
+    `.execute(db);
+    return reread.rows[0] ?? reply;
+  }
+
+  /** Reports the turn's consent events once committed; a report that fails never fails the turn. */
+  private consentReport(input: CompleteAssistantTurnInput, written: readonly RoutineConsentWritten[]): (() => void) | null {
+    const observer = this.routineConsentObserver;
+    const consent = input.routineConsent;
+    if (!observer || !consent || written.length === 0) {
+      return null;
+    }
+    const committed: RoutineConsentCommitted = {
+      workspaceId: input.workspaceId,
+      agentId: consent.agentId,
+      conversationId: input.conversationId,
+      channel: consent.channel,
+      written,
+    };
+    return () => {
+      try {
+        observer.committed(committed);
+      } catch (error) {
+        this.logger?.warn({ err: error, conversationId: input.conversationId }, "Routine consent report failed after the turn committed");
+      }
+    };
   }
 
   private async enqueueBackgroundJobs(db: Db, input: CompleteAssistantTurnInput): Promise<number> {
-    if (!input.backgroundJobs?.length) {
+    return this.enqueueJobs(db, input.backgroundJobs ?? [], input.conversationId);
+  }
+
+  private async enqueueJobs(db: Db, jobs: readonly BackgroundJobRequest[], conversationId: string): Promise<number> {
+    if (jobs.length === 0) {
       return 0;
     }
     if (!this.backgroundJobs) {
       this.logger?.warn(
-        { conversationId: input.conversationId, kinds: input.backgroundJobs.map((job) => job.kind) },
+        { conversationId, kinds: jobs.map((job) => job.kind) },
         "Turn requested background jobs but no background job queue is wired; skipped",
       );
       return 0;
     }
     let inserted = 0;
-    for (const job of input.backgroundJobs) {
+    for (const job of jobs) {
       const receipt = await this.backgroundJobs.enqueueInTransaction(db, job);
       if (receipt.inserted) {
         inserted += 1;
@@ -479,23 +588,24 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
   async storeCutReply(input: CutReplyStoreInput): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       await new MessageRepository(trx).create(input.assistantMessage);
-      await new ConversationRepository(trx).touch(input.conversationId, input.workspaceId);
+      await ConversationRepository.forExistingConversations(trx).touch(input.conversationId, input.workspaceId);
       for (const auditEvent of input.auditEvents) {
         await insertAuditEvent(trx, auditEvent);
       }
     });
   }
 
+  private requestsActionDrain(actions: CompleteAssistantTurnInput["actions"]): boolean {
+    return Boolean(actions?.length && this.actionDrainDispatcher);
+  }
+
   /**
-   * Best-effort push: never fails the turn that already committed. In the normal
-   * (self-managed transaction) path this fires strictly after commit. In the rarer
-   * externally-supplied-transaction path (HITL decision resume) it can fire a few
-   * microseconds before that outer transaction's own commit lands — accepted, since a
-   * Cloud Tasks round trip is far slower than the remaining in-process work before that
-   * commit, and any residual race is covered by the recovery sweep, not silently lost.
+   * Best-effort push: never fails the turn, and fires strictly after the turn's transaction
+   * commits (directly for a transaction this persistence opened, through `afterCommit` for one
+   * the caller supplied, such as a decision's resume). A lost push is covered by the recovery sweep.
    */
   private async requestActionDrain(actions: CompleteAssistantTurnInput["actions"]): Promise<void> {
-    if (!actions?.length || !this.actionDrainDispatcher) {
+    if (!this.requestsActionDrain(actions) || !this.actionDrainDispatcher) {
       return;
     }
     try {

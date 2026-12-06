@@ -26,6 +26,9 @@ adapter drives `WorkbenchReplayRunner.stream`, which is `run` with the answer's
 text yielded as `ChatTurnAssembly.streamPreparedByEngine` produces it. Both share
 the turn's preparation (`prepareTurn`) and settlement (`settleRoutineTurn`,
 `settleRenderedTurn`), so the result, continuation, and state commits match.
+The result's `citations` and `answerSegments` come from the same presentation
+live chat stores with the reply, routine replies included; the adapter carries
+them into the test's stored answer.
 A routine-claimed turn's reply follows the identical rule live chat applies
 (`services/routines/routineReplyFor.ts`, consulting
 `services/routines/routineReplyDelivery.ts`): a turn with no durable effect
@@ -40,7 +43,13 @@ caller, same as the non-streaming `run()` entry (eval replay, and
 continuation carries the routine into the next Test Chat turn, and the result
 carries its hand-off and operator-notice preview. The first chunk's latency
 lands on `chat_replay_stream_first_answer_chunk_latency_ms` (`route`,
-`delivery_mode`), a series apart from live chat's.
+`delivery_mode`), a series apart from live chat's. Both entries run the turn
+inside its own model-call collector, as `ChatService` does, so the replayed
+trace's summary counts and times its model calls. The answer goes out under an
+id of its own (`WorkbenchReplayResult.messageId`, also the id a consent prompt
+it shows is kept under); the trace's `message` stage names the visitor
+message's id, which is `WorkbenchReplayInput.userMessageId` when the caller
+stores the message under one (Test Chat does), and a fresh id otherwise.
 
 ## Public Surfaces
 
@@ -54,6 +63,12 @@ lands on `chat_replay_stream_first_answer_chunk_latency_ms` (`route`,
   yields (`name`, `status`, `pendingInput`), and the `RoutineInvocationReport`
   (`toolName`, `outcome`) under chat-side names; routines owns those shapes in
   `modules/routines/turnReport.ts`.
+- Stored messages are shared, not chat-owned: `MessageRecord`, the schemas of the
+  markers a reply carries (`replyInterruptionSchema`, `operatorReplySpeechSchema`) and
+  the message store port `MessageRepositoryPort`, which
+  `db/repositories/messageRepository.ts` implements, are in
+  `shared/domain/messageRecord.ts`. Retrieval, handoff (operator replies), eval and the
+  shared language and handoff-wait services read or write messages too.
 - `services/agentReplyEnvelope.ts` (exported through `contracts/`): the agent reply
   envelope core — `conversationId`, `answerCoverage`, `ownership`, `routine?`,
   `invocation?`, `traceId?` — that the MCP converse `ask` route and the REST agent
@@ -71,10 +86,28 @@ lands on `chat_replay_stream_first_answer_chunk_latency_ms` (`route`,
   many declared slots the ending routine held a value for, 0 on a retrieval miss)
   for a channel that delivers the reply in-process; the voice channel derives its
   outcome from it. It is not part of the envelope core, and `presentChatPayload`
-  and `stripPublicChatCitationArtifacts` drop it from every HTTP response.
+  and `stripPublicChatCitationArtifacts` drop it from every HTTP response. A turn
+  that reports a routine also carries `routineExecutionId`, the run `routine`
+  describes (the saved state's, or the suspended one's; none for a declined call),
+  worked out by `services/routines/routineTurnDescription.ts`. Every turn also carries
+  `requestMessageId`, the caller message it stored. Both follow the same rule as
+  `handoff`: off the envelope, dropped by both presenters.
+- `services/agentConverseService.ts` (exported through `contracts/`): the converse
+  turn behind every door that holds a converse principal (MCP `ask`, A2A). It runs on
+  the principal's `sourceChannel`, and `askAgent` returns `AgentConverseTurnResult`:
+  the `reply` a door serialises, plus facts a door keeps in-process:
+  `conversationId` (the conversation's row id, where `reply.conversationId` is the
+  caller's public session id), `routineExecutionId` (the run the reply's routine
+  names), and `requestMessageId` / `replyMessageId` (the turn's own stored messages;
+  no reply when a person owns the thread). Every fact comes from the turn itself; a
+  door that needs more after the turn reads it through its own port. Composition
+  builds it once per door with `app/composition/agentConverse.ts`.
+  `services/agentConverseAudit.ts` records each turn as `mcp_converse.ask` or
+  `a2a.ask` by channel, with `sourceChannel` in the metadata.
 - `services/agentTurnInput.ts` (exported through `contracts/`): `resolveAgentTurnInput`
   turns an agent-facing body into `{ kind: "message" }` or `{ kind: "routine_invocation" }`
-  once, before any turn state exists. The REST agent chat route calls it with the
+  once, before any turn state exists, and counts it as
+  `converse_turns_total{channel, input_kind}`. The REST agent chat route calls it with the
   revision the named conversation is pinned to; `agentConverseService.ts` calls it after
   binding the session's conversation, with that conversation's pinned revision — so
   neither transport validates a tool call on its own and both check the release the
@@ -99,6 +132,10 @@ lands on `chat_replay_stream_first_answer_chunk_latency_ms` (`route`,
   `processTurn`, which records the `routine_yield` stage without asking the routine
   again when the yield's session and input event match the turn;
   `conversationEngineChatTurn.ts` drops it from the session once `processTurn` answers.
+  When activation starts nothing because the message only asked about a routine's
+  subject, the same sink records the decline on `PreparedSession.routineDecline`, and
+  `processTurn` records it as the `routine_activation` clarification stage (`none`,
+  `information_ask`) on the answer's trace.
   The grounded, grounded-miss, direct, and skill-result composers end their prompt with
   `appendRoutineLeadBack` (`shared/infra/prompts/steeringPromptRenderer.ts`) so the reply
   closes by asking for what the pending step still needs. On an agent that hands
@@ -133,11 +170,21 @@ lands on `chat_replay_stream_first_answer_chunk_latency_ms` (`route`,
   that conversation. Chat reads none of it back; the quality stats count it, and
   the block moves no tail cursor.
 - `contracts/operatorReplySpeech.ts`: a teammate's reply on a conversation
-  whose caller hears replies (`operatorRepliesAreSpoken`: the voice channel
+  whose caller hears replies (`repliesAreSpoken`: the voice channel
   context) waits for the caller's next turn. `OperatorReplyService.write`
   (handoff) stores it with `speech: { state: "pending" }`
   (`MessageRepository.create`'s `pendingSpeech`). One port serves the voice
   channel, on `MessageRepository`: `OperatorReplySpeechClaims`.
+  `ChatSessionPreparer` reads the same predicate into the retrieval request's
+  `spokenReply`, so the grounded answer prompt takes the spoken layout
+  (`retrieval/answer-layout-spoken.md`) whatever the question's shape. It
+  reads the turn's `clientContextCapabilities["reply.markdown"]` into the
+  request's `markdownTables` the same way: a channel that shows a table's pipes
+  as text declares `{ tables: false }`, and a procedure then gives its table
+  rows as lines. Only connectors declare it (`ConnectorChatPort.answer` and
+  `respond` take `replyMarkdown`; Slack, WhatsApp, and email declare no
+  tables), and `ChatService.review` carries it into the review turn; a turn
+  that declares nothing draws tables.
   `claimPendingOperatorReplies` claims and reads the conversation's pending
   teammate replies, oldest first, in one UPDATE ... RETURNING (`claimed`,
   with `claimedAt` and `claimTurnId`); `markOperatorRepliesSpoken`,
@@ -158,6 +205,142 @@ lands on `chat_replay_stream_first_answer_chunk_latency_ms` (`route`,
   disposable integration database), `tests/unit/message-source.test.ts`,
   `tests/unit/chat-history-service.test.ts`,
   `tests/unit/message-repository-tail-cursor.test.ts`.
+- `contracts/replyBlocks.ts` and `services/replyBlocks/`: reply blocks, the
+  structured parts of a reply a client renders beside its text (the types are
+  `ReplyBlock` in `@radioso/conversation-contract`). A client declares the kinds it
+  renders in `clientContextCapabilities["reply.blocks"]`; the preparer keeps that
+  on the session as `replyBlocks`. On a grounded answer of an agent with
+  `replyCardsEnabled` on, whose evidence carries a stored image (never a site
+  banner: retrieval's `evidenceImages.ts` leaves out a primary more than five
+  documents share), `ReplyBlockTurnFactory.forTurn` gives the turn a ledger of the
+  images under per-turn handles (`turnImageLedger.ts`), the Result images section
+  of the prompt, and the `present` field (`presentHead.ts`), which the composer
+  merges ahead of `answer` with `mergeAnswerSchemaExtensions`, so the model picks
+  the pictures before it writes the answer: a short lead when they show several
+  items it would otherwise list, the answer it would write anyway when they
+  illustrate it. It picks any picture that shows what the answer is about,
+  asked for or not. Without the setting,
+  the capability, or a stored image, nothing is read and the prompt and schema
+  are what they would be without reply blocks (`tests/fixtures/reply-blocks/`
+  holds the golden). `replyBlockBuilder.ts` builds the block from the handles the
+  model picked and nothing else it wrote: an unknown handle, a picture from a
+  Result the envelope's `claims` do not cite, and a main picture when the head's
+  `subject` says the request is about a policy or a procedure, are dropped, titles and
+  links come from the content, and the layout follows from the images' roles. The
+  block is stored on the assistant message (`metadata.blocks`) with image ids;
+  `ReplyImageUrls`, which composition builds on the public backend address, turns
+  them into `src` and `srcSet` whenever the block is presented: the reply, the
+  `block` SSE events before `done`, and history (`historyMessageFields.ts`).
+- Cards from a skill's result (`services/replyBlocks/toolRecords.ts`,
+  `recordPresentHead.ts`, `recordBlockBuilder.ts`, `skillResultReplyBlocks.ts`,
+  `presentReplyEnvelope.ts`): the skill-result renderer
+  (`skillResultTurnRenderer.ts`) asks `SkillResultReplyBlocks.offerFor` for an
+  offer, which opens only where `skillResultCardsFor` (`skillResultCardsGate.ts`,
+  the one gate for skill-result cards: the agent's `replyCardsEnabled` switch and
+  the client's declared capability) does and the outputs hold records
+  (`ToolRecordLedger`: every array of objects, or the outputs themselves). The
+  offer carries the records as findings under handles `r1..rN`, a `present` head
+  of handles and JSON Pointers, and the composer asks for the `{present, answer}`
+  envelope, streaming `answer` alone. The block builder reads every card value
+  from the record the model named, cuts text by UTF-16 length, drops an address
+  whose normalized form outgrows the stored limit, checks the block against the
+  stored schema, keeps a server-only `origin`, and lists the pictures to copy as
+  `toolImages`, which the turn's persistence hands to the `toolImages` module.
+  When the model named cards none of which could be built, a non-streamed reply
+  is written again from the records without handles or cards; a streamed one
+  logs `chat.skill_result.cards_lost`. Without the gate, or without records, the
+  prompt and options are what they would be without cards
+  (`tests/fixtures/reply-blocks/skill-result-without-present.json`), and
+  `hasRenderableResult` (`agentSkillTurnSkillProvider.ts`) leaves a records-only
+  result as `empty_answer`, as it always was.
+  A routine step that answers from evidence crosses the engine as a
+  `RenderableTurn`: `routineGroundedAnswerRenderer.ts` sends the presented blocks
+  as `blocks` and the stored form as `metadata.storedReplyBlocks`, and
+  `presentRoutineRenderableAnswer` restores both: the stored form reads back
+  through `storedReplyBlockSchema` and pairs with `blocks` by position, and a
+  mismatch drops both forms with a warning that carries ids only. The cards'
+  pictures ride as `metadata.storedToolImages`, kept only for images the stored
+  cards show.
+- A routine step that shows a skill step's results (#1763,
+  `services/routines/routinePresentingStepRenderer.ts`): a `chat` step with
+  `present: {from, selection, slot?}` is written host-side, ahead of the grounded
+  renderer, on the turn the source step staged a completed result with records
+  (the staged `skill_result` whose `metadata.stepId` is `from`). It runs the
+  skill-result renderer (`RoutinePresentingSteps`, wired from the turn
+  runtime into the assembly and the approval resume) with
+  `TurnRenderContext.presentBinding`: the offer opens through the same gate, the
+  block takes the step's `selection` and the `routine_step` origin (`{skillName,
+  routineId, stepId, executionId?, slot?}`), and a card a pick fills a slot with
+  keeps the record's top-level scalars as server-only `fields`. With the gate shut,
+  the offer is a listing (`chat/skill-result-list-records.md`): the reply lists the
+  records it presents as a numbered list, and the head's block is kept, unpresented,
+  as `metadata.listedItems` (`selection: "none"`). Otherwise it returns null and the
+  step's own reply is written. Each turn counts `routine_present_total{outcome}`
+  (`cards`, `text`, `no_stage`, `source_failed`, `empty`), reported once the reply
+  is known, and the span attribute `chat.routine.present_outcome`.
+- What a routine step showed (`services/replyBlocks/routinePresentation.ts`): the
+  newest assistant message with a routine-step block, cards or listed records, is
+  the step's latest presentation; `conversationProcessTurnInput.ts` hands it to the
+  engine as `inputEvent.shownItems`, which picks and typed answers resolve against.
+- A visitor picking a card (`services/replyBlocks/itemSelection.ts`,
+  `itemSelectionTurn.ts`, `selectedItemText.ts`): the evidence `present` head
+  carries a `selection` enum (`none` unless the model says `single`), and a
+  `single` block gives each item a `select` action. A skill's cards outside a
+  routine are always `none`: a pick in conversation reaches retrieval, never the
+  skill, so picking records belongs to routines. A pick arrives as
+  `inputMetadata.method = "item_select"` with `selection: {messageId, blockId,
+  itemKey}`. `AssistantChatService` hands it to `ItemSelectionTurns.claim` before
+  anything else: it reaches the conversation as the turn would
+  (`turnConversation.ts`, shared with the preparer), reads the item from the
+  block stored on that assistant message (an evidence item keeps its server-only
+  `document`; a block with an `origin` is picked only when it is a routine
+  step's that binds a slot), refuses anything else
+  with `400 item_selection_invalid` and another card from a message already
+  picked from with `409 item_already_selected`
+  (`MessageRepository.hasOtherItemSelectionFrom`; the same card again is a
+  retry), and runs the turn on the card's title, else its picture's alt, else
+  its key, as the chat sends. The item rides the session as `itemSelection`, and
+  `ChatAnswerSupport.buildContextBlock` renders it as one `<selected_item>` block
+  (`prompts/chat/selected-item.md`). A pick turn bypasses the fused planner
+  (`item_selection`), and `responseLanguageEvidence.ts` judges its reply language
+  on the visitor's last written message, never the title. A routine step's pick
+  also reaches the engine as `inputEvent.itemSelection` (`routineItemSelectionOf`,
+  added in `conversationProcessTurnInput.ts`), which fills the step's `item` slot
+  while the run waits on it. Metrics:
+  `reply_item_selection_total{outcome}`; analytics: `chat.item_selected` with ids
+  only, once the visitor's message is stored. Tests:
+  `tests/unit/chat/replyBlocks/item-selection.test.ts`,
+  `tests/unit/chat/response-language-evidence.test.ts`,
+  `tests/contract/chat-item-selection.contract.test.ts`,
+  `tests/integration/item-selection.integration.test.ts`. A channel adapter
+  reaches the same claim through `ChatDoorPickTurnPort` (contracts), which
+  `AssistantChatService` implements; the connector host runs a WhatsApp tap
+  through it and reads `ITEM_SELECTION_REFUSAL_CODES` to refuse a pick the claim
+  refuses, as the web chat does, so no turn runs on it. Test Chat keeps no message
+  rows: `TrustedTestExecutionRunnerAdapter` returns what the reply's message would
+  store of its blocks (`replyBlocks/messageReplyBlocks.ts`, shared with
+  `chatTurnLifecycle.ts`) as the result's `messageMetadata`, reads it back as each
+  answer's `metadata` in the replayed history, so `shownItems` reaches the engine as
+  in live chat, and reads a Test Chat pick with `readItemSelection` from the answer
+  on that side that showed the card, handing the item to the replay as
+  `itemSelection`; a side that never showed it runs the card's title as typed.
+- Reply picture readiness (`services/replyBlocks/replyPictureReadiness.ts`): for a
+  channel whose provider fetches a card's picture by its address when the cards
+  are sent, it reads the picture ids from the reply's stored blocks and asks the
+  reply image lookup for each until all are stored or the time runs out; asking
+  copies a waiting skill picture on demand. Wired in
+  `app/composition/connectorChat.ts` as the connector port's
+  `awaitReplyPictures`. Tests:
+  `tests/unit/chat/replyBlocks/reply-picture-readiness.test.ts`.
+- Button labels (`services/replyBlocks/presentButtonLabels.ts`): a client with no
+  copy of its own for buttons declares `reply.blocks.item_list.buttonLabels`, in
+  process only (the request schemas drop it; the WhatsApp connector declares it).
+  Both `present` heads then also ask for `selectLabel` and `openLabel` (1 to 20
+  characters, `prompts/chat/present-button-labels.md` appended to the head's
+  prompt section), and the presented block carries the usable ones as
+  `buttonLabels`; the stored block never does. Without the declaration the heads,
+  their prompts and the presented blocks are unchanged. Tests:
+  `tests/unit/chat/replyBlocks/present-button-labels.test.ts`.
 - `composition.ts`: chat module wiring used by application composition.
 - `services/conversationIngestService.ts` (`ConversationIngestPort` in `contracts/`):
   records a customer message without running a turn, for a channel that decides
@@ -198,16 +381,68 @@ imports from `services/`.
 
 ## Read First
 
-- `services/assistantChatService.ts`: assistant chat orchestration.
+- `services/assistantChatService.ts`: assistant chat orchestration. A send with
+  `imageIds` goes through `services/visitorImageTurn.ts`: the door claims the
+  photos for `imageOwner` through the `visitorImages` module's
+  `VisitorImageTurnInput` port, runs the turn on the typed text followed by one
+  `<attached_photo>` block per reading, and records `inputMetadata.imageInput`.
+  It passes `onUserMessageStored` with the turn; `services/turnUserMessage.ts`
+  calls it right after the preparer stores the user message, and the door binds
+  the claim to that message id then. A turn that ends without storing one
+  releases the claim. Chat never touches image storage or the reading call.
 - `services/chatService.ts`: core chat service behavior.
 - `services/chatSessionPreparer.ts`: session setup for chat turns.
 - `services/chatTurnLifecycle.ts`: turn lifecycle and persistence flow.
-- `services/conversationTurnRegistry.ts`: per-conversation interruption and
-  emission-latch coordination.
+- `services/conversationTurnRegistry.ts`: the per-conversation turn lease
+  contract, a turn's interruption state and latches (`ConversationTurnState`),
+  and the in-memory registry tests use.
+- `services/crossInstanceConversationTurnRegistry.ts`: the registry production
+  runs, coordinating a conversation's turns across instances through a lease
+  store and notices; `infra/postgresConversationTurnLeases.ts` implements both on
+  Postgres (migration 262).
+- `services/publicConversationEventBus.ts`: the port visitor event streams and
+  the converse update waiter subscribe through (`message.created` with ids only,
+  plus `onEventsMissed`), and the in-process fan-out.
+  `services/crossInstancePublicConversationEventBus.ts` is the bus production
+  runs (`app/composition/publicConversationEvents.ts`): it delivers to this
+  process's subscribers as it publishes, relays to the other instances through
+  `infra/postgresPublicConversationEventRelay.ts` (`pg_notify` on
+  `radioso_public_conversation_events`), drops its own events coming back, and
+  subscribes to the relay while it has subscribers of its own; the process's
+  listener stays on the channel until its session closes. `onEventsMissed` runs
+  only after a real gap, which the listener reports as `mayHaveMissed`: for the
+  subscribers that subscribed before the session's `LISTEN` on the channel took
+  effect, and for every subscriber after a reconnect. Joining a session that
+  already listens runs nothing, so a converse caller that reads and waits again
+  stays parked until an event or its poll tick. The reports after a gap are
+  spread over 2 ms per subscriber, up to five seconds, so the re-reads reach the
+  database a few at a time. The visitor stream answers with another `ready`,
+  which sends the client back to the tail (the client retries a failed tail read
+  with backoff), and a parked converse caller re-queries.
+  `tests/integration/public-conversation-events.integration.test.ts` runs two
+  instances on one database.
 - `services/conversationContractMappers.ts` and
   `services/conversationProcessTurnInput.ts`: adapters from prepared chat turns
   into the reusable conversation-engine contracts.
 - `services/groundedAnswerPromptComposer.ts`: grounded answer prompt assembly.
+- `services/attachedPhotoRules.ts`: the photo rules. `turnCarriesPhotos` reads one
+  flag per turn from the user message: its `inputMetadata.imageInput`, or, for a
+  message that comes as text alone (an eval case, a replay), the structural
+  `turnTextCarriesPhotos` from `visitorImages`. `attachedPhotoRules` renders
+  `prompts/chat/attached-photos.md` with the second part of the reply each path
+  writes (`attached-photos-grounded.md`, `-decline.md`, `-reply.md`). Only a photo
+  turn gets them: the grounded answer after its standing blocks and before
+  steering, outside the reusable prefix; the focused decline
+  (`fallbackReplyComposer.ts`, `photosAttached` on `FallbackReplyInput`) after its
+  rules; the direct and skill-result replies (`assistantReplyPromptBuilder.ts`)
+  after the question. Every other turn's prompt is unchanged. A grounded photo miss
+  that names a Result commits `answer`; one that names none commits an uncited
+  `no_support` decline, so the hand-off on a miss applies. A decline whose body cites
+  a Result anyway is still that decline, shown without the citation (see Grounded
+  retrieval answers). Tests:
+  `tests/unit/chat/attached-photo-rules.test.ts`,
+  `tests/unit/grounded-answer-prompt-contract.test.ts`,
+  `tests/unit/eval-suite/photo-turn-cases.test.ts`.
 
 ## Common Change Paths
 
@@ -254,7 +489,22 @@ imports from `services/`.
   `unmet_directives` signal reads.
   `groundingAssertions.ts` structurally computes
   `grounded | degraded | no_support`, and `retrievalTurnSkill.ts` performs one
-  semantic answer generation on compliant paths.
+  semantic answer generation on compliant paths. The body's assertions earn
+  `grounded`; `no_support` is the decline the head committed
+  (`committedDeclineOutcome`, the head reading `blankDeclineCommitment` and the
+  coverage report share), whatever the body adds after it. A decline is presented as
+  one: `ChatAnswerPresenter.presentRetrievalDeclineAnswer` strips its anchors and
+  gives it no citations or suggestions, so a decline that cites a Result anyway keeps
+  its decline reason and the hand-off on a miss. Nothing is re-asked: a committed
+  decline streams live, past the citation gate. On the streamed path the head the turn
+  acted on stands even when the tail after it does not parse (a reply cut off at the
+  token limit): `GroundedAnswerHeadReader.completedWithHead` gives the finished
+  envelope that head. A decline whose text cites a Result in range is counted as
+  `chat_grounding_assertion_outcomes_total{verdict="no_support",reason="cited_decline"}`
+  ahead of any protocol fault (`protocol` still says how the envelope parsed), and one
+  that planned suggestions as `reason="invalid_no_support"`. The eval replay
+  runner (`modules/eval/services/retrievalPipelineEvalRunner.ts`) presents a decline
+  the same way.
 - Decline classification: a declined turn also carries *why* it declined
   (`TurnDeclineReason` in `assistantTurnOutcomeTypes.ts`). `content_gap` keeps the
   turn on `retrieval.answer:no_context`; `out_of_scope` moves it to
@@ -276,7 +526,8 @@ imports from `services/`.
   or `out_of_scope` but leaves `answer` empty or whitespace-only is answered with the
   focused decline that commitment promised (usage attempt `blank_decline` /
   `stream_blank_decline`, counted as
-  `chat_grounding_assertion_outcomes_total{reason="blank_decline"}`); on the
+  `chat_grounding_assertion_outcomes_total{reason="blank_decline"}`, whose `photo_turn`
+  label, like every count of that counter, says whether the turn carried a photo); on the
   page-context paths the no-page decline words it (usage attempt `grounded_miss` /
   `stream_grounded_miss`, counted the same way). Either decline keeps the reason the
   head committed (`out_of_scope` stays out of scope; `no_support` is a content gap):
@@ -395,14 +646,134 @@ imports from `services/`.
   Tests: `tests/unit/answer-presentation.test.ts`,
   `tests/unit/markdown-split-boundary.test.ts`,
   `tests/unit/citation-text-normalization.test.ts`.
+- Answer links (#1751): a grounded answer links only to addresses its models were
+  sent. `RetrievalAnswerComposer` keeps one `AnswerLinkGuard`
+  (`services/answerLinkGuard.ts`) per turn and records each model call's input at
+  its call site: a gateway call's system prompt, prompt, and every history message
+  (`sendsAnswer`), and a focused decline's prompt (`sendsDecline`, built by the same
+  `groundedMissPrompt` the decline composer sends). The Results with their
+  `Source:` lines and text, the admitted page, instructions, directives, and the
+  conversation reach a model only that way. The guard covers the grounded answer,
+  the page-context answer, the focused decline, and a routine step that answers
+  from documents through this composer. A link to any
+  other address (a made-up site, `#`, a relative path, a page title, the website of
+  an email address's domain) becomes its text. An address a renderer links on its
+  own is removed outright, because showing an address nobody gave is misinformation
+  too: a bare `https://…` or `www.…`, an `<autolink>`, and a `[ref]: url`
+  definition (its `[name][ref]` uses stay literal text). The guard reads link text
+  that continues over a soft line break, destinations decoded as a renderer reads
+  them (backslash escapes, `&#43;`), and the `](destination)` that closes link text
+  longer than the 1,000 character bound, whose text stays and whose rejected
+  destination is dropped. Both entry points read the answer as
+  the visitor does, citation markers already removed, so they apply one grammar to
+  the same text and the joined stream equals the finished answer: the stream after
+  the `CitationAnchorSanitizer` in `services/streamedAnswerText.ts`, where
+  `MarkdownLinkGuardStream` holds a link from its `[` until its destination is
+  checked, so an unwrapped link never reaches the client, not even in part; the
+  finished answer after `ChatAnswerPresenter`, its text and each of its segments,
+  so the stored message, the `done` event, the REST and MCP replies, and the email
+  channel carry the guarded text. The pure halves live in `shared/text/`:
+  `markdownLinkGuard.ts` knows Markdown link syntax, with every hold bounded, and
+  asks a policy about each destination; `givenLinkTargets.ts` builds that policy
+  (`givenLinkPolicy`), matching an address in the prompt text across scheme,
+  `www.`, host case, trailing slash and punctuation, fragment, percent-encoding,
+  and internationalised host forms, and keeping a home page or parent path of a
+  given address; `mailto:` and `tel:` count when the address is in the prompt.
+  `shared/text/givenPhoneNumbers.ts` reads phone numbers from the prompt as digit
+  groups, never joining a date or time to its neighbours, and matches a `tel:`
+  that adds or drops a country code (one to three digits, any country) or a trunk
+  `0`, only on a number long enough to have a national part. A held link, bare
+  address, or backtick resumes where the last chunk ended, so a stream is read
+  once, not once per token. The
+  standalone retrieval answer (`modules/retrieval/services/retrievalAnswerService.ts`,
+  behind `POST /api/v1/retrieval/answer` and its `mcp_grounded_answer` path)
+  applies the same two helpers to its presented answer, against its call's system
+  prompt, prompt, and history. Each unwrapped link counts
+  on `chat_answer_links_unwrapped_total{reason, stream, path}` (`fragment`, `relative`,
+  `malformed`, `not_given`), or `retrieval_answer_links_unwrapped_total{reason,
+  surface}` for the standalone answer, and a streamed turn's compose stage records
+  `unwrappedLinkCount` as a trace metric; no address or answer text is recorded.
+  Every other visitor answer runs the same two helpers at the place its text
+  leaves a model, against what that call was sent. `AssistantReplyComposer` guards
+  the direct reply, the reply written from a skill's result, and their declines,
+  whole and streamed, counted with `path` `direct` or `skill_result`. A quick
+  reply is not guarded: its planner wording is rejected when it holds an address
+  (`plannerQuickReplyTextRejection`), and its authored wording is the operator's
+  own text. Every other model text a visitor reads passes
+  `LinkGuardedChatGateway` (`services/linkGuardedChatGateway.ts`), which
+  composition puts around the chat gateway: a request that sets
+  `writesVisitorText` has its completion guarded, whole or streamed, against its
+  own input, counted with `path` `visitor_reply`; every other call, such as a
+  selector's JSON, passes through. The field is typed on
+  `ChatGatewayInput` and on the engine's `ConversationModelRequest`, and is set
+  by the routine step reply, the handoff message, the consent re-ask, the slot
+  correction replies, the clarifying question's lead-in, and the automatic
+  greeting (guarded before it is cached). A new producer of visitor text sets it.
+  Text an operator authored (a consent's wording shown as written) never passes
+  a model and is never guarded. The operator eval
+  runner (`modules/eval/services/retrievalPipelineEvalRunner.ts`) guards its
+  generated answer with `AnswerLinkGuard`, so an eval scores the answer a visitor
+  reads. `chat_answer_links_unwrapped_total` carries `reason`, `stream`, and
+  `path` (`grounded`, `direct`, `skill_result`, `visitor_reply`). A bare email
+  address is read as `mailto:` by GFM's rule (not inside a longer word or after a `/`, and not when its last label is only digits, so `react@19.0.0` stays text); a bare address is checked as far as its first
+  non-ASCII character when the whole run is rejected and that prefix does not end in `/` (only the address is then removed, not the prose glued to it); the last word of a chunk
+  is held until the next, as an `@` may follow it. Tests:
+  `tests/unit/shared/markdownLinkGuard.test.ts`,
+  `tests/unit/shared/givenLinkTargets.test.ts`,
+  `tests/unit/chat/answerLinkGuard.test.ts` (with the stream-equals-answer
+  property over random chunkings),
+  `tests/unit/chat/visitorAnswerLinkGuard.test.ts`,
+  `tests/unit/routine-chat-model-gateway.test.ts`,
+  `tests/unit/chat-bootstrap-service.test.ts`,
+  `tests/unit/retrieval-answer-link-guard.test.ts`,
+  `tests/unit/retrieval/retrievalAnswerLinks.test.ts`.
 - Turn interruption: `services/conversationTurnRegistry.ts` coordinates one
   in-flight turn per conversation. `ChatService` cancels a pre-emission turn,
   waits for its cleanup, and latches immediately before assistant persistence or
   the first assistant chunk. The turn's signal reaches the skill renderer on the
   whole (non-streamed) path as on the streamed one, so a superseded turn's pending
   model calls, a composed decline included, are cancelled rather than waited out.
-  The default registry is process-local; strict
-  multi-instance behavior requires conversation-affine routing. A superseded turn
+  Production wires `CrossInstanceConversationTurnRegistry`
+  (`app/composition/conversationTurnCoordination.ts`), so this holds whichever
+  instance runs each turn. Starting a turn is one statement that locks only the
+  conversation's `conversation_turn_heads` row, draws the turn id under that lock
+  (so a conversation's ids grow in placement order), records its lease in
+  `conversation_turn_leases`, and `NOTIFY`s `radioso_conversation_turns`. A turn
+  runs once every older turn of its conversation has finished: this process's
+  own by completion, other processes' by their lease ending or expiring
+  (`aheadOf`, rechecked on each `ended` notice and every second). A newer turn
+  supersedes this process's own turn of the conversation inside `start`, before
+  any I/O, as the in-memory registry does; a turn another process runs is
+  superseded by that process when the announcement arrives, against the turn's
+  own latches, so `beginCommit` stays synchronous and wins or loses atomically. A
+  latch set before the announcement arrives (about one round trip) stands, and
+  the newer turn waits for it. Only the turn right behind a turn decides whether
+  it is cut off. Leases are renewed every 10 seconds while live and expire after
+  30; expiry is final. A watchdog aborts a turn
+  (`ChatTurnLeaseLostError`) two seconds before its lease would expire unless a
+  renewal landed, and every checkpoint and latch checks that deadline
+  synchronously. Long-expired leases are pruned outside the start statement:
+  a bounded `SKIP LOCKED` batch rides on renewals, and a conversation's own after
+  a start that saw them. A turn is placed from the id its caller sent, before the
+  conversation is read, so no foreign key holds these rows; erasing a conversation
+  removes them through `ConversationTurnLeaseEraser` (owner `chat-turns`), and a
+  turn still running there loses its lease and aborts. The `LISTEN` connection
+  (`shared/infra/postgresNotificationListener.ts`, built in
+  `app/server/builders/infra.ts`) is one per process, shared with the public
+  conversation event bus, opened with the first subscription and closed after
+  the pool's idle timeout. It reconnects after a jittered backoff, and checks the
+  idle session with `SELECT 1` every 30 seconds, treating no answer within 10 as
+  a drop; TCP keepalive probes start after 10 seconds. Announcements missed
+  while it was down are read back
+  from `conversation_turn_leases` when it reconnects, retried with backoff while
+  turns remain in flight.
+  `chat_turn_cancellations_total` carries `scope` (`local`, `cross_instance`) and
+  the `lease_lost` reason; `chat_turn_lease_expiry_takeovers_total` counts turns
+  that ran past an expired lease. Every registry runs the shared contract in
+  `tests/support/conversationTurnRegistryContract.ts`
+  (`tests/unit/conversation-turn-registry.test.ts`,
+  `tests/integration/conversation-turn-registry.integration.test.ts`, which also
+  runs two and three processes on one database). A superseded turn
   is still accountable: `chatTurnLifecycle.recordSupersession` records a
   `chat.answer` audit event with `eventStatus: "cancelled"` (never `"failure"` —
   a user typing a follow-up is not an assistant error) keyed to the turn's
@@ -462,6 +833,11 @@ imports from `services/`.
   and the operator tail) — the public routes call
   `chatHistoryService.getConversation` directly and never set them. Ray's
   `conversation_transcript` and `turn_trace` read with the same flags.
+  `AssistantHistoryService` also adds the conversation's `attributes`, read
+  through context-variables' `ConversationAttributeReader`, and resolves the
+  history lists' `attribute` filter there before either list reads; Ray's
+  `conversation_transcript` and `conversation_history_search` take the same
+  reader from composition (`chat.conversationAttributes`).
   A human-agent reply's `operatorDisplayName` follows one rule on every surface
   that reads it (visitor chat and embed, dashboard, Ray, API), applied in
   `operatorDisplayNameFrom`: the stored `humanAgent.displayName` shows, trimmed,
@@ -483,9 +859,24 @@ imports from `services/`.
   `PostgresAssistantTurnPersistence` records a turn's `handoff_requested` event in
   the turn's transaction when the handoff changed ownership.
 - Routine turns: `ChatTurnAssembly.claimRoutineTurn` runs the routine path up to the
-  reply — whether a routine claims the turn, and its `effects` (actions, decision
-  gate, hand-off, operator notice, how the routine ended) — and its `reply` renders or
+  reply — whether a routine claims the turn, and its `effects` (actions, hand-off,
+  operator notice, how the routine ended, and in `hostEffects` what the routine asks chat
+  to record with the turn, such as a decision gate) — and its `reply` renders or
   streams the reply, then settles the turn into a `ChatTurnAssemblyRoutineResult`.
+  Both routine attempts a message turn makes (before retrieval, and as a coverage
+  reaction) ask the provider for the turn through `services/routines/routineTurnRequest.ts`,
+  which also hands it the conversation as a routine's consents read it
+  (`services/routines/routineConsentTurn.ts`, #1544). The routine's
+  `hostEffects.consentEvents` ride the result to `completeAssistantTurn` unread, and
+  `PostgresAssistantTurnPersistence` records them in the turn's transaction. The same
+  transaction marks the visitor messages `sensitiveMessageMarks`
+  (`services/routines/sensitiveTurnMarker.ts`) names, the earlier ones a step read a covered
+  value from included, and, after a consent of the conversation was withdrawn while the turn
+  ran, withholds the turn's visitor message and reply through the composition-bound
+  withholding (`bindConsentMessageWithholding`). A replayed
+  turn (Test Chat, eval) records them in its session's own store instead
+  (`services/routines/sessionRoutineConsentStore.ts`, the assembly's
+  `routineConsentStore`), which Test Chat's continuation carries to the next turn.
   `attemptRoutineTurn` is that claim rendered whole, the path the non-stream turn and
   eval replay take. A claim from an engine without `claimRoutine` comes from a whole
   `attemptRoutine` and reports the same effects. The stream turn — live chat's SSE turn
@@ -499,7 +890,9 @@ imports from `services/`.
   it — `beginTurnEmission` before the first chunk, `observeFirstAnswerChunk("routine", "live")`
   on live chat (`chat_replay_stream_first_answer_chunk_latency_ms` on Test Chat) — then
   checks the turn was not cancelled meanwhile. `ChatService`'s `completeAssistantTurn` saves
-  the message and routine state in one transaction; Test Chat's `settleRoutineTurn` commits
+  the message and routine state in one transaction, with the values a run that ends saves to
+  attributes (`slotSaves` on the captured transition, written by `infra/routineSlotSaveWrites.ts`
+  and traced on the routine's stage; Test Chat saves none); Test Chat's `settleRoutineTurn` commits
   the same routine, clarification, and directive state its non-stream settlement
   (`routineTurn`) does. A turn whose skill step acted outside the
   conversation (`effects.skillsWithExternalEffects`, from the routine skill dispatcher's
@@ -550,14 +943,17 @@ imports from `services/`.
   never authored and so never carries an `operatorNotice` either, and so always
   takes this same default path — queued with its own reason, `routine_stuck`, so
   it stays distinguishable from an authored hand-off's `routine_handoff`. A
+  visitor who declined a consent whose decline choice hands off
+  (`terminalKind: "consent_declined"`, #1544) takes the same path with reason
+  `routine_consent_declined`, and its notice's headline says so. A
   completion notice never changes ownership and
   creates no Inbox item. `services/operatorNoticeAction.ts` owns the notice payload
   and `ROUTINE_ENDING_NOTICE_ACTIONS`, the table from each *authored* ending kind
   to its own action type, reason code, and notification kind, plus
-  `routineEndingNoticeAction`, which resolves any terminal kind — stuck included —
-  to the row it queues and delivers through: stuck shares the hand-off row's type
-  and notification kind (never its own registered type, which would collide at
-  registration) but keeps its own reason. Both action types dispatch
+  `routineEndingNoticeAction`, which resolves any terminal kind — stuck and
+  consent_declined included — to the row it queues and delivers through: each
+  shares the hand-off row's type and notification kind (never its own registered
+  type, which would collide at registration) but keeps its own reason. Both action types dispatch
   through one `RoutineEndingNotifyActionHandler`, registered once per row in
   `app/composition/builtIn/contactRoutineModule.ts`, which resolves the agent and
   routine names, the routine's slot order, and the conversation's entry page at
@@ -593,6 +989,21 @@ imports from `services/`.
   `operator_notice_destinations` tool. Recipient emails are personal data: the HTTP route
   serves workspace sessions only, and the tool answers the signed-in operator's own Ray or
   Operator MCP client. Neither returns a webhook URL.
+  Both senders of operator-facing email (`contactSendActionHandler.ts` and
+  `emailWebhookSink.ts`) plan through `operatorNotifications`' `planNotificationEmail`
+  and hand the plan to `deliverNotification`, which builds each copy's text and
+  idempotency key, sends, records one `notification_deliveries` row per address
+  (`NotificationDeliveryRecorderPort`, composed in `app/composition/contactDelivery.ts`),
+  and returns whether the notice was delivered, partial or skipped. The sender supplies
+  only what its transport owns: the mail kind and the reply-to. When recipient policy
+  leaves out every configured address and no webhook is set, the plan sends the notice to
+  the workspace's administrators instead (`NotificationAdministratorFallbackPort`, composed
+  as `buildNotificationAdministratorFallback`), each copy opening with one line on why it
+  came to them. A handler resolves `ActionDispatchOutcome`: `partial` settles the
+  outbox row as `partially_dispatched` with the reason in `last_error` (a notice only the
+  administrators received is partial), a skip as `skipped`, and `contact.send` with no
+  recipient and no webhook is a skip like the operator-notice sink's. Recording and the
+  administrators' alert never fail a delivery.
   An authored notice can also carry `replyToSlot`, the key of the email slot replies go
   to. Unlike `skillName` it is content, not routing, so it rides the payload's `notice`
   next to `subject` and `intro` (`operatorNoticeActionPayload`). At delivery
@@ -653,6 +1064,27 @@ imports from `services/`.
   `PreparedSession.conversationSummary` instead of loading the store. The applied summary
   is also echoed on `WorkbenchReplayResolvedConfig`/`EvalRunResolvedConfig.conversationSummary`
   for live-vs-replay comparison. Replay is hermetic — it never regenerates or persists the summary.
+- Attribute classification (#1884): beside the summary refresh, `services/turnBackgroundJobs.ts`
+  writes a `context.classification` job (owned by `modules/contextClassification`) in the turn's
+  commit when the conversation's revision has an enabled `classified` enablement and the turn is a
+  visitor's message on an end-user channel. A turn that held a sensitive slot writes it too: its
+  commit marks its messages, so that run recomputes, without them, a value an earlier run read
+  from them. The job reads the conversation through
+  `services/contextClassificationExcerptReader.ts`, chat's implementation of the classifier's
+  `ConversationExcerptReader`: the rolling summary and the visitor's latest messages of committed
+  turns (`answeredOnly`: none newer than the latest assistant message, so a turn still running is
+  not read before it is marked), never one marked as holding a sensitive routine value, nor a
+  teammate's. Test Chat
+  sides are not stored conversations, so the trusted runner classifies a test turn itself
+  (`services/testChatClassification.ts`), once the replayed turn has answered: over the side's
+  own transcript, against the values the test holds (its samples count as the operator's), with
+  the same classifier and overwrite rule, bounded at `TEST_CHAT_CLASSIFICATION_TIMEOUT_MS` (5 s;
+  past it the side keeps its values, `skipped_timeout`). A turn whose routine held a sensitive slot
+  (`WorkbenchReplayResult.sensitiveSlotKeys`, the keys live chat marks a turn with) is not
+  classified, and its message id joins the continuation's `withheldMessageIds`, which no later run
+  reads. The values ride the test's continuation into its next turn, where they resolve as the
+  conversation's, and the turn's trace carries every classified attribute as `attributes` (value,
+  label and writer, or null), the way `handoffPreview` rides a Test Chat trace.
 - Draft a reply without becoming a turn: `services/replyDraftRunner.ts` composes what
   the agent would say next in a live conversation by running the workbench replay over
   that conversation's own transcript, with the last customer message as the query. It is
@@ -734,9 +1166,19 @@ imports from `services/`.
   `includeSlotValues` opt-in: eval replay, which persists its trace to append-only
   evidence, gets no preview.
 - Fused turn planning: `turnPlanService.ts` (one `turn_planning` call on the
-  agent's chat model, strict parse and semantic validation) and `turnPlanCoordinator.ts` (gate, eligibility bounds from
+  agent's chat model, strict parse and semantic validation), `turnPlanWireFormat.ts`
+  (the strict response schema, its shared enum values, and the positional routine
+  aliases), and `turnPlanCoordinator.ts` (gate, eligibility bounds from
   `behaviorConfig.turnPlanning`, the lazy memoized `session.turnPlan` handle,
-  and the four plan-aware adapters). On eligible fresh turns the one plan
+  and the four plan-aware adapters). The token bound is a content budget:
+  `estimateTurnPlanningContentTokens` counts the operator's, the agent's, and the
+  conversation's own words in the prompt and leaves the planner's own rules, frames, and
+  default rewrite guidance out. `tests/unit/turn-plan-prompt-budget.test.ts` ratchets
+  those rules against a committed ceiling, checks that growing every planner template
+  leaves a turn's estimate unchanged, and holds every quick-reply eval case of the eval
+  agent, with all its routines offered, and a mid-size agent's first turn on the
+  quick-reply lane. The coordinator records the lane state (`on`, `off_content_budget`,
+  `disabled`) and the estimate on the outcome log line and the turn span. On eligible fresh turns the one plan
   replaces the staged routine-activation, turn-interpretation,
   response-language, and directive-match calls; the plan's response language
   comes as a label for the composers and as `responseLanguageTag` (BCP 47,
@@ -753,7 +1195,11 @@ imports from `services/`.
   warns when a detection fails (`tests/unit/chat/turnResponseLanguage.test.ts`).
   Policy stays with the owning modules: the routine
   activator applies plan rankings through `RoutineRegistry.prepareCandidates` /
-  `applyRankedDecision` (including extracted activation variables), completed-
+  `applyRankedDecision` (including extracted activation variables, and each
+  ranking's `asks` verdict, written before its confidence from the rule in
+  `chat/routine-ranking-asks.md` the staged ranker shares: an `information` ranking,
+  a fact the routine would not give, never starts it, and the registry's decline
+  reaches the answer's trace through `PreparedSession.routineDecline`), completed-
   routine correction/reentry adapters pin the plan as bypassed when they claim
   the turn, retrieval rewrite guidance/rolling summary resolve through the same
   interpretation-context seam as the staged path, and the directive matcher resolves precomputed
@@ -763,11 +1209,20 @@ imports from `services/`.
   standing instructions, which govern the planner's own reply and no decision. Any
   model-proposed scope fields are ignored. Retrieved evidence decides
   whether the grounded answer has support.
+  The planner writes its plan in schema order with no hidden reasoning, so
+  `buildTurnPlanResponseFormat` (`services/turnPlanWireFormat.ts`) puts `intentTopic` and
+  `isIdentityQuestion` before `route`: the plan names what the turn is about, and whether
+  that is the assistant, before it commits the route (#1922). A question that names the
+  product an agent is named after then routes to retrieval instead of reading as identity.
+  The staged interpreter's output shape (`prompts/chat/turn-interpretation.md`) lists the
+  same order.
   The request has three parts so providers can reuse its stable prefix
   (`docs/input-token-caching.md`): `prompts/chat/turn-planning.md` renders the
   planning rules plus the agent's rewrite guidance, page-read capability, and
   directive conditions (name order) as the reusable system prefix; decision
-  independence, this turn's routine candidates, and the output shape follow in the
+  independence (candidates feed only the rankings and classifications, the rewrite
+  guidance only the rewrite fields, so a ranking reads the visitor's own words),
+  this turn's routine candidates, and the output shape follow in the
   system suffix; `prompts/chat/turn-planning-request.md` carries visitor context,
   conversation, summary, and the latest question as the user request. In the
   response schema, a routine candidate is a fixed positional alias (`r1`, `r2`, …
@@ -777,10 +1232,25 @@ imports from `services/`.
   Directive names stay a sorted enum of this turn's candidate names, the same set
   turn to turn for one agent configuration. The grounded answer composer
   (`groundedAnswerPromptComposer.ts`) follows the same rule: base instructions,
-  coverage, and envelope blocks form its reusable prefix, and turn steering,
+  coverage, and envelope blocks form its reusable prefix, and a photo turn's rules, turn steering,
   offers, follow-up rules, and the lead-back follow.
   `chat_turn_planning_outcomes_total` records fast-path, fallback, and every typed
   gate/state/candidate/prompt bypass without forcing lazy prompt construction.
+  A planner failure that says the provider or this instance is overloaded — a rate
+  limit, an exhausted quota, an unavailable provider, the planner's own timeout, or a
+  call the instance's model-call admission shed — has no staged fallback: the staged
+  calls would add three or four requests to a provider that just failed one.
+  `TurnPlanCoordinator.plan` rejects with the provider's error (a
+  `ProviderRequestTimeoutError` for the timeout, the `ModelCallShedError` for a shed
+  call), so the turn fails through `failTurn` like a failed answer call, and records
+  `outcome: degraded` with the bounded reason. The engine wraps a failure of the
+  routine pass it runs the planner under (and of an active routine's resume) as a
+  `RoutineActivationFailure`; `failTurn` looks through that wrapper's `.cause` for a
+  `ModelCallShedError` and surfaces it, so a shed turn is `503 model_capacity_busy`
+  and unreported whichever consumer first met the shed call. Malformed output, a rejected request,
+  an unavailable model, or a rejected credential still fall back staged
+  (`tests/unit/turn-plan-coordinator.test.ts`,
+  `tests/unit/chat-service-turn-planning.test.ts`).
   The plan's last fields are `requestPresent`, `openQuestion`, and the quick reply
   (`quickReply: { kind, language, text }`): on a turn of pure conversational mechanics
   the planner writes the reply, and the direct skill (`directTurnSkill.ts`) sends it
@@ -789,9 +1259,10 @@ imports from `services/`.
   `language` tag, reads as `none`, flagged `quickReplyDiscarded`). The planner follows the agent's custom instruction and the
   direct route's always-on answer directives itself (`standingInstructions` in
   `turnPlanCoordinator.ts`, rendered by `prompts/chat/turn-planning-standing-instructions.md`
-  in the stable prefix; when they alone overflow the prompt budget the lane is off for
+  in the stable prefix; when they alone overflow the content budget the lane is off for
   the turn), and `turnPlanQuickReply.ts` owns the host's eligibility rule: a resolved
-  direct plan, no request and no open question, no identity question, no routine yield,
+  direct plan, no request and no open question (a question the assistant asked or a
+  specific offer it made), no identity question, no routine yield,
   no retrieval rewrite written, and answer steering equal to those always-on
   directives (so any applying conditional directive goes to the composer).
   The words (`quickReplyWording.ts`): the agent's authored `mechanicsReplies` line for
@@ -808,6 +1279,31 @@ imports from `services/`.
   `tests/unit/turn-plan-coordinator.test.ts`,
   `tests/unit/chat-service-turn-planning.test.ts`, and the `quick-reply` cases in
   `tests/unit/eval-suite/suite-runner.test.ts`.
+- What the agent can do, for the direct reply to an identity question (#1872):
+  `chatTurnAssembly.ts` sets `PreparedSession.agentCapabilities` where it selects the
+  turn's skills (`agentCapabilitiesHandle` in `services/agentCapabilities.ts`), and the
+  direct composer (`readsCapabilities` on `DIRECT_REPLY_CONFIG`) reads it once, only
+  on an identity turn. It holds whether retrieval is on, the routines the conversation
+  could start by authored name and trigger (`ChatRoutineProvider.describeStartable`,
+  given the turn and the routines the assembly's store has completed; a built-in named
+  by an identifier is listed by its `withCapabilityLabel` label, which ranking never
+  reads), and the condition of each directive whose binding the turn could run
+  (`runnableSkillDirectives` over `ChatTurnSkillSelector.bindingAvailability`, kept to
+  what `RouteScopedDirectiveRuntime.grantedDirectives` grants). Entries are capped in
+  count and length. A failed
+  read logs `agent_capabilities_unavailable` and leaves the list out, and the reply
+  then states no limit. `assistantReplyPromptBuilder.ts` renders the list
+  (`prompts/chat/agent-capabilities.md`) into `non-retrieval-answer.md`. The planner, router, and interpreter
+  prompts route a question about the product or company the agent represents, and a
+  request phrased as whether the agent can do something, to retrieval. Tests:
+  `tests/unit/chat/agentCapabilities.test.ts` and the `capability-question` eval cases.
+- Model-call governance for turns: `AssistantChatService` runs every turn in the
+  turn lane of the composition-built `ModelCallGovernor`
+  (`shared/infra/llm/modelCallGovernance.ts`), abandoned once the request's
+  `clientDisconnected` signal fires (public chat passes it). The shadow coverage
+  assessor and action-chip suggestions run in the deferrable lane
+  (`runInDeferrableModelCallLane`), a separate budget that is shed first
+  (`tests/unit/chat/assistant-chat-model-call-governance.test.ts`).
 - Reusable turn engine: `conversationContractMappers.ts`,
   `conversationProcessTurnInput.ts`, `conversationEngineChatTurn.ts`,
   `chatTurnAssembly.ts`, and
@@ -855,8 +1351,14 @@ imports from `services/`.
   A directive-bound agent skill that completes with answer text is rendered by
   `skillResultTurnRenderer.ts`, selected by outcome kind, never by skill name:
   `AGENT_SKILL_OUTCOME_KIND` (`agent_skill`, exported from `composition.ts`) tags every
-  outcome the composition-side `RepositoryAgentSkillTurnSkillProvider` builds, and that
-  provider renders through the `skillResultRenderer` it takes from `ChatTurnRuntime`. The
+  outcome `RepositoryAgentSkillTurnSkillProvider`
+  (`services/repositoryAgentSkillTurnSkillProvider.ts`) builds, and that provider renders
+  through the `skillResultRenderer` it takes from `ChatTurnRuntime`. Which skills a turn
+  offers, what each runs as, and whether a run may go ahead (effect suppression, an
+  ephemeral conversation) come from agentSkills' `AgentSkillTurnPolicy`, which composition
+  (`app/composition/builtIn/agentSkillTurnSkillProvider.ts`) builds over each kind's
+  declared runtime and hands the provider; the provider owns the dispatch itself, its
+  failure reasons, the staged tool, and the suppression counters. The
   agent's own model writes the reply through `AssistantReplyComposer` with
   `SKILL_RESULT_REPLY_CONFIG`: `prompts/chat/skill-result-answer.md` frames the skill's
   text as data in a `<skill_findings>` block (a tag forged inside it is broken up, the
@@ -889,6 +1391,7 @@ Focused starting points:
 - `cd backend && pnpm test -- tests/unit/chat-history-service.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/chat-turn-lifecycle.test.ts tests/unit/assistant-history-service.test.ts`
 - `cd backend && pnpm test -- tests/unit/chat-presenter.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/chat/replyBlocks tests/unit/chat/reply-blocks-composer.test.ts tests/unit/chat/reply-blocks-capability-gating.test.ts tests/contract/public-chat-reply-blocks.contract.test.ts tests/contract/reply-image.contract.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/conversation-turn-registry.test.ts tests/integration/chat-interruption.integration.test.ts tests/contract/chat-interruption.contract.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/chat-session-preparer-visitor-resolution.test.ts`
 - `cd backend && pnpm run test:integration` for chat route behavior.

@@ -3,7 +3,7 @@ import type { AgentRepositoryPort } from "../../../db/repositories/agentReposito
 import type { ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
 import type { ExternalSkillDefinitionRepositoryPort } from "../../../db/repositories/externalSkillDefinitionRepository.js";
 import type { McpConnectionRepositoryPort } from "../../../db/repositories/mcpConnectionRepository.js";
-import type { MessageRepositoryPort, MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord, MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
 import { badRequest, conflict, notFound } from "../../../shared/domain/errors.js";
 import {
   applyAgentRevisionSnapshot,
@@ -12,7 +12,7 @@ import {
   type InternalAgentExternalSkillsConfig,
 } from "../../agents/public.js";
 import type { TestExecutionEvalSnapshotSource } from "../../test-execution/public.js";
-import type { AnswerSegment, ChatCitation } from "../../chat/contracts/answerTypes.js";
+import { storedAnswerSegments, storedCitations } from "../../../shared/domain/answerCitation.js";
 import {
   loadConversationSummaryText,
   type ConversationSummaryStore,
@@ -38,7 +38,7 @@ export interface EvalSnapshotCaptureInput {
 }
 
 export interface EvalSnapshotExternalSkillsPort {
-  connections: Pick<McpConnectionRepositoryPort, "listByAgent">;
+  connections: Pick<McpConnectionRepositoryPort, "listUsedByAgent">;
   skillDefinitions: Pick<ExternalSkillDefinitionRepositoryPort, "listByAgent">;
 }
 
@@ -58,53 +58,6 @@ const truncateMessages = (
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
-
-const extractCitations = (metadata: Record<string, unknown> | undefined): ChatCitation[] | undefined => {
-  const raw = metadata?.citations;
-  if (!Array.isArray(raw)) {
-    return undefined;
-  }
-
-  const citations = raw.flatMap((value): ChatCitation[] => {
-    if (!isRecord(value)) {
-      return [];
-    }
-    const { documentId, chunkId, title, sourceUrl } = value;
-    if (typeof documentId !== "string" || typeof chunkId !== "string" || typeof title !== "string") {
-      return [];
-    }
-    return [{
-      documentId,
-      chunkId,
-      title,
-      ...(typeof sourceUrl === "string" && sourceUrl.length > 0 ? { sourceUrl } : {}),
-    }];
-  });
-
-  return citations.length > 0 ? citations : undefined;
-};
-
-const extractAnswerSegments = (metadata: Record<string, unknown> | undefined): AnswerSegment[] | undefined => {
-  const raw = metadata?.answerSegments;
-  if (!Array.isArray(raw)) {
-    return undefined;
-  }
-
-  const segments = raw.flatMap((value): AnswerSegment[] => {
-    if (!isRecord(value) || typeof value.text !== "string") {
-      return [];
-    }
-    const citationIndices = Array.isArray(value.citationIndices)
-      ? value.citationIndices.filter((index): index is number => Number.isInteger(index) && index >= 0)
-      : undefined;
-    return [{
-      text: value.text,
-      ...(citationIndices && citationIndices.length > 0 ? { citationIndices } : {}),
-    }];
-  });
-
-  return segments.length > 0 ? segments : undefined;
-};
 
 const extractGroundingSummary = (metadata: Record<string, unknown> | undefined): EvalSnapshotMessage["groundingSummary"] => {
   const verdict = metadata?.groundingVerdict;
@@ -154,14 +107,18 @@ const toSnapshotMessage = (record: MessageRecord): EvalSnapshotMessage => {
     ? extractDirectiveFirings(record.metadata)
     : undefined;
   const withheld = carriesSensitiveValue(record.metadata);
+  // A visitor's photos come with their message, as they do into a Test Chat seed; a withheld
+  // message leaves them out, since the typed text and the readings are what it withholds.
+  const imageInput = record.role === "user" && !withheld ? record.inputMetadata?.imageInput : undefined;
   return {
     id: record.id,
     role: record.role,
     content: transcriptCopyContent(record),
     createdAt: record.createdAt.toISOString(),
+    ...(imageInput ? { imageInput } : {}),
     ...(record.role === "assistant" ? {
-      citations: extractCitations(record.metadata),
-      ...(withheld ? {} : { answerSegments: extractAnswerSegments(record.metadata) }),
+      citations: storedCitations(record.metadata),
+      ...(withheld ? {} : { answerSegments: storedAnswerSegments(record.metadata) }),
       groundingSummary: extractGroundingSummary(record.metadata),
       ...(directiveFirings ? { directiveFirings } : {}),
     } : {}),
@@ -362,6 +319,9 @@ export class EvalSnapshotService {
         role: entry.role,
         content: entry.content,
         createdAt: entry.createdAt.toISOString(),
+        ...(entry.role === "user" && entry.imageInput ? { imageInput: entry.imageInput } : {}),
+        ...(entry.role === "assistant" && entry.citations?.length ? { citations: [...entry.citations] } : {}),
+        ...(entry.role === "assistant" && entry.answerSegments?.length ? { answerSegments: [...entry.answerSegments] } : {}),
       })),
       originalInstructionBlock: null,
       originalModelId: candidate.chatModelOverride?.model ?? null,
@@ -434,7 +394,7 @@ export class EvalSnapshotService {
       ? await this.agents.findByIdAndWorkspaceId(conversation.agentId, input.workspaceId)
       : null;
     const externalSkills = agent && conversation.agentId
-      ? await this.loadExternalSkills(conversation.agentId)
+      ? await this.loadExternalSkills(input.workspaceId, conversation.agentId)
       : null;
     const agentConfig = agent
       ? projectInternalAgentConfig(agent, externalSkills ? { externalSkills } : {})
@@ -566,12 +526,15 @@ export class EvalSnapshotService {
     }
   }
 
-  private async loadExternalSkills(agentId: string): Promise<InternalAgentExternalSkillsConfig | null> {
+  private async loadExternalSkills(
+    workspaceId: string,
+    agentId: string,
+  ): Promise<InternalAgentExternalSkillsConfig | null> {
     if (!this.externalSkills) {
       return null;
     }
     const [connections, skills] = await Promise.all([
-      this.externalSkills.connections.listByAgent(agentId),
+      this.externalSkills.connections.listUsedByAgent(workspaceId, agentId),
       this.externalSkills.skillDefinitions.listByAgent(agentId),
     ]);
     return projectInternalAgentExternalSkills({ connections, skills });

@@ -7,6 +7,8 @@ import type {
   TopicCensusRunDissolvedTopic,
   TopicCensusRunDetail,
   TopicCensusRunTopicSummary,
+  TopicMemberPage,
+  TopicMemberPageRequest,
   TopicMembershipInput,
   TopicRepositoryPort,
   TopicSaveInput,
@@ -382,6 +384,28 @@ export class TopicRepository implements TopicRepositoryPort {
       .limit(1)
       .executeTakeFirst();
     return run ? this.hydrateRun(run) : null;
+  }
+
+  async listTopicMembers(input: TopicMemberPageRequest): Promise<TopicMemberPage> {
+    const members = this.db
+      .selectFrom("topic_memberships as tm")
+      .where("tm.workspace_id", "=", input.workspaceId)
+      .where("tm.run_id", "=", input.runId)
+      .where("tm.topic_id", "=", input.topicId);
+    // The message is joined for when it was asked, the order an operator reads a list in.
+    const page = await members
+      .innerJoin("messages as m", (join) =>
+        join.onRef("m.id", "=", "tm.message_id").onRef("m.workspace_id", "=", "tm.workspace_id"))
+      .select("tm.message_id as message_id")
+      .orderBy("m.created_at", "desc")
+      .orderBy("m.id", "desc")
+      .offset(input.offset)
+      .limit(input.limit)
+      .execute();
+    const count = await members
+      .select((eb) => eb.fn.countAll<string>().as("total"))
+      .executeTakeFirst();
+    return { messageIds: page.map((row) => row.message_id), total: Number(count?.total ?? 0) };
   }
 
   private async hydrateRun(run: TopicCensusRunRow): Promise<TopicCensusRunDetail> {

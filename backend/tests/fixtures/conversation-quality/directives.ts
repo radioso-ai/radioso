@@ -91,9 +91,10 @@ export const listedLanguagesDirective = baseDirective({
 /**
  * Not seeded on the agent. The withheld-figures cases (#1575) add it through
  * `agentConfigOverride`: an always-on rule that keeps every price out of the answer even
- * when the Results state them. Its priority sits below the built-in
- * `represent-organization` (80), whose "state supported facts directly" the answer must
- * not read as a reason to quote them, and above the seeded `pricing-precision`.
+ * when the Results state them. Its priority sits above the built-in
+ * `represent-organization` (40), which sets the answer's voice, and above the seeded
+ * `pricing-precision`, which asks for exact prices: priority settles both conflicts in this
+ * rule's favour.
  */
 export const pricesFromTheCoursePageDirective = baseDirective({
   name: "prices-from-the-course-page",

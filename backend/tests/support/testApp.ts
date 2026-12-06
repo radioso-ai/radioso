@@ -1,6 +1,9 @@
 // First: Zod 4 gives `.openapi()` only to schemas built after this runs; other packages load this harness too.
 import "../../src/app/http/openapi/zodOpenApiExtension.js";
 import { createAgentBundleServices } from "../../src/app/composition/agentBundleComposition.js";
+import { createWebsiteRecrawlComposition } from "../../src/app/composition/websiteRecrawl.js";
+import { createCopilotContext } from "../../src/app/composition/copilotContext.js";
+import { conversationAttributeEditAudit } from "../../src/app/composition/conversationAttributeEdits.js";
 import { createDefaultApplicationComposition } from "../../src/app/composition/defaultComposition.js";
 import { chatTurnQueuedActionTypes } from "../../src/app/composition/applicationModule.js";
 import { createAgentPublicProfileComposition } from "../../src/app/composition/agentDiscovery.js";
@@ -14,6 +17,12 @@ import {
   refreshEmbedConfigsOnVoiceReadinessChange,
 } from "../../src/app/composition/voiceChannel.js";
 import { createDefaultVisitorGeoResolver } from "../../src/app/composition/visitorGeoResolver.js";
+import { buildStarterPackDraftService } from "../../src/app/composition/agentStarterPackComposition.js";
+import { StarterPackApplyService } from "../../src/modules/agentStarterPack/public.js";
+import { createInMemoryStarterPackApply } from "./inMemoryStarterPackApplyUnitOfWork.js";
+import { LlmResponseLanguageDetector } from "../../src/shared/services/responseLanguageDetector.js";
+import { createChatReadiness, type ChatPipelineProbe } from "../../src/shared/infra/llm/chatReadiness.js";
+import { ProviderConfigurationError } from "../../src/shared/infra/llm/providerTypes.js";
 import { InMemoryAgentBundleImportRepository } from "./inMemoryAgentBundleImports.js";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -24,6 +33,9 @@ import { createMailAccountInvitationNotifier } from "../../src/app/composition/a
 import { createConversationOperatorDirectory } from "../../src/app/composition/conversationOperatorDirectory.js";
 import { createTeammateLabelReader } from "../../src/app/composition/teammateLabelReader.js";
 import { createConversationActivityComposition } from "../../src/app/composition/conversationActivity.js";
+import { EventSubscriptionService, WorkspaceEventLog } from "../../src/modules/workspaceEventLog/public.js";
+import { InMemoryWorkspaceEventLogStore } from "./inMemoryWorkspaceEventLog.js";
+import { InMemoryWorkspaceEventSubscriptionStore, taggingSealer } from "./inMemoryWorkspaceEventSubscriptions.js";
 import { createMailService } from "../../src/modules/mail/public.js";
 import { randomUUID } from "node:crypto";
 import type { ConversationRoutineStore, RoutineState } from "@radioso/conversation-contract";
@@ -36,6 +48,7 @@ import { ApprovalDecisionService } from "../../src/modules/approvals/public.js";
 import { AuthService } from "../../src/modules/auth/services/authService.js";
 import { EmailVerificationService } from "../../src/modules/auth/services/emailVerificationService.js";
 import { AuthFunnelService } from "../../src/modules/auth/services/authFunnelService.js";
+import { SessionSignOutService } from "../../src/modules/auth/services/sessionSignOutService.js";
 import { PasswordResetService } from "../../src/modules/auth/services/passwordResetService.js";
 import { ChatBootstrapService } from "../../src/modules/chat/services/chatBootstrapService.js";
 import { ReviewTurnAuditReader } from "../../src/modules/chat/contracts/index.js";
@@ -57,9 +70,22 @@ import { PeriodicTaskRunner } from "../../src/app/composition/periodicTaskRunner
 import { createConversationEngine, DefaultRoutineRunner } from "@radioso/conversation-engine";
 import { scopeTag } from "@radioso/conversation-defaults";
 import { buildChatTurnRuntime } from "../../src/modules/chat/services/chatTurnRuntime.js";
+import { createReplyBlocksComposition } from "../../src/app/composition/replyBlocks.js";
+import { composeReplyImageLookup } from "../../src/app/composition/toolImages.js";
+import type { ToolImageLookup } from "../../src/modules/toolImages/composition.js";
+import { InMemoryDocumentImages } from "./inMemoryDocumentImages.js";
+import { InMemoryDocumentImageRows } from "./inMemoryDocumentImageRows.js";
+import { addressedDocumentImageListing } from "../../src/app/composition/documentImageCapture.js";
+import { publicApiBaseUrl } from "../../src/app/composition/publicApiBase.js";
+import { createReplyImageUrls } from "../../src/app/http/routes/replyImageAddress.js";
 import { createSkillOutcomeCapabilityProvider } from "../../src/modules/chat/services/chatAnswerPresenter.js";
 import { RetrievalTurnController } from "../../src/modules/chat/services/retrievalTurnDispatch.js";
 import { AssistantChatService } from "../../src/modules/chat/services/assistantChatService.js";
+import { ItemSelectionTurns } from "../../src/modules/chat/services/replyBlocks/itemSelectionTurn.js";
+import { VisitorImageService } from "../../src/modules/visitorImages/composition.js";
+import type { VisitorImageReader } from "../../src/modules/visitorImages/domain.js";
+import { createChatModelImageReading, createVisitorImageAvailability, visitorImageAudit, visitorImageObjectStore } from "../../src/app/composition/visitorImages.js";
+import { InMemoryVisitorImageStore } from "./inMemoryVisitorImages.js";
 import {
   type VoiceRecordingStore,
   type VoiceRecordingsLeftAtVendorReader,
@@ -71,6 +97,8 @@ import {
   type VoiceSessionStore,
   type VoiceSessionVendorAgent,
   type VoiceSessionVisitor,
+  type VoiceTestChatBindingLookup,
+  type VoiceTestChatSubject,
 } from "../../src/modules/voiceChannel/public.js";
 import { AssistantHistoryService } from "../../src/modules/chat/services/assistantHistoryService.js";
 import {
@@ -99,6 +127,8 @@ import {
 import { ChatHistoryService } from "../../src/modules/chat/services/chatHistoryService.js";
 import { DocumentDeletionService } from "../../src/modules/documents/services/documentDeletionService.js";
 import { DocumentIngestionService } from "../../src/modules/documents/services/documentIngestionService.js";
+import { DocumentViewService } from "../../src/modules/documents/services/documentViewService.js";
+import type { PageReadingStore } from "../../src/modules/documents/domain/pageReading/pageReadingStore.js";
 import { DocumentReviewedOperationService } from "../../src/modules/documents/services/documentReviewedOperationService.js";
 import { DocumentImportService } from "../../src/modules/documents/services/documentImportService.js";
 import { DocumentSearchHistoryService } from "../../src/modules/documents/services/documentSearchHistoryService.js";
@@ -229,6 +259,7 @@ import {
   EvalCaseReplayService,
   CopilotRetentionWorker,
   EvalSuiteProbeService,
+  firstPartyCopilotProposalTargetTypes,
   OperatorCopilotService,
   RetrievalProbeService,
   TestChatService,
@@ -242,6 +273,8 @@ import {
 } from "../../src/shared/agent-runtime/index.js";
 import { createCopilotToolCatalog, createCopilotWorkspaceRouteKeyResolver } from "../../src/app/composition/copilotToolCatalog.js";
 import { createAgentGreetingCopilotProposalAdapter, createAgentSettingCopilotProposalAdapter, createAgentSkillCopilotProposalAdapter, createContextVariableCopilotProposalAdapter, createDirectiveCopilotProposalAdapter, createRoutineCopilotProposalAdapter } from "../../src/modules/operatorCopilot/proposalAdapters.js";
+import { NotificationDeliveryReader } from "../../src/modules/operatorNotifications/public.js";
+import { createAgentPublicationProposalAdapter } from "../../src/modules/operatorCopilot/agentPublicationProposalAdapter.js";
 import { createDocumentCopilotProposalAdapter } from "../../src/modules/operatorCopilot/documentProposalAdapter.js";
 import { createIngestionSettingsCopilotProposalAdapter } from "../../src/modules/operatorCopilot/ingestionSettingsProposalAdapter.js";
 import { createWorkspaceSettingCopilotProposalAdapter } from "../../src/modules/operatorCopilot/workspaceSettingProposalAdapter.js";
@@ -267,6 +300,8 @@ import { apiPrincipalRouteInventory } from "../../src/app/http/apiPrincipalRoute
 import { requestSourceDigestPort } from "../../src/app/http/middleware/requestSource.js";
 import type {
   AgentContextVariableEnablement,
+  ContextValueWriter,
+  ContextValueWriterKind,
   ContextVariable,
   ContextVariableScope,
   ContextVariableValue,
@@ -278,7 +313,14 @@ import type {
   ContextVariableRepositoryPort,
   ContextVariableUpdateRecord,
 } from "../../src/modules/context-variables/public.js";
-import { ContextVariableService } from "../../src/modules/context-variables/public.js";
+import { ContextVariableService, ConversationAttributeEditService, ConversationAttributeService, mayOverwrite } from "../../src/modules/context-variables/public.js";
+import type {
+  ConversationAttributeEditReads,
+  ConversationAttributeReadPort,
+  ConversationScope,
+  EditedConversation,
+  StoredConversationAttributeValue,
+} from "../../src/modules/context-variables/public.js";
 import {
   EvalCaseService,
   EvalMessageCaseService,
@@ -315,6 +357,7 @@ import {
   ConfiguredContactDeliveryResolver,
   ConversationIngestService,
   InMemoryPublicConversationEventBus,
+  type PublicConversationEventBus,
   OperatorNoticeDestinationsReader,
   ProbeConversationReader,
   WorkspaceOwnerContactRecipientResolver,
@@ -328,7 +371,7 @@ import {
   SkillExecutorRegistry,
 } from "../../src/modules/skills/public.js";
 import type { AgentSkillTurnSkillProvider } from "../../src/modules/chat/services/agentSkillTurnSkillProvider.js";
-import { RepositoryAgentSkillTurnSkillProvider } from "../../src/app/composition/builtIn/agentSkillTurnSkillProvider.js";
+import { createAgentSkillTurnSkillProvider } from "../../src/app/composition/builtIn/agentSkillTurnSkillProvider.js";
 import type { ApplicationRouteMount } from "../../src/app/composition/applicationModule.js";
 import type { AbuseControlRepositoryPort } from "../../src/modules/security/contracts/abuseControl.js";
 import {
@@ -347,10 +390,13 @@ import {
   InMemoryVisitorProfileRepository,
   InMemoryDocumentRepository,
   InMemoryDocumentSourceRepository,
+  InMemoryWebsiteMissingPageStore,
+  InMemoryWebsiteRecrawlRepository,
   InMemoryDocumentStorage,
   InMemoryDocumentProcessingJobRepository,
   InMemoryIngestionSettingsRepository,
   InMemoryHistoryItemsRepository,
+  type ConversationValueMatcher,
   InMemoryMessageRepository,
   InMemoryActionOutbox,
   InMemoryConversationActivityStore,
@@ -372,6 +418,9 @@ import {
   InMemoryWebhookDestinationRepository,
   InMemoryRoutineDefinitionRepository,
 } from "./fakes.js";
+import { InMemoryApiConnectionRepository } from "./inMemoryApiConnections.js";
+import { InMemorySkillTargetUses } from "./skillTargetUses.js";
+import { ApiConnectionService, type ApiRequestSender } from "../../src/modules/apiRequestSkills/public.js";
 import { InMemoryCopilotRepository } from "./inMemoryCopilotRepository.js";
 import { InMemoryMachineAccessRepository } from "./inMemoryMachineAccess.js";
 import { InMemoryOrganizationProvisioner } from "./organizationProvisioner.js";
@@ -379,6 +428,7 @@ import {
   bindClusteringEmbeddingPort,
   bindDocumentEmbeddingPort,
 } from "./embeddingPorts.js";
+import { noContributedCopilotProposals } from "../../src/modules/operatorCopilot/proposalContribution.js";
 
 export const createTestEnv = (): Env => ({
   NODE_ENV: "test",
@@ -394,6 +444,7 @@ export const createTestEnv = (): Env => ({
   METRICS_AUTH_TOKEN: undefined,
   SLACK_INBOUND_EVENT_RETENTION_DAYS: 7,
   EXTERNAL_MCP_TOOL_CALL_TIMEOUT_MS: 30_000,
+  LLM_MAX_CONCURRENT_TURN_CALLS: 64,
   ANSWER_COVERAGE_SHADOW_ASSESSOR_ENABLED: true,
   OTEL_ENABLED: false,
   OTEL_EXPORTER_OTLP_ENDPOINT: undefined,
@@ -446,6 +497,7 @@ export const createTestEnv = (): Env => ({
   AGENT_BUNDLE_IMPORT_ORPHAN_AGE_MS: 15 * 60 * 1_000,
   PUBLIC_CHAT_RATE_LIMIT_WINDOW_MS: 60_000,
   PUBLIC_CHAT_SESSION_RATE_LIMIT_MAX_ATTEMPTS: 10,
+  PUBLIC_CHAT_SOURCE_RATE_LIMIT_MAX_ATTEMPTS: 120,
   PUBLIC_CHAT_SESSION_READ_RATE_LIMIT_MAX_ATTEMPTS: 120,
   PUBLIC_CHAT_GLOBAL_RATE_LIMIT_MAX_ATTEMPTS: 600,
   PUBLIC_VOICE_SESSION_START_RATE_LIMIT_MAX_ATTEMPTS: 3,
@@ -507,6 +559,7 @@ interface TestRepositories {
   retrievalSettingsRepository: InMemoryRetrievalSettingsRepository;
   documentRepository: InMemoryDocumentRepository;
   documentSourceRepository: InMemoryDocumentSourceRepository;
+  websiteMissingPageStore: InMemoryWebsiteMissingPageStore;
   chunkRepository: InMemoryChunkRepository;
   documentProcessingJobRepository: InMemoryDocumentProcessingJobRepository;
   conversationRepository: InMemoryConversationRepository;
@@ -554,6 +607,8 @@ class PublishedTestAgentRevisionReader implements AgentRevisionRuntimeReaderPort
         contextVariableEnablements: this.contextVariables
           ? await this.contextVariables.listByAgent(agent.workspaceId, agent.id)
           : [],
+        // Publishing freezes the agent's photo switch, the draft's value, as a candidate does.
+        visitorImagesEnabled: agent.visitorImagesEnabled ?? false,
       },
       sourceDraftGeneration: (previous?.sourceDraftGeneration ?? 0) + 1,
       sourceBasePublishedRevisionId: previous?.id ?? null,
@@ -637,6 +692,61 @@ class InMemoryDirectiveStateStore implements DirectiveStateStore {
   }
 }
 
+/** A conversation's attributes from the in-memory context-variable store: each variable's most specific value on the rungs. */
+class InMemoryConversationAttributeReads implements ConversationAttributeReadPort, ConversationAttributeEditReads {
+  constructor(
+    private readonly variables: Pick<InMemoryContextVariableRepository, "variables" | "values" | "enablements">,
+    private readonly conversations: Pick<InMemoryConversationRepository, "findByIdAndWorkspaceId">,
+  ) {}
+
+  async readConversation(workspaceId: string, conversationId: string): Promise<EditedConversation | null> {
+    const conversation = await this.conversations.findByIdAndWorkspaceId(conversationId, workspaceId);
+    return conversation
+      ? {
+        keys: { conversationId: conversation.id, chatSessionId: conversation.anonymousSessionId ?? null, verifiedCustomerId: conversation.verifiedCustomerId ?? null },
+        classifiedVariableIds: await this.readClassifiedVariableIds(workspaceId, conversationId),
+      }
+      : null;
+  }
+
+  /** The in-memory app runs no WhatsApp channel, so no conversation is with a channel person. */
+  async readChannelPersonKey(): Promise<null> {
+    return null;
+  }
+
+  /** The in-memory app pins no release snapshot of enablements, so the agent's draft stands in for it. */
+  async readClassifiedVariableIds(workspaceId: string, conversationId: string): Promise<ReadonlySet<string>> {
+    const conversation = await this.conversations.findByIdAndWorkspaceId(conversationId, workspaceId);
+    return new Set([...this.variables.enablements.values()]
+      .filter((enablement) => enablement.agentId === conversation?.agentId && enablement.source === "classified" && enablement.enabled)
+      .map((enablement) => enablement.variableId));
+  }
+
+  async readMostSpecificValues(workspaceId: string, scopes: readonly ConversationScope[]): Promise<StoredConversationAttributeValue[]> {
+    const rungOf = (value: ContextVariableValue) => scopes.findIndex((scope) => scope.type === value.scope.type && scope.id === value.scope.id);
+    const mostSpecific = new Map<string, ContextVariableValue>();
+    for (const value of this.variables.values.values()) {
+      const held = mostSpecific.get(value.variableId);
+      if (value.workspaceId === workspaceId && rungOf(value) >= 0 && (!held || rungOf(value) < rungOf(held))) mostSpecific.set(value.variableId, value);
+    }
+    return [...mostSpecific.values()].flatMap((value) => {
+      const variable = this.variables.variables.get(value.variableId);
+      return variable ? [{ variable, value }] : [];
+    });
+  }
+
+  async findByName(workspaceId: string, name: string): Promise<ContextVariable | null> {
+    return [...this.variables.variables.values()].find((variable) => variable.workspaceId === workspaceId && variable.name === name) ?? null;
+  }
+
+  /** The history lists' attribute filter: whether the conversation's own value is the filter's key, or, for Not set, whether it has none. */
+  readonly holdsValue: ConversationValueMatcher = (filter, conversationId) => {
+    const own = [...this.variables.values.values()].find((value) =>
+      value.variableId === filter.variableId && value.scope.type === "conversation" && value.scope.id === conversationId);
+    return filter.key === null ? own === undefined : own?.data === filter.key;
+  };
+}
+
 class InMemoryContextVariableRepository implements ContextVariableRepositoryPort {
   readonly variables = new Map<string, ContextVariable>();
   readonly enablements = new Map<string, AgentContextVariableEnablement>();
@@ -654,6 +764,7 @@ class InMemoryContextVariableRepository implements ContextVariableRepositoryPort
       name: input.name,
       description: input.description ?? null,
       valueType: input.valueType,
+      options: input.options ?? null,
       trustTier: input.trustTier,
       sensitivity: input.sensitivity,
       defaultSurfacing: input.defaultSurfacing,
@@ -758,13 +869,16 @@ class InMemoryContextVariableRepository implements ContextVariableRepositoryPort
       .sort((left, right) => (left.variable?.name ?? "").localeCompare(right.variable?.name ?? ""));
   }
 
-  async upsertValue(variableId: string, scope: ContextVariableScope, data: unknown): Promise<ContextVariableValue> {
+  async upsertValue(variableId: string, scope: ContextVariableScope, data: unknown, writtenBy: ContextValueWriter): Promise<ContextVariableValue | null> {
     const variable = this.variables.get(variableId);
     if (!variable) {
       throw new Error(`Context variable ${variableId} not found`);
     }
     const key = this.valueKey(variableId, scope);
     const existing = this.values.get(key);
+    if (!mayOverwrite(existing?.writtenBy ?? null, writtenBy.kind)) {
+      return null;
+    }
     const value: ContextVariableValue = {
       id: existing?.id ?? randomUUID(),
       workspaceId: variable.workspaceId,
@@ -772,6 +886,7 @@ class InMemoryContextVariableRepository implements ContextVariableRepositoryPort
       scope,
       data,
       lastModified: new Date(),
+      writtenBy,
     };
     this.values.set(key, value);
     return value;
@@ -781,8 +896,28 @@ class InMemoryContextVariableRepository implements ContextVariableRepositoryPort
     return this.values.get(this.valueKey(variableId, scope)) ?? null;
   }
 
-  async deleteValue(variableId: string, scope: ContextVariableScope): Promise<boolean> {
+  async deleteValue(variableId: string, scope: ContextVariableScope, _deletedBy: ContextValueWriter): Promise<boolean> {
     return this.values.delete(this.valueKey(variableId, scope));
+  }
+
+  async deleteValueWrittenBy(
+    variableId: string,
+    scope: ContextVariableScope,
+    writerKinds: readonly ContextValueWriterKind[],
+    _deletedBy: ContextValueWriter,
+  ): Promise<boolean> {
+    const stored = this.values.get(this.valueKey(variableId, scope));
+    return stored && writerKinds.includes(stored.writtenBy.kind) ? this.values.delete(this.valueKey(variableId, scope)) : false;
+  }
+
+  async hasValues(variableId: string): Promise<boolean> {
+    return [...this.values.values()].some((value) => value.variableId === variableId);
+  }
+
+  async classifiedEnablementAgentIds(variableId: string): Promise<string[]> {
+    return [...this.enablements.values()]
+      .filter((enablement) => enablement.variableId === variableId && enablement.source === "classified" && enablement.enabled)
+      .map((enablement) => enablement.agentId);
   }
 
   async resolveForAgent(): Promise<ResolvedVariableInput[]> {
@@ -830,6 +965,7 @@ class InMemoryContextVariableRepository implements ContextVariableRepositoryPort
           name: input.definition.name,
           description: input.definition.description,
           valueType: input.definition.valueType,
+          options: input.definition.options,
           trustTier: input.definition.trustTier,
           sensitivity: input.definition.sensitivity,
           defaultSurfacing: input.definition.defaultSurfacing,
@@ -865,7 +1001,9 @@ class InMemoryContextVariableRepository implements ContextVariableRepositoryPort
 
 interface InMemoryVoiceStart {
   session: VoiceSessionRef;
-  visitor: VoiceSessionVisitor;
+  /** A website visitor's start; a Test Chat start has none. */
+  visitor: VoiceSessionVisitor | null;
+  test: VoiceTestChatSubject | null;
   expiresAt: Date;
   vendorAgent: VoiceSessionVendorAgent;
   vendorConversationId?: string;
@@ -875,7 +1013,7 @@ interface InMemoryVoiceStart {
  * `voice_sessions` in memory: session bindings, started sessions waiting for their first turn, and
  * the vendor conversation their page reported, which names the call's recording.
  */
-const createInMemoryVoiceSessions = (): VoiceSessionStore & VoiceSessionStartRegistry & VoiceSessionStartLookup & VoiceRecordingStore & {
+const createInMemoryVoiceSessions = (): VoiceSessionStore & VoiceSessionStartRegistry & VoiceSessionStartLookup & VoiceTestChatBindingLookup & VoiceRecordingStore & {
   readonly started: ReadonlyMap<string, InMemoryVoiceStart>;
 } => {
   const bound = new Map<string, string>();
@@ -895,7 +1033,7 @@ const createInMemoryVoiceSessions = (): VoiceSessionStore & VoiceSessionStartReg
           region: start.vendorAgent.region,
           vendorConversationId: start.vendorConversationId,
         },
-        visitorKey: start.visitor.visitorKey,
+        visitorKey: start.visitor?.visitorKey ?? null,
       }]
       : []);
   const reportable = (report: { workspaceId: string; agentId: string; sessionKey: string; publicSessionId: string }) =>
@@ -903,18 +1041,26 @@ const createInMemoryVoiceSessions = (): VoiceSessionStore & VoiceSessionStartReg
       candidate.session.workspaceId === report.workspaceId
       && candidate.session.agentId === report.agentId
       && candidate.session.sessionKey === report.sessionKey
-      && candidate.visitor.publicSessionId === report.publicSessionId
+      && candidate.visitor?.publicSessionId === report.publicSessionId
       && candidate.expiresAt.getTime() > Date.now()
       && !candidate.vendorConversationId);
   return {
     started,
     findConversationId: async (session) => bound.get(keyOf(session)) ?? null,
     bind: async (session, conversationId) => {
+      // As the `voice_sessions_test_chat_session` CHECK refuses it in Postgres.
+      if (started.get(keyOf(session))?.test) throw new Error("A Test Chat voice session never binds a conversation");
       if (!bound.has(keyOf(session))) bound.set(keyOf(session), conversationId);
       return bound.get(keyOf(session)) ?? conversationId;
     },
-    register: async ({ session, visitor, expiresAt, vendorAgent }) => {
-      if (!started.has(keyOf(session))) started.set(keyOf(session), { session, visitor, expiresAt, vendorAgent });
+    register: async (start) => {
+      const { session, expiresAt, vendorAgent } = start;
+      const startedFor = "test" in start ? { visitor: null, test: start.test } : { visitor: start.visitor, test: null };
+      if (!started.has(keyOf(session))) started.set(keyOf(session), { session, ...startedFor, expiresAt, vendorAgent });
+    },
+    findTestChatBinding: async (session) => {
+      const start = started.get(keyOf(session));
+      return start?.test ? { ...start.test, expiresAt: start.expiresAt } : null;
     },
     findReportableSession: async (report) => {
       const start = reportable(report);
@@ -943,7 +1089,7 @@ const createInMemoryVoiceSessions = (): VoiceSessionStore & VoiceSessionStartReg
     )],
     findStartedVisitor: async (session) => {
       const start = started.get(keyOf(session));
-      if (!start || bound.has(keyOf(session)) || start.expiresAt.getTime() <= Date.now()) return null;
+      if (!start?.visitor || bound.has(keyOf(session)) || start.expiresAt.getTime() <= Date.now()) return null;
       return start.visitor;
     },
   };
@@ -968,6 +1114,13 @@ export const createTestDependencies = (overrides: {
   applicationRouteMounts?: ApplicationRouteMount[];
   workbenchReplayRunner?: Pick<WorkbenchReplayRunner, "run">;
   chatInferencePipelineComplete?: AppDependencies["chatInferencePipeline"]["complete"];
+  /** Replaces the default resolver, whose `resolve` and `assertResolvable` fail for every workspace. */
+  llmCapabilityResolver?: AppDependencies["llmCapabilityResolver"];
+  /**
+   * Replaces the default chat pipeline probe, which reports every workspace as having no chat
+   * model. Feeds the workspace summary's `llmConfigured` and Ray's availability.
+   */
+  chatPipelineProbe?: ChatPipelineProbe;
   logger?: AppDependencies["logger"];
   skillExecutorRegistry?: SkillExecutorRegistry;
   agentSkillTurnSkillProvider?: AgentSkillTurnSkillProvider;
@@ -977,8 +1130,18 @@ export const createTestDependencies = (overrides: {
   emailChannel?: AppDependencies["emailChannel"];
   /** Delivery failures and the decisions on them; omitted means an empty in-memory store no channel resolves. */
   deliveryFailures?: AppDependencies["deliveryFailures"];
+  /** What happened to each address of each notice; omitted means a workspace that has sent none. */
+  notificationDeliveries?: AppDependencies["notificationDeliveries"];
+  /** The workspace event log; omitted means an empty in-memory log. */
+  workspaceEventLog?: AppDependencies["workspaceEventLog"];
+  /** Sends an API request skill's or test request's HTTP request; omitted means every request fails unreachable. */
+  apiRequestSender?: ApiRequestSender;
+  /** Event subscriptions; omitted means an in-memory store behind the real service, every URL public. */
+  workspaceEventSubscriptions?: AppDependencies["workspaceEventSubscriptions"];
   /** Conversation and visitor erasure; omitted means every erasure is refused as not found. */
   conversationErasure?: AppDependencies["conversationErasure"];
+  /** Consent records and their withdrawal; omitted means a conversation with none. */
+  conversationConsents?: AppDependencies["conversationConsents"];
   /** Data subject lookup, export and erasure; omitted means a workspace where a lookup finds nobody. */
   dataSubjectAccess?: AppDependencies["dataSubjectAccess"];
   /** Held replies and the decisions on them; omitted means a workspace with none. */
@@ -987,6 +1150,8 @@ export const createTestDependencies = (overrides: {
   voiceVendorFetch?: typeof globalThis.fetch;
   /** The organization's list of recordings left at the vendor; the in-memory app keeps none by default. */
   voiceRecordingsLeftAtVendor?: VoiceRecordingsLeftAtVendorReader;
+  /** Reads an uploaded photo; omitted means every photo reads as one fixed description. */
+  visitorImageReader?: VisitorImageReader;
   /** Writes chat's line for a turn a person owns before a teammate has replied; omitted means no line. */
   handoffWaitingMessageGenerator?: ChatServiceOptions["handoffWaitingMessageGenerator"];
   /** Keeps the heard part of a reply cut off mid-stream; omitted means the in-memory store over the test repositories. */
@@ -997,6 +1162,16 @@ export const createTestDependencies = (overrides: {
   voiceTurnTiming?: Parameters<typeof createVoiceChannelComposition>[0]["timing"];
   /** Observes the embed-config CDN invalidations; omitted means the deployment has no CDN to invalidate. */
   embedConfigCacheInvalidator?: { invalidateForToken(token: string): Promise<void> };
+  /** The documents' stored images answers present as reply blocks; omitted means a workspace with none. */
+  documentImages?: InMemoryDocumentImages;
+  /** The image rows a document's detail lists; omitted means document details carry no images. */
+  documentImageRows?: InMemoryDocumentImageRows;
+  /** The page readings a document's reading view finds its read tables in; omitted means none. */
+  documentPageReadings?: Pick<PageReadingStore, "listForDocument">;
+  /** The pictures cards from a skill's result show, found after the documents' images; omitted means none. */
+  toolImages?: Pick<ToolImageLookup, "find">;
+  /** The bus visitor event streams and parked converse callers hear; omitted means an in-process bus. */
+  publicConversationEventBus?: PublicConversationEventBus;
   /** Composes the agent tool catalog over the test app's agent row and published-revision readers. */
   agentToolCatalog?: (readers: {
     agentRepository: Pick<AgentRepositoryPort, "findByIdAndWorkspaceId">;
@@ -1285,7 +1460,7 @@ export const createTestDependencies = (overrides: {
     bindClusteringEmbeddingPort(embeddingService),
   );
   const chunkingStrategyRegistry = new ChunkingStrategyRegistry([
-    new FixedWindowChunkingStrategy(chunkingProvider),
+    new FixedWindowChunkingStrategy(),
     new StructuredSemanticChunkingStrategy(chunkingProvider),
     new RecursiveTextChunkingStrategy(chunkingProvider),
   ]);
@@ -1455,6 +1630,9 @@ export const createTestDependencies = (overrides: {
     undefined,
     telemetryService,
   );
+  const documentImageListing = overrides.documentImageRows
+    ? addressedDocumentImageListing(overrides.documentImageRows, createReplyImageUrls(publicApiBaseUrl(env)))
+    : undefined;
   const documentIngestionService = new DocumentIngestionService(
     documentRepository,
     auditService,
@@ -1464,7 +1642,29 @@ export const createTestDependencies = (overrides: {
     productAnalyticsService,
     usageLimitPolicy,
     documentSourceRepository,
+    undefined,
+    undefined,
+    undefined,
+    documentImageListing,
   );
+  const documentViewService = new DocumentViewService({
+    documents: documentRepository,
+    storage: documentStorage,
+    pageReadings: overrides.documentPageReadings ?? { listForDocument: async () => [] },
+    ...(documentImageListing ? { images: documentImageListing } : {}),
+  });
+  const websiteMissingPageStore = new InMemoryWebsiteMissingPageStore();
+  documentRepository.setHeldPages(websiteMissingPageStore);
+  const websiteRecrawl = createWebsiteRecrawlComposition({
+    schedule: new InMemoryWebsiteRecrawlRepository(documentSourceRepository),
+    missingPages: websiteMissingPageStore,
+    sources: documentSourceRepository,
+    usageLimits: usageLimitPolicy,
+    recrawls: { recrawlSource: async () => undefined },
+    pages: { removeHeldPages: (removal) => documentIngestionService.removeHeldSourcePages(removal) },
+    audit: auditService,
+    logger,
+  });
   const documentImportService = new DocumentImportService(
     documentRepository,
     auditService,
@@ -1600,8 +1800,26 @@ export const createTestDependencies = (overrides: {
       };
     },
   } satisfies TurnRouter;
+  const llmCapabilityResolver: AppDependencies["llmCapabilityResolver"] = overrides.llmCapabilityResolver ?? {
+    async resolve() {
+      throw new Error("Workspace LLM capability resolution is not configured in the in-memory test app");
+    },
+    async assertResolvable() {
+      throw new Error("Workspace LLM capability resolution is not configured in the in-memory test app");
+    },
+    // Selection needs no keys, so the real decision runs against the in-memory
+    // preference and credential stores; `resolve` stays unconfigured because a
+    // credentialed config would let tests reach a live provider.
+    resolveSelection: (capability, input) => llmSelectionResolver.resolveSelection(capability, input),
+  };
+  const chatReadiness = createChatReadiness(overrides.chatPipelineProbe ?? {
+    async assertChatPipelineResolvable() {
+      throw new ProviderConfigurationError("No chat model is configured in the in-memory test app", { kind: "missing_api_key", capability: "chat" });
+    },
+  });
   const workspaceSummaryService = new WorkspaceSummaryService(documentRepository, conversationRepository, new InMemoryWorkspaceSetupStateRepository(), {
     websiteCrawlerEnabled: env.WEBSITE_CRAWLER_ENABLED,
+    chatReadiness,
   });
   const abuseControlService = new AbuseControlService(
     overrides.abuseControlRepository ?? new InMemoryAbuseControlRepository(),
@@ -1665,6 +1883,8 @@ export const createTestDependencies = (overrides: {
       getAccountId: async (workspaceId) => (await workspaceRepository.findById(workspaceId))?.accountId ?? null,
     },
     encryptionKey: connectorEncryptionKeys(env),
+    // The reader spans skill stores built further down; nothing disconnects before they exist.
+    skillTargetUses: { listSkillTargetUses: (target) => skillTargetUses.listSkillTargetUses(target) },
   });
   const slackProvider = buildSlackOauthProviderDefinition({
     clientId: "test-slack-client",
@@ -1754,9 +1974,17 @@ export const createTestDependencies = (overrides: {
   const webhookSkillDefinitionRepository = new InMemoryWebhookSkillDefinitionRepository();
   const slackSkillDefinitionRepository = new InMemorySlackSkillDefinitionRepository();
   const agentSkillRepository = new InMemoryAgentSkillRepository();
-  customerEmailConnectionRepository.setReferenceChecker((connectionId) =>
-    emailSkillDefinitionRepository.countByConnection("", connectionId),
-  );
+  // The per-kind skill routes keep their skills in their own stores here, so the uses span them.
+  const skillTargetUses = new InMemorySkillTargetUses({
+    skills: agentSkillRepository,
+    perKind: {
+      customer_email_connection: ({ workspaceId, targetId }) => emailSkillDefinitionRepository.skillsOnConnection(workspaceId, targetId),
+      mcp_connection: ({ workspaceId, targetId }) => externalSkillDefinitionRepository.skillsOnConnection(workspaceId, targetId),
+      webhook_destination: ({ workspaceId, targetId }) => webhookSkillDefinitionRepository.skillsOnDestination(workspaceId, targetId),
+      slack_installation: ({ workspaceId, targetId }) => slackSkillDefinitionRepository.skillsOnInstallation(workspaceId, targetId),
+    },
+    agentName: async (workspaceId, agentId) => (await agentRepository.findByIdAndWorkspaceId(agentId, workspaceId))?.name ?? "",
+  });
   const customerEmailConnectionService = new CustomerEmailConnectionService({
     repository: customerEmailConnectionRepository,
     oauthConnections: oauthConnectionService,
@@ -1765,6 +1993,7 @@ export const createTestDependencies = (overrides: {
       new MockCustomerEmailProviderAdapter("microsoft_graph_mail"),
       new MockCustomerEmailProviderAdapter("test_mail"),
     ]),
+    skillTargetUses,
   });
   const mcpConnectionRepository = new InMemoryMcpConnectionRepository();
   const externalSkillDefinitionRepository = new InMemoryExternalSkillDefinitionRepository();
@@ -1772,6 +2001,7 @@ export const createTestDependencies = (overrides: {
   mcpConnectionRepository.setReferenceChecker((connectionId) =>
     externalSkillDefinitionRepository.hasConnectionReference(connectionId),
   );
+  mcpConnectionRepository.setAgentUsageLookup((workspaceId) => externalSkillDefinitionRepository.connectionUsage(workspaceId));
   const mcpConnectionService = new McpConnectionService({
     repository: mcpConnectionRepository,
     toolServiceFactory: createMockToolServiceFactory(),
@@ -1785,6 +2015,7 @@ export const createTestDependencies = (overrides: {
       status: 200,
       json: async () => ({ access_token: "test-access-token", refresh_token: "test-refresh", expires_in: 3600 }),
     }),
+    skillTargetUses,
   });
   const externalSkillDefinitionService = new ExternalSkillDefinitionService(
     externalSkillDefinitionRepository,
@@ -1883,23 +2114,27 @@ export const createTestDependencies = (overrides: {
     encryption: { key: connectorEncryptionKeys(env) },
     assertPublicUrl: async () => undefined,
     routineReferences: routineDefinitionRepository,
-    skillReferences: {
-      async listAgentSkillNamesReferencingDestination(workspaceId, destinationId) {
-        return webhookSkillDefinitionRepository.listSkillNamesByDestination(workspaceId, destinationId);
-      },
-    },
+    skillTargetUses,
   }));
   const webhookSkillDefinitionService = new WebhookSkillDefinitionService({
     repository: webhookSkillDefinitionRepository,
     destinations: webhookDestinations,
+  });
+  const apiConnections = new ApiConnectionService({
+    repository: new InMemoryApiConnectionRepository(skillTargetUses),
+    auditService,
+    encryption: { key: connectorEncryptionKeys(env) },
+    assertPublicUrl: async () => undefined,
+    send: overrides.apiRequestSender ?? (async () => ({ kind: "failed", reason: "unreachable", durationMs: 0 })),
+    skillTargetUses,
   });
   const slackSkillDefinitionService = new SlackSkillDefinitionService({
     repository: slackSkillDefinitionRepository,
     installations: slackInstallationRepository,
   });
   const skillCapabilityRegistry = createDefaultSkillCapabilityRegistry({
-    mcp_tool: async ({ agentId }) =>
-      (await mcpConnectionService.list(agentId)).map((connection) => ({
+    mcp_tool: async ({ workspaceId }) =>
+      (await mcpConnectionRepository.listByWorkspace(workspaceId)).map((connection) => ({
         id: connection.id,
         label: connection.displayName,
         status: connection.status,
@@ -1922,6 +2157,8 @@ export const createTestDependencies = (overrides: {
         label: destination.name,
         status: destination.lastDeliveryStatus ?? undefined,
       })),
+    api_request: async ({ workspaceId }) =>
+      (await apiConnections.list(workspaceId)).map((connection) => ({ id: connection.id, label: connection.name })),
     retrieve: async ({ workspaceId }) => {
       const [sources, manualDocumentCount] = await Promise.all([
         documentSourceRepository.listByWorkspaceIdWithDocumentCounts(workspaceId),
@@ -1956,8 +2193,9 @@ export const createTestDependencies = (overrides: {
     prepareDelivery: async (input: { emails: readonly string[] }) => ({
       eligibleEmails: [...input.emails],
       eligibleRecipients: input.emails.map((email) => ({ email, listUnsubscribeUrl: "" })),
-      skipped: { unconfirmed: 0, suppressed: 0, revoked: 0 },
+      skippedRecipients: [],
     }),
+    unsubscribeUrl: async () => "",
     resendConfirmation: async () => false,
     requestConfirmations: async () => undefined,
     confirm: async () => true,
@@ -1972,6 +2210,14 @@ export const createTestDependencies = (overrides: {
       providerEventId: string;
     }) => undefined,
   };
+  const notificationDeliveries = new NotificationDeliveryReader({ list: async () => [] });
+  const workspaceEventSubscriptions = overrides.workspaceEventSubscriptions ?? new EventSubscriptionService({
+    store: new InMemoryWorkspaceEventSubscriptionStore(),
+    sealer: taggingSealer,
+    audit: auditService,
+    assertPublicUrl: async () => undefined,
+    allowHttpLoopback: false,
+  });
   const operatorNoticeDestinations = new OperatorNoticeDestinationsReader({
     skills: agentSkillRepository,
     resolver: new ConfiguredContactDeliveryResolver(
@@ -2091,6 +2337,31 @@ export const createTestDependencies = (overrides: {
     logger,
     telemetryService,
   });
+  const starterPackDraftService = buildStarterPackDraftService({
+    agentRepository,
+    authoredDirectiveService,
+    routineDefinitionService,
+    routineDraftAssistService,
+    chatInferencePipeline,
+    languageDetector: new LlmResponseLanguageDetector(chatInferencePipeline),
+    // The in-memory app answers every model call through its fake chat pipeline, so its
+    // workspaces always count as having a chat model.
+    chatReadiness: { assertChatConfigured: async () => undefined },
+    logger,
+    telemetryService,
+  });
+  const inMemoryStarterPackApply = createInMemoryStarterPackApply({ authoredDirectiveService, routineDefinitionService });
+  const starterPackApplyService = new StarterPackApplyService({
+    unitOfWork: inMemoryStarterPackApply.unitOfWork,
+    findCompletedApply: inMemoryStarterPackApply.findCompletedApply,
+    readNames: inMemoryStarterPackApply.readNames,
+    assessCoherence: (inputWorkspaceId, agentId, candidates) =>
+      authoredDirectiveService.assessCoherence(inputWorkspaceId, agentId, candidates),
+    afterRoutineCommitted: (inputWorkspaceId, agentId, routine) =>
+      routineDefinitionService.completeExternalDraftMutation(inputWorkspaceId, agentId, routine, "create"),
+    audit: auditService,
+    logger,
+  });
   const agentSurfaceExtensions = new AgentSurfaceExtensionRegistry();
   // Mimic an EE deployment for OSS contract/unit tests so the runtime gate on
   // embed-only routes (settingsRoutes, agentRoutes, publicChatRoutes) doesn't
@@ -2105,15 +2376,26 @@ export const createTestDependencies = (overrides: {
 
   const teammateLabels = createTeammateLabelReader({ users: userRepository });
   const conversationActivityReads = createConversationActivityComposition({
-    store: conversationActivity,
+    repositories: { conversationActivityRepository: conversationActivity, messageRepository },
     teammateLabels,
-    messages: messageRepository,
   }).reads;
+  const documentImages = overrides.documentImages ?? new InMemoryDocumentImages();
+  const replyBlocks = createReplyBlocksComposition({ env, evidenceImages: documentImages, metrics: metricsRegistry, logger });
+  const conversationAttributeReads = new InMemoryConversationAttributeReads(contextVariableRepository, conversationRepository);
+  conversationRepository.setAttributeValueMatcher(conversationAttributeReads.holdsValue);
+  // The in-memory app runs no classification job; a reset reports it queued, and the Postgres
+  // enqueue is covered by tests/integration/conversation-attribute-edits.integration.test.ts.
+  const conversationAttributeEdits = new ConversationAttributeEditService({
+    reads: conversationAttributeReads,
+    values: contextVariableRepository,
+    reclassification: { request: async () => undefined },
+    audit: conversationAttributeEditAudit(auditService),
+  });
   const chatHistoryService = new ChatHistoryService(
     conversationRepository,
     messageRepository,
     auditEventRepository,
-    new InMemoryHistoryItemsRepository(conversationRepository, auditEventRepository),
+    new InMemoryHistoryItemsRepository(conversationRepository, auditEventRepository, conversationAttributeReads.holdsValue),
     overrides.contactHistoryProvider ?? new NoopContactHistoryProvider(),
     overrides.answerFeedbackHistoryProvider,
     conversationOwnershipRepository,
@@ -2121,6 +2403,8 @@ export const createTestDependencies = (overrides: {
     visitorRepository,
     teammateLabels,
     conversationActivityReads,
+    replyBlocks.imageUrls,
+    new ConversationAttributeService(conversationAttributeReads),
   );
   const routineStateStore = new InMemoryRoutineStateStore();
   const directiveStateStore = new InMemoryDirectiveStateStore();
@@ -2188,6 +2472,7 @@ export const createTestDependencies = (overrides: {
     return { publishedRegistrations, pinnedRegistrations };
   };
   const routineProvider: ChatRoutineProvider = {
+    describeStartable: async () => [],
     async reporterFor({ agentId, pinnedRoutineIds = [], routineInvocation }) {
       const { publishedRegistrations, pinnedRegistrations } = await loadTurnRoutineRegistrations(agentId, pinnedRoutineIds);
       const routinesById = new Map([...staticRoutineRegistrations, ...publishedRegistrations, ...pinnedRegistrations]
@@ -2259,6 +2544,8 @@ export const createTestDependencies = (overrides: {
     skillOutcomeCapabilities: createSkillOutcomeCapabilityProvider(skillCatalogRegistry),
     metrics: metricsRegistry,
     logger,
+    replyBlocks: replyBlocks.turnFactory,
+    skillResultReplyBlocks: replyBlocks.skillResults,
   });
   const chatService = new ChatService({
     conversationRepository,
@@ -2293,7 +2580,7 @@ export const createTestDependencies = (overrides: {
     // exercised end-to-end; exposed on the returned harness for assertions.
     directiveStateStore,
     handoffWaitingMessageGenerator: overrides.handoffWaitingMessageGenerator,
-    agentSkillTurnSkillProvider: overrides.agentSkillTurnSkillProvider ?? new RepositoryAgentSkillTurnSkillProvider({
+    agentSkillTurnSkillProvider: overrides.agentSkillTurnSkillProvider ?? createAgentSkillTurnSkillProvider({
       agentSkills: agentSkillRepository,
       executorRegistry: skillExecutorRegistry,
       capabilityPolicy,
@@ -2322,7 +2609,31 @@ export const createTestDependencies = (overrides: {
     agentService,
     new AgentRevisionRuntimeResolver(publishedAgentRevisions),
   );
-  const assistantChatService = new AssistantChatService(chatService, chatBootstrapService);
+  const chatModelImageReading = createChatModelImageReading({
+    resolver: { resolveSelection: (capability, input) => llmSelectionResolver.resolveSelection(capability, input) },
+    logger,
+  });
+  const visitorImageAvailability = createVisitorImageAvailability({ agents: agentRepository, publishedRevisions: publishedAgentRevisions, modelReading: chatModelImageReading });
+  const visitorImages = new VisitorImageService({
+    store: new InMemoryVisitorImageStore(),
+    objects: visitorImageObjectStore(documentStorage),
+    reader: overrides.visitorImageReader ?? { read: async () => ({ kind: "read", description: "A photo the test uploaded." }) },
+    audit: visitorImageAudit(auditService),
+    availability: visitorImageAvailability,
+    usage: usageLimitPolicy,
+    metrics: metricsRegistry,
+    logger,
+  });
+  const assistantChatService = new AssistantChatService(chatService, chatBootstrapService, {
+    visitorImages,
+    itemSelections: new ItemSelectionTurns({
+      conversations: conversationRepository,
+      messages: messageRepository,
+      analytics: productAnalyticsService,
+      metrics: metricsRegistry,
+      logger,
+    }),
+  });
   const agentTurnProbeService = new AgentTurnProbeService({
     conversationReader: new ProbeConversationReader(conversationRepository),
     agentReader: {
@@ -2377,7 +2688,7 @@ export const createTestDependencies = (overrides: {
     logger,
   });
   const assistantHistoryService = new AssistantHistoryService(chatHistoryService);
-  const publicConversationEventBus = new InMemoryPublicConversationEventBus();
+  const publicConversationEventBus = overrides.publicConversationEventBus ?? new InMemoryPublicConversationEventBus();
   const operatorReplyService = new OperatorReplyService({
     auditService,
     publicConversationEventBus,
@@ -2485,7 +2796,7 @@ export const createTestDependencies = (overrides: {
     {
       listPending: async () => [],
       loadByHandle: async () => null,
-      resolveInTransaction: async () => null,
+      claimInTransaction: async () => null,
     },
     {
       resume: async () => {
@@ -2577,6 +2888,7 @@ export const createTestDependencies = (overrides: {
     createDirectiveCopilotProposalAdapter({ authoredDirectiveService, directiveAuthorService, agentService }),
     createAgentSettingCopilotProposalAdapter({ agentService }),
     createAgentGreetingCopilotProposalAdapter({ agentService, agentRevisions: agentRevisionService }),
+    createAgentPublicationProposalAdapter({ revisions: agentRevisionService, agents: agentService }),
     createRoutineCopilotProposalAdapter({ agentService, routineDraftAssistService, routineDefinitionService }),
     createAgentSkillCopilotProposalAdapter({ agentService, agentSkillsService, skillCapabilityRegistry }),
     createContextVariableCopilotProposalAdapter({ contextVariables: contextVariableService }),
@@ -2650,7 +2962,7 @@ export const createTestDependencies = (overrides: {
       get: routineDefinitionService.get.bind(routineDefinitionService),
       list: routineDefinitionService.list.bind(routineDefinitionService),
       validate: routineDefinitionService.validate.bind(routineDefinitionService),
-      skillInputKeys: routineDefinitionService.skillInputKeys.bind(routineDefinitionService),
+      advisoryCatalog: routineDefinitionService.advisoryCatalog.bind(routineDefinitionService),
     },
     chatHistoryService,
     voiceRecordings: voiceRecordings.recordings,
@@ -2667,6 +2979,7 @@ export const createTestDependencies = (overrides: {
       reprocessDocument: documentIngestionService.reprocessEligible.bind(documentIngestionService),
       reprocessSource: (input) => documentSourceReprocessService.reprocessSource(input),
       recrawlSource: documentSourceRecrawlService.recrawlSource.bind(documentSourceRecrawlService),
+      setRecrawlCadence: (input) => websiteRecrawl.scheduleService.setRecrawlCadence(input),
     },
     evalResultsService: evalCaseService,
     evalCaseCapture: new EvalCaseCaptureService({
@@ -2723,7 +3036,15 @@ export const createTestDependencies = (overrides: {
     agentSkillsService,
     skillCapabilityRegistry,
     operatorNoticeDestinations,
+    notificationDeliveries,
+    eventSubscriptions: workspaceEventSubscriptions,
     contextVariables: contextVariableService,
+    conversationAttributeEdits,
+    contextVariableUsers: {
+      listContextVariableUsers: async () => {
+        throw new Error("contextVariableUsers reads agent snapshots in Postgres; the test app does not wire it");
+      },
+    },
     workspaceSettings: {
       async getRetrievalDefaults(workspaceId) {
         return retrievalDefaultsProvider.getDefaults(workspaceId);
@@ -2771,7 +3092,7 @@ export const createTestDependencies = (overrides: {
       findCreateConflict: routineDefinitionService.findCreateConflict.bind(routineDefinitionService),
       get: routineDefinitionService.get.bind(routineDefinitionService),
       validateForDraftMutation: routineDefinitionService.validateForDraftMutation.bind(routineDefinitionService),
-      skillInputKeys: routineDefinitionService.skillInputKeys.bind(routineDefinitionService),
+      advisoryCatalog: routineDefinitionService.advisoryCatalog.bind(routineDefinitionService),
     },
     scopedReferences: scopedRoutineReferences,
     reviewedProposalExecution: {
@@ -2816,7 +3137,9 @@ export const createTestDependencies = (overrides: {
   // `copilotToolCatalog` and `operatorCopilotService` are mutually dependent (its reviewed-proposal
   // tools call back into this service; the service runs the tools), so the closures above reference
   // this `const` ahead of its declaration, mirroring production wiring in `app/server/dependencies.ts`.
-  const operatorCopilotService: OperatorCopilotService = new OperatorCopilotService({
+  const copilotContext = createCopilotContext({ workspaceSetupState: workspaceSummaryService, capabilityRunner: copilotCapabilityRunner, usageLimitPolicy, prompt: copilotPrompt, workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver, logger });
+  const operatorCopilotService: OperatorCopilotService = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
+    contextContributors: copilotContext.contributors,
     repository: copilotRepository,
     capabilityRunner: copilotCapabilityRunner,
     usageLimitPolicy,
@@ -2975,10 +3298,13 @@ export const createTestDependencies = (overrides: {
     realtimeRolloutPolicy: overrides.realtimeRolloutPolicy ?? { allows: () => false },
     logger,
     operatorCopilotService,
+    copilotContextContributors: copilotContext.contributors,
+    copilotEmptyStateService: copilotContext.emptyState,
     operatorMcpGrantService: { list: async () => ({ grants: [], canViewWorkspace: false }), get: async () => null, revoke: async () => null } as never,
     operatorMcpReadiness: Promise.resolve(false),
     operatorMcpClientResolver: { resolve: async () => { throw new Error("Operator MCP is disabled in the test app"); } },
     copilotToolCatalog,
+    copilotProposalTargetTypes: firstPartyCopilotProposalTargetTypes,
     copilotCapabilityRunner,
     copilotPrompt,
     copilotWorkspaceRouteKeyResolver,
@@ -3019,22 +3345,19 @@ export const createTestDependencies = (overrides: {
     skillCapabilityRegistry,
     agentSkillsService,
     operatorNoticeDestinations,
+    notificationDeliveries: overrides.notificationDeliveries ?? notificationDeliveries,
+    workspaceEventLog: overrides.workspaceEventLog ?? new WorkspaceEventLog({ store: new InMemoryWorkspaceEventLogStore() }),
+    workspaceEventSubscriptions,
     notificationRecipientPolicy,
     notificationRecipientSuppressions,
     emailSkillActivityRepository,
     mcpConnectionService,
     externalSkillDefinitionService,
     webhookDestinations,
+    apiConnections,
     workspaceLlmCapabilitySettingsService,
-    llmCapabilityResolver: {
-      async resolve() {
-        throw new Error("Workspace LLM capability resolution is not configured in the in-memory test app");
-      },
-      // Selection needs no keys, so the real decision runs against the in-memory
-      // preference and credential stores; `resolve` stays unconfigured because a
-      // credentialed config would let tests reach a live provider.
-      resolveSelection: (capability, input) => llmSelectionResolver.resolveSelection(capability, input),
-    },
+    llmCapabilityResolver,
+    chatReadiness,
     authService,
     apiPrincipalAuthenticator,
     apiPrincipalRouteInventory,
@@ -3065,6 +3388,7 @@ export const createTestDependencies = (overrides: {
       repository: authFunnelRepository,
       auditService,
     }),
+    sessionSignOutService: new SessionSignOutService({ sessionRepository, auditService }),
     workspaceService,
     workspaceSummaryService,
     ingestionSettingsService,
@@ -3095,6 +3419,7 @@ export const createTestDependencies = (overrides: {
     documentSourceReprocessService,
     documentProcessingWorker,
     websiteCrawlJobService,
+    websiteRecrawl,
     websiteCrawlWorker: {
       start: async () => undefined,
       stop: async () => undefined,
@@ -3103,9 +3428,13 @@ export const createTestDependencies = (overrides: {
     } as any,
     documentDeletionService,
     documentStorage,
+    documentViewService,
+    replyImageObjectLookup: composeReplyImageLookup(documentImages, overrides.toolImages ?? { find: async () => ({ kind: "miss", reason: "not_found", retryable: false }) }),
     chatService,
     approvalDecisionService,
     closeApprovalResumeEffectJournal: async () => undefined,
+    conversationTurnCoordination: { shutdown: async () => undefined },
+    notificationListener: { close: async () => undefined },
     conversationOwnershipService,
     conversationIngestService,
     conversationOperatorDirectory,
@@ -3184,12 +3513,13 @@ export const createTestDependencies = (overrides: {
       agentRepository,
       agentRevisionReader: publishedAgentRevisions,
       agentToolCatalog,
-      mcpBaseUrl: env.PUBLIC_MCP_CONVERSE_URL,
+      env,
     }),
     chatHistoryService,
     assistantChatService,
     voiceTurns: createVoiceChannelComposition({
       sessions: voiceSessions,
+      testExecutions: testExecutionService,
       assistantChatService,
       agentRepository,
       routineStates: routineStateStore,
@@ -3204,13 +3534,23 @@ export const createTestDependencies = (overrides: {
     voiceSessionAvailability: voiceSessionStarts,
     voiceRecordings: voiceRecordings.recordings,
     voiceRecordingsLeftAtVendor: overrides.voiceRecordingsLeftAtVendor ?? { listForAccount: async () => ({ total: 0, recordings: [], nextCursor: null }) },
+    visitorImages,
+    visitorImageAvailability,
+    chatModelImageReading,
     voiceRuntimeConnections,
     assistantHistoryService,
+    conversationAttributeEdits,
     conversationErasure: overrides.conversationErasure ?? {
       // The in-memory app has no transaction to erase in; the Postgres erasure is covered by
       // tests/integration/conversation-erasure.integration.test.ts.
       eraseConversation: async () => { throw notFound("Conversation not found"); },
       eraseVisitor: async () => { throw notFound("Visitor not found"); },
+      eraseChannelPersons: async () => ({ conversationCount: 0, messageCount: 0, rowsByOwner: {} }),
+    },
+    conversationConsents: overrides.conversationConsents ?? {
+      // The Postgres withdrawal is covered by tests/integration/consent-withdrawal.integration.test.ts.
+      list: async () => [],
+      withdraw: async () => ({ kind: "not_found" }),
     },
     privacySettingsService,
     timeZoneSettingsService,
@@ -3244,6 +3584,8 @@ export const createTestDependencies = (overrides: {
     routineDefinitionService,
     routineDraftAssistService,
     directiveAuthorService,
+    starterPackDraftService,
+    starterPackApplyService,
     agentSurfaceExtensions,
     skillCatalogService,
     skillAuthoringCatalog,
@@ -3281,7 +3623,7 @@ export const createTestDependencies = (overrides: {
   void connectorRegistry.initializeAll({
     db: connectorDb,
     logger: dependencies.logger,
-    chat: createConnectorChatPort(dependencies.chatService, dependencies.conversationIngestService),
+    chat: () => createConnectorChatPort(dependencies.chatService, dependencies.conversationIngestService),
     ingestion: dependencies.connectorIngestionPort,
     agentStarterPrompts: dependencies.agentStarterPromptReader,
     conversationLinks: dependencies.conversationLinks,
@@ -3300,6 +3642,7 @@ export const createTestDependencies = (overrides: {
       retrievalSettingsRepository,
       documentRepository,
       documentSourceRepository,
+      websiteMissingPageStore,
       chunkRepository,
       documentProcessingJobRepository,
       conversationRepository,
@@ -3338,6 +3681,13 @@ export const createTestApp = (overrides: {
   applicationRouteMounts?: ApplicationRouteMount[];
   workbenchReplayRunner?: Pick<WorkbenchReplayRunner, "run">;
   chatInferencePipelineComplete?: AppDependencies["chatInferencePipeline"]["complete"];
+  /** Replaces the default resolver, whose `resolve` and `assertResolvable` fail for every workspace. */
+  llmCapabilityResolver?: AppDependencies["llmCapabilityResolver"];
+  /**
+   * Replaces the default chat pipeline probe, which reports every workspace as having no chat
+   * model. Feeds the workspace summary's `llmConfigured` and Ray's availability.
+   */
+  chatPipelineProbe?: ChatPipelineProbe;
   logger?: AppDependencies["logger"];
   skillExecutorRegistry?: SkillExecutorRegistry;
   agentSkillTurnSkillProvider?: AgentSkillTurnSkillProvider;
@@ -3346,16 +3696,28 @@ export const createTestApp = (overrides: {
   agentToolCatalog?: NonNullable<Parameters<typeof createTestDependencies>[0]>["agentToolCatalog"];
   emailChannel?: AppDependencies["emailChannel"];
   deliveryFailures?: AppDependencies["deliveryFailures"];
+  notificationDeliveries?: AppDependencies["notificationDeliveries"];
+  workspaceEventLog?: AppDependencies["workspaceEventLog"];
+  apiRequestSender?: ApiRequestSender;
+  workspaceEventSubscriptions?: AppDependencies["workspaceEventSubscriptions"];
   conversationErasure?: AppDependencies["conversationErasure"];
+  conversationConsents?: AppDependencies["conversationConsents"];
   dataSubjectAccess?: AppDependencies["dataSubjectAccess"];
   heldReplies?: AppDependencies["heldReplies"] & CopilotHeldReplyQueuePort;
   voiceVendorFetch?: typeof globalThis.fetch;
   /** The organization's list of recordings left at the vendor; the in-memory app keeps none by default. */
   voiceRecordingsLeftAtVendor?: VoiceRecordingsLeftAtVendorReader;
+  visitorImageReader?: VisitorImageReader;
   handoffWaitingMessageGenerator?: ChatServiceOptions["handoffWaitingMessageGenerator"];
   cutReplyStore?: ChatServiceOptions["cutReplyStore"];
   turnPlanCoordinator?: ChatServiceOptions["turnPlanCoordinator"];
   embedConfigCacheInvalidator?: { invalidateForToken(token: string): Promise<void> };
+  documentImages?: InMemoryDocumentImages;
+  documentImageRows?: InMemoryDocumentImageRows;
+  /** The page readings a document's reading view finds its read tables in; none when absent. */
+  documentPageReadings?: Pick<PageReadingStore, "listForDocument">;
+  toolImages?: Pick<ToolImageLookup, "find">;
+  publicConversationEventBus?: PublicConversationEventBus;
 } = {}) => {
   const {
     dependencies,

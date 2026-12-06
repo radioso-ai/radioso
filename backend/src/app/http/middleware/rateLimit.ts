@@ -1,6 +1,7 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 
-import type { AbuseControlDecision } from "../../../modules/security/contracts/abuseControl.js";
+import { AbuseControlBatchRefusal, type AbuseControlDecision } from "../../../modules/security/contracts/abuseControl.js";
+import { tooManyRequests } from "../../../shared/domain/errors.js";
 import { applyRateLimitHeaders, applyRetryAfterFromError } from "../rateLimitHeaders.js";
 
 export interface RateLimitAbuseControlPort {
@@ -44,16 +45,25 @@ const applyBlockedHeaders = (res: Response, error: unknown): void => {
   }
 };
 
+interface RateLimitBatchPolicy {
+  scope: string;
+  subjectKey: string;
+  limit: number;
+  windowMs: number;
+  blockMs?: number;
+  /**
+   * Whether the caller is told this budget's figures. Defaults to true. A budget shared beyond the
+   * caller, such as a workspace's total, sets false: its size stays private, it never shapes the
+   * `RateLimit-*` headers, and a refusal it raises says only when to retry.
+   */
+  advertised?: boolean;
+}
+
 interface CreateRateLimitBatchMiddlewareInput {
   service: RateLimitBatchAbuseControlPort;
   auditService: RateLimitAuditPort;
-  resolvePolicies: (req: Request, res: Response) => Array<{
-    scope: string;
-    subjectKey: string;
-    limit: number;
-    windowMs: number;
-    blockMs?: number;
-  }>;
+  /** May resolve asynchronously where a budget's size is looked up per subject. */
+  resolvePolicies: (req: Request, res: Response) => RateLimitBatchPolicy[] | Promise<RateLimitBatchPolicy[]>;
   resolveAuditContext?: (req: Request, res: Response) => {
     accountId?: string | null;
     workspaceId?: string | null;
@@ -61,16 +71,45 @@ interface CreateRateLimitBatchMiddlewareInput {
   };
 }
 
+const isAdvertised = (policy: RateLimitBatchPolicy): boolean => policy.advertised !== false;
+
+/** Which budget refused, so the audit record says what the caller ran into. */
+const refusalAuditFields = (error: unknown): Record<string, unknown> =>
+  error instanceof AbuseControlBatchRefusal
+    ? { ...error.refusedPolicy, limit: (error.details as AbuseControlDecision).limit }
+    : {};
+
+/**
+ * A refusal by a budget the caller is not shown keeps its status and wait and drops the figures,
+ * so neither the headers nor the body state the budget's size.
+ */
+const withoutUnadvertisedFigures = (error: unknown, policies: readonly RateLimitBatchPolicy[]): unknown => {
+  if (!(error instanceof AbuseControlBatchRefusal)) {
+    return error;
+  }
+  const { scope, subjectKey } = error.refusedPolicy;
+  const policy = policies.find((candidate) => candidate.scope === scope && candidate.subjectKey === subjectKey);
+  if (!policy || isAdvertised(policy)) {
+    return error;
+  }
+  const { retryAfterSeconds } = error.details as AbuseControlDecision;
+  return tooManyRequests(error.message, retryAfterSeconds === undefined ? undefined : { retryAfterSeconds });
+};
+
 /** Applies related durable limits as one consumption so a rejected global cap cannot spend a grant cap. */
 export const createRateLimitBatchMiddleware = (input: CreateRateLimitBatchMiddlewareInput): RequestHandler => {
   return async (req, res, next) => {
-    const policies = input.resolvePolicies(req, res);
-    if (policies.length === 0) {
-      next();
-      return;
-    }
+    // Resolved inside the try: Express 4 does not catch a rejected async middleware, so a resolver
+    // that rejects must still reach the error handler rather than become an unhandled rejection.
+    let policies: RateLimitBatchPolicy[] = [];
     try {
-      const decision = tightest(await input.service.enforceBatch(policies));
+      policies = await input.resolvePolicies(req, res);
+      if (policies.length === 0) {
+        next();
+        return;
+      }
+      const decisions = await input.service.enforceBatch(policies.map(({ advertised: _advertised, ...policy }) => policy));
+      const decision = tightest(decisions.filter((_decision, index) => isAdvertised(policies[index])));
       if (decision) {
         applyRateLimitHeaders(res, decision);
       }
@@ -88,12 +127,14 @@ export const createRateLimitBatchMiddleware = (input: CreateRateLimitBatchMiddle
           eventStatus: statusCode === 429 ? "success" : "failure",
           metadata: {
             scopes: policies.map((policy) => policy.scope),
+            ...refusalAuditFields(error),
             ...(auditContext?.metadata ?? {}),
           },
         }).catch(() => undefined);
       }
-      applyBlockedHeaders(res, error);
-      next(error);
+      const callerFacingError = withoutUnadvertisedFigures(error, policies);
+      applyBlockedHeaders(res, callerFacingError);
+      next(callerFacingError);
     }
   };
 };

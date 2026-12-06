@@ -61,6 +61,51 @@ export interface WebsiteEmbedCopy {
   publicChatVoiceUnavailableError: string
   /** Marks a transcript line the caller or the agent said on a voice session. */
   publicChatSpokenLabel: string
+  /** Names the disclosure listing an answer's sources. A heading, not a counted
+   *  noun: the source count renders beside it, so no plural form is needed. */
+  publicChatSourcesLabel: string
+  /** Screen-reader names for the citation markers and source links, and the
+   *  visible name of a source without a title. `{numbers}` is always a run of
+   *  two or more ("1–3", "1, 3"), so the plural wording is safe. */
+  publicChatShowSourceTemplate: string
+  publicChatShowSourcesTemplate: string
+  publicChatOpenSourceLinkTemplate: string
+  publicChatUntitledSourceTemplate: string
+  /** The photo attachment control and its messages. `{count}` in the limit message is the most photos a message carries. */
+  publicChatAttachImageLabel: string
+  /** Names one photo's Remove button; `{number}` is its place and `{count}` how many photos are attached. */
+  publicChatRemoveImageTemplate: string
+  publicChatImageUploadingLabel: string
+  /** Alt text for a photo the visitor sent, in the thread. */
+  publicChatImageAlt: string
+  /** Stands in for a photo that can no longer be shown. */
+  publicChatImageUnavailableLabel: string
+  publicChatImageUnsupportedMessage: string
+  publicChatImageTooLargeMessage: string
+  publicChatImageFailedMessage: string
+  /** Photos cannot be sent now: the agent stopped taking them, or the plan has no answers left. */
+  publicChatImageRefusedMessage: string
+  /** The server was too busy to take a photo, even on a second try. */
+  publicChatImageBusyMessage: string
+  publicChatImageLimitTemplate: string
+  /** Stands in for a message withheld after the visitor's consent to what it carried was withdrawn. */
+  publicChatWithheldMessageLabel: string
+  /** The button under a reply's card that picks it; the card's title follows it for screen readers. */
+  publicChatSelectItemLabel: string
+  /** The button on a reply picture shown smaller than it is, which opens it full size; the picture's title follows it for screen readers. */
+  publicChatPictureExpandLabel: string
+  /** Closes the full-size picture viewer. */
+  publicChatPictureCloseLabel: string
+  /** Switches the viewer to the picture's actual pixels. */
+  publicChatPictureActualSizeLabel: string
+  /** Switches the viewer back to fitting the picture on screen. */
+  publicChatPictureFitLabel: string
+  /** Opens the full-size picture in a new tab. */
+  publicChatPictureOriginalLabel: string
+  /** Shows the previous picture in the viewer. */
+  publicChatPicturePreviousLabel: string
+  /** Shows the next picture in the viewer. */
+  publicChatPictureNextLabel: string
 }
 
 export interface WebsiteEmbedTheme {
@@ -135,6 +180,31 @@ export const DEFAULT_WEBSITE_EMBED_COPY: WebsiteEmbedCopy = {
   publicChatVoiceMicrophoneError: 'Talking needs your microphone.',
   publicChatVoiceUnavailableError: "Talking isn't available right now. Try again later.",
   publicChatSpokenLabel: 'Spoken',
+  publicChatSourcesLabel: 'Sources',
+  publicChatShowSourceTemplate: 'Show source {number}: {title}',
+  publicChatShowSourcesTemplate: 'Show sources {numbers}',
+  publicChatOpenSourceLinkTemplate: 'Open {title} in a new tab',
+  publicChatUntitledSourceTemplate: 'Document {number}',
+  publicChatAttachImageLabel: 'Attach photo',
+  publicChatRemoveImageTemplate: 'Remove photo {number} of {count}',
+  publicChatImageUploadingLabel: 'Uploading photo…',
+  publicChatImageAlt: 'Photo you sent',
+  publicChatImageUnavailableLabel: 'Photo unavailable',
+  publicChatImageUnsupportedMessage: 'Use a JPEG, PNG or WebP photo.',
+  publicChatImageTooLargeMessage: 'That photo is too large.',
+  publicChatImageFailedMessage: "Couldn't upload that photo. Try again.",
+  publicChatImageRefusedMessage: "Photos can't be sent right now.",
+  publicChatImageBusyMessage: 'Busy right now. Try that photo again.',
+  publicChatImageLimitTemplate: 'You can send up to {count} photos at once.',
+  publicChatWithheldMessageLabel: 'Withheld after consent was withdrawn',
+  publicChatSelectItemLabel: 'Select',
+  publicChatPictureExpandLabel: 'Enlarge picture',
+  publicChatPictureCloseLabel: 'Close',
+  publicChatPictureActualSizeLabel: 'View at actual size',
+  publicChatPictureFitLabel: 'Fit to screen',
+  publicChatPictureOriginalLabel: 'Open original',
+  publicChatPicturePreviousLabel: 'Previous picture',
+  publicChatPictureNextLabel: 'Next picture',
 }
 const DEFAULT_WEBSITE_EMBED_THEME: WebsiteEmbedTheme = {
   launcherBackground: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
@@ -197,6 +267,31 @@ export const COPY_OVERRIDE_KEYS = [
   'publicChatVoiceMicrophoneError',
   'publicChatVoiceUnavailableError',
   'publicChatSpokenLabel',
+  'publicChatSourcesLabel',
+  'publicChatShowSourceTemplate',
+  'publicChatShowSourcesTemplate',
+  'publicChatOpenSourceLinkTemplate',
+  'publicChatUntitledSourceTemplate',
+  'publicChatAttachImageLabel',
+  'publicChatRemoveImageTemplate',
+  'publicChatImageUploadingLabel',
+  'publicChatImageAlt',
+  'publicChatImageUnavailableLabel',
+  'publicChatImageUnsupportedMessage',
+  'publicChatImageTooLargeMessage',
+  'publicChatImageFailedMessage',
+  'publicChatImageRefusedMessage',
+  'publicChatImageBusyMessage',
+  'publicChatImageLimitTemplate',
+  'publicChatWithheldMessageLabel',
+  'publicChatSelectItemLabel',
+  'publicChatPictureExpandLabel',
+  'publicChatPictureCloseLabel',
+  'publicChatPictureActualSizeLabel',
+  'publicChatPictureFitLabel',
+  'publicChatPictureOriginalLabel',
+  'publicChatPicturePreviousLabel',
+  'publicChatPictureNextLabel',
 ] as const satisfies readonly (keyof WebsiteEmbedCopy)[]
 
 const THEME_OVERRIDE_KEYS = [

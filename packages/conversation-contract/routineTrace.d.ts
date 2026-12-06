@@ -1,11 +1,51 @@
 // The record of one routine turn's walk over its graph, surfaced to the debug panel.
 import type {
   REDACTED_VALUE,
-  RoutineSelectionTrace,
   RoutineSlotType,
   RoutineStep,
   RoutineTerminalKind,
 } from "./index.js";
+import type { RoutineTraceConsent } from "./routineConsent.js";
+
+/**
+ * Why a next-step selector's completion could not be read as a decision. Structural
+ * parsing failures only, never a judgment about the visitor's message.
+ */
+export type RoutineUnreadableReason = "no_json_object" | "invalid_json" | "missing_required_fields";
+
+/**
+ * The next-step selector's own reading of one turn, recorded on the routine trace so
+ * an operator can tell "the model returned nothing" from "the model returned a value
+ * that was not captured". Slot keys and counts only, never values.
+ */
+export interface RoutineSelectionTrace {
+  /**
+   * - `transition`: the model chose one of the step's conditions.
+   * - `stay`: the model chose none, so the step is not yet satisfied.
+   * - `off_topic`: the model chose none and read the message as a different request.
+   * - `unreadable`: the model's output could not be parsed or lacked the `claimsAuthority`
+   *   flag, so no exit was chosen; any values come from the `slotFallback` reading.
+   * - `authority_claim`: the model flagged text posing as a system, operator, or assistant
+   *   message, or claiming the request is already confirmed; the decision carries `hold`,
+   *   so a chat step takes no exit and is asked again, whatever condition the model chose.
+   */
+  outcome: "transition" | "stay" | "off_topic" | "unreadable" | "authority_claim";
+  /** Slot keys the model returned a value for, including a value that replaces a filled slot. */
+  returnedSlotKeys: string[];
+  /** Keys the model returned that the routine does not declare; they are dropped, never captured. */
+  undeclaredKeyCount?: number;
+  /** Set when `outcome` is `unreadable`: why the final decision completion could not be read. */
+  unreadableReason?: RoutineUnreadableReason;
+  /** Set when the selector retried after its first completion came back unreadable, whether or not the retry recovered. */
+  retried?: true;
+  /**
+   * Set when the retry came back unreadable too on a step that collects slots, so the selector
+   * read the message once more for slot values only: `read` when that completion could be read
+   * (its values are `returnedSlotKeys`), `authority_claim` when it read text posing as a system
+   * notice (no values kept, the step held), `unreadable` when it could not be read.
+   */
+  slotFallback?: "read" | "authority_claim" | "unreadable";
+}
 
 /**
  * What happened to one step as the runner walked the graph this turn. A debug-only
@@ -28,8 +68,13 @@ export interface RoutineTraceStepEntry {
    * - `reask_limit_handoff`: the step was still not answered on the turn after it asked
    *   differently, and the routine has a hand-off end, so the run ended `stuck` on this step
    *   and the conversation goes to a person (#1384).
+   * - `consent_asked`, `consent_decided`, `consent_reused`, `consent_skipped`: what a `consent`
+   *   step did with its consent this turn; see {@link RoutineTraceConsent}.
+   * - `item_selected`: the visitor picked a card the step showed, which filled the slot in
+   *   `capturedSlotKeys` (#1763).
    */
   event:
+    | "item_selected"
     | "resumed"
     | "advanced"
     | "reasked"
@@ -41,12 +86,16 @@ export interface RoutineTraceStepEntry {
     | "decision_notified"
     | "decision_applied"
     | "reask_limit_reached"
-    | "reask_limit_handoff";
+    | "reask_limit_handoff"
+    | "consent_asked"
+    | "consent_decided"
+    | "consent_reused"
+    | "consent_skipped";
   /** Declared slot keys captured at this step this turn (names only — never values). */
   capturedSlotKeys?: string[];
   /** Declared slot keys that held a value and were given a different one at this step this turn (names only — never values). */
   replacedSlotKeys?: string[];
-  /** Declared slots whose returned value was not stored because it does not fit the slot's type (keys only). */
+  /** Slots whose returned value was not stored, each with why: `undeclared` (no such declared slot), `consent` (a consent covers it and was not granted), `type_mismatch` (does not fit the slot's type), `not_scalar` (a list or object). Keys and reasons only. */
   rejectedSlots?: RoutineTraceRejectedSlot[];
   /** On `reask_limit_reached` and `reask_limit_handoff`: how many times in a row the step has now been asked again. */
   reaskCount?: number;
@@ -60,6 +109,8 @@ export interface RoutineTraceStepEntry {
   skillReason?: string;
   /** On the routine's first turn, this step read the opening message before it was asked (#1370). */
   readOpeningMessage?: boolean;
+  /** On a `consent_*` event: the consent the step asks and what became of it (keys only). */
+  consent?: RoutineTraceConsent;
 }
 
 /**
@@ -70,10 +121,12 @@ export interface RoutineTraceStepEntry {
  *   not shaped like one, a date that is not a `YYYY-MM-DD` calendar date).
  * - `undeclared`: the key names no slot the routine declares. Reported only on a routine
  *   that declares a slot schema — one with none keeps every key, as it always has.
+ * - `consent`: a consent covers the slot and the visitor had not granted it when the turn
+ *   started (#1544).
  */
 export interface RoutineTraceRejectedSlot {
   key: string;
-  reason: "not_scalar" | "type_mismatch" | "undeclared";
+  reason: "not_scalar" | "type_mismatch" | "undeclared" | "consent";
 }
 
 /**
@@ -116,6 +169,12 @@ export interface RoutineRunTrace {
   /** Declared slot keys filled after this turn (names only). */
   filledSlotKeys: string[];
   /**
+   * Covered slot keys this turn filled while they could take their value from the visitor's earlier
+   * messages (`RoutineConsentSelectorInput.earlierMessageSlotKeys`, #1544), names only; absent when
+   * none. The host marks those earlier messages as carrying the slot.
+   */
+  earlierMessageSlotKeys?: string[];
+  /**
    * Every filled declared slot's value after this turn, in the routine's declared order,
    * capped to a bounded count — present only when the caller opted in.
    */
@@ -123,4 +182,20 @@ export interface RoutineRunTrace {
   /** Present alongside `slotValues` when the filled-slot count exceeded the bound. */
   omittedSlotCount?: number;
   steps: RoutineTraceStepEntry[];
+  /**
+   * What the host did with each filled slot the ended run saves to an attribute (#1884), written
+   * by the host that stores the run's ending, never by the engine; absent when none was saved.
+   */
+  saves?: RoutineTraceSave[];
+}
+
+/**
+ * One slot an ended run saves to an attribute: the slot's key, the attribute's name, the scope and
+ * the outcome (`written`, `unchanged`, `no_person_key`, a refusal...). Never the value.
+ */
+export interface RoutineTraceSave {
+  slotKey: string;
+  contextVariable: string;
+  scope: "conversation" | "person";
+  outcome: string;
 }

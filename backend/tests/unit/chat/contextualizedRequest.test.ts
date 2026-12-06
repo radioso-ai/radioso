@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { MessageRecord } from "../../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../src/shared/domain/messageRecord.js";
 import { buildContextualizedRequest } from "../../../src/modules/chat/services/contextualizedRequest.js";
 
 const message = (role: MessageRecord["role"], content: string, metadata?: Record<string, unknown>): MessageRecord => ({

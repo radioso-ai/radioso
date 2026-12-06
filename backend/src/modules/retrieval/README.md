@@ -68,7 +68,10 @@ imports from `services/` or `infra/`.
 - `services/retrievalPipelineService.ts`: high-level pipeline orchestration.
 - `services/retrievalPipelineStages.ts`: stage construction and ordering.
 - `services/retrievalSearchService.ts`: candidate search coordination.
-- `services/retrievalAnswerService.ts`: retrieval answer assembly.
+- `services/retrievalAnswerService.ts`: retrieval answer assembly. A link in the
+  answer to an address the model was not sent becomes its text, through the shared
+  `shared/text/markdownLinkGuard.ts` and `givenLinkTargets.ts`, counted on
+  `retrieval_answer_links_unwrapped_total{reason, surface}` (#1751).
 - `domain/vectorAdapter.ts`: backend-neutral capability, writer,
   candidate-search, and administration ports.
 - `domain/vectorFilter.ts`: backend-neutral source and metadata filter contract
@@ -77,6 +80,14 @@ imports from `services/` or `infra/`.
   temporal, and candidate-preparation adapters.
 - `domain/retrievalSourceFilter.ts`: shared source scoping values used by
   retrieval contracts and filter compilers.
+- `domain/evidenceImages.ts` and `services/evidenceImageAttacher.ts` (exported
+  through `public.ts`): which stored images each evidence item of an answer
+  carries. A document's primary image rides once, on its first item; an inline
+  image rides on the first cited item, in evidence order, among its anchor chunk and
+  the chunks its figure's reading covers; at most three per item.
+  Items are numbered as the answer prompt numbers its Results, and carry the
+  document's title and http(s) address. The attacher reads the rows once per turn
+  through the documents' `DocumentImageEvidenceReader`, which composition binds.
 - `domain/agentRetrievalScope.ts`: the single derivation of how one agent
   retrieves — source scope, answering behavior, and skill settings — plus the
   port composition adapts to load an agent. Every surface that runs retrieval
@@ -97,24 +108,67 @@ imports from `services/` or `infra/`.
 ## Common Change Paths
 
 - Query rewrite: `queryRewrite*`, `rewritePolicyService.ts`,
-  `domain/lexicalQueryPlan.ts`, `domain/referentialSubjectAnchor.ts` (adds a
-  referential turn's resolved subject to the retrieval queries). Turn routing is supplied to the conversation
+  `domain/lexicalQueryPlan.ts` (splits the top-level `OR` of a lexical query, or
+  of a model-written subquery, into alternatives, each its own all-terms search,
+  and marks an alternative whose terms are part of a sibling's as its relaxation;
+  past the 4-branch cap, relaxations go first, then a subquery's alternatives share
+  one multi-option search; the default lexical instructions in
+  `prompts/retrieval/lexical-rewrite-instructions.md` use it to search a named
+  item's bare name beside its full phrase, `Planet plan OR Planet`, the model
+  deciding whether the question names an item and which word is its name),
+  `domain/referentialSubjectAnchor.ts` (adds a
+  referential turn's resolved subject to the retrieval queries, and joins a
+  narrowing follow-up's earlier subject to each query, or each `OR`
+  alternative, that names none of its words; a relaxation keeps its own words
+  and follows its joined sibling's terms). Turn routing is supplied to the conversation
   engine by chat's interpretation adapter; retrieval rewrite should only reshape
   retrieval queries. Trigger analysis is a separate retrieval-only stage so it can
   run alongside candidate retrieval after interpretation.
 - Candidate ranking or filtering: `candidate*`, `metadataRuleScoringService.ts`,
   `rerankService.ts`.
 - Context and prompt shape: `contextSelectionStage.ts`,
-  `promptAssemblyStage.ts`, `promptBuilder.ts`. `domain/answerCandidatePool.ts`
+  `promptAssemblyStage.ts`, `promptBuilder.ts`. `promptBuilder.ts` renders the
+  answer's layout (`domain/answerLayout.ts`) from
+  `prompts/retrieval/answer-layout-<layout>.md` (`_` becomes `-`). The
+  question's shape picks a written layout through the `retrieval.answer`
+  skill's `prompt_assembly` clause `answerLayout` (`answerLayoutFor` in
+  `retrievalShapeResolver.ts`): the `policy_answer` shape takes `procedure`,
+  and every other shape takes `written`. The procedure layout opens by setting
+  the answer's completeness and length ahead of the sheet's calls to be brief,
+  keeps a single fact to a sentence or two, and gives a procedure one numbered
+  line per step (every general step too when the asked case's entry points back
+  to the general procedure), the asked case's row as one bullet naming every
+  column with its value, several asked cases as a compact table, and three or
+  more other parallel items as the written layout does. It carries a check the
+  model runs before finishing: every step has its line and every column of the
+  asked row its value. A request that sets `markdownTables: false`, for a
+  channel that shows a table's pipes as text, takes `procedure_without_tables`
+  in place of `procedure`, which gives several asked cases one bullet each. A request that sets `spokenReply` takes `spoken`
+  whatever its shape. Shape selection runs only on the paths
+  `answerShapeApplies` names (`assistant_retrieval`, `retrieval_answer`,
+  `mcp_grounded_answer`); elsewhere the answer takes `written`. The
+  deterministic and the agentic pipeline read the same gate and pick their
+  layout the same way. The prompt-assembly trace stage records the layout as
+  `settings.answerLayout` on both pipelines (the agentic trace ends with that
+  stage after the agent's steps), and the deterministic span as
+  `retrieval.assembly.answer_layout`.
+  `domain/answerCandidatePool.ts`
   holds the one answer-candidate pool size formula (raised by `rerankTopK`,
   floored by the answer's passage target, `finalContextTopK` or
   `temporal.dateRangeListingContextTopK` for a range answer, and capped by
-  `RETRIEVAL_BEHAVIOR.rerank.candidateLimit`) and `answerDocumentKey`, the
+  `RETRIEVAL_BEHAVIOR.rerank.candidateLimit`), `semanticBestOf` and
+  `keepSemanticBest` (see The closest semantic matches keep their place below), and
+  `answerDocumentKey`, the
   document a passage counts against; `promptContextSelectorService.ts`
   then caps the final prompt at `finalContextTopK` passages (a range answer's
   quotas allow up to `temporal.dateRangeListingContextTopK`),
   `promptContextMaxPerDocument` per document, each at most
-  `promptContextMaxCharsPerContext` characters. `vectorTopK` sets fetch depth
+  `promptContextMaxCharsPerContext` characters. For the plain answer
+  (`select`), that per-document cap only hands room to other documents: once
+  none of their passages is left, a document's further passages fill the
+  remaining room in pool order (`fillPastDocumentCap`), so a question about one
+  section of a long page keeps that section when cross-references on the same
+  page outrank it. A range answer's staged quotas keep the cap. `vectorTopK` sets fetch depth
   before candidate preparation filters, boosts, and merges; the pool size
   bounds what reaches the answer.
 - Date questions: the rewrite returns `temporalQueryMode` and an optional
@@ -139,6 +193,32 @@ imports from `services/` or `infra/`.
   returns one group per chunk (`range`, `reserved`, `outside`), and
   `PromptContextSelectorService.selectInStages` applies the quotas. `services/temporal/` boosts and orders by the same range. Integration coverage lives in
   `tests/integration/retrieval-temporal-candidates.integration.test.ts`.
+- Chunk boundaries and what every chunk carries: `domain/chunking/` holds the
+  strategies the documents worker runs. Fixed window splits through
+  `domain/chunking/textBoundaryWindows.ts` (sentence, then space, then word
+  boundaries from `Intl.Segmenter`, overlap starting on a sentence or word).
+  `domain/chunking/tableAwareWindows.ts` then reshapes those windows around
+  Markdown pipe tables (`domain/chunking/markdownTables.ts`): a table that fits
+  a chunk is never split, a larger one splits only between rows, and each
+  continuation chunk opens with the table's header and separator lines. A
+  continuation chunk's `content` is therefore not a slice of the document; its
+  `startOffset`/`endOffset` are the real span of its rows, which is what
+  `anchorChunk` and enrichment ranges read. Both of those files read fenced
+  code through `domain/chunking/codeFences.ts`, which follows fences at the top
+  level and inside blockquotes: a quoted fence closes on a matching closer
+  (same character, at least as long) at its own quote depth, or when its quote
+  ends, and pipe lines inside a fence are code, never a table.
+  Recursive and semantic go through `infra/chonkieChunkingProvider.ts`.
+  `domain/documentAttributes.ts` reads the front matter or leading
+  `Label: value` block a document opens with, by structure only, and reports a
+  bounded outcome (`extracted`, `none`, `rejected_*`); the worker stamps the
+  set on every chunk's metadata as `documentAttributes`. Values render quoted
+  and escaped. `services/searchTextRenderer.ts` puts them after the chunk's own
+  text in the embedded search text, within 30% of the chunk's length, and
+  `renderPromptAttributeLine` builds the answer prompt's bounded `Attributes:`
+  line, which `promptContextSelectorService.ts` charges to the passage. The
+  sense-label prompt gets metadata without them. Integration coverage lives in
+  `tests/integration/document-attributes-retrieval.integration.test.ts`.
 - Diagnostics: `retrievalActivityTraceAssembler.ts`,
   `retrievalPipelineActivityTraceBuilder.ts`,
   `retrievalDiagnosticsStage.ts`.
@@ -160,6 +240,33 @@ Candidate preparation uses reciprocal source ranks and a bounded, explicit
 secondary-source boost. Metadata and temporal boosts remain bounded in the same
 range. The semantic similarity threshold still applies inside vector search before
 semantic and lexical candidates are merged.
+
+### The closest semantic matches keep their place
+
+A `lexicalBias: "preferred"` shape (`definition_lookup`) sorts every all-terms lexical
+hit ahead of every candidate without one, by `lexicalScore`. A short subject term that
+holds on many chunks of one long document (a manual's contents pages) would then fill
+the answer with hits semantic search never found, ahead of the section that answers.
+Two steps keep the `RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer` (3) candidates
+with the highest `semanticScore` (`semanticBestOf`, `domain/answerCandidatePool.ts`) in
+the answer of such a shape:
+
+- **Answer pool.** `candidatePreparationStage.ts` passes the final ranked order, after
+  temporal placement and before `mergedCandidateCap`, through `keepSemanticBest`: those
+  candidates stay within the first `finalContextTopK` places, which every answer pool
+  holds (`answerCandidatePoolSize` never goes below `finalContextTopK`). One ranked past
+  them moves up to the end of that span; the candidates it displaces follow right after
+  it, and every other candidate keeps its order. A rare name's lexical hit still leads.
+- **Prompt.** `contextSelectionStage.ts` selects them first through
+  `PromptContextSelectorService.selectInStages`, out of the same token budget and
+  per-document counts, then fills the rest of the prompt from the pool. Without that
+  room, other documents' first passages, taken before any document's second, or a token
+  budget spent on earlier passages could leave them out. The selected passages then
+  keep the pool's order in the prompt.
+
+Every other shape keeps its own order, operator boost rules included. The candidate
+preparation trace stage reports `semanticBestLiftedCount`, the candidates moved up in
+the final order, and its span `retrieval.candidates.semantic_best_lifted.count`.
 
 ### Two lexical gates
 
@@ -238,12 +345,33 @@ reports the pass as `timed_out` or `failed`. The port returns
 `{ matches, someTermsPass }`: `skipped` with its reason, `ran`, `timed_out`, or
 `failed`, with its duration.
 
+The all-terms statement runs in a transaction of its own under
+`lexicalAllTermsTimeoutMs`, the same transaction-local `statement_timeout`. It
+ranks every chunk holding the terms before `LIMIT`, so a word on most of a large
+workspace's chunks costs in proportion to the workspace. On a timeout it logs a
+count-only warning and fails the search; `candidateRetrievalStage.ts` then records
+`lexical` in `degradedRetrievalChannels` and the turn goes on with its semantic
+matches.
+
 Every lexical hit carries `lexicalTermCoverage`: `all_terms` or `some_terms` (a hit
 without the field holds every term). A some-terms row is `all_terms` only when the
 query was not cut, every term matched something, and the chunk holds each term by
 its own text; a chunk found through a join is `some_terms`. A some-terms hit's
-`similarity` is the share of term weight it holds. Consumers that read a lexical hit
-as "the chunk holds what was asked for" check the coverage:
+`similarity` is the share of term weight it holds. A relaxation's hits (`Planet`
+beside `Planet plan`) are `some_terms` of the phrase, scored by the share of its
+terms they hold, unless a heading of the chunk names the item: the heading's words
+before its first separator (a dash, colon, bar, or opening bracket), numbers aside,
+hold every term of the alternative and no word outside the phrase
+(`domain/lexicalRelaxation.ts`, applied per branch in `candidateRetrievalStage.ts`
+with the chunk's headings as written, from `deriveChunkHeadings`). Each heading is
+judged alone: a fixed-window chunk holds only the headings inside its window, and
+telling whether a parent heading names another kind of thing takes meaning that
+word comparison lacks in every language. A chunk without a heading (most PDF text,
+a chunk starting partway through a section) holds part matches only. A relaxation
+is no branch of its own for the sense clarification gate in
+`retrievalSenseClarification.ts`.
+Consumers that read a lexical hit as "the chunk holds what was asked for" check the
+coverage:
 
 - `fuseCandidateRanks` lets a some-terms hit contribute only as the secondary
   source, and `compareLexicalEvidence` ranks it after every all-terms hit. It lifts
@@ -251,6 +379,10 @@ as "the chunk holds what was asked for" check the coverage:
   candidate, so it reaches the answer pool only when semantic search returned fewer
   candidates than the pool holds.
 - `hasUsefulCandidateEvidence` never counts it as lexical evidence.
+- `senseGroupingService.ts` leaves a document that only a some-terms hit reached out
+  of its groups (`holdsPrimaryEvidence`). It carries no semantic score to be judged
+  on, so it would tie the document the question matches and turn into a "which one
+  do you mean?" for a single-reading question.
 - `candidatePreparationStage.ts` treats a filtered set holding only some-terms
   hits as empty for trigger backoff, drops them on a turn where nothing else was
   found (`holdsPrimaryEvidence`), and passes them over for a `lexicalBias:
@@ -291,6 +423,7 @@ Focused starting points:
 - `cd backend && pnpm exec vitest run tests/unit/retrieval/retrievalPipelineActivityTraceBuilder.test.ts`
   and `tests/unit/candidate-retrieval-branches.test.ts` for measured stage timings.
 - `cd backend && pnpm run test:integration` for end-to-end retrieval behavior.
+- `cd backend && pnpm exec vitest run tests/unit/retrieval/evidenceImageAttacher.test.ts`
 - `cd backend && pnpm test -- tests/unit/retrieval/vectorIndexReconciler.test.ts`
   for projection drain and checkpoint callback behavior.
 

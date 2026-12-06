@@ -6,6 +6,7 @@ import type {
   ConversationModelRequest,
   ConversationRoutineStepRenderer,
   PendingRenderableTurn,
+  RoutineEndingRun,
   RoutineGroundedAnswerRenderer,
   RenderableTurn,
   RoutineStep,
@@ -17,19 +18,27 @@ import type {
 
 import {
   DEFAULT_ROUTINE_STEP_CONTEXT_EVIDENCE_PROMPT,
+  DEFAULT_ROUTINE_STEP_ENDING_PROMPT,
   DEFAULT_ROUTINE_STEP_PROGRESS_PROMPT,
   DEFAULT_ROUTINE_STEP_REASK_EXHAUSTED_GAP_PROMPT,
   DEFAULT_ROUTINE_STEP_REASK_EXHAUSTED_PROMPT,
   DEFAULT_ROUTINE_STEP_REASK_GAP_PROMPT,
   DEFAULT_ROUTINE_STEP_REASK_MISSING_SLOTS_PROMPT,
   DEFAULT_ROUTINE_STEP_REASK_PROMPT,
+  DEFAULT_ROUTINE_STEP_REASK_UNANSWERED_PROMPT,
+  DEFAULT_ROUTINE_STEP_REASK_UNREADABLE_PROMPT,
   DEFAULT_ROUTINE_STEP_REPLY_PROMPT,
+  DEFAULT_ROUTINE_STEP_SOURCES_NONE_PROMPT,
+  DEFAULT_ROUTINE_STEP_SOURCES_PROMPT,
+  DEFAULT_ROUTINE_STEP_SOURCES_TOOL_RESULTS_PROMPT,
   DEFAULT_ROUTINE_STEP_STUCK_HANDOFF_PROMPT,
   DEFAULT_ROUTINE_STEP_TERMINAL_HANDOFF_DEFAULT_PROMPT,
   DEFAULT_ROUTINE_STEP_TERMINAL_HANDOFF_WITH_MESSAGE_PROMPT,
+  DEFAULT_ROUTINE_STEP_TOOL_RESULTS_PROMPT,
 } from "./generated/defaultPrompts.js";
 import { partitionRoutineStepSteering, steeringForSurface, type RoutineStepSteering } from "./domain.js";
 import { renderPromptTemplate } from "./promptTemplate.js";
+import { IDENTIFIER_TOKEN, toolResultsBlock } from "./routineStepToolResults.js";
 import { renderRoutineStepInstructions, renderSteeringRules, routineStepSteeringOptions } from "./steeringPrompt.js";
 
 export {
@@ -127,9 +136,32 @@ const unresolvedRequestBlock = (turn: TurnContext): string => {
 const stepProgressInstruction = (step: RoutineStep, template: string): string =>
   step.kind === "chat" ? renderPromptTemplate("chat/routine-step-progress.md", template, {}) : "";
 
+/**
+ * What the run did before the ending this reply is written for (#1820). An ending's text is
+ * written for the path its author meant the run to take: told only that text, a property search
+ * that found nothing ended on "a scout will check the shortlisted properties". The reply hears
+ * whether anyone outside the conversation gets the request, and the outcome each tool step on the
+ * ending's turn reported, as the skill names it (`empty`, `failed`); the prompt tells it what
+ * neither allows it to claim. Empty for a step that is no ending, or a host that reports none.
+ */
+const endingRunBlock = (ending: RoutineEndingRun | undefined, template: string): string => {
+  if (!ending) {
+    return "";
+  }
+  const outcomes = ending.skillOutcomes
+    .filter(({ skillName, status }) => IDENTIFIER_TOKEN.test(skillName) && IDENTIFIER_TOKEN.test(status))
+    .map(({ skillName, status }) => `\`${skillName}\` → \`${status}\``);
+  return renderPromptTemplate("chat/routine-step-ending.md", template, {
+    request_passed_on: ending.requestPassedOn ? "yes" : "no",
+    skill_outcomes: outcomes.length > 0 ? outcomes.join("; ") : "none",
+  });
+};
+
 /** The templates a re-ask is written from (`chat/routine-step-reask*.md`). */
 interface ReaskTemplates {
   reask: string;
+  unanswered: string;
+  unreadable: string;
   gap: string;
   exhaustedGap: string;
   missingSlots: string;
@@ -149,7 +181,9 @@ interface ReaskTemplates {
  * email"), it came back word for word (#1449), so the reply is told what was already
  * said, except a fact the visitor needs to answer, such as a date it offered. Past the
  * runner's re-ask limit the exhausted prompt follows, so the reply also says what a
- * usable answer looks like (#1376).
+ * usable answer looks like (#1376). A reply the routine could not read at all may have
+ * answered the step; told it fell short, the re-ask asked again with no reason the visitor
+ * could see (#1715), so it says the reply could not be recorded instead.
  */
 const reaskBlock = (reask: RoutineStepReask | undefined, templates: ReaskTemplates): string => {
   if (!reask) {
@@ -157,6 +191,9 @@ const reaskBlock = (reask: RoutineStepReask | undefined, templates: ReaskTemplat
   }
   const missing = reask.missingSlots.map((slot) => slot.key);
   return renderPromptTemplate("chat/routine-step-reask.md", templates.reask, {
+    reply_status: reask.replyUnreadable
+      ? renderPromptTemplate("chat/routine-step-reask-unreadable.md", templates.unreadable, {})
+      : renderPromptTemplate("chat/routine-step-reask-unanswered.md", templates.unanswered, {}),
     // Past the limit the exhausted prompt says plainly what is still needed, so the reply may
     // name it; it still does not list what the step already holds.
     gap_rule: reask.exhausted
@@ -224,6 +261,66 @@ const retrievalContextMessages = (turn: TurnContext): ConversationMessage[] => {
   return lines.length > 0
     ? [{ role: "user", content: lines.join("\n") }]
     : [];
+};
+
+/**
+ * The quoted sources a step reply has besides its own instruction (#1717): the excerpts a
+ * retrieval step staged, the evidence of the context variables the step references, such
+ * as the page the visitor is on, and the values this turn's tool steps returned (#1883). A routine
+ * chat step runs no retrieval of its own, so on a turn with none of them it has none, and is told
+ * so. A context block rendered into the instruction is part of the instruction, not one of these.
+ */
+interface StepReplySources {
+  retrievedExcerpts: boolean;
+  contextEvidence: boolean;
+  toolResults: boolean;
+}
+
+/** True when a staged retrieval result carries an excerpt the reply's messages render. */
+const hasRetrievedExcerpt = (turn: TurnContext): boolean =>
+  turn.stagedContext.some((staged) =>
+    staged.source === "retrieval.context" &&
+    isRecord(staged.data) &&
+    Array.isArray(staged.data.contexts) &&
+    staged.data.contexts.some((context) => isRecord(context) && textField(context.content) !== null));
+
+const stepReplySources = (turn: TurnContext, contextEvidence: readonly string[], toolResults: string): StepReplySources => ({
+  retrievedExcerpts: hasRetrievedExcerpt(turn),
+  contextEvidence: contextEvidence.length > 0,
+  toolResults: toolResults.length > 0,
+});
+
+const sourcePresence = (present: boolean): "provided" | "none" => (present ? "provided" : "none");
+
+/** The templates the reply prompt's sources line is written from (`chat/routine-step-sources*.md`). */
+interface StepSourcesTemplates {
+  /** Which sources the step has (`{{retrieved_excerpts}}`, `{{context_evidence}}`: `provided` or `none`). */
+  some: string;
+  /** The same line for a step this turn's tool steps returned values to, which names them as a source (#1883). */
+  withToolResults: string;
+  /** A step with no source at all. */
+  none: string;
+}
+
+/**
+ * The reply prompt's sources line. Without it, a dates step told to state the edition's dates
+ * "from the sources", on no page, gave the visitor's own window back as the course's dates. A
+ * step with no source gets a sentence of its own: told "page excerpt: none; retrieved document
+ * excerpts: none", the reply still stated the window as the edition's dates in 4 of 5 runs.
+ * Presence only: what the sources say stays in the messages, as untrusted quoted data.
+ */
+const stepSourcesBlock = (sources: StepReplySources, templates: StepSourcesTemplates): string => {
+  const presence = {
+    retrieved_excerpts: sourcePresence(sources.retrievedExcerpts),
+    context_evidence: sourcePresence(sources.contextEvidence),
+  };
+  // A step without tool results reads the line it always did; only one with them hears of them.
+  if (sources.toolResults) {
+    return renderPromptTemplate("chat/routine-step-sources-tool-results.md", templates.withToolResults, presence);
+  }
+  return sources.retrievedExcerpts || sources.contextEvidence
+    ? renderPromptTemplate("chat/routine-step-sources.md", templates.some, presence)
+    : renderPromptTemplate("chat/routine-step-sources-none.md", templates.none, {});
 };
 
 /**
@@ -324,7 +421,10 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
   private readonly reaskTemplates: ReaskTemplates;
   private readonly stuckHandoffPromptTemplate: string;
   private readonly stepProgressPromptTemplate: string;
+  private readonly stepEndingPromptTemplate: string;
+  private readonly stepToolResultsPromptTemplate: string;
   private readonly contextEvidencePromptTemplate: string;
+  private readonly stepSourcesTemplates: StepSourcesTemplates;
 
   constructor(
     private readonly modelGateway: ConversationModelGateway,
@@ -332,8 +432,12 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
       promptTemplate?: string;
       terminalHandoffWithMessagePromptTemplate?: string;
       terminalHandoffDefaultPromptTemplate?: string;
-      /** What a step asked again is told (#1369, #1449); `{{gap_rule}}`, `{{missing_slots}}` and `{{exhausted}}` take the pieces below. */
+      /** What a step asked again is told (#1369, #1449); `{{reply_status}}`, `{{gap_rule}}`, `{{missing_slots}}` and `{{exhausted}}` take the pieces below. */
       reaskPromptTemplate?: string;
+      /** Why the step is asked again: the reply did not give everything it needs. */
+      reaskUnansweredPromptTemplate?: string;
+      /** Why the step is asked again: the routine could not read the reply (#1715). */
+      reaskUnreadablePromptTemplate?: string;
       /** How a re-ask treats what the step still lacks and already holds (#1662). */
       reaskGapPromptTemplate?: string;
       /** The same, past the re-ask limit, where the reply may say what is still needed. */
@@ -346,8 +450,18 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
       stuckHandoffPromptTemplate?: string;
       /** The rule a chat step's reply ends on: the flow waits for the user's answer (#1369). */
       stepProgressPromptTemplate?: string;
+      /** What an ending's reply hears the run did (`{{request_passed_on}}`: `yes` or `no`; `{{skill_outcomes}}`: the tool outcomes or `none`; #1820). */
+      stepEndingPromptTemplate?: string;
+      /** Frames what this turn's tool steps returned (`{{tool_results}}`: each result under its tool and outcome; #1883). */
+      stepToolResultsPromptTemplate?: string;
       /** Frames the evidence a step's context variables carry (`{{evidence}}`). */
       contextEvidencePromptTemplate?: string;
+      /** Which quoted sources the reply has (`{{retrieved_excerpts}}`, `{{context_evidence}}`: `provided` or `none`; #1717). */
+      stepSourcesPromptTemplate?: string;
+      /** The same line for a reply this turn's tool steps returned values to, naming them as a source (#1883). */
+      stepSourcesToolResultsPromptTemplate?: string;
+      /** The sources line of a reply that has no quoted source at all. */
+      stepSourcesNonePromptTemplate?: string;
       responseLanguage?: string | Promise<string | undefined>;
       groundedAnswerRenderer?: RoutineGroundedAnswerRenderer;
       /** Frames directive guidance as subordinate to the step instruction. */
@@ -362,6 +476,8 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
       options.terminalHandoffDefaultPromptTemplate ?? DEFAULT_ROUTINE_STEP_TERMINAL_HANDOFF_DEFAULT_PROMPT;
     this.reaskTemplates = {
       reask: options.reaskPromptTemplate ?? DEFAULT_ROUTINE_STEP_REASK_PROMPT,
+      unanswered: options.reaskUnansweredPromptTemplate ?? DEFAULT_ROUTINE_STEP_REASK_UNANSWERED_PROMPT,
+      unreadable: options.reaskUnreadablePromptTemplate ?? DEFAULT_ROUTINE_STEP_REASK_UNREADABLE_PROMPT,
       gap: options.reaskGapPromptTemplate ?? DEFAULT_ROUTINE_STEP_REASK_GAP_PROMPT,
       exhaustedGap: options.reaskExhaustedGapPromptTemplate ?? DEFAULT_ROUTINE_STEP_REASK_EXHAUSTED_GAP_PROMPT,
       missingSlots: options.reaskMissingSlotsPromptTemplate ?? DEFAULT_ROUTINE_STEP_REASK_MISSING_SLOTS_PROMPT,
@@ -369,8 +485,15 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
     };
     this.stuckHandoffPromptTemplate = options.stuckHandoffPromptTemplate ?? DEFAULT_ROUTINE_STEP_STUCK_HANDOFF_PROMPT;
     this.stepProgressPromptTemplate = options.stepProgressPromptTemplate ?? DEFAULT_ROUTINE_STEP_PROGRESS_PROMPT;
+    this.stepEndingPromptTemplate = options.stepEndingPromptTemplate ?? DEFAULT_ROUTINE_STEP_ENDING_PROMPT;
+    this.stepToolResultsPromptTemplate = options.stepToolResultsPromptTemplate ?? DEFAULT_ROUTINE_STEP_TOOL_RESULTS_PROMPT;
     this.contextEvidencePromptTemplate =
       options.contextEvidencePromptTemplate ?? DEFAULT_ROUTINE_STEP_CONTEXT_EVIDENCE_PROMPT;
+    this.stepSourcesTemplates = {
+      some: options.stepSourcesPromptTemplate ?? DEFAULT_ROUTINE_STEP_SOURCES_PROMPT,
+      withToolResults: options.stepSourcesToolResultsPromptTemplate ?? DEFAULT_ROUTINE_STEP_SOURCES_TOOL_RESULTS_PROMPT,
+      none: options.stepSourcesNonePromptTemplate ?? DEFAULT_ROUTINE_STEP_SOURCES_NONE_PROMPT,
+    };
   }
 
   async render(input: RoutineStepReplyInput): Promise<RenderableTurn> {
@@ -404,6 +527,14 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
         render: async () => {
           const responseLanguage = await this.options.responseLanguage;
           const message = terminalMessage(input.step, input.steering);
+          // The authored message can promise what the run did not do (#1820), or give what a tool
+          // returned (#1883); the default promises only that a person connects, which a hand-off
+          // always does.
+          const endingRun = message
+            ? [toolResultsBlock(input.skillResults, this.stepToolResultsPromptTemplate), endingRunBlock(input.ending, this.stepEndingPromptTemplate)]
+              .filter(Boolean)
+              .join("\n\n")
+            : "";
           return this.handoffMessage(
             input.turn,
             responseLanguage,
@@ -412,7 +543,7 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
               message ? this.terminalHandoffWithMessagePromptTemplate : this.terminalHandoffDefaultPromptTemplate,
               {
                 language: terminalPromptLanguage(responseLanguage),
-                ...(message ? { message } : {}),
+                ...(message ? { message, ending_run: endingRun ? `\n${endingRun}\n` : "" } : {}),
               },
             ),
           );
@@ -421,8 +552,9 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
     }
 
     const groundedAnswerRenderer = this.options.groundedAnswerRenderer;
+    const groundedInput = this.groundedInput(input);
     if (groundedAnswerRenderer?.prepare) {
-      return groundedAnswerRenderer.prepare(input) ?? this.stepReply(input);
+      return groundedAnswerRenderer.prepare(groundedInput) ?? this.stepReply(input);
     }
     if (groundedAnswerRenderer) {
       // Whether the step is groundable is known only once the host renders it, so this
@@ -431,18 +563,37 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
       return {
         render: async () => {
           await this.options.responseLanguage;
-          return (await groundedAnswerRenderer.render(input)) ?? stepReply.render();
+          return (await groundedAnswerRenderer.render(groundedInput)) ?? stepReply.render();
         },
       };
     }
     return this.stepReply(input);
   }
 
+  /**
+   * The step as the host's grounded answer gets it. An ending grounded on evidence is told what the
+   * run did as one more step instruction (#1820): grounded on the listings a search found, a reply
+   * whose booking tool then failed still said the viewing was booked. What this turn's tool steps
+   * returned comes first the same way (#1883), except to a step that presents a tool step's
+   * results, whose host reply reads them itself.
+   */
+  private groundedInput(input: RoutineStepReplyInput): RoutineStepReplyInput {
+    const toolResults = input.step.present ? "" : toolResultsBlock(input.skillResults, this.stepToolResultsPromptTemplate);
+    const endingRun = endingRunBlock(input.ending, this.stepEndingPromptTemplate);
+    const added = [
+      { action: toolResults, description: "routine tool results" },
+      { action: endingRun, description: "routine ending run" },
+    ].filter(({ action }) => action.length > 0).map((rule): SteeringRule => ({ ...rule, source: "routine", lifespan: "response" }));
+    return added.length > 0 ? { ...input, steering: [...input.steering, ...added] } : input;
+  }
+
   /** The reply that follows the step's own instruction, generated through the model gateway. */
   private stepReply(input: RoutineStepReplyInput): PendingRenderableTurn {
+    // What the host puts on a reply it did not ground, such as the turn's retrieval miss (#1820).
+    const metadata = this.options.groundedAnswerRenderer?.stepReplyMetadata?.(input);
     const finish = (answer: string): RenderableTurn => {
       const citations = citationsFromStagedContext(input.turn);
-      return { answer, ...(citations.length > 0 ? { citations } : {}) };
+      return { answer, ...(citations.length > 0 ? { citations } : {}), ...(metadata ? { metadata } : {}) };
     };
     return {
       render: async () => {
@@ -458,18 +609,24 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
   private async stepReplyRequest(input: RoutineStepReplyInput): Promise<ConversationModelRequest> {
     const responseLanguage = await this.options.responseLanguage;
     const { instructions, guidance } = stepSteering(input.step, input.steering);
+    const contextEvidence = input.contextEvidence ?? [];
+    const toolResults = toolResultsBlock(input.skillResults, this.stepToolResultsPromptTemplate);
     const systemPrompt = renderPromptTemplate("chat/routine-step-reply.md", this.promptTemplate, {
       answer_scope_reference: scopeReferenceBlock(input.turn.agent),
       step_progress_instruction: stepProgressInstruction(input.step, this.stepProgressPromptTemplate),
+      ending_run: endingRunBlock(input.ending, this.stepEndingPromptTemplate),
       response_language_instruction: responseLanguageInstruction(responseLanguage),
       unresolved_request_context: unresolvedRequestBlock(input.turn),
       subordinate_guidance: renderSteeringRules(guidance, routineStepSteeringOptions(this.steeringPromptTemplate)),
       instructions: renderRoutineStepInstructions(instructions.map((rule) => rule.action)),
       reask_context: reaskBlock(input.reask, this.reaskTemplates),
+      tool_results: toolResults ? `${toolResults}\n\n` : "",
+      step_sources: stepSourcesBlock(stepReplySources(input.turn, contextEvidence, toolResults), this.stepSourcesTemplates),
     });
     return {
-      messages: turnMessages(input.turn, input.contextEvidence ?? [], this.contextEvidencePromptTemplate),
+      messages: turnMessages(input.turn, contextEvidence, this.contextEvidencePromptTemplate),
       systemPrompt,
+      writesVisitorText: true,
     };
   }
 
@@ -509,6 +666,7 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
     const { text } = await this.modelGateway.complete({
       messages: handoffTerminalMessages(turn, responseLanguage),
       systemPrompt,
+      writesVisitorText: true,
     });
     return { answer: text.trim() };
   }

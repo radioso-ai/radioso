@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import request from "supertest";
+import type { Env } from "../../src/app/config/env.js";
 import { adminSessionHeaders, createTestApp, issueTestSession, issueTestToken, publishTestAgentBaseline } from "../support/testApp.js";
 import { resetRateLimiterState } from "../../src/app/http/middleware/anonymousRateLimiter.js";
 import type { ChatGateway } from "../../src/modules/chat/services/chatService.js";
@@ -161,6 +162,28 @@ describe("public chat contract", () => {
     expect(cookies).toBeDefined();
     const anonCookie = findAnonymousCookie(cookies);
     expect(anonCookie).toBeDefined();
+  });
+
+  it("offers no image attachment until the agent takes images, and refuses images the session never uploaded", async () => {
+    const { app } = createTestApp();
+    const session = await issueTestSession(app, "public-chat-images-off@example.com");
+    const chatToken = await enableAnonymousChat(app, session);
+
+    const publicSession = await request(app)
+      .post(`/api/v1/public/chat/${chatToken}/sessions`)
+      .send({ channel: "anonymous_link" })
+      .expect(200);
+    expect(publicSession.body.acceptsImages).toBe(false);
+
+    const send = (body: object) => request(app)
+      .post(`/api/v1/public/chat/${chatToken}`)
+      .set("x-radioso-public-session", publicSession.body.publicSessionToken as string)
+      .send({ stream: false, ...body });
+    // With images a message may carry no text; without either, it is still refused.
+    await send({}).expect(400);
+    await send({ imageIds: ["6c3e9f2a-1d4b-4b8e-9f0a-2a4c6e8b0d12"], startConversation: true }).expect(400);
+    const refused = await send({ imageIds: ["6c3e9f2a-1d4b-4b8e-9f0a-2a4c6e8b0d12"] }).expect(409);
+    expect(refused.body.error.code).toBe("visitor_image_unavailable");
   });
 
   it("does not expose diagnostics when public callers request debug", async () => {
@@ -490,11 +513,12 @@ describe("public chat contract", () => {
       .send({ message: "What is in my cart?", stream: false, signedIdentity });
     expect(valid.status).toBe(200);
     expect(resolveForEnablements).toHaveBeenLastCalledWith(session.workspaceId, agent.id, expect.any(Array), [
+      { type: "conversation", id: valid.body.conversationId },
       { type: "session", id: publicSession.body.publicSessionId },
       { type: "customer", id: "customer-123" },
       { type: "agent", id: agent.id },
       { type: "workspace", id: session.workspaceId },
-    ]);
+    ], undefined);
     expect(prompts.at(-1)).toContain('"items"');
 
     const invalid = await request(app)
@@ -504,10 +528,62 @@ describe("public chat contract", () => {
       .send({ message: "What is in my cart now?", stream: false, signedIdentity: `${signedIdentity}x` });
     expect(invalid.status).toBe(200);
     expect(resolveForEnablements).toHaveBeenLastCalledWith(session.workspaceId, agent.id, expect.any(Array), [
+      { type: "conversation", id: invalid.body.conversationId },
       { type: "session", id: publicSession.body.publicSessionId },
       { type: "agent", id: agent.id },
       { type: "workspace", id: session.workspaceId },
-    ]);
+    ], undefined);
+  });
+
+  it("answers a turn carrying a token too long to verify as an unidentified one, and counts each outcome", async () => {
+    const { app, dependencies } = createTestApp({ envOverrides: { METRICS_ENABLED: true, METRICS_AUTH_TOKEN: "metrics-test-token" } });
+    const session = await issueTestSession(app, "public-chat-oversized-identity@example.com");
+    const settings = await request(app)
+      .put("/api/v1/settings/general")
+      .set(adminSessionHeaders(session))
+      .send({ websiteEmbedEnabled: true, websiteEmbedAllowedOrigins: ["https://example.com"] });
+    expect(settings.status).toBe(200);
+    const embedToken = settings.body.websiteEmbedToken as string;
+    const agent = await dependencies.agentService.resolve(session.workspaceId);
+    const publicSession = await request(app)
+      .post(`/api/v1/public/chat/${embedToken}/sessions`)
+      .set("Origin", "https://example.com")
+      .send({ channel: "website_embed" });
+    expect(publicSession.status).toBe(200);
+    const identity = (nonce: string, attributes: Record<string, unknown> = {}) => signVisitorIdentity(
+      dependencies.env.WORKSPACE_TOKEN_SECRET!,
+      session.workspaceId,
+      agent.id,
+      {
+        customerId: "customer-123",
+        sessionId: publicSession.body.publicSessionId,
+        origin: "https://example.com",
+        issuedAt: Date.now(),
+        nonce,
+        attributes,
+      },
+    );
+    const send = (signedIdentity: string) => request(app)
+      .post(`/api/v1/public/chat/${embedToken}`)
+      .set("Origin", "https://example.com")
+      .set("x-radioso-public-session", publicSession.body.publicSessionToken)
+      .send({ message: "Where is my order?", stream: false, signedIdentity });
+
+    const oversized = await send(identity("nonce-too-long", { note: "x".repeat(9_000) }));
+    const hugeButInsideTheBodyCap = await send("a".repeat(200_000));
+    const verified = await send(identity("nonce-verified"));
+    const tampered = await send(`${identity("nonce-tampered")}x`);
+
+    expect([oversized.status, hugeButInsideTheBodyCap.status, verified.status, tampered.status]).toEqual([200, 200, 200, 200]);
+    const outcomes = (dependencies.metricsRegistry?.renderPrometheus() ?? "")
+      .split("\n")
+      .filter((line) => line.startsWith("radioso_public_chat_identity_verifications_total{"));
+    expect(outcomes).toEqual(expect.arrayContaining([
+      expect.stringMatching(/outcome="too_long"\} 2$/),
+      expect.stringMatching(/outcome="verified"\} 1$/),
+      expect.stringMatching(/outcome="invalid_signature"\} 1$/),
+    ]));
+    expect(outcomes.join("\n")).not.toContain("customer-123");
   });
 
   it("subsequent requests with cookie reuse the same session", async () => {
@@ -782,6 +858,80 @@ describe("public chat contract", () => {
     expect(Array.isArray(assistantTurn?.answerSegments)).toBe(true);
     expect(detail.body.nextCursor).toBeNull();
     expect(detail.body.hasOlderMessages).toBe(false);
+  });
+
+  it("takes a clicked chip's id with a suggestion click and keeps it on the message, and refuses it on any other input (#1544)", async () => {
+    const { app } = createTestApp();
+    const session = await issueTestSession(app, "public-chat-suggestion-id@example.com");
+    await request(app)
+      .post("/api/v1/document/")
+      .set(adminSessionHeaders(session))
+      .send({ title: "Intro", content: "This page parses content and answers questions." });
+    const chatToken = await enableAnonymousChat(app, session);
+    const publicSession = await createPublicSession(app, chatToken);
+    const send = (body: Record<string, unknown>) => request(app)
+      .post(`/api/v1/public/chat/${chatToken}`)
+      .set("x-radioso-public-session", publicSession.publicSessionToken)
+      .send({ stream: false, ...body });
+
+    const first = await send({ message: "What does this page do?" });
+    expect(first.status).toBe(200);
+
+    const refused = await send({
+      message: "I agree",
+      conversationId: first.body.conversationId,
+      inputMetadata: { method: "typed", suggestionId: "agree" },
+    });
+    expect(refused.status).toBe(400);
+
+    const clickMetadata = { method: "suggestion_click", suggestionSourceMessageId: first.body.assistantMessageId, suggestionId: "agree" };
+    const clicked = await send({ message: "I agree", conversationId: first.body.conversationId, inputMetadata: clickMetadata });
+    expect(clicked.status).toBe(200);
+
+    const detail = await request(app)
+      .get(`/api/v1/public/chat/${chatToken}/history/${first.body.conversationId}`)
+      .set("x-radioso-public-session", publicSession.publicSessionToken)
+      .set("Cookie", findAnonymousCookie(clicked.headers["set-cookie"] ?? first.headers["set-cookie"])!);
+    expect(detail.status).toBe(200);
+    expect(detail.body.messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "user", content: "I agree", inputMetadata: clickMetadata }),
+    ]));
+  });
+
+  it("takes a click on an authored chip whose id is longer than a chip id it keeps, and keeps the click without it (#1544)", async () => {
+    const { app } = createTestApp();
+    const session = await issueTestSession(app, "public-chat-long-suggestion-id@example.com");
+    await request(app)
+      .post("/api/v1/document/")
+      .set(adminSessionHeaders(session))
+      .send({ title: "Intro", content: "This page parses content and answers questions." });
+    const chatToken = await enableAnonymousChat(app, session);
+    const publicSession = await createPublicSession(app, chatToken);
+    const send = (body: Record<string, unknown>) => request(app)
+      .post(`/api/v1/public/chat/${chatToken}`)
+      .set("x-radioso-public-session", publicSession.publicSessionToken)
+      .send({ stream: false, ...body });
+    const first = await send({ message: "What does this page do?" });
+    expect(first.status).toBe(200);
+
+    const clicked = await send({
+      message: "Tell me about the autumn retreat",
+      conversationId: first.body.conversationId,
+      inputMetadata: { method: "suggestion_click", suggestionSourceMessageId: first.body.assistantMessageId, suggestionId: "autumn-retreat-".repeat(20) },
+    });
+    expect(clicked.status).toBe(200);
+
+    const detail = await request(app)
+      .get(`/api/v1/public/chat/${chatToken}/history/${first.body.conversationId}`)
+      .set("x-radioso-public-session", publicSession.publicSessionToken)
+      .set("Cookie", findAnonymousCookie(clicked.headers["set-cookie"] ?? first.headers["set-cookie"])!);
+    expect(detail.body.messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        role: "user",
+        content: "Tell me about the autumn retreat",
+        inputMetadata: { method: "suggestion_click", suggestionSourceMessageId: first.body.assistantMessageId },
+      }),
+    ]));
   });
 
   it("rejects a malformed tail cursor as 400, not a database cast error", async () => {
@@ -1165,6 +1315,125 @@ describe("public chat contract", () => {
       details: {
         retryAfterSeconds: expect.any(Number),
       },
+    });
+  });
+
+  describe("a caller that discards its rate-limit cookie", () => {
+    const findRateLimitCookie = (cookies: string[] | string | undefined) =>
+      (Array.isArray(cookies) ? cookies : [cookies])
+        .find((cookie: string | undefined) => typeof cookie === "string" && cookie.startsWith("anon_rate_limit_"))
+        ?.split(";")[0];
+
+    const setUp = async (envOverrides: Partial<Env>) => {
+      const { app } = createTestApp({
+        envOverrides: {
+          PUBLIC_CHAT_SESSION_RATE_LIMIT_MAX_ATTEMPTS: 1,
+          PUBLIC_CHAT_SOURCE_RATE_LIMIT_MAX_ATTEMPTS: 3,
+          PUBLIC_CHAT_GLOBAL_RATE_LIMIT_MAX_ATTEMPTS: 100,
+          ...envOverrides,
+        },
+      });
+      const session = await issueTestSession(app, `public-chat-cookie-rotation-${Math.random()}@example.com`);
+      const chatToken = await enableAnonymousChat(app, session);
+      const publicSession = await createPublicSession(app, chatToken);
+      // Every public-session request without the cookie is answered with a freshly signed one.
+      const harvestFreshCookie = async () => {
+        const response = await request(app)
+          .get(`/api/v1/public/chat/${chatToken}`)
+          .set("x-radioso-public-session", publicSession.publicSessionToken);
+        const cookie = findRateLimitCookie(response.headers["set-cookie"]);
+        if (!cookie) throw new Error("Expected a rate-limit cookie");
+        return cookie;
+      };
+      const send = async (forwardedFor?: string) => {
+        const cookie = await harvestFreshCookie();
+        const message = request(app)
+          .post(`/api/v1/public/chat/${chatToken}`)
+          .set("x-radioso-public-session", publicSession.publicSessionToken)
+          .set("Cookie", cookie);
+        return (forwardedFor ? message.set("X-Forwarded-For", forwardedFor) : message)
+          .send({ message: "hello", stream: false });
+      };
+      return { send };
+    };
+
+    it("runs out of its source budget even with a fresh cookie on every message", async () => {
+      const { send } = await setUp({});
+
+      expect((await send()).status).toBe(200);
+      expect((await send()).status).toBe(200);
+      expect((await send()).status).toBe(200);
+
+      const refused = await send();
+      expect(refused.status).toBe(429);
+      expect(refused.body.error).toMatchObject({ code: "rate_limit_exceeded" });
+    });
+
+    it("keeps one budget for a client behind a trusted proxy that forges a new X-Forwarded-For prefix each time", async () => {
+      const { send } = await setUp({ RADIOSO_TRUSTED_PROXY_HOPS: 1 });
+
+      expect((await send("198.51.100.1, 203.0.113.10")).status).toBe(200);
+      expect((await send("198.51.100.2, 203.0.113.10")).status).toBe(200);
+      expect((await send("198.51.100.3, 203.0.113.10")).status).toBe(200);
+      expect((await send("198.51.100.4, 203.0.113.10")).status).toBe(429);
+
+      expect((await send("198.51.100.5, 203.0.113.11")).status).toBe(200);
+    });
+  });
+
+  // The website embed runs in a cross-site frame, where the browser withholds the rate-limit
+  // cookie, so its requests carry only the signed public session header.
+  describe("visitors whose browser never returns the rate-limit cookie", () => {
+    const setUp = async (envOverrides: Partial<Env>) => {
+      const { app } = createTestApp({
+        envOverrides: {
+          // Also the session-start budget, so two visitors can start behind one address.
+          PUBLIC_CHAT_SESSION_RATE_LIMIT_MAX_ATTEMPTS: 2,
+          PUBLIC_CHAT_SOURCE_RATE_LIMIT_MAX_ATTEMPTS: 100,
+          PUBLIC_CHAT_GLOBAL_RATE_LIMIT_MAX_ATTEMPTS: 100,
+          ...envOverrides,
+        },
+      });
+      const session = await issueTestSession(app, `public-chat-cookieless-${Math.random()}@example.com`);
+      const chatToken = await enableAnonymousChat(app, session);
+      const startVisitor = async () => {
+        const { publicSessionToken } = await createPublicSession(app, chatToken);
+        return () => request(app)
+          .post(`/api/v1/public/chat/${chatToken}`)
+          .set("x-radioso-public-session", publicSessionToken)
+          .send({ message: "hello", stream: false });
+      };
+      return { startVisitor };
+    };
+
+    it("gives each visitor behind one address a budget of its own", async () => {
+      const { startVisitor } = await setUp({});
+      const first = await startVisitor();
+      const second = await startVisitor();
+
+      expect((await first()).status).toBe(200);
+      expect((await first()).status).toBe(200);
+      expect((await first()).status).toBe(429);
+
+      expect((await second()).status).toBe(200);
+    });
+
+    it("refuses a message over the workspace budget without telling the visitor that budget's size", async () => {
+      const { startVisitor } = await setUp({ PUBLIC_CHAT_SESSION_RATE_LIMIT_MAX_ATTEMPTS: 5, PUBLIC_CHAT_GLOBAL_RATE_LIMIT_MAX_ATTEMPTS: 1 });
+
+      const admitted = await (await startVisitor())();
+      expect(admitted.status).toBe(200);
+      expect(admitted.headers["ratelimit-limit"]).toBe("5");
+
+      const refused = await (await startVisitor())();
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers["retry-after"])).toBeGreaterThan(0);
+      expect(refused.headers["ratelimit-limit"]).toBeUndefined();
+      expect(refused.body.error).toEqual({
+        code: "rate_limit_exceeded",
+        message: expect.any(String),
+        details: { retryAfterSeconds: expect.any(Number) },
+      });
     });
   });
 

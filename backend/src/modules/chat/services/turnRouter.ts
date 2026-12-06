@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { CHAT_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import type { ModelCallUsageContext } from "../../../shared/domain/modelCallUsageContext.js";
 import { normalizeLlmClassifierLabel } from "../../../shared/domain/llmClassifierFields.js";
@@ -8,7 +8,6 @@ import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.j
 import type { LlmCapabilityResolveInput } from "../../../shared/infra/llm/workspaceContext.js";
 import type { ModelInferencePipeline } from "../../../shared/infra/llm/modelInferencePipeline.js";
 import { renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
-import type { ChatGateway } from "../contracts/chatGateway.js";
 
 export interface TurnRouting {
   route: "retrieval" | "direct";
@@ -96,25 +95,6 @@ export class ModelTurnRouterGateway implements TurnRouterGateway {
       // retrieval turns but lets non-retrieval turns skip the heavier rewrite.
       reasoningEffort: CHAT_BEHAVIOR.intentRouting.reasoningEffort,
       maxOutputTokens: CHAT_BEHAVIOR.intentRouting.maxOutputTokens,
-    });
-
-    return parseTurnRouting(text);
-  }
-}
-
-export class ChatGatewayTurnRouterGateway implements TurnRouterGateway {
-  constructor(private readonly chatGateway: Pick<ChatGateway, "answer">) {}
-
-  async classify(input: TurnRouterGatewayInput): Promise<TurnRouterGatewayResult> {
-    const text = await this.chatGateway.answer({
-      query: input.query,
-      history: input.contextMessages,
-      prompt: buildTurnRouterPrompt({
-        context: formatConversationContext(input.contextMessages),
-        query: input.query,
-      }),
-      workspaceContext: input.workspaceContext,
-      usageContext: input.usageContext,
     });
 
     return parseTurnRouting(text);

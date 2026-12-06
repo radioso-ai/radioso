@@ -1,10 +1,14 @@
+import { randomUUID } from "node:crypto";
+
 import type { AgentRevision } from "../../modules/agents/public.js";
 import { sql, type Transaction } from "kysely";
 import { parseAgentRevisionSnapshot } from "../../modules/agents/public.js";
-import type { TestExecution, TestExecutionAttempt, TestExecutionAttemptRecord, TestExecutionClaim, TestExecutionHistoryItem, TestExecutionHistorySide, TestExecutionRepositoryPort, TestExecutionRunnerResult, TestExecutionSide, TestExecutionState } from "../../modules/test-execution/testExecution.js";
+import type { VisitorImageClaim } from "../../modules/visitorImages/public.js";
+import { answerSources, type TestExecution, type TestExecutionAttempt, type TestExecutionAttemptRecord, type TestExecutionClaim, type TestExecutionHistoryItem, type TestExecutionHistorySide, type TestExecutionRepositoryPort, type TestExecutionRunnerResult, type TestExecutionSide, type TestExecutionState } from "../../modules/test-execution/testExecution.js";
 import { currentTimestamp, toJsonb, transactionAdvisoryLock } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { DB, Db } from "../../shared/infra/kysely/types.js";
 import { decodeCursorWithKeys, encodeCursor } from "../../shared/domain/cursorPagination.js";
+import { visibleMessageText } from "../../shared/domain/visibleMessageText.js";
 
 type ClaimInput = Parameters<TestExecutionRepositoryPort["claimTurn"]>[0];
 type CompleteInput = Parameters<TestExecutionRepositoryPort["complete"]>[0];
@@ -22,22 +26,42 @@ const parseHistory = (value: unknown): TestExecutionSide["history"] => Array.isA
 const parseResult = (value: unknown): TestExecutionRunnerResult | undefined => value && typeof value === "object" ? value as TestExecutionRunnerResult : undefined;
 const isLatestTurn = (history: TestExecutionSide["history"], turnId: string): boolean =>
   history.filter((entry) => entry.role === "user").at(-1)?.turnId === turnId;
-const appendUser = (history: TestExecutionSide["history"], input: ClaimInput) => history.some((entry) => entry.role === "user" && entry.turnId === input.turnId) ? history : [...history, { turnId: input.turnId, attemptId: input.attemptId, role: "user" as const, content: input.message, createdAt: input.now }];
+/** A spoken turn's entries say so; a typed turn's carry no marker at all. */
+const spokenMark = (input: { spoken?: true }) => (input.spoken ? { spoken: true as const } : {});
+/** A new turn's message is stored under an id of its own, the id its replay gives the message and its trace names. */
+const appendUser = (history: TestExecutionSide["history"], input: ClaimInput) => history.some((entry) => entry.role === "user" && entry.turnId === input.turnId) ? history : [...history, { turnId: input.turnId, attemptId: input.attemptId, role: "user" as const, content: input.message, messageId: randomUUID(), createdAt: input.now, ...spokenMark(input), ...(input.photos ? { imageInput: input.photos.imageInput } : {}) }];
+/** A claim names the id its side stores the turn's message under; an entry stored before messages had ids names none. */
+const withUserMessageId = (attempt: TestExecutionAttempt, history: TestExecutionSide["history"]): TestExecutionAttempt => {
+  const userMessageId = history.find((entry) => entry.role === "user" && entry.turnId === attempt.turnId)?.messageId;
+  return userMessageId ? { ...attempt, userMessageId } : attempt;
+};
+/** What a turn is listed by: the operator's message, or, for one with photos, what they typed, never the readings the turn text carries. */
+const listedMessage = (input: ClaimInput): string => visibleMessageText({ content: input.message, inputMetadata: { imageInput: input.photos?.imageInput } }).text;
+
+/**
+ * Binds a new turn's photos to its test in the transaction that stores the turn, so a stored turn
+ * never names photos the test does not hold, and a failed bind stores no turn. Composition
+ * supplies it over the photo store.
+ */
+export type TestExecutionPhotoBinder = (trx: TransactionDb, input: { workspaceId: string; testExecutionId: string; claim: VisitorImageClaim }) => Promise<void>;
 const appendAssistant = (history: TestExecutionSide["history"], input: CompleteInput) => [...history, {
   turnId: input.turnId,
   attemptId: input.attemptId,
   role: "assistant" as const,
   content: input.result.answer,
   messageId: input.result.messageId,
+  ...answerSources(input.result),
   ...(input.result.turnTrace ? { turnTrace: input.result.turnTrace } : {}),
+  ...(input.result.messageMetadata !== undefined ? { messageMetadata: input.result.messageMetadata } : {}),
   createdAt: input.now,
+  ...spokenMark(input),
 }];
 const testExecutionStartLockKey = (workspaceId: string, agentId: string, idempotencyKey: string): string =>
   `test-execution-start:${workspaceId}:${agentId}:${idempotencyKey}`;
 
 /** Postgres system of record for private test execution state and side-level fencing. */
 export class TestExecutionRepository implements TestExecutionRepositoryPort {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, private readonly bindPhotos?: TestExecutionPhotoBinder) {}
 
   async findRevision(input: { workspaceId: string; agentId: string; revisionId: string }): Promise<AgentRevision | null> {
     const row = await this.db.selectFrom("agent_revisions").selectAll().where("workspace_id", "=", input.workspaceId).where("agent_id", "=", input.agentId).where("id", "=", input.revisionId).executeTakeFirst();
@@ -218,6 +242,34 @@ export class TestExecutionRepository implements TestExecutionRepositoryPort {
     return new Map(rows.map((row) => [row.execution_id, { turnCount: Number(row.turn_count), firstMessage: row.first_message }]));
   }
 
+  async historyNamesImage(input: Parameters<TestExecutionRepositoryPort["historyNamesImage"]>[0]): Promise<boolean | null> {
+    // Containment is decided in Postgres, so the test's transcripts and traces never leave it.
+    const named = JSON.stringify([{ role: "user", imageInput: { images: [{ id: input.imageId }] } }]);
+    const row = await this.db.selectFrom("agent_test_executions as execution")
+      .select((eb) => eb.exists(eb.selectFrom("agent_test_execution_sides as side")
+        .select(sql.lit(1).as("named"))
+        .whereRef("side.execution_id", "=", "execution.id")
+        .where(sql<boolean>`side.history @> ${named}::jsonb`)).as("names"))
+      .where("execution.id", "=", input.executionId)
+      .where("execution.workspace_id", "=", input.workspaceId)
+      .where("execution.agent_id", "=", input.agentId)
+      .executeTakeFirst();
+    return row ? Boolean(row.names) : null;
+  }
+
+  async revisionPhotoSwitches(input: Parameters<TestExecutionRepositoryPort["revisionPhotoSwitches"]>[0]): Promise<ReadonlyArray<{ visitorImagesEnabled?: boolean }> | null> {
+    const rows = await this.db.selectFrom("agent_test_executions as execution")
+      .innerJoin("agent_test_execution_sides as side", "side.execution_id", "execution.id")
+      .innerJoin("agent_revisions as revision", "revision.id", "side.revision_id")
+      .select(sql<boolean | null>`(revision.snapshot ->> 'visitorImagesEnabled')::boolean`.as("enabled"))
+      .where("execution.id", "=", input.executionId)
+      .where("execution.workspace_id", "=", input.workspaceId)
+      .where("execution.agent_id", "=", input.agentId)
+      .orderBy("side.side_ordinal")
+      .execute();
+    return rows.length > 0 ? rows.map((row) => (row.enabled === null ? {} : { visitorImagesEnabled: row.enabled })) : null;
+  }
+
   async listAttempts(input: { workspaceId: string; agentId: string; executionId: string }): Promise<readonly TestExecutionAttemptRecord[]> {
     const rows = await this.db.selectFrom("agent_test_execution_attempts as attempt")
       .innerJoin("agent_test_executions as execution", "execution.id", "attempt.execution_id")
@@ -258,8 +310,13 @@ export class TestExecutionRepository implements TestExecutionRepositoryPort {
         // instead of a failure that repeats on retry locking the session for good.
         const running = await trx.selectFrom("agent_test_execution_turns").select("turn_id").where("execution_id", "=", input.executionId).where("state", "=", "running").executeTakeFirst();
         if (running || sides.some((side) => side.active_attempt_id !== null)) return "turn_in_progress";
-        await trx.insertInto("agent_test_execution_turns").values({ execution_id: input.executionId, turn_id: input.turnId, message: input.message, input_fingerprint: input.inputFingerprint, state: "running" }).execute();
-        return this.startClaims(trx, sides, input, 1);
+        await trx.insertInto("agent_test_execution_turns").values({ execution_id: input.executionId, turn_id: input.turnId, message: listedMessage(input), input_fingerprint: input.inputFingerprint, state: "running" }).execute();
+        const started = await this.startClaims(trx, sides, input, 1);
+        if (input.photos) {
+          if (!this.bindPhotos) throw new Error("test_execution_photo_binder_missing");
+          await this.bindPhotos(trx, { workspaceId: input.workspaceId, testExecutionId: input.executionId, claim: input.photos.claim });
+        }
+        return started;
       }
       if (turn.input_fingerprint !== input.inputFingerprint) return "turn_conflict";
       if (!input.retry) return await this.replayCompletedClaims(trx, sides, input) ?? "turn_conflict";
@@ -276,22 +333,23 @@ export class TestExecutionRepository implements TestExecutionRepositoryPort {
       const fence = Math.max(minimumFence, (side.active_fence ?? 0) + 1);
       const leaseExpiresAt = new Date(input.now.getTime() + input.leaseMs);
       await trx.insertInto("agent_test_execution_attempts").values({ execution_id: input.executionId, side_id: side.id, turn_id: input.turnId, attempt_id: input.attemptId, input_fingerprint: input.inputFingerprint, fence, state: "running", lease_expires_at: leaseExpiresAt, result: null, failure_code: null }).execute();
-      await trx.updateTable("agent_test_execution_sides").set({ state: "running", retryable: false, history: toJsonb(appendUser(parseHistory(side.history), input)), active_turn_id: input.turnId, active_attempt_id: input.attemptId, active_fence: fence, updated_at: currentTimestamp() }).where("id", "=", side.id).execute();
-      claims.push({ sideId: side.id, attempt: { executionId: input.executionId, sideId: side.id, turnId: input.turnId, attemptId: input.attemptId, message: input.message, inputFingerprint: input.inputFingerprint, fence, leaseExpiresAt, state: "running" } });
+      const history = appendUser(parseHistory(side.history), input);
+      await trx.updateTable("agent_test_execution_sides").set({ state: "running", retryable: false, history: toJsonb(history), active_turn_id: input.turnId, active_attempt_id: input.attemptId, active_fence: fence, updated_at: currentTimestamp() }).where("id", "=", side.id).execute();
+      claims.push({ sideId: side.id, attempt: withUserMessageId({ executionId: input.executionId, sideId: side.id, turnId: input.turnId, attemptId: input.attemptId, message: input.message, inputFingerprint: input.inputFingerprint, fence, leaseExpiresAt, state: "running" }, history) });
     }
     await trx.updateTable("agent_test_execution_turns").set({ state: "running", updated_at: currentTimestamp() }).where("execution_id", "=", input.executionId).where("turn_id", "=", input.turnId).execute();
     await trx.updateTable("agent_test_executions").set({ state: "running", updated_at: currentTimestamp() }).where("id", "=", input.executionId).execute();
     return { claims };
   }
 
-  private async replayCompletedClaims(trx: TransactionDb, sides: ReadonlyArray<{ id: string; active_attempt_id: string | null }>, input: ClaimInput): Promise<{ claims: TestExecutionClaim[] } | null> {
+  private async replayCompletedClaims(trx: TransactionDb, sides: ReadonlyArray<{ id: string; active_attempt_id: string | null; history: unknown }>, input: ClaimInput): Promise<{ claims: TestExecutionClaim[] } | null> {
     const claims: TestExecutionClaim[] = [];
     for (const side of sides) {
       if (side.active_attempt_id !== null) return null;
       const completed = await trx.selectFrom("agent_test_execution_attempts").selectAll().where("execution_id", "=", input.executionId).where("side_id", "=", side.id).where("turn_id", "=", input.turnId).where("attempt_id", "=", input.attemptId).where("state", "=", "completed").forUpdate().executeTakeFirst();
       const result = completed ? parseResult(completed.result) : undefined;
       if (!completed || !result) return null;
-      claims.push({ sideId: side.id, attempt: this.mapAttempt(completed, input.message), replay: result });
+      claims.push({ sideId: side.id, attempt: withUserMessageId(this.mapAttempt(completed, input.message), parseHistory(side.history)), replay: result });
     }
     return { claims };
   }
@@ -300,7 +358,7 @@ export class TestExecutionRepository implements TestExecutionRepositoryPort {
     const requested = await trx.selectFrom("agent_test_execution_attempts").selectAll().where("execution_id", "=", input.executionId).where("side_id", "=", side.id).where("turn_id", "=", input.turnId).where("attempt_id", "=", input.attemptId).forUpdate().executeTakeFirst();
     if (requested) {
       const result = requested.state === "completed" ? parseResult(requested.result) : undefined;
-      return result ? { claims: [{ sideId: side.id, attempt: this.mapAttempt(requested, input.message), replay: result }] } : "attempt_conflict";
+      return result ? { claims: [{ sideId: side.id, attempt: withUserMessageId(this.mapAttempt(requested, input.message), parseHistory(side.history)), replay: result }] } : "attempt_conflict";
     }
     const latest = await trx.selectFrom("agent_test_execution_attempts").selectAll().where("execution_id", "=", input.executionId).where("side_id", "=", side.id).where("turn_id", "=", input.turnId).orderBy("fence", "desc").forUpdate().executeTakeFirst();
     if (!latest) return "retry_invalid";
@@ -317,7 +375,7 @@ export class TestExecutionRepository implements TestExecutionRepositoryPort {
         claims: [{
           sideId: side.id,
           // This is a delivery claim: preserve durable history and result, but fence SSE to the new request identity.
-          attempt: { ...this.mapAttempt(latest, input.message), attemptId: input.attemptId },
+          attempt: withUserMessageId({ ...this.mapAttempt(latest, input.message), attemptId: input.attemptId }, parseHistory(side.history)),
           replay: result,
         }],
       };

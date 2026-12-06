@@ -10,11 +10,17 @@ import type {
   Routine,
   RoutineActivationPrefilter,
   RoutineActivationResult,
+  RoutineRankingAsk,
   RoutineRegistration,
   TurnContext,
 } from "@radioso/conversation-contract";
 import { decideClarification } from "@radioso/conversation-engine";
 
+import {
+  DEFAULT_ROUTINE_RANKED_ACTIVATION_PROMPT,
+  DEFAULT_ROUTINE_RANKING_ASKS_PROMPT,
+} from "./generated/defaultPrompts.js";
+import { slotLine } from "./routineNextStepSelector.js";
 import { renderPromptTemplate } from "./promptTemplate.js";
 
 /**
@@ -22,7 +28,6 @@ import { renderPromptTemplate } from "./promptTemplate.js";
  * the single source of truth both this registry and the reentry gate read. Re-exported
  * here so existing importers of this module keep resolving it.
  */
-export type { RoutineReentryMode } from "@radioso/conversation-contract";
 
 // Ranked-activation contracts now live in @radioso/conversation-contract so a host planner
 // can conform to them without depending on this default registry; re-exported here because
@@ -39,18 +44,34 @@ export type {
   RoutineRegistration,
 } from "@radioso/conversation-contract";
 
-export const DEFAULT_ROUTINE_RANKED_ACTIVATION_PROMPT = `Rank whether the latest user message wants to start any registered routine.
+/**
+ * What one ranked decision's rankings asked, by count and routine id only: how many rankings
+ * there were, how many only asked about their routine's subject (`information`), how many came
+ * back without a verdict (a ranker given no response schema can leave it out), and which routines
+ * cleared the floor yet were held back by an `information` verdict.
+ */
+export interface RoutineRankingReport {
+  rankingCount: number;
+  informationRankingCount: number;
+  unjudgedRankingCount: number;
+  heldBackRoutineIds: string[];
+}
 
-Return only JSON:
-{"matches":[{"routineId":"<id>","confidence":0.0,"variables":{}}]}
+/**
+ * Told about every ranked decision, from the registry's own ranking call or a planner's
+ * precomputed rankings alike. Purely observational: the registry swallows anything it throws.
+ */
+export type RoutineRankingObserver = (report: RoutineRankingReport) => void;
 
-Routines:
-{{routines}}`;
-
-export interface RoutineRegistryOptions {
+interface RoutineRegistryOptions {
   policy: ClarificationPolicy;
+  /**
+   * The ranking call's system prompt. It may place the shared verdict rule with
+   * `{{routine_ranking_asks}}`; the registry fills it, as it fills `{{routines}}`.
+   */
   promptTemplate?: string;
   activationPrefilter?: RoutineActivationPrefilter;
+  onRankings?: RoutineRankingObserver;
 }
 
 /** The activate arm of {@link RoutineActivationResult}. */
@@ -61,12 +82,53 @@ const turnMessages = (turn: TurnContext): ConversationMessage[] => [
   { role: "user", content: turn.inputEvent.content },
 ];
 
+/**
+ * The slots activation may fill from the opening message: the declared ones, minus any a
+ * consent covers, which take no value before the visitor grants it (#1544).
+ */
+const activationSlots = (routine: Routine): NonNullable<Routine["slots"]> => {
+  const consented = new Set((routine.consents ?? []).flatMap((consent) => consent.slotKeys));
+  return (routine.slots ?? []).filter((slot) => !consented.has(slot.key));
+};
+
+/** The slots as the selector words them, one line each, under the routine's block. */
+const activationSlotLines = (routine: Routine): string[] => activationSlots(routine).map(slotLine);
+
+const slotLinesBlock = (lines: readonly string[]): string =>
+  lines.length > 0 ? `\nVariable keys:\n${lines.join("\n")}` : "";
+
+/**
+ * A ranking's activation variables a routine can hold: when it declares slots, only the ones
+ * activation may fill. The model returns free-form field names; the rest are dropped here so they
+ * never enter the run's state, and counted so a model that invents keys stays visible
+ * (`undeclaredKeyCount`, as on the selector). A routine with no slot schema takes every key.
+ */
+const declaredActivationVariables = (
+  routine: Routine,
+  variables: Record<string, unknown> | undefined,
+): { variables: Record<string, unknown> | undefined; undeclaredKeyCount: number } => {
+  if (!variables || (routine.slots ?? []).length === 0) {
+    return { variables, undeclaredKeyCount: 0 };
+  }
+  const offered = new Set(activationSlots(routine).map((slot) => slot.key));
+  const declared = Object.fromEntries(Object.entries(variables).filter(([key]) => offered.has(key)));
+  const kept = Object.keys(declared).length;
+  return {
+    variables: kept > 0 ? declared : undefined,
+    undeclaredKeyCount: Object.keys(variables).length - kept,
+  };
+};
+
+const undeclaredKeyCountField = (count: number | undefined): { undeclaredKeyCount?: number } =>
+  count ? { undeclaredKeyCount: count } : {};
+
 const routinesBlock = (registrations: readonly RoutineRegistration[]): string =>
   registrations
     .map((registration, index) =>
       `${index + 1}. id: ${registration.routine.id}\n` +
       `Priority: ${registration.trigger.priority}\n` +
-      `Trigger: ${registration.trigger.description}`
+      `Trigger: ${registration.trigger.description}` +
+      slotLinesBlock(activationSlotLines(registration.routine))
     )
     .join("\n\n");
 
@@ -137,6 +199,42 @@ export const conversationRoutineActivatorFromCandidate = (
   };
 };
 
+// A verdict the ranker words some other way reads as absent: the ranking then stands on its
+// confidence, as one without a verdict does.
+const isRoutineRankingAsk = (value: unknown): value is RoutineRankingAsk =>
+  value === "routine" || value === "information";
+
+/**
+ * Splits the rankings into the ones that may start their routine and the ones held back. A message
+ * that asks for a fact about a routine's subject the routine would not give (what a course costs,
+ * asked of a routine that books places) gets it from the answer, so its `information` ranking never
+ * starts the routine however closely the subject matches the trigger. Dropping that ranking must not
+ * promote a weaker one into a clear pick either: a routine the message asks for starts only when it
+ * clears the policy margin over the strongest held-back ranking above the floor.
+ */
+const partitionRankings = (
+  rankings: readonly RankedRoutineMatch[],
+  policy: ClarificationPolicy,
+): { startable: RankedRoutineMatch[]; heldBack: RankedRoutineMatch[] } => {
+  const heldBack = rankings.filter((ranking) => ranking.asks === "information" && ranking.confidence >= policy.floor);
+  const strongestHeldBack = Math.max(...heldBack.map((ranking) => ranking.confidence));
+  const startable = rankings.filter((ranking) =>
+    ranking.asks !== "information" &&
+    (heldBack.length === 0 || ranking.confidence - strongestHeldBack >= policy.margin)
+  );
+  return { startable, heldBack };
+};
+
+const rankingReport = (
+  rankings: readonly RankedRoutineMatch[],
+  heldBack: readonly RankedRoutineMatch[],
+): RoutineRankingReport => ({
+  rankingCount: rankings.length,
+  informationRankingCount: rankings.filter((ranking) => ranking.asks === "information").length,
+  unjudgedRankingCount: rankings.filter((ranking) => ranking.asks === undefined).length,
+  heldBackRoutineIds: heldBack.map((ranking) => ranking.routineId),
+});
+
 const parseRankedMatches = (raw: string, knownIds: Set<string>): RankedRoutineMatch[] | null => {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -153,6 +251,7 @@ const parseRankedMatches = (raw: string, knownIds: Set<string>): RankedRoutineMa
       }
       matches.push({
         routineId: item.routineId,
+        ...(isRoutineRankingAsk(item.asks) ? { asks: item.asks } : {}),
         confidence: item.confidence,
         ...(isRecord(item.variables)
           ? { variables: item.variables }
@@ -173,10 +272,32 @@ const parseRankedMatches = (raw: string, knownIds: Set<string>): RankedRoutineMa
  * whose registration claims the turn. The engine never names a routine — routines are
  * data registered at composition, like skills.
  */
+/**
+ * The registrations a turn may start, before claims and ranking: each registration's own
+ * eligibility gate must admit the turn, and a routine that already completed this
+ * conversation (`suppressedRoutineIds`) stays out unless its authored reentry is `always`.
+ * `semantic` re-opens the completed *instance* through the reentry gate, which runs before
+ * activation, so it never re-enters here; a routine with no authored activation defaults to
+ * `once_per_conversation`. {@link RoutineRegistry.prepareCandidates} ranks only these, and a
+ * host describing what a conversation could start reads the same list.
+ */
+export const startableRoutineRegistrations = (
+  registrations: readonly RoutineRegistration[],
+  turn: TurnContext,
+  suppressedRoutineIds: readonly string[] = [],
+): RoutineRegistration[] => {
+  const suppressed = new Set(suppressedRoutineIds);
+  return registrations.filter((registration) =>
+    (!suppressed.has(registration.routine.id) || registration.routine.activation?.reentryMode === "always") &&
+    (registration.trigger.eligible?.({ turn }) ?? true)
+  );
+};
+
 export class RoutineRegistry {
   private readonly policy: ClarificationPolicy;
   private readonly promptTemplate: string;
   private readonly activationPrefilter?: RoutineActivationPrefilter;
+  private readonly onRankings?: RoutineRankingObserver;
 
   constructor(
     private readonly registrations: readonly RoutineRegistration[],
@@ -185,6 +306,15 @@ export class RoutineRegistry {
     this.policy = options.policy;
     this.promptTemplate = options.promptTemplate ?? DEFAULT_ROUTINE_RANKED_ACTIVATION_PROMPT;
     this.activationPrefilter = options.activationPrefilter;
+    this.onRankings = options.onRankings;
+  }
+
+  private reportRankings(report: RoutineRankingReport): void {
+    try {
+      this.onRankings?.(report);
+    } catch {
+      // Observation only: a failing observer never changes the turn's decision.
+    }
   }
 
   get routines(): Routine[] {
@@ -206,17 +336,7 @@ export class RoutineRegistry {
     turn: TurnContext,
     options: { suppressedRoutineIds?: readonly string[] } = {},
   ): Promise<PreparedRoutineCandidates> {
-    // `suppressedRoutineIds` are the routines that already completed this
-    // conversation. Whether a completed routine actually stays suppressed is the
-    // routine's authored reentry policy: `always` reopens to re-activation, every other
-    // mode stays suppressed. `semantic` re-opens the completed *instance* through the
-    // reentry gate, which runs before activation, so it never re-enters here. A routine
-    // with no authored activation defaults to `once_per_conversation`.
-    const suppressed = new Set(options.suppressedRoutineIds ?? []);
-    const eligibleRegistrations = this.registrations.filter((registration) =>
-      (!suppressed.has(registration.routine.id) || registration.routine.activation?.reentryMode === "always") &&
-      (registration.trigger.eligible?.({ turn }) ?? true)
-    );
+    const eligibleRegistrations = startableRoutineRegistrations(this.registrations, turn, options.suppressedRoutineIds);
     if (eligibleRegistrations.length === 0) {
       return { kind: "none" };
     }
@@ -249,16 +369,18 @@ export class RoutineRegistry {
         title: routineLabel(registration.routine),
         triggerSummary: registration.trigger.description,
         priority: registration.trigger.priority,
+        slotLines: activationSlotLines(registration.routine),
       })),
     };
   }
 
   /**
-   * The post-rank policy: map ranked matches to clarification candidates, apply the
-   * registry's clarification policy (floor / margin / priority tie-breaks), and
-   * produce the activate/clarify/decline outcome with the same `consideredCandidates`
-   * payload the activator produces today. Runs identically on the legacy
-   * ranked-activation call's output or a planner's precomputed scores.
+   * The post-rank policy: hold back the rankings that only ask about their routine's
+   * subject, map the rest to clarification candidates, apply the registry's
+   * clarification policy (floor / margin / priority tie-breaks), and produce the
+   * activate/clarify/decline outcome with its `consideredCandidates` payload. Runs
+   * identically on the legacy ranked-activation call's output or a planner's
+   * precomputed scores.
    */
   async applyRankedDecision(
     prepared: RankableRoutineCandidates,
@@ -270,8 +392,13 @@ export class RoutineRegistry {
     },
   ): Promise<RoutineActivationResult | null> {
     const byId = new Map(prepared.registrations.map((registration) => [registration.routine.id, registration]));
-    const candidates: ClarificationCandidate[] = rankings.map((match) => {
+    const { startable, heldBack } = partitionRankings(rankings, this.policy);
+    this.reportRankings(rankingReport(rankings, heldBack));
+    const undeclaredKeyCounts = new Map<string, number>();
+    const toCandidate = (match: RankedRoutineMatch): ClarificationCandidate => {
       const registration = byId.get(match.routineId)!;
+      const { variables, undeclaredKeyCount } = declaredActivationVariables(registration.routine, match.variables);
+      undeclaredKeyCounts.set(registration.routine.id, undeclaredKeyCount);
       return {
         id: registration.routine.id,
         label: routineLabel(registration.routine),
@@ -279,10 +406,11 @@ export class RoutineRegistry {
         confidence: match.confidence,
         payload: {
           routineId: registration.routine.id,
-          ...(match.variables ? { variables: match.variables } : {}),
+          ...(variables ? { variables } : {}),
         },
       };
-    });
+    };
+    const candidates = startable.map(toCandidate);
     const priorities = Object.fromEntries(
       prepared.registrations.map((registration) => [registration.routine.id, registration.trigger.priority]),
     );
@@ -292,7 +420,17 @@ export class RoutineRegistry {
       suppressAsk: options.suppressClarificationAsk,
     });
     if (decision.kind === "none") {
-      return null;
+      if (heldBack.length === 0) {
+        return null;
+      }
+      return {
+        kind: "decline",
+        decisionMetadata: {
+          consideredCandidates: rankings.filter((ranking) => ranking.confidence >= this.policy.floor).map(toCandidate),
+          decision,
+          reason: "information_ask",
+        },
+      };
     }
     if (decision.kind === "ask") {
       return { kind: "clarify", candidates: decision.candidates };
@@ -306,6 +444,7 @@ export class RoutineRegistry {
         decisionMetadata: {
           consideredCandidates: candidates,
           decision,
+          ...undeclaredKeyCountField(undeclaredKeyCounts.get(activation.routineId)),
         },
       };
     }
@@ -316,6 +455,7 @@ export class RoutineRegistry {
         consideredCandidates: candidates,
         decision,
         reason: decision.reason,
+        ...undeclaredKeyCountField(undeclaredKeyCounts.get(activation.routineId)),
       },
     };
   }
@@ -357,6 +497,7 @@ export class RoutineRegistry {
           systemPrompt: renderPromptTemplate("chat/routine-ranked-activation.md", this.promptTemplate, {
             routines: routinesBlock(prepared.registrations),
             latestMessage: turn.inputEvent.content,
+            routine_ranking_asks: DEFAULT_ROUTINE_RANKING_ASKS_PROMPT,
           }),
           metadata: {
             routineActivation: true,

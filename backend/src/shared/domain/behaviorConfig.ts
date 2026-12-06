@@ -1,6 +1,27 @@
 export const LLM_DEFAULTS = {
   textGenerationMaxInputTokens: 32_000,
   textGenerationMaxOutputTokens: 1536,
+  // The model calls conversation turns make on one instance (shared/infra/llm/
+  // modelCallGovernance.ts). Composition-owned; LLM_MAX_CONCURRENT_TURN_CALLS sizes the
+  // turn lane per deployment.
+  turnCalls: {
+    // Default for LLM_MAX_CONCURRENT_TURN_CALLS. A planner call plus a streamed answer
+    // hold a turn-lane slot for roughly 6-7 s, so ten turns a second over two instances
+    // keep about 30 in flight on each. 64 leaves room for twice that: shedding starts
+    // when provider latency roughly doubles, which is when in-flight calls pile up.
+    maxConcurrent: 64,
+    // The deferrable lane (shadow assessment, best-effort action chips) is its own
+    // budget of the turn lane's size divided by this, at least one.
+    deferrableDivisor: 8,
+    // How long a turn call waits for a free slot before it is shed with a typed busy
+    // failure. Well inside the planner's 12 s bound: a slot that frees later than this
+    // serves the visitor worse than a prompt failure they can resend.
+    maxQueueWaitMs: 2_000,
+    // The one retry layer for governed calls (their SDK retries are off): one retry,
+    // honouring the provider's Retry-After up to maxDelayMs. A provider asking for a
+    // longer wait fails the call at once, so a turn spends at most 2 s more per call.
+    retry: { maxAttempts: 2, baseDelayMs: 500, maxDelayMs: 2_000 },
+  },
 } as const;
 
 export const DIRECTIVES_BEHAVIOR = {
@@ -46,6 +67,16 @@ export const CONTEXT_VARIABLES_BEHAVIOR = {
     perValueMaxChars: 300,
     sectionTokenBudget: 600,
   },
+  // Bounds on an enum variable's options. Keys follow the slot-key pattern and are what a value
+  // stores; the filter index on stored values holds keys up to `maxKeyChars` (migration 271).
+  enumOptions: {
+    maxOptions: 50,
+    maxKeyChars: 120,
+    maxLabelChars: 120,
+    maxDescriptionChars: 300,
+  },
+  // How many variables one agent may have the classifier fill. They all go in one model call.
+  maxClassifiedPerAgent: 8,
 } as const;
 
 export const CHAT_BEHAVIOR = {
@@ -141,9 +172,22 @@ export const CHAT_BEHAVIOR = {
     // Mirrors the directive matcher's large-candidate warning threshold so the
     // fused call never scores a set the staged matcher itself would warn about.
     maxDirectiveCandidates: 40,
-    // Estimated planner prompt token budget. Above this the turn bypasses to the
-    // staged path rather than risk an over-long fused prompt degrading quality.
-    maxEstimatedPromptTokens: 6_000,
+    // Estimated tokens of the operator's, the agent's, and the conversation's own words
+    // in the planner prompt (`estimateTurnPlanningContentTokens`): the question, history
+    // tail, summary, authored rewrite guidance, candidates, visitor context, and the quick
+    // reply's standing instructions. The planner's own rules don't count; their size is
+    // ratcheted in `turn-plan-prompt-budget.test.ts`. This guards the fused planner's
+    // accuracy: one call at reasoning effort "none" makes every decision the staged path
+    // splits across four, and the evals only show it holding for as much content as they
+    // carry. Their largest turn is ~820 tokens; 2,000 is that plus margin. Over it with the
+    // standing instructions, the turn plans without the quick-reply lane; over it without
+    // them, the turn takes the staged path. With 700-character answers, an agent with a
+    // 1,200-character instruction, four routines, and six directive conditions keeps the
+    // lane for its first five turns and plans every turn; one at the 2,000-character limit
+    // with eight routines and twelve conditions plans without the lane from the first turn
+    // and goes staged from the fourth, as it did at v1.37.0. Raising this needs a
+    // large-agent eval run, fused against forced staged.
+    maxEstimatedContentTokens: 2_000,
     // Wall-clock timeout for the planner call. The fused structured response is
     // larger than a staged classifier response; allow its observed slow tail to
     // finish instead of multiplying calls through the staged fallback.
@@ -225,6 +269,15 @@ export const CHAT_BEHAVIOR = {
     // the HTTP request rather than waiting indefinitely on a stage that may
     // never settle. Composition-owned; never tuned per phrase.
     disconnectAbortCeilingMs: 120_000,
+    // A visitor's conversation event stream (GET /public/chat/:token/events/:id) has no end of
+    // its own, but the platform cuts every request off at its deadline: Cloud Run's 300 s
+    // default, which the backend and frontend services keep, and the frontend's proxied request
+    // started first. So the server ends each stream itself, at an age drawn from this range so
+    // streams opened together do not all reopen together, a minute or more inside the deadline.
+    visitorEventStreamLifetimeMs: { min: 210_000, max: 240_000 },
+    // The `retry:` the ended stream sends: how long the visitor's client waits before reopening
+    // it. The new stream's `ready` sends the client to the tail, so the gap loses nothing.
+    visitorEventStreamReconnectMs: 2_500,
   },
   // A directive-bound skill's result rides into the skill-result-answer prompt as
   // findings text; an oversized MCP result put in whole could overflow the model's
@@ -236,6 +289,9 @@ export const CHAT_BEHAVIOR = {
     // (RETRIEVAL_BEHAVIOR.promptContextTokenBudget) and leaves 32,000 - 4,096 output - 4,800
     // = 23,104 tokens for the rest of the prompt.
     maxFindingsInputTokens: 4_800,
+    // The share of that cap the records a skill returned may take when they are shown as records
+    // (#1763); the skill's text gets the rest.
+    maxRecordInputTokens: 3_000,
   },
 } as const;
 
@@ -243,9 +299,16 @@ export const RETRIEVAL_BEHAVIOR = {
   defaultSimilarityThreshold: 0.2,
   promptContextTokenBudget: 4800,
   finalContextTopK: 12,
+  // A passage's whole share of the answer prompt: its text and its `Attributes:` line
+  // together, which context selection charges as one.
   promptContextMaxCharsPerContext: 900,
-  // Caps how many of the final prompt contexts may come from the same document, so one
-  // long document cannot crowd out every other source in the answer.
+  // The longest `Attributes:` line one passage carries (dates, author, and the facts its
+  // document states about itself), so its text keeps at least 700 of the 900 characters.
+  promptContextMaxAttributeChars: 200,
+  // Caps how many of the final prompt contexts may come from the same document while another
+  // document's passage is waiting, so one long document cannot crowd out every other source in
+  // the answer. Once none is left, a plain answer fills its remaining room past the cap, so the
+  // section answering a question about one long page is not dropped (#1876).
   promptContextMaxPerDocument: 2,
   promptContextMinUsefulChars: 24,
   rewriteConversationContextMaxMessages: 10,
@@ -276,8 +339,8 @@ export const RETRIEVAL_BEHAVIOR = {
     requestedDateRangeMaxDays: 366,
     // Passages an answer may hold when it lists the events in a requested date range,
     // in place of `finalContextTopK`, so a busy week reaches the answer. At most
-    // `promptContextMaxCharsPerContext` characters each, 20 passages stay inside
-    // `promptContextTokenBudget`.
+    // `promptContextMaxCharsPerContext` characters each, `Attributes:` line included,
+    // 20 passages stay inside `promptContextTokenBudget`.
     dateRangeListingContextTopK: 20,
     // Passages a requested-range lookup fetches, most similar to the question first. A busy
     // week runs to about 30 dated passages in one language, and a corpus with a twin per
@@ -334,7 +397,19 @@ export const RETRIEVAL_BEHAVIOR = {
     // all-terms hits and the trace records the pass as timed out. The pass is skipped
     // while requests wait for a pool connection, so the wait never eats the budget.
     lexicalSomeTermsTimeoutMs: 150,
+    // Wall-clock budget for the all-terms search, enforced the same way. It ranks every chunk
+    // holding the query's terms before keeping the best, so a word on most of a large
+    // workspace's chunks (a brand, a bare name like "Pro") costs in proportion to the
+    // workspace. Usual searches take tens of milliseconds; past the budget the lexical search
+    // fails, and the turn goes on with its semantic matches, with lexical recorded as degraded.
+    lexicalAllTermsTimeoutMs: 1000,
     mergedCandidateCap: 50,
+    // The candidates semantic search ranks closest to the question that a lexical-preferred
+    // shape keeps within its first `finalContextTopK` places and reserves room for in the
+    // prompt. That shape puts every chunk holding the looked-up terms first; when a short
+    // subject term also holds on a long document's contents pages, those hits would
+    // otherwise fill the answer ahead of the section that answers it.
+    semanticBestKeptInAnswer: 3,
     minimumUsefulCandidateCount: 3,
     hardFilterConfidenceThreshold: 0.85,
     attributeValueHardFilterConfidenceThreshold: 0.85,

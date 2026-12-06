@@ -424,6 +424,7 @@ export class ActivityTraceAssembler {
           normalizedCount: prompt.normalizedCandidates.length,
           mergedCount: prompt.mergedCandidates.length,
           scoredCount: prompt.scoredCandidates.length,
+          semanticBestLiftedCount: prompt.semanticBestLiftedCount ?? 0,
           usefulCandidateCount: prompt.scoredCandidates.filter(hasUsefulCandidateEvidence).length,
           temporalCandidateCount: temporalContexts.length,
           rangeCandidateCount: prompt.rangeCandidates?.length ?? 0,
@@ -455,6 +456,7 @@ export class ActivityTraceAssembler {
       }),
       buildStage("prompt", "prompt_assembly", "Prompt assembly", "applied", timings.promptAssembly, {
         settings: {
+          answerLayout: prompt.answerLayout,
           citationDisplayEnabled: prompt.responseSettings.citationDisplayEnabled,
           responseLanguagePolicy: prompt.responseSettings.responseLanguagePolicy,
           responseLanguage: prompt.responseSettings.responseLanguage,

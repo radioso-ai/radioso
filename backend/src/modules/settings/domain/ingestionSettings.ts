@@ -2,10 +2,10 @@ import { badRequest } from "../../../shared/domain/errors.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { chunkingStrategyIds, type ChunkingStrategyId } from "../../retrieval/public.js";
 
-export const FIXED_WINDOW_CHUNK_SIZE_DEFAULT = RETRIEVAL_BEHAVIOR.chunking.fixedWindowChunkSizeDefault;
-export const FIXED_WINDOW_CHUNK_OVERLAP_DEFAULT = RETRIEVAL_BEHAVIOR.chunking.fixedWindowChunkOverlapDefault;
-export const STRUCTURED_MIN_CHUNK_SIZE_DEFAULT = RETRIEVAL_BEHAVIOR.chunking.structuredMinChunkSizeDefault;
-export const STRUCTURED_MAX_CHUNK_SIZE_DEFAULT = RETRIEVAL_BEHAVIOR.chunking.structuredMaxChunkSizeDefault;
+const FIXED_WINDOW_CHUNK_SIZE_DEFAULT = RETRIEVAL_BEHAVIOR.chunking.fixedWindowChunkSizeDefault;
+const FIXED_WINDOW_CHUNK_OVERLAP_DEFAULT = RETRIEVAL_BEHAVIOR.chunking.fixedWindowChunkOverlapDefault;
+const STRUCTURED_MIN_CHUNK_SIZE_DEFAULT = RETRIEVAL_BEHAVIOR.chunking.structuredMinChunkSizeDefault;
+const STRUCTURED_MAX_CHUNK_SIZE_DEFAULT = RETRIEVAL_BEHAVIOR.chunking.structuredMaxChunkSizeDefault;
 export const embeddingModelIds = [
   "text-embedding-3-small",
   "text-embedding-3-large",
@@ -19,7 +19,7 @@ export const isEmbeddingModelId = (value: string): value is EmbeddingModelId =>
   embeddingModelIds.includes(value as EmbeddingModelId);
 
 declare const legacyEmbeddingModelBrand: unique symbol;
-export type LegacyEmbeddingModel = string & {
+type LegacyEmbeddingModel = string & {
   readonly [legacyEmbeddingModelBrand]: "legacy_embedding_model";
 };
 export type ActiveEmbeddingModel =
@@ -57,6 +57,7 @@ export interface IngestionSettingsRecord {
   embeddingModel: ActiveEmbeddingModel;
   pendingEmbeddingModel: EmbeddingModelId | null;
   documentEnrichmentEnabled?: boolean;
+  pdfPageReadingEnabled?: boolean;
   manualDocumentEnrichmentOverride?: ManualDocumentEnrichmentOverride;
   createdAt: Date;
   updatedAt: Date;
@@ -71,6 +72,7 @@ export interface IngestionSettingsInput {
   embeddingModel?: EmbeddingModelId;
   pendingEmbeddingModel?: EmbeddingModelId | null;
   documentEnrichmentEnabled?: boolean;
+  pdfPageReadingEnabled?: boolean;
   manualDocumentEnrichmentOverride?: ManualDocumentEnrichmentOverride;
 }
 
@@ -104,6 +106,7 @@ export const defaultIngestionSettings = (workspaceId: string): IngestionSettings
   embeddingModel: EMBEDDING_MODEL_DEFAULT,
   pendingEmbeddingModel: null,
   documentEnrichmentEnabled: false,
+  pdfPageReadingEnabled: true,
   manualDocumentEnrichmentOverride: MANUAL_DOCUMENT_ENRICHMENT_OVERRIDE_DEFAULT,
   createdAt: new Date(),
   updatedAt: new Date(),
@@ -176,6 +179,7 @@ export const validateIngestionSettings = (input: IngestionSettingsInput): Valida
     embeddingModel,
     pendingEmbeddingModel,
     documentEnrichmentEnabled: input.documentEnrichmentEnabled ?? false,
+    pdfPageReadingEnabled: input.pdfPageReadingEnabled ?? true,
     manualDocumentEnrichmentOverride,
   };
 };

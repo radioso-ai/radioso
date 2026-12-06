@@ -9,7 +9,7 @@ import type {
   TurnContext,
 } from "@radioso/conversation-contract";
 
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { hasConfiguredContactDestination, type AgentRecord } from "../../agents/public.js";
 import type { ActivityTrace, RetrievalPipelineResult } from "../../retrieval/public.js";
 

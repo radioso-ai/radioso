@@ -6,7 +6,7 @@ import type {
   AudiencePulseStoredReport,
   AudiencePulseWeeklyVolume,
 } from "./domain/report.js";
-import { AUDIENCE_PULSE_ANSWER_STATUSES } from "./domain/answerStatus.js";
+import { AUDIENCE_PULSE_ANSWER_STATUSES, type AudiencePulseAnswerStatus } from "./domain/answerStatus.js";
 import { AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS } from "./contracts/history.js";
 import type {
   AudiencePulseEvidenceAnchor,
@@ -20,6 +20,9 @@ export {
   type AudiencePulseEvidenceAnchor,
   type AudiencePulseHydratedEvidence,
   type AudiencePulsePromptEvidenceReference,
+  type AudiencePulseQuestionOutcome,
+  type AudiencePulseQuestionRecord,
+  type AudiencePulseQuestionSource,
 } from "./contracts/history.js";
 
 export { AUDIENCE_PULSE_ANSWER_STATUSES };
@@ -70,6 +73,44 @@ export interface AudiencePulseInferenceFactory {
   }): Promise<ModelInferencePipeline>;
 }
 
+/**
+ * How far back a workspace's history reaches: it has nothing from before it was created, and with
+ * conversation retention set, older conversations are being swept away.
+ */
+export interface AudiencePulseHistoryHorizonSource {
+  /** Null for a workspace that does not exist. */
+  read(workspaceId: string): Promise<{ workspaceCreatedAt: Date; conversationRetentionDays: number | null } | null>;
+}
+
+/** An operator's state on one topic, read beside the snapshot rather than stored in it. */
+export interface AudiencePulseTopicState {
+  /** Set while the operator has marked the topic "not for us". */
+  dismissedAt: Date | null;
+  /** The newest document drafted from the topic that still exists. */
+  latestDraft: { documentId: string; createdAt: Date } | null;
+}
+
+export type AudiencePulseTopicStateWrite = "changed" | "unchanged" | "topic_not_found";
+export type AudiencePulseTopicDraftLink = AudiencePulseTopicStateWrite | "document_not_found";
+
+/**
+ * Operator state on Audience Pulse topics: dismissals and draft links. It lives apart from the
+ * overwrite-only snapshot so a refresh keeps it, and goes with the topic, the document or the
+ * workspace it names. A write answers `topic_not_found` for a topic outside the workspace.
+ */
+export interface AudiencePulseTopicStateStore {
+  /** Only topics with a dismissal or a draft appear. */
+  readTopicStates(input: { workspaceId: string; topicIds: readonly string[] }): Promise<Map<string, AudiencePulseTopicState>>;
+  dismiss(input: { workspaceId: string; topicId: string; userId: string }): Promise<AudiencePulseTopicStateWrite>;
+  restore(input: { workspaceId: string; topicId: string }): Promise<AudiencePulseTopicStateWrite>;
+  linkDraft(input: {
+    workspaceId: string;
+    topicId: string;
+    documentId: string;
+    userId: string;
+  }): Promise<AudiencePulseTopicDraftLink>;
+}
+
 export interface AudiencePulseAuditPort {
   record(input: {
     accountId?: string | null;
@@ -97,6 +138,19 @@ const answerSummarySchema = z.object({
   outOfScope: z.number().int().min(0),
   notAssessed: z.number().int().min(0),
 });
+
+const periodTotalsShape = {
+  questionCount: z.number().int().min(0),
+  conversationCount: z.number().int().min(0),
+  answeredCount: z.number().int().min(0),
+  contentGapEligibleCount: z.number().int().min(0),
+};
+
+const answerTallyShape = {
+  questionCount: z.number().int().min(0),
+  answers: answerSummarySchema,
+  contentGapEligibleCount: z.number().int().min(0),
+};
 
 const topicTransitionSchema = z.object({
   kind: z.enum(["survived", "split", "merged", "emerged", "dissolved"]),
@@ -156,6 +210,7 @@ export const audiencePulseReportResponseSchema = z.object({
       conversationId: z.string().uuid(),
       messageId: z.string().uuid(),
       question: z.string().max(AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS),
+      questionPhotoCount: z.number().int().min(0),
       occurrenceCount: z.number().int().min(1),
       answerCoverage: z.object({
         availability: z.enum(["assessed", "not_recorded", "failed", "invalid"]),
@@ -169,6 +224,9 @@ export const audiencePulseReportResponseSchema = z.object({
     themeId: z.string(),
     eligibleEvidenceCount: z.number().int().min(0),
     distinctConversationCount: z.number().int().min(0),
+    // Operator state, read at request time: a dismissal changes no count.
+    dismissedAt: dateTime.nullable(),
+    latestDraft: z.object({ documentId: z.string().uuid(), createdAt: dateTime }).nullable(),
   })),
   recommendations: z.array(z.object({
     id: z.string(),
@@ -180,6 +238,21 @@ export const audiencePulseReportResponseSchema = z.object({
     startDraft: z.object({ title: z.string(), questions: z.array(z.string()) }),
   })),
   caveats: z.array(z.string()),
+  // Absent from a report saved before they existed.
+  totals: z.object({
+    ...answerTallyShape,
+    conversationCount: z.number().int().min(0),
+    unclassified: z.object(answerTallyShape),
+  }).optional(),
+  dailyVolume: z.array(z.object({ day: z.string().date(), ...periodTotalsShape })).optional(),
+  previousPeriod: z.object({ period: z.object({ start: dateTime, end: dateTime }), ...periodTotalsShape }).nullable().optional(),
+  channels: z.array(z.object({
+    channel: z.string().nullable(),
+    questionCount: z.number().int().min(0),
+    answeredCount: z.number().int().min(0),
+    contentGapEligibleCount: z.number().int().min(0),
+  })).optional(),
+  previousGeneratedAt: dateTime.nullable().optional(),
 });
 
 export type AudiencePulseHydratedReport = z.infer<typeof audiencePulseReportResponseSchema>;
@@ -215,6 +288,73 @@ export const audiencePulseEvidenceAnchorInputSchema = audiencePulseReadInputSche
   audiencePulseEvidenceAnchorRequestSchema.shape,
 ).strict();
 
+export const audiencePulseTopicParamsSchema = z.object({
+  topicId: z.string().uuid(),
+}).strict();
+
+export const audiencePulseTopicDraftRequestSchema = z.object({
+  documentId: z.string().uuid(),
+}).strict();
+
+const audiencePulseTopicInputSchema = audiencePulseReadInputSchema.extend(audiencePulseTopicParamsSchema.shape).strict();
+
+export const audiencePulseTopicQuestionsParamsSchema = z.object({
+  // Not a UUID check: a report saved before topics carried census ids names its topics otherwise,
+  // and the service answers that report with a refresh prompt rather than a malformed request.
+  topicId: z.string().min(1).max(200),
+}).strict();
+
+const AUDIENCE_PULSE_TOPIC_QUESTIONS_DEFAULT_LIMIT = 25;
+const AUDIENCE_PULSE_TOPIC_QUESTIONS_MAX_LIMIT = 50;
+
+export const audiencePulseTopicQuestionsQuerySchema = z.object({
+  // The `generatedAt` of the report the page shows: its topics and counts are that report's, so
+  // the list is read from it, never from a report saved since.
+  reportGeneratedAt: z.iso.datetime({ offset: true }),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(AUDIENCE_PULSE_TOPIC_QUESTIONS_MAX_LIMIT)
+    .default(AUDIENCE_PULSE_TOPIC_QUESTIONS_DEFAULT_LIMIT),
+}).strict();
+
+const audiencePulseTopicQuestionsInputSchema = audiencePulseReadInputSchema
+  .extend(audiencePulseTopicQuestionsParamsSchema.shape)
+  .extend(audiencePulseTopicQuestionsQuerySchema.shape)
+  .strict();
+
+/** One of a topic's questions, as its full list shows it. */
+export interface AudiencePulseTopicQuestion {
+  conversationId: string;
+  messageId: string;
+  question: string;
+  questionPhotoCount: number;
+  askedAt: string;
+  answerStatus: AudiencePulseAnswerStatus;
+}
+
+/**
+ * A page of a topic's questions, the newest first. `total` and `nextOffset` count the topic's
+ * members, so a page holds fewer questions than its limit when some members are no longer shown;
+ * `nextOffset` still moves past them, and is null after the last member.
+ */
+export interface AudiencePulseTopicQuestionPage {
+  questions: AudiencePulseTopicQuestion[];
+  total: number;
+  nextOffset: number | null;
+}
+
+export type AudiencePulseTopicQuestionsResult =
+  /** The saved report is gone, or is not the one the page rendered. */
+  | { kind: "report_changed" }
+  /** The saved report is the one the page rendered, and does not show this topic. */
+  | { kind: "topic_not_in_report" }
+  /** The saved report shows the topic but was saved without its census run; a refresh lists it. */
+  | { kind: "report_predates_question_lists" }
+  | { kind: "completed"; page: AudiencePulseTopicQuestionPage };
+
+const audiencePulseTopicDraftInputSchema = audiencePulseTopicInputSchema.extend(
+  audiencePulseTopicDraftRequestSchema.shape,
+).strict();
+
 export interface AudiencePulsePort {
   read(input: z.infer<typeof audiencePulseReadInputSchema>): Promise<AudiencePulseReadResult>;
   refresh(input: z.infer<typeof audiencePulseRefreshInputSchema>): Promise<AudiencePulseRefreshResult>;
@@ -222,4 +362,13 @@ export interface AudiencePulsePort {
   readEvidenceAnchor(
     input: z.infer<typeof audiencePulseEvidenceAnchorInputSchema>,
   ): Promise<AudiencePulseEvidenceAnchor | null>;
+  /** Takes a topic out of the "Content to write" queue. Changes no count. */
+  dismissTopic(input: z.infer<typeof audiencePulseTopicInputSchema>): Promise<AudiencePulseTopicStateWrite>;
+  restoreTopic(input: z.infer<typeof audiencePulseTopicInputSchema>): Promise<AudiencePulseTopicStateWrite>;
+  /** Records a document drafted from a topic, so the queue can show it was written. */
+  linkTopicDraft(input: z.infer<typeof audiencePulseTopicDraftInputSchema>): Promise<AudiencePulseTopicDraftLink>;
+  /** Every question in one of the saved report's topics, a page at a time. */
+  listTopicQuestions(
+    input: z.infer<typeof audiencePulseTopicQuestionsInputSchema>,
+  ): Promise<AudiencePulseTopicQuestionsResult>;
 }

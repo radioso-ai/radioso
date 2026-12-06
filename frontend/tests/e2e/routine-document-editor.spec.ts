@@ -277,6 +277,165 @@ test("marks an information field sensitive, saves it, and reads it back after a 
   ).not.toHaveProperty("sensitivity");
 });
 
+test("turns a field's Editable after completion on and off, saves it, and reads it back after a reload", async ({ page }) => {
+  const routineUpdates: RoutineMutationFixture[] = [];
+
+  await seedDashboardStorage(page);
+  await installDashboardApiMocks(page, { routineUpdates });
+
+  await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-routines`);
+  await expect(page.getByRole("heading", { name: "Routines", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "New routine" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Book a class");
+
+  const documentEditor = page.getByRole("article", { name: "Routine document editor" });
+  await documentEditor.getByRole("button", { name: "Starts when", exact: true }).click();
+  await documentEditor.getByLabel("Activation trigger", { exact: true }).fill("a visitor wants to book a class.");
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+
+  await documentEditor.getByRole("button", { name: "Step", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Chat" }).click();
+  await documentEditor.getByRole("button", { name: "Chat", exact: true }).click();
+  const instruction = documentEditor.getByLabel("Step 1 instruction");
+  await instruction.click();
+  await instruction.pressSequentially("Ask for the @email");
+  await page.getByRole("option", { name: /Create variable “email”/ }).click();
+
+  // The chip menu shows the flag but the field row owns it, so the menu item is not offered as a
+  // control that does nothing.
+  await documentEditor.locator("[data-routine-chip='variable']").first().click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Editable after completion" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+
+  const savedMutable = () => routineUpdates
+    .filter((update) => update.method === "POST" || update.method === "PATCH")
+    .at(-1)?.body?.slots?.find((slot) => slot.key === "email")?.mutable;
+
+  await documentEditor.getByRole("button", { name: "Toggle details", exact: true }).click();
+  await documentEditor.getByRole("button", { name: "email", exact: true }).click();
+  const editable = documentEditor.getByRole("switch", { name: "Slot email editable after completion" });
+  await expect(editable).not.toBeChecked();
+  await editable.click();
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+
+  await expect(documentEditor.getByRole("button", { name: "email", exact: true })).toContainText("editable after completion");
+  await expect.poll(savedMutable, { timeout: 15_000 }).toBe(true);
+
+  await page.reload();
+  const reloadedEditor = page.getByRole("article", { name: "Routine document editor" });
+  await reloadedEditor.getByRole("button", { name: "Toggle details", exact: true }).click();
+  await expect(reloadedEditor.getByRole("button", { name: "email", exact: true })).toContainText("editable after completion");
+
+  // Switched back off, the saved field says so and a reload keeps it off.
+  await reloadedEditor.getByRole("button", { name: "email", exact: true }).click();
+  const reloadedSwitch = reloadedEditor.getByRole("switch", { name: "Slot email editable after completion" });
+  await expect(reloadedSwitch).toBeChecked();
+  await reloadedSwitch.click();
+  await reloadedEditor.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.poll(savedMutable, { timeout: 15_000 }).toBe(false);
+
+  await page.reload();
+  const offEditor = page.getByRole("article", { name: "Routine document editor" });
+  await offEditor.getByRole("button", { name: "Toggle details", exact: true }).click();
+  await expect(offEditor.getByRole("button", { name: "email", exact: true })).not.toContainText("editable after completion");
+  await offEditor.getByRole("button", { name: "email", exact: true }).click();
+  await expect(offEditor.getByRole("switch", { name: "Slot email editable after completion" })).not.toBeChecked();
+});
+
+test("a variable chip shows its type read-only and follows the type its field row sets", async ({ page }) => {
+  const routineUpdates: RoutineMutationFixture[] = [];
+
+  await seedDashboardStorage(page);
+  await installDashboardApiMocks(page, { routineUpdates });
+
+  await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-routines`);
+  await expect(page.getByRole("heading", { name: "Routines", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "New routine" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Book a class");
+
+  const documentEditor = page.getByRole("article", { name: "Routine document editor" });
+  await documentEditor.getByRole("button", { name: "Starts when", exact: true }).click();
+  await documentEditor.getByLabel("Activation trigger", { exact: true }).fill("a visitor wants to book a class.");
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+
+  await documentEditor.getByRole("button", { name: "Step", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Chat" }).click();
+  await documentEditor.getByRole("button", { name: "Chat", exact: true }).click();
+  const instruction = documentEditor.getByLabel("Step 1 instruction");
+  await instruction.click();
+  await instruction.pressSequentially("Ask for the @start_date");
+  await page.getByRole("option", { name: /Create variable “start_date”/ }).click();
+
+  // The field row owns the type, so the chip menu shows it without offering a picker that does nothing.
+  await instruction.locator("[data-routine-chip='variable']").click();
+  await expect(page.getByRole("menuitemradio", { name: "text" })).toBeChecked();
+  await expect(page.getByRole("menuitemradio", { name: "text" })).toBeDisabled();
+  await expect(page.getByRole("menuitemradio", { name: "date" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+
+  await documentEditor.getByRole("button", { name: "Toggle details", exact: true }).click();
+  await documentEditor.getByRole("button", { name: "start_date", exact: true }).click();
+  await documentEditor.getByLabel("Slot start_date type").selectOption("date");
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.poll(
+    () => routineUpdates
+      .filter((update) => update.method === "POST" || update.method === "PATCH")
+      .at(-1)?.body?.slots?.find((slot) => slot.key === "start_date")?.type,
+    { timeout: 15_000 },
+  ).toBe("date");
+
+  // Reopened, the chip reads the type the field row set.
+  await documentEditor.getByRole("button", { name: "Instruction" }).first().click();
+  await documentEditor.getByLabel("Step 1 instruction").locator("[data-routine-chip='variable']").click();
+  await expect(page.getByRole("menuitemradio", { name: "date" })).toBeChecked();
+  await expect(page.getByRole("menuitemradio", { name: "date" })).toBeDisabled();
+});
+
+test("says Editable after completion has no effect once every ending of the routine sends what it collects", async ({ page }) => {
+  await seedDashboardStorage(page);
+  await installDashboardApiMocks(page, { routineUpdates: [] });
+
+  await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-routines`);
+  await expect(page.getByRole("heading", { name: "Routines", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "New routine" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Book a stay");
+
+  const documentEditor = page.getByRole("article", { name: "Routine document editor" });
+  await documentEditor.getByRole("button", { name: "Step", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Chat" }).click();
+  await documentEditor.getByRole("button", { name: "Chat", exact: true }).click();
+  const instruction = documentEditor.getByLabel("Step 1 instruction");
+  await instruction.click();
+  await instruction.pressSequentially("Ask for the @arrival");
+  await page.getByRole("option", { name: /Create variable “arrival”/ }).click();
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+
+  const hint = documentEditor.getByText("No effect: this routine always sends it on before it ends.");
+  const editable = documentEditor.getByRole("switch", { name: "Slot arrival editable after completion" });
+
+  // The routine finishes without telling anyone, so a visitor can still change the date.
+  await documentEditor.getByRole("button", { name: "Toggle details", exact: true }).click();
+  await documentEditor.getByRole("button", { name: "arrival", exact: true }).click();
+  await editable.click();
+  await expect(editable).toBeChecked();
+  await expect(hint).toBeHidden();
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+
+  // Once its only ending hands off, the team already has the date, so the switch does nothing.
+  await documentEditor.getByRole("button", { name: "Finish ending", exact: true }).click();
+  await documentEditor.getByLabel("complete kind").selectOption("handoff");
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+  await documentEditor.getByRole("button", { name: "arrival", exact: true }).click();
+  await expect(editable).toBeChecked();
+  await expect(hint).toBeVisible();
+
+  // The hint goes with the switch.
+  await editable.click();
+  await expect(hint).toBeHidden();
+});
+
 const addChatStep = async (page: Page, documentEditor: Locator, text: string) => {
   await documentEditor.getByRole("button", { name: "Step", exact: true }).click();
   await page.getByRole("menuitem", { name: "Chat" }).click();
@@ -286,6 +445,60 @@ const addChatStep = async (page: Page, documentEditor: Locator, text: string) =>
   await instruction.pressSequentially(text);
   await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
 };
+
+// #1763: a chat step after a tool step shows the tool's results as cards, and the visitor's pick
+// fills an item field the author makes beside it.
+test("shows a tool step's results as cards on the next step, saves the pick's field, and reads it back after a reload", async ({ page }) => {
+  const routineUpdates: RoutineMutationFixture[] = [];
+
+  await seedDashboardStorage(page);
+  await installDashboardApiMocks(page, {
+    routineUpdates,
+    routineSkillCatalog: [{
+      skillName: "search_homes",
+      displayName: "Search homes",
+      category: "external_mcp",
+      inputs: [],
+      outcomes: [{ name: "completed", displayName: "Completed", status: "completed" }],
+      hasDataOutputs: true,
+    }],
+  });
+
+  await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-routines`);
+  await expect(page.getByRole("heading", { name: "Routines", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "New routine" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Find a home");
+
+  const documentEditor = page.getByRole("article", { name: "Routine document editor" });
+  await documentEditor.getByRole("button", { name: "Starts when", exact: true }).click();
+  await documentEditor.getByLabel("Activation trigger", { exact: true }).fill("a visitor is looking for a home to rent.");
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+  await documentEditor.getByRole("button", { name: "Step", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Search homes" }).first().click();
+  const searchStep = documentEditor.getByRole("button", { name: "Search homes", exact: true }).locator("xpath=ancestor::li[1]");
+  await searchStep.getByRole("button", { name: "Search homes", exact: true }).click();
+  const searchInstruction = documentEditor.getByLabel("Step 1 instruction");
+  await searchInstruction.click();
+  await searchInstruction.pressSequentially("Search the homes to rent.");
+  await searchStep.getByRole("button", { name: "Done", exact: true }).click();
+  await addChatStep(page, documentEditor, "Show the homes that match and ask which one they would like to view.");
+
+  await documentEditor.getByRole("button", { name: "Chat", exact: true }).last().click();
+  const cardsFrom = documentEditor.getByLabel("Step 2 cards from");
+  await cardsFrom.selectOption({ index: 1 });
+  await documentEditor.getByLabel("Step 2 pick fills").selectOption("New item field");
+  const source = await cardsFrom.inputValue();
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+
+  await expect(documentEditor.getByText(`Shows cards from @${source} → @chosen_${source}`)).toBeVisible();
+  const saved = () => routineUpdates.filter((update) => update.method === "POST" || update.method === "PATCH").at(-1)?.body;
+  await expect.poll(() => saved()?.steps?.find((step) => step.kind === "chat")?.metadata, { timeout: 15_000 })
+    .toEqual({ present: { from: source, selection: "single", slot: `chosen_${source}` } });
+  expect(saved()?.slots?.find((slot) => slot.key === `chosen_${source}`)?.type).toBe("item");
+
+  await page.reload();
+  await expect(page.getByRole("article", { name: "Routine document editor" }).getByText(`Shows cards from @${source} → @chosen_${source}`)).toBeVisible();
+});
 
 test("reorders a step from its collapsed row, with no editor panel open", async ({ page }) => {
   const routineUpdates: RoutineMutationFixture[] = [];
@@ -429,6 +642,34 @@ test("a step instruction offers only the variable menu, never a skill or flow-ta
 
   // The `#` text was never converted to a chip: it reads back exactly as typed.
   await expect(documentEditor).toContainText("Ask via #valmora_books_mcp then @order_total on Current page");
+});
+
+test("Escape dismisses the @ menu and keeps the step being edited open", async ({ page }) => {
+  await seedDashboardStorage(page);
+  await installDashboardApiMocks(page);
+
+  await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-routines`);
+  await page.getByRole("button", { name: "New routine" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Menu dismissal");
+
+  const documentEditor = page.getByRole("article", { name: "Routine document editor" });
+  await documentEditor.getByRole("button", { name: "Step", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Chat" }).click();
+  await documentEditor.getByRole("button", { name: "Chat", exact: true }).click();
+
+  const instruction = documentEditor.getByLabel("Step 1 instruction");
+  await instruction.click();
+  await instruction.pressSequentially("Ask for @");
+  await expect(page.getByRole("listbox", { name: "Insert a variable" })).toBeVisible();
+
+  await instruction.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(instruction).toBeFocused();
+
+  // The text typed so far is kept, and the author carries on typing in the same editor.
+  await instruction.pressSequentially("the order number");
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(documentEditor).toContainText("Ask for @the order number");
 });
 
 // Whether the page's selection covers the element whole, not just part of it.
@@ -893,4 +1134,70 @@ test("reloading an unsaved new routine recovers its draft", async ({ page }) => 
   await page.reload();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Not saved yet");
   await expect(page).toHaveURL(new RegExp(`/agents/${defaultAgentId}/routines/new$`));
+});
+
+test("saves an information field to an attribute the operator picks, for the person, and stops saving it (#1884)", async ({ page }) => {
+  const routineUpdates: RoutineMutationFixture[] = [];
+  const attribute = (id: string, name: string, valueType: "string" | "number") => ({
+    id, workspaceId: "workspace-1", name, description: null, valueType, options: null, trustTier: "unverified" as const,
+    sensitivity: "normal" as const, defaultSurfacing: "on_reference" as const, createdAt: "2026-11-24T00:00:00.000Z", updatedAt: "2026-11-24T00:00:00.000Z",
+  });
+  const enablement = (variableId: string) => ({
+    id: `enablement-${variableId}`, agentId: defaultAgentId, variableId, source: "pushed" as const, resolverSkillId: null, maxAgeSeconds: null,
+    resolverTimeoutMs: null, surfacing: "on_reference" as const, enabled: true, createdAt: "2026-11-24T00:00:00.000Z", updatedAt: "2026-11-24T00:00:00.000Z",
+  });
+
+  await seedDashboardStorage(page);
+  await installDashboardApiMocks(page, {
+    routineUpdates,
+    contextVariables: [attribute("var-email", "contact_email", "string"), attribute("var-party", "party_size", "number")],
+    contextVariableEnablements: [enablement("var-email"), enablement("var-party")],
+  });
+
+  await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=behavior&anchor=assistant-routines`);
+  await expect(page.getByRole("heading", { name: "Routines", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "New routine" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Request a callback");
+
+  const documentEditor = page.getByRole("article", { name: "Routine document editor" });
+  await documentEditor.getByRole("button", { name: "Starts when", exact: true }).click();
+  await documentEditor.getByLabel("Activation trigger", { exact: true }).fill("a visitor wants a callback.");
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+  await documentEditor.getByRole("button", { name: "Step", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Chat" }).click();
+  await documentEditor.getByRole("button", { name: "Chat", exact: true }).click();
+  const instruction = documentEditor.getByLabel("Step 1 instruction");
+  await instruction.click();
+  await instruction.pressSequentially("Ask for the @email");
+  await page.getByRole("option", { name: /Create variable “email”/ }).click();
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+
+  const savedTo = () => routineUpdates
+    .filter((update) => update.method === "POST" || update.method === "PATCH")
+    .at(-1)?.body?.slots?.find((slot) => slot.key === "email");
+
+  // A text field is offered the Text attribute only, and saves to the one the operator picks.
+  await documentEditor.getByRole("button", { name: "Toggle details", exact: true }).click();
+  await documentEditor.getByRole("button", { name: "email", exact: true }).click();
+  await documentEditor.getByRole("combobox", { name: "Slot email save to" }).click();
+  await expect(page.getByRole("option", { name: "party_size" })).toHaveCount(0);
+  await page.getByRole("option", { name: "contact_email" }).click();
+  await documentEditor.getByRole("combobox", { name: "Slot email save for" }).click();
+  await page.getByRole("option", { name: "The verified person" }).click();
+  await documentEditor.getByRole("button", { name: "Done", exact: true }).click();
+
+  await expect(documentEditor.getByRole("button", { name: "email", exact: true })).toContainText("saves to contact_email for the person");
+  await expect.poll(() => savedTo()?.saveTo, { timeout: 15_000 }).toEqual({ contextVariable: "contact_email", scope: "person" });
+
+  await page.reload();
+  const reloadedEditor = page.getByRole("article", { name: "Routine document editor" });
+  await reloadedEditor.getByRole("button", { name: "Toggle details", exact: true }).click();
+  await expect(reloadedEditor.getByRole("button", { name: "email", exact: true })).toContainText("saves to contact_email for the person");
+
+  await reloadedEditor.getByRole("button", { name: "email", exact: true }).click();
+  await reloadedEditor.getByRole("combobox", { name: "Slot email save to" }).click();
+  await page.getByRole("option", { name: "Don't save" }).click();
+  await reloadedEditor.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.poll(() => savedTo(), { timeout: 15_000 }).not.toHaveProperty("saveTo");
+  await expect(reloadedEditor.getByRole("button", { name: "email", exact: true })).not.toContainText("saves to");
 });

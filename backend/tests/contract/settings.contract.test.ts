@@ -218,6 +218,7 @@ describe("settings contract", () => {
       structuredMinChunkSize: 24,
       structuredMaxChunkSize: 220,
       documentEnrichmentEnabled: false,
+      pdfPageReadingEnabled: true,
       manualDocumentEnrichmentOverride: "inherit",
     });
   });
@@ -277,6 +278,7 @@ describe("settings contract", () => {
         structuredMaxChunkSize: 260,
         embeddingModel: "text-embedding-3-large",
         documentEnrichmentEnabled: true,
+        pdfPageReadingEnabled: false,
       });
 
     expect(response.status).toBe(200);
@@ -289,6 +291,7 @@ describe("settings contract", () => {
       structuredMinChunkSize: 30,
       structuredMaxChunkSize: 260,
       documentEnrichmentEnabled: true,
+      pdfPageReadingEnabled: false,
       supportedEmbeddingModels: [
         "text-embedding-3-small",
         "text-embedding-3-large",
@@ -458,12 +461,14 @@ describe("settings contract", () => {
     expect(ingestionUpdateModelSchema).toContain("enum:");
     expect(ingestionSettingsSchema).toContain("fixedWindowChunkSize:");
     expect(ingestionSettingsSchema).toContain("documentEnrichmentEnabled:");
+    expect(ingestionSettingsSchema).toContain("pdfPageReadingEnabled:");
     expect(ingestionSettingsSchema).toContain("manualDocumentEnrichmentOverride:");
     expect(ingestionUpdateSchema).toContain("manualDocumentEnrichmentOverride:");
     expect(ingestionUpdateSchema).toContain("embeddingModel:");
     expect(ingestionUpdateSchema).toContain("fixedWindowChunkOverlap:");
     expect(ingestionUpdateSchema).toContain("structuredMinChunkSize:");
     expect(ingestionUpdateSchema).toContain("documentEnrichmentEnabled:");
+    expect(ingestionUpdateSchema).toContain("pdfPageReadingEnabled:");
     expect(spec).toContain("ReprocessIngestionRequest:");
     expect(spec).toContain("documentEnrichmentOverride:");
     expect(spec).toContain("/api/v1/settings:");

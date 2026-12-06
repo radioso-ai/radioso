@@ -331,18 +331,31 @@ describe('buildRoutineRunTrace', () => {
     })
   })
 
-  it('carries the keys of slot values the runner did not store, never the values', () => {
+  it('carries the key and reason of each unstored slot, never the value', () => {
     const view = buildRoutineRunTrace(
       routineStage({
         steps: [{
           stepId: 'ask_email',
           kind: 'chat',
           event: 'reasked',
-          rejectedSlots: [{ key: 'email', reason: 'type_mismatch', value: '<script>' }, { reason: 'not_scalar' }],
+          rejectedSlots: [
+            { key: 'email', reason: 'type_mismatch', value: '<script>' },
+            { reason: 'not_scalar' },
+            { key: 'look', reason: 'undeclared' },
+            { key: 'phone', reason: 'consent' },
+            { key: 'mood', reason: 'something_new' },
+            { key: 'tone' },
+          ],
         }],
       }),
     )
-    expect(view?.steps[0].rejectedSlotKeys).toEqual(['email'])
+    expect(view?.steps[0].rejectedSlots).toEqual([
+      { key: 'email', reason: 'type_mismatch' },
+      { key: 'look', reason: 'undeclared' },
+      { key: 'phone', reason: 'consent' },
+      { key: 'mood', reason: 'unknown' },
+      { key: 'tone', reason: 'unknown' },
+    ])
     expect(JSON.stringify(view)).not.toContain('<script>')
   })
 
@@ -366,6 +379,40 @@ describe('buildRoutineRunTrace', () => {
     )
     expect(view?.steps[0]).toMatchObject({ readOpeningMessage: true })
     expect(view?.steps[1].readOpeningMessage).toBeUndefined()
+  })
+
+  // #1817: Test Chat's trace carries each filled slot's value; a conversation's carries none.
+  it('carries the filled slots\' values when the trace has them, keeping only well-formed entries', () => {
+    const view = buildRoutineRunTrace(
+      routineStage({
+        filledSlotKeys: ['email', 'adults', 'notes', 'phone'],
+        slotValues: [
+          { key: 'email', type: 'email', value: 'guest@example.com' },
+          { key: 'adults', type: 'number', value: 2 },
+          { key: 'notes', type: 'text', value: 'Arriving late, after…', truncated: true },
+          { key: 'phone', type: 'text', value: '[redacted]' },
+          { key: 'broken', type: 'text', value: { nested: true } },
+          { type: 'text', value: 'no key' },
+        ],
+        omittedSlotCount: 3,
+        steps: [],
+      }),
+    )
+
+    expect(view?.slotValues).toEqual([
+      { key: 'email', value: 'guest@example.com' },
+      { key: 'adults', value: '2' },
+      { key: 'notes', value: 'Arriving late, after…' },
+      { key: 'phone', value: '[redacted]' },
+    ])
+    expect(view?.omittedSlotCount).toBe(3)
+  })
+
+  it('carries no slot values when the trace has none', () => {
+    const view = buildRoutineRunTrace(routineStage({ filledSlotKeys: ['email'], steps: [] }))
+
+    expect(view).not.toHaveProperty('slotValues')
+    expect(view).not.toHaveProperty('omittedSlotCount')
   })
 
   it('returns undefined when the stage carries no routine sub-trace', () => {

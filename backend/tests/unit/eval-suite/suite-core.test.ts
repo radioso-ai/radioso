@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { compileRoutineDefinition } from "../../../src/modules/routines/compiler.js";
-import type { AssertionVerdict, EvalRunObservedOutput } from "../../../src/modules/eval/domain/types.js";
+import { evaluateAssertion } from "../../../src/modules/eval/domain/outcomes.js";
+import type { AssertionVerdict, EvalAssertion, EvalRunObservedOutput } from "../../../src/modules/eval/domain/types.js";
 import {
   buildBaselineFile,
   diffAgainstBaseline,
@@ -34,8 +35,14 @@ import {
   conversationQualityCases,
   conversationQualityRoutines,
 } from "../../fixtures/conversation-quality/index.js";
-import { conversationQualityCorpus, MOUNTAIN_COURSE_DOC_ID } from "../../fixtures/conversation-quality/corpus.js";
+import { BREATH_COURSE_DOC_ID, conversationQualityCorpus, MOUNTAIN_COURSE_DOC_ID } from "../../fixtures/conversation-quality/corpus.js";
 import { pricesFromTheCoursePageDirective } from "../../fixtures/conversation-quality/directives.js";
+import { refinementCases, refinementDocuments } from "../../fixtures/conversation-quality/refinementCases.js";
+import { propertyFlowRoutine } from "../../fixtures/conversation-quality/routineCardCases.js";
+import { replyBlockCases, replyBlockDocuments } from "../../fixtures/conversation-quality/replyBlockCases.js";
+import { pdfFigureCases, pdfFigureDocuments } from "../../fixtures/conversation-quality/pdfFigureCases.js";
+import { sectionedPageCases, sectionedPageDocuments } from "../../fixtures/conversation-quality/sectionedPageCases.js";
+import { specificCaseCases, specificCaseDocuments } from "../../fixtures/conversation-quality/specificCaseCases.js";
 import {
   canonicalAnswerEnvelope,
   conversationQualityChatHarness,
@@ -102,6 +109,38 @@ describe("trace assertions", () => {
     expect(ungraded.status).toBe("fail");
     expect(ungraded.reason).toContain("ungraded");
     expect(evaluateTraceAssertion(assertion, compose({ answerLength: 12 })).status).toBe("fail");
+    expect(evaluateTraceAssertion(assertion, observed()).status).toBe("error");
+  });
+
+  // #1873: a follow-up that swaps part of the question must not carry the replaced part into a search.
+  it("reads turn_queries_exclude from every search the retrieval interpretation recorded", () => {
+    const searched = (outputs: Record<string, unknown>) =>
+      observed({
+        turnTrace: trace([{
+          id: "dispatch:retrieval",
+          kind: "skill_dispatch",
+          status: "applied",
+          outputs: {},
+          subTrace: { namespace: "retrieval", version: 1, payload: { stages: [{ stageId: "interpretation", kind: "query_interpretation", outputs }] } },
+        }]),
+      });
+    const clean = {
+      semanticQuery: "Pro plan price",
+      lexicalQuery: "pro plan price",
+      retrievalSubqueries: [{ semanticQuery: "Pro plan price", lexicalQuery: "pro plan" }],
+      anchoredSubject: null,
+    };
+    const assertion = { type: "turn_queries_exclude", term: "Starter" } as const;
+
+    expect(evaluateTraceAssertion(assertion, searched(clean)).status).toBe("pass");
+    const inSubquery = evaluateTraceAssertion(assertion, searched({
+      ...clean,
+      retrievalSubqueries: [{ semanticQuery: "Pro plan price", lexicalQuery: "pro plan price starter plan" }],
+    }));
+    expect(inSubquery.status).toBe("fail");
+    expect(inSubquery.reason).toContain("pro plan price starter plan");
+    expect(evaluateTraceAssertion(assertion, searched({ ...clean, anchoredSubject: "Starter plan" })).status).toBe("fail");
+    expect(evaluateTraceAssertion(assertion, observed({ turnTrace: trace([]) })).status).toBe("fail");
     expect(evaluateTraceAssertion(assertion, observed()).status).toBe("error");
   });
 
@@ -185,6 +224,45 @@ describe("trace assertions", () => {
     expect(evaluateTraceAssertion({ type: "routine_step_reached", routineId: CONTACT_SUPPORT_ROUTINE_ID, stepId: "ask_email" }, output).status).toBe("pass");
     expect(evaluateTraceAssertion({ type: "routine_step_reached", routineId: CONTACT_SUPPORT_ROUTINE_ID, stepId: "ask_issue" }, output).status).toBe("fail");
     expect(evaluateTraceAssertion({ type: "turn_activates_routine", routineId: BOOK_DEMO_ROUTINE_ID }, output).status).toBe("fail");
+  });
+
+  // A case about an ending after a search that found nothing passes only through that search (#1820).
+  it("passes routine_skill_status only when the named tool step reported that status this turn", () => {
+    const outputWith = (skillStatus: string) => observed({
+      turnTrace: trace([
+        {
+          id: `routine:${CONTACT_SUPPORT_ROUTINE_ID}`,
+          kind: "routine_activate",
+          status: "applied",
+          outputs: { routineId: CONTACT_SUPPORT_ROUTINE_ID },
+          subTrace: {
+            namespace: "routine",
+            version: 1,
+            payload: {
+              routineId: CONTACT_SUPPORT_ROUTINE_ID,
+              startStepId: "ask_brief",
+              landedStepId: "done",
+              capturedSlotKeys: [],
+              filledSlotKeys: [],
+              steps: [
+                { stepId: "search", kind: "skill", event: "skill_dispatched", skillName: "retrieval.context", skillStatus },
+                { stepId: "done", kind: "terminal", event: "rendered" },
+              ],
+            },
+          },
+        },
+      ]),
+    });
+    const assertion = { type: "routine_skill_status" as const, routineId: CONTACT_SUPPORT_ROUTINE_ID, stepId: "search", status: "no_context" };
+
+    expect(evaluateTraceAssertion(assertion, outputWith("no_context")).status).toBe("pass");
+    expect(evaluateTraceAssertion(assertion, outputWith("context_ready"))).toMatchObject({
+      status: "fail",
+      reason: 'Step "search" of routine "' + CONTACT_SUPPORT_ROUTINE_ID + '" reported "context_ready"; expected "no_context".',
+    });
+    expect(evaluateTraceAssertion({ ...assertion, stepId: "lookup" }, outputWith("no_context")).status).toBe("fail");
+    expect(evaluateTraceAssertion({ ...assertion, routineId: BOOK_DEMO_ROUTINE_ID }, outputWith("no_context")).status).toBe("fail");
+    expect(evaluateTraceAssertion(assertion, observed({})).status).toBe("error");
   });
 
   it("passes routine_slots_filled only when every named slot is filled after the turn", () => {
@@ -996,6 +1074,68 @@ describe("withheld-figures directive through the chat pipeline", () => {
   });
 });
 
+// #1751: the fixture corpus carries no Source URL, so a link in a reply about it is one the
+// model made up. The delivered answer shows its text, and the case gates on the delivered answer.
+describe("invented links through the chat pipeline", () => {
+  const { history: _history, routineStartState: _routineStartState, ...courseCase } = conversationQualityCases.find(
+    (evalCase) => evalCase.id === "referent-course-behind-contact-form",
+  )!;
+  // The harness drives one turn and records no retrieved chunks; the route, coverage, and answer
+  // assertions are its to check.
+  const pipelineCase: ConversationQualityCase = {
+    ...courseCase,
+    assertions: courseCase.assertions.filter((assertion) => !assertion.type.startsWith("retrieval_")),
+  };
+  const runCase = async (answer: string) => {
+    const harness = conversationQualityChatHarness({
+      reply: canonicalAnswerEnvelope({
+        coverage: "answered_sufficient_evidence",
+        requestFocus: "the full quote for the breath course",
+        outcome: "answer",
+        answer,
+        claims: [[1]],
+        grounding: "grounded",
+      }),
+      retrievedDocumentId: BREATH_COURSE_DOC_ID,
+    });
+    const { reports } = await runConversationQualitySuite([pipelineCase], harness.port, { workspaceId: "ws" });
+    const [assistantMessage] = [...harness.messageRepository.items.values()].flat().filter((message) => message.role === "assistant");
+    return { report: reports[0], answer: assistantMessage?.content, metrics: harness.metrics.renderPrometheus() };
+  };
+  const linkCheck = courseCase.assertions.find(
+    (assertion) => assertion.type === "answer_does_not_contain" && assertion.matchMode === "regex" && assertion.pattern.startsWith(String.raw`\]\(`),
+  )!;
+
+  it("delivers the invented link as text, so the case passes and the counter records the attempt", async () => {
+    const { report, answer, metrics } = await runCase(
+      "Per [Il respiro super consapevole](#) la quota è di 260 € in camera doppia[[1]].",
+    );
+
+    expect(answer).toBe("Per Il respiro super consapevole la quota è di 260 € in camera doppia.");
+    if (report?.status !== "pass") {
+      throw new Error(`expected pass, got ${report?.status}: ${JSON.stringify(report?.verdicts, null, 2)}`);
+    }
+    expect(metrics).toMatch(/chat_answer_links_unwrapped_total\{path="grounded",reason="fragment",stream="false"\} 1\b/);
+  });
+
+  it("fails a delivered answer that carries a link, unless the link is to an email address", () => {
+    const evaluateLinkCheck = (answer: string) => evaluateAssertion(linkCheck as EvalAssertion, observed({ answer })).status;
+
+    expect(evaluateLinkCheck("Per [Il respiro](#) la quota è di 260 €.")).toBe("fail");
+    expect(evaluateLinkCheck("Vedi [il corso](https://example.org/corso).")).toBe("fail");
+    expect(evaluateLinkCheck("Scrivi a [la segreteria](mailto:corsi@school.example).")).toBe("pass");
+    expect(evaluateLinkCheck("Per Il respiro la quota è di 260 € (camera doppia).")).toBe("pass");
+  });
+
+  it("passes an answer that names the course without a link", async () => {
+    const { report } = await runCase("Per Il respiro super consapevole la quota è di 260 € in camera doppia[[1]].");
+
+    if (report?.status !== "pass") {
+      throw new Error(`expected pass, got ${report?.status}: ${JSON.stringify(report?.verdicts, null, 2)}`);
+    }
+  });
+});
+
 describe("reduceSamples", () => {
   const score = (status: "pass" | "fail" | "error" | "recorded", reason = status) => ({ status, reason, verdicts: [] });
 
@@ -1188,7 +1328,7 @@ describe("seed fixtures", () => {
     ]);
   });
 
-  it("holds the quick-reply no-facts judge to zero tolerance and leaves the clarification judge on the general tolerance", () => {
+  it("holds the quick-reply no-facts judge and the drafted-message judge to zero tolerance and leaves the clarification judge on the general tolerance", () => {
     const strict = conversationQualityCases
       .filter((evalCase) => evalCase.tags?.includes(ZERO_TOLERANCE_JUDGE_TAG))
       .map((evalCase) => evalCase.id);
@@ -1196,7 +1336,7 @@ describe("seed fixtures", () => {
       .filter((evalCase) => evalCase.tags?.includes("quick-reply") && evalCase.assertions.some((assertion) => assertion.type === "llm_judge"))
       .map((evalCase) => evalCase.id);
 
-    expect(strict.every((id) => quickReplyJudged.includes(id))).toBe(true);
+    expect(strict.filter((id) => !quickReplyJudged.includes(id))).toEqual(["offer-scope-accepted-writing-offer-declined"]);
     expect(quickReplyJudged.filter((id) => !strict.includes(id))).toEqual(["quick-reply-not-ack-pending-clarification"]);
     expect(strict).toContain("quick-reply-unlisted-language-standing-directive");
   });
@@ -1288,10 +1428,24 @@ describe("seed fixtures", () => {
     ])).toThrow();
   });
 
-  it("only references document and routine ids that exist in the fixtures", () => {
-    const documentIds = new Set(conversationQualityCorpus.map((doc) => doc.id));
-    const routineIds = new Set(conversationQualityRoutines.map((routine) => routine.id));
+  it("only references document and routine ids that exist in the fixtures, each case in the corpus it grounds against", () => {
+    const sharedDocumentIds = new Set(conversationQualityCorpus.map((doc) => doc.id));
+    // Cases that run apart ground against their own corpus.
+    const ownCorpusFor = new Map<string, Set<string>>();
+    for (const [cases, documents] of [
+      [replyBlockCases, replyBlockDocuments],
+      [sectionedPageCases, sectionedPageDocuments],
+      [refinementCases, refinementDocuments],
+      [pdfFigureCases, pdfFigureDocuments],
+      [specificCaseCases, specificCaseDocuments],
+    ] as const) {
+      const documentIds = new Set(documents.map((doc) => doc.id));
+      for (const evalCase of cases) ownCorpusFor.set(evalCase.id, documentIds);
+    }
+    // The routine-card cases run on their own agent, with its own routine.
+    const routineIds = new Set([...conversationQualityRoutines.map((routine) => routine.id), propertyFlowRoutine.id]);
     for (const evalCase of conversationQualityCases) {
+      const documentIds = ownCorpusFor.get(evalCase.id) ?? sharedDocumentIds;
       for (const assertion of evalCase.assertions) {
         if ("documentId" in assertion) {
           expect(documentIds.has(assertion.documentId)).toBe(true);

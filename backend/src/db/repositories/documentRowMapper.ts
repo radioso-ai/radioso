@@ -10,7 +10,8 @@ import type {
   DocumentSourceSummary,
   DocumentSummaryRecord,
 } from "../../modules/documents/contracts/index.js";
-import type { DocumentOriginKind } from "./documentSourceRepository.js";
+import type { DocumentOriginKind } from "../../modules/documents/contracts/documentSources.js";
+import { parseDocumentPageReadingReport } from "../../modules/documents/domain/pageReading/pageReadingReport.js";
 import {
   inferMetadataValueType,
   type MetadataValueType,
@@ -34,6 +35,7 @@ export interface DocumentRow {
   retrieval_expires_at: Date | string | null;
   metadata: Record<string, unknown>;
   enrichment?: unknown;
+  page_reading?: unknown;
   source_kind: "inline_text" | "uploaded_file";
   source_filename: string | null;
   source_mime_type: string | null;
@@ -76,6 +78,7 @@ export const mapDocument = (row: DocumentRow): DocumentRecord => ({
   retrievalExpiresAt: coerceTimestamp(row.retrieval_expires_at),
   metadata: row.metadata ?? {},
   enrichment: mapDocumentEnrichment(row.enrichment),
+  pageReading: parseDocumentPageReadingReport(row.page_reading),
   sourceKind: row.source_kind,
   sourceFilename: row.source_filename,
   sourceMimeType: row.source_mime_type,
@@ -99,6 +102,7 @@ export const mapDocumentSummary = (row: DocumentRow): DocumentSummaryRecord => (
   retrievalExpiresAt: coerceTimestamp(row.retrieval_expires_at),
   metadata: row.metadata ?? {},
   enrichment: mapDocumentEnrichment(row.enrichment),
+  pageReading: parseDocumentPageReadingReport(row.page_reading),
   sourceId: row.source_id,
   source: mapDocumentSourceSummary(row.source),
   externalDocumentId: row.external_document_id,

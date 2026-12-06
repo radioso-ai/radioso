@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { AuditService } from "../../audit/contracts/index.js";
-import type { WorkspaceRepositoryPort } from "../../../db/repositories/workspaceRepository.js";
+import type { WorkspaceRecordReader } from "../../settings/contracts/workspaceRecord.js";
 import type { AgentService, ConversationAgent } from "../../agents/public.js";
 import { isAgentBootstrapActive } from "../../agents/public.js";
 import type { BootstrapGreetingCacheRepositoryPort } from "../../../db/repositories/bootstrapGreetingCacheRepository.js";
@@ -78,7 +78,7 @@ interface AutomaticGreeting {
 
 export class ChatBootstrapService implements AgentGreetingReader {
   constructor(
-    private readonly workspaceRepository: WorkspaceRepositoryPort,
+    private readonly workspaceRepository: WorkspaceRecordReader,
     private readonly bootstrapGreetingCacheRepository: BootstrapGreetingCacheRepositoryPort,
     private readonly chatGateway: ChatGateway,
     private readonly auditService: AuditService,
@@ -322,6 +322,8 @@ export class ChatBootstrapService implements AgentGreetingReader {
       const text = (await this.chatGateway.answer({
         query: "",
         history: [],
+        // The greeting is cached and shown to every visitor: it keeps to what it was given.
+        writesVisitorText: true,
         usageContext: {
           accountId: input.accountId ?? null,
           workspaceId,
@@ -501,6 +503,8 @@ const createBootstrapFingerprint = (input: {
       assistantDefaultLocale: input.assistantDefaultLocale,
       localeUsed: input.localeUsed,
       revisionId: input.revisionId ?? null,
+      // Greetings cached before they were checked against what the call was given are not reused.
+      addressGuard: 1,
     }))
     .digest("hex");
 

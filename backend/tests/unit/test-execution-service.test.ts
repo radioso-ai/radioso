@@ -50,6 +50,14 @@ class MemoryRepository implements TestExecutionRepositoryPort {
     return this.byIdempotencyKey.get(input.idempotencyKey) ?? null;
   }
   async find(): Promise<TestExecution | null> { return this.execution; }
+  async historyNamesImage(): Promise<boolean | null> {
+    return this.execution ? false : null;
+  }
+
+  async revisionPhotoSwitches(): Promise<ReadonlyArray<{ visitorImagesEnabled?: boolean }> | null> {
+    return this.execution ? this.execution.sides.map((side) => side.revision.snapshot) : null;
+  }
+
   async findAgentId(input: Parameters<TestExecutionRepositoryPort["findAgentId"]>[0]): Promise<string | null> {
     return this.execution && this.execution.id === input.executionId && this.execution.workspaceId === input.workspaceId
       ? this.execution.agentId
@@ -104,9 +112,10 @@ class MemoryRepository implements TestExecutionRepositoryPort {
     const claims = input.sideIds.map((sideId) => {
       const side = this.execution!.sides.find((item) => item.id === sideId)!;
       const existing = side.history.find((item) => item.turnId === input.turnId && item.role === "user");
-      if (!existing) (side.history as Array<unknown>).push({ turnId: input.turnId, attemptId: input.attemptId, role: "user", content: input.message, createdAt: input.now });
+      const userMessageId = existing ? existing.messageId : `user-message:${sideId}:${input.turnId}`;
+      if (!existing) (side.history as Array<unknown>).push({ turnId: input.turnId, attemptId: input.attemptId, role: "user", content: input.message, messageId: userMessageId, createdAt: input.now });
       side.state = "running";
-      return { sideId, attempt: { executionId: input.executionId, sideId, turnId: input.turnId, attemptId: input.attemptId, message: input.message, inputFingerprint: input.inputFingerprint, fence: 1, leaseExpiresAt: new Date(input.now.getTime() + input.leaseMs), state: "running" as const } };
+      return { sideId, attempt: { executionId: input.executionId, sideId, turnId: input.turnId, attemptId: input.attemptId, message: input.message, inputFingerprint: input.inputFingerprint, fence: 1, leaseExpiresAt: new Date(input.now.getTime() + input.leaseMs), state: "running" as const, ...(userMessageId ? { userMessageId } : {}) } };
     });
     return { claims };
   }
@@ -159,7 +168,7 @@ const setup = (
     revisions,
     ...(options.defaultRevision ? { defaultRevision: options.defaultRevision } : {}),
     ...(options.logger ? { logger: options.logger } : {}),
-    contextCatalog: { get: vi.fn(async () => ({ id: "40000000-0000-4000-8000-000000000001", workspaceId, name: "account_tier", description: null, valueType: "string" as const, trustTier: "signed" as const, sensitivity: "normal" as const, defaultSurfacing: "always" as const, createdAt: new Date(0), updatedAt: new Date(0) })) },
+    contextCatalog: { get: vi.fn(async () => ({ id: "40000000-0000-4000-8000-000000000001", workspaceId, name: "account_tier", description: null, valueType: "string" as const, options: null, trustTier: "signed" as const, sensitivity: "normal" as const, defaultSurfacing: "always" as const, createdAt: new Date(0), updatedAt: new Date(0) })) },
     repository, runner: { stream: options.stream ?? settledTurn(runner) }, usageLimitPolicy, createId: () => ids[next++], now: () => new Date(1000),
   });
   return { service, repository, runner, revisions };
@@ -225,6 +234,72 @@ describe("TestExecutionService", () => {
     expect(runner.mock.calls.at(-1)?.[0]).toMatchObject({ accountId: "account-7" });
   });
 
+  it("hands the operator's browser time zone to every side's runner turn, and to a retry of a failed side", async () => {
+    let invocation = 0;
+    const runner = vi.fn(async (input: { candidateRevision: AgentRevision }): Promise<TestExecutionRunnerResult> => {
+      invocation += 1;
+      if (invocation === 2) throw new Error("provider timeout");
+      return { answer: input.candidateRevision.id, messageId: ids[6], continuation: null };
+    });
+    const { service, repository } = setup(runner);
+    const execution = await service.start({ idempotencyKey: "idem-test", workspaceId, agentId, accountId: null, mode: "compare", revisionIds: [ids[0], ids[1]], testValues: [] });
+
+    await service.message({ workspaceId, agentId, accountId: null, executionId: execution.id, message: "What's on tomorrow?", generation: 1, turnId: ids[6], attemptId: ids[7], userTimeZone: "America/Los_Angeles" });
+    const failed = repository.execution!.sides.find((side) => side.state === "failed")!;
+    await service.retry({ workspaceId, agentId, accountId: null, executionId: execution.id, sideId: failed.id, generation: 1, turnId: ids[6], attemptId: "70000000-0000-4000-8000-000000000001", userTimeZone: "Europe/Rome" });
+
+    expect(runner.mock.calls.map(([input]) => (input as { userTimeZone?: string }).userTimeZone)).toEqual([
+      "America/Los_Angeles",
+      "America/Los_Angeles",
+      "Europe/Rome",
+    ]);
+  });
+
+  // #1766: the turn's trace names the operator's message by the id each side's transcript stores.
+  it("runs each side's turn under the id its transcript stores the message under, and names it when the side starts", async () => {
+    let invocation = 0;
+    const runner = vi.fn(async (_input: RunnerInput): Promise<TestExecutionRunnerResult> => {
+      invocation += 1;
+      if (invocation === 2) throw new Error("provider timeout");
+      return { answer: "answer", messageId: ids[8], continuation: null };
+    });
+    const { service, repository } = setup(runner);
+    const execution = await service.start({ idempotencyKey: "idem-test", workspaceId, agentId, accountId: null, mode: "compare", revisionIds: [ids[0], ids[1]], testValues: [] });
+
+    const events = await service.message({ workspaceId, agentId, accountId: null, executionId: execution.id, message: "Open on Sunday?", generation: 1, turnId: ids[6], attemptId: ids[7] });
+    const storedIds = repository.execution!.sides.map((side) => side.history.find((entry) => entry.role === "user")?.messageId);
+    const failed = repository.execution!.sides.find((side) => side.state === "failed")!;
+    await service.retry({ workspaceId, agentId, accountId: null, executionId: execution.id, sideId: failed.id, generation: 1, turnId: ids[6], attemptId: "70000000-0000-4000-8000-000000000001" });
+
+    expect(new Set(storedIds).size).toBe(2);
+    expect(events.flatMap((event) => event.type === "side_started" ? [[event.sideId, event.userMessageId]] : []))
+      .toEqual(repository.execution!.sides.map((side, index) => [side.id, storedIds[index]]));
+    expect(runner.mock.calls.slice(0, 2).map(([input]) => input.userMessageId).sort()).toEqual([...storedIds].sort());
+    // A retry runs the same stored message again.
+    expect(runner.mock.calls[2]?.[0].userMessageId).toBe(failed.history.find((entry) => entry.role === "user")?.messageId);
+  });
+
+  // #1763: each side reads the pick against its own transcript; a side that never showed the card runs the words.
+  it("hands a card pick to every side's runner turn", async () => {
+    const selection = { messageId: ids[8], blockId: "b1", itemKey: "122" };
+    const runner = vi.fn(async (_input: RunnerInput): Promise<TestExecutionRunnerResult> => ({ answer: "answer", messageId: ids[8], continuation: null }));
+    const { service } = setup(runner);
+    const execution = await service.start({ idempotencyKey: "idem-test", workspaceId, agentId, accountId: null, mode: "compare", revisionIds: [ids[0], ids[1]], testValues: [] });
+
+    await service.message({ workspaceId, agentId, accountId: null, executionId: execution.id, message: "Phone Two", selection, generation: 1, turnId: ids[6], attemptId: ids[7] });
+
+    expect(runner.mock.calls.map(([input]) => [input.message, input.itemSelection])).toEqual([["Phone Two", selection], ["Phone Two", selection]]);
+  });
+
+  it("runs a turn without a time zone when the client sent none", async () => {
+    const { service, runner } = setup();
+    const execution = await service.start({ idempotencyKey: "idem-test", workspaceId, agentId, accountId: null, mode: "single", revisionIds: [ids[0]], testValues: [] });
+
+    await service.message({ workspaceId, agentId, accountId: null, executionId: execution.id, message: "first", generation: 1, turnId: ids[6], attemptId: ids[7] });
+
+    expect(runner.mock.calls.at(-1)?.[0]).not.toHaveProperty("userTimeZone", expect.any(String));
+  });
+
   it("claims each attempt with a lease that outlasts a turn carrying a full-length external tool call", async () => {
     const { service, repository } = setup();
     const execution = await service.start({ idempotencyKey: "idem-test", workspaceId, agentId, accountId: null, mode: "single", revisionIds: [ids[0]], testValues: [], skillEffects: "allowed" });
@@ -269,7 +344,7 @@ describe("TestExecutionService", () => {
     jsonRevision.snapshot.contextVariableEnablements[0].variableId = "40000000-0000-4000-8000-000000000009";
     const jsonService = new TestExecutionService({
       revisions: { findRevision: vi.fn(async () => jsonRevision), readDraftGeneration: vi.fn(async () => 1) },
-      contextCatalog: { get: vi.fn(async () => ({ id: jsonRevision.snapshot.contextVariableEnablements[0].variableId, workspaceId, name: "options", description: null, valueType: "json" as const, trustTier: "unverified" as const, sensitivity: "normal" as const, defaultSurfacing: "always" as const, createdAt: new Date(0), updatedAt: new Date(0) })) },
+      contextCatalog: { get: vi.fn(async () => ({ id: jsonRevision.snapshot.contextVariableEnablements[0].variableId, workspaceId, name: "options", description: null, valueType: "json" as const, options: null, trustTier: "unverified" as const, sensitivity: "normal" as const, defaultSurfacing: "always" as const, createdAt: new Date(0), updatedAt: new Date(0) })) },
       repository, runner: { stream: vi.fn() }, usageLimitPolicy: new NoopUsageLimitPolicy(), createId: () => ids[3], now: () => new Date(1000),
     });
     await expect(jsonService.start({ idempotencyKey: "idem-json-invalid", workspaceId, agentId, accountId: null, mode: "single", revisionIds: [ids[0]], testValues: [{ contextVariableId: jsonRevision.snapshot.contextVariableEnablements[0].variableId, value: undefined }] })).rejects.toMatchObject({ code: "bad_request" });
@@ -468,6 +543,58 @@ describe("TestExecutionService", () => {
       expect(rest.map((event) => event.type)).toEqual(["side_completed", "execution_completed"]);
       expect(rest[0]).toMatchObject({ messageId: ids[8], answer: "Refunds take five days." });
       expect(repository.execution?.sides[0]?.history.at(-1)).toMatchObject({ role: "assistant", content: "Refunds take five days." });
+    });
+
+    it("carries the turn's reply blocks on its completion, and none when it presents none", async () => {
+      const block = { type: "item_list" as const, id: "b1", layout: "carousel" as const, selection: "none" as const, caption: "Flats", items: [{ key: "/0", title: "Loft", actions: [] }] };
+      const results = [
+        { answer: "One loft fits.", messageId: ids[8], continuation: null, blocks: [block] },
+        { answer: "Nothing else fits.", messageId: ids[8], continuation: null },
+      ];
+      let call = 0;
+      const stream = async function* (_input: RunnerInput) {
+        return results[call++];
+      };
+      const { service, repository } = setup(undefined, undefined, { stream });
+      const execution = await service.start({ idempotencyKey: "idem-test", workspaceId, agentId, accountId: null, mode: "single", revisionIds: [ids[0]], testValues: [] });
+
+      const first = await drain(send(service, execution.id));
+      expect(first.find((event) => event.type === "side_completed")).toMatchObject({ answer: "One loft fits.", blocks: [block] });
+
+      repository.execution!.state = "completed";
+      const second = await drain(service.streamMessage({ workspaceId, agentId, accountId: null, executionId: execution.id, message: "Any more?", generation: 1, turnId: ids[9], attemptId: "70000000-0000-4000-8000-000000000001" }));
+      expect(second.find((event) => event.type === "side_completed")).not.toHaveProperty("blocks");
+    });
+
+    it("carries the sources a turn's answer cites on its completion and into the store, and none when it cites none (#1816)", async () => {
+      const citations = [{ documentId: "doc-hours", chunkId: "chunk-hours", title: "Opening hours", sourceUrl: "https://studio.example/hours" }];
+      const answerSegments = [{ text: "The studio is open nine to five on weekdays.", citationIndices: [0] }];
+      const results: TestExecutionRunnerResult[] = [
+        { answer: "The studio is open nine to five on weekdays.", messageId: ids[8], continuation: null, citations, answerSegments },
+        { answer: "Anything else?", messageId: ids[8], continuation: null },
+      ];
+      let call = 0;
+      const stream = async function* (_input: RunnerInput) {
+        return results[call++];
+      };
+      const { service, repository } = setup(undefined, undefined, { stream });
+      const stored: TestExecutionRunnerResult[] = [];
+      const complete = repository.complete.bind(repository);
+      repository.complete = async (input) => {
+        stored.push(input.result);
+        return complete(input);
+      };
+      const execution = await service.start({ idempotencyKey: "idem-test", workspaceId, agentId, accountId: null, mode: "single", revisionIds: [ids[0]], testValues: [] });
+
+      const first = await drain(send(service, execution.id));
+      expect(first.find((event) => event.type === "side_completed")).toMatchObject({ citations, answerSegments });
+      expect(stored[0]).toMatchObject({ citations, answerSegments });
+
+      repository.execution!.state = "completed";
+      const second = await drain(service.streamMessage({ workspaceId, agentId, accountId: null, executionId: execution.id, message: "Thanks", generation: 1, turnId: ids[9], attemptId: "70000000-0000-4000-8000-000000000001" }));
+      const uncited = second.find((event) => event.type === "side_completed");
+      expect(uncited).not.toHaveProperty("citations");
+      expect(uncited).not.toHaveProperty("answerSegments");
     });
 
     it("sends only what the stored answer adds past the streamed text, and nothing when it diverges", async () => {
@@ -708,6 +835,23 @@ describe("TestExecutionService", () => {
       expect(side.conversationId).not.toBe(seedConversationId);
       expect(side.continuation).toEqual(continuation);
       expect(side.history.map(({ role, content, messageId, createdAt }) => ({ role, content, messageId, createdAt }))).toEqual(thread);
+    });
+
+    it("keeps the sources a copied reply cites on its history entry, and none on one that cites none (#1816)", async () => {
+      const citations = [{ documentId: "doc-hours", chunkId: "chunk-hours", title: "Opening hours" }];
+      const answerSegments = [{ text: "Nine to five.", citationIndices: [0] }];
+      const { service } = seededSetup(async () => seed([
+        { role: "user", content: "When is the studio open?", messageId: "m-1", createdAt: new Date(10) },
+        { role: "assistant", content: "Nine to five.", messageId: "m-2", createdAt: new Date(20), citations, answerSegments },
+        { role: "assistant", content: "Anything else?", messageId: "m-3", createdAt: new Date(30), citations: [] },
+      ]));
+
+      const execution = await service.start({ idempotencyKey: "idem-seed", workspaceId, agentId, accountId: null, mode: "single", revisionIds: [ids[0]], testValues: [], seedConversationId });
+
+      const [question, cited, uncited] = execution.sides[0].history;
+      expect(question).not.toHaveProperty("citations");
+      expect(cited).toMatchObject({ citations, answerSegments });
+      expect(uncited).not.toHaveProperty("citations");
     });
 
     it("records what the seed copied in, so history can count and label the test without its transcript", async () => {

@@ -14,6 +14,8 @@ export interface LlmProviderMetadata {
   model: string;
   /** Adapter-local cache support, exposed only as a bounded telemetry label. */
   cacheCapability?: ProviderCacheCapability;
+  /** Whether this model reads images attached to the user turn. Absent means it was not declared, so unsupported. */
+  imageInputCapability?: ProviderImageInputCapability;
 }
 
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high";
@@ -46,6 +48,17 @@ export interface ReusableInputBoundary {
 
 export type ProviderCacheCapability = "unsupported" | "implicit" | "explicit_checkpoint";
 
+export type ProviderImageInputCapability = "unsupported" | "supported";
+
+/** One image on the user turn, in a format every vision provider accepts. */
+export interface TextGenerationImage {
+  mediaType: "image/jpeg" | "image/png" | "image/webp";
+  /** Raw base64 with no `data:` prefix. Never log or trace this value. */
+  base64Data: string;
+  /** `high` asks the provider to read the image at full resolution, for small print; a provider without the setting ignores it. */
+  detail?: "high";
+}
+
 /** Provider evidence only: omitted values are unknown, never inferred as zero. */
 export interface CacheAccounting {
   state: "reported" | "unknown";
@@ -55,6 +68,11 @@ export interface CacheAccounting {
 
 export interface TextGenerationRequest {
   prompt: string;
+  /**
+   * Attached to the user turn. Absent or empty is the text-only request. The pipeline refuses a
+   * request with images when the resolved model cannot read them.
+   */
+  images?: readonly TextGenerationImage[];
   systemPrompt?: string;
   reusableInputBoundary?: ReusableInputBoundary;
   temperature?: number;
@@ -70,6 +88,12 @@ export interface TextGenerationRequest {
   responseFormat?: JsonSchemaResponseFormat;
   signal?: AbortSignal;
   dispatchRecord?: ProviderDispatchRecord;
+  /**
+   * The most retries the provider's own SDK may make for this request; its default when
+   * absent. A caller that retries on its own sets `0`, so no call is retried by two layers.
+   * Adapters without an SDK retry layer ignore it.
+   */
+  maxProviderRetries?: number;
 }
 
 export type UsageQuality = "actual" | "estimated";
@@ -334,6 +358,8 @@ interface ProviderMisconfigurationDetails {
  * boot time the process still crashes because the runtime catches and rethrows.
  */
 export class ProviderConfigurationError extends AppError {
+  declare readonly details: ProviderMisconfigurationDetails;
+
   constructor(message: string, details?: Partial<ProviderMisconfigurationDetails>) {
     super(503, "provider_misconfigured", message, {
       providerIssue: "configuration_invalid",

@@ -35,6 +35,7 @@ import { REVIEWED_OPERATION_NOT_FOUND } from "../../../src/modules/operatorCopil
 import { OperatorMcpCatalogService } from "../../../src/modules/operatorCopilot/mcpCatalog.js";
 import { operatorMcpDispositions } from "../../../src/modules/operatorCopilot/operatorMcpDisposition.js";
 import { conflict } from "../../../src/shared/domain/errors.js";
+import { noContributedCopilotProposals } from "../../../src/modules/operatorCopilot/proposalContribution.js";
 
 const workspaceId = randomUUID();
 const accountId = randomUUID();
@@ -116,7 +117,7 @@ describe("US3 copilot proposals", () => {
       evidence: null,
     });
     const audit = auditService();
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: {
         runStreaming: () => ({
@@ -178,7 +179,7 @@ describe("US3 copilot proposals", () => {
       versionToken: "version-1",
       evidence: null,
     });
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: {
         runStreaming: () => ({
@@ -578,7 +579,7 @@ describe("US3 copilot proposals", () => {
     const proposal = await repository.createProposal({ workspaceId, operatorUserId, conversationId: "conversation-1", targetType: "directive", targetRef: { agentId, directiveId }, payload: { name: "Updated" }, versionToken: "outdated", evidence: null });
     const applyIfVersionMatches = vi.fn(async () => ({ outcome: "stale" as const }));
     const audit = auditService();
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: { runStreaming: vi.fn() },
       usageLimitPolicy: noLimitPolicy(),
@@ -608,7 +609,7 @@ describe("US3 copilot proposals", () => {
     const proposal = await repository.createProposal({ workspaceId, operatorUserId, conversationId: "conversation-1", targetType: "directive", targetRef: { agentId, directiveId }, payload: { name: "Updated" }, versionToken: "current", evidence: null });
     const applyIfVersionMatches = vi.fn(async () => ({ outcome: "applied" as const, appliedRef: { directiveId } }));
     const audit = auditService();
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: { runStreaming: vi.fn() },
       usageLimitPolicy: noLimitPolicy(),
@@ -644,7 +645,7 @@ describe("US3 copilot proposals", () => {
     const authorization = vi.fn(async ({ requiredPermissions }: { requiredPermissions: readonly string[] }) =>
       requiredPermissions.every((permission) => permission === "workspace.agents.manage"));
     const applyIfVersionMatches = vi.fn();
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: { runStreaming: vi.fn() },
       usageLimitPolicy: noLimitPolicy(),
@@ -684,7 +685,7 @@ describe("US3 copilot proposals", () => {
     const authorization = vi.fn(async ({ requiredPermissions }: { requiredPermissions: readonly string[] }) =>
       requiredPermissions.every((permission) => permission === "workspace.agents.manage"));
     const applyIfVersionMatches = vi.fn(async () => ({ outcome: "applied" as const, appliedRef: { agentId } }));
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: { runStreaming: vi.fn() },
       usageLimitPolicy: noLimitPolicy(),
@@ -708,7 +709,7 @@ describe("US3 copilot proposals", () => {
     const repository = new MemoryProposalRepository();
     const proposal = await repository.createProposal({ workspaceId, operatorUserId, conversationId: "conversation-1", targetType: "directive", targetRef: { agentId, directiveId }, payload: { name: "Updated" }, versionToken: "current", evidence: null });
     const applyIfVersionMatches = vi.fn(async () => ({ outcome: "applied" as const, appliedRef: { directiveId } }));
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: { runStreaming: vi.fn() },
       usageLimitPolicy: noLimitPolicy(),
@@ -735,7 +736,7 @@ describe("US3 copilot proposals", () => {
     await repository.claimProposalApply({ id: proposal.id, workspaceId, operatorUserId, claimTtlSeconds: 300 });
     repository.expireApplyClaim(proposal.id);
     const applyIfVersionMatches = vi.fn();
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository, capabilityRunner: { runStreaming: vi.fn() }, usageLimitPolicy: noLimitPolicy(), auditService: auditService(), prompt: "system", workspaceRouteKeyResolver, tools: [],
       currentAuthorization: { hasAllPermissions: vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false) },
       proposalAdapters: [{ targetType: "directive", readVersionToken: vi.fn(), preview: vi.fn(), applyIfVersionMatches }],
@@ -760,7 +761,7 @@ describe("US3 copilot proposals", () => {
     expect(recoveredClaim?.previousAttemptStartedAt).not.toBeNull();
     const applyIfVersionMatches = vi.fn(async () => ({ outcome: "applied" as const, appliedRef: { directiveId } }));
     const reconcileMcpInterruptedApply = vi.fn(async () => ({ outcome: "applied" as const, appliedRef: { directiveId } }));
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: { runStreaming: vi.fn() },
       usageLimitPolicy: noLimitPolicy(),
@@ -793,8 +794,8 @@ describe("US3 copilot proposals", () => {
     repository.expireApplyClaim(proposal.id);
     const recoveredClaim = (await repository.claimProposalApply({ id: proposal.id, workspaceId, operatorUserId, claimTtlSeconds: 300 }))!;
     const publish = vi.fn(async () => ({ publicationId: randomUUID(), revisionId: candidateRevisionId, publishedAt: new Date(), idempotentReplay: true }));
-    const adapter = createAgentPublicationProposalAdapter({ revisions: { state: vi.fn(), detail: vi.fn(), publish, createCandidate: vi.fn(), describeCandidateRelease: vi.fn(), describeCandidatePublicationReview: vi.fn(), readCandidateReleaseChange: vi.fn() } });
-    const service = new OperatorCopilotService({
+    const adapter = createAgentPublicationProposalAdapter({ agents: { get: async () => ({ name: "Support" }) }, revisions: { describeCandidatePublicationPreview: vi.fn(), state: vi.fn(), detail: vi.fn(), publish, createCandidate: vi.fn(), describeCandidateRelease: vi.fn(), describeCandidatePublicationReview: vi.fn(), readCandidateReleaseChange: vi.fn() } });
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository, capabilityRunner: { runStreaming: vi.fn() }, usageLimitPolicy: noLimitPolicy(), auditService: auditService(), prompt: "system", workspaceRouteKeyResolver, currentAuthorization, tools: [], proposalAdapters: [adapter],
     });
 
@@ -813,7 +814,7 @@ describe("US3 copilot proposals", () => {
     const reconcileMcpInterruptedApply = vi.fn()
       .mockResolvedValueOnce({ outcome: "unknown" as const, reason: "Publish receipt unavailable" })
       .mockResolvedValueOnce({ outcome: "applied" as const, appliedRef: { directiveId } });
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository, capabilityRunner: { runStreaming: vi.fn() }, usageLimitPolicy: noLimitPolicy(), auditService: auditService(), prompt: "system", workspaceRouteKeyResolver, currentAuthorization, tools: [],
       proposalAdapters: [{ targetType: "directive", readVersionToken: vi.fn(), preview: vi.fn(), applyIfVersionMatches: vi.fn(), reconcileMcpInterruptedApply }],
     });
@@ -832,7 +833,7 @@ describe("US3 copilot proposals", () => {
     const repository = new MemoryProposalRepository();
     const proposal = await repository.createProposal({ workspaceId, operatorUserId, conversationId: "conversation-1", targetType: "directive", targetRef: { agentId, directiveId }, payload: { name: "Updated" }, versionToken: "current", evidence: null });
     const claimMcpReviewedProposalApply = vi.spyOn(repository, "claimMcpReviewedProposalApply");
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository, capabilityRunner: { runStreaming: vi.fn() }, usageLimitPolicy: noLimitPolicy(), auditService: auditService(), prompt: "system", workspaceRouteKeyResolver, currentAuthorization, tools: [],
       proposalAdapters: [{ targetType: "directive", readVersionToken: vi.fn(), preview: vi.fn(), applyIfVersionMatches: vi.fn(async () => ({ outcome: "applied" as const, appliedRef: { directiveId } })) }],
     });
@@ -845,7 +846,7 @@ describe("US3 copilot proposals", () => {
     const proposal = await repository.createProposal({ workspaceId, operatorUserId, conversationId: "conversation-1", targetType: "directive", targetRef: { agentId, directiveId }, payload: { name: "Updated" }, versionToken: "current", evidence: null });
     const applyIfVersionMatches = vi.fn();
     const logger = { warn: vi.fn() };
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository, capabilityRunner: { runStreaming: vi.fn() }, usageLimitPolicy: noLimitPolicy(), auditService: auditService(), prompt: "system", workspaceRouteKeyResolver, currentAuthorization, tools: [], logger,
       proposalAdapters: [{ targetType: "directive", readVersionToken: vi.fn(), preview: vi.fn(), applyIfVersionMatches }],
     });
@@ -883,7 +884,7 @@ describe("US3 copilot proposals", () => {
     expect(interruptedAt).not.toBeNull();
     const reconcileMcpInterruptedApply = vi.fn();
     const applyIfVersionMatches = vi.fn();
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository, capabilityRunner: { runStreaming: vi.fn() }, usageLimitPolicy: noLimitPolicy(), auditService: auditService(), prompt: "system", workspaceRouteKeyResolver, tools: [],
       currentAuthorization: { hasAllPermissions: vi.fn(async () => false) },
       proposalAdapters: [{ targetType: "directive", readVersionToken: vi.fn(), preview: vi.fn(), applyIfVersionMatches, reconcileMcpInterruptedApply }],
@@ -910,7 +911,7 @@ describe("US3 copilot proposals", () => {
     if (claimed.status !== "claimed") throw new Error(`expected claim, got ${claimed.status}`);
     const receiptAttempt = { executionInvocationId: "execution-1", attemptInvocationId: "retry-1", previousAttemptInvocationId: "execution-1" };
     const release = vi.spyOn(repository, "releaseProposalApplyClaim");
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository, capabilityRunner: { runStreaming: vi.fn() }, usageLimitPolicy: noLimitPolicy(), auditService: auditService(), prompt: "system", workspaceRouteKeyResolver, tools: [],
       currentAuthorization: { hasAllPermissions: vi.fn(async () => false) },
       proposalAdapters: [{ targetType: "directive", readVersionToken: vi.fn(), preview: vi.fn(), applyIfVersionMatches: vi.fn() }],
@@ -1207,7 +1208,7 @@ describe("US3 copilot proposals", () => {
     const repository = new MemoryProposalRepository();
     const proposal = await repository.createProposal({ workspaceId, operatorUserId, conversationId: "conversation-1", targetType: "directive", targetRef: { agentId, directiveId }, payload: { name: "Updated" }, versionToken: "current", evidence: null });
     const audit = auditService();
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: { runStreaming: vi.fn() },
       usageLimitPolicy: noLimitPolicy(),
@@ -1229,7 +1230,7 @@ describe("US3 copilot proposals", () => {
     const proposal = await repository.createProposal({ workspaceId, operatorUserId, conversationId: "conversation-1", targetType: "directive", targetRef: { agentId, directiveId }, payload: { name: "Updated" }, versionToken: "current", evidence: null });
     const message = await repository.createMessage({ conversationId: "conversation-1", role: "copilot", content: "Drafted", outcome: "completed", activity: [] });
     await repository.attachProposalsToMessage({ proposalIds: [proposal.id], conversationId: "conversation-1", messageId: message.id });
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: { runStreaming: vi.fn() },
       usageLimitPolicy: noLimitPolicy(),
@@ -1250,7 +1251,7 @@ describe("US3 copilot proposals", () => {
     const repository = new MemoryProposalRepository();
     const conversation = await repository.createConversation({ workspaceId, operatorUserId, title: "Draft routine" });
     const proposal = await repository.createProposal({ workspaceId, operatorUserId, conversationId: conversation.id, targetType: "routine", targetRef: { agentId, routineId: null }, payload: { name: "Return intake" }, versionToken: "version-1", evidence: null });
-    const service = new OperatorCopilotService({
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository,
       capabilityRunner: {
         runStreaming: () => ({
@@ -1303,7 +1304,7 @@ const reviewedOperationService = (
   audit = auditService(),
   applyIfVersionMatches: CopilotProposalAdapter["applyIfVersionMatches"] = vi.fn(),
   extra: { logger?: { warn(fields: Record<string, unknown>, message: string): void }; reconcileMcpInterruptedApply?: CopilotProposalAdapter["reconcileMcpInterruptedApply"] } = {},
-) => new OperatorCopilotService({
+) => new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
   repository, capabilityRunner: { runStreaming: vi.fn() }, usageLimitPolicy: noLimitPolicy(), auditService: audit, prompt: "system", workspaceRouteKeyResolver, currentAuthorization, tools: [],
   ...(extra.logger ? { logger: extra.logger } : {}),
   proposalAdapters: [{ targetType: "directive", readVersionToken: vi.fn(), preview: vi.fn(), applyIfVersionMatches, ...(extra.reconcileMcpInterruptedApply ? { reconcileMcpInterruptedApply: extra.reconcileMcpInterruptedApply } : {}) }],
@@ -1612,7 +1613,7 @@ describe("routine proposal adapter", () => {
       targetLabel: "Return intake",
       summary,
       diagnostics: [{ code: "missing_transition" }],
-      advisories: [],
+      advisories: [expect.objectContaining({ code: "ending_tells_no_one", location: "step:terminal_complete.operatorNotice" })],
     });
     const preview = await adapter.preview("workspace-1", targetRef, storedPayload) as { targetLabel: string; current: unknown; proposed: { steps: Record<string, { instruction: string }> } };
     expect(preview.targetLabel).toBe("Return intake");
@@ -2249,7 +2250,7 @@ describe("context variable proposal adapter", () => {
       agentId: contextVariableAgentId,
       variableId: null,
       definition: expect.objectContaining({ name: "loyalty_tier", valueType: "string" }),
-    }));
+    }), undefined);
   });
 
   it("reports stale, not a duplicate success, when a create apply is retried after the variable already exists", async () => {
@@ -2279,7 +2280,7 @@ describe("context variable proposal adapter", () => {
   });
 
   it("updates an existing variable's definition by id without touching its enablement", async () => {
-    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(5) };
+    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", options: null, trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(5) };
     const applyProposal = vi.fn(async () => ({ variableId: existingVariableId }));
     const { adapter } = await buildAdapter({ variable, applyProposal });
     const targetRef = { agentId: contextVariableAgentId, variableId: existingVariableId };
@@ -2297,7 +2298,7 @@ describe("context variable proposal adapter", () => {
       definition: expect.objectContaining({ sensitivity: "sensitive" }),
       expectedVariableUpdatedAt: new Date(5),
       enablement: null,
-    }));
+    }), undefined);
 
     // A concurrent edit is now detected by the write's own predicate, not a pre-read the adapter
     // compares beforehand - simulate that by having the gated mutation itself refuse.
@@ -2306,7 +2307,7 @@ describe("context variable proposal adapter", () => {
   });
 
   it("upserts a per-agent enablement onto an existing variable, independent of its definition", async () => {
-    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
+    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", options: null, trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
     const applyProposal = vi.fn(async () => ({ variableId: existingVariableId }));
     const { adapter } = await buildAdapter({ variable, applyProposal });
     const targetRef = { agentId: contextVariableAgentId, variableId: existingVariableId };
@@ -2324,7 +2325,7 @@ describe("context variable proposal adapter", () => {
       definition: null,
       enablement: expect.objectContaining({ source: "pushed", surfacing: "always" }),
       expectedEnablementUpdatedAt: null,
-    }));
+    }), undefined);
   });
 
   // applyProposal upserts all six enablement columns as a full replacement (see
@@ -2345,7 +2346,7 @@ describe("context variable proposal adapter", () => {
     enabled: false,
     updatedAt: new Date(7),
   };
-  const variableForMergeTests = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
+  const variableForMergeTests = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", options: null, trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
 
   it("preserves an existing enablement's staleness tuning and disabled state when a proposal restates only source, resolverSkillId, and surfacing", async () => {
     const { adapter } = await buildAdapter({
@@ -2453,11 +2454,11 @@ describe("context variable proposal adapter", () => {
       variableId: null,
       definition: expect.objectContaining({ name: "loyalty_tier" }),
       enablement: expect.objectContaining({ source: "resolver", resolverSkillId: "6b6b6b6b-1111-2222-8333-444444444999" }),
-    }));
+    }), undefined);
   });
 
   it("refuses a proposal for an existing variable with neither a definition field nor an enablement", async () => {
-    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
+    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", options: null, trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
     const { adapter } = await buildAdapter({ variable });
     await expect(adapter.validatePayload("workspace-1", { agentId: contextVariableAgentId, variableId: existingVariableId }, {}))
       .rejects.toThrow(/definition change|enablement change/i);
@@ -2481,7 +2482,7 @@ describe("context variable proposal adapter", () => {
   });
 
   it("refuses a browser-sourced enablement", async () => {
-    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
+    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", options: null, trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
     const { adapter } = await buildAdapter({ variable });
     await expect(adapter.validatePayload("workspace-1", { agentId: contextVariableAgentId, variableId: existingVariableId }, {
       enablement: { source: "browser", surfacing: "always" },
@@ -2489,7 +2490,7 @@ describe("context variable proposal adapter", () => {
   });
 
   it("refuses a resolver enablement with no resolverSkillId", async () => {
-    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
+    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", options: null, trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
     const { adapter } = await buildAdapter({ variable });
     await expect(adapter.validatePayload("workspace-1", { agentId: contextVariableAgentId, variableId: existingVariableId }, {
       enablement: { source: "resolver", surfacing: "always" },
@@ -2497,7 +2498,7 @@ describe("context variable proposal adapter", () => {
   });
 
   it("refuses a non-resolver enablement carrying resolver-only fields", async () => {
-    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
+    const variable = { id: existingVariableId, workspaceId: "workspace-1", name: "loyalty_tier", description: null, valueType: "string", options: null, trustTier: "unverified", sensitivity: "normal", defaultSurfacing: "on_reference", updatedAt: new Date(0) };
     const { adapter } = await buildAdapter({ variable });
     await expect(adapter.validatePayload("workspace-1", { agentId: contextVariableAgentId, variableId: existingVariableId }, {
       enablement: { source: "pushed", surfacing: "always", maxAgeSeconds: 60 },
@@ -2507,7 +2508,7 @@ describe("context variable proposal adapter", () => {
 
 describe("proposal card presentation", () => {
   it("keeps a routine proposal's drafted summary across a reload", async () => {
-    const { presentProposalCard } = await import("../../../src/db/repositories/copilotRepository.js");
+    const { presentProposalCard } = await import("../../../src/modules/operatorCopilot/proposalCard.js");
     const base = {
       id: "proposal-1", workspaceId: "workspace-1", operatorUserId: "user-1", origin: { type: "conversation" as const, conversationId: "conversation-1" }, conversationId: "conversation-1", operatorMcpInvocationId: null, messageId: "message-1", reviewDigest: null, reviewSnapshot: null, expiresAt: null, executionInvocationId: null,
       targetType: "routine" as const, targetRef: { agentId: "agent-1", routineId: null }, versionToken: "v1", evidence: null,
@@ -2525,7 +2526,7 @@ describe("proposal card presentation", () => {
   // preview/apply time - so the frontend's Apply confirmation can state plainly that the change
   // is a permanent deletion even after the operator resumes a past conversation.
   it("marks a reloaded directive removal proposal's card with removal: true", async () => {
-    const { presentProposalCard } = await import("../../../src/db/repositories/copilotRepository.js");
+    const { presentProposalCard } = await import("../../../src/modules/operatorCopilot/proposalCard.js");
     const base = {
       id: "proposal-1", workspaceId: "workspace-1", operatorUserId: "user-1", origin: { type: "conversation" as const, conversationId: "conversation-1" }, conversationId: "conversation-1", operatorMcpInvocationId: null, messageId: "message-1", reviewDigest: null, reviewSnapshot: null, expiresAt: null, executionInvocationId: null,
       targetType: "directive" as const, targetRef: { agentId: "agent-1", directiveId: "directive-1" }, versionToken: "v1", evidence: null,
@@ -2537,7 +2538,7 @@ describe("proposal card presentation", () => {
   });
 
   it("does not mark an ordinary directive save proposal's card as a removal", async () => {
-    const { presentProposalCard } = await import("../../../src/db/repositories/copilotRepository.js");
+    const { presentProposalCard } = await import("../../../src/modules/operatorCopilot/proposalCard.js");
     const base = {
       id: "proposal-1", workspaceId: "workspace-1", operatorUserId: "user-1", origin: { type: "conversation" as const, conversationId: "conversation-1" }, conversationId: "conversation-1", operatorMcpInvocationId: null, messageId: "message-1", reviewDigest: null, reviewSnapshot: null, expiresAt: null, executionInvocationId: null,
       targetType: "directive" as const, targetRef: { agentId: "agent-1", directiveId: "directive-1" }, versionToken: "v1", evidence: null,
@@ -2561,7 +2562,7 @@ const routineDraftPayload = () => ({
 
 describe("proposal card evidence", () => {
   const card = async (evidence: CopilotProposal["evidence"]) => {
-    const { presentProposalCard } = await import("../../../src/db/repositories/copilotRepository.js");
+    const { presentProposalCard } = await import("../../../src/modules/operatorCopilot/proposalCard.js");
     return presentProposalCard({
       id: "proposal-1", workspaceId: "workspace-1", operatorUserId: "user-1", origin: { type: "conversation", conversationId: "conversation-1" }, conversationId: "conversation-1", operatorMcpInvocationId: null, messageId: "message-1", reviewDigest: null, reviewSnapshot: null, expiresAt: null, executionInvocationId: null,
       targetType: "directive", targetRef: { agentId: "agent-1", directiveId: null }, payload: { name: "Refund window", rationale: "State it" },
@@ -2969,6 +2970,43 @@ describe("routine proposal adapter edits", () => {
     expect(updatedId).toBe(targetRef.routineId);
     expect(input.enabled).toBe(false);
     expect(input.steps).toEqual(storedRoutine().steps);
+  });
+
+  it("turns a field's \"Editable after completion\" on through the same edit tool, previewing the flag and writing only it", async () => {
+    const slots = [{ stableSlotId: "slot_email", key: "email", type: "email", required: true, description: "Where to reach them", ordinal: 0 }];
+    const ports = routineAdapterPorts(storedRoutine({ slots }));
+    const adapter = await routineAdapter(ports);
+    const draft = await adapter.draftEdit(workspaceId, targetRef, { slots: [{ key: "email", mutable: true }] });
+
+    expect(draft.summary).toBe("Edit routine support-intake: field email.");
+    // The card re-derives from the stored payload after a reload, so the flag rides it.
+    expect(draft.payload).toMatchObject({ kind: "edit", changes: { slots: [{ key: "email", mutable: true }] }, rationale: draft.summary });
+    expect(await adapter.preview(workspaceId, targetRef, draft.payload)).toMatchObject({
+      current: { slots: { email: { mutable: false } } },
+      proposed: { slots: { email: { mutable: true } } },
+    });
+    expect(await adapter.applyIfVersionMatches(workspaceId, targetRef, draft.payload, token)).toEqual({
+      outcome: "applied",
+      appliedRef: { agentId, routineId: targetRef.routineId },
+    });
+    const [, , , input] = ports.updateDraft.mock.calls[0] as unknown as [string, string, string, { slots: unknown[]; steps: unknown[] }];
+    expect(input.slots).toEqual([{ ...slots[0], mutable: true }]);
+    expect(input.steps).toEqual(storedRoutine().steps);
+  });
+
+  it("turns a field's \"Editable after completion\" back off, so the stored flag is cleared rather than left behind", async () => {
+    const slots = [{ stableSlotId: "slot_email", key: "email", type: "email", required: true, description: null, ordinal: 0, mutable: true }];
+    const ports = routineAdapterPorts(storedRoutine({ slots }));
+    const adapter = await routineAdapter(ports);
+    const draft = await adapter.draftEdit(workspaceId, targetRef, { slots: [{ key: "email", mutable: false }] });
+
+    expect(await adapter.preview(workspaceId, targetRef, draft.payload)).toMatchObject({
+      current: { slots: { email: { mutable: true } } },
+      proposed: { slots: { email: { mutable: false } } },
+    });
+    await adapter.applyIfVersionMatches(workspaceId, targetRef, draft.payload, token);
+    const [, , , input] = ports.updateDraft.mock.calls[0] as unknown as [string, string, string, { slots: Array<{ mutable?: boolean }> }];
+    expect(input.slots[0]?.mutable).toBeUndefined();
   });
 
   it("exposes a routine as a tool through the same edit path, previewing the block and writing only it", async () => {

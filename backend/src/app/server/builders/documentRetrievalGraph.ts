@@ -1,6 +1,7 @@
 import type { WorkspaceInvalidationPublisher } from "@radioso/workspace-invalidation-contract";
 
 import { WorkspaceTimeZoneSettingsRepository } from "../../../db/repositories/workspaceTimeZoneSettingsRepository.js";
+import { createChatReadiness } from "../../../shared/infra/llm/chatReadiness.js";
 import {
   createAgentRetrievalScopeResolver,
   createDefaultDocumentJobDispatcher,
@@ -20,6 +21,7 @@ import {
   ProfileBoundEmbeddingPorts,
 } from "../../../modules/embeddingProfiles/public.js";
 import { resolveLlmConfig } from "../../../shared/infra/llm/providerConfig.js";
+import { createDocumentPageReading } from "../../composition/documentPageReading.js";
 import { PlatformAwareWorkspaceModelAvailability } from "../../composition/workspaceModelAvailability.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import { PgVectorAdapter, PostgresChunkCandidateHydrator, VectorIndexReconciler } from "../../../modules/retrieval/composition.js";
@@ -41,6 +43,7 @@ import type { WorkspaceProviderCredentialsService } from "../../../modules/secur
 import type { Env } from "../../config/env.js";
 import type { WorkspacePersonalCredentialTerminationPort } from "../../../modules/workspace/services/workspaceService.js";
 import type { PersonalCredentialLifecyclePort } from "../../../modules/machineAccess/public.js";
+import type { WorkspaceEventDeliveryWake } from "../../../shared/domain/workspaceEventSubscriptions.js";
 
 /** Composes the embedding transition, document, and retrieval graph in dependency order. */
 export const buildDocumentRetrievalGraph = (input: {
@@ -49,6 +52,8 @@ export const buildDocumentRetrievalGraph = (input: {
   infrastructure: ReturnType<typeof buildInfrastructure>;
   logger: AppLogger;
   repositories: ReturnType<typeof buildRepositories>;
+  /** Wakes event subscription delivery after the document worker records an event. */
+  workspaceEventDelivery: WorkspaceEventDeliveryWake;
   workspaceProviderCredentialsService: WorkspaceProviderCredentialsService;
   workspaceInvalidationPublisher: WorkspaceInvalidationPublisher;
   personalCredentialTermination?: WorkspacePersonalCredentialTerminationPort;
@@ -200,6 +205,9 @@ export const buildDocumentRetrievalGraph = (input: {
     logger,
   });
   llmRegistry.setResolver(llmCapabilityResolver);
+  // Asks what the chat pipeline asks, so `llmConfigured`, Ray's availability, and the starter pack
+  // draft all agree with what a chat model call would resolve.
+  const chatReadiness = createChatReadiness(llmRegistry);
   const documents = buildDocumentServices({
     auditEventRepository: infrastructure.auditEventRepository,
     auditService: infrastructure.auditService,
@@ -229,6 +237,18 @@ export const buildDocumentRetrievalGraph = (input: {
       dropUnusedIndexes: () => pgVectorAdapter.admin.dropUnusedIndexes(),
     },
     workspaceInvalidationPublisher: input.workspaceInvalidationPublisher,
+    workspaceTimeZones,
+    metricsRegistry: infrastructure.metricsRegistry,
+    workspaceEventDelivery: input.workspaceEventDelivery,
+    pageReadingStage: createDocumentPageReading({
+      db: infrastructure.database.kysely,
+      resolver: llmCapabilityResolver,
+      usageEventRecorder: infrastructure.usageEventRecorder,
+      usageLimitPolicy: infrastructure.usageLimitPolicy,
+      metrics: infrastructure.metricsRegistry,
+      telemetry: infrastructure.telemetryService,
+      logger,
+    }),
   });
   const retrievalDefaultsProvider = createSystemRetrievalDefaultsProvider();
   const skillSettingsResolver = createRetrievalSkillSettingsResolver();
@@ -262,9 +282,11 @@ export const buildDocumentRetrievalGraph = (input: {
     workspaceSetupStateRepository: repositories.workspaceSetupStateRepository,
     personalCredentialTermination: input.personalCredentialTermination,
     personalCredentialLifecycle: input.personalCredentialLifecycle,
+    chatReadiness,
   });
   return {
     agentRetrievalScope,
+    chatReadiness,
     documentJobDispatcher,
     documents,
     embeddingBindingResolver,

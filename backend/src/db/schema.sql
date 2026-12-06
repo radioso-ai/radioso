@@ -36,6 +36,45 @@ CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 
 
 --
+-- Name: agent_skill_target_uses(uuid, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.agent_skill_target_uses(p_workspace_id uuid, p_target_type text, p_target_id text) RETURNS TABLE(agent_id uuid, agent_name text, skill_name text, in_draft boolean, in_published_release boolean)
+    LANGUAGE sql STABLE
+    AS $$
+  SELECT
+    agent.id,
+    COALESCE(NULLIF(agent.internal_name, ''), agent.name),
+    uses.skill_name,
+    bool_or(uses.in_draft),
+    bool_or(NOT uses.in_draft)
+  FROM (
+    SELECT draft_skill.agent_id, draft_skill.skill_name, TRUE AS in_draft
+    FROM agent_skills draft_skill
+    WHERE draft_skill.workspace_id = p_workspace_id
+      AND draft_skill.target_type = p_target_type
+      AND lower(draft_skill.target_id) = lower(p_target_id)
+    UNION ALL
+    SELECT published_agent.id, released_skill ->> 'skillName', FALSE
+    FROM agents published_agent
+    JOIN agent_revisions published_release ON published_release.id = published_agent.published_revision_id
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN jsonb_typeof(published_release.snapshot -> 'agentSkills') = 'array'
+        THEN published_release.snapshot -> 'agentSkills'
+        ELSE '[]'::jsonb
+      END
+    ) AS released_skill
+    WHERE published_agent.workspace_id = p_workspace_id
+      AND released_skill ->> 'targetType' = p_target_type
+      AND lower(released_skill ->> 'targetId') = lower(p_target_id)
+  ) uses
+  JOIN agents agent ON agent.id = uses.agent_id
+  GROUP BY agent.id, agent.internal_name, agent.name, uses.skill_name
+  ORDER BY 2, 3, 1;
+$$;
+
+
+--
 -- Name: agent_skill_target_uuid(text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -52,6 +91,22 @@ $$;
 
 
 --
+-- Name: block_agent_skill_api_connection_delete(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.block_agent_skill_api_connection_delete() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  PERFORM block_agent_skill_target_delete(
+    OLD.workspace_id, 'api_connection', OLD.id, 'API connection', 'agent_skills_api_request_target_fk'
+  );
+  RETURN OLD;
+END;
+$$;
+
+
+--
 -- Name: block_agent_skill_customer_email_connection_delete(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -63,22 +118,9 @@ BEGIN
     RETURN OLD;
   END IF;
 
-  IF NOT EXISTS (SELECT 1 FROM workspaces WHERE id = OLD.workspace_id) THEN
-    RETURN OLD;
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM agent_skills
-    WHERE kind = 'customer_email'
-      AND workspace_id = OLD.workspace_id
-      AND target_type = 'customer_email_connection'
-      AND target_id = OLD.id::text
-  ) THEN
-    RAISE EXCEPTION 'customer email connection % is referenced by agent skills', OLD.id
-      USING ERRCODE = '23503',
-            CONSTRAINT = 'agent_skills_customer_email_target_fk';
-  END IF;
+  PERFORM block_agent_skill_target_delete(
+    OLD.workspace_id, 'customer_email_connection', OLD.id, 'customer email connection', 'agent_skills_customer_email_target_fk'
+  );
   RETURN OLD;
 END;
 $$;
@@ -92,23 +134,56 @@ CREATE FUNCTION public.block_agent_skill_mcp_connection_delete() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM agents WHERE id = OLD.agent_id) THEN
-    RETURN OLD;
+  PERFORM block_agent_skill_target_delete(
+    OLD.workspace_id, 'mcp_connection', OLD.id, 'MCP connection', 'agent_skills_external_mcp_target_fk'
+  );
+  RETURN OLD;
+END;
+$$;
+
+
+--
+-- Name: block_agent_skill_slack_installation_delete(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.block_agent_skill_slack_installation_delete() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  PERFORM block_agent_skill_target_delete(
+    OLD.workspace_id, 'slack_installation', OLD.id, 'Slack installation', 'agent_skills_slack_target_fk'
+  );
+  RETURN OLD;
+END;
+$$;
+
+
+--
+-- Name: block_agent_skill_target_delete(uuid, text, uuid, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.block_agent_skill_target_delete(p_workspace_id uuid, p_target_type text, p_target_id uuid, p_target_label text, p_constraint text) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  use_list TEXT;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM workspaces WHERE id = p_workspace_id) THEN
+    RETURN;
   END IF;
 
-  IF EXISTS (
-    SELECT 1
-    FROM agent_skills
-    WHERE kind = 'external_mcp'
-      AND agent_id = OLD.agent_id
-      AND target_type = 'mcp_connection'
-      AND target_id = OLD.id::text
-  ) THEN
-    RAISE EXCEPTION 'MCP connection % is referenced by agent skills', OLD.id
+  SELECT string_agg(
+    format('%s on %s%s', uses.skill_name, uses.agent_name, CASE WHEN uses.in_draft THEN '' ELSE ' (published release)' END),
+    ', '
+  )
+  INTO use_list
+  FROM agent_skill_target_uses(p_workspace_id, p_target_type, p_target_id::text) uses;
+
+  IF use_list IS NOT NULL THEN
+    RAISE EXCEPTION '% % is referenced by agent skills: %', p_target_label, p_target_id, use_list
       USING ERRCODE = '23503',
-            CONSTRAINT = 'agent_skills_external_mcp_target_fk';
+            CONSTRAINT = p_constraint;
   END IF;
-  RETURN OLD;
 END;
 $$;
 
@@ -121,22 +196,9 @@ CREATE FUNCTION public.block_agent_skill_webhook_destination_delete() RETURNS tr
     LANGUAGE plpgsql
     AS $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM workspaces WHERE id = OLD.workspace_id) THEN
-    RETURN OLD;
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM agent_skills
-    WHERE kind = 'webhook'
-      AND workspace_id = OLD.workspace_id
-      AND target_type = 'webhook_destination'
-      AND target_id = OLD.id::text
-  ) THEN
-    RAISE EXCEPTION 'webhook destination % is referenced by agent skills', OLD.id
-      USING ERRCODE = '23503',
-            CONSTRAINT = 'agent_skills_webhook_target_fk';
-  END IF;
+  PERFORM block_agent_skill_target_delete(
+    OLD.workspace_id, 'webhook_destination', OLD.id, 'webhook destination', 'agent_skills_webhook_target_fk'
+  );
   RETURN OLD;
 END;
 $$;
@@ -150,21 +212,22 @@ CREATE FUNCTION public.block_webhook_destination_delete_if_published_reference()
     LANGUAGE plpgsql
     AS $$
 DECLARE
-  referencing_routine_names TEXT[];
+  use_list TEXT;
 BEGIN
-  SELECT ARRAY_AGG(DISTINCT d.name ORDER BY d.name)
-  INTO referencing_routine_names
-  FROM routine_completion_export ce
-  JOIN routine_definition d ON d.id = ce.definition_id
-  JOIN agents a ON a.id = d.agent_id
-  WHERE a.workspace_id = OLD.workspace_id
-    AND d.enabled = TRUE
-    AND d.version = (SELECT MAX(v.version) FROM routine_definition v WHERE v.lineage_id = d.lineage_id)
-    AND ce.enabled = TRUE
-    AND lower(ce.destination_ref) = OLD.id::text;
+  -- Deleting the workspace removes its agents, routines and destinations together.
+  IF NOT EXISTS (SELECT 1 FROM workspaces WHERE id = OLD.workspace_id) THEN
+    RETURN OLD;
+  END IF;
 
-  IF COALESCE(array_length(referencing_routine_names, 1), 0) > 0 THEN
-    RAISE EXCEPTION 'webhook destination % is referenced by enabled routines: %', OLD.id, array_to_string(referencing_routine_names, ', ')
+  SELECT string_agg(
+    format('%s on %s%s', uses.routine_name, uses.agent_name, CASE WHEN uses.in_draft THEN '' ELSE ' (published release)' END),
+    ', '
+  )
+  INTO use_list
+  FROM routine_export_destination_uses(OLD.workspace_id, OLD.id::text) uses;
+
+  IF use_list IS NOT NULL THEN
+    RAISE EXCEPTION 'webhook destination % is referenced by enabled routines: %', OLD.id, use_list
       USING ERRCODE = '23503',
             CONSTRAINT = 'workspace_webhook_destinations_published_routine_reference';
   END IF;
@@ -240,7 +303,7 @@ BEGIN
     SELECT TRUE INTO target_exists
     FROM mcp_connections
     WHERE id = target_uuid
-      AND agent_id = NEW.agent_id
+      AND workspace_id = NEW.workspace_id
     FOR KEY SHARE;
     IF target_exists IS NOT TRUE THEN
       RAISE EXCEPTION 'external_mcp skill % references unknown MCP connection %', NEW.id, NEW.target_id
@@ -307,6 +370,26 @@ BEGIN
       RAISE EXCEPTION 'slack skill % references unknown Slack installation %', NEW.id, NEW.target_id
         USING ERRCODE = '23503',
               CONSTRAINT = 'agent_skills_slack_target_fk';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF NEW.kind = 'api_request' THEN
+    IF NEW.target_type IS DISTINCT FROM 'api_connection' OR NEW.target_id IS NULL THEN
+      RAISE EXCEPTION 'api_request skill % must target an API connection', NEW.id
+        USING ERRCODE = '23503',
+              CONSTRAINT = 'agent_skills_api_request_target_fk';
+    END IF;
+    target_uuid := agent_skill_target_uuid(NEW.target_id, 'api_connection');
+    SELECT TRUE INTO target_exists
+    FROM api_connections
+    WHERE id = target_uuid
+      AND workspace_id = NEW.workspace_id
+    FOR KEY SHARE;
+    IF target_exists IS NOT TRUE THEN
+      RAISE EXCEPTION 'api_request skill % references unknown API connection %', NEW.id, NEW.target_id
+        USING ERRCODE = '23503',
+              CONSTRAINT = 'agent_skills_api_request_target_fk';
     END IF;
     RETURN NEW;
   END IF;
@@ -390,6 +473,22 @@ $$;
 
 
 --
+-- Name: fill_mcp_connection_workspace_from_agent(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.fill_mcp_connection_workspace_from_agent() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.workspace_id IS NULL AND NEW.agent_id IS NOT NULL THEN
+    SELECT workspace_id INTO NEW.workspace_id FROM agents WHERE id = NEW.agent_id;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: reject_embedding_space_identity_mutation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -430,6 +529,50 @@ $$;
 
 
 --
+-- Name: routine_export_destination_uses(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.routine_export_destination_uses(p_workspace_id uuid, p_destination_id text) RETURNS TABLE(agent_id uuid, agent_name text, routine_name text, in_draft boolean, in_published_release boolean)
+    LANGUAGE sql STABLE
+    AS $$
+  SELECT
+    agent.id,
+    COALESCE(NULLIF(agent.internal_name, ''), agent.name),
+    uses.routine_name,
+    bool_or(uses.in_draft),
+    bool_or(NOT uses.in_draft)
+  FROM (
+    SELECT d.agent_id, d.name AS routine_name, TRUE AS in_draft
+    FROM routine_completion_export ce
+    JOIN routine_definition d ON d.id = ce.definition_id
+    JOIN agents draft_agent ON draft_agent.id = d.agent_id
+    WHERE draft_agent.workspace_id = p_workspace_id
+      AND d.enabled = TRUE
+      AND d.version = (SELECT MAX(v.version) FROM routine_definition v WHERE v.lineage_id = d.lineage_id)
+      AND ce.enabled = TRUE
+      AND lower(ce.destination_ref) = lower(p_destination_id)
+    UNION ALL
+    SELECT published_agent.id, released_routine ->> 'name', FALSE
+    FROM agents published_agent
+    JOIN agent_revisions published_release ON published_release.id = published_agent.published_revision_id
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN jsonb_typeof(published_release.snapshot -> 'routines') = 'array'
+        THEN published_release.snapshot -> 'routines'
+        ELSE '[]'::jsonb
+      END
+    ) AS released_routine
+    WHERE published_agent.workspace_id = p_workspace_id
+      AND COALESCE((released_routine ->> 'enabled')::boolean, TRUE)
+      AND COALESCE((released_routine #>> '{completionExport,enabled}')::boolean, FALSE)
+      AND lower(released_routine #>> '{completionExport,destinationRef}') = lower(p_destination_id)
+  ) uses
+  JOIN agents agent ON agent.id = uses.agent_id
+  GROUP BY agent.id, agent.internal_name, agent.name, uses.routine_name
+  ORDER BY 2, 3, 1;
+$$;
+
+
+--
 -- Name: set_chunk_temporal_dates(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -450,6 +593,57 @@ $$;
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: a2a_message_receipts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.a2a_message_receipts (
+    conversation_id uuid NOT NULL,
+    message_digest text NOT NULL,
+    workspace_id uuid NOT NULL,
+    state text NOT NULL,
+    claim_token text,
+    result jsonb,
+    claimed_at timestamp with time zone NOT NULL,
+    completed_at timestamp with time zone,
+    expires_at timestamp with time zone,
+    CONSTRAINT a2a_message_receipts_check CHECK (((state = 'completed'::text) = ((result IS NOT NULL) AND (completed_at IS NOT NULL)))),
+    CONSTRAINT a2a_message_receipts_check1 CHECK (((state <> 'in_flight'::text) OR (claim_token IS NOT NULL))),
+    CONSTRAINT a2a_message_receipts_message_digest_check CHECK (((length(message_digest) >= 16) AND (length(message_digest) <= 128))),
+    CONSTRAINT a2a_message_receipts_state_check CHECK ((state = ANY (ARRAY['in_flight'::text, 'completed'::text])))
+);
+
+
+--
+-- Name: a2a_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.a2a_tasks (
+    id text NOT NULL,
+    workspace_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    context_token text NOT NULL,
+    context_expires_at timestamp with time zone,
+    routine_execution_id text,
+    opening_message_id uuid,
+    caller_message_id uuid,
+    cursor text,
+    shown_through_message_id uuid,
+    status_message_id uuid,
+    artifact_message_id uuid,
+    envelope jsonb,
+    state text NOT NULL,
+    reason text,
+    human_stretch boolean DEFAULT false NOT NULL,
+    state_at timestamp with time zone NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT a2a_tasks_id_check CHECK (((length(id) >= 16) AND (length(id) <= 128))),
+    CONSTRAINT a2a_tasks_state_check CHECK ((state = ANY (ARRAY['submitted'::text, 'working'::text, 'input_required'::text, 'auth_required'::text, 'completed'::text, 'failed'::text, 'canceled'::text, 'rejected'::text]))),
+    CONSTRAINT a2a_tasks_version_check CHECK ((version >= 1))
+);
+
 
 --
 -- Name: abuse_control_entries; Type: TABLE; Schema: public; Owner: -
@@ -588,7 +782,7 @@ CREATE TABLE public.agent_context_variables (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT agent_context_variables_check CHECK ((((source = 'resolver'::text) AND (resolver_skill_id IS NOT NULL)) OR ((source <> 'resolver'::text) AND (resolver_skill_id IS NULL)))),
     CONSTRAINT agent_context_variables_check1 CHECK (((source = 'resolver'::text) OR ((max_age_seconds IS NULL) AND (resolver_timeout_ms IS NULL)))),
-    CONSTRAINT agent_context_variables_source_check CHECK ((source = ANY (ARRAY['pushed'::text, 'browser'::text, 'resolver'::text, 'request'::text]))),
+    CONSTRAINT agent_context_variables_source_check CHECK ((source = ANY (ARRAY['pushed'::text, 'browser'::text, 'resolver'::text, 'request'::text, 'classified'::text]))),
     CONSTRAINT agent_context_variables_surfacing_check CHECK ((surfacing = ANY (ARRAY['always'::text, 'on_reference'::text, 'operator_only'::text])))
 );
 
@@ -737,7 +931,23 @@ CREATE TABLE public.agent_skills (
     invocation_mode text DEFAULT 'routine_named'::text NOT NULL,
     CONSTRAINT agent_skills_config_target_check CHECK (((jsonb_typeof(config) = 'object'::text) AND ((target_type IS NULL) OR (NULLIF(btrim(target_type), ''::text) IS NOT NULL)) AND ((target_id IS NULL) OR (NULLIF(btrim(target_id), ''::text) IS NOT NULL)))),
     CONSTRAINT agent_skills_invocation_mode_check CHECK ((invocation_mode = ANY (ARRAY['default_answer'::text, 'routine_named'::text, 'agent_selectable'::text]))),
-    CONSTRAINT agent_skills_kind_check CHECK ((kind = ANY (ARRAY['external_mcp'::text, 'customer_email'::text, 'webhook'::text, 'slack'::text, 'retrieve'::text, 'notify'::text])))
+    CONSTRAINT agent_skills_kind_check CHECK ((kind = ANY (ARRAY['external_mcp'::text, 'customer_email'::text, 'webhook'::text, 'slack'::text, 'retrieve'::text, 'notify'::text, 'api_request'::text])))
+);
+
+
+--
+-- Name: agent_starter_pack_applies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_starter_pack_applies (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    idempotency_key text NOT NULL,
+    request_fingerprint text NOT NULL,
+    result jsonb NOT NULL,
+    actor_account_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -941,6 +1151,29 @@ CREATE TABLE public.answer_coverage_reaction_traces (
 
 
 --
+-- Name: api_connections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_connections (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    name text NOT NULL,
+    base_url text NOT NULL,
+    auth_scheme text DEFAULT 'none'::text NOT NULL,
+    auth_header_name text,
+    credential_ciphertext text,
+    default_headers jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT api_connections_auth_check CHECK ((((auth_scheme = 'none'::text) AND (credential_ciphertext IS NULL) AND (auth_header_name IS NULL)) OR ((auth_scheme = ANY (ARRAY['bearer'::text, 'basic'::text])) AND (credential_ciphertext IS NOT NULL) AND (auth_header_name IS NULL)) OR ((auth_scheme = 'header'::text) AND (credential_ciphertext IS NOT NULL) AND (auth_header_name IS NOT NULL)))),
+    CONSTRAINT api_connections_auth_scheme_check CHECK ((auth_scheme = ANY (ARRAY['none'::text, 'bearer'::text, 'header'::text, 'basic'::text]))),
+    CONSTRAINT api_connections_base_url_check CHECK (((base_url ~* '^https://'::text) OR (base_url ~* '^http://(([a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\]|host\.docker\.internal)(:[0-9]+)?(/|$)'::text))),
+    CONSTRAINT api_connections_default_headers_check CHECK ((jsonb_typeof(default_headers) = 'object'::text)),
+    CONSTRAINT api_connections_name_check CHECK ((NULLIF(btrim(name), ''::text) IS NOT NULL))
+);
+
+
+--
 -- Name: api_credential_expiry_warnings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1095,6 +1328,31 @@ CREATE TABLE public.assistant_answer_triage_transitions (
 
 
 --
+-- Name: audience_pulse_shares; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.audience_pulse_shares (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    created_by_user_id uuid,
+    token_hash text NOT NULL,
+    token_hint text NOT NULL,
+    brand_agent_id uuid,
+    snapshot jsonb NOT NULL,
+    report_generated_at timestamp with time zone NOT NULL,
+    summary_included boolean NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    view_count integer DEFAULT 0 NOT NULL,
+    last_viewed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT audience_pulse_shares_check CHECK ((expires_at > created_at)),
+    CONSTRAINT audience_pulse_shares_token_hint_check CHECK ((char_length(token_hint) = 4)),
+    CONSTRAINT audience_pulse_shares_view_count_check CHECK ((view_count >= 0))
+);
+
+
+--
 -- Name: audience_pulse_snapshots; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1109,6 +1367,31 @@ CREATE TABLE public.audience_pulse_snapshots (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT audience_pulse_snapshots_check CHECK ((period_start < period_end))
+);
+
+
+--
+-- Name: audience_pulse_topic_dismissals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.audience_pulse_topic_dismissals (
+    workspace_id uuid NOT NULL,
+    topic_id uuid NOT NULL,
+    dismissed_by_user_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: audience_pulse_topic_drafts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.audience_pulse_topic_drafts (
+    workspace_id uuid NOT NULL,
+    topic_id uuid NOT NULL,
+    document_id uuid NOT NULL,
+    created_by_user_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -2006,6 +2289,18 @@ CREATE TABLE public.connector_whatsapp_contacts (
 
 
 --
+-- Name: connector_whatsapp_conversations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.connector_whatsapp_conversations (
+    conversation_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    wa_id character varying(32) NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: connector_whatsapp_message_log; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2049,7 +2344,10 @@ CREATE TABLE public.context_variable_values (
     scope_id text NOT NULL,
     data jsonb NOT NULL,
     last_modified timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT context_variable_values_scope_type_check CHECK ((scope_type = ANY (ARRAY['session'::text, 'customer'::text, 'agent'::text, 'workspace'::text])))
+    written_by_kind text DEFAULT 'api'::text NOT NULL,
+    written_by_ref text,
+    CONSTRAINT context_variable_values_scope_type_check CHECK ((scope_type = ANY (ARRAY['conversation'::text, 'session'::text, 'customer'::text, 'whatsapp_contact'::text, 'agent'::text, 'workspace'::text]))),
+    CONSTRAINT context_variable_values_written_by_kind_check CHECK ((written_by_kind = ANY (ARRAY['api'::text, 'operator'::text, 'routine'::text, 'classifier'::text])))
 );
 
 
@@ -2068,10 +2366,12 @@ CREATE TABLE public.context_variables (
     default_surfacing text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    options jsonb,
     CONSTRAINT context_variables_default_surfacing_check CHECK ((default_surfacing = ANY (ARRAY['always'::text, 'on_reference'::text, 'operator_only'::text]))),
+    CONSTRAINT context_variables_options_check CHECK (((value_type = 'enum'::text) = ((options IS NOT NULL) AND (jsonb_typeof(options) = 'array'::text)))),
     CONSTRAINT context_variables_sensitivity_check CHECK ((sensitivity = ANY (ARRAY['normal'::text, 'sensitive'::text]))),
     CONSTRAINT context_variables_trust_tier_check CHECK ((trust_tier = ANY (ARRAY['unverified'::text, 'signed'::text]))),
-    CONSTRAINT context_variables_value_type_check CHECK ((value_type = ANY (ARRAY['string'::text, 'json'::text])))
+    CONSTRAINT context_variables_value_type_check CHECK ((value_type = ANY (ARRAY['string'::text, 'json'::text, 'enum'::text, 'boolean'::text, 'number'::text, 'date'::text])))
 );
 
 
@@ -2145,6 +2445,78 @@ CREATE TABLE public.conversation_summaries (
     covered_through timestamp with time zone NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: conversation_tool_images; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.conversation_tool_images (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    conversation_id uuid,
+    message_id uuid,
+    source_url text,
+    status text DEFAULT 'pending'::text NOT NULL,
+    claimed_at timestamp with time zone,
+    failure_reason text,
+    width integer,
+    height integer,
+    sha256 text,
+    renditions jsonb DEFAULT '[]'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    stored_at timestamp with time zone,
+    CONSTRAINT conversation_tool_images_claim_complete CHECK (((status = 'capturing'::text) = (claimed_at IS NOT NULL))),
+    CONSTRAINT conversation_tool_images_failure_reason_check CHECK (((failure_reason IS NULL) OR (failure_reason ~ '^[a-z_]{1,40}$'::text))),
+    CONSTRAINT conversation_tool_images_height_check CHECK ((height > 0)),
+    CONSTRAINT conversation_tool_images_message_in_conversation CHECK (((message_id IS NULL) OR (conversation_id IS NOT NULL))),
+    CONSTRAINT conversation_tool_images_renditions_check CHECK ((jsonb_typeof(renditions) = 'array'::text)),
+    CONSTRAINT conversation_tool_images_sha256_check CHECK (((sha256 IS NULL) OR (sha256 ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT conversation_tool_images_source_url_check CHECK (((source_url IS NULL) OR ((length(source_url) >= 1) AND (length(source_url) <= 2048)))),
+    CONSTRAINT conversation_tool_images_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'capturing'::text, 'stored'::text, 'failed'::text]))),
+    CONSTRAINT conversation_tool_images_stored_complete CHECK (((status <> 'stored'::text) OR ((width IS NOT NULL) AND (height IS NOT NULL) AND (sha256 IS NOT NULL) AND (renditions <> '[]'::jsonb) AND (stored_at IS NOT NULL)))),
+    CONSTRAINT conversation_tool_images_url_source CHECK ((((status = ANY (ARRAY['stored'::text, 'failed'::text])) AND (source_url IS NULL)) OR ((status = ANY (ARRAY['pending'::text, 'capturing'::text])) AND (source_url IS NOT NULL)))),
+    CONSTRAINT conversation_tool_images_width_check CHECK ((width > 0))
+);
+
+
+--
+-- Name: conversation_turn_heads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.conversation_turn_heads (
+    conversation_id text NOT NULL,
+    turn_id bigint NOT NULL,
+    previous_turn_id bigint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: conversation_turn_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.conversation_turn_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: conversation_turn_leases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.conversation_turn_leases (
+    turn_id bigint NOT NULL,
+    conversation_id text NOT NULL,
+    owner_instance_id text NOT NULL,
+    supersede_after_emission boolean NOT NULL,
+    lease_expires_at timestamp with time zone NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT conversation_turn_leases_owner_instance_id_check CHECK (((length(owner_instance_id) >= 1) AND (length(owner_instance_id) <= 128)))
 );
 
 
@@ -2246,7 +2618,7 @@ CREATE TABLE public.copilot_proposals (
     CONSTRAINT copilot_proposals_message_requires_conversation_check CHECK (((message_id IS NULL) OR (conversation_id IS NOT NULL))),
     CONSTRAINT copilot_proposals_reviewed_requirement_check CHECK (((review_digest IS NULL) OR (confirmation_requirement IS NOT NULL))),
     CONSTRAINT copilot_proposals_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'applied'::text, 'dismissed'::text, 'failed'::text, 'stale'::text]))),
-    CONSTRAINT copilot_proposals_target_type_check CHECK ((target_type = ANY (ARRAY['directive'::text, 'agent'::text, 'agent_setting'::text, 'routine'::text, 'agent_skill'::text, 'context_variable'::text, 'document'::text, 'document_operation'::text, 'ingestion_settings'::text, 'website_crawl'::text, 'workspace_setting'::text, 'agent_publication'::text, 'agent_greeting'::text, 'privacy_setting'::text, 'time_zone_setting'::text])))
+    CONSTRAINT copilot_proposals_target_type_check CHECK ((target_type ~ '^[a-z][a-z0-9_]{0,62}$'::text))
 );
 
 
@@ -2292,6 +2664,62 @@ CREATE TABLE public.directive_states (
 
 
 --
+-- Name: document_images; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.document_images (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    document_id uuid,
+    chunk_id uuid,
+    role text NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    "position" integer NOT NULL,
+    text_offset integer,
+    source_url text NOT NULL,
+    source_etag text,
+    alt text DEFAULT ''::text NOT NULL,
+    caption text,
+    width integer,
+    height integer,
+    sha256 text,
+    renditions jsonb DEFAULT '[]'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    page_number integer,
+    CONSTRAINT document_images_height_check CHECK ((height > 0)),
+    CONSTRAINT document_images_page_number_check CHECK ((page_number > 0)),
+    CONSTRAINT document_images_position_check CHECK (("position" >= 0)),
+    CONSTRAINT document_images_renditions_check CHECK ((jsonb_typeof(renditions) = 'array'::text)),
+    CONSTRAINT document_images_role_check CHECK ((role = ANY (ARRAY['primary'::text, 'inline'::text]))),
+    CONSTRAINT document_images_source_url_check CHECK (((length(source_url) >= 1) AND (length(source_url) <= 2048))),
+    CONSTRAINT document_images_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'stored'::text, 'skipped'::text]))),
+    CONSTRAINT document_images_stored_complete CHECK (((status <> 'stored'::text) OR ((width IS NOT NULL) AND (height IS NOT NULL) AND (sha256 IS NOT NULL) AND (renditions <> '[]'::jsonb)))),
+    CONSTRAINT document_images_text_offset_check CHECK ((text_offset >= 0)),
+    CONSTRAINT document_images_width_check CHECK ((width > 0))
+);
+
+
+--
+-- Name: document_page_readings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.document_page_readings (
+    document_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    page_number integer NOT NULL,
+    input_key text NOT NULL,
+    outcome text NOT NULL,
+    document_revision integer NOT NULL,
+    blocks jsonb DEFAULT '[]'::jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT document_page_readings_input_key_check CHECK ((char_length(input_key) = 64)),
+    CONSTRAINT document_page_readings_outcome_check CHECK ((outcome = ANY (ARRAY['read'::text, 'failed'::text]))),
+    CONSTRAINT document_page_readings_page_number_check CHECK ((page_number > 0))
+);
+
+
+--
 -- Name: document_processing_jobs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2333,7 +2761,10 @@ CREATE TABLE public.document_sources (
     last_sync_status text,
     last_synced_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    recrawl_cadence text DEFAULT 'off'::text NOT NULL,
+    next_recrawl_at timestamp with time zone,
+    CONSTRAINT document_sources_recrawl_cadence_check CHECK ((recrawl_cadence = ANY (ARRAY['off'::text, 'monthly'::text, 'weekly'::text, 'daily'::text])))
 );
 
 
@@ -2384,6 +2815,7 @@ CREATE TABLE public.documents (
     retrieval_enabled boolean DEFAULT true NOT NULL,
     retrieval_expires_at timestamp with time zone,
     enrichment_reply jsonb,
+    page_reading jsonb,
     CONSTRAINT documents_content_size_bytes_check CHECK (((content_size_bytes IS NULL) OR (content_size_bytes >= 0)))
 );
 
@@ -2911,7 +3343,8 @@ CREATE TABLE public.ingestion_settings (
     pending_embedding_model text,
     document_enrichment_enabled boolean DEFAULT false NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
-    manual_document_enrichment_override text DEFAULT 'inherit'::text NOT NULL
+    manual_document_enrichment_override text DEFAULT 'inherit'::text NOT NULL,
+    pdf_page_reading_enabled boolean DEFAULT true NOT NULL
 );
 
 
@@ -2984,7 +3417,7 @@ CREATE TABLE public.legacy_workspace_credential_tombstones (
 
 CREATE TABLE public.mcp_connections (
     id uuid NOT NULL,
-    agent_id uuid NOT NULL,
+    agent_id uuid,
     display_name text NOT NULL,
     server_url text NOT NULL,
     auth_method text NOT NULL,
@@ -2995,6 +3428,7 @@ CREATE TABLE public.mcp_connections (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     oauth_flow_ciphertext text,
+    workspace_id uuid NOT NULL,
     CONSTRAINT mcp_connections_auth_method_check CHECK ((auth_method = ANY (ARRAY['access_token'::text, 'oauth'::text]))),
     CONSTRAINT mcp_connections_status_check CHECK ((status = ANY (ARRAY['unconfigured'::text, 'authorized'::text, 'needs_reauth'::text, 'error'::text])))
 );
@@ -3043,6 +3477,27 @@ CREATE TABLE public.messages (
     CONSTRAINT messages_grounding_complete_check CHECK ((((grounding_verdict IS NULL) AND (grounding_claim_count IS NULL) AND (grounding_sourced_claim_count IS NULL) AND (grounding_unsourced_claim_count IS NULL) AND (grounding_invalid_source_count IS NULL)) OR ((grounding_verdict IS NOT NULL) AND (grounding_claim_count IS NOT NULL) AND (grounding_sourced_claim_count IS NOT NULL) AND (grounding_unsourced_claim_count IS NOT NULL) AND (grounding_invalid_source_count IS NOT NULL)))),
     CONSTRAINT messages_grounding_counts_check CHECK (((grounding_claim_count IS NULL) OR ((grounding_claim_count >= 0) AND (grounding_sourced_claim_count >= 0) AND (grounding_unsourced_claim_count >= 0) AND (grounding_invalid_source_count >= 0) AND ((grounding_sourced_claim_count + grounding_unsourced_claim_count) = grounding_claim_count)))),
     CONSTRAINT messages_grounding_verdict_check CHECK (((grounding_verdict IS NULL) OR (grounding_verdict = ANY (ARRAY['grounded'::text, 'degraded'::text, 'no_support'::text]))))
+);
+
+
+--
+-- Name: notification_deliveries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.notification_deliveries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid,
+    conversation_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    kind text NOT NULL,
+    recipient_email text NOT NULL,
+    outcome text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT notification_deliveries_kind_check CHECK ((kind = ANY (ARRAY['contact_request'::text, 'approval'::text, 'handoff'::text, 'completion'::text]))),
+    CONSTRAINT notification_deliveries_outcome_check CHECK ((outcome = ANY (ARRAY['sent'::text, 'skipped_unconfirmed'::text, 'skipped_revoked'::text, 'skipped_suppressed'::text, 'skipped_cap'::text, 'not_dispatched'::text, 'failed'::text]))),
+    CONSTRAINT notification_deliveries_recipient_email_check CHECK (((recipient_email = lower(btrim(recipient_email))) AND (recipient_email <> ''::text)))
 );
 
 
@@ -3115,6 +3570,7 @@ CREATE TABLE public.notification_recipient_confirmations (
     confirmation_generation integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    undelivered_alert_sent_at timestamp with time zone,
     CONSTRAINT notification_recipient_confirmati_confirmation_generation_check CHECK ((confirmation_generation >= 0)),
     CONSTRAINT notification_recipient_confirmations_check CHECK (((state = 'grandfathered'::text) = (grandfathered_until IS NOT NULL))),
     CONSTRAINT notification_recipient_confirmations_normalized_email_check CHECK (((normalized_email = lower(btrim(normalized_email))) AND (normalized_email <> ''::text))),
@@ -3571,6 +4027,51 @@ CREATE TABLE public.routine_completion_export (
 
 
 --
+-- Name: routine_consent_records; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.routine_consent_records (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid,
+    conversation_id uuid,
+    visitor_id uuid,
+    routine_id text NOT NULL,
+    consent_key text NOT NULL,
+    slot_keys text[] NOT NULL,
+    wording_version_id text NOT NULL,
+    locale text NOT NULL,
+    decision text NOT NULL,
+    method text NOT NULL,
+    defaulted boolean DEFAULT false NOT NULL,
+    channel text,
+    decision_message_id uuid,
+    decided_at timestamp with time zone DEFAULT now() NOT NULL,
+    withdrawn_at timestamp with time zone,
+    withdrawn_by_account_id uuid,
+    withdrawn_by_user_id uuid,
+    CONSTRAINT routine_consent_records_check CHECK (((withdrawn_at IS NULL) OR (decision = 'granted'::text))),
+    CONSTRAINT routine_consent_records_decision_check CHECK ((decision = ANY (ARRAY['granted'::text, 'declined'::text]))),
+    CONSTRAINT routine_consent_records_method_check CHECK ((method = ANY (ARRAY['button'::text, 'reply'::text])))
+);
+
+
+--
+-- Name: routine_consent_wording_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.routine_consent_wording_versions (
+    workspace_id uuid NOT NULL,
+    id text NOT NULL,
+    locale text NOT NULL,
+    body text NOT NULL,
+    agree_label text NOT NULL,
+    decline_label text NOT NULL,
+    first_shown_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: routine_definition; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3595,8 +4096,10 @@ CREATE TABLE public.routine_definition (
     exposure_enabled boolean DEFAULT false NOT NULL,
     exposure_tool_name text,
     exposure_description text,
+    consents jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT routine_definition_activation_reentry_mode_check CHECK ((activation_reentry_mode = ANY (ARRAY['once_per_conversation'::text, 'always'::text, 'semantic'::text]))),
     CONSTRAINT routine_definition_activation_trigger_description_check CHECK ((NULLIF(btrim(activation_trigger_description), ''::text) IS NOT NULL)),
+    CONSTRAINT routine_definition_consents_array_check CHECK ((jsonb_typeof(consents) = 'array'::text)),
     CONSTRAINT routine_definition_name_check CHECK ((NULLIF(btrim(name), ''::text) IS NOT NULL)),
     CONSTRAINT routine_definition_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'superseded'::text, 'archived'::text]))),
     CONSTRAINT routine_definition_version_check CHECK ((version > 0))
@@ -3617,11 +4120,14 @@ CREATE TABLE public.routine_slot (
     ordinal integer NOT NULL,
     mutable boolean DEFAULT false NOT NULL,
     sensitivity text DEFAULT 'normal'::text NOT NULL,
+    save_to_context_variable text,
+    save_to_scope text,
     CONSTRAINT routine_slot_key_check CHECK ((NULLIF(btrim(key), ''::text) IS NOT NULL)),
     CONSTRAINT routine_slot_ordinal_check CHECK ((ordinal >= 0)),
+    CONSTRAINT routine_slot_save_to_check CHECK ((((save_to_context_variable IS NULL) = (save_to_scope IS NULL)) AND ((save_to_scope IS NULL) OR (save_to_scope = ANY (ARRAY['conversation'::text, 'person'::text]))))),
     CONSTRAINT routine_slot_sensitivity_check CHECK ((sensitivity = ANY (ARRAY['normal'::text, 'sensitive'::text]))),
     CONSTRAINT routine_slot_stable_slot_id_check CHECK ((NULLIF(btrim(stable_slot_id), ''::text) IS NOT NULL)),
-    CONSTRAINT routine_slot_type_check CHECK ((type = ANY (ARRAY['text'::text, 'number'::text, 'boolean'::text, 'email'::text, 'date'::text])))
+    CONSTRAINT routine_slot_type_check CHECK ((type = ANY (ARRAY['text'::text, 'number'::text, 'boolean'::text, 'email'::text, 'date'::text, 'item'::text])))
 );
 
 
@@ -4053,6 +4559,50 @@ ALTER SEQUENCE public.vector_index_work_sequence_seq OWNED BY public.vector_inde
 
 
 --
+-- Name: visitor_images; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.visitor_images (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid,
+    owner_kind text NOT NULL,
+    owner_id text NOT NULL,
+    conversation_id uuid,
+    message_id uuid,
+    storage_bucket text NOT NULL,
+    storage_object_path text NOT NULL,
+    storage_generation text,
+    byte_size integer NOT NULL,
+    width integer NOT NULL,
+    height integer NOT NULL,
+    sha256 text NOT NULL,
+    reading_status text DEFAULT 'pending'::text NOT NULL,
+    reading text,
+    claim_id uuid,
+    claimed_at timestamp with time zone,
+    bound_at timestamp with time zone,
+    read_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    test_execution_id uuid,
+    CONSTRAINT visitor_images_byte_size_check CHECK ((byte_size > 0)),
+    CONSTRAINT visitor_images_claim_complete CHECK (((claim_id IS NULL) = (claimed_at IS NULL))),
+    CONSTRAINT visitor_images_height_check CHECK ((height > 0)),
+    CONSTRAINT visitor_images_message_in_conversation CHECK (((message_id IS NULL) OR (conversation_id IS NOT NULL))),
+    CONSTRAINT visitor_images_one_holder CHECK (((test_execution_id IS NULL) OR (conversation_id IS NULL))),
+    CONSTRAINT visitor_images_owner_id_check CHECK (((length(owner_id) >= 1) AND (length(owner_id) <= 200))),
+    CONSTRAINT visitor_images_owner_kind_check CHECK ((owner_kind = ANY (ARRAY['public_session'::text, 'api_credential'::text, 'user'::text, 'connector_conversation'::text]))),
+    CONSTRAINT visitor_images_read_has_reading CHECK (((reading_status = 'read'::text) = (reading IS NOT NULL))),
+    CONSTRAINT visitor_images_reading_check CHECK (((reading IS NULL) OR ((length(reading) >= 1) AND (length(reading) <= 4000)))),
+    CONSTRAINT visitor_images_reading_status_check CHECK ((reading_status = ANY (ARRAY['pending'::text, 'read'::text, 'unread'::text]))),
+    CONSTRAINT visitor_images_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT visitor_images_storage_bucket_check CHECK (((length(storage_bucket) >= 1) AND (length(storage_bucket) <= 255))),
+    CONSTRAINT visitor_images_storage_object_path_check CHECK (((length(storage_object_path) >= 1) AND (length(storage_object_path) <= 1024))),
+    CONSTRAINT visitor_images_width_check CHECK ((width > 0))
+);
+
+
+--
 -- Name: visitors; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4132,9 +4682,13 @@ CREATE TABLE public.voice_sessions (
     vendor_agent_id text,
     vendor_region text,
     vendor_conversation_id text,
+    test_execution_id uuid,
+    started_account_id uuid,
     CONSTRAINT voice_sessions_session_key_check CHECK (((length(session_key) >= 1) AND (length(session_key) <= 256))),
+    CONSTRAINT voice_sessions_started_account_is_test_chat CHECK (((started_account_id IS NULL) OR (test_execution_id IS NOT NULL))),
     CONSTRAINT voice_sessions_started_public_session_id_check CHECK (((started_public_session_id IS NULL) OR ((length(started_public_session_id) >= 1) AND (length(started_public_session_id) <= 256)))),
     CONSTRAINT voice_sessions_started_visitor_key_check CHECK (((started_visitor_key IS NULL) OR ((length(started_visitor_key) >= 1) AND (length(started_visitor_key) <= 256)))),
+    CONSTRAINT voice_sessions_test_chat_session CHECK (((test_execution_id IS NULL) OR ((conversation_id IS NULL) AND (started_public_session_id IS NULL) AND (start_expires_at IS NOT NULL)))),
     CONSTRAINT voice_sessions_vendor_agent_id_check CHECK (((vendor_agent_id IS NULL) OR ((length(vendor_agent_id) >= 1) AND (length(vendor_agent_id) <= 128)))),
     CONSTRAINT voice_sessions_vendor_check CHECK (((length(vendor) >= 1) AND (length(vendor) <= 64))),
     CONSTRAINT voice_sessions_vendor_conversation_has_origin CHECK (((vendor_conversation_id IS NULL) OR ((vendor_region IS NOT NULL) AND (vendor_agent_id IS NOT NULL)))),
@@ -4165,7 +4719,24 @@ CREATE TABLE public.website_crawl_jobs (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     policy_json jsonb DEFAULT '{}'::jsonb NOT NULL,
     checkpoint_json jsonb DEFAULT '{}'::jsonb NOT NULL,
-    resume_requested_at timestamp with time zone
+    resume_requested_at timestamp with time zone,
+    crawl_trigger text DEFAULT 'manual'::text NOT NULL,
+    CONSTRAINT website_crawl_jobs_crawl_trigger_check CHECK ((crawl_trigger = ANY (ARRAY['manual'::text, 'scheduled'::text])))
+);
+
+
+--
+-- Name: website_source_missing_pages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.website_source_missing_pages (
+    document_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    source_id uuid NOT NULL,
+    missing_since timestamp with time zone DEFAULT now() NOT NULL,
+    decision text DEFAULT 'pending'::text NOT NULL,
+    decided_at timestamp with time zone,
+    CONSTRAINT website_source_missing_pages_decision_check CHECK ((decision = ANY (ARRAY['pending'::text, 'kept'::text])))
 );
 
 
@@ -4206,6 +4777,89 @@ CREATE TABLE public.workspace_embedding_transitions (
     CONSTRAINT workspace_embedding_transitions_check2 CHECK ((((status = ANY (ARRAY['cancelled'::text, 'promoted'::text, 'failed'::text])) AND (completed_at IS NOT NULL)) OR (status <> ALL (ARRAY['cancelled'::text, 'promoted'::text, 'failed'::text])))),
     CONSTRAINT workspace_embedding_transitions_generation_check CHECK ((generation >= 1)),
     CONSTRAINT workspace_embedding_transitions_status_check CHECK ((status = ANY (ARRAY['building'::text, 'blocked'::text, 'quarantined'::text, 'cancelled'::text, 'promoted'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: workspace_event_subscriptions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workspace_event_subscriptions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    label text NOT NULL,
+    target_url_ciphertext text NOT NULL,
+    target_url_hash text NOT NULL,
+    target_host text NOT NULL,
+    secret_ciphertext text NOT NULL,
+    event_types text[] NOT NULL,
+    status text DEFAULT 'active'::text NOT NULL,
+    disabled_reason text,
+    disabled_at timestamp with time zone,
+    created_by_kind text NOT NULL,
+    created_by_credential_id uuid,
+    created_by_service_account_id uuid,
+    created_by_user_id uuid,
+    cursor_tx xid8 NOT NULL,
+    cursor_position bigint DEFAULT 0 NOT NULL,
+    last_delivery_at timestamp with time zone,
+    last_delivery_outcome text,
+    last_delivery_status_code smallint,
+    consecutive_failures integer DEFAULT 0 NOT NULL,
+    failing_since timestamp with time zone,
+    next_attempt_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT workspace_event_subscriptions_consecutive_failures_check CHECK ((consecutive_failures >= 0)),
+    CONSTRAINT workspace_event_subscriptions_created_by_kind_check CHECK ((created_by_kind = ANY (ARRAY['service_account'::text, 'personal_token'::text, 'teammate'::text]))),
+    CONSTRAINT workspace_event_subscriptions_disabled_check CHECK ((((status = 'active'::text) AND (disabled_reason IS NULL) AND (disabled_at IS NULL)) OR ((status = 'disabled'::text) AND (disabled_reason IS NOT NULL) AND (disabled_at IS NOT NULL)))),
+    CONSTRAINT workspace_event_subscriptions_disabled_reason_check CHECK ((disabled_reason = ANY (ARRAY['delivery_failing'::text, 'creator_revoked'::text]))),
+    CONSTRAINT workspace_event_subscriptions_event_types_check CHECK (((cardinality(event_types) >= 1) AND (cardinality(event_types) <= 50))),
+    CONSTRAINT workspace_event_subscriptions_label_check CHECK ((label = ANY (ARRAY['zapier'::text, 'n8n'::text, 'custom'::text]))),
+    CONSTRAINT workspace_event_subscriptions_last_delivery_outcome_check CHECK ((last_delivery_outcome = ANY (ARRAY['delivered'::text, 'failed'::text]))),
+    CONSTRAINT workspace_event_subscriptions_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text]))),
+    CONSTRAINT workspace_event_subscriptions_target_host_check CHECK (((length(target_host) >= 1) AND (length(target_host) <= 255))),
+    CONSTRAINT workspace_event_subscriptions_target_url_hash_check CHECK ((target_url_hash ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: workspace_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workspace_events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    "position" bigint NOT NULL,
+    tx_id xid8 DEFAULT pg_current_xact_id() NOT NULL,
+    type text NOT NULL,
+    version smallint NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    idempotency_key text,
+    conversation_id uuid,
+    agent_id uuid,
+    channel text,
+    caller_kind text,
+    visitor_id uuid,
+    data jsonb NOT NULL,
+    CONSTRAINT workspace_events_data_check CHECK ((jsonb_typeof(data) = 'object'::text)),
+    CONSTRAINT workspace_events_idempotency_key_check CHECK (((idempotency_key IS NULL) OR ((length(idempotency_key) >= 1) AND (length(idempotency_key) <= 300)))),
+    CONSTRAINT workspace_events_type_check CHECK ((type ~ '^[a-z_]+\.[a-z_]+$'::text)),
+    CONSTRAINT workspace_events_version_check CHECK ((version > 0))
+);
+
+
+--
+-- Name: workspace_events_position_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.workspace_events ALTER COLUMN "position" ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.workspace_events_position_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -4569,6 +5223,22 @@ ALTER TABLE ONLY public.vector_index_work ALTER COLUMN sequence SET DEFAULT next
 
 
 --
+-- Name: a2a_message_receipts a2a_message_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.a2a_message_receipts
+    ADD CONSTRAINT a2a_message_receipts_pkey PRIMARY KEY (conversation_id, message_digest);
+
+
+--
+-- Name: a2a_tasks a2a_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.a2a_tasks
+    ADD CONSTRAINT a2a_tasks_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: abuse_control_entries abuse_control_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4745,6 +5415,14 @@ ALTER TABLE ONLY public.agent_skills
 
 
 --
+-- Name: agent_starter_pack_applies agent_starter_pack_applies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_starter_pack_applies
+    ADD CONSTRAINT agent_starter_pack_applies_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_test_execution_attempts agent_test_execution_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4865,6 +5543,14 @@ ALTER TABLE ONLY public.answer_coverage_reaction_traces
 
 
 --
+-- Name: api_connections api_connections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_connections
+    ADD CONSTRAINT api_connections_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: api_credential_expiry_warnings api_credential_expiry_warnings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4937,11 +5623,43 @@ ALTER TABLE ONLY public.assistant_answer_triage_transitions
 
 
 --
+-- Name: audience_pulse_shares audience_pulse_shares_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_shares
+    ADD CONSTRAINT audience_pulse_shares_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: audience_pulse_shares audience_pulse_shares_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_shares
+    ADD CONSTRAINT audience_pulse_shares_token_hash_key UNIQUE (token_hash);
+
+
+--
 -- Name: audience_pulse_snapshots audience_pulse_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.audience_pulse_snapshots
     ADD CONSTRAINT audience_pulse_snapshots_pkey PRIMARY KEY (workspace_id);
+
+
+--
+-- Name: audience_pulse_topic_dismissals audience_pulse_topic_dismissals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_topic_dismissals
+    ADD CONSTRAINT audience_pulse_topic_dismissals_pkey PRIMARY KEY (workspace_id, topic_id);
+
+
+--
+-- Name: audience_pulse_topic_drafts audience_pulse_topic_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_topic_drafts
+    ADD CONSTRAINT audience_pulse_topic_drafts_pkey PRIMARY KEY (workspace_id, topic_id, document_id);
 
 
 --
@@ -5449,6 +6167,14 @@ ALTER TABLE ONLY public.connector_whatsapp_contacts
 
 
 --
+-- Name: connector_whatsapp_conversations connector_whatsapp_conversations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.connector_whatsapp_conversations
+    ADD CONSTRAINT connector_whatsapp_conversations_pkey PRIMARY KEY (conversation_id);
+
+
+--
 -- Name: connector_whatsapp_message_log connector_whatsapp_message_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5537,6 +6263,30 @@ ALTER TABLE ONLY public.conversation_summaries
 
 
 --
+-- Name: conversation_tool_images conversation_tool_images_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.conversation_tool_images
+    ADD CONSTRAINT conversation_tool_images_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: conversation_turn_heads conversation_turn_heads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.conversation_turn_heads
+    ADD CONSTRAINT conversation_turn_heads_pkey PRIMARY KEY (conversation_id);
+
+
+--
+-- Name: conversation_turn_leases conversation_turn_leases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.conversation_turn_leases
+    ADD CONSTRAINT conversation_turn_leases_pkey PRIMARY KEY (turn_id);
+
+
+--
 -- Name: conversations conversations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5582,6 +6332,30 @@ ALTER TABLE ONLY public.copilot_replay_evidence
 
 ALTER TABLE ONLY public.directive_states
     ADD CONSTRAINT directive_states_pkey PRIMARY KEY (session_id);
+
+
+--
+-- Name: document_images document_images_document_source_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.document_images
+    ADD CONSTRAINT document_images_document_source_key UNIQUE (document_id, source_url);
+
+
+--
+-- Name: document_images document_images_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.document_images
+    ADD CONSTRAINT document_images_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: document_page_readings document_page_readings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.document_page_readings
+    ADD CONSTRAINT document_page_readings_pkey PRIMARY KEY (document_id, page_number);
 
 
 --
@@ -5846,6 +6620,22 @@ ALTER TABLE ONLY public.message_facets
 
 ALTER TABLE ONLY public.messages
     ADD CONSTRAINT messages_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: notification_deliveries notification_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notification_deliveries
+    ADD CONSTRAINT notification_deliveries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: notification_deliveries notification_deliveries_request_id_recipient_email_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notification_deliveries
+    ADD CONSTRAINT notification_deliveries_request_id_recipient_email_key UNIQUE (request_id, recipient_email);
 
 
 --
@@ -6134,6 +6924,22 @@ ALTER TABLE ONLY public.routine_action_requests
 
 ALTER TABLE ONLY public.routine_completion_export
     ADD CONSTRAINT routine_completion_export_pkey PRIMARY KEY (definition_id);
+
+
+--
+-- Name: routine_consent_records routine_consent_records_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.routine_consent_records
+    ADD CONSTRAINT routine_consent_records_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: routine_consent_wording_versions routine_consent_wording_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.routine_consent_wording_versions
+    ADD CONSTRAINT routine_consent_wording_versions_pkey PRIMARY KEY (workspace_id, id);
 
 
 --
@@ -6433,6 +7239,14 @@ ALTER TABLE ONLY public.vector_index_work
 
 
 --
+-- Name: visitor_images visitor_images_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.visitor_images
+    ADD CONSTRAINT visitor_images_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: visitors visitors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6481,6 +7295,14 @@ ALTER TABLE ONLY public.website_crawl_jobs
 
 
 --
+-- Name: website_source_missing_pages website_source_missing_pages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.website_source_missing_pages
+    ADD CONSTRAINT website_source_missing_pages_pkey PRIMARY KEY (document_id);
+
+
+--
 -- Name: workspace_embedding_profiles workspace_embedding_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6502,6 +7324,22 @@ ALTER TABLE ONLY public.workspace_embedding_transitions
 
 ALTER TABLE ONLY public.workspace_embedding_transitions
     ADD CONSTRAINT workspace_embedding_transitions_workspace_id_id_key UNIQUE (workspace_id, id);
+
+
+--
+-- Name: workspace_event_subscriptions workspace_event_subscriptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_event_subscriptions
+    ADD CONSTRAINT workspace_event_subscriptions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: workspace_events workspace_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_events
+    ADD CONSTRAINT workspace_events_pkey PRIMARY KEY (id);
 
 
 --
@@ -6569,6 +7407,34 @@ ALTER TABLE ONLY public.workspaces
 
 
 --
+-- Name: a2a_message_receipts_expires_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX a2a_message_receipts_expires_at_idx ON public.a2a_message_receipts USING btree (expires_at) WHERE (expires_at IS NOT NULL);
+
+
+--
+-- Name: a2a_tasks_context_expires_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX a2a_tasks_context_expires_at_idx ON public.a2a_tasks USING btree (context_expires_at) WHERE (context_expires_at IS NOT NULL);
+
+
+--
+-- Name: a2a_tasks_conversation_state_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX a2a_tasks_conversation_state_at_idx ON public.a2a_tasks USING btree (conversation_id, state_at DESC, id DESC);
+
+
+--
+-- Name: a2a_tasks_one_open_per_conversation; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX a2a_tasks_one_open_per_conversation ON public.a2a_tasks USING btree (conversation_id) WHERE (state = ANY (ARRAY['submitted'::text, 'working'::text, 'input_required'::text, 'auth_required'::text]));
+
+
+--
 -- Name: agent_bundle_imports_stale_applying_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6594,6 +7460,13 @@ CREATE UNIQUE INDEX agent_revisions_agent_published_version_key ON public.agent_
 --
 
 CREATE UNIQUE INDEX agent_skills_one_default_answer ON public.agent_skills USING btree (agent_id) WHERE (invocation_mode = 'default_answer'::text);
+
+
+--
+-- Name: agent_starter_pack_applies_idempotency_key_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_starter_pack_applies_idempotency_key_key ON public.agent_starter_pack_applies USING btree (workspace_id, agent_id, idempotency_key);
 
 
 --
@@ -6636,6 +7509,48 @@ CREATE INDEX answer_coverage_reaction_traces_assessment_idx ON public.answer_cov
 --
 
 CREATE INDEX approval_resume_effect_decisions_created_at_idx ON public.approval_resume_effect_decisions USING btree (created_at);
+
+
+--
+-- Name: audience_pulse_shares_brand_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audience_pulse_shares_brand_agent_idx ON public.audience_pulse_shares USING btree (brand_agent_id) WHERE (brand_agent_id IS NOT NULL);
+
+
+--
+-- Name: audience_pulse_shares_created_by_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audience_pulse_shares_created_by_idx ON public.audience_pulse_shares USING btree (created_by_user_id) WHERE (created_by_user_id IS NOT NULL);
+
+
+--
+-- Name: audience_pulse_shares_workspace_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audience_pulse_shares_workspace_live_idx ON public.audience_pulse_shares USING btree (workspace_id, created_at DESC) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: audience_pulse_topic_dismissals_user_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audience_pulse_topic_dismissals_user_idx ON public.audience_pulse_topic_dismissals USING btree (dismissed_by_user_id) WHERE (dismissed_by_user_id IS NOT NULL);
+
+
+--
+-- Name: audience_pulse_topic_drafts_document_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audience_pulse_topic_drafts_document_idx ON public.audience_pulse_topic_drafts USING btree (document_id);
+
+
+--
+-- Name: audience_pulse_topic_drafts_user_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audience_pulse_topic_drafts_user_idx ON public.audience_pulse_topic_drafts USING btree (created_by_user_id) WHERE (created_by_user_id IS NOT NULL);
 
 
 --
@@ -7479,6 +8394,48 @@ CREATE INDEX conversation_ownership_workspace_idx ON public.conversation_ownersh
 
 
 --
+-- Name: conversation_tool_images_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX conversation_tool_images_conversation_idx ON public.conversation_tool_images USING btree (conversation_id) WHERE (conversation_id IS NOT NULL);
+
+
+--
+-- Name: conversation_tool_images_message_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX conversation_tool_images_message_idx ON public.conversation_tool_images USING btree (message_id) WHERE (message_id IS NOT NULL);
+
+
+--
+-- Name: conversation_tool_images_unbound_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX conversation_tool_images_unbound_idx ON public.conversation_tool_images USING btree (created_at) WHERE (message_id IS NULL);
+
+
+--
+-- Name: conversation_tool_images_workspace_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX conversation_tool_images_workspace_idx ON public.conversation_tool_images USING btree (workspace_id);
+
+
+--
+-- Name: conversation_turn_leases_conversation_turn_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX conversation_turn_leases_conversation_turn_idx ON public.conversation_turn_leases USING btree (conversation_id, turn_id);
+
+
+--
+-- Name: conversation_turn_leases_lease_expires_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX conversation_turn_leases_lease_expires_at_idx ON public.conversation_turn_leases USING btree (lease_expires_at);
+
+
+--
 -- Name: conversations_workspace_anon_updated_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7574,6 +8531,34 @@ CREATE INDEX copilot_replay_evidence_operator_created_idx ON public.copilot_repl
 --
 
 CREATE INDEX copilot_replay_evidence_operator_mcp_invocation_idx ON public.copilot_replay_evidence USING btree (operator_mcp_invocation_id) WHERE (operator_mcp_invocation_id IS NOT NULL);
+
+
+--
+-- Name: document_images_released_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX document_images_released_idx ON public.document_images USING btree (updated_at) WHERE (document_id IS NULL);
+
+
+--
+-- Name: document_images_stored_inline_chunk_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX document_images_stored_inline_chunk_idx ON public.document_images USING btree (chunk_id) WHERE ((status = 'stored'::text) AND (role = 'inline'::text));
+
+
+--
+-- Name: document_images_stored_primary_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX document_images_stored_primary_idx ON public.document_images USING btree (document_id, "position") WHERE ((status = 'stored'::text) AND (role = 'primary'::text));
+
+
+--
+-- Name: document_images_stored_sha256_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX document_images_stored_sha256_idx ON public.document_images USING btree (workspace_id, role, sha256) INCLUDE (document_id) WHERE ((status = 'stored'::text) AND (document_id IS NOT NULL));
 
 
 --
@@ -8032,6 +9017,13 @@ CREATE INDEX idx_agents_workspace_id ON public.agents USING btree (workspace_id)
 
 
 --
+-- Name: idx_api_connections_workspace_lower_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_api_connections_workspace_lower_name ON public.api_connections USING btree (workspace_id, lower(name));
+
+
+--
 -- Name: idx_api_credentials_expiry_warning_scan; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8123,6 +9115,13 @@ CREATE INDEX idx_connector_sync_state_workspace_id ON public.connector_sync_stat
 
 
 --
+-- Name: idx_connector_whatsapp_conversations_workspace_wa; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_connector_whatsapp_conversations_workspace_wa ON public.connector_whatsapp_conversations USING btree (workspace_id, wa_id);
+
+
+--
 -- Name: idx_connector_whatsapp_message_log_created_at; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8141,6 +9140,20 @@ CREATE INDEX idx_connector_whatsapp_message_log_workspace_wa_created ON public.c
 --
 
 CREATE INDEX idx_context_identity_nonces_workspace_expires ON public.context_identity_nonces USING btree (workspace_id, expires_at);
+
+
+--
+-- Name: idx_context_variable_values_variable_scope_data; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_context_variable_values_variable_scope_data ON public.context_variable_values USING btree (variable_id, scope_type, data) WHERE ((jsonb_typeof(data) = 'string'::text) AND (octet_length((data #>> '{}'::text[])) <= 120));
+
+
+--
+-- Name: idx_context_variable_values_workspace_scope; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_context_variable_values_workspace_scope ON public.context_variable_values USING btree (workspace_id, scope_type, scope_id);
 
 
 --
@@ -8225,6 +9238,13 @@ CREATE UNIQUE INDEX idx_document_processing_jobs_embedding_profile ON public.doc
 --
 
 CREATE UNIQUE INDEX idx_document_processing_jobs_revision_phase ON public.document_processing_jobs USING btree (document_id, document_revision, kind) WHERE (kind <> 'embedding_profile'::text);
+
+
+--
+-- Name: idx_document_sources_due_recrawl; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_document_sources_due_recrawl ON public.document_sources USING btree (next_recrawl_at) WHERE ((kind = 'website'::text) AND (recrawl_cadence <> 'off'::text));
 
 
 --
@@ -8449,6 +9469,13 @@ CREATE INDEX idx_integration_oauth_connections_workspace_provider ON public.inte
 --
 
 CREATE INDEX idx_mcp_connections_agent ON public.mcp_connections USING btree (agent_id);
+
+
+--
+-- Name: idx_mcp_connections_workspace; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_mcp_connections_workspace ON public.mcp_connections USING btree (workspace_id);
 
 
 --
@@ -8781,6 +9808,13 @@ CREATE INDEX idx_website_crawl_jobs_workspace_created ON public.website_crawl_jo
 
 
 --
+-- Name: idx_website_source_missing_pages_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_website_source_missing_pages_source ON public.website_source_missing_pages USING btree (workspace_id, source_id, decision);
+
+
+--
 -- Name: idx_workspace_embedding_profiles_active_space; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8883,6 +9917,27 @@ CREATE INDEX messages_workspace_role_created_id_idx ON public.messages USING btr
 --
 
 CREATE INDEX messages_workspace_skill_turn_idx ON public.messages USING btree (workspace_id, skill_name, skill_outcome, skill_status, created_at DESC);
+
+
+--
+-- Name: notification_deliveries_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX notification_deliveries_agent_idx ON public.notification_deliveries USING btree (agent_id, created_at DESC, id DESC) WHERE (agent_id IS NOT NULL);
+
+
+--
+-- Name: notification_deliveries_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX notification_deliveries_conversation_idx ON public.notification_deliveries USING btree (conversation_id);
+
+
+--
+-- Name: notification_deliveries_workspace_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX notification_deliveries_workspace_idx ON public.notification_deliveries USING btree (workspace_id, created_at DESC, id DESC);
 
 
 --
@@ -9033,6 +10088,55 @@ CREATE UNIQUE INDEX routine_action_requests_idempotency_idx ON public.routine_ac
 
 
 --
+-- Name: routine_consent_records_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX routine_consent_records_agent_idx ON public.routine_consent_records USING btree (agent_id) WHERE (agent_id IS NOT NULL);
+
+
+--
+-- Name: routine_consent_records_decision_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX routine_consent_records_decision_key ON public.routine_consent_records USING btree (conversation_id, routine_id, consent_key, wording_version_id);
+
+
+--
+-- Name: routine_consent_records_message_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX routine_consent_records_message_idx ON public.routine_consent_records USING btree (decision_message_id) WHERE (decision_message_id IS NOT NULL);
+
+
+--
+-- Name: routine_consent_records_retention_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX routine_consent_records_retention_idx ON public.routine_consent_records USING btree (workspace_id, decided_at);
+
+
+--
+-- Name: routine_consent_records_visitor_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX routine_consent_records_visitor_idx ON public.routine_consent_records USING btree (workspace_id, visitor_id) WHERE (visitor_id IS NOT NULL);
+
+
+--
+-- Name: routine_consent_records_wording_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX routine_consent_records_wording_idx ON public.routine_consent_records USING btree (workspace_id, wording_version_id);
+
+
+--
+-- Name: routine_consent_wording_versions_retention_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX routine_consent_wording_versions_retention_idx ON public.routine_consent_wording_versions USING btree (workspace_id, first_shown_at);
+
+
+--
 -- Name: routine_states_active_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9103,6 +10207,48 @@ CREATE INDEX usage_events_message_idx ON public.usage_events USING btree (messag
 
 
 --
+-- Name: visitor_images_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX visitor_images_agent_idx ON public.visitor_images USING btree (agent_id) WHERE (agent_id IS NOT NULL);
+
+
+--
+-- Name: visitor_images_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX visitor_images_conversation_idx ON public.visitor_images USING btree (conversation_id) WHERE (conversation_id IS NOT NULL);
+
+
+--
+-- Name: visitor_images_message_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX visitor_images_message_idx ON public.visitor_images USING btree (message_id) WHERE (message_id IS NOT NULL);
+
+
+--
+-- Name: visitor_images_test_execution_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX visitor_images_test_execution_idx ON public.visitor_images USING btree (test_execution_id) WHERE (test_execution_id IS NOT NULL);
+
+
+--
+-- Name: visitor_images_unbound_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX visitor_images_unbound_idx ON public.visitor_images USING btree (created_at) WHERE ((message_id IS NULL) AND (test_execution_id IS NULL));
+
+
+--
+-- Name: visitor_images_workspace_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX visitor_images_workspace_idx ON public.visitor_images USING btree (workspace_id);
+
+
+--
 -- Name: voice_recording_erasure_items_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9149,6 +10295,62 @@ CREATE INDEX voice_sessions_conversation_id_idx ON public.voice_sessions USING b
 --
 
 CREATE UNIQUE INDEX voice_sessions_vendor_conversation_uniq ON public.voice_sessions USING btree (vendor, vendor_region, vendor_conversation_id) WHERE (vendor_conversation_id IS NOT NULL);
+
+
+--
+-- Name: workspace_event_subscriptions_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workspace_event_subscriptions_due_idx ON public.workspace_event_subscriptions USING btree (next_attempt_at) WHERE (status = 'active'::text);
+
+
+--
+-- Name: workspace_event_subscriptions_target_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX workspace_event_subscriptions_target_idx ON public.workspace_event_subscriptions USING btree (workspace_id, target_url_hash);
+
+
+--
+-- Name: workspace_event_subscriptions_workspace_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workspace_event_subscriptions_workspace_idx ON public.workspace_event_subscriptions USING btree (workspace_id, status);
+
+
+--
+-- Name: workspace_events_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workspace_events_conversation_idx ON public.workspace_events USING btree (conversation_id) WHERE (conversation_id IS NOT NULL);
+
+
+--
+-- Name: workspace_events_idempotency_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX workspace_events_idempotency_idx ON public.workspace_events USING btree (workspace_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
+
+
+--
+-- Name: workspace_events_log_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workspace_events_log_idx ON public.workspace_events USING btree (workspace_id, tx_id, "position");
+
+
+--
+-- Name: workspace_events_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workspace_events_occurred_at_idx ON public.workspace_events USING btree (occurred_at);
+
+
+--
+-- Name: workspace_events_type_log_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workspace_events_type_log_idx ON public.workspace_events USING btree (workspace_id, type, tx_id, "position");
 
 
 --
@@ -10188,6 +11390,13 @@ CREATE TRIGGER trg_agent_skills_target_reference BEFORE INSERT OR UPDATE OF kind
 
 
 --
+-- Name: api_connections trg_api_connections_block_agent_skill_reference; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_api_connections_block_agent_skill_reference BEFORE DELETE ON public.api_connections FOR EACH ROW EXECUTE FUNCTION public.block_agent_skill_api_connection_delete();
+
+
+--
 -- Name: chunks trg_chunks_temporal_dates; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -10209,10 +11418,24 @@ CREATE TRIGGER trg_mcp_connections_block_agent_skill_reference BEFORE DELETE ON 
 
 
 --
+-- Name: mcp_connections trg_mcp_connections_fill_workspace_from_agent; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_mcp_connections_fill_workspace_from_agent BEFORE INSERT ON public.mcp_connections FOR EACH ROW EXECUTE FUNCTION public.fill_mcp_connection_workspace_from_agent();
+
+
+--
 -- Name: routine_completion_export trg_routine_completion_export_destination; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER trg_routine_completion_export_destination BEFORE INSERT OR UPDATE OF definition_id, enabled, destination_ref ON public.routine_completion_export FOR EACH ROW EXECUTE FUNCTION public.enforce_published_routine_completion_export_destination();
+
+
+--
+-- Name: slack_installations trg_slack_installations_block_agent_skill_reference; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_slack_installations_block_agent_skill_reference BEFORE DELETE ON public.slack_installations FOR EACH ROW EXECUTE FUNCTION public.block_agent_skill_slack_installation_delete();
 
 
 --
@@ -10227,6 +11450,38 @@ CREATE TRIGGER trg_workspace_webhook_destinations_block_agent_skill_reference BE
 --
 
 CREATE TRIGGER trg_workspace_webhook_destinations_block_published_reference BEFORE DELETE ON public.workspace_webhook_destinations FOR EACH ROW EXECUTE FUNCTION public.block_webhook_destination_delete_if_published_reference();
+
+
+--
+-- Name: a2a_message_receipts a2a_message_receipts_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.a2a_message_receipts
+    ADD CONSTRAINT a2a_message_receipts_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: a2a_message_receipts a2a_message_receipts_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.a2a_message_receipts
+    ADD CONSTRAINT a2a_message_receipts_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: a2a_tasks a2a_tasks_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.a2a_tasks
+    ADD CONSTRAINT a2a_tasks_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: a2a_tasks a2a_tasks_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.a2a_tasks
+    ADD CONSTRAINT a2a_tasks_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --
@@ -10478,6 +11733,30 @@ ALTER TABLE ONLY public.agent_skills
 
 
 --
+-- Name: agent_starter_pack_applies agent_starter_pack_applies_actor_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_starter_pack_applies
+    ADD CONSTRAINT agent_starter_pack_applies_actor_account_id_fkey FOREIGN KEY (actor_account_id) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_starter_pack_applies agent_starter_pack_applies_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_starter_pack_applies
+    ADD CONSTRAINT agent_starter_pack_applies_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_starter_pack_applies agent_starter_pack_applies_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_starter_pack_applies
+    ADD CONSTRAINT agent_starter_pack_applies_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_test_execution_attempts agent_test_execution_attempts_execution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10678,6 +11957,14 @@ ALTER TABLE ONLY public.answer_coverage_reaction_traces
 
 
 --
+-- Name: api_connections api_connections_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_connections
+    ADD CONSTRAINT api_connections_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: api_credential_expiry_warnings api_credential_expiry_warnings_credential_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10830,11 +12117,91 @@ ALTER TABLE ONLY public.assistant_answer_triage
 
 
 --
+-- Name: audience_pulse_shares audience_pulse_shares_brand_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_shares
+    ADD CONSTRAINT audience_pulse_shares_brand_agent_id_fkey FOREIGN KEY (brand_agent_id) REFERENCES public.agents(id) ON DELETE SET NULL;
+
+
+--
+-- Name: audience_pulse_shares audience_pulse_shares_created_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_shares
+    ADD CONSTRAINT audience_pulse_shares_created_by_user_id_fkey FOREIGN KEY (created_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: audience_pulse_shares audience_pulse_shares_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_shares
+    ADD CONSTRAINT audience_pulse_shares_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: audience_pulse_snapshots audience_pulse_snapshots_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.audience_pulse_snapshots
     ADD CONSTRAINT audience_pulse_snapshots_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: audience_pulse_topic_dismissals audience_pulse_topic_dismissals_dismissed_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_topic_dismissals
+    ADD CONSTRAINT audience_pulse_topic_dismissals_dismissed_by_user_id_fkey FOREIGN KEY (dismissed_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: audience_pulse_topic_dismissals audience_pulse_topic_dismissals_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_topic_dismissals
+    ADD CONSTRAINT audience_pulse_topic_dismissals_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: audience_pulse_topic_dismissals audience_pulse_topic_dismissals_workspace_id_topic_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_topic_dismissals
+    ADD CONSTRAINT audience_pulse_topic_dismissals_workspace_id_topic_id_fkey FOREIGN KEY (workspace_id, topic_id) REFERENCES public.topics(workspace_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: audience_pulse_topic_drafts audience_pulse_topic_drafts_created_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_topic_drafts
+    ADD CONSTRAINT audience_pulse_topic_drafts_created_by_user_id_fkey FOREIGN KEY (created_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: audience_pulse_topic_drafts audience_pulse_topic_drafts_document_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_topic_drafts
+    ADD CONSTRAINT audience_pulse_topic_drafts_document_id_fkey FOREIGN KEY (document_id) REFERENCES public.documents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: audience_pulse_topic_drafts audience_pulse_topic_drafts_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_topic_drafts
+    ADD CONSTRAINT audience_pulse_topic_drafts_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: audience_pulse_topic_drafts audience_pulse_topic_drafts_workspace_id_topic_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audience_pulse_topic_drafts
+    ADD CONSTRAINT audience_pulse_topic_drafts_workspace_id_topic_id_fkey FOREIGN KEY (workspace_id, topic_id) REFERENCES public.topics(workspace_id, id) ON DELETE CASCADE;
 
 
 --
@@ -10942,6 +12309,22 @@ ALTER TABLE ONLY public.connector_whatsapp_contacts
 
 
 --
+-- Name: connector_whatsapp_conversations connector_whatsapp_conversations_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.connector_whatsapp_conversations
+    ADD CONSTRAINT connector_whatsapp_conversations_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: connector_whatsapp_conversations connector_whatsapp_conversations_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.connector_whatsapp_conversations
+    ADD CONSTRAINT connector_whatsapp_conversations_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: connector_whatsapp_message_log connector_whatsapp_message_log_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11035,6 +12418,30 @@ ALTER TABLE ONLY public.conversation_ownership
 
 ALTER TABLE ONLY public.conversation_summaries
     ADD CONSTRAINT conversation_summaries_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: conversation_tool_images conversation_tool_images_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.conversation_tool_images
+    ADD CONSTRAINT conversation_tool_images_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: conversation_tool_images conversation_tool_images_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.conversation_tool_images
+    ADD CONSTRAINT conversation_tool_images_message_id_fkey FOREIGN KEY (message_id) REFERENCES public.messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: conversation_tool_images conversation_tool_images_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.conversation_tool_images
+    ADD CONSTRAINT conversation_tool_images_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --
@@ -11211,6 +12618,22 @@ ALTER TABLE ONLY public.copilot_replay_evidence
 
 ALTER TABLE ONLY public.directive_states
     ADD CONSTRAINT directive_states_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: document_images document_images_document_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.document_images
+    ADD CONSTRAINT document_images_document_id_fkey FOREIGN KEY (document_id) REFERENCES public.documents(id) ON DELETE SET NULL;
+
+
+--
+-- Name: document_page_readings document_page_readings_document_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.document_page_readings
+    ADD CONSTRAINT document_page_readings_document_id_fkey FOREIGN KEY (document_id) REFERENCES public.documents(id) ON DELETE CASCADE;
 
 
 --
@@ -11678,11 +13101,11 @@ ALTER TABLE ONLY public.integration_oauth_connections
 
 
 --
--- Name: mcp_connections mcp_connections_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: mcp_connections mcp_connections_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.mcp_connections
-    ADD CONSTRAINT mcp_connections_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+    ADD CONSTRAINT mcp_connections_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --
@@ -11731,6 +13154,30 @@ ALTER TABLE ONLY public.messages
 
 ALTER TABLE ONLY public.messages
     ADD CONSTRAINT messages_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: notification_deliveries notification_deliveries_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notification_deliveries
+    ADD CONSTRAINT notification_deliveries_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE SET NULL;
+
+
+--
+-- Name: notification_deliveries notification_deliveries_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notification_deliveries
+    ADD CONSTRAINT notification_deliveries_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: notification_deliveries notification_deliveries_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notification_deliveries
+    ADD CONSTRAINT notification_deliveries_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --
@@ -12099,6 +13546,46 @@ ALTER TABLE ONLY public.routine_action_requests
 
 ALTER TABLE ONLY public.routine_completion_export
     ADD CONSTRAINT routine_completion_export_definition_id_fkey FOREIGN KEY (definition_id) REFERENCES public.routine_definition(id) ON DELETE CASCADE;
+
+
+--
+-- Name: routine_consent_records routine_consent_records_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.routine_consent_records
+    ADD CONSTRAINT routine_consent_records_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE SET NULL;
+
+
+--
+-- Name: routine_consent_records routine_consent_records_decision_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.routine_consent_records
+    ADD CONSTRAINT routine_consent_records_decision_message_id_fkey FOREIGN KEY (decision_message_id) REFERENCES public.messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: routine_consent_records routine_consent_records_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.routine_consent_records
+    ADD CONSTRAINT routine_consent_records_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: routine_consent_records routine_consent_records_workspace_id_wording_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.routine_consent_records
+    ADD CONSTRAINT routine_consent_records_workspace_id_wording_version_id_fkey FOREIGN KEY (workspace_id, wording_version_id) REFERENCES public.routine_consent_wording_versions(workspace_id, id);
+
+
+--
+-- Name: routine_consent_wording_versions routine_consent_wording_versions_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.routine_consent_wording_versions
+    ADD CONSTRAINT routine_consent_wording_versions_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --
@@ -12502,6 +13989,46 @@ ALTER TABLE ONLY public.vector_index_work
 
 
 --
+-- Name: visitor_images visitor_images_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.visitor_images
+    ADD CONSTRAINT visitor_images_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE SET NULL;
+
+
+--
+-- Name: visitor_images visitor_images_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.visitor_images
+    ADD CONSTRAINT visitor_images_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: visitor_images visitor_images_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.visitor_images
+    ADD CONSTRAINT visitor_images_message_id_fkey FOREIGN KEY (message_id) REFERENCES public.messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: visitor_images visitor_images_test_execution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.visitor_images
+    ADD CONSTRAINT visitor_images_test_execution_id_fkey FOREIGN KEY (test_execution_id) REFERENCES public.agent_test_executions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: visitor_images visitor_images_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.visitor_images
+    ADD CONSTRAINT visitor_images_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: visitors visitors_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -12566,6 +14093,30 @@ ALTER TABLE ONLY public.website_crawl_jobs
 
 
 --
+-- Name: website_source_missing_pages website_source_missing_pages_document_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.website_source_missing_pages
+    ADD CONSTRAINT website_source_missing_pages_document_id_fkey FOREIGN KEY (document_id) REFERENCES public.documents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: website_source_missing_pages website_source_missing_pages_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.website_source_missing_pages
+    ADD CONSTRAINT website_source_missing_pages_source_id_fkey FOREIGN KEY (source_id) REFERENCES public.document_sources(id) ON DELETE CASCADE;
+
+
+--
+-- Name: website_source_missing_pages website_source_missing_pages_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.website_source_missing_pages
+    ADD CONSTRAINT website_source_missing_pages_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: workspace_embedding_profiles workspace_embedding_profiles_active_embedding_space_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -12611,6 +14162,54 @@ ALTER TABLE ONLY public.workspace_embedding_transitions
 
 ALTER TABLE ONLY public.workspace_embedding_transitions
     ADD CONSTRAINT workspace_embedding_transitions_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workspace_event_subscriptions workspace_event_subscriptions_created_by_credential_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_event_subscriptions
+    ADD CONSTRAINT workspace_event_subscriptions_created_by_credential_id_fkey FOREIGN KEY (created_by_credential_id) REFERENCES public.api_credentials(id) ON DELETE SET NULL;
+
+
+--
+-- Name: workspace_event_subscriptions workspace_event_subscriptions_created_by_service_account_i_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_event_subscriptions
+    ADD CONSTRAINT workspace_event_subscriptions_created_by_service_account_i_fkey FOREIGN KEY (created_by_service_account_id) REFERENCES public.workspace_service_accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: workspace_event_subscriptions workspace_event_subscriptions_created_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_event_subscriptions
+    ADD CONSTRAINT workspace_event_subscriptions_created_by_user_id_fkey FOREIGN KEY (created_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: workspace_event_subscriptions workspace_event_subscriptions_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_event_subscriptions
+    ADD CONSTRAINT workspace_event_subscriptions_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workspace_events workspace_events_workspace_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_events
+    ADD CONSTRAINT workspace_events_workspace_id_conversation_id_fkey FOREIGN KEY (workspace_id, conversation_id) REFERENCES public.conversations(workspace_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: workspace_events workspace_events_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_events
+    ADD CONSTRAINT workspace_events_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

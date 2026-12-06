@@ -56,6 +56,8 @@ module "radioso" {
   db_deletion_protection            = true
   db_point_in_time_recovery_enabled = var.db_point_in_time_recovery_enabled
   db_require_encrypted_connections  = var.db_require_encrypted_connections
+  db_support_access_enabled         = var.db_support_access_enabled
+  db_maintenance_window             = { day = 7, hour = 2 } # Sunday 03:00 CET in europe-west1
 
   secret_replication_locations = [var.region]
 
@@ -64,6 +66,7 @@ module "radioso" {
   worker_task_max_dispatches_per_second     = var.worker_task_max_dispatches_per_second
   worker_task_max_concurrent_dispatches     = var.worker_task_max_concurrent_dispatches
   document_processing_job_lease_ms          = var.document_processing_job_lease_ms
+  document_worker_memory                    = var.document_worker_memory
   website_crawl_job_lease_ms                = var.website_crawl_job_lease_ms
   document_worker_recovery_schedule         = var.document_worker_recovery_schedule
   crawler_worker_recovery_schedule          = var.crawler_worker_recovery_schedule

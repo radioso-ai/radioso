@@ -10,6 +10,7 @@ import {
   type RoutineDefinitionDraftInput,
   type RoutineDefinitionRepositoryPort,
   type RoutineDefinitionWriteGuard,
+  routineMatchesDraft,
 } from "../../src/modules/routines/public.js";
 import type { SkillAuthoringCatalog, SkillAuthoringDescriptor } from "../../src/modules/skills/public.js";
 import type { AgentContextVariableEnablement, ContextVariable } from "../../src/modules/context-variables/public.js";
@@ -36,6 +37,8 @@ class FakeRoutineDefinitionRepository implements RoutineDefinitionRepositoryPort
   readonly items = new Map<string, RoutineDefinition>();
   createDraftError: Error | undefined = undefined;
   updateDraftError: Error | undefined = undefined;
+  /** Mirrors the real repository, which writes nothing for a save that restates the stored routine. */
+  skipsEqualWrites = false;
 
   /** One row per lineage — its highest version — mirroring the SQL repository's read surface. */
   private canonical(inputAgentId: string): RoutineDefinition[] {
@@ -149,7 +152,10 @@ class FakeRoutineDefinitionRepository implements RoutineDefinitionRepositoryPort
     return this.createDraft(inputAgentId, input);
   }
   updateDraftWithAgentDraft(_workspaceId: string, inputAgentId: string, id: string, input: RoutineDefinitionDraftInput, options?: RoutineDefinitionWriteGuard) {
-    return this.updateDraft(inputAgentId, id, input, options);
+    const existing = this.items.get(id);
+    const guardMatches = options?.expectedUpdatedAt === undefined || existing?.updatedAt.getTime() === options.expectedUpdatedAt.getTime();
+    if (this.skipsEqualWrites && existing && guardMatches && routineMatchesDraft(existing, input)) return Promise.resolve({ routine: existing, changed: false });
+    return this.updateDraft(inputAgentId, id, input, options).then((routine) => ({ routine, changed: true }));
   }
   deleteDraftWithAgentDraft(_workspaceId: string, inputAgentId: string, id: string, options?: RoutineDefinitionWriteGuard) {
     return this.deleteDraft(inputAgentId, id, options);
@@ -310,6 +316,7 @@ const skillDescriptor = (skillName: string): SkillAuthoringDescriptor => ({
     status: "completed",
   }],
   hasDataOutputs: false,
+  outputs: [],
 });
 
 const contextVariable = (name: string, valueType: ContextVariable["valueType"]): ContextVariable => ({
@@ -318,6 +325,7 @@ const contextVariable = (name: string, valueType: ContextVariable["valueType"]):
   name,
   description: null,
   valueType,
+  options: null,
   trustTier: "unverified",
   sensitivity: "normal",
   defaultSurfacing: "on_reference",
@@ -355,6 +363,7 @@ const createService = (options: {
   triggerEmbeddingService?: ConstructorParameters<typeof RoutineDefinitionService>[0]["triggerEmbeddingService"];
   auditService?: ConstructorParameters<typeof RoutineDefinitionService>[0]["auditService"];
   logger?: ConstructorParameters<typeof RoutineDefinitionService>[0]["logger"];
+  agentDefaultLocale?: string;
 } = {}) => {
   const repository = new FakeRoutineDefinitionRepository();
   const auditService = options.auditService ?? { record: vi.fn().mockResolvedValue(undefined) };
@@ -364,7 +373,7 @@ const createService = (options: {
     agentRepository: {
       async findByIdAndWorkspaceId(inputAgentId, inputWorkspaceId) {
         return inputAgentId === agentId && inputWorkspaceId === workspaceId
-          ? { id: agentId }
+          ? { assistantDefaultLocale: options.agentDefaultLocale ?? null }
           : null;
       },
     },
@@ -683,6 +692,35 @@ describe("RoutineDefinitionService", () => {
     }));
   });
 
+  it("neither audits nor re-embeds a save that restates the stored routine (#1819)", async () => {
+    const persistPublished = vi.fn().mockResolvedValue(undefined);
+    const { auditService, repository, service } = createService({ triggerEmbeddingService: { persistPublished } });
+    repository.skipsEqualWrites = true;
+    const created = await service.createDraft(workspaceId, agentId, validDraft());
+    persistPublished.mockClear();
+    vi.mocked(auditService.record).mockClear();
+
+    const saved = await service.updateDraft(workspaceId, agentId, created.routine.id, validDraft());
+
+    expect(saved.routine.updatedAt).toEqual(created.routine.updatedAt);
+    expect(persistPublished).not.toHaveBeenCalled();
+    expect(auditService.record).not.toHaveBeenCalled();
+  });
+
+  it("audits an externally committed routine as an update by default, and as a create when the caller created it", async () => {
+    const { auditService, service } = createService();
+    const { routine } = await service.createDraft(workspaceId, agentId, validDraft());
+    vi.mocked(auditService.record).mockClear();
+
+    await service.completeExternalDraftMutation(workspaceId, agentId, routine);
+    await service.completeExternalDraftMutation(workspaceId, agentId, routine, "create");
+
+    expect(vi.mocked(auditService.record).mock.calls.map(([event]) => event.eventType)).toEqual([
+      "routine_definition.update",
+      "routine_definition.create",
+    ]);
+  });
+
   it("emits create and update audit events carrying the routine's authoring identity", async () => {
     const { auditService, service } = createService();
     const created = await service.createDraft(workspaceId, agentId, validDraft());
@@ -742,6 +780,65 @@ describe("RoutineDefinitionService", () => {
     expect(calls.at(-1)?.[0].metadata).toMatchObject({ exposureEnabled: false, exposureToolName: "start_return" });
   });
 
+  it("persists consents, keeps them through an edit that omits them, and checks their wording against the agent's language", async () => {
+    const { service } = createService({ agentDefaultLocale: "de" });
+    const sensitiveDraft = (): RoutineDefinitionDraftInput => ({
+      ...validDraft(),
+      slots: [{ ...validDraft().slots[0], sensitivity: "sensitive" }],
+    });
+    const consents = [{
+      key: "topic_consent",
+      slotKeys: ["topic"],
+      variants: [{ locale: "en", body: "We ask about your topic to route it.", agreeLabel: "Agree", declineLabel: "Decline" }],
+      onDecline: "handoff" as const,
+    }];
+
+    const created = await service.createDraft(workspaceId, agentId, { ...sensitiveDraft(), consents });
+    expect(created.routine.consents).toEqual(consents);
+    expect(created.validation.diagnostics).toEqual([expect.objectContaining({ code: "consent_missing_default_variant", location: "consent:topic_consent.variants" })]);
+
+    const renamed = await service.updateDraft(workspaceId, agentId, created.routine.id, { ...sensitiveDraft(), name: "support-intake-v2" });
+    expect(renamed.routine.consents).toEqual(consents);
+
+    const validation = await service.validate(workspaceId, agentId, { id: created.routine.id });
+    expect(validation.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["consent_missing_default_variant"]);
+    const served = await service.validateManyForServing(workspaceId, [renamed.routine]);
+    expect(served.get(renamed.routine.id)?.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["consent_missing_default_variant"]);
+
+    const cleared = await service.updateDraft(workspaceId, agentId, created.routine.id, { ...sensitiveDraft(), consents: [] });
+    expect(cleared.routine.consents ?? []).toEqual([]);
+  });
+
+  it("names a sensitive field no consent covers on save, validate and serving validation, without refusing the save (#1544)", async () => {
+    const { service } = createService({ agentDefaultLocale: "en" });
+    const created = await service.createDraft(workspaceId, agentId, {
+      ...validDraft(),
+      slots: [{ ...validDraft().slots[0], sensitivity: "sensitive" }],
+    });
+
+    expect(created.routine.slots[0]?.sensitivity).toBe("sensitive");
+    expect(created.validation.diagnostics).toEqual([expect.objectContaining({ code: "sensitive_slot_without_consent", location: "slot:topic" })]);
+    const validation = await service.validate(workspaceId, agentId, { id: created.routine.id });
+    expect(validation.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["sensitive_slot_without_consent"]);
+    const served = await service.validateManyForServing(workspaceId, [created.routine]);
+    expect(served.get(created.routine.id)?.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["sensitive_slot_without_consent"]);
+  });
+
+  it("checks consent wording against English when the agent has no default language", async () => {
+    const { service } = createService();
+    const created = await service.createDraft(workspaceId, agentId, {
+      ...validDraft(),
+      slots: [{ ...validDraft().slots[0], sensitivity: "sensitive" }],
+      consents: [{
+        key: "topic_consent",
+        slotKeys: ["topic"],
+        variants: [{ locale: "en", body: "We ask about your topic to route it.", agreeLabel: "Agree", declineLabel: "Decline" }],
+        onDecline: "continue",
+      }],
+    });
+    expect(created.validation).toEqual({ ok: true, diagnostics: [] });
+  });
+
   it("reports an invalid tool name as a diagnostic on a saved draft rather than refusing the save", async () => {
     const { service } = createService();
     const created = await service.createDraft(workspaceId, agentId, {
@@ -786,6 +883,24 @@ describe("RoutineDefinitionService", () => {
     expect(validation).toMatchObject({ ok: true, diagnostics: [] });
   });
 
+  // The advisories read the agent's catalog once: each skill's input keys, and which skills only
+  // read the agent's documents, so a finish past a search is named as telling no one (#1820).
+  it("gives the advisories each skill's input keys and the skills that only read the agent's documents", async () => {
+    const catalog = {
+      listForAgent: vi.fn(async (): Promise<SkillAuthoringDescriptor[]> => [
+        { ...skillDescriptor("search_listings"), category: "retrieval", inputs: [{ key: "query", type: "text", required: false }] },
+        skillDescriptor("create_ticket"),
+      ]),
+      getForAgent: vi.fn(),
+    };
+    const { service } = createService({ skillAuthoringCatalog: catalog });
+
+    expect(await service.advisoryCatalog(workspaceId, agentId)).toEqual({
+      skillInputKeys: { search_listings: ["query"], create_ticket: [] },
+      retrievalSkillNames: ["search_listings"],
+    });
+  });
+
   it("reports a tool step that references a skill outside the agent catalog", async () => {
     const catalog = {
       listForAgent: vi.fn(async () => [skillDescriptor("billing.lookup")]),
@@ -804,6 +919,24 @@ describe("RoutineDefinitionService", () => {
       })],
     });
     expect(catalog.listForAgent).toHaveBeenCalledWith({ workspaceId, agentId });
+  });
+
+  it("returns the serving verdict from a save, changed or not, so it matches what validate says (#1819)", async () => {
+    const { repository, service } = createService({
+      skillAuthoringCatalog: {
+        listForAgent: vi.fn(async () => [skillDescriptor("billing.lookup")]),
+        getForAgent: vi.fn(),
+      },
+    });
+    repository.skipsEqualWrites = true;
+    const created = await service.createDraft(workspaceId, agentId, toolDraft());
+    const unknownSkill = expect.objectContaining({ code: "unknown_skill", location: "step:step_lookup" });
+
+    const unchanged = await service.updateDraft(workspaceId, agentId, created.routine.id, toolDraft());
+    const changed = await service.updateDraft(workspaceId, agentId, created.routine.id, { ...toolDraft(), name: "renamed-lookup" });
+
+    expect(unchanged.validation).toMatchObject({ ok: false, diagnostics: [unknownSkill] });
+    expect(changed.validation).toMatchObject({ ok: false, diagnostics: [unknownSkill] });
   });
 
   it("accepts a tool step whose skill is runtime-resolvable but not in the catalog (webhook/customer-email)", async () => {

@@ -1,7 +1,7 @@
 ---
 title: "Assistant Turn Spine"
 description: "Core structure of the assistant conversation loop covering phases of gathering, selecting, dispatching skills, composing replies, routing, and the live, safe-test, and review execution modes."
-last_updated: 2026-10-13
+last_updated: 2026-11-30
 ---
 
 # Assistant Turn Spine
@@ -127,6 +127,41 @@ returned by a model are ignored. Retrieval evidence determines whether the
 assistant has support. Retrieval query rewrite runs only after a turn has been
 routed to retrieval.
 
+A question about the agent itself (its name, its role, or what it can do) is a
+direct turn marked `isIdentityQuestion`. A question about the product or company
+the agent represents is a retrieval turn even when the agent is named after it,
+and so is a request phrased as whether the agent can do something; routine
+ranking is independent of the route, so such a request still starts its routine.
+A pronoun such as "it" means the product only when the message or an earlier turn
+names it; otherwise a question about what "it" can do is about the agent.
+The planner writes its plan in schema order with no hidden reasoning, so the schema
+puts `intentTopic` and `isIdentityQuestion` before `route`: the plan says what the turn
+is about, and whether that is the agent, before it commits the route. On an agent
+called Acme Assistant, "Can Acme take actions?" then routes to retrieval.
+The direct reply to an identity question reads what the agent can do through
+`PreparedSession.agentCapabilities` (`chat/services/agentCapabilities.ts`), a handle
+the turn assembly sets where it selects the turn's skills and that reads nothing
+until that reply asks. It holds whether the agent answers from documents, each
+routine the conversation could start, by authored name and trigger, and the
+condition of each directive whose skill binding the turn could run. The routines
+come from `ChatRoutineProvider.describeStartable`: the routines module takes the
+effective registrations `forTurn` activates through (the release's, the workbench
+preview's, and the built-in ones) and narrows them with
+`startableRoutineRegistrations`, the eligibility and completed-routine filter the
+routine registry ranks after, given the turn and the routines the conversation's
+store has completed. A built-in routine whose name is an identifier carries a
+capability label for this list (`withCapabilityLabel`): the contact routine reads
+as "Contact a person" here, while activation ranks and offers it as
+`contact.request`. The skills come from `runnableSkillDirectives`, which applies
+the binding resolver's rules to the same skill availability the turn's selector
+resolves bindings against, kept to the directives the directive runtime grants
+(`grantedDirectives`, the required-capability check steering applies to every
+match). A directive that applies on every turn carries no condition
+and stays out, and so does every skill name. At most eight routines and eight
+skills reach the reply, each cut to 160 characters, and the reply describes them
+without quoting. When the routines cannot be read, the reply gets no capability
+list and states no limit, and the turn logs `agent_capabilities_unavailable`.
+
 Response language is detected once per turn from the latest user message and
 recent history. Chat starts that detector as soon as the user message is
 persisted, then uses the result for routine replies, direct replies, and grounded
@@ -181,8 +216,20 @@ behavior. A turn bypasses planning entirely
 (no planner call) when a routine is active or parked, when a pending
 clarification or decision resolves this turn, when a routine
 explicitly claims the turn (including completed-routine correction or semantic
-reentry), or when candidate counts or the estimated prompt
-exceed the `turnPlanning` bounds in `behaviorConfig.ts`. A planner timeout,
+reentry), or when candidate counts or the turn's estimated content
+exceed the `turnPlanning` bounds in `behaviorConfig.ts`. The content budget,
+`maxEstimatedContentTokens` (2,000), counts the operator's, the agent's, and the
+conversation's own words in the planner prompt: the latest question, each message of the
+history tail, the summary, rewrite guidance the operator wrote, the routine and directive
+candidates, the visitor context, and the quick reply's standing instructions
+(`estimateTurnPlanningContentTokens` in `turnPlanService.ts`). It guards the fused
+planner's accuracy, one call at reasoning effort `none` making every decision the staged
+path splits across four, and sits at the largest eval turn plus margin. The planner's own
+rules, frames, and default rewrite guidance are left out, so the room an agent and its
+conversation get stays the same as those rules change. Their size is ratcheted instead:
+`tests/unit/turn-plan-prompt-budget.test.ts` renders every section at the candidate
+bounds and fails when the rules pass a committed ceiling, which a change that grows them
+raises with a live eval run behind it. A planner timeout,
 malformed output, or an unknown routine or directive id fails the whole plan,
 and every consumer falls back to its staged call — planner failure never drops a
 routine or directive behavior, and planner routing is never mixed with staged
@@ -212,7 +259,8 @@ model call. The plan's last three fields are `requestPresent`, `openQuestion`, a
 asks about, anything beyond the greeting, thanks, farewell, or acknowledgement
 itself, so "Good morning! I'd like to cancel my subscription." is a request.
 `openQuestion` is true when the agent's latest message asked the visitor to choose,
-confirm, or provide something, or offered options, so a bare "ok" after "the Pro
+confirm, or provide something, offered options, or offered to do something specific for
+them beyond a generic invitation to ask more, so a bare "ok" after "the Pro
 plan or the Team plan?" is an answer to that question rather than the end of the
 exchange. The prompt
 (`backend/prompts/chat/turn-planning-quick-reply.md`) allows a kind other than
@@ -235,9 +283,14 @@ and the block says they govern only the quickReply text, never the route, rewrit
 response language, routine rankings, or directive classifications. A standing
 instruction is operator-authored truth: when one names the languages the agent
 answers in, a quick reply may say so, and nothing beyond it. When the standing
-instructions alone would push the planner prompt over `maxEstimatedPromptTokens`,
-the turn plans without them and the lane is off for that turn; the coordinator logs
-`chat.turn_planning.quick_reply_lane_off` at debug with the agent id.
+instructions alone would push the turn's content over `maxEstimatedContentTokens`
+(below), the turn plans without them and the lane is off for that turn; the coordinator
+logs `chat.turn_planning.quick_reply_lane_off` at info with the agent id, the
+conversation id, and the turn's content estimate (`budgetEstimate`). Every turn that
+reaches the budget also records the lane, `on`, `off_content_budget`, or `disabled`, as
+`quickReplyLane` with `budgetEstimate` on the `chat.turn_planning.outcome` line and as
+the `chat.turn_planning.quick_reply_lane` and `chat.turn_planning.budget_estimate` span
+attributes.
 
 `requestPresent`, `openQuestion`, and `quickReply` are the one part of the plan outside
 all-or-nothing parsing. A missing or non-boolean `requestPresent` or `openQuestion`,
@@ -333,7 +386,16 @@ model calls contribute to total model time but count once at that point in the
 serial-depth calculation. Synthesized legacy envelopes do not receive this
 summary because they did not capture the required call data. The workbench and
 activity turn inspector show the summary and the per-stage timing and usage
-fields for current envelopes.
+fields for current envelopes. A replayed turn (Test Chat, eval replay) collects
+its model calls the same way a live turn does, so its summary counts and times
+them too.
+
+The summary's `answerCoverageAvailability` is the availability of the turn's
+coverage verdict: the `answer_coverage_head` stage's when the turn reported one,
+`not_recorded` when it measured none, as on a routine step or a direct reply.
+A turn inspector with no stored assessment for the turn reads its coverage from
+this field, and treats a summary without it as a turn recorded before the
+summary carried it.
 
 ## Skills are dispatched, not called
 

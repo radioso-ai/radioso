@@ -14,6 +14,7 @@ import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/utils'
 
 import { CodeBlock } from './code-block'
+import { remarkKeepLineBreaks } from './remark-keep-line-breaks'
 
 const SAFE_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 
@@ -40,9 +41,13 @@ export const isSafeHref = (href?: string): href is string => {
 // Answers often carry several links in one paragraph, so a full-strength rule
 // under each one stripes the text. A hairline at 30% of the link colour keeps
 // the underline as a non-colour affordance (WCAG 1.4.1) without the weight, and
-// hover restores it to full strength.
-export const MESSAGE_LINK_CLASS =
-  'text-[var(--message-link-fg,var(--color-primary))] underline decoration-current/30 decoration-1 underline-offset-2 transition-colors hover:text-[var(--message-link-hover-fg,var(--color-primary))] hover:decoration-current'
+// hover restores it to full strength. On its own it keeps the surrounding text
+// colour, as a visitor's URL in their own brand-coloured bubble does.
+export const LINK_UNDERLINE_CLASS =
+  'underline decoration-current/30 decoration-1 underline-offset-2 transition-colors hover:decoration-current'
+
+// `text-link` reads `--link` where the link sits, so a themed answer sets it once.
+const MESSAGE_LINK_CLASS = `text-link ${LINK_UNDERLINE_CLASS}`
 
 const SAFE_IMAGE_PROTOCOLS = new Set(['http:', 'https:'])
 
@@ -113,13 +118,19 @@ const nodeEndsAtContentEnd = (
   return false
 }
 
+// Inline elements never draw the trailing content themselves, so a list item whose
+// text ends in a link or emphasis still has to draw it.
+const INLINE_TAG_NAMES = new Set(['a', 'br', 'code', 'del', 'em', 'img', 'input', 'span', 'strong', 'sub', 'sup'])
+
 const hasChildEndingAtContentEnd = (
   node: HastElement | undefined,
   content: string,
   contentEndOffset: number,
 ) =>
   node?.children.some((child) =>
-    child.type === 'element' && nodeEndsAtContentEnd(child, content, contentEndOffset),
+    child.type === 'element'
+      && !INLINE_TAG_NAMES.has(child.tagName)
+      && nodeEndsAtContentEnd(child, content, contentEndOffset),
   ) ?? false
 
 // Per-render inputs the overrides need. They flow through context rather than
@@ -191,7 +202,7 @@ const MarkdownLink = ({
   )
 }
 
-export type MarkdownVariant = 'chat' | 'document'
+type MarkdownVariant = 'chat' | 'document'
 
 type PreProps = ComponentPropsWithoutRef<'pre'> & ExtraProps
 
@@ -402,11 +413,13 @@ const createComponents = (
 }
 
 const REMARK_PLUGINS = [remarkGfm]
+const REMARK_PLUGINS_KEEPING_LINES = [remarkGfm, remarkKeepLineBreaks]
 
 export function MarkdownContent({
   content,
   variant = 'chat',
   inline = false,
+  keepLineBreaks = false,
   trailingInlineContent = null,
   onLinkClick,
   transformLinkHref,
@@ -414,6 +427,8 @@ export function MarkdownContent({
   content: string
   variant?: MarkdownVariant
   inline?: boolean
+  /** Shows a single newline in a paragraph as a line break, for text laid out line by line. */
+  keepLineBreaks?: boolean
   trailingInlineContent?: ReactNode
   onLinkClick?: (href: string) => void
   transformLinkHref?: (href: string) => string
@@ -442,7 +457,7 @@ export function MarkdownContent({
   )
   return (
     <MarkdownDynamicsContext.Provider value={dynamics}>
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+      <ReactMarkdown remarkPlugins={keepLineBreaks ? REMARK_PLUGINS_KEEPING_LINES : REMARK_PLUGINS} components={components}>
         {content}
       </ReactMarkdown>
     </MarkdownDynamicsContext.Provider>

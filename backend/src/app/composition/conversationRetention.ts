@@ -1,10 +1,16 @@
 import type { Kysely } from "kysely";
 
 import { AuditEventRetention } from "../../db/repositories/auditEventRepository.js";
+import { BackgroundJobRepository } from "../../db/repositories/backgroundJobRepository.js";
 import { ConversationSummaryRetention } from "../../db/repositories/conversationSummaryRepository.js";
+import { ConsentRecordRetention, ConsentWordingVersionRetention } from "../../db/repositories/routineConsentRepository.js";
 import { RoutineStateRetention } from "../../db/repositories/routineStateRepository.js";
 import { WorkspacePrivacySettingsRepository } from "../../db/repositories/workspacePrivacySettingsRepository.js";
+import { WorkspaceEventLogRetention } from "../../db/repositories/workspaceEventLogRepository.js";
+import { A2aMessageReceiptRetention, A2aTaskRetention } from "../../modules/a2a/public.js";
 import { EmailRawMimeRetention } from "../../modules/emailChannel/public.js";
+import { UnboundToolImageRetention } from "../../modules/toolImages/composition.js";
+import { UnboundVisitorImageRetention } from "../../modules/visitorImages/composition.js";
 import {
   ConversationRetentionSweep,
   type ConversationRetentionBudget,
@@ -29,7 +35,19 @@ const defaultConversationDataRetentionRules = (
 ): readonly ConversationDataRetentionRuleBinding[] => [
   (db) => new ConversationSummaryRetention(db),
   (db) => new RoutineStateRetention(db),
+  // Consent proof follows the workspace's own window from its decision; a wording goes once no
+  // record names it, so records come first.
+  (db) => new ConsentRecordRetention(db),
+  (db) => new ConsentWordingVersionRetention(db),
   (db) => new EmailRawMimeRetention(db),
+  (db) => new A2aTaskRetention(db),
+  (db) => new A2aMessageReceiptRetention(db),
+  // Photos no message carries, 24 hours after upload; their objects go to the deletion job.
+  (db) => new UnboundVisitorImageRetention(db, (trx) => new BackgroundJobRepository(trx)),
+  // Pictures a skill's cards showed that no message carries, a day after they were written.
+  (db) => new UnboundToolImageRetention(db, (trx) => new BackgroundJobRepository(trx)),
+  // The workspace event log's 30 days, across every workspace; an event goes sooner with its conversation.
+  (db) => new WorkspaceEventLogRetention(db),
   (db) => new AuditEventRetention(db, audit),
 ];
 

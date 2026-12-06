@@ -33,3 +33,12 @@ export {
   CQ_WORKSPACE_ID,
 } from "./agent.js";
 export { conversationQualityCases } from "./cases.js";
+export {
+  GUEST_HOUSE_DOC_ID,
+  HARBOUR_FERRY_DOC_ID,
+  HIKING_BOOK_DOC_IDS,
+  replyBlockImages,
+  replyBlocksCapabilities,
+  RETURNS_POLICY_DOC_ID,
+  type ReplyBlockFixtureImage,
+} from "./replyBlockCases.js";

@@ -31,4 +31,4 @@ export {
   EmailSkillExecutor,
 } from "./executor/emailSkillExecutor.js";
 export { CustomerEmailDeliveryService } from "./services/customerEmailDeliveryService.js";
-export { CustomerEmailRoutineSkillResolver } from "./routineSkillResolver.js";
+export { CustomerEmailRoutineSkillResolver, customerEmailSkillRuntime } from "./routineSkillResolver.js";

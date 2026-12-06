@@ -15,8 +15,10 @@
     }
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "exceljs": "^4.4.0",
     "mammoth": "^1.11.0",
-    "pdf-parse": "^1.1.1"
+    "pdf-parse": "^1.1.1",
+    "pdfjs-dist": "^6.5.438"
   }
 }

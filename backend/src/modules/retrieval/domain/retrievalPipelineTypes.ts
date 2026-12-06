@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { ResolvedSkillRun, SkillDiagnostic } from "../../skills/public.js";
 import type { AppliedConstraint, ParsedQueryInterpretation } from "./queryConstraintTypes.js";
 import type { RetrievedChunk } from "./vectorSearch.js";
@@ -28,6 +28,9 @@ export type RewriteStatus = (typeof REWRITE_STATUS)[keyof typeof REWRITE_STATUS]
 export const REWRITE_TURN_KIND = {
   FRESH_SUBJECT: "fresh_subject",
   REFERENTIAL_FOLLOWUP: "referential_followup",
+  // Asks the previous question again with something added, naming only the addition
+  // ("I mean in the routine"): the earlier subject still holds.
+  NARROWING_FOLLOWUP: "narrowing_followup",
   REFERENTIAL_RELATION: "referential_relation",
   EXPLICIT_RECENTER: "explicit_recenter",
   COMPARATIVE: "comparative",
@@ -35,6 +38,9 @@ export const REWRITE_TURN_KIND = {
 } as const;
 
 export type RewriteTurnKind = (typeof REWRITE_TURN_KIND)[keyof typeof REWRITE_TURN_KIND];
+
+/** Every turn kind a rewrite can carry, the one value set a model's response schema offers. */
+export const REWRITE_TURN_KINDS = Object.values(REWRITE_TURN_KIND) as [RewriteTurnKind, ...RewriteTurnKind[]];
 
 export type ResponseLanguagePolicy = "match_user_question";
 
@@ -102,6 +108,12 @@ export interface LexicalSearchOption {
   phrases: string[];
   requiredTerms: string[];
   excludedTerms: string[];
+  /**
+   * Set on an alternative whose terms are a strict part of a sibling alternative's: the sibling's
+   * terms. Its hits hold only part of what the sibling searches for, so they count as part matches
+   * of it unless a heading of the chunk names the alternative (`lexicalRelaxation.ts`).
+   */
+  relaxationOf?: string[];
 }
 
 export interface LexicalQueryPlan {

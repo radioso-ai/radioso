@@ -59,7 +59,7 @@ export interface IngestionSettingsRepositoryPort {
 
 /** The ingestion owner's field-scoped proposal contract: what a copilot draft names and carries. */
 export type IngestionSettingsProposalPatch = Partial<Pick<ValidatedIngestionSettingsInput,
-  "chunkingStrategy" | "fixedWindowChunkSize" | "fixedWindowChunkOverlap" | "structuredMinChunkSize" | "structuredMaxChunkSize" | "documentEnrichmentEnabled" | "manualDocumentEnrichmentOverride"
+  "chunkingStrategy" | "fixedWindowChunkSize" | "fixedWindowChunkOverlap" | "structuredMinChunkSize" | "structuredMaxChunkSize" | "documentEnrichmentEnabled" | "pdfPageReadingEnabled" | "manualDocumentEnrichmentOverride"
 >>;
 export interface IngestionSettingsFieldProposalPreparation {
   /** Complete, normalized card surface; new proposals write only keys named by `expected`. */

@@ -71,6 +71,8 @@ Full local stack:
 
 Workspace checks. Lint and the dead-code and file-size ratchets cover every area from one config,
 so run them from the repo root, not inside a package. See `docs/code-quality-gates.md`.
+`pnpm install` also installs a git pre-push hook that runs the file-size and dead-code gates, so a
+push that would fail them stops locally; fix what it reports rather than skipping it.
 
 ```bash
 pnpm run lint
@@ -104,6 +106,7 @@ cd backend
 pnpm run evals                 # live five-sample run, gated against the committed baseline
 pnpm run evals:ci              # same five-sample gated shape the nightly workflow runs
 pnpm run evals:update-baseline # re-record the committed baseline from five samples
+pnpm run evals:classification  # the labelled attribute-classification set; needs only the rewrite model's key
 ```
 
 Ray behaviour evals (tool selection, proposal quality, never-list adherence). The deterministic half runs in normal CI via `tests/unit/operatorCopilot/copilot-eval-suite.test.ts`; the live half runs on demand and needs Postgres plus `OPENAI_API_KEY`:
@@ -204,6 +207,10 @@ Match model tier to task and prefer the cheapest tier that can do the job:
 
 Orchestrate on the strong tier and fan work out on cheaper ones. A subagent running a grep sweep does not need the model that designed the change.
 
+## Public Repository
+
+radioso-ai/radioso is public, and so are its issues and pull requests. Never write a real customer's, workspace's, or person's name, email address, domain, production id, or content copied from a customer workspace into code, tests, fixtures, prompts, docs, specs, commit messages, branch names, or issue and pull request text. Use invented examples on `.example` domains, and describe production incidents generically ("in production", "a booking routine").
+
 ## Code Style
 
 - Prefer small, named modules over large orchestration files. If a service mixes persistence, orchestration, audit, analytics, and formatting concerns, extract the most self-contained concern first.
@@ -258,10 +265,11 @@ radioso/
 |   |-- conversation-kit/       # composable wiring that assembles the engine into a standalone runtime
 |   |-- conversation-tools/     # tool adapters (local function, MCP, OpenAPI) for engine skill execution
 |   |-- crawler/                # website crawling core, persistence, and publishing used by the website connector
-|   |-- document-parser/        # local parser package
+|   |-- document-parser/        # local parser package, PDF page layout reader and renderer
 |   |-- edge-proof/             # generic HMAC envelope + request-facts schema shared by frontend and backend
 |   |-- integration-test-support/ # shared disposable integration-database policy
 |   |-- mcp-source-proof/       # signed source provenance shared by MCP edge and backend
+|   |-- n8n-nodes-radioso/      # n8n community node (credential and Radioso action node), npm-installed outside the pnpm workspace, own linter and CI job
 |   |-- operator-mcp-contract/  # operator MCP protocol constants, scopes, and wire types shared by edge and backend
 |   |-- product-docs/           # published documentation compiled for Ray and MCP
 |   |-- radioso-docs-importer/  # imports the docs portal and API reference into a workspace as grounding documents
@@ -272,7 +280,8 @@ radioso/
 |   |-- ui/                     # shared shadcn primitives (frontend + docs-portal)
 |   |-- usage-contract/         # shared usage-event types for billing and metering
 |   |-- wordpress-companion/    # WordPress plugin that pushes site content to a workspace via signed webhook
-|   `-- workspace-invalidation-contract/ # workspace cache-invalidation envelope schema shared by backend and frontend realtime
+|   |-- workspace-invalidation-contract/ # workspace cache-invalidation envelope schema shared by backend and frontend realtime
+|   `-- zapier/                 # Zapier Platform CLI app: actions, search, and agent dropdown over the bearer API
 |-- typescript-sdk/              # first-party TypeScript SDK
 |-- docs/                        # product, SDK, MCP, and settings docs
 |   `-- architecture/            # durable architecture maps and boundaries

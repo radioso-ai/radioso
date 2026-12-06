@@ -34,7 +34,7 @@ import { RetrievalContextStageService, type SkillSettingsResolver } from "./retr
 import { RetrievalDiagnosticsStageService } from "./retrievalDiagnosticsStage.js";
 import { RetrievalPipelineActivityTraceBuilder } from "./retrievalPipelineActivityTraceBuilder.js";
 import { MetadataRuleScoringService } from "./metadataRuleScoringService.js";
-import { selectRetrievalAnswerShape } from "./retrievalShapeResolver.js";
+import { answerShapeApplies, selectRetrievalAnswerShape } from "./retrievalShapeResolver.js";
 import {
   RETRIEVAL_TRACE_SPAN_NAMES,
   buildCandidatePreparationTraceAttributes,
@@ -196,7 +196,7 @@ export class RetrievalPipelineService implements RetrievalPipelinePort {
 
   async runInterpreted(input: RetrievalPipelineInterpretationResult): Promise<RetrievalPipelineResult> {
     return traceActiveSpan(RETRIEVAL_TRACE_SPAN_NAMES.pipelineRunInterpreted, buildRetrievalPipelineTraceAttributes(input.request), async () => {
-      const shapeSelection = this.shouldSelectRetrievalAnswerShape(input.request)
+      const shapeSelection = answerShapeApplies(input.request.execution)
         ? await this.measureTraced(
             RETRIEVAL_TRACE_SPAN_NAMES.answerShapeSelection,
             buildQueryInterpretationTraceAttributes(input.interpretation.result),
@@ -392,12 +392,6 @@ export class RetrievalPipelineService implements RetrievalPipelinePort {
     if (request.referenceTimeZone) return request;
     const workspaceTimeZone = await this.workspaceTimeZones?.readWorkspaceTimeZone(request.workspaceId);
     return { ...request, referenceTimeZone: resolveReferenceTimeZone({ workspaceTimeZone }) };
-  }
-
-  private shouldSelectRetrievalAnswerShape(input: RetrievalPipelineRequest): boolean {
-    return input.execution?.path === "retrieval_answer" ||
-      input.execution?.path === "mcp_grounded_answer" ||
-      input.execution?.path === "assistant_retrieval";
   }
 
   private async measure<T>(runStage: () => Promise<T> | T): Promise<MeasuredStage<T>> {

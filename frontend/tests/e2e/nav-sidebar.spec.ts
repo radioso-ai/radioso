@@ -97,10 +97,13 @@ test("active section's sub-nav nests inline in the rail; other sections stay col
   // selected agent's compact navigation.
   await sidebar.getByRole("link", { name: "Agents" }).click();
   await expect(sidebar.getByRole("link", { name: "Ingestion" })).toHaveCount(0);
-  await expect(sidebar.getByRole("link", { name: "Test Chat" })).toBeVisible();
-  await expect(sidebar.getByRole("button", { name: "Channels", exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: /^Build/ })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "Test", exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: /^Channels/ })).toBeVisible();
   await expect(sidebar.getByRole("link", { name: "Profile" })).toHaveCount(0);
   await expect(sidebar.getByRole("link", { name: "Skills" })).toHaveCount(0);
+  // The Agents rail entry lands on the agent's Build page, so the Build row is the current one.
+  await expect(sidebar.getByRole("link", { name: /^Build/ })).toHaveAttribute("aria-current", "page");
 
   // The top-level Agents destination remains the rail entry; the selected
   // agent and its compact children are nested beneath it.
@@ -205,7 +208,7 @@ test("the Inbox badge counts commented negative feedback too, matching the tab t
 test("an established workspace lands on the Inbox after login, not the agent chat surface", async ({ page }) => {
   // At least one prior conversation — an established workspace, not a
   // genuinely first-run one, so onboarding must not activate and hijack the
-  // landing section (see app/page.tsx's onboarding.shouldShowFirstRun gate).
+  // landing section (see app/(workspace-app)/page.tsx's onboarding.shouldShowFirstRun gate).
   await seedDashboardStorage(page);
   await installDashboardApiMocks(page, {
     historyList: { conversations: [], total: 1, nextCursor: null, hasMore: false },
@@ -214,7 +217,7 @@ test("an established workspace lands on the Inbox after login, not the agent cha
   await page.goto("/");
 
   // Landing here resolves auth bootstrap, workspace, the agent list, and the
-  // onboarding summary in sequence before app/page.tsx redirects — a longer
+  // onboarding summary in sequence before app/(workspace-app)/page.tsx redirects — a longer
   // chain than a direct section navigation, so this gets a longer timeout
   // than the default 5s.
   await expect(page).toHaveURL(new RegExp(`/w/${workspaceKey}/activity(\\?|$)`), { timeout: 15000 });

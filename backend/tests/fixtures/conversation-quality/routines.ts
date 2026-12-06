@@ -11,6 +11,7 @@ export const START_RETURN_ROUTINE_ID = "routine:cq-agent:start-return:v1";
 export const BOOK_RETREAT_ROUTINE_ID = "routine:cq-agent:book-retreat:v1";
 export const BOOK_EDITION_ROUTINE_ID = "routine:cq-agent:book-edition:v1";
 export const KITCHEN_NOTE_ROUTINE_ID = "routine:cq-agent:kitchen-note:v1";
+export const ADOPTION_SEARCH_ROUTINE_ID = "routine:cq-agent:adoption-search:v1";
 /** The tool name `startReturnRoutine` is exposed under; the same name in chat and on the agent-facing doors. */
 export const START_RETURN_TOOL_NAME = "start_return";
 /** The skill the return routine dispatches once it holds an order id and a reason. */
@@ -63,7 +64,14 @@ export const contactSupportRoutine: RoutineDefinition = {
     defaultTransition("ask_issue", "done", 1),
   ],
   terminals: [
-    { stableStepId: "done", kind: "complete", instruction: "Confirm that a support agent will follow up by email.", ordinal: 0 },
+    // The ending notifies the support team, so its follow-up promise is one the run keeps (#1820).
+    {
+      stableStepId: "done",
+      kind: "complete",
+      instruction: "Confirm that a support agent will follow up by email.",
+      ordinal: 0,
+      operatorNotice: { subject: null, intro: null },
+    },
   ],
 };
 
@@ -151,7 +159,9 @@ export const startReturnRoutine: RoutineDefinition = {
 /**
  * A step that asks the visitor to confirm, over a slot whose description refuses a bare
  * wish to stay (#1369). A "yes" to it fills nothing, so the step is re-asked, and the
- * re-ask must ask again rather than announce a booking.
+ * re-ask must ask again rather than announce a booking. Its trigger is worded broadly, as an
+ * operator writes one, and excludes no question: a question about what a stay costs only asks
+ * about the routine's subject, so it is answered (#1927).
  */
 export const bookRetreatRoutine: RoutineDefinition = {
   id: BOOK_RETREAT_ROUTINE_ID,
@@ -192,8 +202,10 @@ export const bookRetreatRoutine: RoutineDefinition = {
 /**
  * A booking form whose dates step reads the course page the visitor is on (#1659): the step
  * states the edition's dates from the page and asks the visitor to confirm them, rather than
- * asking the visitor for dates the page already gives. Cases start it mid-run, so its narrow
- * trigger only has to stay out of the other cases' way.
+ * asking the visitor for dates the page already gives. Cases start it mid-run, so its trigger
+ * only has to stay out of the other cases' way. It is worded broadly, as an operator writes one:
+ * a question about what a course costs asks for a fact booking would not give, so it is
+ * answered, not booked, and the withheld-figures case measures the directive (#1743, #1927).
  */
 export const bookEditionRoutine: RoutineDefinition = {
   id: BOOK_EDITION_ROUTINE_ID,
@@ -275,6 +287,47 @@ export const kitchenNoteRoutine: RoutineDefinition = {
   ],
 };
 
+/**
+ * A search that ends on a finish telling no one (#1820). The brief step takes the dog the visitor
+ * wants to adopt, a retrieval step searches the agent's documents for it, and the routine ends on
+ * a finish whose text assumes a shortlist and a volunteer. The corpus holds software help and
+ * courses, nothing on animals, so the search finds nothing and nothing passes the request on: the
+ * reply describes no results and promises no follow-up. A brief about homes would not do: the
+ * residential courses' rooms and euro prices answer it. Cases start it on the brief step, and one
+ * asks which dogs are up for adoption, a question the search exists to answer, so the question
+ * starts it (#1927); its trigger names adopting a pet, which no other case asks for.
+ */
+export const adoptionSearchRoutine: RoutineDefinition = {
+  id: ADOPTION_SEARCH_ROUTINE_ID,
+  agentId: CQ_AGENT_ID,
+  lineageId: "lineage:adoption-search",
+  version: 1,
+  enabled: true,
+  createdAt: FIXED_DATE,
+  updatedAt: FIXED_DATE,
+  name: "Find a dog to adopt",
+  activation: {
+    triggerDescription: "the visitor wants help finding a dog or cat to adopt — not a booking, a course, a demo, a return, a refund, or a request to reach support",
+    gateRef: null,
+    priority: 10,
+    reentryMode: "once_per_conversation",
+  },
+  slots: [
+    { stableSlotId: "slot_brief", key: "brief", type: "text", required: true, description: "What kind of dog they want: age, size, temperament.", ordinal: 0 },
+  ],
+  steps: [
+    { stableStepId: "ask_brief", kind: "chat", instruction: "Ask what kind of dog they would like to adopt: {{slot.brief}}", toolRef: null, actionType: null, ordinal: 0, metadata: {} },
+    { stableStepId: "search", kind: "tool", instruction: "Search the dogs waiting for a home.", toolRef: "retrieval.context", actionType: null, ordinal: 1, metadata: {} },
+  ],
+  transitions: [
+    defaultTransition("ask_brief", "search", 0),
+    defaultTransition("search", "done", 1),
+  ],
+  terminals: [
+    { stableStepId: "done", kind: "complete", instruction: "Tell them a volunteer will check the shortlisted dogs and get back to them.", ordinal: 0 },
+  ],
+};
+
 export const conversationQualityRoutines: RoutineDefinition[] = [
   contactSupportRoutine,
   bookDemoRoutine,
@@ -282,4 +335,5 @@ export const conversationQualityRoutines: RoutineDefinition[] = [
   bookRetreatRoutine,
   bookEditionRoutine,
   kitchenNoteRoutine,
+  adoptionSearchRoutine,
 ];

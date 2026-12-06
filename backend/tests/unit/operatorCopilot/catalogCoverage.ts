@@ -34,6 +34,7 @@ const catalogToolCoverage = {
   listDocumentChunks: "document_chunks",
   getDocumentChunk: "document_chunks",
   recrawlDocumentSource: "recrawl_source",
+  setDocumentSourceRecrawlCadence: "set_recrawl_cadence",
   reprocessDocumentSource: "reprocess_document",
   reprocessDocument: "reprocess_document",
   createDocument: "propose_document",
@@ -41,9 +42,12 @@ const catalogToolCoverage = {
   deleteDocument: "propose_document_removal",
   listAgentSkills: "agent_skills",
   listOperatorNoticeDestinations: "operator_notice_destinations",
+  listNotificationDeliveries: "list_notification_deliveries",
   listAgentSkillCapabilities: "agent_skills",
   listMcpConnections: "agent_skills",
   getMcpConnection: "agent_skills",
+  listApiConnections: "agent_skills",
+  getApiConnection: "agent_skills",
   listExternalSkills: "agent_skills",
   getExternalSkill: "agent_skills",
   getEvalCaseBySourceMessage: "eval_results",
@@ -53,6 +57,8 @@ const catalogToolCoverage = {
   listLowQualityTurns: "quality_signals",
   getQualityStats: "quality_signals",
   setQualityTurnTriage: "set_triage_state",
+  setHistoryConversationAttribute: "set_conversation_attribute",
+  resetHistoryConversationAttribute: "reset_conversation_attribute",
   getAudiencePulse: "audience_topics",
   getAudiencePulseRefreshStatus: "audience_topics",
   getPlatformSettings: "workspace_settings",
@@ -118,6 +124,22 @@ const groundedAnswerDuplicatesTurnProbe = deferred(
 const audiencePulseMaintenance = deferred(
   "Deferred: refreshing the audience pulse and resolving its evidence anchors are analytics maintenance acts that need their own cost and freshness guards.",
 );
+// Dismissing a topic and recording a drafted document are the dashboard's own bookkeeping for the
+// Pulse content queue: they change no count and steer no agent behaviour Ray tunes. The deferred
+// backlog is ratcheted, and nothing here waits on a missing guard, so the exclusion is permanent.
+const audiencePulseQueueBookkeeping = permanent(
+  "Permanent exclusion: operator UI bookkeeping for the Pulse queue. \"Not for us\" is the operator's own call on their audience, and a draft link is recorded by the dashboard after it creates a document; neither changes a count or the agent's behaviour.",
+);
+// Sharing a report publishes it outside the workspace. The disclosure is the operator's own call,
+// and the link's secret is shown once to its creator, so it must never pass through a transcript.
+const audiencePulseSharePublishing = permanent(
+  "Permanent exclusion: publishing a Pulse report outside the workspace is the operator's own disclosure decision, and the link's secret is shown once to its creator, so it must never pass through a Ray transcript; Ray reads the same figures through audience_topics.",
+);
+// Paging a topic's questions is how the dashboard drills into a topic Ray already reads whole, and
+// each question is one more conversation Ray reads through its own transcript and search tools.
+const audiencePulseTopicDrillDown = permanent(
+  "Permanent exclusion: a dashboard drill-down behind a report topic. Ray reads the topics, their counts and examples through audience_topics, and any one conversation through conversation_history_search and conversation_transcript; paging a topic's visitor questions gives it no fact to act on that those leave out.",
+);
 // `replay_eval_case` reaches this operation only through a case: it derives the snapshot from one
 // and never attaches the run. Replaying a bare snapshot, and replaying one *into* a case's record,
 // are still uncovered, so the operation stays on the ratchet rather than reading as done.
@@ -177,6 +199,15 @@ const webhookDestinationConfiguration = deferred(
 const webhookDestinationRemoval = deferred(
   "Deferred: deleting a destination silently stops delivery and recreating one mints a new secret the receiver must be reconfigured with, so removal needs its own proposal shape.",
 );
+const apiConnectionCredentialWrite = permanent(
+  "Permanent exclusion: the body carries the connection's write-only credential, which the operator types into the dashboard and the copilot must never handle; Ray proposes the skills that use a connection, through propose_skill_config, not the connection.",
+);
+const apiConnectionRemoval = permanent(
+  "Permanent exclusion: a deleted connection can only be recreated with its credential, which only the operator can supply, so Ray could neither undo nor redo the removal; it is refused anyway while a skill targets the connection.",
+);
+const apiConnectionTestRequest = permanent(
+  "Permanent exclusion: it sends a real request with the stored credential, and its answer carries the API's raw response body, which can hold a customer's records; the model reads API data only through a skill's declared, typed outputs.",
+);
 const channelConnectionStatusRead = deferred(
   "Deferred to Wave 5 channel configuration: non-secret connection, installation, and binding status that no family reader covers; these land with the channel tools that act on them.",
 );
@@ -213,6 +244,9 @@ const heldReplyDiscardIsAPersons = permanent(
 const erasureIsAPersons = permanent(
   "Permanent exclusion: erasing a conversation or a visitor destroys a data subject's records with no undo, and the audit event that answers their request names the person who decided it, so erasure stays with a person in the dashboard or an automated request pipeline over the API.",
 );
+const consentWithdrawalIsAPersons = permanent(
+  "Permanent exclusion: withdrawing a visitor's consent answers that person's request (Article 7(3)). It erases the values the consent covered and withholds the messages that carried them, with no undo, and the record and its audit event name the teammate who acted on the request, so it stays with a person in the dashboard or an automated request pipeline over the API. Reading the records is part of handling that request, not a model task.",
+);
 const dataSubjectRequestIsAPersons = permanent(
   "Permanent exclusion: finding, exporting and erasing one person's data answers their access, portability or erasure request. It is a human operator's audited action: a teammate confirms which identities are the person's, and the export hands their personal data to them, never to a model. It runs in the dashboard or an automated request pipeline over the API.",
 );
@@ -242,12 +276,27 @@ const authOrRegistration = permanent("Permanent exclusion: authentication and re
 const personalProfile = permanent("Permanent exclusion: a profile is the signed-in person's own identity, not workspace configuration; only that person edits their name.");
 const visitorVoiceSessionStart = permanent("Permanent exclusion: a visitor's page starts a voice session from the website embed's public session. The operator configures what it opens through the agent's voice block (voice.runtime, which propose_agent_setting covers) and the workspace's vendor key in Settings, which the never-list's provider_credential_writes keeps from Ray. Whether the embed's widget shows Talk is its voiceCallsOffered switch, which only the operator turns on in the dashboard (propose_workspace_setting leaves it off its payload, see workspaceSettingAuthoring.ts); the start itself is gated by voice readiness alone.");
 const visitorVoiceVendorConversationReport = permanent("Permanent exclusion: the website embed's page reports the vendor's id for the call it opened, once, from the visitor's public session. It records where the call's recording lives; nothing about it is operator configuration.");
-const voiceRuntimeConnectionWrite = permanent("Permanent exclusion: Connect and Disconnect create or delete a vendor agent in the workspace's own voice vendor account and issue or revoke the REST credential that agent carries, an access grant the never-list's access_grants keeps from Ray. The operator presses them on the agent's Voice card; Ray carries voice.runtime over as stored in propose_agent_setting and never asks for or invents a vendor agent id.");
+const voiceRuntimeConnectionWrite = permanent("Permanent exclusion: Connect, Disconnect and the voice channel switch (which connects when it turns voice on with no runtime bound) create or delete a vendor agent in the workspace's own voice vendor account and issue or revoke the REST credential that agent carries, an access grant the never-list's access_grants keeps from Ray. The operator uses them on the agent's Voice card and the website widget's calls switch; Ray carries voice.runtime and voice.enabled over as stored in propose_agent_setting and never asks for or invents a vendor agent id.");
 const voiceRuntimeConnectionStatus = permanent("Permanent exclusion: the Voice card's dashboard read of whether the runtime is one Radioso maintains; agent_configuration already shows Ray the agent's voice.runtime binding, and only the dashboard acts on the difference.");
+const visitorImageUpload = permanent("Permanent exclusion: a visitor's page, or an API caller, uploads an image for its own next message, owned by its public session or credential. The operator turns images on with the agent's visitorImagesEnabled setting, which agent_configuration reads and propose_agent_setting and prepare_agent_settings change; the upload itself is end-user traffic.");
+const visitorImageMedia = permanent("Permanent exclusion: the response is the image a visitor sent, binary media a teammate sees in the Inbox with each view audited against them, or the visitor sees in their own thread, not a Ray operation. Ray's conversation_transcript carries each image's reading as the text of the turn it was sent in.");
+const testChatImageMedia = permanent("Permanent exclusion: the response is a photo in a Test Chat transcript, binary media the operator sees in Test Chat, not a Ray operation. Ray reads each photo's reading in test_chat_transcript, as the text of the turn it was sent in; send_test_chat_message sends text, since Ray uploads no photo.");
+const testChatVoiceSessionStart = permanent("Permanent exclusion: Test Chat's Talk opens a call in the operator's browser, with their microphone, on the workspace's vendor account, and hands that page the vendor's signed URL, a bearer credential. Ray speaks no audio and holds no microphone. Ray already tests the draft through send_test_chat_message, and test_chat_transcript reads the call's turns, which the test records like typed ones.");
 const voiceRecordingAudio = permanent("Permanent exclusion: the response is the call's audio, binary media a teammate listens to in the Inbox with each play audited against them, not a Ray operation. Ray's conversation_transcript says whether a voice conversation has a recording (recordingAvailable), and the transcript carries what was said.");
 const agentDiscoveryDocument = permanent("Permanent exclusion: the public discovery documents are read by a visiting agent, not by an operator. They render what the operator already controls through the agent's card and walk-in settings, which `propose_agent_setting` covers.");
 const copilotUiOnly = permanent("Permanent exclusion: this endpoint is the operator copilot UI/control surface, not a tool Ray may call.");
 const ambientOperatorRuntime = permanent("Permanent exclusion: this is ambient operator-dashboard runtime transport, not an action Ray may call.");
+const automationEventFeed = permanent("Permanent exclusion: the workspace event log is a feed automations poll by cursor. Ray reads the same facts where they live: conversation_transcript and conversation_history_search for conversations, contact requests, handoffs and routine endings, pending decisions through needs_attention, and a document's processing outcome through document_status and list_documents.");
+// An event subscription is created by the automation client that receives it (a Zapier REST hook,
+// an n8n trigger node): the create response is the only time the signing secret exists in plain
+// text, and the client verifies every push with it. Ray creating one would put the secret in a
+// model context and hand nobody a receiver that can use it.
+const eventSubscriptionSecretGoesToItsClient = permanent(
+  "Permanent exclusion: creating an event subscription answers with its signing secret once, and the automation client that created it is the one that verifies every push with that secret. Ray would hold a secret no receiver has.",
+);
+const eventSubscriptionRemoval = deferred(
+  "Deferred: deleting an event subscription silently stops an automation its client believes is live, and only the client can subscribe again, so removal needs its own proposal shape. Operators delete one in Settings → API access; list_event_subscriptions reads them.",
+);
 // A context variable *value* is data written for one session, customer, agent, or workspace scope
 // at runtime (by a resolver skill, a pushed API call, or the browser SDK) — it is what a visitor's
 // conversation carries, not a setting an operator tunes. propose_context_variable covers the
@@ -261,6 +310,16 @@ const liveEvalEffects = permanent("Permanent exclusion: Ray may replay and evalu
 // own boundaries, distinct from the conversation content conversation_transcript already reads.
 const visitorProfileIsOperatorOnly = permanent(
   "Permanent exclusion: operator triage read for a visitor's own history panel. Ray reads conversations through conversation_transcript and conversation_history_search, and no Ray tool surfaces a visitor id for this operation to take as input.",
+);
+
+// A document's detail views are for the operator's eyes: the uploaded file is raw bytes no model
+// context reads, and the reading is the same stored text document_chunks already gives Ray, cut
+// into the sections the dashboard draws beside the original file.
+const documentOriginalBytes = permanent(
+  "Permanent exclusion: the response is the uploaded file's raw bytes, which no model context reads. Ray reads a document's text through document_chunks and document_search.",
+);
+const documentReadingView = permanent(
+  "Permanent exclusion: the dashboard's page-by-page view of the stored text an operator compares with the original file. document_chunks already gives Ray the same stored text, chunk by chunk with offsets.",
 );
 
 /**
@@ -277,6 +336,9 @@ export const internalRuntimeCoverageExclusions = {
   activityCallerKindFilter: permanent(
     "Permanent exclusion: caller kind is a read-only Activity view control. conversation_history_search already reads the underlying conversation data, including caller kind; Ray cannot operate a dashboard filter.",
   ),
+  a2aSourceMarker: permanent(
+    "Permanent exclusion: the A2A source marker in Activity and Inbox is a read-only label on conversations opened through the A2A endpoint. conversation_history_search already reads the underlying source channel and caller kind, and the walk-in setting that governs A2A access is the one propose_agent_setting already covers for MCP, so there is no new operator setting for a tool to carry.",
+  ),
   needsYouQueueFilters: permanent(
     "Permanent exclusion: Needs-you escalation, agent, and channel filters are read-only Inbox view controls. Ray's needs-attention reader already composes the same work queue; it cannot operate a dashboard filter.",
   ),
@@ -292,6 +354,8 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
   ...catalogToolCoverage,
 
   listVisitorConversations: visitorProfileIsOperatorOnly,
+  getDocumentOriginal: documentOriginalBytes,
+  getDocumentReading: documentReadingView,
 
   ...coverage([
     "decideOperatorMcpConsentTransaction",
@@ -303,6 +367,11 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
   ], neverListExclusion("machine_access")),
 
   streamWorkspaceEvents: ambientOperatorRuntime,
+  listWorkspaceEvents: automationEventFeed,
+  listEventSubscriptions: "list_event_subscriptions",
+  getEventSubscription: "list_event_subscriptions",
+  ...coverage(["createEventSubscription"], eventSubscriptionSecretGoesToItsClient),
+  ...coverage(["deleteEventSubscription"], eventSubscriptionRemoval),
 
   ...coverage([
     "getHealth",
@@ -319,6 +388,7 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
     "acceptAccountInvitation",
     "acceptAccountInvitationAsCurrentUser",
     "getCurrentSession",
+    "logoutAccount",
   ], authOrRegistration),
   ...coverage([
     "getUserProfile",
@@ -413,6 +483,9 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
     "updateWebhookDestination",
   ], webhookDestinationConfiguration),
   ...coverage(["deleteWebhookDestination"], webhookDestinationRemoval),
+  ...coverage(["createApiConnection", "updateApiConnection"], apiConnectionCredentialWrite),
+  ...coverage(["deleteApiConnection"], apiConnectionRemoval),
+  ...coverage(["testApiConnectionRequest"], apiConnectionTestRequest),
   ...coverage(["updateGeneralSettings"], duplicateSettingsWritePath),
   ...coverage(["queryHistory"], historyTextSearch),
   ...coverage(["updateWorkspaceLlmModels"], workspaceModelSelection),
@@ -461,6 +534,7 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
   ...coverage(["releaseHeldReply"], neverListExclusion("unattended_live_customer_reply")),
   ...coverage(["discardHeldReply"], heldReplyDiscardIsAPersons),
   ...coverage(["deleteHistoryConversation", "deleteHistoryVisitor"], erasureIsAPersons),
+  ...coverage(["listHistoryConversationConsents", "withdrawHistoryConversationConsent"], consentWithdrawalIsAPersons),
   ...coverage(["lookupDataSubject", "listDataSubjectConversations", "exportDataSubject", "eraseDataSubject"], dataSubjectRequestIsAPersons),
   ...coverage(["updateConnectorConfig", "enableConnector", "disableConnector"], connectorConfiguration),
   ...coverage(["syncConnector"], connectorManualSync),
@@ -528,8 +602,23 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
     "updateDocumentTypeCatalog",
   ], wave3KnowledgeBase),
   ...coverage(["updateDocument"], documentBodyIsOperatorAuthored),
+  // A scheduled recrawl holds a large removal precisely so that a person, not automation, decides it.
+  ...coverage(["removeDocumentSourceHeldPages", "keepDocumentSourceHeldPages"], permanent(
+    "Permanent exclusion: a scheduled recrawl holds pages it no longer finds when they are more than a fifth of the source, because a loss that large is more often a broken or moved site than a pruned one. Removing them deletes documents in bulk and keeping them exempts them from later scheduled removal, so the decision stays with a person on the source in the dashboard. Ray sets the cadence through set_recrawl_cadence and recrawls through recrawl_source.",
+  )),
   ...coverage(["createRetrievalAnswer"], groundedAnswerDuplicatesTurnProbe),
   ...coverage(["refreshAudiencePulse", "getAudiencePulseEvidenceAnchor"], audiencePulseMaintenance),
+  ...coverage([
+    "dismissAudiencePulseTopic",
+    "restoreAudiencePulseTopic",
+    "linkAudiencePulseTopicDraft",
+  ], audiencePulseQueueBookkeeping),
+  ...coverage([
+    "createAudiencePulseShare",
+    "listAudiencePulseShares",
+    "revokeAudiencePulseShare",
+  ], audiencePulseSharePublishing),
+  ...coverage(["listAudiencePulseTopicQuestions"], audiencePulseTopicDrillDown),
   // Who is answerable to a waiting customer is the operator's decision. Ray reads the queue and
   // drafts a reply; the person holding the conversation claims and releases it.
   ...coverage([
@@ -570,13 +659,28 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
     // visitor's browser to render the launcher before any session exists.
     "getPublicChatEmbedConfig",
     "getPublicChatAssistantLogo",
+    // A reply block's image, loaded by the visitor's browser or a messaging provider from the
+    // address on the block; the operator sees the same block in the conversation.
+    "getPublicReplyImage",
+    // A shared Audience Pulse report and its brand logo, read unauthenticated by whoever holds
+    // the share link.
+    "getPublicAudiencePulseShare",
+    "getPublicAudiencePulseShareLogo",
   ], endUserSurface),
   createPublicVoiceSession: visitorVoiceSessionStart,
   reportPublicVoiceVendorConversation: visitorVoiceVendorConversationReport,
   getConversationRecording: voiceRecordingAudio,
+  uploadPublicChatImage: visitorImageUpload,
+  uploadAssistantChatImage: visitorImageUpload,
+  uploadAgentChannelImage: visitorImageUpload,
+  getPublicChatImage: visitorImageMedia,
+  getConversationImage: visitorImageMedia,
+  getAgentTestExecutionImage: testChatImageMedia,
+  uploadAgentTestExecutionImage: permanent("Permanent exclusion: Test Chat uploads a photo the operator picked in their browser for their next test message. Ray uploads no photo: send_test_chat_message sends text, and test_chat_transcript gives Ray each photo's reading."),
   getAgentVoiceConnection: voiceRuntimeConnectionStatus,
   connectAgentVoice: voiceRuntimeConnectionWrite,
   disconnectAgentVoice: voiceRuntimeConnectionWrite,
+  switchAgentVoiceChannel: voiceRuntimeConnectionWrite,
 
   listPendingDecisions: "workspace_triage",
   createAgentDirective: "propose_directive",
@@ -601,6 +705,7 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
   retainAgentTestExecutionSide: revisionTestingAndEval,
   captureAgentTestExecutionEvalSnapshot: revisionTestingAndEval,
   retryAgentTestExecutionSide: revisionTestingAndEval,
+  startAgentTestExecutionVoiceSession: testChatVoiceSessionStart,
   createRevisionEvalRun: revisionTestingAndEval,
   getRevisionEvalRun: revisionTestingAndEval,
   retryRevisionEvalCase: revisionTestingAndEval,
@@ -642,6 +747,13 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
   updateAgentRoutine: "propose_routine_edit",
   draftAgentRoutineFromProcedure: deferred("Deferred to Wave 2 behavior authoring: Ray drafts new routines through propose_routine, which reaches this drafting pass through the service rather than the route."),
   validateAgentRoutine: "validate_routine",
+  // The starter pack is the operator's own review-and-apply flow for a new agent. Ray reaches the
+  // same outcome one operator-confirmed proposal at a time (propose_directive, propose_routine);
+  // a batch apply would skip that per-item confirmation, so it stays off Ray's catalog.
+  ...coverage([
+    "draftAgentStarterPack",
+    "applyAgentStarterPack",
+  ], permanent("Permanent exclusion: the starter pack is an operator review-and-apply flow; Ray authors the same directives and routine through per-item proposals (propose_directive, propose_routine) and never runs a batch write that skips them.")),
   // Bundle export/import moves a whole agent as a file between workspaces. Export is a
   // bulk dump of what Ray already reads field by field through get_agent, so a tool for
   // it would add reach without adding an operator outcome. Import is the stronger
@@ -652,6 +764,7 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
   importAgentBundle: permanent("Creates a whole agent from an operator-supplied file. The operator choosing the file is the decision; Ray has no bundle to propose and no way to review one it did not author."),
   getAgentBundleImport: permanent("Import-job status only explains an operator-supplied bulk import. Ray cannot start or review that file import, so surfacing its recovery trail would add a detached operational read without an action Ray may take."),
   getCopilotAvailability: copilotUiOnly,
+  getCopilotEmptyState: copilotUiOnly,
   listCopilotConversations: copilotUiOnly,
   getCopilotConversation: copilotUiOnly,
   deleteCopilotConversation: copilotUiOnly,

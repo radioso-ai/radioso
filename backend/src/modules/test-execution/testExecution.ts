@@ -1,3 +1,6 @@
+import type { ReplyBlock } from "@radioso/conversation-contract";
+
+import type { AnswerSegment, ChatCitation } from "../../shared/domain/answerCitation.js";
 import { AppError, badRequest, conflict, notFound } from "../../shared/domain/errors.js";
 import {
   isUsageLimitExceededError,
@@ -6,7 +9,11 @@ import {
   type UsageLimitReservation,
 } from "../../shared/domain/usageLimitPolicy.js";
 import type { AgentRevision } from "../agents/public.js";
+import { revisionTakesPhotos, type VisitorImageRevisionSwitch } from "../visitorImages/contracts/revisionSwitch.js";
+import type { VisitorImageClaim, VisitorImageOwner } from "../visitorImages/contracts/turnInput.js";
 import type { SkillEffectPolicy } from "../../shared/domain/turnExecutionMode.js";
+import type { ItemSelection, MessageImageInput } from "../../shared/domain/chatInputMetadata.js";
+import { visibleMessageText } from "../../shared/domain/visibleMessageText.js";
 import { clipAtGraphemeBoundary } from "../../shared/text/clipAtGraphemeBoundary.js";
 import {
   freezeTestValues,
@@ -48,9 +55,56 @@ export interface TestExecutionHistoryEntry {
   messageId?: string;
   /** Private, operator-only execution trace for inspecting this assistant turn. */
   turnTrace?: unknown;
+  /** The sources an assistant answer cites and where its text cites them; absent when it cites none. */
+  citations?: readonly ChatCitation[];
+  answerSegments?: readonly AnswerSegment[];
+  /** The runner's own record of an assistant message ({@link TestExecutionRunnerResult.messageMetadata}); never presented. */
+  messageMetadata?: unknown;
   attemptId: string;
   createdAt: Date;
+  /** The operator spoke this turn on a call, and heard its answer; absent on a typed turn. */
+  spoken?: true;
+  /**
+   * The photos a user message carried: what the operator (or, in a seed, the visitor) typed, and
+   * each photo's id and reading. `content` is the turn text with the readings, as the agent ran it.
+   */
+  imageInput?: TestExecutionImageInput;
 }
+
+/** What a message with photos shows: the typed words and each photo, with what the agent read in it. */
+export type TestExecutionImageInput = MessageImageInput;
+
+/**
+ * One send's photos, claimed: the turn text every side runs on (the typed text, then a block per
+ * photo with what the agent read in it), what the user entry keeps for display, the claim the store
+ * binds to this test in the transaction that stores the turn, and `release`, which lets the photos
+ * go when no turn took them.
+ */
+export interface TestExecutionPhotoTurn {
+  readonly message: string;
+  readonly imageInput: TestExecutionImageInput;
+  readonly claim: VisitorImageClaim;
+  release(): Promise<void>;
+}
+
+/** A new turn's photos, as the store keeps them with the turn: shown from `imageInput`, bound by `claim`. */
+export type TestExecutionTurnPhotos = Pick<TestExecutionPhotoTurn, "imageInput" | "claim">;
+
+/**
+ * Claims a send's photos for whoever uploaded them, through the chat door's own claim and
+ * rendering. Chat implements it; composition wires it.
+ */
+export interface TestExecutionPhotoTurnsPort {
+  /** `revision` is the photo switch the test's revisions hold (`testPhotoSwitch`), which decides instead of the published one. */
+  claim(input: { workspaceId: string; agentId: string; message: string; imageIds: readonly string[]; owner: VisitorImageOwner; revision: VisitorImageRevisionSwitch }): Promise<TestExecutionPhotoTurn>;
+}
+
+/**
+ * The photo switch a test's photos follow: on only when every revision it runs takes photos
+ * (`revisionTakesPhotos`), since every side answers the same message.
+ */
+const testPhotoSwitch = (revisions: ReadonlyArray<VisitorImageRevisionSwitch>): VisitorImageRevisionSwitch =>
+  ({ visitorImagesEnabled: revisions.every(revisionTakesPhotos) });
 
 export interface TestExecution {
   id: string;
@@ -79,6 +133,8 @@ export interface TestExecutionAttempt {
   leaseExpiresAt: Date;
   state: "running" | "failed" | "completed";
   result?: TestExecutionRunnerResult;
+  /** The id the side's transcript stores the turn's message under; absent on an entry stored before messages had ids. */
+  userMessageId?: string;
 }
 
 /** Read-only durable fence evidence. Results and continuations stay side-owned. */
@@ -180,10 +236,11 @@ export interface TestExecutionClaim {
 }
 
 export type TestExecutionEvent =
-  | { type: "side_started"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string }
+  /** `userMessageId` is the id the side's transcript stores the turn's message under, the id its trace names. */
+  | { type: "side_started"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string; userMessageId?: string }
   | { type: "message_delta"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string; delta: string }
   /** `answer` is the stored answer, the authority over the `message_delta` text streamed before it. */
-  | { type: "side_completed"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string; messageId: string; answer: string; turnTrace?: unknown }
+  | { type: "side_completed"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string; messageId: string; answer: string; citations?: readonly ChatCitation[]; answerSegments?: readonly AnswerSegment[]; blocks?: readonly ReplyBlock[]; turnTrace?: unknown }
   | { type: "side_failed"; executionId: string; generation: number; turnId: string; attemptId: string; sideId: string; code: string; retryable: boolean }
   | { type: "execution_partial"; executionId: string; generation: number; turnId: string; attemptId: string }
   | { type: "execution_completed"; executionId: string; generation: number; turnId: string; attemptId: string };
@@ -226,13 +283,21 @@ export interface TrustedTestExecutionRunnerPort {
     agentId: string;
     candidateRevision: AgentRevision;
     conversationId: string;
+    /** This attempt of the turn; a retry runs under a new one, so its model calls are metered again. */
+    attemptId: string;
     message: string;
+    /** The card the message picks, named by the assistant message in `history` that showed it; the runner reads the card from that message. */
+    itemSelection?: ItemSelection;
+    /** The id the side's transcript stores `message` under; the turn runs the message under it. */
+    userMessageId?: string;
     history: readonly TestExecutionHistoryEntry[];
     continuation: unknown;
     testValues: readonly FrozenTestValue[];
     executionMode: "safe_test";
     skillEffects: SkillEffectPolicy;
     accountId: string | null;
+    /** The operator's IANA zone, when their client sent one; the turn resolves it like a visitor's. */
+    userTimeZone?: string;
     signal?: AbortSignal;
   }): AsyncGenerator<string, TestExecutionRunnerResult>;
 }
@@ -240,11 +305,37 @@ export interface TrustedTestExecutionRunnerPort {
 export interface TestExecutionRunnerResult {
   answer: string;
   messageId: string;
+  /**
+   * The sources the answer cites, as live chat attaches them to the same reply, and the answer's
+   * text runs with the citations each rests on. Both are absent on an answer that cites none.
+   */
+  citations?: readonly ChatCitation[];
+  answerSegments?: readonly AnswerSegment[];
+  /** The reply blocks the turn presents beside its answer, as Test Chat renders them. */
+  blocks?: readonly ReplyBlock[];
+  /**
+   * Opaque, runner-owned: what the runner's chat keeps on the answer's message beside its text,
+   * such as its cards with where they came from. The transcript keeps it on the answer's entry and
+   * hands it back with the history on the side's later turns, so a typed answer or a pick reads
+   * the cards a reply showed. Never presented.
+   */
+  messageMetadata?: unknown;
   /** The runner's presentation trace stays with the private execution evidence. */
   turnTrace?: unknown;
   /** Opaque, versioned runtime continuation owned by the runner adapter. */
   continuation: unknown;
 }
+
+type AnswerSources = Pick<TestExecutionRunnerResult, "citations" | "answerSegments">;
+
+/**
+ * What a test answer keeps of its sources, on its result, its completion and its stored entry:
+ * the citations and the text runs that place them when it cites any, and neither when it cites none.
+ */
+export const answerSources = (answer: AnswerSources): AnswerSources =>
+  answer.citations?.length
+    ? { citations: answer.citations, ...(answer.answerSegments?.length ? { answerSegments: answer.answerSegments } : {}) }
+    : {};
 
 /** One seeded message. The seed source decides what a thread contains; this module only orders it into turns. */
 export interface TestExecutionSeedMessage {
@@ -252,6 +343,11 @@ export interface TestExecutionSeedMessage {
   content: string;
   messageId: string;
   createdAt: Date;
+  /** The photos a visitor's message carried, kept so the copy shows them as the conversation does. */
+  imageInput?: TestExecutionImageInput;
+  /** The sources a reply cites and where its text cites them, kept so the copy shows them as the Inbox does. */
+  citations?: readonly ChatCitation[];
+  answerSegments?: readonly AnswerSegment[];
 }
 
 export interface TestExecutionSeed {
@@ -275,6 +371,13 @@ export interface TestExecutionRepositoryPort {
   find(input: { workspaceId: string; agentId: string; executionId: string }): Promise<TestExecution | null>;
   /** Scoped by workspace alone: the read a caller with only an execution id, not yet an agent id, needs. Null for an id this workspace does not own. */
   findAgentId(input: { workspaceId: string; executionId: string }): Promise<string | null>;
+  /**
+   * Whether a user entry of the test's history names the photo, decided in the store without
+   * reading the transcript out; null for a test that is not this workspace's and agent's.
+   */
+  historyNamesImage(input: { workspaceId: string; agentId: string; executionId: string; imageId: string }): Promise<boolean | null>;
+  /** The photo switch each side's revision holds; null for a test that is not this workspace's and agent's. */
+  revisionPhotoSwitches(input: { workspaceId: string; agentId: string; executionId: string }): Promise<ReadonlyArray<VisitorImageRevisionSwitch> | null>;
   findByIdempotencyKey(input: { workspaceId: string; agentId: string; idempotencyKey: string }): Promise<TestExecution | null>;
   /** Self-heals a side stuck "running" past its lease (an abandoned attempt) into "failed, retryable". */
   recoverExpiredSides(input: { workspaceId: string; agentId: string; executionId: string; now: Date }): Promise<TestExecution | null>;
@@ -292,8 +395,13 @@ export interface TestExecutionRepositoryPort {
    * `turn_in_progress`: another turn is still running. A settled turn, a failed one included,
    * never blocks the next message; its failed side stays retryable until a later turn starts.
    */
-  claimTurn(input: { workspaceId: string; agentId: string; executionId: string; sideIds: readonly string[]; generation: number; turnId: string; attemptId: string; message: string; inputFingerprint: string; now: Date; leaseMs: number; retry: boolean }): Promise<"generation_conflict" | "turn_in_progress" | "turn_conflict" | "retry_invalid" | "attempt_conflict" | { claims: readonly TestExecutionClaim[] }>;
-  complete(input: { workspaceId: string; agentId: string; executionId: string; sideId: string; turnId: string; attemptId: string; fence: number; result: TestExecutionRunnerResult; now: Date }): Promise<"stale" | TestExecution>;
+  /**
+   * A new turn with photos keeps their `imageInput` on its user entries, is listed by what the
+   * operator typed, and binds their claim to the test in the same transaction, so a stored turn
+   * always names photos the test holds. A replay or a refusal binds nothing.
+   */
+  claimTurn(input: { workspaceId: string; agentId: string; executionId: string; sideIds: readonly string[]; generation: number; turnId: string; attemptId: string; message: string; photos?: TestExecutionTurnPhotos; inputFingerprint: string; now: Date; leaseMs: number; retry: boolean; spoken?: true }): Promise<"generation_conflict" | "turn_in_progress" | "turn_conflict" | "retry_invalid" | "attempt_conflict" | { claims: readonly TestExecutionClaim[] }>;
+  complete(input: { workspaceId: string; agentId: string; executionId: string; sideId: string; turnId: string; attemptId: string; fence: number; result: TestExecutionRunnerResult; now: Date; spoken?: true }): Promise<"stale" | TestExecution>;
   fail(input: { workspaceId: string; agentId: string; executionId: string; sideId: string; turnId: string; attemptId: string; fence: number; code: string; now: Date }): Promise<"stale" | TestExecution>;
 }
 
@@ -308,6 +416,8 @@ interface TestExecutionServiceOptions {
   repository: TestExecutionRepositoryPort;
   runner: TrustedTestExecutionRunnerPort;
   seedSource?: TestExecutionSeedSource;
+  /** Where a send's photos are claimed, bound and let go; absent, a message with photos is refused. */
+  photos?: TestExecutionPhotoTurnsPort;
   usageLimitPolicy: Pick<UsageLimitPolicy, "reserveAnswer">;
   audit?: TestExecutionAuditPort;
   logger?: { warn(bindings: Record<string, unknown>, message: string): void };
@@ -316,7 +426,17 @@ interface TestExecutionServiceOptions {
   leaseMs?: number;
 }
 
-const fingerprint = (message: string): string => JSON.stringify(message);
+/**
+ * What a turn is recognised by when it is sent again: its text, or, for one with photos, what was
+ * typed and which photos it named. The readings stay out, so fresh photos that read the same are
+ * another turn, and a repeat matches before any photo is claimed.
+ */
+const fingerprint = (message: string, imageIds?: readonly string[]): string =>
+  imageIds?.length ? JSON.stringify({ message: message.trim(), imageIds }) : JSON.stringify(message);
+
+/** The fingerprint a stored user entry was sent with. */
+const storedFingerprint = (entry: TestExecutionHistoryEntry): string =>
+  entry.imageInput ? fingerprint(entry.imageInput.typedText, entry.imageInput.images.map((image) => image.id)) : fingerprint(entry.content);
 
 /** Typed so a caller (the dashboard, operator MCP) can tell "resend once it settles" from bad input. */
 const TEST_TURN_IN_PROGRESS_CODE = "test_turn_in_progress";
@@ -328,6 +448,14 @@ const runnerFailureLogFields = (error: unknown): { errorType: string; errorCode?
     errorType: error instanceof Error ? error.name : typeof error,
     ...(typeof code === "string" ? { errorCode: code.slice(0, 80) } : {}),
   };
+};
+
+const TEST_EXECUTION_NOT_SINGLE_CODE = "test_execution_not_single";
+
+/** A spoken turn has one answer to say, so only a single test takes one. */
+const requireSingle = (execution: TestExecution): TestExecution => {
+  if (execution.mode !== "single") throw new AppError(409, TEST_EXECUTION_NOT_SINGLE_CODE, "Only a single test takes spoken turns.");
+  return execution;
 };
 
 export class TestExecutionService {
@@ -435,8 +563,10 @@ export class TestExecutionService {
    */
   private seededSummary(messages: readonly TestExecutionSeedMessage[]): TestExecutionSeededSummary {
     const userMessages = messages.filter((message) => message.role === "user");
-    const first = userMessages.find((message) => /\S/u.test(message.content));
-    return { turnCount: userMessages.length, firstMessage: first ? leadingCodePoints(first.content, SEEDED_FIRST_MESSAGE_CHARS) : null };
+    // A message with photos is labelled by what was typed, never the readings its text carries.
+    const labels = userMessages.map((message) => visibleMessageText({ content: message.content, inputMetadata: { imageInput: message.imageInput } }).text);
+    const first = labels.find((label) => /\S/u.test(label));
+    return { turnCount: userMessages.length, firstMessage: first ? leadingCodePoints(first, SEEDED_FIRST_MESSAGE_CHARS) : null };
   }
 
   /**
@@ -454,6 +584,8 @@ export class TestExecutionService {
       return {
         turnId: turn.turnId, attemptId: turn.attemptId, role: message.role,
         content: message.content, messageId: message.messageId, createdAt: message.createdAt,
+        ...(message.imageInput ? { imageInput: message.imageInput } : {}),
+        ...(message.role === "assistant" ? answerSources(message) : {}),
       };
     });
   }
@@ -557,11 +689,87 @@ export class TestExecutionService {
     return settleSentTurn(await this.turn({ workspaceId: resolved.workspaceId, agentId, executionId: resolved.executionId, turnId: resolved.turnId }), events);
   }
 
+  /**
+   * One typed turn on every side. A repeat of a turn the test already stored replays its answer, or
+   * is refused when it differs, and claims no photo. A new turn's photos are claimed for their
+   * uploader, every side runs on the turn text with their readings, and the store binds them to
+   * this test with the turn; when it stored no turn, they are let go so the operator can send them
+   * again.
+   */
   async *streamMessage(input: TestExecutionMessageInput): AsyncGenerator<TestExecutionEvent> {
-    if (!input.message.trim()) throw badRequest("Test message is required.");
+    if (!input.message.trim() && !input.photos?.ids.length) throw badRequest("Test message is required.");
     const execution = await this.requireExecution(input);
-    const claimed = await this.claimTurn(execution, execution.sides.map((side) => side.id), input, false);
-    yield* this.runClaims(execution, claimed, input);
+    const sideIds = execution.sides.map((side) => side.id);
+    const inputFingerprint = fingerprint(input.message, input.photos?.ids);
+    const stored = execution.sides.flatMap((side) => side.history).find((entry) => entry.role === "user" && entry.turnId === input.turnId);
+    if (stored) {
+      const repeat = { ...input, message: stored.content };
+      yield* this.runClaims(execution, await this.claimTurn(execution, sideIds, repeat, false, { inputFingerprint }), repeat);
+      return;
+    }
+    const photos = await this.claimPhotos(input, testPhotoSwitch(execution.sides.map((side) => side.revision.snapshot)));
+    const turn = photos ? { ...input, message: photos.message } : input;
+    let claimed: readonly TestExecutionClaim[];
+    try {
+      claimed = await this.claimTurn(execution, sideIds, turn, false, { inputFingerprint, ...(photos ? { photos: { imageInput: photos.imageInput, claim: photos.claim } } : {}) });
+    } catch (error) {
+      await photos?.release();
+      throw error;
+    }
+    // A turn another request stored first comes back as a replay, which took none of these photos.
+    if (photos && claimed.some((side) => side.replay)) await photos.release();
+    yield* this.runClaims(execution, claimed, turn);
+  }
+
+  private async claimPhotos(input: TestExecutionMessageInput, revision: VisitorImageRevisionSwitch): Promise<TestExecutionPhotoTurn | null> {
+    if (!input.photos?.ids.length) return null;
+    if (!this.options.photos) throw badRequest("Photos are not accepted in this test.");
+    return this.options.photos.claim({
+      workspaceId: input.workspaceId,
+      agentId: input.agentId,
+      message: input.message,
+      imageIds: input.photos.ids,
+      owner: input.photos.owner,
+      revision,
+    });
+  }
+
+  /** The photo switch this test's uploads follow (`testPhotoSwitch`). Not-found for a test that is not this workspace's and agent's. */
+  async photoSwitch(input: { workspaceId: string; agentId: string; executionId: string }): Promise<VisitorImageRevisionSwitch> {
+    const switches = await this.options.repository.revisionPhotoSwitches(input);
+    if (!switches) throw notFound("Test execution is unavailable.");
+    return testPhotoSwitch(switches);
+  }
+
+  /**
+   * Whether a message of this test names the photo: sent in it, copied in by its seed, or kept from
+   * the comparison it continues. Not-found for a test that is not this workspace's and agent's.
+   */
+  async namesImage(input: { workspaceId: string; agentId: string; executionId: string; imageId: string }): Promise<boolean> {
+    const names = await this.options.repository.historyNamesImage(input);
+    if (names === null) throw notFound("Test execution is unavailable.");
+    return names;
+  }
+
+  /**
+   * One turn the operator spoke on a call into this test. A call has no client that names a turn's
+   * identity or retries it, so the turn and attempt ids are minted here, at the test's own
+   * generation, and both of the turn's history entries are marked spoken. It runs and is charged
+   * like a typed turn. Only a single test takes one: a comparison would answer twice.
+   */
+  async *streamSpokenMessage(input: Pick<TestExecutionMessageInput, "workspaceId" | "agentId" | "accountId" | "executionId" | "message" | "signal">): AsyncGenerator<TestExecutionEvent> {
+    if (!input.message.trim()) throw badRequest("Test message is required.");
+    const execution = requireSingle(await this.requireExecution(input));
+    const turn: TestExecutionMessageInput = { ...input, generation: execution.generation, turnId: this.options.createId(), attemptId: this.options.createId(), spoken: true };
+    const claimed = await this.claimTurn(execution, execution.sides.map((side) => side.id), turn, false);
+    yield* this.runClaims(execution, claimed, turn);
+  }
+
+  /** What a spoken session on this test opens with: its greeting while no message has been sent, else nothing. */
+  async spokenSessionOpening(input: { workspaceId: string; agentId: string; executionId: string }): Promise<{ greeting: string | null }> {
+    const history = requireSingle(await this.requireExecution(input)).sides[0]?.history ?? [];
+    if (history.some((entry) => entry.role === "user")) return { greeting: null };
+    return { greeting: history.find((entry) => entry.role === "assistant")?.content ?? null };
   }
 
   async retry(input: TestExecutionRetryInput): Promise<TestExecutionEvent[]> {
@@ -576,7 +784,7 @@ export class TestExecutionService {
     if (!side) throw notFound("Test execution side is unavailable.");
     const latestUser = [...side.history].reverse().find((entry) => entry.role === "user" && entry.turnId === input.turnId);
     if (!latestUser) throw conflict("Retry must retain an existing failed turn input.");
-    const claims = await this.claimTurn(execution, [side.id], { ...input, message: latestUser.content }, true);
+    const claims = await this.claimTurn(execution, [side.id], { ...input, message: latestUser.content }, true, { inputFingerprint: storedFingerprint(latestUser) });
     yield* this.runClaims(execution, claims, { ...input, message: latestUser.content });
   }
 
@@ -586,8 +794,19 @@ export class TestExecutionService {
     return execution;
   }
 
-  private async claimTurn(execution: TestExecution, sideIds: readonly string[], input: TestExecutionMessageInput, retry: boolean): Promise<readonly TestExecutionClaim[]> {
-    const claimed = await this.options.repository.claimTurn({ ...input, sideIds, retry, inputFingerprint: fingerprint(input.message), now: this.now(), leaseMs: this.leaseMs });
+  private async claimTurn(
+    execution: TestExecution,
+    sideIds: readonly string[],
+    input: TestExecutionMessageInput,
+    retry: boolean,
+    options: { inputFingerprint?: string; photos?: TestExecutionTurnPhotos } = {},
+  ): Promise<readonly TestExecutionClaim[]> {
+    const { photos: _uploaded, ...turn } = input;
+    const claimed = await this.options.repository.claimTurn({
+      ...turn,
+      ...(options.photos ? { photos: options.photos } : {}),
+      sideIds, retry, inputFingerprint: options.inputFingerprint ?? fingerprint(input.message), now: this.now(), leaseMs: this.leaseMs,
+    });
     if (claimed === "generation_conflict") throw conflict("Test execution generation is stale.");
     if (claimed === "turn_in_progress") throw new AppError(409, TEST_TURN_IN_PROGRESS_CODE, "Another test turn is still running. Send the next message after it settles.");
     if (claimed === "turn_conflict") throw conflict("This test turn was already sent. Send the next message as a new turn.");
@@ -598,7 +817,7 @@ export class TestExecutionService {
 
   private async *runClaims(execution: TestExecution, claims: readonly TestExecutionClaim[], identity: TestExecutionMessageInput): AsyncGenerator<TestExecutionEvent> {
     const sides = new Map(execution.sides.map((side) => [side.id, side]));
-    for (const claim of claims) yield { type: "side_started", executionId: identity.executionId, generation: identity.generation, turnId: identity.turnId, attemptId: identity.attemptId, sideId: claim.sideId };
+    for (const claim of claims) yield { type: "side_started", executionId: identity.executionId, generation: identity.generation, turnId: identity.turnId, attemptId: identity.attemptId, sideId: claim.sideId, ...(claim.attempt.userMessageId ? { userMessageId: claim.attempt.userMessageId } : {}) };
     // Each side runs on its own and pushes its events as they happen, so comparison sides' text
     // interleaves live, a slow side never holds back a fast one, and a side's result is stored
     // even when the reader of this stream has gone.
@@ -635,7 +854,7 @@ export class TestExecutionService {
         surface: "test_execution",
         usage: "test_run",
       });
-      const turn = this.options.runner.stream({ workspaceId: identity.workspaceId, agentId: identity.agentId, candidateRevision: side.revision, conversationId: side.conversationId, message: claim.attempt.message, history: side.history, continuation: side.continuation, testValues: execution.testValues, executionMode: "safe_test", skillEffects: execution.skillEffects, accountId: identity.accountId, signal: identity.signal });
+      const turn = this.options.runner.stream({ workspaceId: identity.workspaceId, agentId: identity.agentId, candidateRevision: side.revision, conversationId: side.conversationId, attemptId: identity.attemptId, message: claim.attempt.message, ...(identity.selection ? { itemSelection: identity.selection } : {}), ...(claim.attempt.userMessageId ? { userMessageId: claim.attempt.userMessageId } : {}), history: side.history, continuation: side.continuation, testValues: execution.testValues, executionMode: "safe_test", skillEffects: execution.skillEffects, accountId: identity.accountId, userTimeZone: identity.userTimeZone, signal: identity.signal });
       let streamed = "";
       let step = await turn.next();
       while (!step.done) {
@@ -646,7 +865,7 @@ export class TestExecutionService {
         step = await turn.next();
       }
       const result = step.value;
-      const stored = await this.options.repository.complete({ workspaceId: identity.workspaceId, agentId: identity.agentId, executionId: identity.executionId, sideId: side.id, turnId: identity.turnId, attemptId: identity.attemptId, fence: claim.attempt.fence, result, now: this.now() });
+      const stored = await this.options.repository.complete({ workspaceId: identity.workspaceId, agentId: identity.agentId, executionId: identity.executionId, sideId: side.id, turnId: identity.turnId, attemptId: identity.attemptId, fence: claim.attempt.fence, result, now: this.now(), ...(identity.spoken ? { spoken: true as const } : {}) });
       await reservation.commit();
       if (stored === "stale") {
         emit(this.failedEvent(identity, side.id, "stale_attempt", false));
@@ -693,6 +912,8 @@ export class TestExecutionService {
         sideId,
         messageId: result.messageId,
         answer: result.answer,
+        ...answerSources(result),
+        ...(result.blocks?.length ? { blocks: result.blocks } : {}),
         ...(result.turnTrace ? { turnTrace: result.turnTrace } : {}),
       },
     ];
@@ -712,5 +933,15 @@ export class TestExecutionService {
   }
 }
 
-interface TestExecutionMessageInput { workspaceId: string; agentId: string; accountId: string | null; executionId: string; message: string; generation: number; turnId: string; attemptId: string; signal?: AbortSignal; }
-interface TestExecutionRetryInput extends Omit<TestExecutionMessageInput, "message"> { sideId: string; }
+interface TestExecutionMessageInput {
+  workspaceId: string; agentId: string; accountId: string | null; executionId: string; message: string; generation: number; turnId: string; attemptId: string; signal?: AbortSignal;
+  /** The operator's IANA zone as their browser reports it; the turn reads "today" in it. */
+  userTimeZone?: string;
+  /** The operator spoke this turn on a call; both of its history entries are marked spoken. */
+  spoken?: true;
+  /** Photos uploaded for this message, in the order they were attached, and who uploaded them. */
+  photos?: { ids: readonly string[]; owner: VisitorImageOwner };
+  /** The card this message picks; every side runs it, and a side that showed the card takes it as the pick. */
+  selection?: ItemSelection;
+}
+interface TestExecutionRetryInput extends Omit<TestExecutionMessageInput, "message" | "photos" | "selection"> { sideId: string; }

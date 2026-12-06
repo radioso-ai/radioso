@@ -104,6 +104,7 @@ export const settingsApi = {
         structuredMinChunkSize: data.structuredMinChunkSize,
         structuredMaxChunkSize: data.structuredMaxChunkSize,
         documentEnrichmentEnabled: data.documentEnrichmentEnabled,
+        pdfPageReadingEnabled: data.pdfPageReadingEnabled,
         manualDocumentEnrichmentOverride: data.manualDocumentEnrichmentOverride,
       }),
     }, { withSession: true })
@@ -289,8 +290,8 @@ export const agentsApi = {
     }, { withSession: true })
   },
 
-  async updateAgent(agentId: string, data: AgentSettingsUpdate): Promise<AgentSettings> {
-    return request<AgentSettings>(`/agents/${agentId}`, {
+  async updateAgent(agentId: string, data: AgentSettingsUpdate): Promise<AgentDetail> {
+    return request<AgentDetail>(`/agents/${agentId}`, {
       method: 'PUT',
       body: JSON.stringify(data),
     }, { withSession: true })
@@ -390,6 +391,7 @@ export const agentsApi = {
     const update: AgentSettingsUpdate = {}
 
     if (scope !== 'live' && data.customInstruction !== saved.customInstruction) update.customInstruction = data.customInstruction
+    if (scope !== 'live' && data.visitorImagesEnabled !== saved.visitorImagesEnabled) update.visitorImagesEnabled = data.visitorImagesEnabled
     if (scope !== 'draft') {
       if (data.suggestedQuestionsEnabled !== saved.suggestedQuestionsEnabled) update.suggestedQuestionsEnabled = data.suggestedQuestionsEnabled
       if (data.assistantLinkUtmEnabled !== saved.assistantLinkUtmEnabled) update.assistantLinkUtmEnabled = data.assistantLinkUtmEnabled
@@ -397,6 +399,7 @@ export const agentsApi = {
       if (data.contactRequestsEnabled !== saved.contactRequestsEnabled) update.contactRequestsEnabled = data.contactRequestsEnabled
       if (data.webhookExportsEnabled !== saved.webhookExportsEnabled) update.webhookExportsEnabled = data.webhookExportsEnabled
       if (data.handoffOnRetrievalMiss !== saved.handoffOnRetrievalMiss) update.handoffOnRetrievalMiss = data.handoffOnRetrievalMiss
+      if (data.replyCardsEnabled !== saved.replyCardsEnabled) update.replyCardsEnabled = data.replyCardsEnabled
       if (hasChanged(data.contactRequestDelivery, saved.contactRequestDelivery)) update.contactRequestDelivery = data.contactRequestDelivery
       if (data.retrievalEnabled !== saved.retrievalEnabled) update.retrievalEnabled = data.retrievalEnabled
       if (hasChanged(data.theme, saved.theme)) update.theme = data.theme

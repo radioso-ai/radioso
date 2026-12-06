@@ -43,6 +43,31 @@ resource "google_sql_database_instance" "postgres" {
       ssl_mode = var.db_require_encrypted_connections ? "ENCRYPTED_ONLY" : "ALLOW_UNENCRYPTED_AND_ENCRYPTED"
     }
 
+    # A zonal instance has no database while Cloud SQL restarts it for maintenance, so each stack
+    # names a quiet hour. Changing the window itself does not restart the instance.
+    dynamic "maintenance_window" {
+      for_each = var.db_maintenance_window == null ? [] : [var.db_maintenance_window]
+      content {
+        day          = maintenance_window.value.day
+        hour         = maintenance_window.value.hour
+        update_track = maintenance_window.value.update_track
+      }
+    }
+
+    # Engineer database access (db_support_access.tf) signs in with IAM and is recorded by pgAudit.
+    # Turning pgAudit on restarts the instance, so the switch defaults to off and is turned on per
+    # stack in a quiet window.
+    dynamic "database_flags" {
+      for_each = var.db_support_access_enabled ? {
+        "cloudsql.iam_authentication" = "on"
+        "cloudsql.enable_pgaudit"     = "on"
+      } : {}
+      content {
+        name  = database_flags.key
+        value = database_flags.value
+      }
+    }
+
     # Pinned rather than left to the provider's defaults, because deleted conversation data lives on
     # in backups until they age out: seven daily backups, and seven days of point-in-time recovery
     # logs where recovery is on. The data retention docs state the same windows.

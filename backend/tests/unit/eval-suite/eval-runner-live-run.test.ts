@@ -8,21 +8,29 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentVoiceSettings } from "../../../src/modules/agents/public.js";
 import { parseConversationQualityCases, type ConversationQualityCase } from "../../../src/modules/eval/suite/index.js";
 import { conversationQualityCases } from "../../fixtures/conversation-quality/cases.js";
+import { conversationQualityCorpus } from "../../fixtures/conversation-quality/corpus.js";
+import { replyBlockDocuments } from "../../fixtures/conversation-quality/replyBlockCases.js";
+import { sectionedPageDocuments } from "../../fixtures/conversation-quality/sectionedPageCases.js";
 import { VOICE_EVAL_BRIDGE_LINES, VOICE_EVAL_FALLBACK_LINE } from "../../fixtures/voice-eval/agent.js";
 import { voiceEvalCases } from "../../fixtures/voice-eval/cases.js";
 import {
   assertNamedAgentMayBePublished,
   closeEvalDependencies,
+  ensureReplyBlockTarget,
   loadBaseline,
+  partitionCasesByCorpus,
+  pickFileImport,
+  REPLY_BLOCK_EVAL_WORKSPACE_NAME,
   readRunBaseline,
   runThenClose,
   scopeCasesForLiveRun,
   scopeJudgeAssertions,
+  selectCasesByTag,
   seedVoiceSettings,
 } from "../../../scripts/evalRunnerSupport.js";
 
 /** The tags the nightly run and every evals script grade `llm_judge` assertions on. */
-const NIGHTLY_JUDGE_TAGS = ["quick-reply", "unavailable"];
+const NIGHTLY_JUDGE_TAGS = ["quick-reply", "unavailable", "offer-scope", "photo-turn"];
 
 /** A voice case as a run reads it: parsed, so its assertions carry the scope their definitions give them. */
 const voiceCase = (overrides: Partial<ConversationQualityCase>): ConversationQualityCase =>
@@ -37,6 +45,17 @@ const voiceCase = (overrides: Partial<ConversationQualityCase>): ConversationQua
   }])[0];
 
 describe("live runner scope", () => {
+  it("selects the cases carrying a --tag, and a case whose id is given as one", () => {
+    const cases = [
+      voiceCase({ id: "tagged", tags: ["routine"] }),
+      voiceCase({ id: "named", tags: ["retrieval"] }),
+      voiceCase({ id: "other", tags: ["retrieval"] }),
+    ];
+
+    expect(selectCasesByTag(cases, ["routine", "named"]).map((evalCase) => evalCase.id)).toEqual(["tagged", "named"]);
+    expect(selectCasesByTag(cases, [])).toEqual(cases);
+  });
+
   it("never gates a live voice case on latency: drops whether it bridged when it should not have, and the turn limit either way", () => {
     const [scoped] = scopeCasesForLiveRun([voiceCase({
       assertions: [
@@ -411,6 +430,8 @@ describe("live runner shutdown", () => {
       closeApprovalResumeEffectJournal: step("approval journal"),
       closeAbuseControlRepository: step("abuse control"),
       connectorRegistry: { shutdownAll: step("connectors") },
+      conversationTurnCoordination: { shutdown: step("turn coordination") },
+      notificationListener: { close: step("notification listener") },
       connectorDb: { close: step("pool") },
       logger: { error: vi.fn() },
     } as unknown as Parameters<typeof closeEvalDependencies>[0];
@@ -421,7 +442,7 @@ describe("live runner shutdown", () => {
 
     await closeEvalDependencies(closers(closed));
 
-    expect(closed).toEqual(["realtime publisher", "application modules", "approval journal", "abuse control", "connectors", "pool"]);
+    expect(closed).toEqual(["realtime publisher", "application modules", "approval journal", "abuse control", "connectors", "turn coordination", "notification listener", "pool"]);
   });
 
   it("still ends the pool after a step that fails, and reports that failure", async () => {
@@ -451,5 +472,163 @@ describe("live runner shutdown", () => {
       (error) => { reported.push(error); },
     )).resolves.toBe("done");
     expect(reported).toEqual([new Error("closing failed")]);
+  });
+});
+
+describe("live runner reply block corpus", () => {
+  it("keeps the reply block pages out of the corpus every other case grounds against", () => {
+    const sharedIds = new Set(conversationQualityCorpus.map((document) => document.id));
+
+    expect(replyBlockDocuments.filter((document) => sharedIds.has(document.id))).toEqual([]);
+    // The invented-link checks rely on the shared corpus giving no `Source:` address.
+    expect(conversationQualityCorpus.filter((document) => document.metadata?.sourceUrl)).toEqual([]);
+  });
+
+  it("keeps the sectioned pricing page out of the corpus every other case grounds against", () => {
+    const sharedIds = new Set(conversationQualityCorpus.map((document) => document.id));
+
+    expect(sectionedPageDocuments.filter((document) => sharedIds.has(document.id))).toEqual([]);
+  });
+
+  it("runs the reply block and tool-card cases apart, and every committed case in exactly one part", () => {
+    const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements, pdfFigures, specificCases } =
+      partitionCasesByCorpus(conversationQualityCases);
+
+    expect(replyBlocks.map((evalCase) => evalCase.id).sort()).toEqual([
+      "reply-blocks-book-fact-shows-cover",
+      "reply-blocks-guest-house-fact-shows-photos",
+      "reply-blocks-guest-house-photos",
+      "reply-blocks-hiking-books",
+      "reply-blocks-returns-policy-no-pictures",
+      "reply-blocks-unanswered-no-pictures",
+      "reply-blocks-undescribed-photo-shows",
+    ]);
+    expect(toolCards.map((evalCase) => evalCase.id).sort()).toEqual([
+      "tool-cards-listings-carousel",
+      "tool-cards-no-match-no-cards",
+      "tool-cards-records-without-pictures",
+    ]);
+    expect(routineCards.map((evalCase) => evalCase.id)).toEqual(["routine-property-flow"]);
+    expect(sectionedPages.map((evalCase) => evalCase.id)).toEqual([
+      "retrieval-sectioned-page-later-section-figure",
+      "retrieval-sectioned-page-later-section-figure-it",
+      "retrieval-sectioned-page-common-word-name",
+      "retrieval-sectioned-page-missing-item",
+      "retrieval-sectioned-page-ambiguous-item",
+    ]);
+    expect(refinements.map((evalCase) => evalCase.id).sort()).toEqual([
+      "refinement-attribute-of-earlier-subject-en",
+      "refinement-attribute-of-earlier-subject-it",
+      "refinement-fresh-subject-after-sensitive-data-en",
+      "refinement-narrows-previous-question-en",
+      "refinement-narrows-previous-question-it",
+      "refinement-swaps-place-de",
+      "refinement-swaps-plan-en",
+    ]);
+    expect(pdfFigures.map((evalCase) => evalCase.id)).toEqual([
+      "pdf-figure-answer-only-in-screenshot",
+      "pdf-figure-marked-option-over-shown-value",
+      "pdf-figure-sparse-table-in-poster",
+      "pdf-figure-diagram-path-to-update",
+    ]);
+    expect(specificCases.map((evalCase) => evalCase.id)).toEqual([
+      "retrieval-answers-from-the-named-case",
+      "retrieval-how-to-keeps-steps-settings-and-part-numbers",
+      "retrieval-single-part-number-stays-short",
+    ]);
+    expect(shared).toHaveLength(
+      conversationQualityCases.length
+        - replyBlocks.length
+        - toolCards.length
+        - routineCards.length
+        - sectionedPages.length
+        - refinements.length
+        - pdfFigures.length
+        - specificCases.length,
+    );
+    expect(shared.some((evalCase) => evalCase.id.startsWith("reply-blocks-") || evalCase.id.startsWith("tool-cards-") || evalCase.id === "routine-property-flow")).toBe(false);
+    expect(shared.some((evalCase) => evalCase.id === "retrieval-sectioned-page-later-section-figure")).toBe(false);
+    expect(shared.some((evalCase) => evalCase.id.startsWith("refinement-"))).toBe(false);
+  });
+
+  const targetPorts = (workspaces: Array<{ id: string; name: string }>) => {
+    const created: Array<{ accountId: string; name: string }> = [];
+    return {
+      created,
+      ports: {
+        workspaces: { findById: vi.fn(async (id: string) => (id === "target-ws" ? { accountId: "account-1" } : null)) },
+        workspaceService: {
+          listForAccount: vi.fn(async () => workspaces),
+          create: vi.fn(async (accountId: string, name: string) => {
+            created.push({ accountId, name });
+            return { id: "created-ws" };
+          }),
+        },
+        agentService: { resolve: vi.fn(async (workspaceId: string) => ({ id: `agent-of-${workspaceId}` })) },
+      },
+    };
+  };
+
+  it("creates the reply block workspace in the target's account on a first run", async () => {
+    const { ports, created } = targetPorts([{ id: "target-ws", name: "Default" }]);
+
+    await expect(ensureReplyBlockTarget(ports, "target-ws")).resolves.toEqual({ workspaceId: "created-ws", agentId: "agent-of-created-ws" });
+    expect(created).toEqual([{ accountId: "account-1", name: REPLY_BLOCK_EVAL_WORKSPACE_NAME }]);
+  });
+
+  it("finds the reply block workspace by name on a later run, without creating another", async () => {
+    const { ports, created } = targetPorts([{ id: "target-ws", name: "Default" }, { id: "reply-ws", name: REPLY_BLOCK_EVAL_WORKSPACE_NAME }]);
+
+    await expect(ensureReplyBlockTarget(ports, "target-ws")).resolves.toEqual({ workspaceId: "reply-ws", agentId: "agent-of-reply-ws" });
+    expect(created).toEqual([]);
+  });
+
+  it("refuses to create the reply block workspace in an account without a Default workspace, where it would become the login workspace", async () => {
+    const { ports, created } = targetPorts([{ id: "target-ws", name: "Storefront" }]);
+
+    await expect(ensureReplyBlockTarget(ports, "target-ws")).rejects.toThrow("no \"Default\" workspace");
+    expect(created).toEqual([]);
+  });
+
+  it("refuses a target workspace it cannot find", async () => {
+    const { ports } = targetPorts([]);
+
+    await expect(ensureReplyBlockTarget(ports, "missing-ws")).rejects.toThrow("Workspace missing-ws not found");
+  });
+});
+
+describe("live runner file imports", () => {
+  const FIXTURE_SHA = "a".repeat(64);
+  const stored = (shas: Record<string, string | null>) => async (document: { id: string }) => shas[document.id] ?? null;
+
+  it("reuses the earlier import whose stored file has the fixture's bytes, and leaves the rest under its title stale", async () => {
+    const earlier = [
+      { id: "older-bytes", status: "ready" },
+      { id: "same-bytes", status: "ready" },
+      { id: "same-bytes-again", status: "ready" },
+    ];
+
+    const picked = await pickFileImport(earlier, FIXTURE_SHA, stored({ "older-bytes": "b".repeat(64), "same-bytes": FIXTURE_SHA, "same-bytes-again": FIXTURE_SHA }));
+
+    expect(picked.reuse?.id).toBe("same-bytes");
+    expect(picked.stale.map((document) => document.id)).toEqual(["older-bytes", "same-bytes-again"]);
+  });
+
+  it("reuses nothing when the stored file differs from what the fixture builds now, so the run imports it again", async () => {
+    const picked = await pickFileImport([{ id: "two-page-version", status: "ready" }], FIXTURE_SHA, stored({ "two-page-version": "c".repeat(64) }));
+
+    expect(picked).toEqual({ reuse: null, stale: [{ id: "two-page-version", status: "ready" }] });
+  });
+
+  it("never reuses a failed import or one whose stored file cannot be read", async () => {
+    const earlier = [
+      { id: "failed", status: "failed" },
+      { id: "unreadable", status: "ready" },
+    ];
+
+    const picked = await pickFileImport(earlier, FIXTURE_SHA, stored({ failed: FIXTURE_SHA, unreadable: null }));
+
+    expect(picked.reuse).toBeNull();
+    expect(picked.stale.map((document) => document.id)).toEqual(["failed", "unreadable"]);
   });
 });

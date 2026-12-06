@@ -24,6 +24,7 @@ const copilotIngestionSettingsFields = {
   structuredMinChunkSize: z.number().int().min(chunking.structuredMinChunkSizeMin).max(chunking.structuredMinChunkSizeMax),
   structuredMaxChunkSize: z.number().int().min(chunking.structuredMaxChunkSizeMin).max(chunking.structuredMaxChunkSizeMax),
   documentEnrichmentEnabled: z.boolean(),
+  pdfPageReadingEnabled: z.boolean(),
   manualDocumentEnrichmentOverride: z.enum(manualDocumentEnrichmentOverrides),
 } as const;
 
@@ -34,6 +35,7 @@ export const copilotIngestionSettingsChangeSchema = z.object({
   structuredMinChunkSize: copilotIngestionSettingsFields.structuredMinChunkSize.optional(),
   structuredMaxChunkSize: copilotIngestionSettingsFields.structuredMaxChunkSize.optional(),
   documentEnrichmentEnabled: copilotIngestionSettingsFields.documentEnrichmentEnabled.optional(),
+  pdfPageReadingEnabled: copilotIngestionSettingsFields.pdfPageReadingEnabled.optional(),
   manualDocumentEnrichmentOverride: copilotIngestionSettingsFields.manualDocumentEnrichmentOverride.optional(),
   rationale: z.string().trim().min(1).max(1_000).optional(),
 }).strict();
@@ -53,6 +55,7 @@ export const copilotIngestionSettingsPayloadSchema = z.object({
   structuredMinChunkSize: copilotIngestionSettingsFields.structuredMinChunkSize,
   structuredMaxChunkSize: copilotIngestionSettingsFields.structuredMaxChunkSize,
   documentEnrichmentEnabled: copilotIngestionSettingsFields.documentEnrichmentEnabled.optional(),
+  pdfPageReadingEnabled: copilotIngestionSettingsFields.pdfPageReadingEnabled.optional(),
   manualDocumentEnrichmentOverride: copilotIngestionSettingsFields.manualDocumentEnrichmentOverride.optional(),
   rationale: z.string().trim().min(1).max(1_000).optional(),
   /** The sentence the card states. Stored so a reloaded card reads what the live one did. */

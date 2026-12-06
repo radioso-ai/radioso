@@ -5,6 +5,7 @@ import {
   describeRoutineFieldPatch,
   draftInputFromRoutine,
   projectRoutineForReview,
+  routineMatchesDraft,
   routineFieldPatchSchema,
   RoutineFieldPatchError,
 } from "../../src/modules/routines/authoringEdit.js";
@@ -35,7 +36,73 @@ const routine = (overrides: Partial<RoutineDefinition> = {}): RoutineDefinition 
   ...overrides,
 });
 
+describe("routineMatchesDraft: what still counts as a change (#1819)", () => {
+  const exposure = { enabled: true, toolName: "support_intake", description: "Collects a support request." };
+  const consents = [{
+    key: "topic_consent",
+    slotKeys: ["order_number"],
+    variants: [{ locale: "en", body: "We ask for the order to route it.", agreeLabel: "Agree", declineLabel: "Decline" }],
+    onDecline: "continue" as const,
+  }];
+  const stored = routine({
+    exposure,
+    consents,
+    completionExport: { enabled: true, triggerKinds: ["complete"], destinationRef: "crm-hook" },
+  });
+  const base = () => draftInputFromRoutine(stored);
+
+  it("matches the stored routine itself", () => {
+    expect(routineMatchesDraft(stored, base())).toBe(true);
+  });
+
+  it("sees a stored nested value cleared to null", () => {
+    const withToolRef = routine({
+      steps: [{ ...routine().steps[0], toolRef: "lookup_order" }, routine().steps[1]],
+      transitions: [{ ...routine().transitions[0], guardKind: "llm", guardText: "The visitor named an order." }, routine().transitions[1]],
+    });
+    const draft = draftInputFromRoutine(withToolRef);
+
+    expect(routineMatchesDraft(withToolRef, draft)).toBe(true);
+    expect(routineMatchesDraft(withToolRef, { ...draft, steps: [{ ...draft.steps[0], toolRef: null }, draft.steps[1]] })).toBe(false);
+    expect(routineMatchesDraft(withToolRef, { ...draft, transitions: [{ ...draft.transitions![0], guardText: null }, draft.transitions![1]] })).toBe(false);
+  });
+
+  it("sees a consent change", () => {
+    expect(routineMatchesDraft(stored, { ...base(), consents: [{ ...consents[0], onDecline: "handoff" }] } as never)).toBe(false);
+    expect(routineMatchesDraft(stored, { ...base(), consents: [] })).toBe(false);
+  });
+
+  it("sees exposure switched off", () => {
+    expect(routineMatchesDraft(stored, { ...base(), exposure: { ...exposure, enabled: false } })).toBe(false);
+  });
+
+  it("sees steps reordered", () => {
+    const draft = base();
+    expect(routineMatchesDraft(stored, { ...draft, steps: [...draft.steps].reverse() })).toBe(false);
+  });
+
+  it("sees a completion export switched off while its destination is kept", () => {
+    expect(routineMatchesDraft(stored, {
+      ...base(),
+      completionExport: { enabled: false, triggerKinds: ["complete"], destinationRef: "crm-hook" },
+    })).toBe(false);
+  });
+});
+
 describe("routine authoring edits", () => {
+  it("matches a draft that restates the stored routine, however absence is spelled (#1819)", () => {
+    const stored = routine();
+    const restated = {
+      ...draftInputFromRoutine(stored),
+      completionExport: { enabled: false, triggerKinds: [], destinationRef: "" },
+      steps: stored.steps.map((step) => ({ ...step, actionType: undefined })),
+    };
+
+    expect(routineMatchesDraft(stored, restated)).toBe(true);
+    expect(routineMatchesDraft(stored, { ...restated, name: "renamed" })).toBe(false);
+    expect(routineMatchesDraft(stored, { ...restated, enabled: !stored.enabled })).toBe(false);
+  });
+
   it("drops persistence identity so a stored routine re-enters the authoring schema unchanged", () => {
     const draft = draftInputFromRoutine(routine());
 
@@ -111,6 +178,72 @@ describe("routine authoring edits", () => {
     expect(normal.slots).toEqual(routine().slots);
     expect(describeRoutineFieldPatch(routineFieldPatchSchema.parse({ slots: [{ key: "order_number", sensitivity: "sensitive" }] })))
       .toBe("field order_number");
+  });
+
+  it("turns \"Editable after completion\" on and off for one field through the edit patch, and shows the reviewer which", () => {
+    const editable = applyRoutineFieldPatch(routine(), routineFieldPatchSchema.parse({
+      slots: [{ key: "order_number", mutable: true }],
+    }));
+    expect(editable.slots?.[0]?.mutable).toBe(true);
+    // The patched draft re-enters the draft authoring schema the write path validates it against.
+    expect(() => routineDefinitionDraftInputSchema.parse(editable)).not.toThrow();
+    expect((projectRoutineForReview(editable).slots as Record<string, { mutable: boolean }>).order_number.mutable).toBe(true);
+    expect(describeRoutineFieldPatch(routineFieldPatchSchema.parse({ slots: [{ key: "order_number", mutable: true }] })))
+      .toBe("field order_number");
+
+    const stored = { ...routine(), slots: routine().slots.map((slot) => ({ ...slot, mutable: true })) };
+    const locked = applyRoutineFieldPatch(stored, routineFieldPatchSchema.parse({
+      slots: [{ key: "order_number", mutable: false }],
+    }));
+    // Not editable is the absence of the flag, as a stored slot reads back, so a field switched
+    // back projects exactly as it did before it was ever opened to corrections.
+    expect(locked.slots).toEqual(routine().slots);
+    expect((projectRoutineForReview(locked).slots as Record<string, { mutable: boolean }>).order_number.mutable).toBe(false);
+    expect((projectRoutineForReview(draftInputFromRoutine(stored)).slots as Record<string, { mutable: boolean }>).order_number.mutable).toBe(true);
+  });
+
+  it("changes only the flags the edit names, so switching correction on keeps the field's other settings", () => {
+    const stored = {
+      ...routine(),
+      slots: routine().slots.map((slot) => ({ ...slot, sensitivity: "sensitive" as const, description: "Kept" })),
+    };
+
+    const patched = applyRoutineFieldPatch(stored, routineFieldPatchSchema.parse({ slots: [{ key: "order_number", mutable: true }] }));
+    expect(patched.slots).toEqual([{ ...stored.slots[0], mutable: true }]);
+
+    const described = applyRoutineFieldPatch({ ...stored, slots: stored.slots.map((slot) => ({ ...slot, mutable: true })) }, routineFieldPatchSchema.parse({
+      slots: [{ key: "order_number", description: "Reworded" }],
+    }));
+    expect(described.slots?.[0]).toMatchObject({ description: "Reworded", mutable: true, sensitivity: "sensitive" });
+  });
+
+  it("sets, changes and clears the attribute a field saves to through the edit patch, and shows the reviewer where (#1884)", () => {
+    const saving = applyRoutineFieldPatch(routine(), routineFieldPatchSchema.parse({
+      slots: [{ key: "order_number", saveTo: { contextVariable: "order_reference", scope: "conversation" } }],
+    }));
+    expect(saving.slots?.[0]?.saveTo).toEqual({ contextVariable: "order_reference", scope: "conversation" });
+    expect(() => routineDefinitionDraftInputSchema.parse(saving)).not.toThrow();
+    expect((projectRoutineForReview(saving).slots as Record<string, { saveTo: unknown }>).order_number.saveTo)
+      .toEqual({ contextVariable: "order_reference", scope: "conversation" });
+
+    const stored = { ...routine(), slots: routine().slots.map((slot) => ({ ...slot, description: "Kept", saveTo: { contextVariable: "order_reference", scope: "conversation" as const } })) };
+    const reworded = applyRoutineFieldPatch(stored, routineFieldPatchSchema.parse({ slots: [{ key: "order_number", description: "Reworded" }] }));
+    expect(reworded.slots?.[0]?.saveTo).toEqual({ contextVariable: "order_reference", scope: "conversation" });
+
+    // No save target is the absence of the field, so a cleared field reads as it did before.
+    const cleared = applyRoutineFieldPatch(stored, routineFieldPatchSchema.parse({ slots: [{ key: "order_number", saveTo: null }] }));
+    expect(cleared.slots?.[0]).not.toHaveProperty("saveTo");
+    expect((projectRoutineForReview(cleared).slots as Record<string, { saveTo: unknown }>).order_number.saveTo).toBeNull();
+    expect(routineFieldPatchSchema.safeParse({ slots: [{ key: "order_number", saveTo: { contextVariable: "order_reference", scope: "workspace" } }] }).success).toBe(false);
+  });
+
+  it("accepts mutable alone as a field edit and refuses a field edit that sets nothing", () => {
+    expect(routineFieldPatchSchema.safeParse({ slots: [{ key: "order_number", mutable: false }] }).success).toBe(true);
+    expect(routineFieldPatchSchema.safeParse({ slots: [{ key: "order_number", mutable: "yes" }] }).success).toBe(false);
+
+    const empty = routineFieldPatchSchema.safeParse({ slots: [{ key: "order_number" }] });
+    expect(empty.success).toBe(false);
+    expect(JSON.stringify(empty.error?.issues)).toContain("editable after completion");
   });
 
   it("takes a routine in or out of service through the same edit patch, leaving the graph untouched", () => {
@@ -195,7 +328,7 @@ describe("routine authoring edits", () => {
       enabled: true,
       activation: { triggerDescription: "When the user needs support", gateRef: null, priority: 7, reentryMode: "always" },
       slots: {
-        order_number: { type: "text", required: true, description: "The order it concerns", mutable: null, sensitivity: "normal", ordinal: 0 },
+        order_number: { type: "text", required: true, description: "The order it concerns", mutable: false, sensitivity: "normal", saveTo: null, ordinal: 0 },
       },
       steps: {
         collect_topic: { kind: "chat", instruction: "Ask how we can help.", toolRef: null, actionType: null, captureKey: null, options: null, ordinal: 0, metadata: { outlineLabel: "collect_topic" } },
@@ -208,6 +341,7 @@ describe("routine authoring edits", () => {
       terminals: { done: { kind: "complete", instruction: "Thank them.", operatorNotice: null, ordinal: 0 } },
       completionExport: null,
       exposure: null,
+      consents: {},
     });
   });
 
@@ -310,6 +444,56 @@ describe("routine authoring edits", () => {
     expect(projectRoutineForReview(routine({ exposure }))).toMatchObject({ exposure });
   });
 
+  it("replaces a routine's consents whole, keeps them when the edit leaves them out, and clears them on an empty list (#1544)", () => {
+    const dietary = {
+      key: "dietary",
+      slotKeys: ["order_number"],
+      onDecline: "continue" as const,
+      variants: [
+        { locale: "en", body: "We ask about your diet to prepare your meal.", agreeLabel: "I agree", declineLabel: "No thanks" },
+        { locale: "it", body: "Chiediamo della tua dieta per preparare il pasto.", agreeLabel: "Accetto", declineLabel: "No, grazie" },
+      ],
+    };
+    const sensitive = routine({ slots: [{ ...routine().slots[0], sensitivity: "sensitive" }] });
+
+    const added = applyRoutineFieldPatch(sensitive, routineFieldPatchSchema.parse({ consents: [dietary] }));
+    expect(added.consents).toEqual([dietary]);
+    expect(routineDefinitionDraftInputSchema.parse(added).consents).toEqual([dietary]);
+    expect(added.slots).toEqual(sensitive.slots);
+
+    const stored = routine({ ...sensitive, consents: [dietary] });
+    expect(applyRoutineFieldPatch(stored, routineFieldPatchSchema.parse({ name: "support-intake-v2" })).consents).toEqual([dietary]);
+    expect(applyRoutineFieldPatch(stored, routineFieldPatchSchema.parse({ consents: [] })).consents).toEqual([]);
+  });
+
+  it("refuses a consent edit the stored shape would refuse", () => {
+    const variant = { locale: "en", body: "We ask about your diet.", agreeLabel: "Yes", declineLabel: "No" };
+
+    expect(routineFieldPatchSchema.safeParse({ consents: [{ key: "diet", slotKeys: [], onDecline: "continue", variants: [variant] }] }).success).toBe(false);
+    expect(routineFieldPatchSchema.safeParse({ consents: [{ key: "diet", slotKeys: ["order_number"], onDecline: "ask_again", variants: [variant] }] }).success).toBe(false);
+    expect(routineFieldPatchSchema.safeParse({ consents: [{ key: "diet", slotKeys: ["order_number"], onDecline: "continue", variants: [] }] }).success).toBe(false);
+  });
+
+  it("shows a reviewer each consent by key, with its covered fields, decline choice and wording per language", () => {
+    const consent = {
+      key: "dietary",
+      slotKeys: ["order_number"],
+      onDecline: "handoff" as const,
+      variants: [{ locale: "en", body: "We ask about your diet.", agreeLabel: "I agree", declineLabel: "No thanks" }],
+    };
+
+    expect(projectRoutineForReview(routine())).toMatchObject({ consents: {} });
+    expect(projectRoutineForReview(routine({ consents: [consent] }))).toMatchObject({
+      consents: {
+        dietary: {
+          slotKeys: ["order_number"],
+          onDecline: "handoff",
+          variants: { en: { body: "We ask about your diet.", agreeLabel: "I agree", declineLabel: "No thanks" } },
+        },
+      },
+    });
+  });
+
   it("projects a stored routine and its authoring draft identically, so an untouched field never reads as changed", () => {
     const source = routine();
 
@@ -377,6 +561,15 @@ describe("routine edit descriptions", () => {
       name: "support-intake-v2",
       enabled: false,
     }))).toBe("name, disabled");
+  });
+
+  it("names the consents an edit sets, or that it removes them", () => {
+    const variant = { locale: "en", body: "We ask about your diet.", agreeLabel: "Yes", declineLabel: "No" };
+
+    expect(describeRoutineFieldPatch(routineFieldPatchSchema.parse({
+      consents: [{ key: "dietary", slotKeys: ["diet"], onDecline: "continue", variants: [variant] }],
+    }))).toBe("consent dietary");
+    expect(describeRoutineFieldPatch(routineFieldPatchSchema.parse({ consents: [] }))).toBe("consents removed");
   });
 
   it("describes a tool exposure change by the tool name a calling agent would see", () => {

@@ -8,7 +8,7 @@ import { reviewedConfirmationSchema } from "../reviewedOperation.js";
 import { agentSettingWholeBlockNote } from "./shared.js";
 
 const NAME = "prepare_agent_settings";
-const DESCRIPTION = `Prepare several settings for one agent as one digest-bound operation. customInstruction is an agent draft and needs prepare_agent_publication before customers see it; other settings are live at execution. ${agentSettingWholeBlockNote}`;
+const DESCRIPTION = `Prepare several settings for one agent as one digest-bound operation. customInstruction and visitorImagesEnabled are agent drafts and need prepare_agent_publication before customers see them (Test Chat tests the draft first); other settings are live at execution. ${agentSettingWholeBlockNote}`;
 const inputSchema = z.object({ agentId: z.string().uuid(), patch: agentReviewedSettingsPatchSchema, rationale: z.string().min(1).max(1_000).optional() }).strict();
 const outputSchema = z.object({
   proposalId: z.string().uuid(), reviewDigest: z.string().min(1).max(200), expiresAt: z.string().datetime(),
@@ -48,7 +48,7 @@ export const createAgentSettingsReviewedPreparationTool = (deps: AgentSettingsRe
     const payload = { kind: "fields" as const, patch: prepared.normalizedPatch, ...(input.rationale === undefined ? {} : { rationale: input.rationale }) };
     const versionToken = await deps.agentSettings.readFieldProposalVersion(context.workspaceId, input.agentId, { keys: prepared.expectedFields.map((field) => field.key) });
     await requireCurrentCopilotPermissions(context, ["workspace.agents.manage"]);
-    const stored = await persistReviewedPreparation({ deps, context, targetType: "agent_setting", targetRef: { agentId: input.agentId, expectedFields: prepared.expectedFields }, payload, versionToken, reviewSnapshot: review, operation: NAME, effect: prepared.effect });
+    const stored = await persistReviewedPreparation({ deps, context, targetType: "agent_setting", targetRef: { agentId: input.agentId, expectedFields: prepared.expectedFields }, payload, versionToken, reviewSnapshot: review, operation: NAME, effect: prepared.effect, affectedAgents: { agents: [{ id: prepared.targetAgentId, name: prepared.agentName }] }, reach: prepared.changes.some((change) => change.reach), summary: input.rationale });
     return { proposalId: stored.proposal.id, reviewDigest: stored.reviewDigest, expiresAt: stored.expiresAt.toISOString(), confirmation: stored.confirmation, review };
   } }),
 });

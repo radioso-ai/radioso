@@ -2,6 +2,8 @@ import { mapRoutineOperatorNoticeText } from '@radioso/routine-definition'
 import { blockSegmentsToInstruction, instructionToBlockSegments, slugifyVariableKey, type ApprovalDocOption, type RoutineBlockBranch, type RoutineBlockDoc, type RoutineBlockEnding, type RoutineBlockGuard, type RoutineBlockInstructionSegment, type RoutineBlockSlot, type RoutineBlockStep, type RoutineInputBinding } from '@/lib/routine-prose'
 import type { RoutineGuardKind, RoutineStepKind, RoutineTerminalKind } from '@/lib/api-types'
 import { approvalCaptureFieldRef } from '@/lib/routine-approval'
+import { consentsCoveringField, dropFieldFromConsents, renameFieldInConsents } from '@/lib/routine-consent-editor'
+import { renameInPresent } from '@/lib/routine-present-edits'
 
 const copy = <T>(value: T): T => structuredClone(value)
 
@@ -43,6 +45,14 @@ const completeEnding = (doc: RoutineBlockDoc): RoutineBlockEnding | undefined =>
     .flatMap((branch) => branch.target.kind === 'ending' && branch.target.ending?.kind === 'complete' ? [branch.target.ending] : [])
     .at(0)
 
+// Where the step sequence ends: the ending the last step's onward (default) edge reaches. An
+// ending a conditional branch reaches is that branch's outcome, not the sequence's, so a step
+// appended after the last one takes this ending over rather than the first finish in the doc.
+const sequenceEnding = (doc: RoutineBlockDoc): RoutineBlockEnding | undefined => {
+  const onward = doc.steps.at(-1)?.branches.find((branch) => branch.guard.kind === 'default')?.target
+  return (onward?.kind === 'ending' ? onward.ending : undefined) ?? completeEnding(doc)
+}
+
 const defaultBranch = (target: RoutineBlockBranch['target']): RoutineBlockBranch => ({
   guard: guardFor('default'),
   target,
@@ -58,8 +68,7 @@ const targetRef = (target: RoutineBlockBranch['target']): string =>
 
 // The document shows an ordinary sequence without rendering its default edges. When a blank
 // document is first edited, materialize that sequence so the backend receives a real graph.
-const connectUnwiredSequence = (doc: RoutineBlockDoc): RoutineBlockDoc => {
-  const ending = completeEnding(doc)
+const connectUnwiredSequence = (doc: RoutineBlockDoc, ending: RoutineBlockEnding | undefined): RoutineBlockDoc => {
   if (!ending) return doc
   const steps = doc.steps.map((step, index) => ({
     ...step,
@@ -80,15 +89,12 @@ const connectUnwiredSequence = (doc: RoutineBlockDoc): RoutineBlockDoc => {
 // Only default edges that previously followed the displayed row order are implicit. Moving or
 // inserting a row rewires those hidden edges, while conditional branches and explicit jumps keep
 // their authored destinations.
-const rewireImplicitSequence = (before: RoutineBlockDoc, after: RoutineBlockDoc): RoutineBlockDoc => {
-  const ending = completeEnding(before)
+const rewireImplicitSequence = (before: RoutineBlockDoc, after: RoutineBlockDoc, ending: RoutineBlockEnding | undefined): RoutineBlockDoc => {
   if (!ending) return after
   const implicitTargetByStepId = new Map(before.steps.map((step, index) => [
     step.stableStepId,
     targetRef(sequentialTarget(before.steps[index + 1], ending)),
   ]))
-  const afterEnding = completeEnding(after)
-  if (!afterEnding) return after
   return {
     ...after,
     // Rewiring the old final default edge can temporarily leave its terminal unreferenced.
@@ -103,7 +109,7 @@ const rewireImplicitSequence = (before: RoutineBlockDoc, after: RoutineBlockDoc)
         ...step,
         branches: step.branches.map((branch) =>
           branch.guard.kind === 'default' && targetRef(branch.target) === previousTarget
-            ? { ...branch, target: sequentialTarget(after.steps[index + 1], afterEnding) }
+            ? { ...branch, target: sequentialTarget(after.steps[index + 1], ending) }
             : branch,
         ),
       }
@@ -140,7 +146,8 @@ export const addStep = (doc: RoutineBlockDoc, kind: RoutineStepKind): RoutineBlo
     }
   } else next.steps.push(step)
   const withApprovalBranches = kind === 'approval' ? syncApprovalBranches(next, step.stableStepId) : next
-  return connectUnwiredSequence(rewireImplicitSequence(doc, withApprovalBranches))
+  const ending = sequenceEnding(doc)
+  return connectUnwiredSequence(rewireImplicitSequence(doc, withApprovalBranches, ending), ending)
 }
 
 // Splices a new step right after `afterStepId` instead of appending, so an author can put
@@ -154,29 +161,41 @@ export const insertStep = (doc: RoutineBlockDoc, afterStepId: string, kind: Rout
   const step = createDocumentStep(kind, next.steps)
   next.steps.splice(index + 1, 0, step)
   const withApprovalBranches = kind === 'approval' ? syncApprovalBranches(next, step.stableStepId) : next
-  return connectUnwiredSequence(rewireImplicitSequence(doc, withApprovalBranches))
+  const ending = sequenceEnding(doc)
+  return connectUnwiredSequence(rewireImplicitSequence(doc, withApprovalBranches, ending), ending)
 }
+
+const referencedEndingIds = (steps: readonly RoutineBlockStep[]): Set<string> =>
+  new Set(steps.flatMap((step) => step.branches.flatMap((branch) => branch.target.kind === 'ending' ? [branch.target.terminalId] : [])))
 
 export const removeStep = (doc: RoutineBlockDoc, stableStepId: string): RoutineBlockDoc => {
   const next = copy(doc)
+  const removed = next.steps.find((step) => step.stableStepId === stableStepId)
   next.steps = next.steps.filter((step) => step.stableStepId !== stableStepId)
-  // A removed target would make the block document non-projectable. Retain the branch but
-  // send it to a new complete ending, so the author can immediately choose another target.
-  const terminalIds = new Set([
-    ...next.unreferencedEndings.map((ending) => ending.stableStepId),
-    ...next.steps.flatMap((step) => step.branches.flatMap((branch) => branch.target.kind === 'ending' ? [branch.target.terminalId] : [])),
-  ])
+  // Where the removed step continued: a branch that led to it now leads there, so the step before
+  // it continues to the step after, or to the same authored finish.
+  const onward = removed?.branches.find((branch) => branch.guard.kind === 'default'
+    && !(branch.target.kind === 'step' && branch.target.stableStepId === stableStepId))?.target
+  // A removed target would make the block document non-projectable. Without an onward target,
+  // retain the branch but send it to a new complete ending, so the author can choose another.
+  const terminalIds = new Set([...next.unreferencedEndings.map((ending) => ending.stableStepId), ...referencedEndingIds(next.steps)])
   let endingOrdinal = terminalIds.size
+  const blankEnding = (): RoutineBlockBranch['target'] => {
+    const terminalId = nextId('complete', terminalIds)
+    terminalIds.add(terminalId)
+    return { kind: 'ending', terminalId, ending: { stableStepId: terminalId, kind: 'complete', instruction: '', ordinal: endingOrdinal++ } }
+  }
   next.steps = next.steps.map((step) => ({
     ...step,
     branches: step.branches.map((branch) => branch.target.kind === 'step' && branch.target.stableStepId === stableStepId
-      ? (() => {
-          const terminalId = nextId('complete', terminalIds)
-          terminalIds.add(terminalId)
-          return { ...branch, target: { kind: 'ending' as const, terminalId, ending: { stableStepId: terminalId, kind: 'complete' as const, instruction: '', ordinal: endingOrdinal++ } } }
-        })()
+      ? { ...branch, target: onward ? copy(onward) : blankEnding() }
       : branch),
   }))
+  // A finish only the removed step reached stays in the document, authored as it was.
+  if (onward?.kind === 'ending' && onward.ending && !referencedEndingIds(next.steps).has(onward.terminalId)
+    && !next.unreferencedEndings.some((ending) => ending.stableStepId === onward.terminalId)) {
+    next.unreferencedEndings = [...next.unreferencedEndings, copy(onward.ending)]
+  }
   return next
 }
 
@@ -186,7 +205,8 @@ export const moveStep = (doc: RoutineBlockDoc, stableStepId: string, direction: 
   const destination = index + direction
   if (index < 0 || destination < 0 || destination >= next.steps.length) return next
   ;[next.steps[index], next.steps[destination]] = [next.steps[destination], next.steps[index]]
-  return connectUnwiredSequence(rewireImplicitSequence(doc, next))
+  const ending = sequenceEnding(doc)
+  return connectUnwiredSequence(rewireImplicitSequence(doc, next, ending), ending)
 }
 
 export const replaceInstruction = (doc: RoutineBlockDoc, stableStepId: string, instruction: RoutineBlockInstructionSegment[]): RoutineBlockDoc => ({
@@ -350,12 +370,13 @@ export const renameSlot = (doc: RoutineBlockDoc, stableSlotId: string, key: stri
     ])),
     outputAssignments: Object.fromEntries(Object.entries(step.outputAssignments ?? {}).map(([output, assignment]) => [output, assignment === previous.key ? nextKey : assignment])),
     branches: step.branches.map((branch) => ({ ...branch, guard: renameGuardRef(branch.guard, previous.key, nextKey) })),
+    ...(step.present ? { present: renameInPresent(step.present, { slot: { from: previous.key, to: nextKey } }) } : {}),
   }))
   return endingsOf(next).filter((ending) => ending.operatorNotice).reduce(
     (renamed, ending) => mapEnding(renamed, ending.stableStepId, (current) => current.operatorNotice
       ? { ...current, operatorNotice: renameNoticeSlot(current.operatorNotice, previous.key, nextKey) }
       : current),
-    next,
+    renameFieldInConsents(next, previous.key, nextKey),
   )
 }
 
@@ -402,6 +423,7 @@ export const renameStep = (doc: RoutineBlockDoc, stepIndex: number, name: string
   next.steps = next.steps.map((step, index) => ({
     ...step,
     stableStepId: index === stepIndex ? nextId : step.stableStepId,
+    ...(step.present && !isDuplicated ? { present: renameInPresent(step.present, { step: { from: stableStepId, to: nextId } }) } : {}),
     // A branch that named the old id follows the rename — unless the name was shared, in
     // which case it never resolved to this row and must not be silently pointed at it.
     branches: step.branches.map((branch) => isDuplicated
@@ -464,33 +486,84 @@ export const updateSlot = (doc: RoutineBlockDoc, stableSlotId: string, patch: Pa
 })
 
 // Whether a field's value may leave the conversation (#1543). Normal is the absence of the field,
-// as a saved slot reads back, so a field set back to normal leaves the document as it was.
-export const setSlotSensitivity = (doc: RoutineBlockDoc, stableSlotId: string, sensitive: boolean): RoutineBlockDoc => ({
+// as a saved slot reads back, so a field set back to normal leaves the document as it was. A
+// consent covers sensitive fields only (#1544), so a field set back to normal leaves every consent
+// that covered it; marking it sensitive again leaves the choice of consent to the operator.
+export const setSlotSensitivity = (doc: RoutineBlockDoc, stableSlotId: string, sensitive: boolean): RoutineBlockDoc => {
+  const next: RoutineBlockDoc = {
+    ...copy(doc),
+    information: doc.information.map((slot) => {
+      const field = copy(slot)
+      if (slot.stableSlotId !== stableSlotId) return field
+      delete field.sensitivity
+      return sensitive ? { ...field, sensitivity: 'sensitive' as const } : field
+    }),
+  }
+  const key = doc.information.find((slot) => slot.stableSlotId === stableSlotId)?.key
+  return sensitive || key === undefined ? next : dropFieldFromConsents(next, key)
+}
+
+// The attribute a field's value is saved to when the routine ends (#1884), or none. No save target
+// is the absence of the field, as a saved slot reads back, so clearing it leaves the document as it was.
+export const setSlotSaveTo = (doc: RoutineBlockDoc, stableSlotId: string, saveTo: RoutineBlockSlot['saveTo'] | null): RoutineBlockDoc => ({
   ...copy(doc),
   information: doc.information.map((slot) => {
-    const next = copy(slot)
-    if (slot.stableSlotId !== stableSlotId) return next
-    delete next.sensitivity
-    return sensitive ? { ...next, sensitivity: 'sensitive' as const } : next
+    const field = copy(slot)
+    if (slot.stableSlotId !== stableSlotId) return field
+    delete field.saveTo
+    return saveTo ? { ...field, saveTo: { ...saveTo } } : field
   }),
 })
 
-export const slotReferences = (doc: RoutineBlockDoc, key: string): string[] => {
-  const references: string[] = []
-  for (const step of doc.steps) {
-    if (step.instruction.some((segment) => segment.kind === 'slotReference' && segment.key === key)) references.push(`instruction in ${step.stableStepId}`)
-    if (Object.values(step.inputBindings ?? {}).some((binding) => binding.kind === 'variableRef' && binding.ref === key)) references.push(`binding in ${step.stableStepId}`)
-    if (Object.values(step.outputAssignments ?? {}).includes(key)) references.push(`output in ${step.stableStepId}`)
-    if (step.branches.some((branch) => branch.guard.kind === 'slot_filled' ? branch.guard.slotKeys.includes(key) : branch.guard.kind === 'field' && branch.guard.fieldRef === key)) references.push(`guard in ${step.stableStepId}`)
-  }
-  const noticeEndings = new Set(endingsOf(doc).filter((ending) => noticeReferencesSlot(ending.operatorNotice, key)).map((ending) => ending.stableStepId))
-  for (const endingId of noticeEndings) references.push(`notice in ${endingId}`)
-  return references
+// A place a field is named, and whether a Sets variable of the same name can stand in for the field
+// there: an instruction, an input binding and a field guard read any routine variable by name, and
+// a Sets row is that variable's own declaration.
+interface FieldNameUse {
+  reference: string
+  readsAnyVariable: boolean
 }
 
-export const removeSlot = (doc: RoutineBlockDoc, stableSlotId: string): RoutineBlockDoc => ({
-  ...copy(doc), information: doc.information.filter((slot) => slot.stableSlotId !== stableSlotId).map(copy),
-})
+const fieldNameUses = (doc: RoutineBlockDoc, key: string): FieldNameUse[] => {
+  const uses: FieldNameUse[] = []
+  const record = (reference: string, readsAnyVariable: boolean) => uses.push({ reference, readsAnyVariable })
+  for (const step of doc.steps) {
+    if (step.instruction.some((segment) => segment.kind === 'slotReference' && segment.key === key)) record(`instruction in ${step.stableStepId}`, true)
+    if (Object.values(step.inputBindings ?? {}).some((binding) => binding.kind === 'variableRef' && binding.ref === key)) record(`binding in ${step.stableStepId}`, true)
+    if (Object.values(step.outputAssignments ?? {}).includes(key)) record(`output in ${step.stableStepId}`, true)
+    // A field guard reads any variable; a slot-filled gate waits on a field the visitor gives.
+    const gatesOnField = step.branches.some((branch) => branch.guard.kind === 'slot_filled' && branch.guard.slotKeys.includes(key))
+    if (gatesOnField || step.branches.some((branch) => branch.guard.kind === 'field' && branch.guard.fieldRef === key)) record(`guard in ${step.stableStepId}`, !gatesOnField)
+    if (step.present?.slot === key) record(`cards in ${step.stableStepId}`, false)
+  }
+  const noticeEndings = new Set(endingsOf(doc).filter((ending) => noticeReferencesSlot(ending.operatorNotice, key)).map((ending) => ending.stableStepId))
+  for (const endingId of noticeEndings) record(`notice in ${endingId}`, false)
+  return uses
+}
+
+const isSetsVariable = (doc: RoutineBlockDoc, key: string): boolean =>
+  doc.steps.some((step) => Object.values(step.outputAssignments ?? {}).includes(key))
+
+// Every place a field is named. A consent that covers it is one of them, but never a reason to
+// keep the field: removing the field takes it out of the consent (`slotRemovalBlockers`).
+export const slotReferences = (doc: RoutineBlockDoc, key: string): string[] => [
+  ...fieldNameUses(doc, key).map((use) => use.reference),
+  ...consentsCoveringField(doc, key).map((consentKey) => `consent ${consentKey}`),
+]
+
+// The references removing a field would leave pointing at nothing, so the operator removes them
+// first. A field that collides with a Sets variable of its name, as a draft saved while a Sets row
+// also created a field could, goes without them: the row keeps declaring the name, so the row and
+// what reads the name by it still resolve. Cards and ending notices need a field.
+export const slotRemovalBlockers = (doc: RoutineBlockDoc, key: string): string[] => {
+  const setsVariable = isSetsVariable(doc, key)
+  return fieldNameUses(doc, key).filter((use) => !(setsVariable && use.readsAnyVariable)).map((use) => use.reference)
+}
+
+export const removeSlot = (doc: RoutineBlockDoc, stableSlotId: string): RoutineBlockDoc => {
+  const next = { ...copy(doc), information: doc.information.filter((slot) => slot.stableSlotId !== stableSlotId).map(copy) }
+  const key = doc.information.find((slot) => slot.stableSlotId === stableSlotId)?.key
+  return key === undefined ? next : dropFieldFromConsents(next, key)
+}
 
 export const updateBindings = (doc: RoutineBlockDoc, stepId: string, state: { inputBindings?: Record<string, RoutineInputBinding>; outputAssignments?: Record<string, string>; mode?: 'typed' | 'untyped' }): RoutineBlockDoc => ({
   ...copy(doc), steps: doc.steps.map((step) => step.stableStepId === stepId ? { ...copy(step), ...copy(state) } : copy(step)),
@@ -580,6 +653,8 @@ export const changeStepKind = (doc: RoutineBlockDoc, stepId: string, kind: Routi
   const previousCaptureKey = step.captureKey ?? null
 
   step.kind = kind
+  // Only a chat step shows results as cards (#1763).
+  if (kind !== 'chat') delete step.present
   step.toolRef = kind === 'tool' ? step.toolRef ?? '' : null
   step.actionType = kind === 'action' ? step.actionType ?? '' : null
 

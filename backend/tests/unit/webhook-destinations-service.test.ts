@@ -9,7 +9,10 @@ import {
   type WebhookDestinationRecord,
   type WebhookDestinationRepositoryPort,
 } from "../../src/modules/webhooks/public.js";
+import type { RoutineExportUse } from "../../src/shared/domain/skillTargetUses.js";
+import type { SkillTargetUse } from "../../src/shared/domain/skillTargetUses.js";
 import { decryptField, type FieldEncryptionKeyRing } from "../../src/shared/infra/crypto/fieldEncryption.js";
+import { fixedSkillTargetUses } from "../support/skillTargetUses.js";
 
 const TEST_KEY = Buffer.from("0123456789abcdef0123456789abcdef").toString("base64");
 const workspaceId = "11111111-1111-4111-8111-111111111111";
@@ -101,6 +104,8 @@ class FakeWebhookDestinationRepository implements WebhookDestinationRepositoryPo
   }
 }
 
+const draftExport: RoutineExportUse = { agentId: "agent-1", agentName: "Sales", routineName: "lead intake", inDraft: true, inPublishedRelease: false };
+
 const audit = () => ({
   record: vi.fn(async () => undefined),
 });
@@ -109,7 +114,8 @@ const createService = (overrides: {
   key?: FieldEncryptionKeyRing;
   assertPublicUrl?: (url: string) => Promise<void>;
   allowHttpLoopback?: boolean;
-  referencedRoutineNames?: string[];
+  routineExports?: RoutineExportUse[];
+  skillUses?: SkillTargetUse[];
 } = {}) => {
   const repository = new FakeWebhookDestinationRepository();
   const service = new WebhookDestinationService({
@@ -119,10 +125,11 @@ const createService = (overrides: {
     assertPublicUrl: overrides.assertPublicUrl ?? (async () => undefined),
     allowHttpLoopback: overrides.allowHttpLoopback,
     routineReferences: {
-      async listRoutineNamesReferencingDestination() {
-        return overrides.referencedRoutineNames ?? [];
+      async listRoutineExportUses() {
+        return overrides.routineExports ?? [];
       },
     },
+    skillTargetUses: fixedSkillTargetUses(overrides.skillUses ?? []),
   });
   return { repository, service };
 };
@@ -237,7 +244,7 @@ describe("WebhookDestinationService", () => {
   });
 
   it("blocks deletion when enabled routines reference the destination", async () => {
-    const { service } = createService({ referencedRoutineNames: ["lead intake"] });
+    const { service } = createService({ routineExports: [draftExport] });
     const created = await service.create({
       workspaceId,
       name: "crm",
@@ -263,7 +270,60 @@ describe("WebhookDestinationService", () => {
     vi.spyOn(repository, "delete").mockRejectedValue({ code: "23503", message });
 
     await expect(service.delete(workspaceId, created.destination.id, { accountId: "acc-1" }))
-      .rejects.toThrow(/referenced/);
+      .rejects.toMatchObject({ statusCode: 409, code: "webhook_destination_in_use", message: "Webhook destination is in use." });
+  });
+
+  it("blocks deletion while an agent's published release still uses the destination, and says to publish", async () => {
+    const { repository, service } = createService({
+      routineExports: [draftExport],
+      skillUses: [{ agentId: "agent-1", agentName: "Sales", skillName: "send_lead", inDraft: false, inPublishedRelease: true }],
+    });
+    const created = await service.create({
+      workspaceId,
+      name: "crm",
+      url: "https://example.com",
+      actor: { accountId: "acc-1" },
+    });
+
+    await expect(service.delete(workspaceId, created.destination.id, { accountId: "acc-1" })).rejects.toMatchObject({
+      statusCode: 409,
+      code: "webhook_destination_in_use",
+      message: 'Webhook destination is in use. Used by routine "lead intake" on agent "Sales". Point its export elsewhere or turn it off first. The published version of agent "Sales" still uses skill "send_lead". Publish agent "Sales" first.',
+      details: { destinationId: created.destination.id, references: ["lead intake", "skill:send_lead"] },
+    });
+    expect(repository.rows.has(created.destination.id)).toBe(true);
+  });
+
+  it("tells the operator once to publish an agent whose release holds the destination through a routine and a skill", async () => {
+    const { service } = createService({
+      routineExports: [{ ...draftExport, inDraft: false, inPublishedRelease: true }],
+      skillUses: [{ agentId: "agent-1", agentName: "Sales", skillName: "send_lead", inDraft: false, inPublishedRelease: true }],
+    });
+    const created = await service.create({
+      workspaceId,
+      name: "crm",
+      url: "https://example.com",
+      actor: { accountId: "acc-1" },
+    });
+
+    await expect(service.delete(workspaceId, created.destination.id, { accountId: "acc-1" })).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Webhook destination is in use. The published version of agent "Sales" still uses skill "send_lead" and exports routine "lead intake" to it. Publish agent "Sales" first.',
+    });
+  });
+
+  it("translates the database's skill-reference refusal into the same conflict", async () => {
+    const { repository, service } = createService();
+    const created = await service.create({
+      workspaceId,
+      name: "crm",
+      url: "https://example.com",
+      actor: { accountId: "acc-1" },
+    });
+    vi.spyOn(repository, "delete").mockRejectedValue({ code: "23503", constraint: "agent_skills_webhook_target_fk" });
+
+    await expect(service.delete(workspaceId, created.destination.id, { accountId: "acc-1" }))
+      .rejects.toMatchObject({ statusCode: 409, code: "webhook_destination_in_use" });
   });
 });
 

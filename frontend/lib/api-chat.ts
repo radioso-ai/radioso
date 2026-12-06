@@ -6,6 +6,8 @@ import type {
   ChatHistoryListResponse,
   ContactHistoryDetailResponse,
   ContactHistoryListResponse,
+  ConversationAttributeChange,
+  ConversationConsent,
   DocumentSearchHistoryListResponse,
   DocumentSearchResponse,
   HistoryItemsApiResponse,
@@ -31,6 +33,10 @@ export const chatApi = {
     sourceOrigin?: string
     outcome?: 'in_progress' | 'completed' | 'handed_off'
     callerKind?: 'human' | 'agent'
+    // A Choice attribute's name and one of its option keys, sent together: conversations
+    // whose own value is that option.
+    attribute?: string
+    attributeOption?: string
   }, signal?: AbortSignal): Promise<HistoryItemsResponse> {
     const filters = {
       limit: input?.limit,
@@ -39,6 +45,8 @@ export const chatApi = {
       sourceOrigin: input?.sourceOrigin,
       outcome: input?.outcome,
       callerKind: input?.callerKind,
+      attribute: input?.attribute,
+      attributeOption: input?.attributeOption,
     }
     // A text search travels in the request body: request logs record a URL's query string, and
     // operators type visitors' words into this search.
@@ -102,6 +110,24 @@ export const chatApi = {
     }, { withSession: true })
   },
 
+  /** Sets a Choice attribute's option for this conversation, as the signed-in teammate. */
+  async setHistoryConversationAttribute(conversationId: string, name: string, value: string): Promise<ConversationAttributeChange> {
+    return request<ConversationAttributeChange>(
+      `/history/chat/${conversationId}/attributes/${encodeURIComponent(name)}`,
+      { method: 'PUT', body: JSON.stringify({ value }) },
+      { withSession: true },
+    )
+  },
+
+  /** Deletes the conversation's own value; an attribute its agent classifies goes back to the AI. */
+  async resetHistoryConversationAttribute(conversationId: string, name: string): Promise<ConversationAttributeChange> {
+    return request<ConversationAttributeChange>(
+      `/history/chat/${conversationId}/attributes/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+      { withSession: true },
+    )
+  },
+
   async getHistoryConversation(
     conversationId: string,
     input?: { limit?: number; offset?: number; cursor?: string },
@@ -122,6 +148,25 @@ export const chatApi = {
     await request<void>(`/history/chat/${encodeURIComponent(conversationId)}`, {
       method: 'DELETE',
     }, { withSession: true })
+  },
+
+  /** The consent decisions a visitor gave in the conversation's routines, oldest first. */
+  async listConversationConsents(conversationId: string, signal?: AbortSignal): Promise<ConversationConsent[]> {
+    const response = await request<{ consents: ConversationConsent[] }>(`/history/chat/${encodeURIComponent(conversationId)}/consents`, {
+      method: 'GET',
+      ...(signal ? { signal } : {}),
+    }, { withSession: true })
+    return response.consents
+  },
+
+  /** Withdraws a granted consent on the visitor's request; answers the record as it now stands. */
+  async withdrawConversationConsent(conversationId: string, recordId: string): Promise<ConversationConsent> {
+    const response = await request<{ consent: ConversationConsent }>(
+      `/history/chat/${encodeURIComponent(conversationId)}/consents/${encodeURIComponent(recordId)}/withdraw`,
+      { method: 'POST' },
+      { withSession: true },
+    )
+    return response.consent
   },
 
   async listVisitorConversations(

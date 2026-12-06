@@ -1,7 +1,7 @@
 ---
 title: "External Skills via MCP"
 description: "Configuration of external MCP server connections and unified named skill definitions for agent routines with encrypted credential storage."
-last_updated: 2026-09-22
+last_updated: 2026-11-22
 ---
 
 # External Skills via MCP
@@ -15,15 +15,28 @@ model and transactional-mail boundary. See
 [Customer Email Connections](./customer-email-skills.md).
 
 In practice there are three things to set up, in order: a **connection**, one or
-more named **skills**, and a routine **step** that uses a skill. Connections are
-managed separately from skill authoring.
+more named **skills**, and a routine **step** that uses a skill. A connection
+belongs to the workspace, so you connect a server once and skills on any agent can
+use it. A skill belongs to one agent.
 
 ## 1. Connect an MCP server
 
-Open the agent's **Skills** tab and choose **Manage MCP connections** to add a connection
-in the side panel. You can also open the panel when adding an MCP skill.
-This connects the agent to external tools. **Channels → MCP** manages clients
-that talk to this agent.
+Open any agent's **Skills** tab and choose **Manage MCP connections** to add a connection
+in the side panel. You can also open the panel when adding an MCP skill. The panel
+shows the same connections from every agent in the workspace. Each row gives a
+connection's name and server URL, with a badge when it needs attention, such as an
+OAuth connection that is not yet authorized or one that needs re-authorization.
+Select a row to open the connection in the same panel. Its details show the server
+URL, the authentication method, and the agents whose skills use it, with the actions
+**Test connection**, **Authorize** or **Re-authorize** (OAuth), **Replace token**
+(access token), and **Delete**, which asks you to confirm. **Back to connections**
+returns to the list. This connects your agents to external tools. **Channels → MCP** manages clients
+that talk to an agent.
+
+Every agent whose skills use a connection acts under its credential. Replacing a
+token or re-authorizing takes effect for all of them, and so does a token the server
+revokes. To keep one agent's access separate, add a second connection to the same
+server with its own credential.
 
 - **Display name** — a label for the connection.
 - **Server URL** — the MCP server's HTTPS endpoint. It must be `https://`, must
@@ -36,13 +49,13 @@ that talk to this agent.
     [Connecting an OAuth server](#connecting-an-oauth-server) below.
 
 The access token is **write-only**. It is encrypted at rest and never returned by
-the API or shown again. To replace it, choose **Replace token** on the connection
+the API or shown again. To replace it, open the connection, choose **Replace token**,
 and paste the new one.
 
-Choose **Test connection** on a saved connection to authenticate with the server
-and list its available tools. The result shows a tool count or an error beside
-that connection. The test does not invoke any tools. **Credentials saved** means
-the credential is stored; use the test to check that the connection works.
+Open a saved connection and choose **Test connection** to authenticate with the
+server and list its available tools. The result shows a tool count or an error in
+the connection's details. The test does not invoke any tools. **Credentials saved**
+means the credential is stored; use the test to check that the connection works.
 
 When the server turns the token down, for example because it was rotated or
 revoked on the server's side, the test and the skill form both say so and the
@@ -69,7 +82,7 @@ To set one up:
    provider's **authorization** and **token** endpoints, the **client id**, the
    **client secret** (leave blank for a public PKCE client), and any **scopes**.
 3. Save. The connection starts as **unconfigured**.
-4. Click **Authorize**. Radioso opens the provider's consent screen. Approve it.
+4. Open the connection and click **Authorize**. Radioso opens the provider's consent screen. Approve it.
    On return, the connection becomes **authorized**.
 
 The client secret and the issued tokens are **write-only** — encrypted at rest and
@@ -104,8 +117,13 @@ outcomes. Use **Advanced** to change invocation behavior.
 The skill is validated against the tool before it is saved: the tool must still
 exist, and the tool's required inputs must each be bound or exposed.
 
-A connection cannot be deleted while a skill still uses it. Remove the skills
-first.
+A connection cannot be deleted while a skill on any agent in the workspace still
+uses it, in the agent's draft or in its published release. The error names each
+agent and skill. Remove or retarget those skills first; when the message says
+the published version still uses one, publish that agent too. The connection's
+**Used by** line (`usedByAgents` in the API) lists the same agents, so a
+connection that shows "No skills yet" can be deleted. Deleting an agent removes
+its skills and leaves the connection in place.
 
 ## 3. Use a skill in a routine
 
@@ -116,6 +134,56 @@ holds, and to store the skill's outputs in variables for later steps. At run tim
 the routine sends those values, calls the tool, and branches on the outcome
 (success or failure). See [Authoring Routines](./authoring-routines.md) for how
 binding works.
+
+## Cards from a skill's results
+
+A skill can also answer a chat turn on its own: a directive bound to the skill
+claims the turn, and the agent writes the reply from what the tool returned (see
+[Agents and skills](../docs-portal/content/api/agents-and-skills.mdx)). When the
+tool returns structured content, each object of an array in it is a record, such
+as one listing, one product or one office.
+
+When the agent's **Show cards in replies** switch is on (`replyCardsEnabled`,
+the same switch that shows the pictures of an answer's documents) and the
+visitor's chat renders reply blocks (the web chat, the embed and Test Chat all
+do), the reply is written from those records and can show them as cards: a short lead in the text, and up to ten cards beside it, each with a
+title, a line under it, a picture and a link. For a property search that returns
+fifteen flats, a visitor who asks for flats in Mitte under 2,000 a month gets a
+sentence and a carousel of the four that fit. A tool that returns records and no
+text is answered from its records there. With the switch off, or on a channel
+that shows no cards, such as voice, WhatsApp or email, the reply is written from
+the tool's text alone, and a tool that returns no text leaves the turn to the
+agent's usual answer.
+
+The model decides which records to show and where in each record the card's
+title, subtitle, picture and link are; Radioso reads every value from the
+record itself. A title must be text or a number, and a picture or a link must be
+a public `http` or `https` address. A field that is anything else is left off
+its card. Cards with pictures come as a carousel, cards without as a list. When
+the model names cards none of which can be built, the reply is written again
+without cards, so its lead never points at a list that is not there.
+
+What the model reads of the records is bounded: at most 20 records, each three
+levels deep with up to 12 keys, 3 items of any array and 120 characters of any
+string, within about 3,000 tokens. An address with a query, such as a signed
+link, or one longer than 80 characters, is shown cut to its host and last path
+segment; the card still gets the whole address.
+
+A card's picture is the address a record names, copied for the conversation.
+Radioso fetches it once, with an 8 MB cap, re-encodes it to WebP at 320, 640 and 2048
+pixels wide, and serves the copy from its own image route, so the card keeps its
+picture after a signed link expires. A job copies the pictures a few seconds
+after the reply is stored, within 20 seconds each; a browser that asks for a
+picture first gets it copied on the spot within 6 seconds, unless the server is
+already copying four pictures, in which case the card shows without it until the
+job has run. JPEG, PNG, WebP, GIF and AVIF are read. An SVG, a page that is not
+a picture, a private address or an expired link leaves the card without a
+picture.
+
+The copies are deleted with the conversation, and a copy no stored reply carries
+goes after a day. Test Chat shows the same cards and copies their pictures. A
+routine's tool step shows no cards, and a visitor cannot pick a card: each card
+opens its link.
 
 ## Call timeout
 
@@ -146,7 +214,7 @@ Four rules govern how credentials and calls are handled:
 
 An agent's external-skill setup travels with its exported configuration, the same
 way directives, branding, and skill settings do. The export includes the agent's
-MCP connections and skill definitions as data.
+skill definitions and the MCP connections those skills use, as data.
 
 Two things are handled with care:
 
@@ -155,16 +223,14 @@ Two things are handled with care:
   access and refresh tokens are not exported at all; after import, authorize the
   OAuth connection again. The non-secret OAuth client details, such as endpoints,
   client id, and scopes, stay in the bundle so re-authorization is possible.
-- **Skill-to-connection links are rebuilt on import.** A skill points to one
+- **Skill-to-connection links use a key inside the bundle.** A skill points to one
   connection. The export records this link by a within-bundle key, not by the
-  connection's database id. On import, Radioso recreates the connections first,
-  then re-binds each skill to its connection using that key.
+  connection's database id.
 
-In practice, an exported bundle round-trips: import recreates the connections
-(minus secrets) and the skill definitions, and re-links each skill to its
-connection. If a skill refers to a connection that is missing from the bundle,
-that skill is reported as unresolved and skipped — a skill cannot exist without
-its connection.
+Import reports each MCP connection and external skill in the bundle as unresolved
+and leaves it for you to set up, because a connection needs its credential entered
+or its OAuth flow run before it can serve. Add the connection under **Manage MCP
+connections**, or reuse one the workspace already has, then re-create the skill.
 
 ## Managing connections and skills
 

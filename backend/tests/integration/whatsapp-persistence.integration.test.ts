@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { PostgresWhatsAppPersistence } from "../../src/modules/connectors/plugins/whatsapp/whatsappPersistence.js";
+import { PostgresWhatsAppPersistence, photoReceiptOf } from "../../src/modules/connectors/plugins/whatsapp/whatsappPersistence.js";
 import { Database } from "../../src/shared/infra/database.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
@@ -174,19 +174,116 @@ describeIntegration("PostgresWhatsAppPersistence (Postgres)", () => {
     expect(delivered?.wamid).toBe(outboundWamid);
   });
 
-  it("updates a message log status and lists recoverable inbound logs", async () => {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** Makes a message look untouched for an hour, as one an instance stopped working on does. */
+  const stale = (wamid: string) => database.query(
+    "UPDATE connector_whatsapp_message_log SET created_at = now() - interval '1 hour', payload = payload #- '{radioso,activeAt}' WHERE wamid = $1",
+    [wamid],
+  );
+
+  it("hands an unanswered inbound message to one recovering instance, and not while another instance is working on it", async () => {
     const wamid = `wamid-${randomUUID()}`;
     await persistence.createInboundMessageLog({ wamid, workspaceId, waId, messageType: "text", payload: {} });
 
     await persistence.updateMessageLogStatus(wamid, "processing");
     expect((await persistence.findMessageLogByWamid(wamid))?.status).toBe("processing");
+    expect((await persistence.claimRecoverableInboundLogs(60_000)).some((log) => log.wamid === wamid)).toBe(false);
 
-    const recoverable = await persistence.listRecoverableInboundLogs();
-    expect(recoverable.some((log) => log.wamid === wamid)).toBe(true);
+    await stale(wamid);
+    const claims = await Promise.all([persistence.claimRecoverableInboundLogs(60_000), persistence.claimRecoverableInboundLogs(60_000)]);
+    expect(claims.flat().filter((log) => log.wamid === wamid)).toHaveLength(1);
+    expect((await persistence.claimRecoverableInboundLogs(60_000)).some((log) => log.wamid === wamid)).toBe(false);
 
     await persistence.updateMessageLogStatus(wamid, "replied");
-    const afterReply = await persistence.listRecoverableInboundLogs();
-    expect(afterReply.some((log) => log.wamid === wamid)).toBe(false);
+    await stale(wamid);
+    expect((await persistence.claimRecoverableInboundLogs(60_000)).some((log) => log.wamid === wamid)).toBe(false);
+  });
+
+  it("never claims a message older than Meta's reply window, and leaves one a live instance keeps touching", async () => {
+    const old = `wamid-${randomUUID()}`;
+    const held = `wamid-${randomUUID()}`;
+    for (const wamid of [old, held]) {
+      await persistence.createInboundMessageLog({ wamid, workspaceId, waId, messageType: "text", payload: {} });
+    }
+    await database.query("UPDATE connector_whatsapp_message_log SET created_at = now() - interval '25 hours' WHERE wamid = $1", [old]);
+    await stale(held);
+
+    await persistence.touchInboundLogs([held]);
+    const claimed = (await persistence.claimRecoverableInboundLogs(60_000)).map((log) => log.wamid);
+
+    expect(claimed).not.toContain(old);
+    expect(claimed).not.toContain(held);
+    await persistence.releaseInboundLogs([held]);
+    expect((await persistence.claimRecoverableInboundLogs(60_000)).map((log) => log.wamid)).toContain(held);
+  });
+
+  it("keeps a photo receipt with its inbound message, beside the webhook body, and reads it back after recovery", async () => {
+    const wamid = `wamid-${randomUUID()}`;
+    const body = { object: "whatsapp_business_account", entry: [{ id: "waba-1" }] };
+    await persistence.createInboundMessageLog({ wamid, workspaceId, waId, messageType: "image", payload: body });
+    expect(photoReceiptOf(await persistence.findMessageLogByWamid(wamid))).toBeNull();
+
+    await persistence.savePhotoReceipt(wamid, "receipt-1");
+    await persistence.savePhotoReceipt(wamid, "receipt-2");
+
+    const log = await persistence.findMessageLogByWamid(wamid);
+    expect(photoReceiptOf(log)).toBe("receipt-2");
+    expect(log?.payload).toMatchObject(body);
+    await pause(30);
+    const recovered = (await persistence.claimRecoverableInboundLogs(10)).find((candidate) => candidate.wamid === wamid);
+    expect(photoReceiptOf(recovered ?? null)).toBe("receipt-2");
+  });
+
+  it("keeps a receipt only for an inbound message the log holds", async () => {
+    const outboundWamid = `local-${randomUUID()}`;
+    await persistence.createMessageLog({
+      wamid: outboundWamid,
+      direction: "outbound",
+      workspaceId,
+      waId,
+      messageType: "text",
+      payload: { text: "Hello" },
+      status: "processing",
+    });
+
+    await persistence.savePhotoReceipt(outboundWamid, "receipt-x");
+    await persistence.savePhotoReceipt(`wamid-${randomUUID()}`, "receipt-y");
+
+    expect(photoReceiptOf(await persistence.findMessageLogByWamid(outboundWamid))).toBeNull();
+  });
+
+  it("claims a cards reply's numbered list once, keeps the rest of its payload, and lets a released claim be taken again", async () => {
+    const replyWamid = `local-${randomUUID()}`;
+    await persistence.createMessageLog({
+      wamid: replyWamid,
+      direction: "outbound",
+      workspaceId,
+      waId,
+      messageType: "interactive",
+      payload: { text: "Two homes fit.", inbound_wamids: [`wamid-${randomUUID()}`], reply_cards: { messageId: randomUUID(), blocks: [] } },
+      status: "replied",
+    });
+
+    await expect(persistence.claimCardsFallback(replyWamid)).resolves.toBe(true);
+    await expect(persistence.claimCardsFallback(replyWamid)).resolves.toBe(false);
+    await persistence.releaseCardsFallback(replyWamid);
+    await expect(persistence.claimCardsFallback(replyWamid)).resolves.toBe(true);
+    await expect(persistence.claimCardsFallback(`local-${randomUUID()}`)).resolves.toBe(false);
+    expect((await persistence.findMessageLogByWamid(replyWamid))?.payload).toMatchObject({ text: "Two homes fit.", radioso: { cardsFallback: true } });
+  });
+
+  it("finds the newest reply to a number, never a sent cards message's own row", async () => {
+    const number = `1${Math.floor(Math.random() * 1e9)}`;
+    const older = `local-${randomUUID()}`;
+    const newer = `local-${randomUUID()}`;
+    await persistence.createMessageLog({ wamid: older, direction: "outbound", workspaceId, waId: number, messageType: "text", payload: { text: "a", inbound_wamids: ["w-1"] }, status: "replied" });
+    await database.query(`UPDATE connector_whatsapp_message_log SET created_at = now() - interval '2 minutes' WHERE wamid = $1`, [older]);
+    await persistence.createMessageLog({ wamid: newer, direction: "outbound", workspaceId, waId: number, messageType: "text", payload: { text: "b", inbound_wamids: ["w-2"] }, status: "processing" });
+    await database.query(`UPDATE connector_whatsapp_message_log SET created_at = now() - interval '1 minute' WHERE wamid = $1`, [newer]);
+    await persistence.createMessageLog({ wamid: `wamid.${randomUUID()}`, direction: "outbound", workspaceId, waId: number, messageType: "carousel", payload: { cards_of: older }, status: "replied" });
+
+    expect((await persistence.findLatestOutboundReply({ workspaceId, waId: number }))?.wamid).toBe(newer);
+    await expect(persistence.findLatestOutboundReply({ workspaceId, waId: `1${Math.floor(Math.random() * 1e9)}` })).resolves.toBeNull();
   });
 
   it("issues a local outbound wamid", () => {

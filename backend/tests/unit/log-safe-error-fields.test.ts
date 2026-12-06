@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { safeErrorFields } from "../../src/shared/observability/logging/logSafeValues.js";
+import { safeErrorFields, shapeSafeFields } from "../../src/shared/observability/logging/logSafeValues.js";
 
 const visitorWords = "my daughter has asthma and needs the ground floor room";
 
@@ -140,5 +140,16 @@ describe("safeErrorFields", () => {
     expect(() => safeErrorFields(hostile)).not.toThrow();
     expect(safeErrorFields(hostile)).toEqual({ name: "Error" });
     expect(safeErrorFields(plain)).toEqual({ name: "object" });
+  });
+});
+
+describe("shapeSafeFields", () => {
+  it("drops a WhatsApp message id, which base64-encodes the sender's phone number, under any key", () => {
+    const wamid = `wamid.${Buffer.from("\u0018\u000b15550100101\u0015\u0002\u0000\u0012\u0018\u0014abc").toString("base64").replace(/=+$/u, "")}`;
+
+    const fields = shapeSafeFields({ wamid, providerWamid: wamid, outboundWamid: "local-4f0c2a1e-8d3b-4c5a-9e6f-1a2b3c4d5e6f", eventId: "evt_1Nabc" });
+
+    expect(fields).toEqual({ outboundWamid: "local-4f0c2a1e-8d3b-4c5a-9e6f-1a2b3c4d5e6f", eventId: "evt_1Nabc" });
+    expect(JSON.stringify(fields)).not.toContain(wamid);
   });
 });

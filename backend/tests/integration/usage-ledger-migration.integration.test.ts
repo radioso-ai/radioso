@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { AccountRepository } from "../../src/db/repositories/accountRepository.js";
+import { documentEventEraser } from "../../src/app/composition/workspaceEventLog.js";
 import { DocumentRepository } from "../../src/db/repositories/documentRepository.js";
 import { WorkspaceRepository } from "../../src/db/repositories/workspaceRepository.js";
 import { Database } from "../../src/shared/infra/database.js";
@@ -38,6 +39,7 @@ const describeIfDatabase = hasReachableIntegrationDatabase ? describe : describe
 
 describeIfDatabase("usage ledger OSS migration", () => {
   const ledgerMigrationFile = "067_usage_ledger_oss.sql";
+  const constraintNamesMigrationFile = "288_usage_ledger_constraint_names.sql";
   const detailDimensionsMigrationFile = "134_usage_event_detail_dimensions.sql";
 
   let database: Database;
@@ -49,7 +51,7 @@ describeIfDatabase("usage ledger OSS migration", () => {
     database = new Database(integrationDatabaseUrl!);
     accountRepository = new AccountRepository(database.kysely);
     workspaceRepository = new WorkspaceRepository(database.kysely);
-    documentRepository = new DocumentRepository(database.kysely);
+    documentRepository = new DocumentRepository(database.kysely, documentEventEraser);
     await runAllTestMigrations(database);
   });
 
@@ -347,5 +349,134 @@ describeIfDatabase("usage ledger OSS migration", () => {
     );
     expect(rows).toHaveLength(1);
     expect(Number(rows[0].total_tokens)).toBe(15);
+  });
+
+  it("logs a warning when an event cannot be recorded at all, since its callers swallow the failure", async () => {
+    const warnings: Array<Record<string, unknown>> = [];
+    const recorder = new DurableUsageEventRecorder(database.kysely, {
+      warn: (fields: unknown) => {
+        warnings.push(fields as Record<string, unknown>);
+      },
+    });
+
+    await expect(
+      recorder.recordModelCall({
+        idempotencyKey: `orphan:${randomUUID()}`,
+        accountId: null,
+        workspaceId: randomUUID(),
+        surface: "assistant",
+        operation: "answer",
+        provider: "openai",
+        model: "gpt-test",
+        status: "succeeded",
+        usageQuality: "actual",
+      }),
+    ).rejects.toMatchObject({ code: "23503" });
+
+    expect(warnings).toEqual([
+      expect.objectContaining({ code: "23503", surface: "assistant", operation: "answer" }),
+    ]);
+  });
+
+  // The constraints the last pre-067 migrator created, by table, without the table-name prefix.
+  const legacyConstraints: Record<string, string[]> = {
+    usage_events: [
+      "pkey", "idempotency_key_key", "account_id_fkey", "workspace_id_fkey",
+      "source_id_fkey", "document_id_fkey", "conversation_id_fkey", "message_id_fkey",
+    ],
+    embedding_usage_items: ["pkey", "usage_event_id_fkey"],
+    usage_daily_rollups: ["pkey", "account_id_fkey"],
+  };
+
+  const renameToLegacyNames = async (): Promise<void> => {
+    for (const [table, suffixes] of Object.entries(legacyConstraints)) {
+      for (const suffix of suffixes) {
+        await database.pool.query(`ALTER TABLE ${table} RENAME CONSTRAINT ${table}_${suffix} TO ee_${table}_${suffix}`);
+      }
+    }
+  };
+
+  const legacyNamesRemaining = async (): Promise<string[]> => {
+    const rows = await database.query<{ conname: string }>(
+      `SELECT conname FROM pg_constraint
+       WHERE conrelid IN ('usage_events'::regclass, 'embedding_usage_items'::regclass, 'usage_daily_rollups'::regclass)
+         AND conname LIKE 'ee\\_%'`,
+    );
+    return rows.map((row) => row.conname);
+  };
+
+  it("keeps spend with the stale link cleared once a pre-067 database's ee_ constraint names are normalized", async () => {
+    const { accountId, workspaceId } = await seedWorkspace();
+    const conversationId = randomUUID();
+    await database.query("INSERT INTO conversations (id, workspace_id) VALUES ($1, $2)", [conversationId, workspaceId]);
+    await database.query("DELETE FROM conversations WHERE id = $1", [conversationId]);
+    const sql = await readFile(path.join(testMigrationsPath, constraintNamesMigrationFile), "utf8");
+
+    const warnings: Array<{ constraint?: string }> = [];
+    const recorder = new DurableUsageEventRecorder(database.kysely, {
+      warn: (fields: unknown) => {
+        warnings.push(fields as { constraint?: string });
+      },
+    });
+    const event = (idempotencyKey: string) => ({
+      idempotencyKey,
+      accountId,
+      workspaceId,
+      conversationId,
+      surface: "assistant",
+      operation: "answer",
+      provider: "openai",
+      model: "gpt-test",
+      inputTokens: 10,
+      outputTokens: 5,
+      totalTokens: 15,
+      status: "succeeded" as const,
+      usageQuality: "actual" as const,
+    });
+
+    await renameToLegacyNames();
+    try {
+      await expect(recorder.recordModelCall(event(`before:${randomUUID()}`))).rejects.toMatchObject({
+        code: "23503",
+        constraint: "ee_usage_events_conversation_id_fkey",
+      });
+      warnings.length = 0;
+
+      await database.pool.query(sql);
+      await database.pool.query(sql);
+      expect(await legacyNamesRemaining()).toEqual([]);
+    } finally {
+      // Never leave the shared integration database in the legacy shape for later files.
+      await database.pool.query(sql);
+    }
+
+    const idempotencyKey = `after:${randomUUID()}`;
+    await recorder.recordModelCall(event(idempotencyKey));
+    expect(warnings).toEqual([expect.objectContaining({ constraint: "usage_events_conversation_id_fkey" })]);
+    const rows = await database.query<{ conversation_id: string | null; total_tokens: string }>(
+      "SELECT conversation_id, total_tokens FROM usage_events WHERE idempotency_key = $1",
+      [idempotencyKey],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].conversation_id).toBeNull();
+    expect(Number(rows[0].total_tokens)).toBe(15);
+  });
+
+  it("leaves a legacy constraint alone when its canonical name is already taken", async () => {
+    const sql = await readFile(path.join(testMigrationsPath, constraintNamesMigrationFile), "utf8");
+    await database.pool.query(
+      "ALTER TABLE usage_events RENAME CONSTRAINT usage_events_message_id_fkey TO ee_usage_events_message_id_fkey",
+    );
+    await database.pool.query(
+      "ALTER TABLE usage_events ADD CONSTRAINT usage_events_message_id_fkey FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE SET NULL",
+    );
+    try {
+      await database.pool.query(sql);
+      expect(await legacyNamesRemaining()).toEqual(["ee_usage_events_message_id_fkey"]);
+    } finally {
+      await database.pool.query("ALTER TABLE usage_events DROP CONSTRAINT usage_events_message_id_fkey");
+      await database.pool.query(sql);
+    }
+    expect(await legacyNamesRemaining()).toEqual([]);
   });
 });

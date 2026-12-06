@@ -8,6 +8,8 @@ import {
   PostgresAudiencePulseRunGate,
 } from "../../../modules/audiencePulse/composition.js";
 import { AudiencePulseSnapshotRepository } from "../../../db/repositories/audiencePulseSnapshotRepository.js";
+import { AudiencePulseTopicStateRepository } from "../../../db/repositories/audiencePulseTopicStateRepository.js";
+import { AudiencePulseHistoryHorizonRepository } from "../../../db/repositories/audiencePulseHistoryHorizonRepository.js";
 import { MessageFacetRepository } from "../../../db/repositories/messageFacetRepository.js";
 import { TopicRepository } from "../../../db/repositories/topicRepository.js";
 import { AnswerCoverageRepository } from "../../../db/repositories/answerCoverageRepository.js";
@@ -42,6 +44,7 @@ type AudiencePulseBuilderInput = {
 export const buildAudiencePulseService = (input: AudiencePulseBuilderInput): AudiencePulseService => {
   const answerCoverageRepository = new AnswerCoverageRepository(input.kysely);
   const historySource = new PostgresAudiencePulseHistorySource(input.kysely, answerCoverageRepository);
+  const topicRepository = new TopicRepository(input.kysely);
   return new AudiencePulseService({
     historySource,
     snapshotStore: new AudiencePulseSnapshotRepository(input.kysely),
@@ -54,11 +57,15 @@ export const buildAudiencePulseService = (input: AudiencePulseBuilderInput): Aud
     inferenceFactory: new ContextualStructuredInferenceFactory({ resolver: input.llmCapabilityResolver }, input.usageEventRecorder),
     usageLimitPolicy: input.usageLimitPolicy,
     auditService: input.auditService,
+    topicStateStore: new AudiencePulseTopicStateRepository(input.kysely),
+    topicMembers: topicRepository,
+    questionSource: historySource,
+    historyHorizon: new AudiencePulseHistoryHorizonRepository(input.kysely),
     logger: input.logger,
     censusServiceFactory: new ContextualCensusServiceFactory({
       historySource,
       facetSource: new MessageFacetRepository(input.kysely),
-      topicRepository: new TopicRepository(input.kysely),
+      topicRepository,
       embeddingBindingResolver: input.embeddingBindingResolver,
       facetRequeue: input.facetRequeue,
       currentFacetPromptVersion: FACET_EXTRACTION_PROMPT_VERSION,

@@ -1,3 +1,4 @@
+import type { ConversationSkillSet } from "../../../shared/domain/conversationSkills.js";
 import type {
   ConversationCoverageRoutineActivator,
   ConversationModelGateway,
@@ -7,6 +8,7 @@ import type {
   ConversationRoutineSlotCorrection,
   Routine,
   RoutineGroundedAnswerRenderer,
+  TurnContext,
 } from "@radioso/conversation-contract";
 
 import type {
@@ -14,9 +16,19 @@ import type {
   SkillEffectPolicy,
   TurnExecutionMode,
 } from "../../../shared/domain/turnExecutionMode.js";
+import type { RoutineCapability, RoutineConsentStore, RoutineConsentTurnFacts } from "../../routines/public.js";
 import type { ChatTurnPlanHandle } from "../services/turnPlanCoordinator.js";
 import type { RoutineInvocation } from "./routineInvocation.js";
 import type { ChatRoutineTurnReporter } from "./routineTurnState.js";
+
+/** A routine as a visitor hears it named: its authored name and trigger; the routines module owns its shape. */
+export type ChatRoutineCapability = RoutineCapability;
+
+/** The conversation as a routine's consents read it (#1544); the routines module owns its shape. */
+export type ChatRoutineConsentTurnFacts = RoutineConsentTurnFacts;
+
+/** Where a conversation's consent decisions and shown prompts are read from (#1544); the routines module owns the port. */
+export type ChatRoutineConsentStore = RoutineConsentStore;
 
 /**
  * The port the chat turn consults for "which routines are eligible this turn and
@@ -38,6 +50,20 @@ export interface ChatRoutineProvider {
     previewRoutineIds?: string[];
     routineInvocation?: RoutineInvocation;
   }): Promise<ChatRoutineTurnReporter | null>;
+  /**
+   * The routines this conversation could start, by authored name and trigger only, for a reply
+   * to a visitor who asks what the agent can do: what `forTurn` activates through, narrowed by
+   * each routine's eligibility for `turn` and by the routines it already completed. Rejects when
+   * the routines cannot be read, so the caller never takes that for an agent with none.
+   */
+  describeStartable(input: {
+    agentId: string;
+    agentRevisionId?: string;
+    workspaceId?: string;
+    previewRoutineIds?: string[];
+    turn: TurnContext;
+    completedRoutineIds: readonly string[];
+  }): Promise<readonly ChatRoutineCapability[]>;
   forTurn(input: {
     modelGateway: ConversationModelGateway;
     agentId: string;
@@ -72,6 +98,15 @@ export interface ChatRoutineProvider {
      * first place. Only a private replay (Test Chat, eval) sets this.
      */
     includeSlotValues?: boolean;
+    /** The skills the conversation runs (its release's); absent when the release recorded none. */
+    conversationSkills?: ConversationSkillSet;
+    /** The conversation as consents read it (#1544); absent, no consent can be asked this turn. */
+    consent?: ChatRoutineConsentTurnFacts;
+    /**
+     * The consents of a conversation no row is kept for, held by its own session (Test Chat).
+     * Absent, a conversation's consents are the workspace's records.
+     */
+    consentStore?: ChatRoutineConsentStore;
   }): Promise<{
     routines?: readonly Routine[];
     activator: ConversationRoutineActivator;

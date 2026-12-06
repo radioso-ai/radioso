@@ -10,7 +10,6 @@ import type {
   WorkspaceGrantRepositoryPort,
   WorkspaceGrantRole,
 } from "../../../db/repositories/workspaceGrantRepository.js";
-import type { WorkspaceRepositoryPort } from "../../../db/repositories/workspaceRepository.js";
 import type { AuditService } from "../../audit/contracts/index.js";
 import {
   transactionalLifecycleAuditEvent,
@@ -32,6 +31,8 @@ export type AccountPermission =
   | "workspace.retrieval.query"
   | "workspace.history.read"
   | "workspace.history.delete"
+  | "workspace.events.read"
+  | "workspace.event_subscriptions.manage"
   | "workspace.quality.read"
   | "workspace.quality.manage"
   | "workspace.skills.read"
@@ -170,6 +171,8 @@ export const workspaceRoleAllows = (role: AccountMembershipRole, permission: Per
     "workspace.conversation.takeover",
     "workspace.retrieval.query",
     "workspace.history.read",
+    "workspace.events.read",
+    "workspace.event_subscriptions.manage",
     "workspace.skills.read",
     "workspace.agents.read",
     "workspace.agents.manage",
@@ -187,12 +190,17 @@ interface PermissionDecision {
   role: AccountMembershipRole | null;
 }
 
+/** Whether a workspace belongs to an account: the workspaces repository answers with the workspace, or null. */
+interface AccountWorkspaceLookup {
+  findByIdAndAccountId(workspaceId: string, accountId: string): Promise<{ id: string } | null>;
+}
+
 export class AccountAccessService {
   constructor(
     private readonly membershipRepository: AccountMembershipRepositoryPort,
     private readonly auditService: AuditService,
     private readonly workspaceGrantRepository?: WorkspaceGrantRepositoryPort,
-    private readonly workspaceRepository?: Pick<WorkspaceRepositoryPort, "findByIdAndAccountId">,
+    private readonly workspaceRepository?: AccountWorkspaceLookup,
     private readonly personalCredentialTenureTermination?: PersonalCredentialTenureTerminationPort,
     private readonly personalCredentialLifecycle?: Pick<PersonalCredentialLifecyclePort, "removeMembership">,
   ) {}

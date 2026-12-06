@@ -1,6 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
-import type { ConversationTrace, ReplyDraft, RoutineActionRequest } from "@radioso/conversation-contract";
+import type { ConversationTrace, ReplyDraft, RoutineActionRequest, RoutineConsentEvent } from "@radioso/conversation-contract";
 import {
   createNoopWorkspaceInvalidationPublisher,
   createPostCommitInvalidationReceipt,
@@ -22,33 +22,32 @@ import type { ErrorReporter } from "../../../shared/errors/errorReporter.js";
 import type { LlmProviderFailureClassification } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
-import type { MessageCreateInput, MessageRecord, MessageRepositoryPort } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord, MessageCreateInput, MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
 import type { PendingDecisionCreateInput } from "../../../db/repositories/pendingDecisionRepository.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
 import { groundingDiagnosticFromSummary } from "./groundingDiagnostic.js";
 import type { ChatTurnSupersededError } from "./conversationTurnRegistry.js";
 import type { DeliveredReplyPart, DeliveredReplyReader } from "../contracts/interruption.js";
-import { cutReplyContent, cutReplyMessage } from "./cutReplyMessage.js";
+import { cutReplyContent, cutReplyMessage, type CutReplyStore } from "./cutReplyMessage.js";
 import type {
-  ConversationOwnershipReason,
   ConversationOwnershipRequestHandoffInput,
   ConversationOwnershipRequestHandoffResult,
 } from "../../../db/repositories/conversationOwnershipRepository.js";
-import {
-  ActivitySummaryPresenter,
-  ActivityTracePresenter,
-  type ActivityTrace,
-  type RewriteContinuityState,
-} from "../../retrieval/public.js";
-import type { AnswerSegment, ChatCitation } from "../contracts/answerTypes.js";
+import { ActivitySummaryPresenter, ActivityTracePresenter, type ActivityTrace } from "../../retrieval/public.js";
 import {
   type AssistantTurnOutcome,
   type SkillTurnOutcome,
   legacyAnswerOutcomeForSkillTurnOutcome,
 } from "./assistantTurnOutcomeTypes.js";
 import { assertInteractiveAssistantWorkflow } from "./chatExecutionPolicy.js";
-import { buildRewriteContinuityState } from "./rewriteContinuityState.js";
-import { CHAT_TURN_ROUTE } from "../../../shared/domain/chatTurnRoute.js";
+import {
+  buildAssistantTurnCompletedAnalyticsEvent,
+  buildAssistantTurnSuccessAuditEvent,
+  buildAssistantTurnSuspendedAuditEvent,
+  buildOwnershipHandoffAuditEvent,
+  type AssistantTurnSuccessInput,
+  type OwnershipHandoffInput,
+} from "./assistantTurnAuditEvents.js";
 import {
   NoopProductAnalyticsService,
   type ProductAnalyticsPort,
@@ -60,23 +59,26 @@ import { appendDirectiveSteeringStage } from "./directiveTracePresenter.js";
 import { presentedSkillTurnOutcome } from "./presentedSkillTurn.js";
 import { appendConversationSummaryStage } from "./conversationSummaryTracePresenter.js";
 import {
-  attachCapabilitySubTrace,
   attachContextVariablesToGather,
   attachPreparationTimingsToGather,
   buildPageReadTraceDiagnostic,
   buildTurnTraceEnvelope,
   type TurnTraceEnvelope,
 } from "./turnTraceEnvelope.js";
-import {
-  RETRIEVAL_TRACE_LEAF,
-  capabilitySubTrace,
-} from "./chatTraceLeaves.js";
+import { attachRetrievalActivityTrace, getChatTurnRoute } from "./turnRouteTrace.js";
 import type { CapturedRoutineTransition } from "./routines/deferredRoutineStore.js";
-import type { ChatRoutineTurnReporter, ChatRoutineTurnState } from "../contracts/routineTurnState.js";
-import type { ChatAnswerCoverageAssessment } from "../contracts/answerCoverage.js";
+import { describeRoutineTurn } from "./routines/routineTurnDescription.js";
+import { withRoutineSavesUnwritten } from "./routines/routineSaveTrace.js";
+import { sensitiveMessageMarks, sensitiveSlotKeysForTurn, withSensitiveTurnMarker, type SensitiveMessageMarks } from "./routines/sensitiveTurnMarker.js";
+import { notRecordedAnswerCoverage } from "./answerCoverage/notRecordedAnswerCoverage.js";
+import { routineConsentTurnEvents } from "./routines/routineConsentTurn.js";
+import type { RoutineConsentTurnEvents } from "../../../shared/domain/routineConsentTurn.js";
+import type { ChatRoutineTurnReporter } from "../contracts/routineTurnState.js";
 import type { CapturedClarificationTransition } from "./clarification/deferredClarificationStore.js";
-import { conversationSummaryRefreshRequest } from "./summary/conversationSummaryRefreshJob.js";
+import { turnBackgroundJobs } from "./turnBackgroundJobs.js";
+import { actionIdempotencyKey } from "./actions/actionIdempotencyKey.js";
 import type { BackgroundJobQueue, BackgroundJobRequest } from "../../../shared/background-jobs/index.js";
+import type { ToolImageSource } from "../../toolImages/contracts/index.js";
 import type { ModelCallTraceCollector } from "../../../shared/observability/tracing/modelCallTraceContext.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import {
@@ -93,11 +95,8 @@ import {
 } from "../../../shared/domain/directiveAdherence.js";
 import type { ReviewTurnFactsSource } from "../types/chatReview.js";
 import { CONTACT_SEND_ACTION_TYPE } from "./routines/contactRoutine.js";
-import {
-  reviewedTurnDraft,
-  reviewTurnFacts,
-  type ReviewTurnCorrelation,
-} from "./reviewDraft.js";
+import { reviewedTurnDraft, reviewTurnFacts, type ReviewTurnCorrelation } from "./reviewDraft.js";
+import { messageReplyBlocks } from "./replyBlocks/messageReplyBlocks.js";
 import { reviewedTurnAuditEvent } from "./reviewTurnAudit.js";
 import {
   freezePageReadOutcome,
@@ -106,78 +105,6 @@ import {
   type PageReadRecord,
 } from "./pageRead/pageReadSessionOutcome.js";
 
-const DISPATCH_STAGE_ID_PREFIX = "dispatch:";
-
-/**
- * Hang the retrieval activity trace on the spine's last dispatch stage: the skill whose outcome
- * was rendered, which is the fallback when a bound skill did not answer. Found by kind, so it
- * is robust to the presentation skill name being reclassified (grounded-miss).
- */
-const attachRetrievalActivityTrace = (
-  spine: ConversationTrace,
-  activityTrace: ActivityTrace,
-): ConversationTrace => {
-  const dispatchStage = spine.stages.filter((stage) => stage.kind === "skill_dispatch").at(-1);
-  if (!dispatchStage) {
-    return spine;
-  }
-  const skillName = typeof dispatchStage.outputs?.skillName === "string"
-    ? dispatchStage.outputs.skillName
-    : dispatchStage.id.startsWith(DISPATCH_STAGE_ID_PREFIX)
-      ? dispatchStage.id.slice(DISPATCH_STAGE_ID_PREFIX.length)
-      : dispatchStage.id;
-  return attachCapabilitySubTrace(spine, {
-    skillName,
-    subTrace: capabilitySubTrace(RETRIEVAL_TRACE_LEAF, activityTrace),
-  });
-};
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const isRetrievalSkillName = (value: unknown): boolean =>
-  typeof value === "string" && value.startsWith("retrieval.");
-
-const traceIncludesRetrievalSkillDispatch = (trace?: ConversationTrace): boolean =>
-  trace?.stages.some((stage) => {
-    if (isRetrievalSkillName(stage.outputs?.skillName)) {
-      return true;
-    }
-
-    if (stage.subTrace?.namespace !== "routine" || !isRecord(stage.subTrace.payload)) {
-      return false;
-    }
-
-    const steps = stage.subTrace.payload.steps;
-    return Array.isArray(steps) && steps.some((step) =>
-      isRecord(step)
-      && step.event === "skill_dispatched"
-      && isRetrievalSkillName(step.skillName),
-    );
-  }) ?? false;
-
-const getChatTurnRoute = (session: PreparedSession, engineTrace?: ConversationTrace): ChatRoute => {
-  if (traceIncludesRetrievalSkillDispatch(engineTrace)) {
-    return {
-      type: "retrieval",
-      reason: "evidence_required",
-    };
-  }
-
-  if (session.turnRoute !== CHAT_TURN_ROUTE.RETRIEVAL) {
-    return {
-      type: "direct",
-      reason: session.turnFraming?.isIdentityQuestion
-        ? "assistant_identity"
-        : "social_only",
-    };
-  }
-
-  return {
-    type: "retrieval",
-    reason: "evidence_required",
-  };
-};
 
 /** A turn whose reply was persisted. `live` and `safe_test` turns always complete this way. */
 interface PersistedAssistantTurn {
@@ -186,9 +113,10 @@ interface PersistedAssistantTurn {
   assistantMessageId: string;
   postCommitReceipt: PostCommitInvalidationReceipt;
   /**
-   * Present when the turn wrote background jobs inside a caller's transaction: the caller calls it
-   * once that transaction has committed, as it flushes `postCommitReceipt`. A turn that owns its
-   * transaction has already woken the worker.
+   * Present when what the turn wrote inside a caller's transaction waits on its commit (background
+   * jobs to wake a worker for, consent decisions to report): the caller calls it once that
+   * transaction has committed, as it flushes `postCommitReceipt`. A turn that owns its transaction
+   * has already run it.
    */
   postCommitWake?: () => void;
 }
@@ -218,8 +146,11 @@ export interface AssistantTurnCommittedFacts {
 export interface AssistantTurnPersistenceReceipt {
   message: MessageRecord;
   committedFacts: AssistantTurnCommittedFacts;
-  /** Wakes a worker for the background jobs the turn wrote; call it once the turn's transaction has committed. */
-  wakeBackgroundJobs?: () => void;
+  /**
+   * What waits on the turn's commit (a worker woken for the background jobs it wrote, the consent
+   * decisions it recorded reported); call it once the turn's transaction has committed.
+   */
+  afterCommit?: () => void;
 }
 
 /** The narrow slice of the action outbox the turn lifecycle needs (idempotent enqueue). */
@@ -235,16 +166,6 @@ export interface ChatActionOutboxPort {
   }): Promise<{ id: string; duplicate: boolean }>;
 }
 
-// Content-addressed idempotency key so a retried turn that re-emits the same request
-// (same conversation + action type + payload) enqueues it once.
-export const actionIdempotencyKey = (
-  conversationId: string,
-  type: string,
-  payload: Record<string, unknown>,
-): string =>
-  `routine-action:${conversationId}:${type}:${createHash("sha256").update(JSON.stringify(payload)).digest("hex")}`;
-
-
 class RoutineActionAuthorizationError extends Error {
   constructor(
     readonly actionType: string,
@@ -257,21 +178,20 @@ class RoutineActionAuthorizationError extends Error {
 }
 
 export interface AssistantTurnPersistencePort {
-  completeAssistantTurn(input: {
+  completeAssistantTurn(input: SensitiveMessageMarks & {
     workspaceId: string;
     accountId?: string | null;
     conversationId: string;
+    /** The person the turn's channel attested, whom the routine's person-level saves are kept for (#1884). */
+    channelPersonKey?: PreparedSession["channelPersonKey"];
     actions?: RoutineActionRequest[];
     routineStateTransition?: CapturedRoutineTransition | null;
     pendingDecisionTransition?: PendingDecisionCreateInput | null;
     clarificationTransition?: CapturedClarificationTransition | null;
     /** Exact request whose provisional coverage assessment this reply commits. */
     answerCoverageRequestMessageId?: string;
-    /**
-     * The visitor message of a turn whose routine holds a sensitive slot value (#1543): marked with
-     * those slots' keys in the turn's transaction, and any facet already extracted from it removed.
-     */
-    sensitiveVisitorMessage?: { id: string; sensitiveSlotKeys: readonly string[] };
+    /** What the turn's routine did with its consents (#1544), recorded in the turn's transaction. */
+    routineConsent?: RoutineConsentTurnEvents;
     assistantMessage: MessageCreateInput;
     auditEvent: AuditEventInput;
     ownershipHandoff?: OwnershipHandoffInput | null;
@@ -279,6 +199,8 @@ export interface AssistantTurnPersistencePort {
     additionalAuditEvent?: AuditEventInput | null;
     /** Background jobs the turn hands to the worker, written in the turn's own transaction. */
     backgroundJobs?: readonly BackgroundJobRequest[];
+    /** The pictures the reply's cards show from a skill's result, recorded with the reply (#1763). */
+    toolImages?: readonly ToolImageSource[];
     transaction?: Db;
     /** Runs as the transaction's last step; a throw rolls the whole turn back. */
     commitFence?: () => void;
@@ -296,36 +218,12 @@ export interface AssistantTurnPersistencePort {
   }): Promise<boolean>;
 }
 
-/** The heard part of a reply a newer input cut off mid-stream, and the records of the cut. */
-export interface CutReplyStoreInput {
-  workspaceId: string;
-  conversationId: string;
-  /** Already marked cut short. */
-  assistantMessage: MessageCreateInput & { id: string };
-  /** The turn's cancelled `chat.answer` event naming the message, then the channel's own record of the cut. */
-  auditEvents: readonly AuditEventInput[];
-}
-
-/**
- * Where the heard part of a cut-off reply is kept: the message, the conversation's touch and the
- * audit events in one transaction, so the part is never stored without its records.
- */
-export interface CutReplyStore {
-  storeCutReply(input: CutReplyStoreInput): Promise<void>;
-}
-
 interface PendingDecisionWriterPort {
   create(input: PendingDecisionCreateInput): Promise<unknown>;
 }
 
 interface ConversationOwnershipWriterPort {
   requestHandoff(input: ConversationOwnershipRequestHandoffInput): Promise<ConversationOwnershipRequestHandoffResult>;
-}
-
-export interface OwnershipHandoffInput {
-  reason: ConversationOwnershipReason;
-  routineId?: string;
-  stepId?: string;
 }
 
 /** The hand-off a turn applies, by one of the reasons a turn can raise. */
@@ -344,28 +242,6 @@ const turnHandoffReport = (handoff: TurnHandoffInput): ChatTurnHandoff => ({
   reason: handoff.reason,
   collectedSlotCount: handoff.collectedSlotCount ?? 0,
 });
-
-interface AssistantTurnSuccessInput {
-  workspaceId: string;
-  accountId?: string;
-  conversationId: string;
-  userMessageId: string;
-  assistantMessageId: string;
-  skillTurnOutcome: SkillTurnOutcome;
-  answerOutcome?: AssistantTurnOutcome;
-  citations: ChatCitation[];
-  answerSegments?: AnswerSegment[];
-  suggestions?: ChatSuggestion[];
-  priorRewriteContinuityState?: RewriteContinuityState;
-  diagnostics: PreparedSession["retrieval"]["diagnostics"];
-  activityTrace: ActivityTrace;
-  turnTrace?: TurnTraceEnvelope;
-  route: ChatRoute;
-  stream: boolean;
-  groundingVerdict?: ChatPresentedAnswer["grounding"];
-  groundingProtocolVersion?: 1 | 2 | null;
-  groundingDiagnostics?: ChatPresentedAnswer["groundingDiagnostics"];
-}
 
 interface BuildTurnTraceForPresentationInput {
   workspaceId: string;
@@ -540,6 +416,7 @@ export const buildTurnTraceForPresentation = (
       modelId: input.session.agent.chatModelOverride?.model,
       citations: input.presentation.citations ?? [],
       answerSegments: input.presentation.answerSegments,
+      ...messageReplyBlocks(input.presentation),
       ...(hasContextVariablesSnapshot
         ? { contextVariables: contextVariablesSnapshot }
         : {}),
@@ -604,61 +481,6 @@ const deliveredReplyPartOf = (
   return part && content ? { ...part, content } : null;
 };
 
-/** No assessment ran for this request; the ids still anchor the verdict slot to the turn. */
-const notRecordedAnswerCoverage = (requestMessageId: string): ChatAnswerCoverageAssessment => ({
-  availability: "not_recorded",
-  originatingTurnId: requestMessageId,
-  originatingRequestId: requestMessageId,
-});
-
-/**
- * The routine this turn left, for the reply: the state it saved when it ran one;
- * otherwise the routine the turn named but could not advance — the completed one
- * a direct invocation was declined for, or the suspended one that kept the turn.
- */
-const describeRoutineTurn = (input: {
-  session: Pick<PreparedSession, "declinedRoutine" | "suspendedRoutine">;
-  routineStateTransition?: CapturedRoutineTransition | null;
-  routineReporter?: ChatRoutineTurnReporter;
-  suspended?: boolean;
-}): ChatRoutineTurnState | null =>
-  input.routineReporter && input.routineStateTransition?.kind === "save"
-    ? input.routineReporter.describe({
-        state: input.routineStateTransition.state,
-        awaitingDecision: input.suspended === true,
-      })
-    : input.session.declinedRoutine ?? input.session.suspendedRoutine ?? null;
-
-/**
- * The sensitive slots (#1543) the routine this turn saved holds a value for, and those the step
- * the turn started on asks for (the visitor's message answers it, stored or not). Both messages
- * of such a turn are marked, so every copy of the transcript that leaves reads them as withheld.
- */
-const sensitiveSlotKeysForTurn = (input: {
-  routineStateTransition?: CapturedRoutineTransition | null;
-  routineReporter?: ChatRoutineTurnReporter;
-}): string[] => {
-  const { routineReporter: reporter, routineStateTransition: transition } = input;
-  if (!reporter || !transition) return [];
-  const held = transition.kind === "save" ? reporter.sensitiveSlotKeysHeld(transition.state) : [];
-  const awaited = transition.startedFrom ? reporter.sensitiveSlotKeysAwaited(transition.startedFrom) : [];
-  return [...new Set([...held, ...awaited])];
-};
-
-const withSensitiveTurnMarker = (
-  presentation: TurnTracePresentation,
-  sensitiveSlotKeys: readonly string[],
-): TurnTracePresentation =>
-  sensitiveSlotKeys.length === 0
-    ? presentation
-    : {
-        ...presentation,
-        assistantMessage: {
-          ...presentation.assistantMessage,
-          metadata: { ...presentation.assistantMessage.metadata, ...sensitiveTurnMetadata(sensitiveSlotKeys) },
-        },
-      };
-
 interface CompleteAssistantTurnInput {
   workspaceId: string;
   accountId?: string;
@@ -692,6 +514,8 @@ interface CompleteAssistantTurnInput {
   /** Names and describes the routine state above for the reply envelope; absent when no routine ran. */
   routineReporter?: ChatRoutineTurnReporter;
   pendingDecisionTransition?: PendingDecisionCreateInput | null;
+  /** What the turn's routine did with its consents (#1544), carried to persistence unread. */
+  consentEvents?: readonly RoutineConsentEvent[];
   ownershipHandoff?: TurnHandoffInput | null;
   suspended?: boolean;
   additionalAuditEvent?: AuditEventInput | null;
@@ -878,16 +702,7 @@ export class ChatTurnLifecycle {
     const ownershipHandoff = capabilities.ownershipHandoff === "apply" ? input.ownershipHandoff : undefined;
     const recordsBookkeeping = capabilities.turnBookkeeping === "record";
     const additionalAuditEvent = recordsBookkeeping ? input.additionalAuditEvent : undefined;
-    // The rolling conversation summary (#866) is regenerated in the worker, never on this turn's
-    // path: the turn only writes the job, and the reply never waits on a model call for it.
-    const backgroundJobs: readonly BackgroundJobRequest[] = this.backgroundJobs && recordsBookkeeping
-      ? [conversationSummaryRefreshRequest({
-          workspaceId: input.workspaceId,
-          conversationId: input.session.conversation.id,
-          accountId: input.accountId,
-        })]
-      : [];
-    const routineTurnState = describeRoutineTurn(input);
+    const routineTurn = describeRoutineTurn(input);
     const invocationReport = input.session.routineInvocationReport ?? null;
     if (invocationReport) {
       // Every turn-time outcome is counted here, where the reply reports it, so a
@@ -898,6 +713,10 @@ export class ChatTurnLifecycle {
       });
     }
     const sensitiveSlotKeys = sensitiveSlotKeysForTurn(input);
+    // The rolling summary and the attribute classification run in the worker: the turn only writes their jobs.
+    const backgroundJobs: readonly BackgroundJobRequest[] = this.backgroundJobs && recordsBookkeeping
+      ? turnBackgroundJobs({ workspaceId: input.workspaceId, accountId: input.accountId, session: input.session })
+      : [];
     const presentation = withSensitiveTurnMarker(buildTurnTraceForPresentation({
       workspaceId: input.workspaceId,
       accountId: input.accountId,
@@ -914,8 +733,8 @@ export class ChatTurnLifecycle {
     let postCommitWake: (() => void) | undefined;
     const suspended = input.suspended === true;
     const baseAuditEvent = suspended
-      ? this.buildAssistantTurnSuspendedAuditEvent(presentation.successInput)
-      : this.buildAssistantTurnSuccessAuditEvent(presentation.successInput);
+      ? buildAssistantTurnSuspendedAuditEvent(presentation.successInput)
+      : buildAssistantTurnSuccessAuditEvent(presentation.successInput);
     const modeAuditMetadata = executionModeAuditMetadata(
       input.executionMode,
       input.session.conversation.sourceChannel,
@@ -924,7 +743,7 @@ export class ChatTurnLifecycle {
       ? { ...baseAuditEvent, metadata: { ...baseAuditEvent.metadata, ...modeAuditMetadata } }
       : baseAuditEvent;
     const ownershipAuditEvent = ownershipHandoff
-      ? this.buildOwnershipHandoffAuditEvent({
+      ? buildOwnershipHandoffAuditEvent({
           ...ownershipHandoff,
           workspaceId: input.workspaceId,
           accountId: input.accountId,
@@ -950,39 +769,51 @@ export class ChatTurnLifecycle {
       });
     }
     if (this.assistantTurnPersistence) {
+      // A turn that writes no attributes still shows where its routine's saves would have gone (#1884).
+      const saving = capabilities.routineValueSaves === "write" ? { transition: input.routineStateTransition, auditEvent } : withRoutineSavesUnwritten(input.routineStateTransition, auditEvent);
       const persisted = await this.assistantTurnPersistence.completeAssistantTurn({
         workspaceId: input.workspaceId,
         accountId: input.accountId,
         conversationId: input.session.conversation.id,
+        channelPersonKey: input.session.channelPersonKey,
         actions,
-        routineStateTransition: input.routineStateTransition,
+        routineStateTransition: saving.transition,
         pendingDecisionTransition: input.pendingDecisionTransition,
         clarificationTransition: input.clarificationTransition,
         answerCoverageRequestMessageId: input.session.userMessage.id,
-        ...(sensitiveSlotKeys.length > 0
-          ? { sensitiveVisitorMessage: { id: input.session.userMessage.id, sensitiveSlotKeys } }
-          : {}),
+        ...sensitiveMessageMarks({ ...input, sensitiveSlotKeys }),
+        routineConsent: routineConsentTurnEvents(input.session, input.consentEvents),
         assistantMessage: presentation.assistantMessage,
-        auditEvent,
+        auditEvent: saving.auditEvent,
         ownershipHandoff: storedHandoff(ownershipHandoff),
         ownershipAuditEvent,
         additionalAuditEvent,
         backgroundJobs,
+        toolImages: input.presentation.replyBlocks?.toolImages,
         transaction: input.transaction,
         commitFence: input.commitFence,
       });
       assistantMessage = persisted.message;
       input.onReplyStored?.(assistantMessage.id);
       postCommitReceipt = this.createPostCommitReceipt(input.workspaceId, persisted.committedFacts);
+      const tracksCompletion = !suspended && recordsBookkeeping;
       if (!input.transaction) {
         flushPostCommitInvalidationReceipt(this.workspaceInvalidationPublisher, postCommitReceipt);
-        persisted.wakeBackgroundJobs?.();
+        persisted.afterCommit?.();
       } else {
-        // The jobs are invisible until the caller's transaction commits; a wake now would find nothing.
-        postCommitWake = persisted.wakeBackgroundJobs;
+        // The caller's transaction commits after this returns: the jobs are invisible until then, so
+        // a wake now would find nothing, and the analytics sinks' round trips would hold it open.
+        const afterCommit = persisted.afterCommit;
+        const successInput = presentation.successInput;
+        postCommitWake = afterCommit || tracksCompletion
+          ? () => {
+              afterCommit?.();
+              if (tracksCompletion) void this.trackAssistantTurnCompleted(successInput);
+            }
+          : undefined;
       }
       this.auditService.logRecorded?.(auditEvent);
-      if (!suspended && recordsBookkeeping) {
+      if (tracksCompletion && !input.transaction) {
         await this.trackAssistantTurnCompleted(presentation.successInput);
       }
     } else {
@@ -1071,6 +902,7 @@ export class ChatTurnLifecycle {
         agentId: input.session.agent.id,
         agentName: input.session.agent.name,
         assistantMessageId: assistantMessage.id,
+        requestMessageId: input.session.userMessage.id,
         route: presentation.route,
         answer: input.presentation.answer,
         skillOutcome: presentation.skillTurnOutcome.outcome,
@@ -1078,19 +910,19 @@ export class ChatTurnLifecycle {
         citations: input.presentation.citations,
         answerSegments: input.presentation.answerSegments,
         suggestions: input.presentation.suggestions,
+        ...(input.presentation.replyBlocks ? { blocks: input.presentation.replyBlocks.presented } : {}),
         activitySummary: presentation.resolvedActivitySummary,
         activityTrace: presentation.activityTrace,
         turnTrace: presentation.turnTrace,
         answerCoverage: input.session.answerCoverageDebug ?? notRecordedAnswerCoverage(input.session.userMessage.id),
-        ...(input.session.answerCoverageInteractionTrace
-          ? { interactionTrace: input.session.answerCoverageInteractionTrace }
-          : {}),
+        ...(input.session.answerCoverageInteractionTrace ? { interactionTrace: input.session.answerCoverageInteractionTrace } : {}),
         // A handoff this turn leaves the conversation human-owned; the reply itself
         // was still generated, so it is not suppressed. Safe-test turns never hand off.
         ...(ownershipHandoff
           ? { ownership: { state: "human_owned", suppressed: false }, handoff: turnHandoffReport(ownershipHandoff) }
           : {}),
-        ...(routineTurnState ? { routine: routineTurnState } : {}),
+        ...(routineTurn ? { routine: routineTurn.routine } : {}),
+        ...(routineTurn?.executionId ? { routineExecutionId: routineTurn.executionId } : {}),
         ...(invocationReport ? { invocation: invocationReport } : {}),
       },
     };
@@ -1414,138 +1246,9 @@ export class ChatTurnLifecycle {
     }
   }
 
-  private buildAssistantTurnSuccessAuditEvent(input: AssistantTurnSuccessInput): AuditEventInput {
-    const workflowPolicy = assertInteractiveAssistantWorkflow("chat.turn");
-    return {
-      accountId: input.accountId,
-      workspaceId: input.workspaceId,
-      eventType: "chat.answer",
-      eventStatus: "success",
-      metadata: {
-        workflow: workflowPolicy.workflow,
-        executionClass: workflowPolicy.executionClass,
-        conversationId: input.conversationId,
-        userMessageId: input.userMessageId,
-        assistantMessageId: input.assistantMessageId,
-        stream: input.stream,
-        skillTurn: input.skillTurnOutcome,
-        answerOutcome: input.answerOutcome ?? legacyAnswerOutcomeForSkillTurnOutcome(input.skillTurnOutcome),
-        route: {
-          generator: "assistant",
-          routeType: input.route.type,
-          routeReason: input.route.reason,
-          retrievalInvoked: input.route.type === "retrieval",
-        },
-        citationCount: input.citations.length,
-        citations: input.citations,
-        answerSegments: input.answerSegments,
-        suggestions: input.suggestions,
-        groundingVerdict: input.groundingVerdict,
-        groundingProtocolVersion: input.groundingProtocolVersion,
-        groundingDiagnostics: input.groundingDiagnostics,
-        rewriteContinuityState: buildRewriteContinuityState({
-          previousState: input.priorRewriteContinuityState,
-          diagnostics: input.diagnostics,
-          citations: input.citations,
-        }),
-        retrieval: input.diagnostics,
-        // Legacy flat trace, still read by the history path and the live frontend's
-        // textual diagnostics. Retained until those consume the envelope's leaf.
-        activityTrace: input.activityTrace,
-        // Turn-trace envelope: conversation spine (root span) with capability traces
-        // as typed leaves. The spine supersedes the old `conversationEngine.trace`
-        // audit key (which nothing read), so that key is no longer written.
-        ...(input.turnTrace ? { turnTrace: input.turnTrace } : {}),
-      },
-    };
-  }
-
-  private buildAssistantTurnSuspendedAuditEvent(input: AssistantTurnSuccessInput): AuditEventInput {
-    return {
-      accountId: input.accountId,
-      workspaceId: input.workspaceId,
-      eventType: "chat.suspended",
-      eventStatus: "success",
-      metadata: {
-        workflow: "chat.turn",
-        executionClass: "durable_async",
-        conversationId: input.conversationId,
-        userMessageId: input.userMessageId,
-        assistantMessageId: input.assistantMessageId,
-        stream: input.stream,
-        skillTurn: input.skillTurnOutcome,
-        answerOutcome: input.answerOutcome ?? legacyAnswerOutcomeForSkillTurnOutcome(input.skillTurnOutcome),
-        route: {
-          generator: "assistant",
-          routeType: input.route.type,
-          routeReason: input.route.reason,
-          retrievalInvoked: input.route.type === "retrieval",
-        },
-        citationCount: input.citations.length,
-        citations: input.citations,
-        answerSegments: input.answerSegments,
-        suggestions: input.suggestions,
-        groundingVerdict: input.groundingVerdict,
-        groundingProtocolVersion: input.groundingProtocolVersion,
-        groundingDiagnostics: input.groundingDiagnostics,
-        rewriteContinuityState: buildRewriteContinuityState({
-          previousState: input.priorRewriteContinuityState,
-          diagnostics: input.diagnostics,
-          citations: input.citations,
-        }),
-        retrieval: input.diagnostics,
-        activityTrace: input.activityTrace,
-        ...(input.turnTrace ? { turnTrace: input.turnTrace } : {}),
-      },
-    };
-  }
-
-  private buildOwnershipHandoffAuditEvent(input: OwnershipHandoffInput & {
-    workspaceId: string;
-    accountId?: string;
-    conversationId: string;
-    agentId: string;
-  }): AuditEventInput {
-    return {
-      accountId: input.accountId,
-      workspaceId: input.workspaceId,
-      eventType: "hitl.ownership",
-      eventStatus: "success",
-      metadata: {
-        actor: {
-          type: "system",
-          source: "routine",
-        },
-        action: "handoff_requested",
-        reason: input.reason,
-        conversationId: input.conversationId,
-        agentId: input.agentId,
-        workspaceId: input.workspaceId,
-        routineId: input.routineId,
-        stepId: input.stepId,
-      },
-    };
-  }
-
   private async trackAssistantTurnCompleted(input: AssistantTurnSuccessInput): Promise<void> {
     try {
-      await this.productAnalyticsService.track({
-        eventName: "chat.completed",
-        workspaceId: input.workspaceId,
-        accountId: input.accountId,
-        subjectType: "conversation",
-        subjectId: input.conversationId,
-        properties: {
-          stream: input.stream,
-          answerOutcome: input.answerOutcome,
-          skillName: input.skillTurnOutcome.skillName,
-          skillOutcome: input.skillTurnOutcome.outcome,
-          skillStatus: input.skillTurnOutcome.status,
-          citationCount: input.citations.length,
-          suggestionCount: input.suggestions?.length ?? 0,
-        },
-        source: "backend",
-      });
+      await this.productAnalyticsService.track(buildAssistantTurnCompletedAnalyticsEvent(input));
     } catch {
       // Analytics fan-out must not change successful chat behavior.
     }

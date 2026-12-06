@@ -8,6 +8,7 @@ import {
   generateStaffSessionToken,
   hashStaffPassword,
   hashStaffSessionToken,
+  prepareStaffPasswordChecks,
   verifyStaffPassword,
 } from "./staffCrypto.js";
 
@@ -26,6 +27,20 @@ describe("staffCrypto", () => {
     await expect(verifyStaffPassword("any-password", null)).resolves.toBe(false);
 
     expect(compare).toHaveBeenCalledTimes(1);
+    compare.mockRestore();
+  });
+
+  it("checks an unknown address with one comparison and no hashing once prepared", async () => {
+    await prepareStaffPasswordChecks();
+    const hash = vi.spyOn(bcrypt, "hash");
+    const compare = vi.spyOn(bcrypt, "compare");
+
+    await verifyStaffPassword("any-password", null);
+
+    // compare re-hashes with the stored hash's salt; only a new hash is given a cost instead.
+    expect(hash.mock.calls.map(([, saltOrCost]) => typeof saltOrCost)).not.toContain("number");
+    expect(compare).toHaveBeenCalledTimes(1);
+    hash.mockRestore();
     compare.mockRestore();
   });
 

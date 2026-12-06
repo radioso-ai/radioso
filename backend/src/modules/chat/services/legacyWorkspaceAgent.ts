@@ -1,4 +1,4 @@
-import type { WorkspaceRecord } from "../../../db/repositories/workspaceRepository.js";
+import type { WorkspaceRecord } from "../../settings/contracts/workspaceRecord.js";
 import {
   DEFAULT_CONTACT_REQUEST_DELIVERY,
   defaultAgentBrandingSettings,

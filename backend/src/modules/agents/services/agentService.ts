@@ -7,8 +7,12 @@ import type {
   AgentRepositoryPort,
   AgentUpdateOptions,
 } from "../../../db/repositories/agentRepository.js";
-import type { DocumentSourceRepositoryPort } from "../../../db/repositories/documentSourceRepository.js";
-import type { WorkspaceRecord, WorkspaceRepositoryPort } from "../../../db/repositories/workspaceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../../documents/contracts/documentSources.js";
+import type {
+  WorkspaceRecord,
+  WorkspaceRecordReader,
+  WorkspaceSettingsWriter,
+} from "../../settings/contracts/workspaceRecord.js";
 import type { AccessGrantService } from "../../accessGrants/public.js";
 import type { AgentSkillRepositoryPort } from "../../agentSkills/public.js";
 import { generateApiToken } from "../../auth/contracts/index.js";
@@ -26,11 +30,11 @@ import {
   getWebsiteEmbedSurfaceSettings,
   isAgentBootstrapActive,
   mergeAgentSurfaceSettings,
-  resolveEffectiveContactDelivery,
   validateAgentInput,
   type AgentInput,
   type AgentRecord,
 } from "../domain.js";
+import { withContactHumanSkill } from "../contactHumanSkill.js";
 import {
   agentInputFieldSchemas,
   agentReviewedSettingsPatchSchema,
@@ -165,7 +169,7 @@ export class AgentService {
 
   constructor(
     private readonly agentRepository: AgentRepositoryPort,
-    private readonly workspaceRepository: Pick<WorkspaceRepositoryPort, "findById" | "updateGeneralSettings">,
+    private readonly workspaceRepository: WorkspaceRecordReader & Pick<WorkspaceSettingsWriter, "updateGeneralSettings">,
     private readonly documentSourceRepository?: Pick<
       DocumentSourceRepositoryPort,
       "findExistingIdsByWorkspaceId" | "countDocumentsWithoutSource"
@@ -228,20 +232,10 @@ export class AgentService {
   }
 
   async resolve(workspaceId: string, agentId?: string | null): Promise<AgentRecord> {
-    const withSkillBackedFlags = async (agent: AgentRecord): Promise<AgentRecord> => {
-      const notifySkill = await this.agentSkills?.findByName(workspaceId, agent.id, "contact_human");
-      if (notifySkill?.kind !== "notify") {
-        return agent;
-      }
-      return {
-        ...agent,
-        contactRequestsEnabled: notifySkill.enabled,
-        // Resolve delivery from the same source dispatch sends to, so the contact
-        // gate doesn't hide a working notify-skill destination behind a stale
-        // legacy contactRequestDelivery (or vice versa).
-        contactRequestDelivery: resolveEffectiveContactDelivery(notifySkill, agent.contactRequestDelivery),
-      };
-    };
+    // The live `contact_human` skill sets the agent's contact switch and delivery, from the same
+    // source dispatch sends to; a conversation's release re-applies its own (`applyAgentRevisionSnapshot`).
+    const withSkillBackedFlags = async (agent: AgentRecord): Promise<AgentRecord> =>
+      withContactHumanSkill(agent, await this.agentSkills?.findByName(workspaceId, agent.id, "contact_human"));
     if (agentId) {
       const agent = await this.agentRepository.findByIdAndWorkspaceId(agentId, workspaceId);
       if (!agent) {

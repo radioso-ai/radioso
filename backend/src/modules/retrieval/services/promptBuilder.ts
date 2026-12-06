@@ -1,12 +1,20 @@
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { type Clock, formatPromptDate, systemClock } from "../../../shared/domain/clock.js";
 import { loadPromptTemplate, renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
 import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";
 import type { FinalPromptContext, ResponseLanguagePolicy } from "../domain/retrievalPipelineTypes.js";
 import type { RequestedDateRange } from "../domain/temporal/requestedDateRange.js";
-import { resolveContextSourceUrl } from "./contextSourceUrl.js";
-import { renderMetadataPromptText } from "./searchTextRenderer.js";
+import { resolveContextSourceUrl } from "../domain/contextSourceUrl.js";
+import { type AnswerLayout, DEFAULT_QUESTION_SHAPE_LAYOUT } from "../domain/answerLayout.js";
+import { renderPromptAttributeLine } from "./searchTextRenderer.js";
 import { SharedAnswerInstructionBuilder } from "./sharedAnswerInstructionBuilder.js";
+
+const ANSWER_LAYOUT_TEMPLATES: Record<AnswerLayout, string> = {
+  written: "retrieval/answer-layout-written.md",
+  procedure: "retrieval/answer-layout-procedure.md",
+  procedure_without_tables: "retrieval/answer-layout-procedure-without-tables.md",
+  spoken: "retrieval/answer-layout-spoken.md",
+};
 
 export interface PromptBuildResult {
   systemPrompt: string;
@@ -29,6 +37,8 @@ export class PromptBuilder {
     requestedDateRange?: RequestedDateRange;
     /** The zone today's date is read in. */
     timeZone: string;
+    /** How the answer is laid out; the written layout when absent. */
+    answerLayout?: AnswerLayout;
     settings: {
       responseIdentity?: ResponseIdentity | null;
       customInstruction?: string;
@@ -44,13 +54,11 @@ export class PromptBuilder {
         // Sanitize to prevent prompt injection via newlines or control characters.
         const rawSourceUrl = resolveContextSourceUrl(context.metadata) ?? "";
         const sanitizedSourceUrl = rawSourceUrl.replace(/[\n\r\t\x00-\x1f]/g, "").slice(0, 2048);
-        const rawMetadataText = renderMetadataPromptText(context.metadata ?? {});
-        const sanitizedMetadataText = rawMetadataText
-          .replace(/[\n\r\t\x00-\x1f]/g, " ")
-          .slice(0, 2048);
+        // Bounded and folded onto one line; context selection already charged it to the passage.
+        const attributeLine = renderPromptAttributeLine(context.metadata);
         const metadataLines = [
           sanitizedSourceUrl ? `Source: ${sanitizedSourceUrl}` : "",
-          sanitizedMetadataText ? `Attributes: ${sanitizedMetadataText}` : "",
+          attributeLine,
         ].filter((line) => line.length > 0);
         const metadataSection = metadataLines.length > 0 ? `${metadataLines.join("\n")}\n` : "";
         return `Result ${index + 1} (${context.title}): ${metadataSection}${context.content}`;
@@ -74,6 +82,8 @@ export class PromptBuilder {
         conversation_mode_instruction_block: "",
         response_language_instruction: answerInstructionBlocks.responseLanguageInstruction,
         today: formatPromptDate(this.clock(), input.timeZone),
+        // A loaded template drops its trailing newline; the layout's last rule ends its own line.
+        layout_block: `${loadPromptTemplate(ANSWER_LAYOUT_TEMPLATES[input.answerLayout ?? DEFAULT_QUESTION_SHAPE_LAYOUT])}\n`,
         // The grounded answer prompt answers or declines inline; it carries only the
         // compact guard-case essentials. The full decline ruleset stays scoped to the
         // dedicated focused-miss path (#863 split-by-turn-type).

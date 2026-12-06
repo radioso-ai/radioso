@@ -1,10 +1,10 @@
 import { RerankService } from "./rerankService.js";
 import { PromptContextSelectorService } from "./promptContextSelectorService.js";
-import { answerCandidatePoolSize } from "../domain/answerCandidatePool.js";
+import { answerCandidatePoolSize, semanticBestOf } from "../domain/answerCandidatePool.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { type Clock, formatIsoDate, systemClock } from "../../../shared/domain/clock.js";
 import { runTimeZone, type CandidatePreparationStageResult, type ContextSelectionStage as ContextSelectionStageContract } from "./retrievalPipelineStages.js";
-import { getContextSelectionClauses } from "./retrievalShapeResolver.js";
+import { getContextSelectionClauses, prefersLexicalMatches } from "./retrievalShapeResolver.js";
 import type {
   FinalPromptContext,
   RerankedCandidate,
@@ -58,8 +58,31 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
       rerankedContexts: reranked.contexts,
       rerankStatus: reranked.status,
       temporalOrdering,
-      contexts: this.promptContextSelectorService.select({ contexts: temporalOrdering.orderedContexts, topK: contextTopK }),
+      contexts: this.selectForPrompt(input, temporalOrdering.orderedContexts, contextTopK),
     };
+  }
+
+  // A lexical-preferred shape's term hits lead its order, and other documents' first passages
+  // are taken before any second one, so the question's closest semantic matches could lose
+  // their room. Their room is reserved first, out of the same token budget and document counts,
+  // and the selected passages then keep the shape's order in the prompt.
+  private selectForPrompt(
+    input: CandidatePreparationStageResult,
+    ordered: RerankedCandidate[],
+    topK: number,
+  ): FinalPromptContext[] {
+    if (!prefersLexicalMatches(input.shapeSelection?.resolvedRun)) {
+      return this.promptContextSelectorService.select({ contexts: ordered, topK });
+    }
+    const reserved = semanticBestOf(ordered, RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer);
+    const selected = this.promptContextSelectorService.selectInStages([
+      { contexts: reserved, until: Math.min(reserved.length, topK), fillPastDocumentCap: true },
+      { contexts: ordered, until: topK, fillPastDocumentCap: true },
+    ]);
+    const place = new Map(ordered.map((context, index) => [context.chunkId, index]));
+    return selected
+      .sort((left, right) => (place.get(left.chunkId) ?? 0) - (place.get(right.chunkId) ?? 0))
+      .map((context, promptPosition) => ({ ...context, promptPosition }));
   }
 
   // Select, then order: the range's most relevant passages, and the best candidates outside it,
@@ -108,7 +131,7 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
     const rerankEnabled = clauses.ranking.rerankMode === "disabled"
       ? false
       : input.settings.rerankEnabled;
-    if (!rerankEnabled && (options.keepPoolOrder || clauses.ranking.lexicalBias === "preferred")) {
+    if (!rerankEnabled && (options.keepPoolOrder || prefersLexicalMatches(input.shapeSelection?.resolvedRun))) {
       return { contexts: this.keepPreparedOrder(pool, pool.length), status: "skipped" };
     }
     return this.rerankService.rerank({

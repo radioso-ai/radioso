@@ -1,7 +1,7 @@
 ---
 title: "Data retention"
 description: "How long Radioso keeps conversations and every copy derived from them, how to set a workspace's conversation retention window, and how long backups and logs outlive a deletion."
-last_updated: 2026-10-26
+last_updated: 2026-11-21
 ---
 
 # Data retention
@@ -35,7 +35,7 @@ A conversation is idle from its last message — the visitor's, the agent's, or 
 
 A sweep runs every 15 minutes in the worker. For each workspace with a window it erases idle conversations in batches of 25, one transaction each, taking turns across workspaces so a large backlog never holds up a small one. A run stops after a bounded number of batches, so a workspace that just set a short window over years of history drains over a few runs. Each run starts with the workspaces the last run did not reach, so every workspace gets its turn however many set a window. Two runs at once, on two instances, never erase the same conversation twice.
 
-Each batch goes through the same erasure as **Delete conversation**: messages, summaries, routine state, eval snapshots built on it, inbound mail, session context values, the turn audit events that carry its content, and a voice call's recording at ElevenLabs. Each batch records one `conversation.retention.enforced` audit event with the window, the cutoff, and how many conversations, messages, and other rows went. Like every erasure record, it names no conversation and holds none of the content.
+Each batch goes through the same erasure as **Delete conversation**: messages, summaries, routine state, eval snapshots built on it, inbound mail, the attribute values kept on the conversation and on its chat session once no other conversation shares it, the turn audit events that carry its content, the photos its visitor sent, the copies of pictures its cards showed, and a voice call's recording at ElevenLabs. Each batch records one `conversation.retention.enforced` audit event with the window, the cutoff, and how many conversations, messages, and other rows went. Like every erasure record, it names no conversation and holds none of the content.
 
 ## Fixed windows
 
@@ -49,8 +49,17 @@ Some copies of a conversation have a shorter life of their own, whether or not t
 | The raw copy of an inbound email | 30 days; the parsed message and the facts threading needs stay with the conversation |
 | An inbound email that never opened a conversation | 30 days |
 | An audit or security event | 365 days from when it happened |
+| An event in the [workspace event log](/api/workspace-event-log) | 30 days from when it happened, or until the conversation or document it names goes |
+| A photo a visitor uploaded and never sent | 24 hours after the upload, its stored image included |
+| A copy of a card's picture no stored reply carries | 24 hours after it was written, its stored copies included |
 
 Opening the raw view of an email older than 30 days answers `410 raw_purged`.
+
+A photo that went out with a message stays with that message's conversation, under the conversation's window. One the visitor attached and then removed, or that never reached a stored message, has no conversation to follow, so it goes a day after its upload.
+
+Pictures kept from your documents, the ones an agent shows as cards in replies, follow their document rather than any conversation. Deleting a document, or a re-sync that no longer finds a picture, stops the picture from being served at once; the worker deletes its stored copies on its next sweep, within a few minutes, and keeps trying a copy that does not delete. Deleting the workspace deletes the picture records with it, and its stored-file purge takes the copies. A card in an older conversation keeps its title and link, and its picture stops loading. See [Show picture cards in replies](/guides/reply-cards).
+
+The pictures on cards built from a skill's results are copies Radioso keeps of a third party's images. A copy shown in a stored reply stays with that reply's conversation. One no stored reply carries, such as a Test Chat card's or one whose message was deleted on its own, goes a day after it was written.
 
 An audit event's 365 days count from when it happened. Closing a workspace erases the turn audit events that carry a conversation's content, the same way deleting that conversation does; every other audit event for the workspace keeps its row with no workspace named, so the record of the closure itself, and everything that led up to it, keeps the same 365 days as any other event. A run that removes any audit events records one `audit_event.retention.enforced` event with the count and the window, naming no event it removed.
 
@@ -63,8 +72,9 @@ An erasure reaches what Radioso stores. It cannot reach back into a backup, so a
 | Database backups | the 7 most recent daily backups |
 | Point-in-time recovery logs, where recovery is on | 7 days |
 | Application and request logs | 30 days |
+| Records of engineer database access | 12 months |
 
-Radioso's request and error lines carry ids, counts and outcomes. A request line names the method, the route the request matched and the status: an invitation link logs as `/api/v1/auth/invitations/:token`, with the token itself left out. An error line names the error's type, class, code and stack frames, and keeps its message for the error report. A WhatsApp line names a message by its WhatsApp message id rather than the sender's phone number. The inbox search, which usually carries a visitor's words, travels in a request body, which no log records. Cloud Run's own request log also records each request's URL, client IP address and user agent. Point-in-time recovery is enabled per stack deliberately, because turning it on restarts the database. A self-hosted deployment sets its own backup and log retention; the sweep itself runs in every deployment's worker ([Deployment](/operators/deployment#conversation-retention)).
+Radioso's request and error lines carry ids, counts and outcomes. A request line names the method, the route the request matched and the status: an invitation link logs as `/api/v1/auth/invitations/:token`, with the token itself left out. An error line names the error's type, class, code and stack frames, and keeps its message for the error report. A WhatsApp line names a message by its message-log row id or by the id Radioso gave its own reply, never by the WhatsApp message id, because that id encodes the sender's phone number. The inbox search, which usually carries a visitor's words, travels in a request body, which no log records. Cloud Run's own request log also records each request's URL, client IP address and user agent. An engineer who reads or fixes data on Radioso Cloud does it through an audited database identity, and the record of each statement keeps its text, never its result rows ([Deployment](/operators/deployment#engineer-database-access)). Point-in-time recovery is enabled per stack deliberately, because turning it on restarts the database. A self-hosted deployment sets its own backup and log retention; the sweep itself runs in every deployment's worker ([Deployment](/operators/deployment#conversation-retention)).
 
 ## Common failure modes
 

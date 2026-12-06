@@ -19,6 +19,7 @@ export {
 export {
   SlackRoutineSkillResolver,
   slackRoutineSkillDefinition,
+  slackSkillRuntime,
 } from "./routineSkillResolver.js";
 export {
   SLACK_SKILLS_ADAPTER,

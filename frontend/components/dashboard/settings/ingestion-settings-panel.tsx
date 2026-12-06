@@ -397,6 +397,21 @@ export function IngestionSettingsPanel({
                   What extraction looks for comes from the document type catalog below.
                 </p>
               </div>
+              <div className="space-y-3 border-t border-border/70 pt-4">
+                <div className="flex items-center justify-between gap-4">
+                  <SettingFieldHeader
+                    htmlFor="pdfPageReadingEnabled"
+                    label="Read figures and tables in PDFs"
+                    description="Reads PDF pages with pictures or ruled tables using your chat model, so agents can answer from them. Each page counts toward usage."
+                    className="pr-4"
+                  />
+                  <Switch
+                    id="pdfPageReadingEnabled"
+                    checked={settings.pdfPageReadingEnabled}
+                    onCheckedChange={(checked) => updateSetting('pdfPageReadingEnabled', checked)}
+                  />
+                </div>
+              </div>
               <div id="existing-documents" className="space-y-4 border-t border-border/70 pt-4">
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5">

@@ -1,11 +1,14 @@
 import { randomBytes } from "node:crypto";
 
 import { AppError, badRequest, conflict, notFound } from "../../shared/domain/errors.js";
+import { skillTargetInUseError, type RoutineExportUse, type SkillTargetUse, type SkillTargetUseReader } from "../../shared/domain/skillTargetUses.js";
 import {
   decryptField,
   encryptField,
   type FieldEncryptionKeyRing,
 } from "../../shared/infra/crypto/fieldEncryption.js";
+import { normalizeWebhookTargetUrl, WebhookTargetUrlError } from "../../shared/infra/http/signedWebhook.js";
+import { isForeignKeyViolationOn } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { AuditPort } from "../audit/contracts/index.js";
 import {
   toWebhookDestination,
@@ -36,11 +39,8 @@ export interface WebhookDestinationRepositoryPort {
 }
 
 export interface WebhookDestinationRoutineReferencePort {
-  listRoutineNamesReferencingDestination(workspaceId: string, destinationId: string): Promise<string[]>;
-}
-
-interface WebhookDestinationSkillReferencePort {
-  listAgentSkillNamesReferencingDestination(workspaceId: string, destinationId: string): Promise<string[]>;
+  /** Every routine that exports to the destination, in an agent's draft or its published release. */
+  listRoutineExportUses(workspaceId: string, destinationId: string): Promise<RoutineExportUse[]>;
 }
 
 export interface WebhookDestinationExistencePort {
@@ -65,19 +65,26 @@ export class EncryptionNotConfiguredError extends AppError {
   }
 }
 
-class WebhookDestinationInUseError extends AppError {
-  constructor(destinationId: string, references: string[]) {
-    const referenceSummary = references.length > 0
-      ? `: ${references.join(", ")}`
-      : "";
-    super(
-      409,
-      "webhook_destination_in_use",
-      `Webhook destination ${destinationId} is referenced${referenceSummary}`,
-      { destinationId, references },
-    );
-  }
-}
+/**
+ * The refusal to delete a destination in use: by the completion export of a routine, or by a skill,
+ * in an agent's draft or its published release.
+ */
+const destinationInUse = (destinationId: string, routineUses: readonly RoutineExportUse[], skillUses: readonly SkillTargetUse[]): AppError =>
+  skillTargetInUseError({
+    code: "webhook_destination_in_use",
+    targetLabel: "Webhook destination",
+    uses: skillUses,
+    routineUses,
+    details: {
+      destinationId,
+      references: [
+        ...new Set(routineUses.map((use) => use.routineName)),
+        ...new Set(skillUses.map((use) => `skill:${use.skillName}`)),
+      ],
+    },
+  });
+
+const SKILL_TARGET_CONSTRAINT = "agent_skills_webhook_target_fk";
 
 type WebhookDestinationUrlGuard = (url: string) => Promise<void>;
 
@@ -106,24 +113,6 @@ const isPublishedRoutineReferenceError = (error: unknown): boolean => {
     );
 };
 
-const isLocalDevelopmentHttpUrl = (value: string): boolean => {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "http:") {
-      return false;
-    }
-    const hostname = url.hostname.toLowerCase();
-    return hostname === "localhost" ||
-      hostname.endsWith(".localhost") ||
-      hostname === "host.docker.internal" ||
-      hostname === "127.0.0.1" ||
-      hostname === "::1" ||
-      hostname === "[::1]";
-  } catch {
-    return false;
-  }
-};
-
 export class WebhookDestinationService implements WebhookDestinationExistencePort {
   constructor(private readonly options: {
     repository: WebhookDestinationRepositoryPort;
@@ -132,7 +121,8 @@ export class WebhookDestinationService implements WebhookDestinationExistencePor
     assertPublicUrl: WebhookDestinationUrlGuard;
     allowHttpLoopback?: boolean;
     routineReferences?: WebhookDestinationRoutineReferencePort;
-    skillReferences?: WebhookDestinationSkillReferencePort;
+    /** The skills that use a destination, which keep it from being deleted. */
+    skillTargetUses: SkillTargetUseReader;
   }) {}
 
   isEncryptionConfigured(): boolean {
@@ -249,26 +239,18 @@ export class WebhookDestinationService implements WebhookDestinationExistencePor
   }
 
   async delete(workspaceId: string, id: string, actor: WebhookDestinationActor): Promise<void> {
-    const routineReferences = await this.options.routineReferences
-      ?.listRoutineNamesReferencingDestination(workspaceId, id) ?? [];
-    const skillReferences = await this.options.skillReferences
-      ?.listAgentSkillNamesReferencingDestination(workspaceId, id) ?? [];
-    const references = [
-      ...routineReferences,
-      ...skillReferences.map((name) => `skill:${name}`),
-    ];
-    if (references.length > 0) {
-      throw new WebhookDestinationInUseError(id, references);
+    const [routineUses, skillUses] = await this.uses(workspaceId, id);
+    if (routineUses.length > 0 || skillUses.length > 0) {
+      throw destinationInUse(id, routineUses, skillUses);
     }
     const existing = await this.requireRecord(workspaceId, id);
     let deleted: boolean;
     try {
       deleted = await this.options.repository.delete(id, workspaceId);
     } catch (error) {
-      if (isPublishedRoutineReferenceError(error)) {
-        const latestReferences = await this.options.routineReferences
-          ?.listRoutineNamesReferencingDestination(workspaceId, id) ?? [];
-        throw new WebhookDestinationInUseError(id, latestReferences);
+      // A routine or skill took the destination after the check above, and the database refused.
+      if (isPublishedRoutineReferenceError(error) || isForeignKeyViolationOn(error, SKILL_TARGET_CONSTRAINT)) {
+        throw destinationInUse(id, ...await this.uses(workspaceId, id));
       }
       throw error;
     }
@@ -280,6 +262,13 @@ export class WebhookDestinationService implements WebhookDestinationExistencePor
       actor,
       destination: existing,
     });
+  }
+
+  private async uses(workspaceId: string, destinationId: string): Promise<[RoutineExportUse[], SkillTargetUse[]]> {
+    return Promise.all([
+      this.options.routineReferences?.listRoutineExportUses(workspaceId, destinationId) ?? Promise.resolve([]),
+      this.options.skillTargetUses.listSkillTargetUses({ workspaceId, targetType: "webhook_destination", targetId: destinationId }),
+    ]);
   }
 
   async existsByIdAndWorkspace(workspaceId: string, destinationId: string): Promise<boolean> {
@@ -340,22 +329,17 @@ export class WebhookDestinationService implements WebhookDestinationExistencePor
   }
 
   private async normalizeAllowedDestinationUrl(value: string): Promise<string> {
-    let url: URL;
     try {
-      url = new URL(value);
-    } catch {
-      throw badRequest("Webhook destination URL must be valid");
+      return await normalizeWebhookTargetUrl(value, {
+        assertPublicUrl: this.options.assertPublicUrl,
+        allowHttpLoopback: this.options.allowHttpLoopback,
+      });
+    } catch (error) {
+      if (error instanceof WebhookTargetUrlError) {
+        throw badRequest(error.problem === "invalid" ? "Webhook destination URL must be valid" : "Webhook destination URL must use https");
+      }
+      throw error;
     }
-
-    const normalized = value.replace(/^[A-Za-z][A-Za-z0-9+.-]*:/u, url.protocol);
-    if (url.protocol === "http:" && this.options.allowHttpLoopback === true && isLocalDevelopmentHttpUrl(value)) {
-      return normalized;
-    }
-    if (url.protocol !== "https:") {
-      throw badRequest("Webhook destination URL must use https");
-    }
-    await this.options.assertPublicUrl(normalized);
-    return normalized;
   }
 
   private async recordAudit(

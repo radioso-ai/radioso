@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { SlackInteractivityHandler } from "../../../src/modules/slack/public.js";
 import type { ConversationRecord } from "../../../src/db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../src/shared/domain/messageRecord.js";
 import {
   ConversationOwnershipService,
   type ConversationOwnershipRecord,

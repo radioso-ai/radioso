@@ -12,6 +12,14 @@ let unusedPasswordHash: Promise<string> | undefined;
 const resolveUnusedPasswordHash = (): Promise<string> =>
   (unusedPasswordHash ??= bcrypt.hash(randomBytes(32).toString("hex"), BCRYPT_COST));
 
+/**
+ * Builds the stand-in hash ahead of the first sign-in. Left to that sign-in, an unknown address
+ * would pay for hashing as well as comparing, and answer slower than a real one after a cold start.
+ */
+export const prepareStaffPasswordChecks = async (): Promise<void> => {
+  await resolveUnusedPasswordHash();
+};
+
 export const hashStaffPassword = async (password: string): Promise<string> =>
   bcrypt.hash(password, BCRYPT_COST);
 

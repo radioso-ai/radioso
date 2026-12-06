@@ -1,11 +1,12 @@
+import { DatabaseError } from "pg";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ConversationTrace } from "@radioso/conversation-contract";
+import type { ConversationTrace, RoutineConsentEvent } from "@radioso/conversation-contract";
 
 import type { AuditService } from "../../src/modules/audit/contracts/index.js";
 import { createAuditService, InMemoryAuditEventRepository } from "../support/fakes.js";
 import type { ConversationRepositoryPort } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../src/shared/domain/messageRecord.js";
 import { AppError } from "../../src/shared/domain/errors.js";
 import { ProviderConfigurationError } from "../../src/shared/infra/llm/providerTypes.js";
 import { normalizeProviderCredentialError } from "../../src/shared/infra/llm/providerErrors.js";
@@ -16,8 +17,8 @@ import {
   ChatTurnLifecycle,
   type AssistantTurnPersistencePort,
   type ChatActionOutboxPort,
-  type CutReplyStore,
 } from "../../src/modules/chat/services/chatTurnLifecycle.js";
+import type { CutReplyStore } from "../../src/modules/chat/services/cutReplyMessage.js";
 import { HANDOFF_NOTIFY_ACTION_TYPE } from "../../src/modules/chat/services/routines/contactRoutine.js";
 import type { ChatPresentedAnswer } from "../../src/modules/chat/services/chatAnswerPresenter.js";
 import type { PreparedSession } from "../../src/modules/chat/services/chatSessionPreparer.js";
@@ -1166,6 +1167,63 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
 
       expect(persisted.sensitiveVisitorMessage).toBeUndefined();
       expect(persisted.assistantMessage.metadata).not.toHaveProperty("sensitiveSlotKeys");
+    });
+  });
+
+  describe("a turn whose routine asked or decided a consent (#1544)", () => {
+    const wording = { locale: "en", body: "We use your health details only to plan your class.", agreeLabel: "I agree", declineLabel: "No thanks" };
+    const completeWithConsentEvents = async (consentEvents?: RoutineConsentEvent[]) => {
+      const assistantTurnPersistence: AssistantTurnPersistencePort = {
+        completeAssistantTurn: vi.fn(async (input) => ({ message: {
+          id: input.assistantMessage.id!,
+          conversationId: input.assistantMessage.conversationId,
+          workspaceId: input.assistantMessage.workspaceId,
+          role: "assistant" as const,
+          content: input.assistantMessage.content,
+          createdAt: new Date(),
+        }, committedFacts: { insertedActionTypes: [], decisionCreated: false, ownershipChanged: false } })),
+      };
+      const lifecycle = new ChatTurnLifecycle(
+        { touch: vi.fn(async () => {}) } as unknown as ConversationRepositoryPort,
+        { create: vi.fn() } as unknown as MessageRepositoryPort,
+        createAuditService(new InMemoryAuditEventRepository()),
+        undefined,
+        undefined,
+        assistantTurnPersistence,
+      );
+      const conversation = { id: "conv_1", visitorId: "visitor_1", sourceChannel: "whatsapp" };
+      await lifecycle.completeAssistantTurn({
+        workspaceId: "workspace_1",
+        session: { ...session(), conversation } as unknown as PreparedSession,
+        presentation: presentation(),
+        requestReceivedAt: Date.now(),
+        answerStartedAt: Date.now(),
+        stream: false,
+        engineTrace: engineTrace(),
+        consentEvents,
+      });
+      return vi.mocked(assistantTurnPersistence.completeAssistantTurn).mock.calls[0][0];
+    };
+
+    it("records each decision in the turn's transaction with the agent, visitor, channel and the message that carried it", async () => {
+      const events: RoutineConsentEvent[] = [
+        { kind: "decided", routineId: "booking", consentKey: "health", slotKeys: ["injury"], decision: "granted", method: "reply", defaulted: false, wording },
+      ];
+
+      const persisted = await completeWithConsentEvents(events);
+
+      expect(persisted.routineConsent).toEqual({
+        agentId: "agent_1",
+        visitorId: "visitor_1",
+        channel: "whatsapp",
+        decisionMessageId: "msg_1",
+        events,
+      });
+    });
+
+    it("hands the turn's transaction nothing to record when the routine asked no consent", async () => {
+      expect((await completeWithConsentEvents()).routineConsent).toBeUndefined();
+      expect((await completeWithConsentEvents([])).routineConsent).toBeUndefined();
     });
   });
 
@@ -2562,6 +2620,49 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
       }));
     });
 
+    it("reports a turn whose database could not be reached as a database outage, with the turn's workspace", async () => {
+      const report = vi.fn().mockResolvedValue(undefined);
+      const { lifecycle } = harness(undefined, { report });
+      const error = Object.assign(new DatabaseError("terminating connection due to administrator command", 0, "error"), { code: "57P01" });
+
+      await lifecycle.recordFailure(
+        { workspaceId: "workspace_1", conversationId: "conv_1", stream: false },
+        null,
+        undefined,
+        error,
+      );
+
+      expect(report).toHaveBeenCalledOnce();
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({
+        errorType: "database.unavailable",
+        severity: "warn",
+        error,
+        message: "Database unavailable (server_unavailable): error [57P01]",
+        metadata: expect.objectContaining({ workspaceId: "workspace_1", conversationId: "conv_1", stage: "chat.answer", reason: "server_unavailable" }),
+      }));
+    });
+
+    it("reports a turn that found every pooled connection busy as an exhausted pool, at error level", async () => {
+      const report = vi.fn().mockResolvedValue(undefined);
+      const { lifecycle } = harness(undefined, { report });
+      // pg-pool's own error when no pooled connection comes free within connectionTimeoutMillis.
+      const error = new Error("timeout exceeded when trying to connect");
+
+      await lifecycle.recordFailure(
+        { workspaceId: "workspace_1", conversationId: "conv_1", stream: false },
+        null,
+        undefined,
+        error,
+      );
+
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({
+        errorType: "database.pool_exhausted",
+        severity: "error",
+        message: "Database pool exhausted: Error",
+        metadata: expect.objectContaining({ workspaceId: "workspace_1", conversationId: "conv_1" }),
+      }));
+    });
+
     it("passes no explicit message override when there is no provider classification (the raw error's own message stands)", async () => {
       const report = vi.fn().mockResolvedValue(undefined);
       const { lifecycle } = harness(undefined, { report });
@@ -2750,6 +2851,38 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
           errorMessage: "LLM provider call failed: rate_limited",
         }),
       }));
+    });
+
+    it("names an unclassified failure on chat.failed analytics by class and code, never by its own message", async () => {
+      const visitorWords = "my daughter has asthma and needs the ground floor room";
+      const auditService = {
+        record: vi.fn(async () => {}),
+        recordForLiveConversation: vi.fn(async () => {}),
+      } as unknown as AuditService;
+      const conversationRepository = { touch: vi.fn(async () => {}) } as unknown as ConversationRepositoryPort;
+      const messageRepository = {} as unknown as MessageRepositoryPort;
+      const track = vi.fn(async (_event: { properties?: Record<string, unknown> }) => null);
+      const lifecycle = new ChatTurnLifecycle(conversationRepository, messageRepository, auditService, { track });
+      const cause = Object.assign(new Error(`relation lookup failed near "${visitorWords}"`), { code: "ECONNRESET" });
+
+      await lifecycle.recordFailure(
+        { workspaceId: "workspace_1", conversationId: "conv_1", stream: true },
+        null,
+        undefined,
+        Object.assign(new AppError(500, "internal_error", `Could not answer "${visitorWords}"`), { cause }),
+      );
+      await lifecycle.recordFailure(
+        { workspaceId: "workspace_1", conversationId: "conv_2", stream: false },
+        null,
+        undefined,
+        new TypeError(`Cannot read properties of "${visitorWords}"`),
+      );
+
+      expect(JSON.stringify(track.mock.calls)).not.toContain(visitorWords);
+      expect(track.mock.calls.map(([event]) => event.properties?.errorMessage)).toEqual([
+        "AppError [internal_error] caused by Error [ECONNRESET]",
+        "TypeError",
+      ]);
     });
   });
 });

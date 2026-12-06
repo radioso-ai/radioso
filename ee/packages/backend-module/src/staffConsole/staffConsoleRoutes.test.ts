@@ -332,6 +332,7 @@ const sampleUsageSummary: AccountUsageSummary = {
     monthlyIndexedByteLimit: 1_000_000,
     monthlyConversationLimit: null,
     repliesPerConversation: 10,
+    publicChatMessagesPerMinute: null,
     createdAt: "2026-06-01T00:00:00.000Z",
     updatedAt: "2026-06-01T00:00:00.000Z",
   },
@@ -362,6 +363,7 @@ const sampleProfiles: UsageLimitProfile[] = [
     monthlyIndexedByteLimit: 1_000_000,
     monthlyConversationLimit: null,
     repliesPerConversation: 10,
+    publicChatMessagesPerMinute: null,
     createdAt: "2026-06-01T00:00:00.000Z",
     updatedAt: "2026-06-01T00:00:00.000Z",
   },
@@ -376,6 +378,7 @@ const sampleGrowthProfile: UsageLimitProfile = {
   monthlyIndexedByteLimit: null,
   monthlyConversationLimit: null,
   repliesPerConversation: 10,
+  publicChatMessagesPerMinute: null,
   createdAt: "2026-06-01T00:00:00.000Z",
   updatedAt: "2026-06-01T00:00:00.000Z",
 };
@@ -477,7 +480,18 @@ describe("staff console routes and guards", () => {
     const router = createStaffConsoleRoutes(dependencies, {
       users: repositories.users,
       sessions: repositories.staffSessions,
-    }) as unknown as { stack: { route?: { path: string; methods: Record<string, boolean> } }[] };
+    }) as unknown as { stack: { name: string; route?: { path: string; methods: Record<string, boolean> } }[] };
+    const describeLayer = (layer: (typeof router.stack)[number]) =>
+      (layer.route ? `${Object.keys(layer.route.methods).join(",")} ${layer.route.path}` : layer.name);
+    // Anything mounted above the guard, a nested router included, would be public.
+    const guardAt = router.stack.findIndex((layer) => layer.name === "staffSessionGuard");
+    // The nested `router` is the Google round trip under /auth/google, public because it signs in.
+    expect(router.stack.slice(0, guardAt).map(describeLayer)).toEqual([
+      "requireJsonWrites",
+      "get /auth/methods",
+      "router",
+      "post /auth/login",
+    ]);
     const routes = router.stack.flatMap((layer) => {
       const route = layer.route;
       return route ? Object.keys(route.methods).map((method) => ({ method, path: route.path })) : [];
@@ -875,13 +889,12 @@ describe("staff console routes and guards", () => {
       .expect(200);
     const cookie = login.headers["set-cookie"][0];
 
-    // A route guarded by `staffSessionGuard`.
     await request(app)
       .get("/api/v1/ee/operator-console/auth/me")
       .set("Cookie", cookie)
       .expect(429);
 
-    // A route guarded by the separate `staffReadSessionGuard` closure.
+    // A read route that also logs its access.
     await request(app)
       .get("/api/v1/ee/operator-console/organizations")
       .set("Cookie", cookie)
@@ -1054,11 +1067,22 @@ describe("staff console routes and guards", () => {
       .set("Cookie", login.headers["set-cookie"][0])
       .expect(200);
 
+    // A request with no cookie is refused for free, so it writes no line a scanner could multiply.
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: "staff_console.session_rejected" }),
+      expect.anything(),
+    );
+
+    await request(app)
+      .get("/api/v1/ee/operator-console/organizations")
+      .set("Cookie", "staff_session=guessed-token")
+      .expect(401);
+
     expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({
       event: "staff_console.session_rejected",
       method: "GET",
       path: "/organizations",
-      reason: "missing_session",
+      reason: "invalid_session",
     }), expect.any(String));
     expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({
       event: "staff_console.read_auth",
@@ -1303,6 +1327,59 @@ describe("staff console routes and guards", () => {
     expect(readOnlyUpsertProfile).not.toHaveBeenCalled();
   });
 
+  it("sets, keeps, and clears a tier's public chat messages per minute", async () => {
+    const repositories = await createMemoryRepositories("billing_write");
+    const auditRecord = vi.fn(async () => undefined);
+    const upsertProfile = vi.fn(async () => sampleGrowthProfile);
+    const app = createApp(createDependencies({
+      users: repositories.users,
+      sessions: repositories.staffSessions,
+      auditRecord,
+    }), {
+      users: repositories.users,
+      sessions: repositories.staffSessions,
+      usageLimitService: {
+        getAccountUsage: vi.fn(async () => sampleUsageSummary),
+        listProfiles: vi.fn(async () => sampleProfiles),
+        upsertProfile,
+      },
+    });
+    const login = await request(app)
+      .post("/api/v1/ee/operator-console/auth/login")
+      .send({ email: "owner@example.com", password: "password-123" })
+      .expect(200);
+    const putTier = (body: Record<string, unknown>) => request(app)
+      .put("/api/v1/ee/operator-console/tiers/growth")
+      .set("Cookie", login.headers["set-cookie"][0])
+      .send({ displayName: "Growth", monthlyAnswerLimit: null, storedDocumentLimit: null, ...body });
+
+    await putTier({ publicChatMessagesPerMinute: 3_000 }).expect(200);
+    expect(upsertProfile).toHaveBeenLastCalledWith({
+      key: "growth",
+      displayName: "Growth",
+      monthlyAnswerLimit: null,
+      storedDocumentLimit: null,
+      publicChatMessagesPerMinute: 3_000,
+    });
+    expect(auditRecord).toHaveBeenLastCalledWith(expect.objectContaining({
+      eventType: "staff.tier.upserted",
+      metadata: expect.objectContaining({
+        fields: ["monthlyAnswerLimit", "storedDocumentLimit", "publicChatMessagesPerMinute"],
+      }),
+    }));
+
+    await putTier({}).expect(200);
+    expect((upsertProfile.mock.lastCall as unknown[] | undefined)?.[0]).not.toHaveProperty("publicChatMessagesPerMinute");
+
+    await putTier({ publicChatMessagesPerMinute: null }).expect(200);
+    expect(upsertProfile).toHaveBeenLastCalledWith(expect.objectContaining({ publicChatMessagesPerMinute: null }));
+
+    const callsBeforeInvalid = upsertProfile.mock.calls.length;
+    await putTier({ publicChatMessagesPerMinute: 0 }).expect(400);
+    await putTier({ publicChatMessagesPerMinute: 12.5 }).expect(400);
+    expect(upsertProfile).toHaveBeenCalledTimes(callsBeforeInvalid);
+  });
+
   it("audits tier create and edit with sanitized metadata", async () => {
     const repositories = await createMemoryRepositories("billing_write");
     const auditRecord = vi.fn(async () => undefined);
@@ -1424,7 +1501,8 @@ describe("staff console routes and guards", () => {
       email: "support@example.com",
       name: "Support",
       role: "support_read",
-      createdAt: new Date(Date.UTC(2026, 11, 2)),
+      // Listed oldest first, so the second staff user must be created after the owner, whatever today is.
+      createdAt: new Date(repositories.staff.createdAt.getTime() + 24 * 60 * 60 * 1_000),
     });
     const auditRecord = vi.fn(async () => undefined);
     const app = createApp(createDependencies({

@@ -27,7 +27,7 @@ import {
   type NormalizedAuthoredDirectiveInput,
   type AgentGreetingSnapshot,
   changedAgentProposalFields,
-  storedAgentFieldReaders,
+  storedAgentFieldReaders, writesAgentDraft,
 } from "../../modules/agents/public.js";
 import { parseDirectiveLifecycle } from "../../modules/directives/public.js";
 import { answerCoverageCriteriaSchema } from "../../modules/answerCoverage/public.js";
@@ -35,7 +35,9 @@ import { MANUALLY_ADDED_DOCUMENTS_SOURCE_ID } from "../../modules/documents/cont
 import { currentTimestamp, optionalTimestampMatch, toJsonb } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { DB, Db, OwnerCommitHook } from "../../shared/infra/kysely/types.js";
 import type { LlmProviderName } from "../../shared/infra/llm/providerTypes.js";
+import { toBehaviorSettings } from "./agentBehaviorSettingsRow.js";
 import { withAgentDraftMutation } from "./agentDraftMutation.js";
+import { withAgentDraftProjection } from "./agentDraftProjection.js";
 
 interface AgentRow {
   id: string;
@@ -240,10 +242,10 @@ const readString = (record: Record<string, unknown>, key: string): string | unde
 const readBoolean = (record: Record<string, unknown>, key: string): boolean | undefined =>
   typeof record[key] === "boolean" ? record[key] : undefined;
 
-const readStringArray = (record: Record<string, unknown>, key: string): string[] | undefined =>
-  Array.isArray(record[key])
-    ? (record[key] as unknown[]).filter((item): item is string => typeof item === "string")
-    : undefined;
+const readStringArray = <T extends object>(record: T, key: keyof T & string): string[] | undefined => {
+  const value: unknown = (record as Record<string, unknown>)[key];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : undefined;
+};
 
 const sourceScopeFromRetrieveConfig = (
   config: Record<string, unknown> | null,
@@ -320,24 +322,16 @@ const mapDirectiveJson = (agentId: string, value: LoadedDirectiveJson): Authored
     condition,
     action: value.action,
     priority: typeof value.priority === "number" ? value.priority : null,
-    requiredCapabilities: Array.isArray(value.requiredCapabilities)
-      ? value.requiredCapabilities.filter((item): item is string => typeof item === "string")
-      : [],
-    dependsOn: Array.isArray(value.dependsOn)
-      ? value.dependsOn.filter((item): item is string => typeof item === "string")
-      : [],
-    excludes: Array.isArray(value.excludes)
-      ? value.excludes.filter((item): item is string => typeof item === "string")
-      : [],
+    requiredCapabilities: readStringArray(value, "requiredCapabilities") ?? [],
+    dependsOn: readStringArray(value, "dependsOn") ?? [],
+    excludes: readStringArray(value, "excludes") ?? [],
     surfaces: Array.isArray(value.surfaces)
       ? value.surfaces.filter((item): item is AuthoredDirective["surfaces"][number] => typeof item === "string")
       : [],
     routes: Array.isArray(value.routes)
       ? value.routes.filter((item): item is AuthoredDirective["routes"][number] => typeof item === "string")
       : [],
-    tags: Array.isArray(value.tags)
-      ? value.tags.filter((item): item is string => typeof item === "string")
-      : [],
+    tags: readStringArray(value, "tags") ?? [],
     description: typeof value.description === "string" ? value.description : null,
     binding: asDirectiveBinding(value.binding),
     lifecycle: asDirectiveLifecycle(value.lifecycle),
@@ -418,22 +412,6 @@ const parseSurfaceExtensions = (
   }
   return parsed;
 };
-
-const toBehaviorSettings = (agent: NormalizedAgentInput): Record<string, unknown> => ({
-  customInstruction: agent.customInstruction,
-  suggestedQuestionsEnabled: agent.suggestedQuestionsEnabled,
-  assistantLinkUtmEnabled: agent.assistantLinkUtmEnabled,
-  citationDisplayEnabled: agent.citationDisplayEnabled,
-  contactRequestsEnabled: agent.contactRequestsEnabled,
-  webhookExportsEnabled: agent.webhookExportsEnabled,
-  handoffOnRetrievalMiss: agent.handoffOnRetrievalMiss,
-  contactRequestDelivery: agent.contactRequestDelivery,
-  logo: agent.logo,
-  theme: agent.theme,
-  branding: agent.branding,
-  voice: agent.voice,
-  mechanicsReplies: agent.mechanicsReplies,
-});
 
 const toGreetingSettings = (agent: NormalizedAgentInput): Record<string, unknown> => ({
   greetingInstruction: agent.greetingInstruction,
@@ -542,6 +520,8 @@ const mapAgent = (
     contactRequestsEnabled: readBoolean(behavior, "contactRequestsEnabled") ?? false,
     webhookExportsEnabled: readBoolean(behavior, "webhookExportsEnabled") ?? false,
     handoffOnRetrievalMiss: readBoolean(behavior, "handoffOnRetrievalMiss") ?? false,
+    visitorImagesEnabled: readBoolean(behavior, "visitorImagesEnabled") ?? false,
+    replyCardsEnabled: readBoolean(behavior, "replyCardsEnabled") ?? false,
     contactRequestDelivery: readContactRequestDelivery(behavior),
     retrievalEnabled: hasDefaultRetrieveSkill ? row.default_retrieve_enabled ?? true : row.retrieval_enabled,
     sourceScope,
@@ -720,6 +700,7 @@ export class AgentRepository implements AgentRepositoryPort {
           directives: [],
           routines: [],
           contextVariableEnablements: [],
+          visitorImagesEnabled: normalized.visitorImagesEnabled,
         }),
       }).onConflict((oc) => oc.column("agent_id").doNothing()).execute();
       return mapAgent({
@@ -808,11 +789,8 @@ export class AgentRepository implements AgentRepositoryPort {
       { extensions: this.surfaceExtensions, skillSettings: this.skillSettings },
     );
     const expectedUpdatedAt = options.expectedUpdatedAt ?? current.updatedAt;
-    if (input.customInstruction !== undefined) {
-      return withAgentDraftMutation(this.db, workspaceId, agentId, async (trx, snapshot) => ({
-        result: await this.updateLiveAgent(trx, agentId, workspaceId, normalized, expectedUpdatedAt, input.sourceScope !== undefined),
-        snapshot: { ...snapshot, customInstruction: normalized.customInstruction },
-      }));
+    if (writesAgentDraft(input)) {
+      return withAgentDraftProjection(this.db, { workspaceId, agentId }, { input, normalized }, (trx) => this.updateLiveAgent(trx, agentId, workspaceId, normalized, expectedUpdatedAt, input.sourceScope !== undefined));
     }
     return this.db.transaction().execute(async (trx) => {
       return this.updateLiveAgent(trx, agentId, workspaceId, normalized, expectedUpdatedAt, input.sourceScope !== undefined);
@@ -860,12 +838,8 @@ export class AgentRepository implements AgentRepositoryPort {
         ...lockedInput,
         surfaceSettings: mergeAgentSurfaceSettings(previous.surfaceSettings, lockedInput.surfaceSettings),
       }, { extensions: this.surfaceExtensions, skillSettings: this.skillSettings });
-      const agent = lockedInput.customInstruction !== undefined
-        ? await withAgentDraftMutation(trx, workspaceId, agentId, async (_draftTrx, snapshot) => ({
-            result: await this.updateLiveAgent(trx, agentId, workspaceId, normalized, previous.updatedAt, lockedInput.sourceScope !== undefined),
-            snapshot: { ...snapshot, customInstruction: normalized.customInstruction },
-          }))
-        : await this.updateLiveAgent(trx, agentId, workspaceId, normalized, previous.updatedAt, lockedInput.sourceScope !== undefined);
+      const writeLive = () => this.updateLiveAgent(trx, agentId, workspaceId, normalized, previous.updatedAt, lockedInput.sourceScope !== undefined);
+      const agent = writesAgentDraft(lockedInput) ? await withAgentDraftProjection(trx, { workspaceId, agentId }, { input: lockedInput, normalized }, writeLive) : await writeLive();
       await guard.onCommitted?.(trx, { agentId });
       return { outcome: "applied", previous, agent };
     });
@@ -1009,7 +983,7 @@ export class AgentRepository implements AgentRepositoryPort {
             lifecycle,
             enabled,
             coverage_criteria,
-            metadata
+            metadata, created_at
           )
           SELECT
             matched_agent.id,
@@ -1029,7 +1003,7 @@ export class AgentRepository implements AgentRepositoryPort {
             ${toJsonb(directive.lifecycle)},
             ${directive.enabled},
             ${directive.coverageCriteria ? toJsonb(directive.coverageCriteria) : null},
-            ${toJsonb(directive.metadata)}
+            ${toJsonb(directive.metadata)}, clock_timestamp() -- not now(): directives created in one transaction list in creation order
           FROM matched_agent
           RETURNING *
         `.execute(trx);

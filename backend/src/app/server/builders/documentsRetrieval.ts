@@ -16,8 +16,12 @@ import {
   createDefaultWebsiteCrawlJobDispatcher,
   type ApplicationComposition,
 } from "../../composition/index.js";
+import { createDocumentImageCapture } from "../../composition/documentImageCapture.js";
+import { publicApiBaseUrl } from "../../composition/publicApiBase.js";
+import { createReplyImageUrls } from "../../http/routes/replyImageAddress.js";
 import {
   type DocumentJobDispatcherPort,
+  type DocumentPageReadingStagePort,
   DocumentDeletionService,
   DocumentEnrichmentService,
   DocumentImportService,
@@ -33,6 +37,7 @@ import {
   DocumentSourceRecrawlService,
   DocumentSourceReprocessService,
   DocumentSourceContentService,
+  DocumentViewService,
   WorkspaceIngestionReprocessService,
 } from "../../../modules/documents/composition.js";
 import {
@@ -68,15 +73,18 @@ import type { EmbeddingModelId } from "../../../modules/settings/contracts/inges
 import { TimeZoneSettingsService, type TimeZoneSettingsStore } from "../../../modules/settings/public.js";
 import { WebsiteCrawlJobService } from "../../../modules/websiteCrawler/jobService.js";
 import { resolveWebsiteCrawlerConfig } from "../../../modules/websiteCrawler/config.js";
-import { RadiosoCrawlerProvider } from "../../../modules/websiteCrawler/radiosoCrawlerProvider.js";
+import { createRadiosoWebsitePageProbe, RadiosoCrawlerProvider } from "../../../modules/websiteCrawler/radiosoCrawlerProvider.js";
 import { WebsiteCrawlWorker } from "../../../modules/websiteCrawler/worker.js";
 import { createWebsiteCrawlerIngestionPort } from "../../composition/websiteCrawlerIngestionPort.js";
+import { createWebsiteRecrawlComposition } from "../../composition/websiteRecrawl.js";
 import type { AgentRetrievalScopePort, RetrievalDefaultsProvider, SkillSettingsResolver, WorkspaceTimeZoneReader } from "../../../modules/retrieval/public.js";
 import { ProductAnalyticsService } from "../../../shared/analytics/productAnalyticsService.js";
 import type { ErrorReporter } from "../../../shared/errors/errorReporter.js";
 import { Database } from "../../../shared/infra/database.js";
 import { LlmProviderRegistry } from "../../../shared/infra/llm/providerRegistry.js";
 import { type AppLogger } from "../../../shared/observability/logger.js";
+import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
+import type { WorkspaceEventDeliveryWake } from "../../../shared/domain/workspaceEventSubscriptions.js";
 import { TelemetryService } from "../../../shared/observability/telemetry/telemetryService.js";
 import type { Env } from "../../config/env.js";
 import { buildInfrastructure, buildRepositories } from "./infra.js";
@@ -155,6 +163,13 @@ export const buildDocumentServices = (input: {
   embeddingProfileTerminalFailures?: EmbeddingProfileTerminalFailurePort;
   embeddingProfileProjectionCleanup: EmbeddingProfileProjectionCleanupPort;
   workspaceInvalidationPublisher: WorkspaceInvalidationPublisher;
+  /** The zone a document's relative dates are read in when it is enriched. */
+  workspaceTimeZones: WorkspaceTimeZoneReader;
+  metricsRegistry?: MetricsRegistry | null;
+  /** Wakes event subscription delivery after the worker records a document event. */
+  workspaceEventDelivery?: WorkspaceEventDeliveryWake;
+  /** Reads a PDF's tables and figures between parsing and chunking. */
+  pageReadingStage?: DocumentPageReadingStagePort;
 }) => {
   const {
     auditService,
@@ -203,6 +218,8 @@ export const buildDocumentServices = (input: {
     settings.documentTypeCatalogService,
     input.workspaceInvalidationPublisher,
     telemetryService,
+    input.workspaceTimeZones,
+    input.pageReadingStage,
   );
   const embeddingProfileJobService = input.pinnedDocumentEmbeddings
     ? new EmbeddingProfileJobService(
@@ -214,6 +231,17 @@ export const buildDocumentServices = (input: {
     repositories.embeddingProfileCleanupRepository,
     input.embeddingProfileProjectionCleanup,
   );
+  const documentImageCapture = createDocumentImageCapture({
+    images: repositories.documentImageRepository,
+    documents: repositories.documentRepository,
+    chunks: repositories.chunkRepository,
+    jobs: repositories.documentProcessingJobRepository,
+    dispatcher: documentJobDispatcher,
+    storage: documentStorage,
+    metrics: input.metricsRegistry,
+    logger,
+    imageUrls: createReplyImageUrls(publicApiBaseUrl(env)),
+  });
   const documentIngestionService = new DocumentIngestionService(
     repositories.documentRepository,
     auditService,
@@ -225,7 +253,15 @@ export const buildDocumentServices = (input: {
     documentSourceRepository,
     input.embeddingCoverage,
     input.workspaceInvalidationPublisher,
+    documentImageCapture.candidates,
+    documentImageCapture.listing,
   );
+  const documentViewService = new DocumentViewService({
+    documents: repositories.documentRepository,
+    storage: documentStorage,
+    pageReadings: repositories.documentPageReadingRepository,
+    images: documentImageCapture.listing,
+  });
   const websiteCrawlerIngestionPort = createWebsiteCrawlerIngestionPort(documentIngestionService);
   const websiteCrawlJobService = new WebsiteCrawlJobService({
     repository: repositories.websiteCrawlJobRepository,
@@ -238,6 +274,16 @@ export const buildDocumentServices = (input: {
     sourceRepository: documentSourceRepository,
     crawlJobs: websiteCrawlJobService,
     crawlerConfig: resolveWebsiteCrawlerConfig(),
+  });
+  const websiteRecrawl = createWebsiteRecrawlComposition({
+    schedule: repositories.websiteRecrawlRepository,
+    missingPages: repositories.websiteMissingPageRepository,
+    sources: documentSourceRepository,
+    usageLimits: usageLimitPolicy,
+    recrawls: { recrawlSource: (recrawl) => documentSourceRecrawlService.recrawlSource(recrawl) },
+    pages: { removeHeldPages: (removal) => documentIngestionService.removeHeldSourcePages(removal) },
+    audit: auditService,
+    logger,
   });
   const documentImportService = new DocumentImportService(
     repositories.documentRepository,
@@ -266,6 +312,8 @@ export const buildDocumentServices = (input: {
     input.postJobMaintenance,
     input.embeddingProfileTerminalFailures,
     input.workspaceInvalidationPublisher,
+    documentImageCapture.stage,
+    input.workspaceEventDelivery,
   );
   const documentJobConsumer = composition.documentJobConsumer ?? createDefaultDocumentJobConsumer(
     env,
@@ -278,6 +326,8 @@ export const buildDocumentServices = (input: {
     dispatcher: websiteCrawlJobDispatcher,
     documentIngestionService: websiteCrawlerIngestionPort,
     auditService,
+    missingPages: repositories.websiteMissingPageRepository,
+    pageProbe: createRadiosoWebsitePageProbe(),
     errorReporter: input.errorReporter,
     logger,
     pollIntervalMs: env.WEBSITE_CRAWL_WORKER_POLL_INTERVAL_MS,
@@ -323,10 +373,12 @@ export const buildDocumentServices = (input: {
     documentSourceRecrawlService,
     documentSourceReprocessService,
     documentStorage,
+    documentViewService,
     websiteCrawlJobConsumer,
     websiteCrawlJobService,
     websiteCrawlerProvider,
     websiteCrawlWorker,
+    websiteRecrawl,
     workspaceIngestionReprocessService,
   };
 };

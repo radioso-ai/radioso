@@ -564,6 +564,7 @@ describe("EvalRunService.execute (retrieval_only)", () => {
     });
 
     expect(workbench.calls[0]).toMatchObject({ candidateRevision: frozenCandidate, executionMode: "safe_test" });
+    expect(workbench.calls[0]?.usageAttribution).toEqual({ surface: "eval", requestId: "frozen-full", conversationId: null, messageId: null });
     expect(workbench.calls[0]?.routineStartState).toBeUndefined();
   });
 });
@@ -1185,6 +1186,48 @@ describe("EvalRunService.execute (retrieval_only) case recording", () => {
     }]);
   });
 
+  it("replays a frozen Choice sample with its option's label, as Test Chat ran it", async () => {
+    const agent = configuredAgent();
+    const revision: AgentRevision = {
+      id: "test-chat-revision",
+      sourceDraftGeneration: 2,
+      sourceBasePublishedRevisionId: null,
+      createdAt: new Date(0),
+      publishedAt: new Date(0),
+      publishedVersion: 1,
+      snapshot: {
+        customInstruction: null,
+        directives: [],
+        routines: [],
+        contextVariableEnablements: [{ variableId: "topic-1", enabled: true, surfacing: "on_reference" }] as never,
+      },
+    };
+    const snapshot = makeSnapshot({
+      sourceAgentId: agent.id,
+      originalAgentConfig: projectInternalAgentConfig(agent),
+      testExecutionReplay: {
+        revision,
+        testValues: [{
+          contextVariableId: "topic-1",
+          name: "topic",
+          description: null,
+          value: "billing",
+          label: "Billing",
+          sensitive: false,
+          trust: "unverified",
+        }],
+      },
+    });
+    const replay = new StubWorkbenchReplayRunner();
+    const service = new EvalRunService(new InMemoryEvalRepository({ snapshots: [snapshot] }), new StubRunner([]), passJudge(), replay);
+
+    await service.execute({ workspaceId: "ws-1", snapshotId: snapshot.id, mode: "full_assistant" });
+
+    expect(replay.calls[0]?.preResolvedHostVariables).toEqual([
+      expect.objectContaining({ name: "topic", value: "billing", label: "Billing", surfacing: "on_reference" }),
+    ]);
+  });
+
   it("threads the frozen conversation summary into retrieval_only and legacy full_assistant runs", async () => {
     const snapshot = makeSnapshot({
       conversationSummary: "The user is comparing the Pro and Team plans.",
@@ -1421,9 +1464,12 @@ describe("EvalRunService.execute (retrieval_only) case recording", () => {
       sourceAgentId: agent.id,
       executionMode: "safe_test",
       query: "what is the refund policy?",
+      // The replay's conversation is not a stored row, so the run names none: its calls insert without a dropped link.
       usageAttribution: {
         surface: "eval",
         requestId: run.id,
+        conversationId: null,
+        messageId: null,
       },
     });
     expect(run.observedOutput.answer).toBe("Replay answer.");

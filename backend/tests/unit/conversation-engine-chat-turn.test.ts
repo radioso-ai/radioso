@@ -10,7 +10,7 @@ import type {
 import { DefaultConversationEngine, DefaultRoutineRunner } from "@radioso/conversation-engine";
 import { RoutineNextStepSelector, RoutineStepRenderer } from "@radioso/conversation-defaults";
 import type { ConversationRecord } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import type { AgentRecord } from "../../src/modules/agents/public.js";
 import type { PreparedSession } from "../../src/modules/chat/services/chatSessionPreparer.js";
 import {
@@ -252,6 +252,7 @@ describe("claimRoutineTurnWithConversationEngine", () => {
         { id: "confirm_sent", kind: "chat", action: "Say a copy is on its way and ask if anything else is needed." },
         { id: "done", kind: "terminal", action: "Confirm.", metadata: { terminalKind: "complete", operatorNotice: { subject: "New contact" } } },
         { id: "to_person", kind: "terminal", action: "Say a person continues.", metadata: { terminalKind: "handoff" } },
+        { id: "consent:contact:ask_message", kind: "consent", consentKey: "contact" },
         {
           id: "approve",
           kind: "await",
@@ -262,6 +263,8 @@ describe("claimRoutineTurnWithConversationEngine", () => {
       transitions: [
         { from: "ask_email", to: "ask_message", condition: "an email was given" },
         { from: "ask_email", to: "to_person", condition: "they want a person" },
+        { from: "ask_email", to: "consent:contact:ask_message", condition: "they agree to share a message" },
+        { from: "consent:contact:ask_message", to: "ask_message", condition: "", guard: { kind: "default" } },
         { from: "ask_message", to: "notify", condition: "a message was given" },
         { from: "ask_message", to: "approve", condition: "it needs approval" },
         { from: "ask_message", to: "send_copy", condition: "they want a copy" },
@@ -269,6 +272,8 @@ describe("claimRoutineTurnWithConversationEngine", () => {
         { from: "notify", to: "done", condition: "always" },
       ],
       completionExport: { enabled: true, destinationRef: "dest_1", triggerKinds: ["complete"] },
+      // No consent port is wired here, so the consent is never asked and its decline path runs.
+      consents: [{ key: "contact", slotKeys: ["message"], onDecline: "handoff" }],
     };
     const onStep = (stepId: string, extra: Partial<RoutineState> = {}): RoutineState => ({
       sessionId: "conv_1",
@@ -289,6 +294,7 @@ describe("claimRoutineTurnWithConversationEngine", () => {
       { name: "terminal with action", active: onStep("ask_message"), nextStepId: "notify", terminalKind: "complete" },
       { name: "handoff", active: onStep("ask_email"), nextStepId: "to_person", terminalKind: "handoff" },
       { name: "stuck", active: onStep("ask_email", { reaskCount: 4 }), nextStepId: "ask_email", terminalKind: "stuck" },
+      { name: "declined consent", active: onStep("ask_email"), nextStepId: "consent:contact:ask_message", terminalKind: "consent_declined" },
       { name: "approval", active: onStep("ask_message"), nextStepId: "approve" },
       { name: "a skill step, then a chat step", active: onStep("ask_message"), nextStepId: "send_copy", skillsWithExternalEffects: ["customer_email.send"] },
     ];
@@ -688,6 +694,22 @@ describe("routine yield hand-back (#1377)", () => {
 
     expect(handedBack).toEqual([routineYield]);
     expect(turnSession.routineYield).toBeUndefined();
+  });
+
+  it("drops an activation decline from the session once the turn is answered (#1927)", async () => {
+    const { engine } = recordingEngine();
+    const turnSession: PreparedSession = {
+      ...session(),
+      routineDecline: {
+        sessionId: "conv_1",
+        inputEventId: "msg_1",
+        decisionMetadata: { consideredCandidates: [], decision: { kind: "none" }, reason: "information_ask" },
+      },
+    };
+
+    await runPreparedChatTurnWithConversationEngine(turnInput(engine, turnSession));
+
+    expect(turnSession.routineDecline).toBeUndefined();
   });
 
   it("drops the yield from the session once the streamed turn is answered", async () => {
@@ -1426,7 +1448,7 @@ describe("runPreparedChatTurnWithConversationEngine", () => {
         }),
       },
     };
-    const turnInput = (prepared: PreparedSession, bound: TurnSkill, logger = { info: vi.fn() }) => {
+    const turnInput = (prepared: PreparedSession, bound: TurnSkill, logger = { info: vi.fn(), warn: vi.fn() }) => {
       const turnSkills = [defaultSkill, bound];
       return {
         engine: new DefaultConversationEngine(),
@@ -1445,7 +1467,7 @@ describe("runPreparedChatTurnWithConversationEngine", () => {
 
     it("answers from the default skill, told the bound skill could not be consulted", async () => {
       const prepared = boundSession();
-      const logger = { info: vi.fn() };
+      const logger = { info: vi.fn(), warn: vi.fn() };
 
       const { presentation, result } = await runPreparedChatTurnWithConversationEngine(
         turnInput(prepared, boundSkill(suppressed), logger),
@@ -1503,7 +1525,7 @@ describe("runPreparedChatTurnWithConversationEngine", () => {
 
     it("adds no note when the bound skill answers", async () => {
       const prepared = boundSession();
-      const logger = { info: vi.fn() };
+      const logger = { info: vi.fn(), warn: vi.fn() };
 
       const { presentation } = await runPreparedChatTurnWithConversationEngine(
         turnInput(prepared, boundSkill({ status: "completed", answer: "Order 123 is in transit." }), logger),
@@ -1525,6 +1547,7 @@ describe("runPreparedChatTurnWithConversationEngine", () => {
     };
     const matched: Array<{ turnContext: Record<string, unknown>; directives: string[] }> = [];
     const directiveRuntime: RouteScopedDirectiveRuntime = {
+      grantedDirectives: async () => [],
       directivesFor() {
         return [directive];
       },

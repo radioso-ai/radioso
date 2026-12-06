@@ -1,4 +1,4 @@
-import type { ConnectorChatPort, ConnectorTurnResult } from "@radioso/connector-api";
+import type { ConnectorChatPort, ConnectorReplyMarkdownCapability, ConnectorTurnResult } from "@radioso/connector-api";
 
 import type { ConversationActivityWriter } from "../../../conversationActivity/contracts/index.js";
 import {
@@ -45,6 +45,9 @@ const RECEIPT_TO_HELD_REPLY_BUCKETS = [5, 10, 30, 60, 120, 300, 600, 1_800, 3_60
  */
 const EMAIL_REVIEW_THREAD_MESSAGES = 10;
 const EMAIL_REVIEW_PRECEDING_MESSAGES = EMAIL_REVIEW_THREAD_MESSAGES - 1;
+
+/** A reply goes out as a plain-text body, which shows a Markdown table's pipes as text. */
+const EMAIL_REPLY_MARKDOWN: ConnectorReplyMarkdownCapability = { tables: false };
 /** The claims a review gets before its conversation goes to a person with `review_unavailable`. */
 export const EMAIL_REVIEW_MAX_ATTEMPTS = 4;
 
@@ -485,6 +488,7 @@ export class EmailReviewRunner {
         respondToMessageId,
         executionMode: "review",
         historyWindow: { maxMessages: EMAIL_REVIEW_PRECEDING_MESSAGES },
+        replyMarkdown: EMAIL_REPLY_MARKDOWN,
       }),
       resultAttributes: (result) => ({ result: result.kind }),
     });

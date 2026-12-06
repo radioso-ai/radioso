@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  describeFinding,
   directionViolationsFrom,
   evaluateArchitectureRatchet,
   findCyclicModuleEdges,
@@ -35,6 +36,110 @@ describe("moduleEdgesFrom", () => {
 
     expect(edges).toEqual([{ from: "chat", to: "retrieval" }]);
   });
+
+  it("follows an import into src/db through the repositories it imports to the module files they reach", () => {
+    const edges = moduleEdgesFrom(
+      cruise([
+        { source: "src/modules/agents/service.ts", imports: ["src/db/repositories/agentRevisionRepository.ts"] },
+        { source: "src/db/repositories/agentRevisionRepository.ts", imports: ["src/db/repositories/agentDraftMutation.ts"] },
+        { source: "src/db/repositories/agentDraftMutation.ts", imports: ["src/modules/agentSkills/repository.ts"] },
+        { source: "src/modules/agentSkills/repository.ts", imports: [] },
+      ]),
+    );
+
+    expect(edges).toEqual([
+      {
+        from: "agents",
+        to: "agentSkills",
+        via: [
+          "src/modules/agents/service.ts",
+          "src/db/repositories/agentRevisionRepository.ts",
+          "src/db/repositories/agentDraftMutation.ts",
+          "src/modules/agentSkills/repository.ts",
+        ],
+      },
+    ]);
+  });
+
+  it("keeps repositories that share a db helper apart, so each module reaches only what its own repository imports", () => {
+    const edges = moduleEdgesFrom(
+      cruise([
+        { source: "src/modules/chat/a.ts", imports: ["src/db/repositories/messageRepository.ts"] },
+        { source: "src/modules/documents/b.ts", imports: ["src/db/repositories/documentRepository.ts"] },
+        { source: "src/db/repositories/messageRepository.ts", imports: ["src/db/repositories/sqlHelpers.ts", "src/modules/handoff/contracts/x.ts"] },
+        { source: "src/db/repositories/documentRepository.ts", imports: ["src/db/repositories/sqlHelpers.ts", "src/modules/retrieval/contracts/y.ts"] },
+        { source: "src/db/repositories/sqlHelpers.ts", imports: [] },
+      ]),
+    );
+
+    expect(edges.map(({ from, to }) => `${from} -> ${to}`)).toEqual(["chat -> handoff", "documents -> retrieval"]);
+  });
+
+  it("names no db path for an edge the module also imports directly, and drops a path back into the importing module", () => {
+    const edges = moduleEdgesFrom(
+      cruise([
+        { source: "src/modules/chat/a.ts", imports: ["src/db/repositories/conversationRepository.ts", "src/modules/handoff/public.ts"] },
+        { source: "src/db/repositories/conversationRepository.ts", imports: ["src/modules/handoff/ownershipState.ts", "src/modules/chat/contracts/z.ts"] },
+      ]),
+    );
+
+    expect(edges).toEqual([{ from: "chat", to: "handoff" }]);
+  });
+
+  it("names the shortest db path when several reach the same module", () => {
+    const edges = moduleEdgesFrom(
+      cruise([
+        { source: "src/modules/routines/a.ts", imports: ["src/db/repositories/longRoute.ts", "src/db/repositories/shortRoute.ts"] },
+        { source: "src/db/repositories/longRoute.ts", imports: ["src/db/repositories/middle.ts"] },
+        { source: "src/db/repositories/middle.ts", imports: ["src/modules/agents/public.ts"] },
+        { source: "src/db/repositories/shortRoute.ts", imports: ["src/modules/agents/contracts/x.ts"] },
+      ]),
+    );
+
+    expect(edges).toEqual([
+      {
+        from: "routines",
+        to: "agents",
+        via: ["src/modules/routines/a.ts", "src/db/repositories/shortRoute.ts", "src/modules/agents/contracts/x.ts"],
+      },
+    ]);
+  });
+
+  it("follows a path into src/db on through the src/shared files it imports", () => {
+    const edges = moduleEdgesFrom(
+      cruise([
+        { source: "src/modules/agents/service.ts", imports: ["src/db/repositories/agentRepository.ts"] },
+        { source: "src/db/repositories/agentRepository.ts", imports: ["src/shared/infra/llm/providerTypes.ts"] },
+        { source: "src/shared/infra/llm/providerTypes.ts", imports: ["src/shared/infra/llm/models.ts"] },
+        { source: "src/shared/infra/llm/models.ts", imports: ["src/modules/embeddingProfiles/contracts/provider.ts"] },
+      ]),
+    );
+
+    expect(edges).toEqual([
+      {
+        from: "agents",
+        to: "embeddingProfiles",
+        via: [
+          "src/modules/agents/service.ts",
+          "src/db/repositories/agentRepository.ts",
+          "src/shared/infra/llm/providerTypes.ts",
+          "src/shared/infra/llm/models.ts",
+          "src/modules/embeddingProfiles/contracts/provider.ts",
+        ],
+      },
+    ]);
+  });
+
+  it("leaves a module's direct import of src/shared to the direction rule", () => {
+    const edges = moduleEdgesFrom(
+      cruise([
+        { source: "src/modules/chat/a.ts", imports: ["src/shared/infra/llm/providerTypes.ts"] },
+        { source: "src/shared/infra/llm/providerTypes.ts", imports: ["src/modules/embeddingProfiles/contracts/provider.ts"] },
+      ]),
+    );
+
+    expect(edges).toEqual([]);
+  });
 });
 
 describe("findCyclicModuleEdges", () => {
@@ -57,6 +162,95 @@ describe("findCyclicModuleEdges", () => {
 
     expect(cyclic.map(({ key }) => key)).toEqual(["audit -> chat", "chat -> retrieval", "retrieval -> audit"]);
     expect(cyclic.find(({ key }) => key === "chat -> retrieval")?.closedBy).toEqual(["retrieval", "audit", "chat"]);
+  });
+
+  it("finds a cycle that one of its edges closes through src/db", () => {
+    const cyclic = findCyclicModuleEdges(
+      moduleEdgesFrom(
+        cruise([
+          { source: "src/modules/agents/service.ts", imports: ["src/db/repositories/agentRevisionRepository.ts"] },
+          { source: "src/db/repositories/agentRevisionRepository.ts", imports: ["src/modules/agentSkills/repository.ts"] },
+          { source: "src/modules/agentSkills/repository.ts", imports: ["src/modules/agents/public.ts"] },
+        ]),
+      ),
+    );
+
+    expect(cyclic).toEqual([
+      { key: "agents -> agentSkills", closedBy: ["agentSkills", "agents"] },
+      { key: "agentSkills -> agents", closedBy: ["agents", "agentSkills"] },
+    ]);
+  });
+});
+
+describe("describeFinding", () => {
+  const edges = [
+    {
+      from: "agents",
+      to: "agentSkills",
+      via: [
+        "src/modules/agents/service.ts",
+        "src/db/repositories/agentRevisionRepository.ts",
+        "src/db/repositories/agentDraftMutation.ts",
+        "src/modules/agentSkills/repository.ts",
+      ],
+    },
+    { from: "agentSkills", to: "agents" },
+  ];
+
+  it("names the files of a new edge that runs through src/db", () => {
+    expect(
+      describeFinding({ kind: "module-cycle", key: "agents -> agentSkills", closedBy: ["agentSkills", "agents"] }, edges),
+    ).toBe(
+      [
+        "agents -> agentSkills  (closed by agentSkills -> agents)",
+        "    via src/modules/agents/service.ts -> src/db/repositories/agentRevisionRepository.ts -> src/db/repositories/agentDraftMutation.ts -> src/modules/agentSkills/repository.ts",
+      ].join("\n"),
+    );
+  });
+
+  it("names the db files on each step of the closing path that runs through src/db", () => {
+    expect(
+      describeFinding({ kind: "module-cycle", key: "agentSkills -> agents", closedBy: ["agents", "agentSkills"] }, edges),
+    ).toBe(
+      "agentSkills -> agents  (closed by agents -[src/db/repositories/agentRevisionRepository.ts, src/db/repositories/agentDraftMutation.ts]-> agentSkills)",
+    );
+  });
+
+  it("names the edge and its files when a module-cycle entry carries no closing path", () => {
+    expect(describeFinding({ kind: "module-cycle", key: "agents -> agentSkills" }, edges)).toBe(
+      [
+        "agents -> agentSkills",
+        "    via src/modules/agents/service.ts -> src/db/repositories/agentRevisionRepository.ts -> src/db/repositories/agentDraftMutation.ts -> src/modules/agentSkills/repository.ts",
+      ].join("\n"),
+    );
+  });
+
+  it("names a closing step through src/shared by its db and shared files", () => {
+    const sharedEdges = [
+      {
+        from: "agents",
+        to: "embeddingProfiles",
+        via: [
+          "src/modules/agents/service.ts",
+          "src/db/repositories/agentRepository.ts",
+          "src/shared/infra/llm/providerTypes.ts",
+          "src/modules/embeddingProfiles/contracts/provider.ts",
+        ],
+      },
+      { from: "embeddingProfiles", to: "agents" },
+    ];
+
+    expect(
+      describeFinding({ kind: "module-cycle", key: "embeddingProfiles -> agents", closedBy: ["agents", "embeddingProfiles"] }, sharedEdges),
+    ).toBe(
+      "embeddingProfiles -> agents  (closed by agents -[src/db/repositories/agentRepository.ts, src/shared/infra/llm/providerTypes.ts]-> embeddingProfiles)",
+    );
+  });
+
+  it("keeps a direction finding to its rule and key", () => {
+    expect(describeFinding({ kind: "no-module-imports-app", key: "modules/eval -> src/app/http/auth.ts" }, edges)).toBe(
+      "no-module-imports-app: modules/eval -> src/app/http/auth.ts",
+    );
   });
 });
 

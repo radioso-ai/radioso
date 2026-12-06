@@ -9,6 +9,456 @@ Cut a release with the **Cut Release** workflow. It reads the commits since the 
 tag, writes the entry above this line, tags the commit, and publishes a GitHub Release. A
 deploy then ships a release that already exists; it never mints one.
 
+## [1.40.0] - 2026-12-04
+
+### Added
+
+- **chat:** open a reply's picture full size ([#1969](https://github.com/radioso-ai/radioso/pull/1969))
+
+### Fixed
+
+- **documents:** keep PDF page reading within the worker's memory ([#1970](https://github.com/radioso-ai/radioso/pull/1970))
+- **retrieval:** never scope an answer away from the question's clear closest match ([#1964](https://github.com/radioso-ai/radioso/pull/1964))
+
+[1.40.0]: https://github.com/radioso-ai/radioso/compare/v1.39.0...v1.40.0
+
+## [1.39.0] - 2026-12-03
+
+### Added
+
+- **documents:** record every page read's duration with its outcome ([#1949](https://github.com/radioso-ai/radioso/pull/1949))
+
+### Fixed
+
+- **documents:** keep a table drawn inside a picture in its figure's block ([#1958](https://github.com/radioso-ai/radioso/pull/1958))
+- **chat:** pick the answer layout from the question's shape ([#1956](https://github.com/radioso-ai/radioso/pull/1956))
+- **retrieval:** keep the best semantic matches in the answer pool ([#1953](https://github.com/radioso-ai/radioso/pull/1953))
+- **documents:** keep a diagram's connections when reading PDF pages ([#1954](https://github.com/radioso-ai/radioso/pull/1954))
+- **chat:** answer from the entry for the case the question names ([#1952](https://github.com/radioso-ai/radioso/pull/1952))
+- **documents:** settle an upload's pictures when their capture job fails ([#1951](https://github.com/radioso-ai/radioso/pull/1951))
+- **retrieval:** see code blocks inside quotes when chunking ([#1950](https://github.com/radioso-ai/radioso/pull/1950))
+- **documents:** keep up to 50 pictures per document ([#1948](https://github.com/radioso-ai/radioso/pull/1948))
+- **documents:** keep up to 500 pictures per document ([#1947](https://github.com/radioso-ai/radioso/pull/1947))
+- **chat:** show a figure's picture with every chunk of its reading ([#1946](https://github.com/radioso-ai/radioso/pull/1946))
+- **documents:** keep a Markdown table's header with every chunk of it ([#1943](https://github.com/radioso-ai/radioso/pull/1943))
+- **documents:** read marked options and poster tables in PDF pages correctly ([#1945](https://github.com/radioso-ai/radioso/pull/1945))
+- **documents:** never leave a document picture pending forever ([#1944](https://github.com/radioso-ai/radioso/pull/1944))
+
+[1.39.0]: https://github.com/radioso-ai/radioso/compare/v1.38.0...v1.39.0
+
+## [1.38.0] - 2026-12-02
+
+### Added
+
+- **chat:** show a picture whenever it shows what the answer is about ([#1940](https://github.com/radioso-ai/radioso/pull/1940))
+- **documents:** read tables and figures in PDF pages ([#1941](https://github.com/radioso-ai/radioso/pull/1941))
+- **audience-pulse:** share a report snapshot by link ([#1938](https://github.com/radioso-ai/radioso/pull/1938))
+- **documents:** capture pictures embedded in uploaded documents ([#1794](https://github.com/radioso-ai/radioso/pull/1794))
+
+### Fixed
+
+- **audience-pulse:** open conversations in place and list every question in a topic ([#1937](https://github.com/radioso-ai/radioso/pull/1937))
+
+### Internal
+
+- **ee:** create the second staff user after the owner, whatever today is ([#1939](https://github.com/radioso-ai/radioso/pull/1939))
+
+### Database migrations
+
+This release adds 3 migrations. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `284_document_images_shared_sha256.sql`
+- `285_audience_pulse_shares.sql`
+- `286_document_page_reading.sql`
+
+[1.38.0]: https://github.com/radioso-ai/radioso/compare/v1.37.1...v1.38.0
+
+## [1.37.1] - 2026-12-01
+
+### Fixed
+
+- **chat:** budget what the turn brings to the planner, not the planner's own rules ([#1933](https://github.com/radioso-ai/radioso/pull/1933))
+- **mail:** mirror Lettermint suppressions on live-eu recipients ([#1930](https://github.com/radioso-ai/radioso/pull/1930))
+- **chat:** route a question about the product an agent is named after to retrieval ([#1929](https://github.com/radioso-ai/radioso/pull/1929))
+- **routines:** answer a question about a routine's subject instead of starting the routine ([#1928](https://github.com/radioso-ai/radioso/pull/1928))
+- **directives:** stop the built-in organization voice from outranking a withholding directive ([#1923](https://github.com/radioso-ai/radioso/pull/1923))
+- **chat:** keep the earlier subject when a follow-up narrows the previous question ([#1916](https://github.com/radioso-ai/radioso/pull/1916))
+- **whatsapp:** keep message ids, which encode a phone number, out of connector logs ([#1921](https://github.com/radioso-ai/radioso/pull/1921))
+- **chat:** answer what the agent can do from its routines and skills, and route product questions to retrieval ([#1917](https://github.com/radioso-ai/radioso/pull/1917))
+- **facets:** name facet extraction failure classes so dead-letter reports are diagnosable ([#1920](https://github.com/radioso-ai/radioso/pull/1920))
+- **retrieval:** search a named item's bare name beside its full phrase ([#1915](https://github.com/radioso-ai/radioso/pull/1915))
+- **evals:** keep the routine-skill destination the published release still uses ([#1919](https://github.com/radioso-ai/radioso/pull/1919))
+- **chat:** guard bare addresses and every visitor answer path against invented links ([#1914](https://github.com/radioso-ai/radioso/pull/1914))
+- **whatsapp:** a retried first message continues its conversation and is stored once ([#1913](https://github.com/radioso-ai/radioso/pull/1913))
+
+### Internal
+
+- **evals:** give the nightly conversation-quality suite 90 minutes ([#1926](https://github.com/radioso-ai/radioso/pull/1926))
+
+[1.37.1]: https://github.com/radioso-ai/radioso/compare/v1.37.0...v1.37.1
+
+## [1.37.0] - 2026-11-28
+
+### Added
+
+- **attributes:** a WhatsApp number as an attribute's person, with data-subject requests by number ([#1910](https://github.com/radioso-ai/radioso/pull/1910))
+- **attributes:** yes/no, number and date attributes, and routine fields that save to an attribute ([#1904](https://github.com/radioso-ai/radioso/pull/1904))
+- **agents:** draft and apply an agent starter pack from a stated purpose ([#1881](https://github.com/radioso-ai/radioso/pull/1881))
+- **attributes:** teammates set and reset a conversation's attribute, and value changes become workspace events ([#1901](https://github.com/radioso-ai/radioso/pull/1901))
+
+### Fixed
+
+- **operator-mcp:** show the approval review as a readable proposal ([#1908](https://github.com/radioso-ai/radioso/pull/1908))
+- **retrieval:** fill the answer past the per-document cap and label chunks with every heading ([#1911](https://github.com/radioso-ai/radioso/pull/1911))
+- **operator-mcp:** accept loopback client ids in development and fix the acceptance entry ([#1905](https://github.com/radioso-ai/radioso/pull/1905))
+- **usage:** record Test Chat model calls on the usage ledger ([#1906](https://github.com/radioso-ai/radioso/pull/1906))
+- **webhooks:** refuse deleting a destination a published routine export still uses ([#1907](https://github.com/radioso-ai/radioso/pull/1907))
+- **ci:** publish the n8n tarball by path, not as a GitHub spec ([#1903](https://github.com/radioso-ai/radioso/pull/1903))
+- **ci:** build the n8n node before packing it ([#1902](https://github.com/radioso-ai/radioso/pull/1902))
+
+### Documentation
+
+- add the n8n node page ([#1870](https://github.com/radioso-ai/radioso/pull/1870))
+
+### Database migrations
+
+This release adds 7 migrations. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `277_agent_starter_pack_applies.sql`
+- `278_typed_attribute_values_and_slot_save_targets.sql`
+- `279_typed_attribute_values_and_slot_save_targets_validate.sql`
+- `280_webhook_destination_delete_checks_published_routine_exports.sql`
+- `281_whatsapp_contact_attribute_scope.sql`
+- `282_whatsapp_contact_attribute_scope_validate.sql`
+- `283_whatsapp_conversation_numbers.sql`
+
+[1.37.0]: https://github.com/radioso-ai/radioso/compare/v1.36.0...v1.37.0
+
+## [1.36.0] - 2026-11-22
+
+### Added
+
+- **attributes:** see and filter by a conversation's attributes in the Inbox and over MCP ([#1900](https://github.com/radioso-ai/radioso/pull/1900))
+- **crawler:** add a monthly recrawl cadence and make it the free plan's only one ([#1896](https://github.com/radioso-ai/radioso/pull/1896))
+- **attributes:** the AI fills a Choice attribute from the conversation, set up through MCP ([#1892](https://github.com/radioso-ai/radioso/pull/1892))
+- **crawler:** keep website sources up to date with scheduled recrawl ([#1891](https://github.com/radioso-ai/radioso/pull/1891))
+- **attributes:** plain-language attribute settings with a collapsed Advanced section ([#1890](https://github.com/radioso-ai/radioso/pull/1890))
+- **attributes:** typed context variables with choice options, a conversation scope and value provenance ([#1888](https://github.com/radioso-ai/radioso/pull/1888))
+- **skills:** API request skills that return typed response data to routines ([#1885](https://github.com/radioso-ai/radioso/pull/1885))
+
+### Fixed
+
+- **skills:** refuse deleting a connection that an agent's published release still uses ([#1898](https://github.com/radioso-ai/radioso/pull/1898))
+- **tool-images:** copy every picture a carousel asks for, and show a plain frame when one is missing ([#1897](https://github.com/radioso-ai/radioso/pull/1897))
+- **routines:** fixes from end-to-end testing of API request skills ([#1889](https://github.com/radioso-ai/radioso/pull/1889))
+- **skills:** skill edits are draft changes, and conversations run their release's skills ([#1843](https://github.com/radioso-ai/radioso/pull/1843))
+- **chat:** make answer links readable and citation markers quieter ([#1880](https://github.com/radioso-ai/radioso/pull/1880))
+
+### Documentation
+
+- **faq:** drop the topic list from the description and name availability in the booking question ([#1882](https://github.com/radioso-ai/radioso/pull/1882))
+
+### Database migrations
+
+This release adds 9 migrations. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `268_drop_incomplete_agent_skill_snapshots.sql`
+- `269_api_connections.sql`
+- `270_typed_context_variables.sql`
+- `271_typed_context_variables_validate_and_index.sql`
+- `272_scheduled_website_recrawl.sql`
+- `273_classified_context_variables.sql`
+- `274_monthly_recrawl_cadence.sql`
+- `275_monthly_recrawl_cadence_validate.sql`
+- `276_skill_target_delete_checks_published_release.sql`
+
+[1.36.0]: https://github.com/radioso-ai/radioso/compare/v1.35.0...v1.36.0
+
+## [1.35.0] - 2026-11-20
+
+### Added
+
+- **events:** record document processed and failed events ([#1875](https://github.com/radioso-ai/radioso/pull/1875))
+- **docs-importer:** import the radioso.ai pricing page and keep it current ([#1862](https://github.com/radioso-ai/radioso/pull/1862))
+- **zapier:** add REST hook triggers for Radioso events ([#1869](https://github.com/radioso-ai/radioso/pull/1869))
+- **n8n:** add webhook and polling triggers for Radioso events ([#1868](https://github.com/radioso-ai/radioso/pull/1868))
+- **events:** deliver workspace events to subscribed URLs ([#1866](https://github.com/radioso-ai/radioso/pull/1866))
+
+### Fixed
+
+- **docs-importer:** stop importing the MCP server README ([#1878](https://github.com/radioso-ai/radioso/pull/1878))
+- **documents:** parse DOCX uploads again by keeping mammoth on xmldom 0.8 ([#1877](https://github.com/radioso-ai/radioso/pull/1877))
+- **ee:** meter untiered accounts so the operator console shows their usage ([#1864](https://github.com/radioso-ai/radioso/pull/1864))
+- **docs-importer:** keep the website page under the common source so pruning keeps it ([#1874](https://github.com/radioso-ai/radioso/pull/1874))
+- **docs-importer:** import only product-facing READMEs ([#1859](https://github.com/radioso-ai/radioso/pull/1859))
+- **approvals:** resolve a decision without holding back the event log ([#1865](https://github.com/radioso-ai/radioso/pull/1865))
+
+### Documentation
+
+- answer the questions visitors actually ask, in their words ([#1879](https://github.com/radioso-ai/radioso/pull/1879))
+- make widget customization, site-builder installs, and booking findable; drop stale Enterprise labels ([#1860](https://github.com/radioso-ai/radioso/pull/1860))
+
+### Internal
+
+- **lint:** run the file-size and dead-code gates on git push ([#1867](https://github.com/radioso-ai/radioso/pull/1867))
+
+### Database migrations
+
+This release adds 1 migration. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `265_workspace_event_subscriptions.sql`
+
+[1.35.0]: https://github.com/radioso-ai/radioso/compare/v1.34.0...v1.35.0
+
+## [1.34.0] - 2026-11-19
+
+### Added
+
+- **events:** record workspace business events and list them by cursor ([#1863](https://github.com/radioso-ai/radioso/pull/1863))
+- **n8n:** add a Radioso community node with agent, knowledge and document actions ([#1857](https://github.com/radioso-ai/radioso/pull/1857))
+- **zapier:** add a Zapier app with agent, knowledge, document and conversation steps ([#1856](https://github.com/radioso-ai/radioso/pull/1856))
+- **audience-pulse:** put the stats first and turn suggestions into a ranked content queue ([#1848](https://github.com/radioso-ai/radioso/pull/1848))
+
+### Fixed
+
+- **infra:** keep the live-eu database on db-custom-1-3840 ([#1861](https://github.com/radioso-ai/radioso/pull/1861))
+- **docs-portal:** rebrand the docs link preview card and its copy ([#1858](https://github.com/radioso-ai/radioso/pull/1858))
+- docs and API reference carry version 1 instead of the 0.1 preview label ([#1847](https://github.com/radioso-ai/radioso/pull/1847))
+
+### Documentation
+
+- connect n8n, Zapier and Make to Radioso ([#1855](https://github.com/radioso-ai/radioso/pull/1855))
+
+### Database migrations
+
+This release adds 2 migrations. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `263_audience_pulse_topic_state.sql`
+- `264_workspace_events.sql`
+
+[1.34.0]: https://github.com/radioso-ai/radioso/compare/v1.33.0...v1.34.0
+
+## [1.33.0] - 2026-11-19
+
+### Added
+
+- **frontend:** group the sidebar into Build and Insights sections ([#1846](https://github.com/radioso-ai/radioso/pull/1846))
+- **audience-pulse:** topic count scales with question volume ([#1845](https://github.com/radioso-ai/radioso/pull/1845))
+- **infra:** turn on audited engineer database access on live and live-eu ([#1833](https://github.com/radioso-ai/radioso/pull/1833))
+- **infra:** audited engineer access to each stack's database ([#1831](https://github.com/radioso-ai/radioso/pull/1831))
+
+### Fixed
+
+- **workbench:** test chat turn debug counts model calls, shows slot values, and keeps the visitor's message ([#1842](https://github.com/radioso-ai/radioso/pull/1842))
+- **workbench:** test chat replies carry the sources live chat attaches ([#1844](https://github.com/radioso-ai/radioso/pull/1844))
+- **agents:** answer a malformed revision route parameter with 400 ([#1841](https://github.com/radioso-ai/radioso/pull/1841))
+- **infra:** dev frontend watchdog stops restarting Next on escaped chunk names ([#1840](https://github.com/radioso-ai/radioso/pull/1840))
+- **routines:** an ending's reply says what the run did, not what its text assumed ([#1839](https://github.com/radioso-ai/radioso/pull/1839))
+- **routines:** opening a routine no longer saves it or dirties the agent draft ([#1838](https://github.com/radioso-ai/radioso/pull/1838))
+- **dashboard:** readable review dialog, wrapping inbox filters, named public link switch, one-time actions probe ([#1834](https://github.com/radioso-ai/radioso/pull/1834))
+- **routines:** stop offering undeclared slot keys at activation and label unstored slots by reason ([#1835](https://github.com/radioso-ai/radioso/pull/1835))
+- **chat:** treat a committed decline that cites a result as the decline, so the miss hand-off runs ([#1837](https://github.com/radioso-ai/radioso/pull/1837))
+- **infra:** start db-support runs through the Cloud Run API ([#1832](https://github.com/radioso-ai/radioso/pull/1832))
+- **retrieval:** end chunks at word boundaries and carry a document's attributes to every chunk ([#1830](https://github.com/radioso-ai/radioso/pull/1830))
+- **chat:** resolve "the event" to the course the visitor named, not the category they gave first ([#1829](https://github.com/radioso-ai/radioso/pull/1829))
+
+[1.33.0]: https://github.com/radioso-ai/radioso/compare/v1.32.0...v1.33.0
+
+## [1.32.0] - 2026-11-17
+
+### Added
+
+- **voice:** set up calls from one switch, asking for the ElevenLabs key in place ([#1811](https://github.com/radioso-ai/radioso/pull/1811))
+- **usage-limits:** let a usage tier set its workspaces' public chat messages per minute ([#1807](https://github.com/radioso-ai/radioso/pull/1807))
+- **agents:** agent switcher with Build, Test and Channels rows ([#1808](https://github.com/radioso-ai/radioso/pull/1808))
+- **settings:** show connections as quiet lists and confirm deletes ([#1804](https://github.com/radioso-ai/radioso/pull/1804))
+- **skills:** show skills as a quiet list with a detail sheet ([#1801](https://github.com/radioso-ai/radioso/pull/1801))
+- **routines:** show routines as a quiet list like directives ([#1792](https://github.com/radioso-ai/radioso/pull/1792))
+
+### Fixed
+
+- **email:** hold an automatic reply that tells the customer to ask elsewhere for what they asked to have done ([#1828](https://github.com/radioso-ai/radioso/pull/1828))
+- **chat:** show operators the visitor's words and photos, not the photo readings' markup ([#1826](https://github.com/radioso-ai/radioso/pull/1826))
+- **retrieval:** do not ask which one is meant when a keyword straggler ties the match ([#1827](https://github.com/radioso-ai/radioso/pull/1827))
+- **deps:** patch transitive advisories so Dependabot security updates stop failing ([#1825](https://github.com/radioso-ai/radioso/pull/1825))
+- **chat:** deliver visitor conversation events across backend instances ([#1810](https://github.com/radioso-ai/radioso/pull/1810))
+- **chat:** say what a photo shows and ask before handing off when nothing matches ([#1812](https://github.com/radioso-ai/radioso/pull/1812))
+- **chat:** coordinate turn supersession across instances through Postgres leases ([#1511](https://github.com/radioso-ai/radioso/pull/1511))
+- **chat:** degrade instead of amplifying load when the model provider is saturated ([#1809](https://github.com/radioso-ai/radioso/pull/1809))
+- **public-chat:** bound visitors that discard the rate-limit cookie by request source ([#1805](https://github.com/radioso-ai/radioso/pull/1805))
+- **chat:** put the photo attach button beside Send as a paperclip ([#1806](https://github.com/radioso-ai/radioso/pull/1806))
+- **embed:** report each browser error once per page and cap the rest ([#1802](https://github.com/radioso-ai/radioso/pull/1802))
+- **embed:** reload once when a deploy removes the chunk an open page needs ([#1800](https://github.com/radioso-ai/radioso/pull/1800))
+- **llm:** classify provider credit exhaustion as quota_exhausted, not rate_limited ([#1789](https://github.com/radioso-ai/radioso/pull/1789))
+- **evals:** turn reply cards on for the reply-block cases ([#1791](https://github.com/radioso-ai/radioso/pull/1791))
+
+### Performance
+
+- **embed:** load the chat frame on intent and hold embed config per site ([#1803](https://github.com/radioso-ai/radioso/pull/1803))
+
+### Internal
+
+- **deps:** bump the npm_and_yarn group across 5 directories with 1 update ([#1824](https://github.com/radioso-ai/radioso/pull/1824))
+- **chat:** wait for file-chooser interception before pressing Enter on the attach control ([#1813](https://github.com/radioso-ai/radioso/pull/1813))
+- **lint:** lint each area in its own process so the heap peak stops growing with the repo ([#1814](https://github.com/radioso-ai/radioso/pull/1814))
+
+### Database migrations
+
+This release adds 1 migration. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `262_conversation_turn_leases.sql`
+
+[1.32.0]: https://github.com/radioso-ai/radioso/compare/v1.31.0...v1.32.0
+
+## [1.31.0] - 2026-11-16
+
+### Added
+
+- **whatsapp:** send reply cards as carousels and read taps as picks ([#1787](https://github.com/radioso-ai/radioso/pull/1787))
+- **routines:** author a step's cards in the Document tab and document picking in a routine ([#1785](https://github.com/radioso-ai/radioso/pull/1785))
+- **routines:** show a tool step's results as cards and fill an item slot with the pick ([#1784](https://github.com/radioso-ai/radioso/pull/1784))
+- **chat:** let a visitor pick a card ([#1783](https://github.com/radioso-ai/radioso/pull/1783))
+- **chat:** show cards from a skill's results ([#1780](https://github.com/radioso-ai/radioso/pull/1780))
+- **agents:** turn reply cards on from the dashboard and list a document's pictures ([#1782](https://github.com/radioso-ai/radioso/pull/1782))
+- **documents:** capture images from crawled pages and WordPress ([#1781](https://github.com/radioso-ai/radioso/pull/1781))
+- **privacy:** withdraw a visitor's consent and erase what it covered ([#1779](https://github.com/radioso-ai/radioso/pull/1779))
+- **chat:** attach photos in Test Chat ([#1777](https://github.com/radioso-ai/radioso/pull/1777))
+- **chat:** show reply blocks as image cards in the chat ([#1775](https://github.com/radioso-ai/radioso/pull/1775))
+- **routines:** author consents in the routine editor and Ray, and require one for every sensitive field ([#1774](https://github.com/radioso-ai/radioso/pull/1774))
+- **chat:** present images from an answer's evidence as reply blocks ([#1772](https://github.com/radioso-ai/radioso/pull/1772))
+- **chat:** send a consent button click as a structured decision ([#1759](https://github.com/radioso-ai/radioso/pull/1759))
+- **routines:** ask for consent in conversations and record each decision ([#1758](https://github.com/radioso-ai/radioso/pull/1758))
+- **routines:** ask for explicit consent before a sensitive slot in the routine engine ([#1740](https://github.com/radioso-ai/radioso/pull/1740))
+- **chat:** attach images from the chat composer ([#1771](https://github.com/radioso-ai/radioso/pull/1771))
+- **whatsapp:** read the images visitors send ([#1769](https://github.com/radioso-ai/radioso/pull/1769))
+- **chat:** let visitors and API callers attach images the agent reads ([#1762](https://github.com/radioso-ai/radioso/pull/1762))
+- **llm:** pass images to the chat models that can read them ([#1754](https://github.com/radioso-ai/radioso/pull/1754))
+- **copilot:** open Ray's empty state on the workspace's next setup steps ([#1756](https://github.com/radioso-ai/radioso/pull/1756))
+- **test-chat:** talk to the draft agent by voice from Test Chat ([#1757](https://github.com/radioso-ai/radioso/pull/1757))
+- **copilot:** let an application module contribute a Ray proposal target type ([#1755](https://github.com/radioso-ai/radioso/pull/1755))
+
+### Fixed
+
+- **chat:** forward the privacy notice version and signed identity through the public chat relay ([#1786](https://github.com/radioso-ai/radioso/pull/1786))
+- **embed:** keep operator session code off the visitor chat, and chat on where storage is blocked ([#1773](https://github.com/radioso-ai/radioso/pull/1773))
+
+### Internal
+
+- **images:** share the image codec and bound public fetches ([#1778](https://github.com/radioso-ai/radioso/pull/1778))
+- **routines:** carry routine host effects in one envelope and split files at their size limit (#1544) ([#1739](https://github.com/radioso-ai/radioso/pull/1739))
+- **chat:** split large chat files ahead of reply blocks ([#1764](https://github.com/radioso-ai/radioso/pull/1764))
+
+### Database migrations
+
+This release adds 9 migrations. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `254_copilot_proposal_target_type_identifier.sql`
+- `255_voice_sessions_test_chat.sql`
+- `256_visitor_images.sql`
+- `257_document_images.sql`
+- `257_routine_consents.sql`
+- `258_visitor_images_test_chat.sql`
+- `259_document_image_capture.sql`
+- `260_conversation_tool_images.sql`
+- `261_routine_slot_item_type.sql`
+
+[1.31.0]: https://github.com/radioso-ai/radioso/compare/v1.30.0...v1.31.0
+
+## [1.30.0] - 2026-11-11
+
+### Added
+
+- **inbox:** dismiss feedback rows in bulk and show who holds each Needs-you row ([#1752](https://github.com/radioso-ai/radioso/pull/1752))
+- **directives:** show directives as a quiet list with a detail sheet ([#1748](https://github.com/radioso-ai/radioso/pull/1748))
+- **a2a:** answer A2A v1.0 JSON-RPC for published agents ([#1732](https://github.com/radioso-ai/radioso/pull/1732))
+
+### Fixed
+
+- **chat:** show a link the model was never given as plain text ([#1760](https://github.com/radioso-ai/radioso/pull/1760))
+- **retrieval:** judge a sense's relevance by its match to the question, not its fused rank ([#1747](https://github.com/radioso-ai/radioso/pull/1747))
+- **retrieval:** resolve relative dates in the local zone in Test Chat, approval resumes and document enrichment ([#1753](https://github.com/radioso-ai/radioso/pull/1753))
+- **chat:** translate the citation labels and show the source count beside them ([#1746](https://github.com/radioso-ai/radioso/pull/1746))
+- **chat:** never offer to write the visitor's message, or write it after an earlier offer ([#1741](https://github.com/radioso-ai/radioso/pull/1741))
+- **infra:** refuse unencrypted database connections on live-eu ([#1737](https://github.com/radioso-ai/radioso/pull/1737))
+- **routines:** show a variable's type read-only where its field row owns it ([#1736](https://github.com/radioso-ai/radioso/pull/1736))
+- **chat:** lay out three or more items as a crisp list, and name a few on a call ([#1733](https://github.com/radioso-ai/radioso/pull/1733))
+
+### Internal
+
+- replace the last copied example and a production eval id in tests ([#1738](https://github.com/radioso-ai/radioso/pull/1738))
+- typecheck every package's tests and fix the errors that had built up ([#1734](https://github.com/radioso-ai/radioso/pull/1734))
+
+### Database migrations
+
+This release adds 1 migration. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `253_a2a_tasks.sql`
+
+[1.30.0]: https://github.com/radioso-ai/radioso/compare/v1.29.1...v1.30.0
+
+## [1.29.1] - 2026-11-09
+
+### Fixed
+
+- **routines:** tell a step reply which sources it has, so it never states the visitor's dates as the course's ([#1725](https://github.com/radioso-ai/radioso/pull/1725))
+- **security:** keep the store failure as the cause of the abuse-control 503 ([#1701](https://github.com/radioso-ai/radioso/pull/1701))
+- **retrieval:** fence vector index work on its claim so a lost lease does not stop maintenance ([#1713](https://github.com/radioso-ai/radioso/pull/1713))
+- **routines:** keep a slot answer the step selector cannot read, and say so when it re-asks ([#1729](https://github.com/radioso-ai/radioso/pull/1729))
+- **auth:** end the server session on sign out ([#1727](https://github.com/radioso-ai/radioso/pull/1727))
+
+### Internal
+
+- **deps:** bump sanitize-html from 2.18.0 to 2.18.1 ([#1658](https://github.com/radioso-ai/radioso/pull/1658))
+
+[1.29.1]: https://github.com/radioso-ai/radioso/compare/v1.29.0...v1.29.1
+
+## [1.29.0] - 2026-11-09
+
+### Added
+
+- **infra:** schedule Cloud SQL maintenance for Sunday night ([#1724](https://github.com/radioso-ai/radioso/pull/1724))
+
+### Fixed
+
+- **routines:** take a change after a routine ends only for a value it holds and never sent ([#1728](https://github.com/radioso-ai/radioso/pull/1728))
+- **operator-mcp:** let routine edits switch a field's "Editable after completion" on or off ([#1726](https://github.com/radioso-ai/radioso/pull/1726))
+- **observability:** answer a request the database cannot serve with a 503 and report it as an outage ([#1722](https://github.com/radioso-ai/radioso/pull/1722))
+- **crawler:** take the page's own title instead of concatenating every <title> ([#1719](https://github.com/radioso-ai/radioso/pull/1719))
+- **privacy:** send error sinks the redacted shape, never raw error text ([#1721](https://github.com/radioso-ai/radioso/pull/1721))
+- **frontend:** keep unsaved Profile draft when an agent is renamed ([#1723](https://github.com/radioso-ai/radioso/pull/1723))
+- **connectors:** keep operator-set source config when a connector re-syncs ([#1720](https://github.com/radioso-ai/radioso/pull/1720))
+
+[1.29.0]: https://github.com/radioso-ai/radioso/compare/v1.28.0...v1.29.0
+
+## [1.28.0] - 2026-11-08
+
+### Added
+
+- **notifications:** record each notice's outcome per address and alert when one is skipped ([#1708](https://github.com/radioso-ai/radioso/pull/1708))
+- **skills:** make MCP connections belong to the workspace ([#1697](https://github.com/radioso-ai/radioso/pull/1697))
+- **wordpress:** keep a resync going from the settings page when WP-Cron cannot fire ([#1691](https://github.com/radioso-ai/radioso/pull/1691))
+
+### Fixed
+
+- **notifications:** send a notice no configured address can receive to the workspace's administrators ([#1712](https://github.com/radioso-ai/radioso/pull/1712))
+- **db:** never return a connection to the pool inside a transaction ([#1706](https://github.com/radioso-ai/radioso/pull/1706))
+- **agents:** save greeting wording with the agent draft and let it publish on its own ([#1695](https://github.com/radioso-ai/radioso/pull/1695))
+- **wordpress:** accept companion pushes from every site the workspace has connected ([#1693](https://github.com/radioso-ai/radioso/pull/1693))
+- **security:** prune batch rate-limit counters on the batch's own clock ([#1692](https://github.com/radioso-ai/radioso/pull/1692))
+
+### Internal
+
+- use invented examples in tests, fixtures, prompts and docs ([#1709](https://github.com/radioso-ai/radioso/pull/1709))
+
+### Database migrations
+
+This release adds 2 migrations. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `251_mcp_connections_workspace_owned.sql`
+- `252_notification_deliveries.sql`
+
+[1.28.0]: https://github.com/radioso-ai/radioso/compare/v1.27.0...v1.28.0
+
 ## [1.27.0] - 2026-11-03
 
 ### Added

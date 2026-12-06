@@ -11,7 +11,7 @@ import type {
 } from "../../src/modules/chat/services/assistantSuggestionExpansionService.js";
 import type { ChatSuggestion } from "../../src/modules/chat/types/chatResponses.js";
 import type { ConversationRecord } from "../../src/db/repositories/conversationRepository.js";
-import type { MessageRecord } from "../../src/db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../src/shared/domain/messageRecord.js";
 import type { AgentRecord } from "../../src/modules/agents/public.js";
 
 const stubExpansionService = {
@@ -119,11 +119,11 @@ describe("ChatAnswerPresenter.presentWithoutSuggestions", () => {
   it("preserves uncited contact details verbatim", async () => {
     const presenter = new ChatAnswerPresenter(stubExpansionService);
     const answer =
-      "Widgets are great[[1]].\n\nReach us by phone 02 5550 1234 or email info@valmora.example.";
+      "Widgets are great[[1]].\n\nReach us by phone +39 02 5550 1234 or email info@valmora.example.";
 
     const result = await presenter.presentWithoutSuggestions(buildSession(), answer, "What is X?");
 
-    expect(result.answer).toContain("02 5550 1234");
+    expect(result.answer).toContain("+39 02 5550 1234");
     expect(result.answer).toContain("info@valmora.example");
   });
 

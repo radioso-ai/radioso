@@ -13,6 +13,13 @@ execution, so a failed turn a later message superseded still reads as failed. A
 runner failure is logged with its error type and code and the execution, side,
 turn, and attempt ids, never its message text.
 
+Claiming a new turn stores the operator's message on each side under an id of
+its own (`messageId` on the history entry). The claim hands that id to the runner
+(`userMessageId`), which replays the turn's message under it, so the turn's trace
+names a message the transcript holds; `side_started` carries it to a client that
+just sent the message. A retry keeps the stored id. A message stored before
+messages had ids keeps none, and its turn replays under a fresh one.
+
 Start at `testExecution.ts`. The HTTP routes are mounted under the agent routes
 in `app/http/routes/testExecutionRoutes.ts`; the trusted runner adapter is
 `chat/services/trustedTestExecutionRunnerAdapter.ts`. Revision selection belongs
@@ -28,6 +35,23 @@ gone. A completion sends only what the stored answer adds past the streamed text
 carries the stored `answer`, which the client shows in place of the streamed text:
 the runtime's final presentation can trim whitespace or citation anchors the stream
 carried. A side that fails after streaming ends `side_failed` with no completion.
+An answer that cites the workspace's documents carries its `citations` and
+`answerSegments` on the result, on `side_completed` and on its stored history
+entry, the same sources live chat stores with that reply; an answer that cites
+none carries neither (`answerSources`). A seeded reply carries the sources its
+source message stored, without the text runs when the message is withheld
+(#1543), and a captured eval case keeps a test reply's sources. Test Chat shows
+the sources a reply cites as the Inbox shows them, whatever the agent's citation
+display setting.
+
+A result's `messageMetadata` is the runner's own record of the answer's message
+(the chat keeps the reply's stored cards there, with their origin). It is opaque
+here: the stored assistant entry keeps it, the runner gets it back with the history
+on the side's later turns, and no read presents it. A message may carry the card it
+picks (`selection`, sent with the card's title as `message` and no photos); every
+side's runner gets it as `itemSelection`, and a side whose answer showed the card
+takes it as a pick while another side, such as the other version in a comparison,
+runs the message as typed. A retry runs the stored text.
 
 A single execution can start from an existing conversation (`seedConversationId`
 on start). This module only knows the `TestExecutionSeedSource` port: it receives
@@ -72,6 +96,35 @@ reached through `TestExecutionDefaultRevisionPort` and wired in composition. It
 is a separate port from the revision reader because choosing can freeze a
 candidate, which is a write.
 
+A turn can be spoken: Test Chat's Talk runs each utterance of a call through
+`streamSpokenMessage`, which mints the turn and attempt identity itself (a call
+has no client that names or retries a turn), runs at the test's own generation,
+marks both history entries `spoken`, and charges the turn as a `test_run` like a
+typed one. Only a single test takes one (`test_execution_not_single`, 409).
+`spokenSessionOpening` says what such a call opens with: the test's greeting
+while no message has been sent, else nothing. The voice module reaches both
+through composition (`createTestChatVoiceTurns` in
+`app/composition/voiceChannel.ts`) and the session-start route; this module
+knows nothing of sessions, vendors or speech.
+
+A typed message can carry photos (`photos` on `streamMessage`: the uploaded
+ids and their uploader). A repeat of a turn the test already stored replays its
+answer, or is refused when it differs, and claims nothing: a photo turn is
+recognised by what was typed and which photos it named, never by the readings.
+A new turn's photos are claimed through `TestExecutionPhotoTurnsPort`, which
+chat implements over the chat door's own claim and composition wires: every
+side runs on the turn text with the readings, the user entry keeps `content` as
+that text and `imageInput` as what was typed and each photo's id and reading,
+and the store binds the claim to the test in the transaction that stores the
+turn. When no turn was stored (`test_turn_in_progress`, a failed write), the
+photos are let go so the operator can send them again. A turn with photos, and
+a seed's message with photos, is listed by what was typed, never the readings.
+A retry reruns the stored turn text and claims nothing. A seed copies a
+visitor's `imageInput` with its message, except on a withheld message.
+`namesImage` says whether the test's history names a photo, decided in the
+store, for the Test Chat image route. This module knows nothing about how
+photos are stored or read.
+
 Operator Copilot reads and drives Test Chat through `summaries`, `transcript`,
 `turn`, `start`, and `send`, from
 `operatorCopilot/services/testChatService.ts`, which adds its spend guard,
@@ -91,5 +144,5 @@ revision does not make a private test conversation resumable by a visitor.
 
 Focused checks:
 
-- `cd backend && pnpm exec vitest run tests/unit/test-execution-service.test.ts tests/unit/trusted-test-execution-runner-adapter.test.ts tests/unit/conversation-test-execution-seed-source.test.ts tests/unit/test-execution-request-schema.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/test-execution-service.test.ts tests/unit/test-execution-spoken-turns.test.ts tests/unit/test-execution-photo-turns.test.ts tests/unit/trusted-test-execution-runner-adapter.test.ts tests/unit/conversation-test-execution-seed-source.test.ts tests/unit/test-execution-request-schema.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/test-execution-repository.integration.test.ts tests/integration/test-execution-routes.integration.test.ts tests/integration/conversation-test-execution-seed-source.integration.test.ts --no-file-parallelism`

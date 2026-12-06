@@ -7,6 +7,8 @@ import { sanitizeInlineDocumentContent } from "./inlineDocumentContentSanitizer.
 export interface MaterializedDocumentContent {
   sourceContent: string;
   markdownContent: string;
+  /** The uploaded file the content was parsed from, for stages that read more than its text. */
+  file?: { buffer: Buffer; fileType: ParsedDocument["fileType"] };
 }
 
 type DocumentParser = (input: {
@@ -49,6 +51,7 @@ export class DocumentSourceContentService {
     return {
       sourceContent: parsed.text,
       markdownContent: parsed.markdown,
+      file: { buffer, fileType: parsed.fileType },
     };
   }
 }

@@ -20,7 +20,7 @@ import {
   routineDefinitionDraftInputSchema,
   routineDefinitionDraftUpdateInputSchema,
   routineDraftAssistRequestSchema,
-  routineValidationCodes,
+  routineValidationResultSchema,
 } from "../../../../modules/routines/public.js";
 import { skillDisplayMetadataSchema, skillOutcomeStatusSchema } from "../../../../modules/skills/public.js";
 import { exactContentItemSchema } from "../../../../shared/domain/exactContent.js";
@@ -166,6 +166,12 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
       contactRequestsEnabled: z.boolean(),
       webhookExportsEnabled: z.boolean(),
       handoffOnRetrievalMiss: z.boolean(),
+      visitorImagesEnabled: z.boolean().openapi({
+        description: "Whether visitors and API callers may attach photos to a message. This is the draft's value: visitors and API callers get it when the agent is published, and Test Chat tests it before then. The agent's chat model reads each photo at upload, so it takes effect only when that model reads images.",
+      }),
+      replyCardsEnabled: z.boolean().openapi({
+        description: "Whether the agent's replies may carry cards (reply blocks), such as the pictures captured from the documents an answer draws on, on clients that declare `reply.blocks`. Off until an operator turns it on.",
+      }),
       contactRequestDelivery: AgentContactRequestDeliverySchema,
       theme: z.object({
         brand: z.string(),
@@ -212,6 +218,9 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
   const AgentDetailSchema = registry.register(
     "AgentDetail",
     ConversationAgentSchema.extend({
+      chatModelReadsImages: z.boolean().openapi({
+        description: "Computed, read-only: whether the model the agent answers with reads images. It is decided from the agent's `chatModelOverride`, the workspace's chat model and the plan, as a turn is, and without touching keys. Photos reach visitors only when this is true and the published revision has `visitorImagesEnabled` on; it is true or false whatever `visitorImagesEnabled` says, and a model Radioso cannot vet (an `openai-compatible` endpoint, or one outside the catalogue) reads as false. A request cannot set it.",
+      }),
       voiceCallReadiness: VoiceCallReadinessSchema.optional().openapi({
         description: "Present for dashboard sessions: whether the agent's voice is ready for the website embed's calls switch.",
       }),
@@ -237,6 +246,8 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
       contactRequestsEnabled: z.boolean().optional(),
       webhookExportsEnabled: z.boolean().optional(),
       handoffOnRetrievalMiss: z.boolean().optional(),
+      visitorImagesEnabled: z.boolean().optional(),
+      replyCardsEnabled: z.boolean().optional(),
       contactRequestDelivery: AgentContactRequestDeliveryRequestSchema.optional(),
       theme: z.object({
         brand: z.string().optional(),
@@ -324,7 +335,8 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
   const AgentGreetingDraftSchema = registry.register("AgentGreetingDraft", z.object({ exactWordsEnabled: z.boolean(), exactContent: z.union([ExactContentItemSchema, z.null()]) }));
   const AgentGreetingValidationSchema = registry.register("AgentGreetingValidation", z.object({ ok: z.boolean(), issues: z.array(z.object({ path: z.string(), code: z.string(), message: z.string() })).optional() }));
   const AgentGreetingDraftResponseSchema = registry.register("AgentGreetingDraftResponse", z.object({ greeting: AgentGreetingDraftSchema, validation: AgentGreetingValidationSchema }));
-  const AgentRevisionDetailResponseSchema = registry.register("AgentRevisionDetailResponse", z.object({ revision: AgentRevisionSummarySchema.extend({ snapshotFormatVersion: z.literal(1), scope: z.object({ customInstructions: z.literal(true), directives: z.literal(true), routines: z.literal(true), contextVariableEnablements: z.literal(true), greeting: z.literal(true) }), dependencyWarnings: z.array(z.object({ code: z.string(), message: z.string() })), enabledContextVariableIds: z.array(z.string().uuid()), scopedChanges: z.object({ customInstruction: z.object({ before: z.string().nullable(), after: z.string().nullable(), changed: z.boolean() }), directives: z.array(z.object({ id: z.string().uuid(), change: z.enum(["added", "removed", "changed"]), before: z.unknown().optional(), after: z.unknown().optional() })), routines: z.array(z.object({ definitionId: z.string().uuid(), change: z.enum(["added", "removed", "changed"]), before: z.unknown().optional(), after: z.unknown().optional() })), contextVariableEnablements: z.array(z.object({ contextVariableId: z.string().uuid(), change: z.enum(["added", "removed", "changed"]), before: z.unknown().optional(), after: z.unknown().optional() })), greeting: z.object({ before: AgentGreetingDraftSchema, after: AgentGreetingDraftSchema, changed: z.boolean() }) }) }) }));
+  const AgentRevisionSkillSchema = registry.register("AgentRevisionSkill", z.object({ name: z.string(), kind: z.string(), invocationMode: z.string(), enabled: z.boolean(), targetType: z.string().nullable(), targetId: z.string().nullable(), configRedacted: z.boolean().describe("The skill has settings; they are not shown, since they can hold recipients, payloads and tool settings.") }));
+  const AgentRevisionDetailResponseSchema = registry.register("AgentRevisionDetailResponse", z.object({ revision: AgentRevisionSummarySchema.extend({ snapshotFormatVersion: z.literal(1), scope: z.object({ customInstructions: z.literal(true), directives: z.literal(true), routines: z.literal(true), contextVariableEnablements: z.literal(true), greeting: z.literal(true) }), dependencyWarnings: z.array(z.object({ code: z.string(), message: z.string() })), enabledContextVariableIds: z.array(z.string().uuid()), scopedChanges: z.object({ customInstruction: z.object({ before: z.string().nullable(), after: z.string().nullable(), changed: z.boolean() }), directives: z.array(z.object({ id: z.string().uuid(), change: z.enum(["added", "removed", "changed"]), before: z.unknown().optional(), after: z.unknown().optional() })), routines: z.array(z.object({ definitionId: z.string().uuid(), change: z.enum(["added", "removed", "changed"]), before: z.unknown().optional(), after: z.unknown().optional() })), contextVariableEnablements: z.array(z.object({ contextVariableId: z.string().uuid(), change: z.enum(["added", "removed", "changed"]), before: z.unknown().optional(), after: z.unknown().optional() })), agentSkills: z.array(z.object({ skillId: z.string().uuid(), skillName: z.string(), change: z.enum(["added", "removed", "changed"]), settingsChanged: z.boolean().optional().describe("For a changed skill: whether its settings changed. They are not shown."), before: AgentRevisionSkillSchema.optional(), after: AgentRevisionSkillSchema.optional() })).describe("Skills this revision adds, removes or changes against its base release, by name. The default-answer skill is not listed: retrieval settings apply without publishing."), greeting: z.object({ before: AgentGreetingDraftSchema, after: AgentGreetingDraftSchema, changed: z.boolean() }), visitorImagesEnabled: z.object({ before: z.boolean(), after: z.boolean(), changed: z.boolean() }).describe("Whether the base release and this revision take photos. A release that holds no switch takes none.") }) }) }));
   const AgentRevisionPublishRequestSchema = registry.register("AgentRevisionPublishRequest", publishRevisionBodySchema);
   const AgentRevisionPublishResponseSchema = registry.register("AgentRevisionPublishResponse", z.object({ publication: z.object({ id: z.string().uuid(), revisionId: z.string().uuid(), publishedAt: z.string().datetime(), idempotentReplay: z.boolean(), revision: AgentRevisionSummarySchema }), state: AgentRevisionStateSchema }));
 
@@ -542,6 +554,7 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
     "BuiltInDirective",
     z.object({
       name: z.string(),
+      title: z.string(),
       condition: AuthoredDirectiveConditionSchema,
       action: z.string(),
       priority: z.number().int().nullable(),
@@ -606,17 +619,7 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
     routineDraftAssistRequestSchema,
   );
 
-  const RoutineValidationResultSchema = registry.register(
-    "RoutineValidationResult",
-    z.object({
-      ok: z.boolean(),
-      diagnostics: z.array(z.object({
-        code: z.enum(routineValidationCodes),
-        location: z.string(),
-        message: z.string(),
-      })),
-    }),
-  );
+  const RoutineValidationResultSchema = registry.register("RoutineValidationResult", routineValidationResultSchema);
 
   const RoutineDefinitionResponseSchema = registry.register(
     "RoutineDefinition",
@@ -688,16 +691,35 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
     }),
   );
 
+  const SkillAuthoringOutputFieldSchema = z.object({
+    name: z.string(),
+    type: z.enum(["text", "number", "boolean", "date", "email"]),
+    description: z.string().optional(),
+    role: z.enum(["key", "title", "subtitle", "image", "link"]).optional(),
+  });
+
+  const SkillAuthoringOutputSchema = registry.register(
+    "SkillAuthoringOutput",
+    z.object({
+      name: z.string(),
+      type: z.enum(["text", "number", "boolean", "date", "email", "list"]),
+      required: z.boolean(),
+      description: z.string().optional(),
+      fields: z.array(SkillAuthoringOutputFieldSchema).optional(),
+    }),
+  );
+
   const SkillAuthoringDescriptorSchema = registry.register(
     "SkillAuthoringDescriptor",
     z.object({
       skillName: z.string(),
       displayName: z.string(),
-      category: z.enum(["retrieval", "built_in", "external_mcp", "customer_email", "webhook", "slack", "notify"]),
+      category: z.enum(["retrieval", "built_in", "external_mcp", "customer_email", "webhook", "slack", "notify", "api_request"]),
       description: z.string().optional(),
       inputs: z.array(SkillAuthoringInputSchema),
       outcomes: z.array(SkillAuthoringOutcomeSchema),
       hasDataOutputs: z.boolean(),
+      outputs: z.array(SkillAuthoringOutputSchema),
     }),
   );
 
@@ -721,6 +743,9 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
       resumeToken: z.string(),
       assistantBootstrapActive: z.boolean(),
       assistantAvatarUrl: z.string().nullable().optional(),
+      acceptsImages: z.boolean().openapi({
+        description: "Whether the visitor may attach photos to a message: the agent's published revision has `visitorImagesEnabled` on and its chat model reads images. Upload with `POST /api/v1/public/chat/{token}/images`.",
+      }),
       theme: z.object({
         brand: z.string(),
         brandText: z.string(),

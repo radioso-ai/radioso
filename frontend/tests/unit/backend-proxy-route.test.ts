@@ -196,6 +196,42 @@ describe('backend proxy route', () => {
     expect(upstreamSignal?.aborted).toBe(true)
   })
 
+  it("passes a visitor's event stream through as the backend ends it, retry hint and end event included", async () => {
+    vi.stubEnv('BACKEND_INTERNAL_URL', BACKEND_URL)
+    const frames = [
+      'event: ready\ndata: {"conversationId":"c-1"}\n\n',
+      ': heartbeat\n\n',
+      'event: end\nretry: 2500\ndata: {"conversationId":"c-1"}\n\n',
+    ]
+    let upstreamSignal: AbortSignal | undefined
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      upstreamSignal = init.signal ?? undefined
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const frame of frames) controller.enqueue(encoder.encode(frame))
+          controller.close()
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform' } })
+    }))
+    const { GET } = await import('@/app/backend/[...path]/route')
+    const browser = new AbortController()
+    const path = ['api', 'v1', 'public', 'chat', 'chat-token', 'events', 'c-1']
+
+    const response = await GET(new Request(`https://frontend.example.com/backend/${path.join('/')}`, { signal: browser.signal }), {
+      params: Promise.resolve({ path }),
+    })
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('text/event-stream')
+    expect(await response.text()).toBe(frames.join(''))
+
+    // A visitor who leaves mid-stream lets go of the backend's stream too.
+    browser.abort()
+    expect(upstreamSignal?.aborted).toBe(true)
+  })
+
   it('buffers proxied request bodies so backend auth failures propagate', async () => {
     vi.stubEnv('BACKEND_INTERNAL_URL', BACKEND_URL)
 
@@ -764,6 +800,32 @@ describe('backend proxy route', () => {
     expect(await response.json()).toEqual({
       conversationId: 'conv-1',
       answer: 'ok',
+    })
+  })
+
+  it('forwards the reply blocks a public chat declares it renders', async () => {
+    vi.stubEnv('BACKEND_INTERNAL_URL', BACKEND_URL)
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { POST } = await import('@/app/api/public/chat/[token]/route')
+    const clientContextCapabilities = {
+      'page.read': { available: true, mode: 'metadata', supportedOperations: ['metadata'] },
+      'reply.blocks': { item_list: { layouts: ['carousel', 'grid'] } },
+    }
+
+    await POST(new Request('https://frontend.example.com/api/public/chat/public-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Which guides do you have?', stream: true, clientContextCapabilities }),
+    }), {
+      params: Promise.resolve({ token: 'public-token' }),
+    })
+
+    const upstreamInit = fetchMock.mock.calls[0][1] as RequestInit
+    expect(JSON.parse(upstreamInit.body as string)).toEqual({
+      message: 'Which guides do you have?',
+      stream: true,
+      clientContextCapabilities,
     })
   })
 })

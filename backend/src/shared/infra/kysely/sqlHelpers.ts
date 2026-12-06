@@ -52,6 +52,24 @@ export const jsonbSet = (
 ): RawBuilder<JsonValue> =>
   sql`jsonb_set(coalesce(${column}, '{}'::jsonb), ${sql.lit(`{${path.join(",")}}`)}, ${value}, true)`;
 
+/**
+ * How many photos a user message carries, in SQL: the length of `imageInput.images` in its
+ * metadata when that record is well formed (a text `typedText` and a non-empty list), otherwise 0.
+ * The query-side twin of `visibleMessageText`'s `photoCount`; the pair is held to one answer by
+ * `visible-message-text-twin.integration.test.ts`.
+ */
+export const visibleMessagePhotoCountSql = (metadata: Expression<unknown>): RawBuilder<number> =>
+  sql`(case when jsonb_typeof(${metadata} -> 'imageInput' -> 'typedText') = 'string' and jsonb_typeof(${metadata} -> 'imageInput' -> 'images') = 'array' then jsonb_array_length(${metadata} -> 'imageInput' -> 'images') else 0 end)`;
+
+/**
+ * The text of a user message as a person reads it, in SQL: what the visitor typed when the message
+ * carries photos (`imageInput.typedText` in its metadata), otherwise its content. The query-side
+ * twin of `visibleMessageText`, for a query that must pick or match a message by the words a
+ * person sees: `content` of a message with photos is the turn text, readings included.
+ */
+export const visibleMessageTextSql = (content: Expression<unknown>, metadata: Expression<unknown>): RawBuilder<string> =>
+  sql`(case when ${visibleMessagePhotoCountSql(metadata)} > 0 then ${metadata} -> 'imageInput' ->> 'typedText' else ${content} end)`;
+
 /** `<expression>::text` — cast to text (e.g. to compare a uuid column against an arbitrary string). */
 export const castText = (expr: Expression<unknown>): RawBuilder<string> => sql`${expr}::text`;
 
@@ -89,6 +107,15 @@ export const pgErrorMeta = (error: unknown): { code?: string; constraint?: strin
 export const isUniqueViolation = (error: unknown): boolean => pgErrorMeta(error).code === "23505";
 
 export const isForeignKeyViolation = (error: unknown): boolean => pgErrorMeta(error).code === "23503";
+
+/**
+ * A foreign key violation (`23503`) on one named constraint, including one a delete trigger
+ * raises under that name to refuse removing a row something still uses.
+ */
+export const isForeignKeyViolationOn = (error: unknown, constraint: string): boolean => {
+  const meta = pgErrorMeta(error);
+  return meta.code === "23503" && meta.constraint === constraint;
+};
 
 /**
  * Atomically consumes one abuse-control entry against a sliding window. The `ON CONFLICT`
@@ -249,6 +276,21 @@ export const tableExists = async (db: Db, name: string): Promise<boolean> => {
 };
 
 /**
+ * Whether `text` contains one of `valueTexts`: a substring, ignoring case, with runs of whitespace
+ * in `text` collapsed to one space (the values come collapsed, from `matchableValueTexts`). False
+ * for no values. `strpos`, not `LIKE`, so a value's `%` or `_` is only itself.
+ */
+export const containsAnyValueText = (text: Expression<unknown>, valueTexts: readonly string[]): RawBuilder<boolean> =>
+  sql`exists (select 1 from unnest(${sql.val([...valueTexts])}::text[]) as value_text
+               where strpos(lower(regexp_replace(${text}, '\\s+', ' ', 'g')), lower(value_text)) > 0)`;
+
+/** Whether any string anywhere in the jsonb `document` contains one of `valueTexts`, by {@link containsAnyValueText}'s rule; keys are not read. */
+export const jsonbStringContainsAnyValueText = (document: Expression<unknown>, valueTexts: readonly string[]): RawBuilder<boolean> =>
+  sql`exists (select 1 from jsonb_path_query(${document}, 'strict $.**') as leaf
+               where jsonb_typeof(leaf) = 'string'
+                 and ${containsAnyValueText(sql`leaf #>> '{}'`, valueTexts)})`;
+
+/**
  * `<expression> = ANY(<values>::<pgArrayType>)` — array membership, the Kysely-typed
  * equivalent of the raw `col = ANY($1::uuid[])` pattern. `pgArrayType` is a trusted
  * constant such as `"uuid[]"` or `"text[]"`.
@@ -293,3 +335,37 @@ export const timestampMatchOrAbsent = (
   expected === null
     ? sql`false`
     : sql`date_trunc('milliseconds', ${column}) = date_trunc('milliseconds', ${expected}::timestamptz)`;
+
+/**
+ * `pg_snapshot_xmin(pg_current_snapshot())` as text: the oldest transaction id still running when
+ * the snapshot was taken (in a repeatable-read transaction, the transaction's own snapshot). Every
+ * transaction below it has finished, so no row one of them writes can appear later.
+ */
+export const snapshotHorizon = (): RawBuilder<string> =>
+  sql`pg_snapshot_xmin(pg_current_snapshot())::text`;
+
+/**
+ * How many transaction ids the snapshot's horizon trails its newest (`xmax - xmin`), as text. It
+ * grows while one long write transaction holds the horizon back.
+ */
+export const snapshotHorizonSpan = (): RawBuilder<string> =>
+  sql`(pg_snapshot_xmax(pg_current_snapshot())::text::numeric - pg_snapshot_xmin(pg_current_snapshot())::text::numeric)::text`;
+
+/** `(<document> -> <field>) ?| <keys>`: the object at `field` has any of `keys`. */
+export const jsonbFieldHasAnyKey = (document: Expression<unknown>, field: string, keys: readonly string[]): RawBuilder<boolean> =>
+  sql`(${document} -> ${field}) ?| ${sql.val([...keys])}::text[]`;
+
+/** `<transaction column> < <horizon>::xid8`: the row's transaction finished before the horizon. */
+export const finishedBefore = (txColumn: Expression<unknown>, horizon: string): RawBuilder<boolean> =>
+  sql`${txColumn} < ${horizon}::xid8`;
+
+/**
+ * `(<transaction column>, <position column>) > (<tx>::xid8, <position>::bigint)`: the row comes
+ * after a log cursor in (transaction, position) order.
+ */
+export const logRowAfter = (
+  txColumn: Expression<unknown>,
+  positionColumn: Expression<unknown>,
+  cursor: { tx: string; position: string },
+): RawBuilder<boolean> =>
+  sql`(${txColumn}, ${positionColumn}) > (${cursor.tx}::xid8, ${cursor.position}::bigint)`;

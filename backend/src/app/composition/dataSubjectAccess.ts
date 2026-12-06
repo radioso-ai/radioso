@@ -1,16 +1,24 @@
 import type { Kysely } from "kysely";
 
 import { ActionRequestExporter } from "../../db/repositories/actionRequestRepository.js";
-import { ContextVariableValueExporter } from "../../db/repositories/contextVariableRepository.js";
+import { ChannelPersonValueReads, ContextVariableValueExporter } from "../../db/repositories/contextVariableRepository.js";
 import { ConversationSummaryExporter } from "../../db/repositories/conversationSummaryRepository.js";
 import {
   AnswerFeedbackExporter,
   DataSubjectConversationRepository,
 } from "../../db/repositories/dataSubjectConversationRepository.js";
+import { ConsentRecordExporter } from "../../db/repositories/routineConsentRepository.js";
 import { RoutineValueExporter } from "../../db/repositories/routineStateRepository.js";
-import { SlackUserIdentityFinder } from "../../modules/connectors/plugins/index.js";
+import { A2aTaskExporter } from "../../modules/a2a/public.js";
+import {
+  SlackUserIdentityFinder,
+  WhatsAppContactExporter,
+  WhatsAppMessageLogExporter,
+  WhatsAppNumberIdentityFinder,
+} from "../../modules/connectors/plugins/index.js";
 import { EmailMessageExporter, EmailSenderIdentityFinder } from "../../modules/emailChannel/public.js";
-import type { DataSubjectReadUnitOfWork } from "../../modules/privacy/public.js";
+import { DataSubjectAccessService, type DataSubjectReadUnitOfWork } from "../../modules/privacy/public.js";
+import { VisitorImageExporter } from "../../modules/visitorImages/composition.js";
 import { VisitorRecordExporter, WebVisitorIdentityFinder } from "../../modules/visitors/composition.js";
 import type { DataSubjectDataExporter, DataSubjectIdentityFinder } from "../../shared/domain/dataSubjectAccess.js";
 import type { DB, Db } from "../../shared/infra/kysely/types.js";
@@ -24,6 +32,8 @@ export const defaultDataSubjectIdentityFinders: readonly DataSubjectIdentityFind
   (trx) => new WebVisitorIdentityFinder(trx),
   (trx) => new EmailSenderIdentityFinder(trx),
   (trx) => new SlackUserIdentityFinder(trx),
+  // A number is found by its values too, which the context-variables module keeps.
+  (trx) => new WhatsAppNumberIdentityFinder(trx, new ChannelPersonValueReads(trx)),
 ];
 
 /**
@@ -35,11 +45,19 @@ export const defaultDataSubjectDataExporters: readonly DataSubjectDataExporterBi
   (trx) => new DataSubjectConversationRepository(trx),
   (trx) => new VisitorRecordExporter(trx),
   (trx) => new RoutineValueExporter(trx),
+  (trx) => new ConsentRecordExporter(trx),
   (trx) => new ActionRequestExporter(trx),
   (trx) => new ConversationSummaryExporter(trx),
   (trx) => new ContextVariableValueExporter(trx),
   (trx) => new EmailMessageExporter(trx),
   (trx) => new AnswerFeedbackExporter(trx),
+  (trx) => new A2aTaskExporter(trx),
+  (trx) => new VisitorImageExporter(trx),
+  (trx) => new WhatsAppContactExporter(trx),
+  (trx) => new WhatsAppMessageLogExporter(trx),
+  // No exporter for `conversation_tool_images`: each is a copy of a third party's picture a card
+  // showed. The cards themselves, with each picture's id, go out with their messages under
+  // `conversations`.
 ];
 
 /**
@@ -64,4 +82,12 @@ export const createPostgresDataSubjectReadUnitOfWork = (deps: {
         conversations: new DataSubjectConversationRepository(trx),
       })),
   };
+};
+
+/** The data subject access service over the Postgres read above. */
+export const createPostgresDataSubjectAccess = (
+  deps: { db: Kysely<DB> } & Omit<ConstructorParameters<typeof DataSubjectAccessService>[0], "reads">,
+): DataSubjectAccessService => {
+  const { db, ...service } = deps;
+  return new DataSubjectAccessService({ ...service, reads: createPostgresDataSubjectReadUnitOfWork({ db }) });
 };

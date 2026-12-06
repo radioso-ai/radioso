@@ -7,7 +7,8 @@ import { agentSurfacePositions } from "../../../../modules/agents/public.js";
 const assistantChatSseSchema = (name: string) => z.string().openapi(name, {
   description: [
     "A server-sent event stream. Status payloads use the named ChatStatusEvent schema.",
-    "Successful order: status(interpreting), conversation (when available), status(searching) for retrieval, status(composing), one or more chunk events, done, then optional suggestions.",
+    "Successful order: status(interpreting), conversation (when available), status(searching) for retrieval, status(composing), one or more chunk events, one block event per reply block, done, then optional suggestions.",
+    "A block event carries `conversationId`, `assistantMessageId` and one `block` (the ReplyBlock schema); `done.blocks` repeats them all. Blocks are sent only to a client that declared `clientContextCapabilities[\"reply.blocks\"]`.",
     "A cancelled event is terminal and no event follows it.",
   ].join(" "),
   example: [
@@ -124,7 +125,7 @@ export const registerAssistantAuthenticatedChatPaths = (
         description: "Bootstrap request completed without creating a greeting",
       },
       400: {
-        description: "Request validation failed",
+        description: "Request validation failed, including `imageIds` without `agentId`, with `startConversation`, more than three or one named twice; or `imageIds` from a caller that cannot own images (only an API credential or a signed-in user can). `item_selection_invalid`: an `item_select` names no card that can be picked in this conversation (an unknown message, block or item key, or a block whose `selection` is `none`); nothing was stored and no turn ran.",
         content: {
           "application/json": {
             schema: schemas.ErrorResponseSchema,
@@ -148,7 +149,7 @@ export const registerAssistantAuthenticatedChatPaths = (
         },
       },
       409: {
-        description: "Turn superseded by a newer message in the same conversation",
+        description: "`chat_turn_superseded`: the turn was superseded by a newer message in the same conversation. `visitor_image_unavailable`: an `imageIds` entry is unknown, was uploaded by another caller or for another agent, or was already sent, or the agent no longer takes images (its `visitorImagesEnabled` was turned off, or its chat model cannot read images); nothing was sent. `item_already_selected`: a card was already picked from the reply an `item_select` names; nothing was stored and no turn ran.",
         content: {
           "application/json": {
             schema: schemas.ErrorResponseSchema,
@@ -383,7 +384,7 @@ export const registerAssistantPublicChatPaths = (
         },
       },
       400: {
-        description: "Request validation failed",
+        description: "Request validation failed, including `imageIds` with `startConversation`, more than three, or one named twice. `item_selection_invalid`: an `item_select` names no card that can be picked in this conversation (an unknown message, block or item key, or a block whose `selection` is `none`); nothing was stored and no turn ran.",
         content: {
           "application/json": {
             schema: schemas.ErrorResponseSchema,
@@ -399,7 +400,7 @@ export const registerAssistantPublicChatPaths = (
         },
       },
       409: {
-        description: "Turn superseded by a newer message in the same conversation",
+        description: "`chat_turn_superseded`: the turn was superseded by a newer message in the same conversation. `visitor_image_unavailable`: an `imageIds` entry is unknown, was uploaded by another caller or for another agent, or was already sent, or the agent no longer takes images (its `visitorImagesEnabled` was turned off, or its chat model cannot read images); nothing was sent. `item_already_selected`: a card was already picked from the reply an `item_select` names; nothing was stored and no turn ran.",
         content: {
           "application/json": {
             schema: schemas.ErrorResponseSchema,
@@ -672,7 +673,7 @@ export const registerAssistantPublicChatPaths = (
     },
     responses: {
       200: {
-        description: "Server-sent public conversation notifications. Events include ready and message.created.",
+        description: "Server-sent public conversation notifications: ready, message.created, and end. The server closes the stream within four minutes of opening it, after an end event that carries a retry: reconnect hint; open a new stream after that delay and read the tail on its ready.",
         content: {
           "text/event-stream": {
             schema: z.string(),

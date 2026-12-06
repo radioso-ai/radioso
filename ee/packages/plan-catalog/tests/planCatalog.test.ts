@@ -46,7 +46,7 @@ describe("catalog invariants", () => {
     }
     expect(["exclusive", "inclusive"]).toContain(PLAN_CATALOG.taxBehavior);
     expect(Object.keys(PLAN_CATALOG.countsAs).sort()).toEqual(
-      ["conversation", "copilot", "other", "pulse_report", "test_run"],
+      ["conversation", "copilot", "other", "page_read", "pulse_report", "test_run"],
     );
   });
 
@@ -69,6 +69,15 @@ describe("catalog invariants", () => {
       expect(Number.isInteger(plan.dailyNotificationEmails)).toBe(true);
       expect(plan.dailyNotificationEmails).toBeGreaterThan(0);
     }
+  });
+
+  it("lets the free plan recrawl a website monthly at most and every paid plan daily", () => {
+    expect(PLAN_CATALOG.plans.map((plan) => [plan.id, plan.fastestRecrawlCadence])).toEqual([
+      ["comet", "monthly"],
+      ["satellite", "daily"],
+      ["planet", "daily"],
+    ]);
+    expect(findPlan(PLAN_CATALOG.defaultPlanId)?.fastestRecrawlCadence).toBe("monthly");
   });
 
   it("resolves defaultPlanId to a real plan", () => {

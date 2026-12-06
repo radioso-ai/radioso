@@ -2,7 +2,6 @@
 
 import {
   type FormEvent,
-  type KeyboardEvent,
   type ReactNode,
   type SetStateAction,
   useCallback,
@@ -12,18 +11,24 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, Ellipsis, Link2, Loader2, Plus, Send, Workflow, X } from "lucide-react";
+import { AlertCircle, Ellipsis, Link2, Loader2, Plus, Workflow, X } from "lucide-react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  ChatMessageThread,
-  type ChatThreadMessage,
-} from "@/components/dashboard/chat-message-thread";
+import { ChatMessageThread } from "@/components/dashboard/chat-message-thread";
+import { testChatThreadMessages } from "@/components/dashboard/test-chat-thread-messages";
 import { buildAssistantIdentity, PrivacyNoticeLine } from "@/components/chat/assistant-identity";
 import type { ShownPrivacyNotice } from "@/lib/privacy-notice";
 import { TestExecutionHistoryView, UncopiedLink } from "@/components/dashboard/test-execution-history-view";
+import { TestChatComposer } from "@/components/dashboard/test-chat-composer";
+import { TestValueInput } from "@/components/dashboard/test-value-input";
+import { testChatMessageBody, testChatPickOf, type TestChatPick } from "@/lib/test-chat-item-pick";
+import { parseEvents } from "@/lib/test-execution-events";
+import { evalRevisionLabel, revisionDisplayLabel } from "@/lib/agent-revision-label";
+import { evidenceLabel, executionStateLabel, failureLabel, outcomeLabel } from "@/lib/agent-revision-test-chat-labels";
+import { useTestChatPhotos } from "@/lib/use-test-chat-photos";
+import { testChatVisitorImages } from "@/components/chat/visitor-image-thumbnails";
 import { TestSessionsView } from "@/components/dashboard/workbench/test-sessions-view";
 import { TurnFlowOverlay } from "@/components/dashboard/turn-flow-overlay";
 import {
@@ -34,6 +39,8 @@ import { getPrimaryLeafTrace } from "@/lib/turn-trace";
 import { getUsageLimitNotice, getUsageLimitNoticeForCode, type UsageLimitNotice as UsageLimitNoticeData } from "@/lib/usage-limit-error";
 import { UsageLimitNotice } from "@/components/dashboard/shared/usage-limit-notice";
 import { useCopyDashboardLink } from "@/hooks/use-copy-dashboard-link";
+import { HistoryDocumentDialog } from "@/components/dashboard/history/history-document-dialog";
+import { useHistoryDocumentDialogState } from "@/components/dashboard/history/use-chat-history-state";
 import {
   followRoute,
   routeIdForLoaded,
@@ -61,7 +68,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -69,16 +75,13 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   agentRevisionsApi,
   type AgentRevisionDetail,
   type AgentRevisionState,
   type AgentRevisionSummary,
-  type ExecutionState,
   type RevisionEvalRun,
-  type TestExecutionEvent,
   type TestExecutionHistoryDetail,
 } from "@/lib/api-agent-revisions";
 import {
@@ -88,7 +91,9 @@ import {
   hydrateTestExecutionState,
   initializeTestExecutionState,
   reduceTestExecutionEvent,
+  pendingReadingImageIds,
   sideHasSentMessage,
+  withStoredImageInputs,
   type TestExecutionState,
 } from "@/lib/agent-test-execution-state";
 import { evalsApi, type EvalCaseListItem } from "@/lib/api-eval";
@@ -116,52 +121,8 @@ import type { ContextVariable, TurnTraceEnvelope } from "@/lib/api-types";
 
 type Mode = "single" | "compare";
 
-const revisionDisplayLabel = (revision: AgentRevisionSummary): string => {
-  if (revision.kind === "published" && revision.versionNumber !== null)
-    return `v${revision.versionNumber}`;
-  if (revision.kind === "candidate")
-    return `Draft · ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(revision.createdAt))}`;
-  return "Legacy revision";
-};
-
 const errorMessage = (cause: unknown, fallback: string): string =>
   cause instanceof Error ? cause.message : fallback;
-
-const executionStateLabel: Record<ExecutionState, string> = {
-  missing: "Not run",
-  running: "Running",
-  partial: "Partial",
-  failed: "Failed",
-  completed: "Completed",
-};
-
-const outcomeLabel: Record<
-  RevisionEvalRun["sides"][number]["cases"][number]["outcome"],
-  string
-> = {
-  pass: "Passed",
-  fail: "Failed",
-  partial: "Partial",
-  unavailable: "Unavailable",
-};
-
-const evidenceLabel: Record<
-  RevisionEvalRun["sides"][number]["evidenceState"],
-  string
-> = {
-  current: "Current",
-  configuration_changed: "Configuration changed since run",
-  environment_changed: "Environment changed since run",
-  comparability_unknown: "Comparability unknown (live dependencies)",
-};
-
-const failureLabel = (code: string) =>
-  ({
-    provider_unavailable: "The provider was unavailable.",
-    stream_transport_failed: "The response stream was interrupted.",
-    stream_ended_before_terminal_event: "The response ended before completion.",
-    retry_transport_failed: "The retry response stream was interrupted.",
-  })[code] ?? "This test side failed.";
 
 // A side's usage-limit rejection arrives mid-stream as this bare `code` (no `details`), so it
 // gets the same plan notice as every other usage-limit dead end; every other code keeps its
@@ -171,58 +132,17 @@ const sideFailureContent = (code: string, usageHref: string): ReactNode => {
   return notice ? <UsageLimitNotice notice={notice} href={usageHref} /> : failureLabel(code);
 };
 
-export const parseEvents = async (
-  response: Response,
-  onEvent: (event: TestExecutionEvent) => void,
-): Promise<boolean> => {
-  const reader = response.body?.getReader();
-  if (!reader) return false;
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let sawExecutionTerminal = false;
-  const parseFrame = (frame: string) => {
-    const data = frame
-      .split("\n")
-      .find((line) => line.startsWith("data:"))
-      ?.slice(5)
-      .trim();
-    if (!data) return;
-    try {
-      const event = JSON.parse(data) as TestExecutionEvent;
-      if (
-        event.type === "execution_completed" ||
-        event.type === "execution_partial"
-      )
-        sawExecutionTerminal = true;
-      onEvent(event);
-    } catch {
-      /* malformed event is ignored; server completion remains authoritative */
-    }
-  };
-  for (;;) {
-    const result = await reader.read();
-    if (result.done) {
-      if (buffer.trim()) parseFrame(buffer);
-      return sawExecutionTerminal;
-    }
-    buffer += decoder.decode(result.value, { stream: true });
-    const frames = buffer.split("\n\n");
-    buffer = frames.pop() ?? "";
-    for (const frame of frames) parseFrame(frame);
-  }
-};
-
 export function AgentRevisionTestChat({
   agentId,
   workspaceId,
   assistantName,
   privacyNotice = null,
   evalsHref,
-  agentVersionsHref,
   usageHref,
   actionsContainer,
   titleContainer,
   route,
+  routeRevisits,
   onNavigate,
   testExecutionHref,
 }: {
@@ -232,7 +152,6 @@ export function AgentRevisionTestChat({
   /** The agent's privacy notice, shown before the first message as a visitor sees it. */
   privacyNotice?: ShownPrivacyNotice | null;
   evalsHref: string;
-  agentVersionsHref: string;
   /** The dashboard link to the workspace's usage tab, shown when a test run hits a plan limit. */
   usageHref: string;
   actionsContainer: HTMLElement | null;
@@ -240,6 +159,8 @@ export function AgentRevisionTestChat({
   titleContainer?: HTMLElement | null;
   /** What the URL currently names: the chat view (optionally with a saved test's id) or history. */
   route: TestChatRoute;
+  /** Bumps when Back or Forward lands on the entry `route` already names, so what is loaded is checked against it again. */
+  routeRevisits: number;
   /** Writes a navigation decision into browser history; agent-view owns the history mechanics. */
   onNavigate: (next: TestChatRoute, how: TestChatNavigation) => void;
   /** The dashboard link that opens one saved test, for sharing it. */
@@ -263,6 +184,8 @@ export function AgentRevisionTestChat({
   // as a plain string) because this notice carries a link and is only ever fresh, not resumed.
   const [usageLimitNotice, setUsageLimitNotice] = useState<UsageLimitNoticeData | null>(null);
   const executionLink = useCopyDashboardLink();
+  // A source on a reply opens its document, as it does in the Inbox.
+  const citedDocument = useHistoryDocumentDialogState();
   const resetExecutionLink = executionLink.reset;
   // Clears the stale failure/copy feedback from a previous test before an explicit navigation;
   // a greeting starting on its own does not, so it cannot wipe a link failure it had nothing to do with.
@@ -379,8 +302,7 @@ export function AgentRevisionTestChat({
         .forEach((id) => {
           labels.set(id, [
             ...(labels.get(id) ?? []),
-            revisions.find((revision) => revision.id === detail.id)?.label ??
-              detail.label,
+            revisionDisplayLabel(revisions.find((revision) => revision.id === detail.id) ?? detail),
           ]);
         }),
     );
@@ -413,6 +335,9 @@ export function AgentRevisionTestChat({
     writeAgentRevisionTestChatSession(sessionKey, { execution: resolved });
     setExecution(resolved);
   }, [sessionKey]);
+  // A photo turn's readings come from the test as stored; the bubble shows the photos until then.
+  const showStoredReadings = useCallback((stored: TestExecutionHistoryDetail) => setExecutionState((current) => current && withStoredImageInputs(current, stored)), [setExecutionState]);
+  const photos = useTestChatPhotos(agentId, showStoredReadings, async () => (await prepareExecution())?.executionId ?? null);
   const setEvalRunState = useCallback((next: SetStateAction<RevisionEvalRun | null>) => {
     const current = readAgentRevisionTestChatSession(sessionKey)?.evalRun ?? evalRunRef.current;
     const resolved = typeof next === "function" ? next(current) : next;
@@ -883,12 +808,8 @@ export function AgentRevisionTestChat({
     setRevisionDetails({});
     return { state: next, selected: nextSelected };
   };
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!message.trim() || isSending || isStarting) return;
-    setLinkOpenFailure(null);
-    setUsageLimitNotice(null);
-    const text = message.trim();
+  /** The test the next turn runs on: the open one, or a fresh one on the saved draft when the draft changed or none is open. */
+  const prepareExecution = async (): Promise<TestExecutionState | null> => {
     const requestGeneration = testRequestGeneration.current;
     const nextMode = mode;
     let nextSelected = [...selected];
@@ -901,12 +822,12 @@ export function AgentRevisionTestChat({
       setError(null);
       try {
         await saveAgentDraft(agentId);
-        if (testRequestGeneration.current !== requestGeneration) return;
+        if (testRequestGeneration.current !== requestGeneration) return null;
         const refreshed = await refreshSavedCandidate(
           nextSelected,
           requestGeneration,
         );
-        if (!refreshed) return;
+        if (!refreshed) return null;
         nextSelected = refreshed.selected;
         expectedDraftGeneration = refreshed.state.draft.generation;
         // The preceding conversation captured an older immutable candidate.
@@ -919,22 +840,24 @@ export function AgentRevisionTestChat({
               ? cause.message
               : "Unable to save the draft. The test was not started.",
           );
-        return;
+        return null;
       } finally {
         savingDraftForSend.current = false;
         if (testRequestGeneration.current === requestGeneration)
           setStartingState(false);
       }
     }
-    if (!active) {
-      active = await start(
-        nextMode,
-        nextSelected,
-        nextValues,
-        expectedDraftGeneration,
-      );
-      if (!active) return;
-    }
+    return active ?? await start(nextMode, nextSelected, nextValues, expectedDraftGeneration);
+  };
+  /** Sends the composer's message, or, from a card's Select, the card picked; the composer keeps its draft through a pick. */
+  const submit = async (event: FormEvent | null, pick: TestChatPick | null = null) => {
+    event?.preventDefault();
+    if (!(event ? photos.canSend(message) : pick) || isSending || isStarting) return;
+    setLinkOpenFailure(null);
+    setUsageLimitNotice(null);
+    const text = pick?.message ?? message.trim();
+    const active = await prepareExecution();
+    if (!active) return;
     // A failed side does not block the next message; only a turn still running does.
     if (active.activeTurnId) return;
     const turnId = crypto.randomUUID();
@@ -953,8 +876,12 @@ export function AgentRevisionTestChat({
         readAgentRevisionTestChatSession(sessionKey)?.executionEpoch === executionEpoch
       );
     };
-    setMessage("");
-    setExecutionState(beginTestExecutionTurn(active, text, turnId, attemptId));
+    const imageIds = pick ? [] : photos.take();
+    const photoSend = { executionId: active.executionId, imageIds };
+    // Once the test answers, the message and its photos are the test's, whatever the stream does next.
+    let reached = false;
+    if (!pick) setMessage("");
+    setExecutionState(beginTestExecutionTurn(active, text, turnId, attemptId, imageIds, pick?.selection));
     setSendingState(true);
     const abortController = new AbortController();
     messageAbort.current = abortController;
@@ -970,14 +897,11 @@ export function AgentRevisionTestChat({
       const response = await agentRevisionsApi.sendTestMessage(
         agentId,
         active.executionId,
-        {
-          message: text,
-          executionGeneration: active.generation,
-          turnId,
-          attemptId,
-        },
+        testChatMessageBody({ text, imageIds, pick, executionGeneration: active.generation, turnId, attemptId }),
         abortController.signal,
       );
+      reached = true;
+      photos.settle(photoSend, { taken: true });
       const sawTerminal = await parseEvents(response, (incoming) => {
         if (matchesAttempt())
           setExecutionState((current) =>
@@ -994,16 +918,18 @@ export function AgentRevisionTestChat({
             : null,
         );
     } catch (cause) {
+      // A send that never reached the test gives back its words and photos, and leaves no bubble.
+      const withdrawn = !reached && photos.settle(photoSend, { taken: false, error: cause }) !== "taken";
+      if (withdrawn && matchesAttempt()) {
+        setExecutionState((current) => (current?.executionId === active.executionId ? active : current));
+        if (!pick) setMessage((current) => current || text);
+      }
       if (
         matchesAttempt() &&
         !(cause instanceof DOMException && cause.name === "AbortError")
       ) {
         applyActionFailure(cause, "Test message failed.");
-        setExecutionState((current) =>
-          current
-            ? finalizeTestExecutionStream(current, "stream_transport_failed")
-            : null,
-        );
+        if (!withdrawn) setExecutionState((current) => current ? finalizeTestExecutionStream(current, "stream_transport_failed") : null);
       }
     } finally {
       if (matchesAttempt()) {
@@ -1267,11 +1193,7 @@ export function AgentRevisionTestChat({
             executionEpoch,
           )
         ) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Unable to refresh this in-progress private test.",
-          );
+          setError(errorMessage(cause, "Unable to refresh this in-progress private test."));
         }
       }
     },
@@ -1368,7 +1290,7 @@ export function AgentRevisionTestChat({
     };
     // `onNavigate` reaches through `onNavigateRef`, so a parent re-render (routeState changes on
     // every navigation) cannot re-fire this mid-fetch.
-  }, [agentId, route.view, routeId, ready]);
+  }, [agentId, route.view, routeId, routeRevisits, ready]);
 
   const loadedId = execution?.executionId;
   const previousLoadedIdRef = useRef(loadedId);
@@ -1491,11 +1413,6 @@ export function AgentRevisionTestChat({
     : mode === "compare"
       ? "Send to both"
       : "Send";
-  const submitOnEnter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    event.currentTarget.form?.requestSubmit();
-  };
   const actionMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -1540,9 +1457,6 @@ export function AgentRevisionTestChat({
             Copy link to this chat
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem asChild>
-          <Link href={agentVersionsHref}>Agent versions</Link>
-        </DropdownMenuItem>
         {mode === "single" ? (
           <DropdownMenuItem onSelect={() => changeMode("compare")}>
             Compare versions
@@ -1780,19 +1694,7 @@ export function AgentRevisionTestChat({
                   </div>
                   {(() => {
                     const side = sideForIndex(index);
-                    const messages: ChatThreadMessage[] =
-                      side?.messages.map((item) => ({
-                        id: item.id,
-                        role: item.role,
-                        content: item.content,
-                        persistedAssistantMessageId: item.persistedAssistantMessageId,
-                        status:
-                          item.state === "streaming"
-                            ? "streaming"
-                            : item.state === "completed"
-                              ? "complete"
-                              : "error",
-                      })) ?? [];
+                    const messages = testChatThreadMessages(side);
                     return (
                       <>
                         <div
@@ -1809,7 +1711,9 @@ export function AgentRevisionTestChat({
                         >
                           {messages.length ? <ChatMessageThread
                             messages={messages}
-                            onOpenDocument={async () => "unavailable"}
+                            visitorImages={execution ? testChatVisitorImages(workspaceId, agentId, execution.executionId, pendingReadingImageIds(side)) : undefined}
+                            onOpenDocument={citedDocument.handleOpenCitation}
+                            onItemSelect={canSend && !isSending ? (content, inputMetadata) => void submit(null, testChatPickOf(content, inputMetadata)) : undefined}
                             assistantAvatarLabel={assistantName}
                             assistantIdentity={assistantIdentity}
                             conversationId={side?.conversationId}
@@ -1892,33 +1796,23 @@ export function AgentRevisionTestChat({
                 {blockingContextError}
               </p>
             ) : null}
-            <form onSubmit={submit} className="mx-auto w-full max-w-3xl">
-              <div className="flex items-end gap-1 rounded-2xl border border-input bg-input/40 px-2 py-1.5 transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-0">
-                <Textarea
-                  value={message}
-                  onChange={(event) => setMessage(event.target.value)}
-                  onKeyDown={submitOnEnter}
-                  placeholder="Ask a question..."
-                  className="min-h-[36px] max-h-32 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 shadow-none focus-visible:ring-0"
-                  disabled={!canSend}
-                />
-                <Button
-                  type="submit"
-                  size="icon"
-                  className="shrink-0 rounded-full"
-                  aria-label={sendLabel}
-                  title={sendLabel}
-                  disabled={!canSend || !message.trim()}
-                >
-                  {isStarting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Send className="h-4 w-4" />
-                  )}
-                  <span className="sr-only">{sendLabel}</span>
-                </Button>
-              </div>
-            </form>
+            <TestChatComposer
+              agentId={agentId}
+              message={message}
+              onMessageChange={setMessage}
+              onSubmit={submit}
+              canSend={canSend}
+              sendReady={photos.canSend(message)}
+              images={photos.composerImages}
+              photosUnreadable={photos.availability === "model_cannot_read"}
+              sendLabel={sendLabel}
+              isStarting={isStarting}
+              talk={mode === "single" ? {
+                executionId: execution?.executionId ?? null,
+                prepareExecution: async () => (await prepareExecution())?.executionId ?? null,
+                onSpokenTurns: (detail) => setExecutionState((current) => current?.executionId === detail.id ? hydrateTestExecutionState(detail) : current),
+              } : undefined}
+            />
               </>
             )}
             <Dialog open={contextOpen} onOpenChange={setContextOpen}>
@@ -1974,37 +1868,15 @@ export function AgentRevisionTestChat({
                                 {variable.description}
                               </p>
                             ) : null}
-                            {variable.valueType === "json" ? (
-                              <Textarea
-                                id={`test-value-${id}`}
-                                value={valueInputs[id] ?? ""}
-                                placeholder="Valid JSON"
-                                onChange={(event) => {
-                                  const raw = event.target.value;
-                                  setValueInputs((current) => ({
-                                    ...current,
-                                    [id]: raw,
-                                  }));
-                                  clearActiveTest(
-                                    "Test values changed. Start a fresh private test.",
-                                  );
-                                }}
-                              />
-                            ) : (
-                              <Input
-                                id={`test-value-${id}`}
-                                value={valueInputs[id] ?? ""}
-                                onChange={(event) => {
-                                  setValueInputs((current) => ({
-                                    ...current,
-                                    [id]: event.target.value,
-                                  }));
-                                  clearActiveTest(
-                                    "Test values changed. Start a fresh private test.",
-                                  );
-                                }}
-                              />
-                            )}
+                            <TestValueInput
+                              id={`test-value-${id}`}
+                              variable={variable}
+                              value={valueInputs[id] ?? ""}
+                              onChange={(raw) => {
+                                setValueInputs((current) => ({ ...current, [id]: raw }));
+                                clearActiveTest("Test values changed. Start a fresh private test.");
+                              }}
+                            />
                           </div>
                         ) : null,
                       )}
@@ -2105,7 +1977,7 @@ export function AgentRevisionTestChat({
                                     (candidate) => candidate.id === revisionId,
                                   );
                                   return evalRevision
-                                    ? evalRevision.label
+                                    ? evalRevisionLabel(evalRevision, revision)
                                     : revision
                                       ? revisionTriggerLabel(revision)
                                       : "Version unavailable";
@@ -2235,6 +2107,13 @@ export function AgentRevisionTestChat({
           </>
         )}
       </div>
+      <HistoryDocumentDialog
+        open={citedDocument.isDocumentDialogOpen}
+        isLoading={citedDocument.isDocumentLoading}
+        error={citedDocument.documentError}
+        document={citedDocument.documentDetail}
+        onOpenChange={citedDocument.handleDocumentDialogOpenChange}
+      />
     </>
   );
 }

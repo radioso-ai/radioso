@@ -46,6 +46,11 @@ const coverage: Record<string, ErasureCoverage> = {
   "email_inbound_deliveries.message_id": { kind: "row_cascades_with", column: "conversation_id" },
   "eval_snapshots.source_message_id": { kind: "row_cascades_with", column: "source_conversation_id" },
   "held_replies.released_message_id": { kind: "row_cascades_with", column: "conversation_id" },
+  "a2a_tasks.opening_message_id": { kind: "row_cascades_with", column: "conversation_id", reason: "The first message of the task's history, in the same conversation." },
+  "a2a_tasks.caller_message_id": { kind: "row_cascades_with", column: "conversation_id", reason: "The calling agent's latest message on the task, in the same conversation." },
+  "a2a_tasks.shown_through_message_id": { kind: "row_cascades_with", column: "conversation_id", reason: "The last message the calling agent was shown, in the same conversation." },
+  "a2a_tasks.status_message_id": { kind: "row_cascades_with", column: "conversation_id", reason: "The reply the task's status carries, in the same conversation." },
+  "a2a_tasks.artifact_message_id": { kind: "row_cascades_with", column: "conversation_id", reason: "The reply the task's artifact carries, in the same conversation." },
   "routine_states.started_message_id": { kind: "row_cascades_with", column: "session_id", reason: "The visitor message that started the current routine execution, in the same conversation." },
   "voice_sessions.conversation_id": {
     kind: "eraser",
@@ -64,6 +69,16 @@ const coverage: Record<string, ErasureCoverage> = {
   "voice_recording_erasure_items.vendor_conversation_id": {
     kind: "retained",
     reason: "The voice vendor's id for an erased call, which names its recording there: the erasure backlog asks the vendor to delete it, and keeps the id only while the vendor still holds the recording.",
+  },
+  "visitor_images.message_id": {
+    kind: "eraser",
+    owner: "visitor-images",
+    reason: "The message a photo was sent with. The link is SET NULL so a message deleted on its own leaves the photo for the unbound sweep, which deletes its object; a conversation's erasure deletes the row in the visitor images eraser and hands its object to the deletion job, and the row also cascades with conversation_id.",
+  },
+  "conversation_tool_images.message_id": {
+    kind: "eraser",
+    owner: "tool-images",
+    reason: "The message whose card showed a picture from a skill's result. The link is SET NULL so a message deleted on its own leaves the copy for the unbound sweep, which deletes its objects; a conversation's erasure deletes the row in the tool images eraser and hands its objects to the deletion job, and the row also cascades with conversation_id.",
   },
   "voice_sessions.started_public_session_id": {
     kind: "eraser",
@@ -90,7 +105,31 @@ const coverage: Record<string, ErasureCoverage> = {
     owner: "customer-email",
     reason: "A private test can send a real email from a conversation that never becomes a conversations row.",
   },
+  "conversation_turn_leases.conversation_id": {
+    kind: "eraser",
+    owner: "chat-turns",
+    reason: "A turn is placed before its conversation is read, from the id the caller sent, which may name no conversation, so no key can hold it. The row goes as the turn ends; the turn eraser removes one a stopped instance left behind.",
+  },
+  "conversation_turn_heads.conversation_id": {
+    kind: "eraser",
+    owner: "chat-turns",
+    reason: "Placed with the conversation's latest turn, before the conversation is read, so no key can hold it. The row goes as that turn ends; the turn eraser removes one a stopped instance left behind.",
+  },
+  "workspace_events.visitor_id": {
+    kind: "row_cascades_with",
+    column: "conversation_id",
+    reason: "A copy of the visitor of the conversation the event names, which a visitor's erasure deletes first.",
+  },
   "usage_events.conversation_id": { kind: "retained", reason: "The billing ledger keeps its rows and loses the link (SET NULL)." },
+  "routine_consent_records.conversation_id": {
+    kind: "retained",
+    reason: "Consent proof kept for legal claims (Art. 17(3)(e)); holds no content: a decision, its wording version, language, channel and times.",
+  },
+  "routine_consent_records.visitor_id": {
+    kind: "retained",
+    reason: "Consent proof kept for legal claims (Art. 17(3)(e)); holds no content: a decision, its wording version, language, channel and times.",
+  },
+  "routine_consent_records.decision_message_id": { kind: "retained", reason: "SET NULL as its message goes; the record stays as proof." },
   "usage_events.message_id": { kind: "retained", reason: "The billing ledger keeps its rows and loses the link (SET NULL)." },
   "usage_events.copilot_conversation_id": {
     kind: "not_a_conversation",
@@ -137,6 +176,28 @@ const coverage: Record<string, ErasureCoverage> = {
     kind: "not_a_conversation",
     reason: "Maps an agent grant to the public session it minted; it holds no conversation content.",
   },
+};
+
+/**
+ * `context_variable_values.scope_id` names a conversation, a chat session or a person through a
+ * generic column the name pattern above cannot see; its `scope_type` says which. Every scope type the
+ * table accepts needs an eraser or a reason, so a new one fails here until the eraser covers it.
+ */
+const contextValueScopeCoverage: Record<string, ErasureCoverage> = {
+  conversation: { kind: "eraser", owner: "context-variables", reason: "Keyed by the conversation's id; erased with the conversation." },
+  session: {
+    kind: "eraser",
+    owner: "context-variables",
+    reason: "Keyed by a chat session; erased once no remaining conversation of the workspace carries the session.",
+  },
+  customer: { kind: "eraser", owner: "context-variables", reason: "Keyed by a verified customer id; erased with that customer." },
+  whatsapp_contact: {
+    kind: "eraser",
+    owner: "context-variables",
+    reason: "Keyed by a WhatsApp number; erased, through the WhatsApp eraser, with the number's latest conversation.",
+  },
+  agent: { kind: "not_a_conversation", reason: "The operator's own configuration for an agent." },
+  workspace: { kind: "not_a_conversation", reason: "The operator's own configuration for the workspace; cascades with its variables." },
 };
 
 /**
@@ -218,6 +279,17 @@ describeIntegration("conversation erasure schema coverage", () => {
   it("gives every conversation, session, visitor and message reference a cascade, an eraser, or a reason", () => {
     const uncovered = [...columns.keys()].filter((key) => !cascades(key) && !coverage[key]).sort();
     expect(uncovered).toEqual([]);
+  });
+
+  it("gives every scope a context value can be kept under an eraser or a reason", async () => {
+    const [constraint] = await database.query<{ definition: string }>(
+      "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conname = 'context_variable_values_scope_type_check'",
+    );
+    const scopeTypes = [...(constraint?.definition ?? "").matchAll(/'([a-z_]+)'::text/gu)].map((match) => match[1]);
+    expect(scopeTypes).toContain("conversation");
+    expect(scopeTypes.filter((scopeType) => !contextValueScopeCoverage[scopeType]).sort()).toEqual([]);
+    const owners = registeredOwners();
+    expect(Object.values(contextValueScopeCoverage).filter((entry) => entry.kind === "eraser" && !owners.has(entry.owner))).toEqual([]);
   });
 
   it("names only registered eraser owners", () => {

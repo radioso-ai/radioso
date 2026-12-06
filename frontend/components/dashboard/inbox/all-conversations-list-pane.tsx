@@ -9,13 +9,21 @@ import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
 import { getAgentOperatorLabel } from '@/lib/agent-label'
 import type { ChatConversationSummary, ContactHistorySummary, DocumentSearchHistoryEntry } from '@/lib/api'
 import { useCopilotEntity } from '@/lib/copilot-context'
+import {
+  ATTRIBUTE_FILTER_NOT_SET,
+  decodeAttributeFilter,
+  encodeAttributeFilter,
+  type AttributeFilterChoice,
+} from '@/lib/conversation-attributes'
 import { resolveConversationDisplayTitle } from '@/lib/conversation-title'
 import { deriveConversationOutcome, type ConversationOutcome } from '@/lib/conversation-outcome'
 import {
@@ -34,6 +42,8 @@ import type { HistoryListItem, SelectedHistoryItem } from '@/components/dashboar
 const ALL_AGENTS = '__all_agents__'
 const ALL_SITES = '__all_sites__'
 const ALL_CALLERS = '__all_callers__'
+const ALL_ATTRIBUTES = '__all_attributes__'
+const NOT_SET_LABEL = 'Not set'
 
 const OUTCOME_OPTIONS: Array<{ value: OutcomeFilter; label: string }> = [
   { value: 'all', label: 'Outcome: all' },
@@ -287,6 +297,50 @@ export const filterAllLensItems = (
   return true
 })
 
+function AttributeFilterSelect({
+  choices,
+  filters,
+  onFiltersChange,
+}: {
+  choices: readonly AttributeFilterChoice[]
+  filters: ConversationFilterState
+  onFiltersChange: (next: ConversationFilterState) => void
+}) {
+  const selected = filters.attribute
+  const selectedLabel = selected?.option === ATTRIBUTE_FILTER_NOT_SET
+    ? NOT_SET_LABEL
+    : selected
+      ? choices.find((choice) => choice.name === selected.name)?.options.find((option) => option.key === selected.option)?.label
+      : undefined
+  return (
+    <Select
+      value={selected ? encodeAttributeFilter(selected) : ALL_ATTRIBUTES}
+      onValueChange={(value) => onFiltersChange({ ...filters, attribute: decodeAttributeFilter(value) })}
+    >
+      <SelectTrigger size="sm" className="h-8 min-w-[7.5rem] flex-auto text-xs" aria-label="Filter by attribute">
+        {/* The option alone reads ambiguously once picked; the trigger names its attribute too. */}
+        <SelectValue>{selected ? `${selected.name}: ${selectedLabel ?? selected.option}` : 'Attribute: all'}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL_ATTRIBUTES}>Attribute: all</SelectItem>
+        {choices.map((choice) => (
+          <SelectGroup key={choice.name}>
+            <SelectLabel className="font-mono">{choice.name}</SelectLabel>
+            {choice.options.map((option) => (
+              <SelectItem key={option.key} value={encodeAttributeFilter({ name: choice.name, option: option.key })}>
+                {option.archived ? `${option.label} (archived)` : option.label}
+              </SelectItem>
+            ))}
+            <SelectItem value={encodeAttributeFilter({ name: choice.name, option: ATTRIBUTE_FILTER_NOT_SET })}>
+              {NOT_SET_LABEL}
+            </SelectItem>
+          </SelectGroup>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
 interface AllConversationsListPaneProps {
   lensToggle: ReactNode
   items: HistoryListItem[]
@@ -299,6 +353,10 @@ interface AllConversationsListPaneProps {
    */
   agentOptions: ReturnType<typeof buildAgentOptions>
   siteOptions: ReturnType<typeof buildSiteOptions>
+  /** Empty hides the attribute filter: it narrows only on the server, which only the 'all' variant asks. */
+  attributeChoices: readonly AttributeFilterChoice[]
+  /** The attribute catalog failed to load for a reason other than permission. */
+  attributeFilterUnavailable?: boolean
   filters: ConversationFilterState
   onFiltersChange: (next: ConversationFilterState) => void
   now: Date
@@ -321,6 +379,8 @@ export function AllConversationsListPane({
   items,
   agentOptions,
   siteOptions,
+  attributeChoices,
+  attributeFilterUnavailable = false,
   filters,
   onFiltersChange,
   now,
@@ -343,12 +403,12 @@ export function AllConversationsListPane({
             className="h-8 pl-8 text-sm"
           />
         </div>
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           <Select
             value={filters.outcome}
             onValueChange={(value) => onFiltersChange({ ...filters, outcome: value as OutcomeFilter })}
           >
-            <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 text-xs" aria-label="Filter by outcome">
+            <SelectTrigger size="sm" className="h-8 min-w-[7.5rem] flex-auto text-xs" aria-label="Filter by outcome">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -361,7 +421,7 @@ export function AllConversationsListPane({
             value={filters.agentId ?? ALL_AGENTS}
             onValueChange={(value) => onFiltersChange({ ...filters, agentId: value === ALL_AGENTS ? null : value })}
           >
-            <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 text-xs" aria-label="Filter by agent">
+            <SelectTrigger size="sm" className="h-8 min-w-[7.5rem] flex-auto text-xs" aria-label="Filter by agent">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -375,7 +435,7 @@ export function AllConversationsListPane({
             value={filters.siteOrigin ?? ALL_SITES}
             onValueChange={(value) => onFiltersChange({ ...filters, siteOrigin: value === ALL_SITES ? null : value })}
           >
-            <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 text-xs" aria-label="Filter by site">
+            <SelectTrigger size="sm" className="h-8 min-w-[7.5rem] flex-auto text-xs" aria-label="Filter by site">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -389,7 +449,7 @@ export function AllConversationsListPane({
             value={filters.callerKind ?? ALL_CALLERS}
             onValueChange={(value) => onFiltersChange({ ...filters, callerKind: value === ALL_CALLERS ? null : value as CallerKindFilter })}
           >
-            <SelectTrigger size="sm" className="h-8 min-w-0 flex-1 text-xs" aria-label="Filter by caller">
+            <SelectTrigger size="sm" className="h-8 min-w-[7.5rem] flex-auto text-xs" aria-label="Filter by caller">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -399,6 +459,11 @@ export function AllConversationsListPane({
               ))}
             </SelectContent>
           </Select>
+          {attributeChoices.length > 0 ? (
+            <AttributeFilterSelect choices={attributeChoices} filters={filters} onFiltersChange={onFiltersChange} />
+          ) : attributeFilterUnavailable ? (
+            <span className="self-center text-xs text-muted-foreground">Attribute filter unavailable</span>
+          ) : null}
         </div>
       </div>
 

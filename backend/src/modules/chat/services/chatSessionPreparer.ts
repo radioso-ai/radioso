@@ -3,8 +3,8 @@ import type {
   ConversationChannelContext,
   ConversationRequestContext,
   ConversationTrace,
-  MessageSource,
   RoutineState,
+  RoutineTurnDecline,
   RoutineTurnYield,
   StagedContext,
 } from "@radioso/conversation-contract";
@@ -20,18 +20,18 @@ import { primaryLanguageTag } from "../../../shared/domain/acceptLanguage.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { toConversationTrace, toPreparedStagedContext } from "./conversationContractMappers.js";
 import type { ConversationRecord, ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
-import type {
-  MessageRecord,
-  MessageRepositoryPort,
-  MessageRole,
-  UserMessageInputMetadata,
-} from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord, MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
+import type { UserMessageInputMetadata } from "../../../shared/domain/chatInputMetadata.js";
+import type { ChannelPersonKey, ConversationChannelPersonKeys } from "../../../shared/domain/channelPersonKey.js";
+import { turnChannelPersonKey } from "./turnChannelPersonKey.js";
 import type { RoutineInvocation } from "../contracts/routineInvocation.js";
-import type { ChatRoutineInvocationReport, ChatRoutineTurnState } from "../contracts/routineTurnState.js";
-import { isAudiencePulseCustomerSource, isAudiencePulseEndUserChannel } from "../audiencePulseHistorySource.js";
+import type { ChatRoutineInvocationReport } from "../contracts/routineTurnState.js";
+import { repliesAreSpoken } from "../contracts/operatorReplySpeech.js";
+import type { DescribedRoutineTurn } from "./routines/routineTurnDescription.js";
+import { enqueueFacetExtraction } from "./facetExtractionEligibility.js";
 import type { FacetExtractionJobStore } from "../../facets/public.js";
 import type { WorkspaceInvalidationPublisher } from "@radioso/workspace-invalidation-contract";
-import type { WorkspaceRepositoryPort } from "../../../db/repositories/workspaceRepository.js";
+import type { WorkspaceRecordReader } from "../../settings/contracts/workspaceRecord.js";
 import type { BootstrapGreetingCacheRepositoryPort } from "../../../db/repositories/bootstrapGreetingCacheRepository.js";
 import type { AuditService } from "../../audit/contracts/index.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
@@ -44,11 +44,11 @@ import type {
   StructuredRewriteResult,
   WorkspaceTimeZoneReader,
 } from "../../retrieval/public.js";
-import { projectVisitorRequestFacts, resolveContextForTurn } from "../../context-variables/public.js";
+import { contextScopeLadder, projectVisitorRequestFacts, resolveContextForTurn } from "../../context-variables/public.js";
 import type {
   ResolvedTurnContext,
   ResolvedVariableInput,
-  ContextVariableScope,
+  ContextScopeKeys,
   ContextVariableResolutionReaderPort,
   AgentContextVariableEnablement,
   VisitorRequestFacts,
@@ -60,14 +60,16 @@ import type {
   AgentRevisionSnapshot,
   AgentService,
 } from "../../agents/public.js";
-import { applyAgentRevisionSnapshot } from "../../agents/public.js";
 import { sensitiveSlotsAwaited } from "../../routines/public.js";
-import { sensitiveTurnMetadata } from "../../../shared/domain/sensitiveTranscript.js";
-import { isAgentRetrievalEnabled, isPrivacyNoticeVersionOf } from "../../agents/public.js";
+import { isMessageOf, storeTurnUserMessage, type ExistingUserMessage } from "./turnUserMessage.js";
+import { findTurnConversation } from "./turnConversation.js";
+import type { SelectedItem } from "./replyBlocks/itemSelection.js";
+import { applyAgentRevisionSnapshot, isAgentRetrievalEnabled, isPrivacyNoticeVersionOf } from "../../agents/public.js";
 import { legacyAgentForWorkspace, legacyAgentWithoutWorkspace } from "./legacyWorkspaceAgent.js";
 import { resolveTurnReferenceTimeZone } from "./turnReferenceTimeZone.js";
 import type { ReferenceTimeZone } from "../../../shared/domain/referenceTimeZone.js";
-import type { AssistantPageContext } from "../types/assistantApi.js";
+import type { AssistantClientContextCapabilities, AssistantPageContext, UserMessageStoredListener } from "../types/assistantApi.js";
+import { replyBlocksCapabilityFromRequest, type ReplyBlocksCapability } from "../contracts/replyBlocks.js";
 import type { PageReadCapability } from "./pageRead/pageReadDecision.js";
 import { admitsPageEvidence, capturedPageContext, type PageReadOutcome } from "./pageRead/pageReadSessionOutcome.js";
 import { CHAT_TURN_ROUTE, type ChatTurnRoute } from "../../../shared/domain/chatTurnRoute.js";
@@ -85,10 +87,9 @@ import type { ChatTurnPlanHandle } from "./turnPlanCoordinator.js";
 import type { ModelCallUsageAttribution } from "../../../shared/domain/modelCallUsageContext.js";
 import { resolveSkillEffectPolicy, type ConversationDurability, type SkillEffectPolicy, type TurnExecutionMode } from "../../../shared/domain/turnExecutionMode.js";
 import type { AnswerCoverageAssessment } from "../../answerCoverage/public.js";
-import type {
-  ChatAnswerCoverageAssessment,
-  ChatAnswerCoverageInteractionTrace,
-} from "../contracts/answerCoverage.js";
+import type { ChatAnswerCoverageAssessment, ChatAnswerCoverageInteractionTrace } from "../contracts/answerCoverage.js";
+import type { AgentCapabilitiesHandle } from "./agentCapabilities.js";
+import { withVisitorIdentity } from "./visitorIdentityVariable.js";
 
 interface ChatAnswerAuditMetadata {
   rewriteContinuityState?: RewriteContinuityState;
@@ -97,23 +98,6 @@ interface ChatAnswerAuditMetadata {
 const defaultTurnFraming = (): TurnRouting["framing"] => ({
   isIdentityQuestion: false,
 });
-
-/**
- * The same eligibility rule Audience Pulse reads history with
- * ({@link isAudiencePulseCustomerSource}, {@link isAudiencePulseEndUserChannel}),
- * restated as a write-time predicate so a facet extraction job is enqueued for the
- * same population the census will later read. `role` is checked here too even though
- * this module only ever writes `"user"` messages: the rule is reused, not restated,
- * so it stays correct if that ever changes.
- */
-export const isEligibleForFacetExtraction = (input: {
-  role: MessageRole;
-  source: MessageSource | null | undefined;
-  sourceChannel: string | null;
-}): boolean =>
-  input.role === "user"
-  && isAudiencePulseCustomerSource(input.source ?? null)
-  && isAudiencePulseEndUserChannel(input.sourceChannel);
 
 export interface PreparedSession {
   /**
@@ -124,16 +108,22 @@ export interface PreparedSession {
   preparationTimings?: SessionPreparationTimings;
   agent: AgentRecord;
   conversation: ConversationRecord;
+  /** The person key the turn runs as (`turnChannelPersonKey`), kept for its person-level saves; null when none. */
+  channelPersonKey?: ChannelPersonKey | null;
   history: MessageRecord[];
   retrieval: Awaited<ReturnType<RetrievalPipelineService["run"]>>;
   turnRoute: ChatTurnRoute;
   turnFraming?: TurnRouting["framing"];
   userMessage: MessageRecord;
+  /** The card the visitor picked, read from its stored block: the subject of this turn's reply. */
+  itemSelection?: SelectedItem;
   /** What the user is effectively asking this turn; differs from the persisted user message for resolved selectors. */
   effectiveQuery: string;
   /** Raw host input held aside until the page-read gate admits it. */
   pageContext?: AssistantPageContext | null;
   pageReadCapability?: PageReadCapability | null;
+  /** The reply blocks the client renders; null when it declared none, so the reply is text only. */
+  replyBlocks?: ReplyBlocksCapability | null;
   /** First-write-wins page-read decision and gate result shared by every downstream sink. */
   pageReadOutcome?: PageReadOutcome;
   priorRewriteContinuityState?: RewriteContinuityState;
@@ -144,6 +134,8 @@ export interface PreparedSession {
   routineStartMessageId?: string;
   /** Behavioral steering matched for this turn; consumed by the answer composer and the trace. */
   directiveSteering?: DirectiveSteeringResult;
+  /** What the agent can do, read only by the direct reply to an identity question; set where the turn's skills are selected. */
+  agentCapabilities?: AgentCapabilitiesHandle;
   /** Ephemeral semantic assessment for this turn's admitted retrieval evidence. */
   answerCoverage?: AnswerCoverageAssessment;
   /** Authorized live projection of the same assessment shown by saved history. */
@@ -168,9 +160,8 @@ export interface PreparedSession {
    */
   turnPlan?: ChatTurnPlanHandle;
   /**
-   * Operator-only workbench test override carried from {@link PrepareChatSessionInput}:
-   * routine definition ids (drafts included) to make eligible for this turn so an author
-   * can test-run an unpublished routine end-to-end. Empty/absent for every live turn.
+   * Operator-only workbench override from {@link PrepareChatSessionInput}: routine definition ids,
+   * drafts included, eligible this turn so an author can test-run one. Absent on every live turn.
    */
   previewRoutineIds?: string[];
   /**
@@ -179,34 +170,33 @@ export interface PreparedSession {
    */
   routineInvocation?: RoutineInvocation;
   /**
-   * Set by the routine turn when a direct invocation named a routine the activator
-   * declined (already completed under `once_per_conversation`): the turn falls through to
-   * a normal answer, and the lifecycle reports this state in the reply envelope so the
-   * caller learns why nothing started. Absent on every other turn.
+   * Set when the activator declined a direct invocation (its routine completed under
+   * `once_per_conversation`): the turn answers normally and the reply still names that routine,
+   * with no run, so the caller learns why nothing started. Absent on every other turn.
    */
-  declinedRoutine?: ChatRoutineTurnState;
+  declinedRoutine?: DescribedRoutineTurn;
   /**
-   * Set when a routine suspended awaiting an approval decision kept this turn: the routine
-   * attempt is bypassed, so nothing else describes it, and the reply still says which routine
-   * is waiting and on what. Absent on every other turn.
+   * Set, with its run, when a routine suspended awaiting an approval decision kept this turn: the
+   * routine attempt is bypassed, so nothing else describes it, and the reply still says which
+   * routine is waiting and on what. Absent on every other turn.
    */
-  suspendedRoutine?: ChatRoutineTurnState;
+  suspendedRoutine?: DescribedRoutineTurn;
   /**
-   * Set by the routine turn when the active routine yielded this turn to a normal answer
-   * and stays parked: the answer closes by pointing back to its pending step, and the
-   * engine records the yield on the turn's trace. Absent on every other turn.
+   * Set by the routine turn when it leaves this turn to an answer; the engine records either on the
+   * trace. `routineYield`: the active routine yielded and stays parked, so the answer points back to
+   * its pending step. `routineDecline`: activation held back a routine the message asked a fact of.
    */
   routineYield?: RoutineTurnYield;
+  routineDecline?: RoutineTurnDecline;
   /**
    * What became of the tool call this turn carried, set by the routine turn (or the bypass
    * report) and forwarded in the reply envelope. Absent on every message turn.
    */
   routineInvocationReport?: ChatRoutineInvocationReport;
   /**
-   * Rolling conversation summary text (issue #866), loaded once at prepare from the
-   * per-conversation summary store. Absent for new/short conversations. Injected
-   * alongside the recent-message window into turn interpretation and answer
-   * composition; renders nothing when absent.
+   * Rolling conversation summary text (issue #866), loaded once at prepare from the per-conversation
+   * summary store. Absent for new/short conversations. Injected alongside the recent-message window
+   * into turn interpretation and answer composition; renders nothing when absent.
    */
   conversationSummary?: string;
   /** Retrieval-sense alternatives to offer in the current grounded answer; labels only, never alternative chunks. */
@@ -248,10 +238,14 @@ export interface PrepareChatSessionInput {
   bootstrapGreetingId?: string;
   query: string;
   inputMetadata?: UserMessageInputMetadata;
+  itemSelection?: SelectedItem;
+  /** Told the moment the customer message is stored, before the rest of the turn; never for an existing one. */
+  onUserMessageStored?: UserMessageStoredListener;
   metadataFilter?: Record<string, unknown>;
   documentScope?: string[];
   pageContext?: AssistantPageContext | null;
   pageReadCapability?: PageReadCapability | null;
+  clientContextCapabilities?: AssistantClientContextCapabilities;
   /** The IANA zone the visitor's client reports; an invalid one is ignored and the workspace's zone applies. */
   visitorTimeZone?: string | null;
   sourceChannel?: string | null;
@@ -261,6 +255,8 @@ export interface PrepareChatSessionInput {
   anonymousSessionId?: string | null;
   sourceOrigin?: string | null;
   verifiedCustomerId?: string | null;
+  /** The person the channel attests the turn is with (`AssistantChatRequest.channelPersonKey`); never stored on the conversation. */
+  channelPersonKey?: ChannelPersonKey | null;
   verifiedIdentity?: Record<string, unknown> | null;
   /**
    * Edge-observed request facts for this turn's first message (spec 1277). Slice 3
@@ -338,27 +334,12 @@ interface PrepareChatSessionOptions {
    */
   preResolvedConversationSummary?: string;
   /**
-   * Internal-only, for a review turn: the turn answers this recorded customer message
-   * (from {@link ChatSessionPreparer.loadExistingUserMessage}) instead of recording one,
-   * and reads at most `historyWindow.maxMessages` messages from before it.
+   * Internal-only: a review turn, or the retry of a connector turn that stored its message and
+   * failed, answers this recorded customer message (from {@link ChatSessionPreparer.loadExistingUserMessage})
+   * instead of recording one, and reads at most `historyWindow.maxMessages` messages from before it.
    */
   existingUserMessage?: ExistingUserMessage;
 }
-
-interface ExistingUserMessage {
-  message: MessageRecord;
-  historyWindow: { maxMessages: number };
-}
-
-const isMessageOf = (
-  message: MessageRecord,
-  workspaceId: string,
-  conversation: ConversationRecord | null,
-): boolean =>
-  conversation !== null
-  && message.workspaceId === workspaceId
-  && message.conversationId === conversation.id
-  && message.role === "user";
 
 const historicalWorkbenchReplayBaselineBrand: unique symbol = Symbol("historicalWorkbenchReplayBaseline");
 
@@ -374,22 +355,13 @@ export const historicalWorkbenchReplayBaseline: WorkbenchReplayBaselineCapabilit
   [historicalWorkbenchReplayBaselineBrand]: true,
 };
 
-/**
- * The recorded form of a tool call: Activity and the Inbox render it as a tool-call block
- * from this, while the message content stays the rendered text a person would have typed.
- */
-const routineInvocationInputMetadata = (invocation: RoutineInvocation): UserMessageInputMetadata => ({
-  method: "routine_invocation",
-  routine: { toolName: invocation.toolName, input: { ...invocation.input } },
-});
-
 export class ChatSessionPreparer {
   constructor(
     private readonly conversationRepository: ConversationRepositoryPort,
     private readonly messageRepository: MessageRepositoryPort,
     private readonly retrievalTurn: RetrievalTurnPort,
     private readonly auditService: AuditService,
-    private readonly workspaceRepository?: Pick<WorkspaceRepositoryPort, "findById">,
+    private readonly workspaceRepository?: WorkspaceRecordReader,
     private readonly agentService?: Pick<AgentService, "resolve">,
     private readonly bootstrapGreetingCacheRepository?: BootstrapGreetingCacheRepositoryPort,
     private readonly contextVariableRepository?: ContextVariableResolutionReaderPort,
@@ -407,6 +379,7 @@ export class ChatSessionPreparer {
     private readonly routineStates?: { loadActive(input: { sessionId: string }): Promise<RoutineState | null> },
     /** Optional: when wired, a turn whose visitor reports no zone reads today in the workspace's; else UTC. */
     private readonly workspaceTimeZones?: WorkspaceTimeZoneReader,
+    private readonly channelPersonKeys?: ConversationChannelPersonKeys,
   ) {}
 
   async prepare(input: PrepareChatSessionInput, options: PrepareChatSessionOptions = {}): Promise<PreparedSession> {
@@ -470,7 +443,7 @@ export class ChatSessionPreparer {
       }));
     const agent = revisionResolved.agent;
     const effectiveVerifiedCustomerId = input.verifiedCustomerId ?? conversation?.verifiedCustomerId ?? null;
-    const [rewriteContinuityState, conversationSummary, referenceTimeZone] = await Promise.all([
+    const [rewriteContinuityState, conversationSummary, referenceTimeZone, channelPersonKey] = await Promise.all([
       conversation
         ? this.loadRewriteContinuityState(input.workspaceId, conversation.id)
         : Promise.resolve(undefined),
@@ -480,6 +453,7 @@ export class ChatSessionPreparer {
           ? loadConversationSummaryText(this.conversationSummaryStore, conversation.id, this.logger)
           : Promise.resolve(undefined),
       timed("referenceTimeZone", () => resolveTurnReferenceTimeZone(this.workspaceTimeZones, input)),
+      turnChannelPersonKey(this.channelPersonKeys, input, conversation),
     ]);
     const newConversationVisitorId = conversation
       ? null
@@ -524,9 +498,7 @@ export class ChatSessionPreparer {
         agentRevisionId: revisionResolved.revisionId,
       }) ?? conversation;
     }
-    if (!conversation) {
-      this.workspaceInvalidationPublisher?.enqueue(input.workspaceId, ["conversation.created"]);
-    }
+    if (!conversation) this.workspaceInvalidationPublisher?.enqueue(input.workspaceId, ["conversation.created"]);
     if (conversation && input.verifiedCustomerId && !conversation.verifiedCustomerId) {
       await this.conversationRepository.setVerifiedCustomerId(
         conversation.id,
@@ -563,21 +535,12 @@ export class ChatSessionPreparer {
     const awaitedSensitiveSlotKeys = existingUserMessage
       ? []
       : await timed("routineState", () => this.sensitiveSlotsAwaitedFor(conversation, revisionResolved.routines));
-    const userMessageInputMetadata = input.routineInvocation
-      ? routineInvocationInputMetadata(input.routineInvocation)
-      : input.inputMetadata;
-    const userMessage = existingUserMessage?.message ?? await timed("userMessage", () => this.messageRepository.create({
-      conversationId: persistedConversation.id,
-      workspaceId: input.workspaceId,
-      role: "user",
-      content: input.query,
-      ...(awaitedSensitiveSlotKeys.length > 0
-        ? { metadata: { ...userMessageInputMetadata, ...sensitiveTurnMetadata(awaitedSensitiveSlotKeys) } }
-        : { inputMetadata: userMessageInputMetadata }),
+    const userMessage = existingUserMessage?.message ?? await timed("userMessage", () => storeTurnUserMessage(this.messageRepository, {
+      ...input, conversationId: persistedConversation.id, sensitiveSlotKeys: awaitedSensitiveSlotKeys, referenceTimeZone,
     }));
     // A message that answers a sensitive field is never restated as a facet.
     if (!existingUserMessage && awaitedSensitiveSlotKeys.length === 0) {
-      this.enqueueFacetExtraction(userMessage, persistedConversation);
+      enqueueFacetExtraction(this.facetExtractionJobs, this.logger, userMessage, persistedConversation);
     }
     // The direct-only (non-grounded) base turn. Used as-is when retrieval is
     // skipped, otherwise as the throwaway base `prepareRetrieval` recomputes from.
@@ -585,8 +548,7 @@ export class ChatSessionPreparer {
       this.resolveHostVariables(
         input,
         agent,
-        effectiveVerifiedCustomerId,
-        chatSessionId,
+        { conversationId: persistedConversation.id, verifiedCustomerId: effectiveVerifiedCustomerId, chatSessionId, channelPersonKey },
         revisionResolved.contextVariableEnablements,
       ));
     // Page context is not yet resolved on this initial pass (mirrors the `null`
@@ -610,6 +572,7 @@ export class ChatSessionPreparer {
           effectiveQuery: input.query,
           pageContext: input.pageContext ?? null,
           pageReadCapability: input.pageReadCapability ?? null,
+          replyBlocks: replyBlocksCapabilityFromRequest(input.clientContextCapabilities?.["reply.blocks"]),
           referenceTimeZone,
           priorRewriteContinuityState: rewriteContinuityState,
           conversationSummary,
@@ -623,14 +586,17 @@ export class ChatSessionPreparer {
       preparationTimings: { totalMs: Date.now() - preparationStartedAtMs, steps },
       agent,
       conversation: conversationForTurn,
+      channelPersonKey,
       history: turnHistory,
       retrieval,
       turnRoute,
       turnFraming: defaultTurnFraming(),
       userMessage,
+      ...(input.itemSelection ? { itemSelection: input.itemSelection } : {}),
       effectiveQuery: input.query,
       pageContext: input.pageContext ?? null,
       pageReadCapability: input.pageReadCapability ?? null,
+      replyBlocks: replyBlocksCapabilityFromRequest(input.clientContextCapabilities?.["reply.blocks"]),
       referenceTimeZone,
       priorRewriteContinuityState: rewriteContinuityState,
       conversationSummary,
@@ -759,35 +725,6 @@ export class ChatSessionPreparer {
     }
     const active = await this.routineStates.loadActive({ sessionId: conversation.id });
     return active ? sensitiveSlotsAwaited(routines, active) : [];
-  }
-
-  /**
-   * Fire-and-forget: a queue outage must never fail the turn that triggered it, so the
-   * enqueue promise is never awaited by the caller and its rejection is caught here.
-   */
-  private enqueueFacetExtraction(userMessage: MessageRecord, conversation: ConversationRecord): void {
-    if (!this.facetExtractionJobs) {
-      return;
-    }
-    if (!isEligibleForFacetExtraction({
-      role: userMessage.role,
-      source: userMessage.source,
-      sourceChannel: conversation.sourceChannel,
-    })) {
-      return;
-    }
-    void this.facetExtractionJobs
-      .enqueue({ messageId: userMessage.id, workspaceId: userMessage.workspaceId })
-      .catch((error: unknown) => {
-        this.logger?.warn(
-          {
-            err: error,
-            workspaceId: userMessage.workspaceId,
-            messageId: userMessage.id,
-          },
-          "Facet extraction enqueue failed",
-        );
-      });
   }
 
   private async promoteBootstrapGreeting(
@@ -934,15 +871,14 @@ export class ChatSessionPreparer {
 
   /**
    * Resolve the agent's enabled host-defined context variables for this turn, walking the
-   * scope ladder (session → agent → workspace; customer scope arrives with verified identity).
-   * Best-effort: a missing repository or a read failure degrades to no host variables so the
-   * turn always proceeds (page context still renders).
+   * scope ladder (conversation → session → customer → agent → workspace; customer scope arrives
+   * with verified identity). Best-effort: a missing repository or a read failure degrades to no
+   * host variables so the turn always proceeds (page context still renders).
    */
   private async resolveHostVariables(
     input: PrepareChatSessionInput,
     agent: AgentRecord,
-    effectiveVerifiedCustomerId: string | null = input.verifiedCustomerId ?? null,
-    chatSessionId: string | null = input.chatSessionId ?? input.anonymousSessionId ?? null,
+    keys: Pick<ContextScopeKeys, "conversationId" | "chatSessionId" | "verifiedCustomerId" | "channelPersonKey">,
     revisionContextVariableEnablements: readonly AgentContextVariableEnablement[] | null = null,
   ): Promise<ResolvedVariableInput[]> {
     // A resolver can be backed by a live agent-skill executor. Safe-test turns fail
@@ -951,63 +887,28 @@ export class ChatSessionPreparer {
     if (!this.contextVariableRepository || input.executionMode === "safe_test") {
       return [];
     }
-    const scopes: ContextVariableScope[] = [];
-    if (chatSessionId) {
-      scopes.push({ type: "session", id: chatSessionId });
-    }
-    if (effectiveVerifiedCustomerId) {
-      scopes.push({ type: "customer", id: effectiveVerifiedCustomerId });
-    }
-    scopes.push({ type: "agent", id: agent.id });
-    scopes.push({ type: "workspace", id: input.workspaceId });
+    const scopes = contextScopeLadder({ ...keys, agentId: agent.id, workspaceId: input.workspaceId });
     if (revisionContextVariableEnablements) {
+      // Resolver skills run as the release froze them (`authoredAgentSkills`).
       const resolved = await this.contextVariableRepository.resolveForEnablements(
-        input.workspaceId,
-        agent.id,
-        revisionContextVariableEnablements,
-        scopes,
+        input.workspaceId, agent.id, revisionContextVariableEnablements, scopes, agent.authoredAgentSkills,
       );
-      return input.verifiedIdentity
-        ? [...resolved, {
-            name: "visitor_identity",
-            description: "Verified visitor identity supplied by the host.",
-            value: input.verifiedIdentity,
-            surfacing: "on_reference",
-            sensitive: true,
-            trust: "verified",
-          }]
-        : resolved;
+      return withVisitorIdentity(resolved, input.verifiedIdentity);
     }
     try {
-      const resolved = await this.contextVariableRepository.resolveForAgent(input.workspaceId, agent.id, scopes);
-      if (!input.verifiedIdentity) {
-        return resolved;
-      }
-      // visitor_identity is exposed only on turns where a signed identity token freshly verifies.
-      return [
-        ...resolved,
-        {
-          name: "visitor_identity",
-          description: "Verified visitor identity supplied by the host.",
-          value: input.verifiedIdentity,
-          surfacing: "on_reference",
-          sensitive: true,
-          trust: "verified",
-        },
-      ];
+      return withVisitorIdentity(await this.contextVariableRepository.resolveForAgent(input.workspaceId, agent.id, scopes), input.verifiedIdentity);
     } catch {
-      if (!input.verifiedIdentity) {
-        return [];
-      }
-      return [{
-        name: "visitor_identity",
-        description: "Verified visitor identity supplied by the host.",
-        value: input.verifiedIdentity,
-        surfacing: "on_reference",
-        sensitive: true,
-        trust: "verified",
-      }];
+      return withVisitorIdentity([], input.verifiedIdentity);
     }
+  }
+
+  private hostScopeKeys(input: PrepareChatSessionInput, session: PreparedSession) {
+    return {
+      conversationId: session.conversation.id,
+      channelPersonKey: input.channelPersonKey ?? session.channelPersonKey ?? null,
+      verifiedCustomerId: input.verifiedCustomerId ?? session.conversation.verifiedCustomerId ?? null,
+      chatSessionId: input.chatSessionId ?? input.anonymousSessionId ?? session.conversation.anonymousSessionId ?? null,
+    };
   }
 
   async prepareRetrieval(
@@ -1019,8 +920,7 @@ export class ChatSessionPreparer {
     const variables = hostVariables ?? session.preResolvedHostVariables ?? (await this.resolveHostVariables(
       input,
       session.agent,
-      input.verifiedCustomerId ?? session.conversation.verifiedCustomerId ?? null,
-      input.chatSessionId ?? input.anonymousSessionId ?? session.conversation.anonymousSessionId ?? null,
+      this.hostScopeKeys(input, session),
       session.revisionContextVariableEnablements,
     ));
     const requestFacts = this.resolveVisitorRequestFacts(
@@ -1065,8 +965,7 @@ export class ChatSessionPreparer {
     const variables = hostVariables ?? session.preResolvedHostVariables ?? (await this.resolveHostVariables(
       input,
       session.agent,
-      input.verifiedCustomerId ?? session.conversation.verifiedCustomerId ?? null,
-      input.chatSessionId ?? input.anonymousSessionId ?? session.conversation.anonymousSessionId ?? null,
+      this.hostScopeKeys(input, session),
       session.revisionContextVariableEnablements,
     ));
     const requestFacts = this.resolveVisitorRequestFacts(
@@ -1137,6 +1036,8 @@ export class ChatSessionPreparer {
       },
       responseLanguage: turn.responseLanguage,
       referenceTimeZone: turn.referenceTimeZone,
+      spokenReply: conversation ? repliesAreSpoken(conversation) : false,
+      markdownTables: input.clientContextCapabilities?.["reply.markdown"]?.tables ?? true,
       responseBehaviorEnabled: true,
       agentSkillSettings: agent.skillSettings,
       agenticToolFactories: input.agenticToolFactories,
@@ -1273,24 +1174,10 @@ export class ChatSessionPreparer {
   }
 
   private async ensureConversation(conversationId: string, workspaceId: string, chatSessionId?: string | null) {
-    if (chatSessionId) {
-      const conversation = await this.conversationRepository.findByIdAndAnonymousSession(
-        conversationId,
-        workspaceId,
-        chatSessionId,
-      );
-      if (!conversation) {
-        throw notFound("Conversation not found");
-      }
-      return conversation;
-    }
-
-    const conversation = await this.conversationRepository.findByIdAndWorkspaceId(conversationId, workspaceId);
-
+    const conversation = await findTurnConversation(this.conversationRepository, { conversationId, workspaceId, chatSessionId });
     if (!conversation) {
       throw notFound("Conversation not found");
     }
-
     return conversation;
   }
 

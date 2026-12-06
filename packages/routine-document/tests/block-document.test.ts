@@ -1,9 +1,9 @@
 import fc from 'fast-check'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@radioso/routine-definition', async () => import('../../routine-definition/src/index.ts'))
+vi.mock('@radioso/routine-definition', async () => import('../../routine-definition/src/index.js'))
 
-import { routineDefinitionDraftInputSchema, type RoutineDefinitionDraftAuthoringInput } from '@radioso/routine-definition'
+import { routineDefinitionDraftInputSchema, type RoutineDefinitionDraftAuthoringInput, type RoutineDefinitionDraftEditingAuthoringInput } from '@radioso/routine-definition'
 import {
   draftFromBlockDoc,
   routineToBlockDoc,
@@ -56,7 +56,7 @@ const withDocumentOrdinals = (input: ReturnType<typeof draft>) => ({
 
 describe('routine block document', () => {
   it('projects an empty draft to an empty document and round-trips empty arrays', () => {
-    const input: RoutineDefinitionDraftAuthoringInput = {
+    const input: RoutineDefinitionDraftEditingAuthoringInput = {
       name: 'New routine',
       activation: { triggerDescription: 'Start here', gateRef: null, priority: 0 },
       slots: [],
@@ -69,7 +69,7 @@ describe('routine block document', () => {
       doc: {
         name: 'New routine',
         enabled: true,
-        activation: { triggerDescription: 'Start here', gateRef: null, priority: 0, reentryMode: 'once_per_conversation' },
+        activation: { triggerDescription: 'Start here', gateRef: null, priority: 0, reentryMode: 'once_per_conversation' as const },
         information: [],
         steps: [],
         unreferencedEndings: [],
@@ -80,7 +80,7 @@ describe('routine block document', () => {
   })
 
   it('preserves slots and activation when an authoring draft has no steps', () => {
-    const input: RoutineDefinitionDraftAuthoringInput = {
+    const input: RoutineDefinitionDraftEditingAuthoringInput = {
       name: 'New routine',
       activation: { triggerDescription: 'Start here', gateRef: 'support_gate', priority: 3, reentryMode: 'always' },
       slots: [{ stableSlotId: 'account_id', key: 'account_id', type: 'text', required: true, description: 'Customer account', mutable: false, ordinal: 4 }],
@@ -111,7 +111,7 @@ describe('routine block document', () => {
     const input = {
       name: 'New routine',
       enabled: true,
-      activation: { triggerDescription: '', gateRef: null, priority: 0, reentryMode: 'once_per_conversation' },
+      activation: { triggerDescription: '', gateRef: null, priority: 0, reentryMode: 'once_per_conversation' as const },
       slots: [],
       steps: [{ stableStepId: 'start', kind: 'chat' as const, instruction: '', toolRef: null, actionType: null, captureKey: null, options: [], ordinal: 0, metadata: {} }],
       transitions: [],
@@ -145,7 +145,7 @@ describe('routine block document', () => {
   it('projects a tool step before its tool is selected', () => {
     const input = {
       name: 'New routine',
-      activation: { triggerDescription: 'Start here', gateRef: null, priority: 0, reentryMode: 'once_per_conversation' },
+      activation: { triggerDescription: 'Start here', gateRef: null, priority: 0, reentryMode: 'once_per_conversation' as const },
       slots: [],
       steps: [{ stableStepId: 'select-tool', kind: 'tool' as const, instruction: 'Choose a tool.', toolRef: null, actionType: null, captureKey: null, options: [], ordinal: 0, metadata: {} }],
       transitions: [],
@@ -186,6 +186,24 @@ describe('routine block document', () => {
     expect(restored).toEqual(withDocumentOrdinals(input))
   })
 
+  it('carries a presenting step\'s binding and its item slot through the document and back (#1763)', () => {
+    const base = draft()
+    const input = draft({
+      slots: [...base.slots, { stableSlotId: 'chosen_account', key: 'chosen_account', type: 'item', required: true, description: null, ordinal: 10 }],
+      steps: [...base.steps, {
+        stableStepId: 'choose', kind: 'chat', instruction: 'Show the matching accounts.', toolRef: null, actionType: null, ordinal: 9,
+        metadata: { present: { from: 'collect', selection: 'single', slot: 'chosen_account' } },
+      }],
+    })
+    const { projected, restored } = roundTrip(input)
+
+    const choose = projected.doc.steps.find((step) => step.stableStepId === 'choose')
+    expect(choose?.present).toEqual({ from: 'collect', selection: 'single', slot: 'chosen_account' })
+    expect(choose?.additionalMetadata).toEqual({})
+    expect(projected.doc.information.find((slot) => slot.key === 'chosen_account')?.type).toBe('item')
+    expect(restored).toEqual(withDocumentOrdinals(input))
+  })
+
   it('carries tool exposure through the document and back, and leaves an absent block absent', () => {
     const exposure = { enabled: true, toolName: 'escalate_account', description: 'Escalate an account to a person.' }
     const exposed = roundTrip(draft({ exposure }))
@@ -213,6 +231,27 @@ describe('routine block document', () => {
     expect(restored.terminals.find((terminal) => terminal.stableStepId === 'finished')?.operatorNotice).toEqual(finishedNotice)
     expect(restored.terminals.find((terminal) => terminal.stableStepId === 'human')?.operatorNotice).toEqual(humanNotice)
     expect(roundTrip(draft()).restored.terminals.every((terminal) => !('operatorNotice' in terminal))).toBe(true)
+  })
+
+  it('carries consents through the document and back, and leaves an absent list absent', () => {
+    const consents = [{
+      key: 'account_review',
+      slotKeys: ['account_id'],
+      variants: [{ locale: 'en', body: 'We read your account to review it.', agreeLabel: 'Go ahead', declineLabel: 'Not now' }],
+      onDecline: 'handoff' as const,
+    }]
+    const consented = roundTrip(draft({ consents }))
+    expect(consented.projected.doc.consents).toEqual(consents)
+    expect(consented.restored.consents).toEqual(consents)
+
+    const unconsented = roundTrip(draft())
+    expect(unconsented.projected.doc).not.toHaveProperty('consents')
+    expect(unconsented.restored).not.toHaveProperty('consents')
+  })
+
+  it('opens a routine whose consent is half written', () => {
+    const projected = routineToBlockDoc(draft({ consents: [{ key: '', slotKeys: [], variants: [], onDecline: 'continue' }] }))
+    expect(projected).toMatchObject({ ok: true, doc: { consents: [{ key: '', slotKeys: [] }] } })
   })
 
   it('holds a half-typed tool name mid-edit', () => {

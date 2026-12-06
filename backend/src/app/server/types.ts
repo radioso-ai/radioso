@@ -1,8 +1,10 @@
 import type {
+  ConversationConsents,
   ConversationErasure,
   DataSubjectAccess,
   PrivacySettingsService,
 } from "../../modules/privacy/public.js";
+import type { EventSubscriptionService, WorkspaceEventLog } from "../../modules/workspaceEventLog/public.js";
 import type {
   AgentStarterPromptReader,
   AssistantChatService,
@@ -24,6 +26,7 @@ import type {
   DocumentSearchService,
   DocumentSourceRecrawlService,
   DocumentSourceReprocessService,
+  DocumentViewService,
   WorkspaceIngestionReprocessService,
 } from "../../modules/documents/composition.js";
 import type {
@@ -45,6 +48,7 @@ import type {
 import type { AuthService } from "../../modules/auth/services/authService.js";
 import type { EmailVerificationService } from "../../modules/auth/services/emailVerificationService.js";
 import type { AuthFunnelService } from "../../modules/auth/services/authFunnelService.js";
+import type { SessionSignOutService } from "../../modules/auth/services/sessionSignOutService.js";
 import type { PasswordResetService } from "../../modules/auth/services/passwordResetService.js";
 import type { AccountAccessService } from "../../modules/account/services/accountAccessService.js";
 import type { AgentPublicationReader, AgentRevisionService } from "../../modules/agents/public.js";
@@ -61,12 +65,15 @@ import type { SlackInstallationService } from "../../modules/slack/public.js";
 import type { CustomerEmailConnectionService, CustomerEmailOAuthService, EmailSkillDefinitionService } from "../../modules/customerEmail/public.js";
 import type { WebhookSkillDefinitionService } from "../../modules/webhookSkills/public.js";
 import type { SlackSkillDefinitionService } from "../../modules/slackSkills/public.js";
-import type { ChunkRepositoryPort, DocumentRepositoryPort } from "../../modules/documents/contracts/index.js";
-import type { WorkspaceRepositoryPort } from "../../db/repositories/workspaceRepository.js";
+import type {
+  ChunkRepositoryPort,
+  DocumentRepositoryPort,
+} from "../../modules/documents/contracts/index.js";
+import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
 import type { AccountRepositoryPort } from "../../modules/auth/services/authService.js";
 import type { BootstrapGreetingCacheRepositoryPort } from "../../db/repositories/bootstrapGreetingCacheRepository.js";
 import type { ConversationRepositoryPort } from "../../db/repositories/conversationRepository.js";
-import type { MessageRepositoryPort } from "../../db/repositories/messageRepository.js";
+import type { MessageRepositoryPort } from "../../shared/domain/messageRecord.js";
 import type { ConnectorIngestionPort } from "@radioso/connector-api";
 import type {
   ConnectorManagementPort,
@@ -74,7 +81,8 @@ import type {
   ConnectorSourceDirectory,
 } from "../../modules/connectors/services/public.js";
 import type { EmailChannelWorker } from "../../modules/connectors/plugins/index.js";
-import type { EmailChannelOperatorServices, EmailReviewChecks } from "../composition/emailChannel/index.js";
+import type { EmailChannelOperatorServices, EmailChannelOptions, EmailReviewChecks } from "../composition/emailChannel/index.js";
+import type { OperatorMcpClientMetadataSnapshot } from "../../modules/operatorMcpAuthorization/public.js";
 import type { Database } from "../../shared/infra/database.js";
 import type { Env } from "../config/env.js";
 import type { VisitorGeoResolver } from "../../shared/domain/visitorGeoResolver.js";
@@ -89,9 +97,11 @@ import type {
   VoiceVendorConversationReportPort,
   VoiceRecordingsLeftAtVendorReader,
 } from "../../modules/voiceChannel/public.js";
+import type { ChatModelImageReading, VisitorImageAvailability, VisitorImageService } from "../../modules/visitorImages/public.js";
 import type { AbuseControlService } from "../../modules/security/services/abuseControlService.js";
 import type { WorkspaceProviderCredentialsService } from "../../modules/security/credentials/services/workspaceProviderCredentialsService.js";
 import type { WebhookDestinationPublicAdapter } from "../../modules/webhooks/public.js";
+import type { ApiConnectionService } from "../../modules/apiRequestSkills/public.js";
 import type { WorkspaceLlmCapabilitySettingsService } from "../../modules/settings/composition.js";
 import type { ProductAnalyticsPort } from "../../shared/analytics/productAnalyticsService.js";
 import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
@@ -103,6 +113,7 @@ import type { UsageLimitPolicy } from "../../shared/domain/usageLimitPolicy.js";
 import type { UsageEventRecorder } from "../../shared/domain/usageEventRecorder.js";
 import type {
   ApplicationAccountAdministratorDirectoryPort,
+  ApplicationModule,
   ApplicationModuleCoordinator,
   ApplicationNoticeMailPort,
   ApplicationPeriodicTaskHandle,
@@ -122,22 +133,30 @@ import type { SkillCapabilityRegistry } from "../../modules/skills/public.js";
 import type { AgentService, AgentSurfaceExtensionRegistry, AuthoredDirectiveService, DirectiveAuthorService } from "../../modules/agents/public.js";
 import type { AgentToolCatalogPort, RoutineDefinitionService, RoutineDraftAssistService } from "../../modules/routines/public.js";
 import type { AgentPublicProfilePort } from "../../modules/agentDiscovery/public.js";
+import type { StarterPackApplyService, StarterPackDraftService } from "../../modules/agentStarterPack/public.js";
+import type { ChatReadiness } from "../../shared/infra/llm/chatReadiness.js";
 import type { AgentRepositoryPort } from "../../db/repositories/agentRepository.js";
 import type {
   ContextVariableResolutionReaderPort,
   ContextVariableService,
+  ConversationAttributeEdits,
 } from "../../modules/context-variables/public.js";
 import type { IdentityNonceRepositoryPort } from "../../db/repositories/identityNonceRepository.js";
 import type { EmailSkillActivityRepositoryPort } from "../../db/repositories/emailSkillActivityRepository.js";
-import type { DocumentSourceRepositoryPort } from "../../db/repositories/documentSourceRepository.js";
+import type { DocumentSourceRepositoryPort } from "../../modules/documents/contracts/documentSources.js";
 import type { WebsiteCrawlerProvider } from "../../modules/websiteCrawler/provider.js";
 import type { WebsiteCrawlJobService } from "../../modules/websiteCrawler/jobService.js";
+import type { WebsiteRecrawlComposition } from "../composition/websiteRecrawl.js";
 import type { WebsiteCrawlWorker } from "../../modules/websiteCrawler/worker.js";
 import type { AgentWizardService } from "../../modules/agentWizard/service.js";
 import type { ModelInferencePipeline } from "../../shared/infra/llm/modelInferencePipeline.js";
 import type { LlmCapabilityResolver } from "../../shared/infra/llm/capabilityResolver.js";
 import type { EmailService } from "../../modules/mail/public.js";
-import type { NotificationRecipientPolicyPort, NotificationSuppressionStore } from "../../modules/operatorNotifications/public.js";
+import type {
+  NotificationDeliveryReaderPort,
+  NotificationRecipientPolicyPort,
+  NotificationSuppressionStore,
+} from "../../modules/operatorNotifications/public.js";
 import type {
   EvalCaseService,
   EvalMessageCaseService,
@@ -158,13 +177,13 @@ import type {
   EmbeddingBindingResolverPort,
   EmbeddingCoverageReadPort,
 } from "../../modules/embeddingProfiles/public.js";
-import type { OperatorCopilotService } from "../../modules/operatorCopilot/public.js";
+import type { CopilotContextContributor, CopilotEmptyStateService, OperatorCopilotService } from "../../modules/operatorCopilot/public.js";
 import type { OperatorMcpApplicationService } from "../../modules/operatorCopilot/public.js";
 import type { CopilotRepositoryPort } from "../../modules/operatorCopilot/public.js";
 import type { CopilotRetentionWorker } from "../../modules/operatorCopilot/public.js";
 import type { TtlRetentionWorker } from "../../shared/domain/ttlRetentionWorker.js";
 import type { PeriodicTaskRunner } from "../composition/periodicTaskRunner.js";
-import type { CopilotToolDescriptor, CopilotWorkspaceRouteKeyResolver } from "../../modules/operatorCopilot/public.js";
+import type { CopilotProposalTargetTypeSet, CopilotToolDescriptor, CopilotWorkspaceRouteKeyResolver } from "../../modules/operatorCopilot/public.js";
 import type { AgenticCapabilityRunner } from "../../shared/agent-runtime/index.js";
 import type { QualityTurnsService } from "../../modules/quality/composition.js";
 import type { AudiencePulsePort } from "../../modules/audiencePulse/composition.js";
@@ -181,6 +200,7 @@ import type {
 import type { MachineAccessSecurityObserver } from "../../modules/machineAccess/public.js";
 import type { ApiPrincipalRouteInventory } from "../http/apiPrincipalRoutePolicy.js";
 import type { RequestSourceDigestPort } from "../http/middleware/requestSource.js";
+import type { ReplyImageObjectLookup } from "../http/routes/replyImageAddress.js";
 import type { AgentConverseSessionMappingPort } from "../../modules/settings/contracts/agentConverseSession.js";
 import type {
   OperatorMcpAuthorizationService,
@@ -191,6 +211,15 @@ import type { PersistedOperatorMcpClient } from "../../modules/operatorMcpAuthor
 import type { TestExecutionService } from "../../modules/test-execution/testExecution.js";
 import type { ConversationLinkResolver } from "../../shared/domain/conversationLinkResolver.js";
 import type { RevisionEvalRunService } from "../../modules/eval/services/revisionEvalRun.js";
+
+/** How `buildDependencies` is varied by the harnesses and entry points that assemble the app. */
+export interface BuildDependenciesOptions {
+  modules?: ApplicationModule[];
+  realtimePublisherComposition?: RealtimePublisherComposition;
+  operatorMcpPreregisteredClients?: ReadonlyMap<string, OperatorMcpClientMetadataSnapshot>;
+  /** Test and harness overrides of the email channel's fixed timings, limits and local spool. */
+  emailChannel?: EmailChannelOptions;
+}
 
 export interface AppDependencies {
   env: Env;
@@ -221,6 +250,7 @@ export interface AppDependencies {
   passwordResetService: PasswordResetService;
   emailVerificationService: EmailVerificationService;
   authFunnelService: AuthFunnelService;
+  sessionSignOutService: SessionSignOutService;
   accountAccessService: AccountAccessService;
   accountInvitationService: AccountInvitationService;
   apiPrincipalAuthenticator: ApiPrincipalAuthenticator;
@@ -261,8 +291,11 @@ export interface AppDependencies {
   mcpConnectionService: McpConnectionService;
   externalSkillDefinitionService: ExternalSkillDefinitionService;
   webhookDestinations: WebhookDestinationPublicAdapter;
+  apiConnections: ApiConnectionService;
   workspaceLlmCapabilitySettingsService: WorkspaceLlmCapabilitySettingsService;
   llmCapabilityResolver: LlmCapabilityResolver;
+  /** Whether the workspace's chat pipeline resolves; what Ray's availability and `llmConfigured` report. */
+  chatReadiness: ChatReadiness;
   auditService: AuditService;
   mailService: EmailService;
   /** Branded-notice sending and the owner+admin directory. Built once in `dependencies.ts` and
@@ -300,14 +333,24 @@ export interface AppDependencies {
   facetExtractionWorkspaceDrain?: FacetExtractionWorkspaceDrainService;
   websiteCrawlerProvider?: WebsiteCrawlerProvider;
   websiteCrawlJobService: WebsiteCrawlJobService;
+  /** A website source's recrawl cadence and the operator's decision on pages a crawl held. */
+  websiteRecrawl: Pick<WebsiteRecrawlComposition, "scheduleService" | "heldPagesService">;
   websiteCrawlWorker: WebsiteCrawlWorker;
   websiteCrawlJobConsumer?: JobConsumerPort;
   documentDeletionService: DocumentDeletionService;
   documentStorage: DocumentStoragePort;
+  /** A document's uploaded file and its text as the agent reads it, for the detail's views. */
+  documentViewService: DocumentViewService;
+  /** Finds the stored copy of a reply block's image for the public image route. */
+  replyImageObjectLookup: ReplyImageObjectLookup;
   chatService: ChatService;
   approvalDecisionService: ApprovalDecisionService;
   closeApprovalResumeEffectJournal(): Promise<void>;
   closeAbuseControlRepository?(): Promise<void>;
+  /** Cross-instance chat turn coordination; its shutdown stops lease renewal and stops listening for other instances' turns. */
+  conversationTurnCoordination: { shutdown(): Promise<void> };
+  /** The process's one LISTEN session, shared by turn coordination and the public conversation event bus. */
+  notificationListener: { close(): Promise<void> };
   /** Who handles a human-owned conversation: take over, reply, transfer, hand back. */
   conversationOwnershipService: ConversationOwnershipService;
   /** Records a customer message without running a turn; connectors reach it through their chat port. */
@@ -387,12 +430,22 @@ export interface AppDependencies {
   voiceRecordings: VoiceVendorConversationReportPort & VoiceRecordingAvailabilityPort & VoiceRecordingPlaybackPort;
   /** The organization's own list of call recordings its deletions left at the vendor for good. */
   voiceRecordingsLeftAtVendor: VoiceRecordingsLeftAtVendorReader;
+  /** Photos visitors and API callers attach to a message: upload, the reading, and serving them back. */
+  visitorImages: VisitorImageService;
+  /** Whether an agent takes photos now: the public session tells the chat, and an upload checks. */
+  visitorImageAvailability: VisitorImageAvailability;
+  /** Whether an agent's chat model reads images, for the settings read and the public chat's `acceptsImages`. */
+  chatModelImageReading: ChatModelImageReading;
   /** The vendor agent Radioso creates and maintains for an agent's voice channel; the Voice card's Connect. */
   voiceRuntimeConnections: VoiceRuntimeConnectionPort;
 
   assistantHistoryService: AssistantHistoryService;
   /** Permanent erasure of a conversation, or of a visitor and their conversations. */
   conversationErasure: ConversationErasure;
+  /** A conversation's routine consent records, and an operator's withdrawal of one on the visitor's request. */
+  conversationConsents: ConversationConsents;
+  /** A teammate's sets and resets of a conversation's attributes, from the Inbox, Ray and operator MCP. */
+  conversationAttributeEdits: ConversationAttributeEdits;
   /** How long the workspace keeps conversations; the retention sweep enforces it. */
   privacySettingsService: PrivacySettingsService;
   /** The zone the workspace reads "today" in when a visitor's client reports none. */
@@ -415,6 +468,12 @@ export interface AppDependencies {
   agentSkillsService: AgentSkillsService;
   /** Where routine ending notices go; names recipient emails, so it serves workspace sessions only. */
   operatorNoticeDestinations: Pick<OperatorNoticeDestinationsReader, "read">;
+  /** What happened to each address of each notice; names recipient emails, so it serves workspace sessions only. */
+  notificationDeliveries: NotificationDeliveryReaderPort;
+  /** The workspace event log (#1851): business events listed by a commit-safe cursor. */
+  workspaceEventLog: Pick<WorkspaceEventLog, "list">;
+  /** Event subscriptions (#1852): URLs the log's events are pushed to, created and removed by their clients. */
+  workspaceEventSubscriptions: Pick<EventSubscriptionService, "create" | "list" | "get" | "delete">;
   notificationRecipientPolicy: NotificationRecipientPolicyPort;
   notificationRecipientSuppressions: NotificationSuppressionStore;
   agentService: AgentService;
@@ -428,6 +487,8 @@ export interface AppDependencies {
   routineDefinitionService: RoutineDefinitionService;
   routineDraftAssistService: RoutineDraftAssistService;
   directiveAuthorService: DirectiveAuthorService;
+  starterPackDraftService: StarterPackDraftService;
+  starterPackApplyService: StarterPackApplyService;
   agentSurfaceExtensions: AgentSurfaceExtensionRegistry;
   workspaceRepository: WorkspaceRepositoryPort;
   agentRepository: AgentRepositoryPort;
@@ -448,12 +509,17 @@ export interface AppDependencies {
   chatInferencePipeline: ModelInferencePipeline;
   agentWizardService: AgentWizardService;
   operatorCopilotService: OperatorCopilotService;
+  /** Published beside the copilot prompt so the eval suite observes the same context a turn is given. */
+  copilotContextContributors: ReadonlyArray<CopilotContextContributor>;
+  copilotEmptyStateService: CopilotEmptyStateService;
   /**
    * The three pieces the copilot turn is assembled from, published alongside the service so the
    * behavioural eval suite can drive a real turn through the same catalog, prompt, and runner
    * rather than assembling a parallel copilot that nobody talks to.
    */
   copilotToolCatalog: ReadonlyArray<CopilotToolDescriptor>;
+  /** The Ray proposal target types this deployment stores, reads, and applies: first-party and contributed. */
+  copilotProposalTargetTypes: CopilotProposalTargetTypeSet;
   copilotCapabilityRunner: AgenticCapabilityRunner;
   copilotPrompt: string;
   copilotWorkspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResolver;

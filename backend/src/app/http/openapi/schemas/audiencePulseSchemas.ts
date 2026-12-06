@@ -5,6 +5,10 @@ import {
   AUDIENCE_PULSE_ANSWER_STATUSES,
   AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS,
   audiencePulseEvidenceAnchorRequestSchema,
+  audiencePulseTopicDraftRequestSchema,
+  audiencePulseTopicParamsSchema,
+  audiencePulseTopicQuestionsParamsSchema,
+  audiencePulseTopicQuestionsQuerySchema,
 } from "../../../../modules/audiencePulse/contracts.js";
 import type { OpenApiSchemaCatalog } from "../openApiRegistry.js";
 
@@ -60,11 +64,35 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
     reference: z.string(),
     conversationId: z.string().uuid(),
     messageId: z.string().uuid(),
-    question: z.string().max(AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS),
+    question: z.string().max(AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS).openapi({
+      description: "The words the visitor typed. For a message with photos, never the readings of them; empty when they sent photos alone.",
+    }),
+    questionPhotoCount: z.number().int().min(0).openapi({ description: "The photos the question's message carried; 0 when it carried none." }),
     occurrenceCount: z.number().int().min(1),
     answerCoverage: AnswerCoverageSchema.optional(),
     // Absent only for an example from a report saved before answer coverage was recorded.
     answerStatus: AudiencePulseAnswerStatusSchema.optional(),
+  }));
+  const AudiencePulseTopicQuestionSchema = registry.register("AudiencePulseTopicQuestion", z.object({
+    conversationId: z.string().uuid(),
+    messageId: z.string().uuid(),
+    question: z.string().max(AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS).openapi({
+      description: "The words the visitor typed. For a message with photos, never the readings of them; empty when they sent photos alone.",
+    }),
+    questionPhotoCount: z.number().int().min(0).openapi({ description: "The photos the question's message carried; 0 when it carried none." }),
+    askedAt: z.string().datetime(),
+    answerStatus: AudiencePulseAnswerStatusSchema,
+  }));
+  const AudiencePulseTopicQuestionPageSchema = registry.register("AudiencePulseTopicQuestionPage", z.object({
+    questions: z.array(AudiencePulseTopicQuestionSchema).openapi({
+      description: "The topic's questions on this page, the newest first. A question its conversation no longer shows to a report is left out, so a page can hold fewer than `limit`, or none.",
+    }),
+    total: z.number().int().min(0).openapi({
+      description: "The topic's members in the census run the saved report renders. A deleted question leaves the topic; one left out of a page still counts.",
+    }),
+    nextOffset: z.union([z.number().int().min(0), z.null()]).openapi({
+      description: "The `offset` of the next page, past every member this page covered; null after the last member.",
+    }),
   }));
   const AudiencePulseEvidenceAnchorRequestSchema = registry.register(
     "AudiencePulseEvidenceAnchorRequest",
@@ -74,7 +102,10 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
     messageId: z.string().uuid(),
     role: z.literal("user"),
     source: z.literal("customer"),
-    content: z.string().max(AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS),
+    content: z.string().max(AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS).openapi({
+      description: "The words the visitor typed. For a message with photos, never the readings of them; empty when they sent photos alone.",
+    }),
+    photoCount: z.number().int().min(0).openapi({ description: "The photos the message carried; 0 when it carried none." }),
     createdAt: z.string().datetime(),
   }));
   const AudiencePulseEvidenceAnchorNextAssistantSchema = registry.register("AudiencePulseEvidenceAnchorNextAssistant", z.object({
@@ -108,11 +139,59 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
     answers: AudiencePulseAnswerSummarySchema,
     evidence: z.array(AudiencePulseEvidenceSchema),
   }));
+  const AudiencePulseTopicDraftSchema = registry.register("AudiencePulseTopicDraft", z.object({
+    documentId: z.string().uuid(),
+    createdAt: z.string().datetime(),
+  }).openapi({ description: "A document drafted from the topic. It disappears with the document." }));
   const AudiencePulseContentGapSchema = registry.register("AudiencePulseContentGap", z.object({
     themeId: z.string(),
     eligibleEvidenceCount: z.number().int().min(0),
     distinctConversationCount: z.number().int().min(0),
+    dismissedAt: z.union([z.string().datetime(), z.null()]).openapi({
+      description: "When an operator marked the topic \"not for us\", read at request time. A dismissal changes no count; null while the topic is in the queue.",
+    }),
+    latestDraft: z.union([AudiencePulseTopicDraftSchema, z.null()]).openapi({
+      description: "The newest document drafted from the topic that still exists, read at request time.",
+    }),
   }));
+  const AudiencePulseAnswerTallySchema = registry.register("AudiencePulseAnswerTally", z.object({
+    questionCount: z.number().int().min(0),
+    answers: AudiencePulseAnswerSummarySchema,
+    contentGapEligibleCount: z.number().int().min(0),
+  }));
+  const AudiencePulseReportTotalsSchema = registry.register("AudiencePulseReportTotals", z.object({
+    questionCount: z.number().int().min(0).openapi({ description: "Every eligible question in the period; equals coverage.populationSize." }),
+    conversationCount: z.number().int().min(0).openapi({ description: "Distinct conversations with at least one eligible question." }),
+    answers: AudiencePulseAnswerSummarySchema,
+    contentGapEligibleCount: z.number().int().min(0).openapi({ description: "Questions with no answer in the workspace's content." }),
+    unclassified: AudiencePulseAnswerTallySchema.openapi({
+      description: "The questions no topic claimed. With every topic's own counts, they make up the totals.",
+    }),
+  }));
+  const periodTotals = {
+    questionCount: z.number().int().min(0),
+    conversationCount: z.number().int().min(0),
+    answeredCount: z.number().int().min(0),
+    contentGapEligibleCount: z.number().int().min(0),
+  };
+  const AudiencePulseDailyVolumeSchema = registry.register("AudiencePulseDailyVolume", z.object({
+    day: z.string().date().openapi({ description: "A UTC calendar day." }),
+    ...periodTotals,
+  }));
+  const AudiencePulsePreviousPeriodSchema = registry.register("AudiencePulsePreviousPeriod", z.object({
+    period: z.object({ start: z.string().datetime(), end: z.string().datetime() }),
+    ...periodTotals,
+  }).openapi({ description: "The 30 days immediately before the report's period, counted by the same rule." }));
+  const AudiencePulseChannelVolumeSchema = registry.register("AudiencePulseChannelVolume", z.object({
+    channel: z.union([z.string(), z.null()]).openapi({ description: "The conversation's source channel; null when it records none." }),
+    questionCount: z.number().int().min(0),
+    answeredCount: z.number().int().min(0),
+    contentGapEligibleCount: z.number().int().min(0),
+  }));
+  const AudiencePulseTopicDraftLinkRequestSchema = registry.register(
+    "AudiencePulseTopicDraftLinkRequest",
+    audiencePulseTopicDraftRequestSchema,
+  );
   const AudiencePulseDissolvedTopicSchema = registry.register("AudiencePulseDissolvedTopic", z.object({
     id: z.string(),
     title: z.string(),
@@ -142,6 +221,20 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
     contentGaps: z.array(AudiencePulseContentGapSchema),
     recommendations: z.array(AudiencePulseRecommendationSchema),
     caveats: z.array(z.string()),
+    // Absent from a report saved before they existed.
+    totals: AudiencePulseReportTotalsSchema.optional(),
+    dailyVolume: z.array(AudiencePulseDailyVolumeSchema).optional().openapi({
+      description: "One entry per UTC day the period touches, zero-filled and ascending.",
+    }),
+    previousPeriod: z.union([AudiencePulsePreviousPeriodSchema, z.null()]).optional().openapi({
+      description: "Null when the 30 days before the period had no eligible question.",
+    }),
+    channels: z.array(AudiencePulseChannelVolumeSchema).optional().openapi({
+      description: "By the conversation's source channel, the largest first.",
+    }),
+    previousGeneratedAt: z.union([z.string().datetime(), z.null()]).optional().openapi({
+      description: "generatedAt of the earlier report each topic's previousMemberCount and previousShare come from.",
+    }),
   }));
   const AudiencePulseReadResponseSchema = registry.register("AudiencePulseReadResponse", z.union([
     z.object({ kind: z.literal("not_generated") }),
@@ -167,4 +260,9 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
   schemas.AudiencePulseRefreshStatusResponseSchema = AudiencePulseRefreshStatusResponseSchema;
   schemas.AudiencePulseEvidenceAnchorRequestSchema = AudiencePulseEvidenceAnchorRequestSchema;
   schemas.AudiencePulseEvidenceAnchorResponseSchema = AudiencePulseEvidenceAnchorResponseSchema;
+  schemas.AudiencePulseTopicDraftLinkRequestSchema = AudiencePulseTopicDraftLinkRequestSchema;
+  schemas.audiencePulseTopicParamsSchema = audiencePulseTopicParamsSchema;
+  schemas.AudiencePulseTopicQuestionPageSchema = AudiencePulseTopicQuestionPageSchema;
+  schemas.audiencePulseTopicQuestionsParamsSchema = audiencePulseTopicQuestionsParamsSchema;
+  schemas.audiencePulseTopicQuestionsQuerySchema = audiencePulseTopicQuestionsQuerySchema;
 };

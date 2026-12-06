@@ -4,7 +4,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { applyConfirmationKind, buildCopilotProposalDiff, CopilotProposalCard, targetReference } from '@/components/dashboard/copilot-proposal-card'
+import { applyConfirmationKind, CopilotProposalCard, targetReference } from '@/components/dashboard/copilot-proposal-card'
+import { buildCopilotProposalDiff } from '@/lib/copilot-proposal-diff'
 import { AGENT_DRAFT_SAVED_EVENT, AGENT_GREETING_CHANGED_EVENT } from '@/lib/agent-draft-save-port'
 import { copilotApi, type CopilotProposalApplyResult, type CopilotProposalDetail, type CopilotProposalSummary } from '@/lib/api-copilot'
 
@@ -141,6 +142,48 @@ describe('CopilotProposalCard', () => {
 
     expect(container.textContent).toContain('could not be queued for ingestion')
     expect(container.textContent).toContain('start the crawl from Knowledge')
+  })
+
+  describe('a proposal an extension contributed', () => {
+    const bare: CopilotProposalSummary = {
+      id: 'proposal-alert',
+      targetType: 'alert_threshold',
+      targetLabel: 'Alert at 500 answers',
+      summary: 'Alert the workspace once it uses 500 answers this month.',
+      status: 'applied',
+    }
+    const contributed: CopilotProposalSummary = {
+      ...bare,
+      presentation: { label: 'usage alerts', dashboardPath: '/settings?settingsTab=usage' },
+    }
+    const openLink = (label: string) => Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes(label))
+
+    it('opens the dashboard page its presentation names once applied', () => {
+      const onOpenDashboardPath = vi.fn()
+      const onOpenEntity = vi.fn()
+      act(() => root.render(<CopilotProposalCard proposal={contributed} canApply onOpenEntity={onOpenEntity} onOpenDashboardPath={onOpenDashboardPath} />))
+
+      act(() => {
+        openLink('Open usage alerts')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+
+      expect(onOpenDashboardPath).toHaveBeenCalledWith('/settings?settingsTab=usage')
+      expect(onOpenEntity).not.toHaveBeenCalled()
+    })
+
+    it('offers no link before it is applied', () => {
+      act(() => root.render(<CopilotProposalCard proposal={{ ...contributed, status: 'pending' }} canApply onOpenEntity={vi.fn()} onOpenDashboardPath={vi.fn()} />))
+
+      expect(openLink('Open usage alerts')).toBeUndefined()
+    })
+
+    it('borrows no first-party link when it carries no presentation', () => {
+      const detail = { targetRef: { directiveId: 'directive-1', agentId: 'agent-1' } } as CopilotProposalDetail
+
+      expect(targetReference(bare, detail, { directiveId: 'directive-1' }, 'agent-1')).toBeNull()
+      act(() => root.render(<CopilotProposalCard proposal={bare} canApply onOpenEntity={vi.fn()} onOpenDashboardPath={vi.fn()} />))
+      expect(openLink('Open')).toBeUndefined()
+    })
   })
 
   it('stays quiet on an applied proposal that finished cleanly', () => {
@@ -418,6 +461,13 @@ describe('CopilotProposalCard', () => {
     it('stays quiet for a proposal to something other than the greeting', async () => {
       await apply({ id: 'proposal-directive', targetType: 'directive', targetLabel: 'Refund policy', summary: 'Add a rule', status: 'pending' }, { status: 'applied', appliedRef: { agentId: 'agent-1', directiveId: 'directive-1' } })
 
+      expect(announced).toEqual([])
+    })
+
+    it('tells the revision header and Test Chat the draft moved when Ray\'s skill change is applied', async () => {
+      await apply({ id: 'proposal-skill', targetType: 'agent_skill', targetLabel: 'lookup_order', summary: 'Turn on lookup_order', status: 'pending' }, { status: 'applied', appliedRef: { agentId: 'agent-1', skillId: 'skill-1' } })
+
+      expect(draftSaved).toEqual(['agent-1'])
       expect(announced).toEqual([])
     })
   })

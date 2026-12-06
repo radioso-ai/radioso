@@ -5,6 +5,8 @@ import type {
   ModelUsageEvent,
   UsageEventRecorder,
 } from "../../domain/usageEventRecorder.js";
+import { classifyDatabaseConnectionFailure } from "../databaseConnectionFailure.js";
+import { pgErrorMeta } from "../kysely/sqlHelpers.js";
 import type { Db } from "../kysely/types.js";
 import type { AppLogger } from "../../observability/logger.js";
 
@@ -26,6 +28,21 @@ const resolveAccountId = async (
   return workspace?.account_id ?? null;
 };
 
+/** Resolves the account like `resolveAccountId`, warning before it rethrows since callers swallow. */
+const resolveAccountIdOrWarn = async (
+  db: Db,
+  logger: Pick<AppLogger, "warn"> | undefined,
+  event: { accountId?: string | null; workspaceId: string; surface?: string; operation?: string },
+): Promise<string | null> => {
+  try {
+    return await resolveAccountId(db, event);
+  } catch (error) {
+    warnUnrecorded(logger, error, event);
+    throw error;
+  }
+};
+
+const CONVERSATION_LINK_CONSTRAINT = "usage_events_conversation_id_fkey";
 const MESSAGE_LINK_CONSTRAINT = "usage_events_message_id_fkey";
 const COPILOT_CONVERSATION_LINK_CONSTRAINT = "usage_events_copilot_conversation_id_fkey";
 const COPILOT_MESSAGE_LINK_CONSTRAINT = "usage_events_copilot_message_id_fkey";
@@ -38,7 +55,28 @@ const violatesLinkConstraint = (error: unknown, constraint: string): boolean =>
   && (error as { code?: unknown }).code === "23503"
   && (error as { constraint?: unknown }).constraint === constraint;
 
+/**
+ * Callers record usage best-effort and swallow a rejection, so an event the ledger refuses would
+ * otherwise vanish without a trace. Names the failure class and where it came from; never the event
+ * itself, its ids, or any content.
+ */
+const warnUnrecorded = (
+  logger: Pick<AppLogger, "warn"> | undefined,
+  error: unknown,
+  event: { workspaceId: string; surface?: string; operation?: string },
+): void => {
+  const { code, constraint } = pgErrorMeta(error);
+  const failure = classifyDatabaseConnectionFailure(error);
+  // `error.name` and a bounded connection reason, never the error itself: a pg `detail` carries key values.
+  const connection = failure ? (failure.kind === "unavailable" ? failure.reason : failure.kind) : undefined;
+  logger?.warn(
+    { code, constraint, errorName: error instanceof Error ? error.name : undefined, connection, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation },
+    "Usage event could not be recorded",
+  );
+};
+
 interface UsageEventLinks {
+  readonly conversationId: string | null;
   readonly messageId: string | null;
   readonly copilotConversationId: string | null;
   readonly copilotMessageId: string | null;
@@ -48,7 +86,7 @@ interface UsageEventLinks {
 
 /** One per constraint this ledger's optional links can hit, plus one final attempt with every
  * matching link cleared -- never more retries than there are constraints to clear. */
-const MAX_LINK_FALLBACK_ATTEMPTS = 5;
+const MAX_LINK_FALLBACK_ATTEMPTS = 6;
 
 /**
  * Inserts with the event's optional links, dropping whichever one a foreign key rejects and
@@ -62,36 +100,46 @@ const MAX_LINK_FALLBACK_ATTEMPTS = 5;
  * row that, if it still exists, no longer means anything without the conversation around it.
  * A document can be deleted while a call made for it -- embedding or metadata extraction -- is
  * still recording (the document link, cleared with the revision it qualifies).
+ * A Test Chat side is the third: its conversation and messages live in the test-execution store,
+ * so every call it makes names a conversation and message that `conversations` and `messages` never
+ * held, and the conversation link is dropped (with the message's) the same way.
  * Either way: the spend is the record, the link is context.
  */
 const withLinkFallback = async <T>(
   links: UsageEventLinks,
   insert: (links: UsageEventLinks) => Promise<T>,
   logger: Pick<AppLogger, "warn"> | undefined,
+  event: { workspaceId: string; surface?: string; operation?: string },
   attempt = 1,
 ): Promise<T> => {
   try {
     return await insert(links);
   } catch (error) {
     if (attempt >= MAX_LINK_FALLBACK_ATTEMPTS) {
+      warnUnrecorded(logger, error, event);
       throw error;
     }
+    if (links.conversationId && violatesLinkConstraint(error, CONVERSATION_LINK_CONSTRAINT)) {
+      logger?.warn({ constraint: CONVERSATION_LINK_CONSTRAINT, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation }, "Usage event link dropped after its foreign key rejected it");
+      return withLinkFallback({ ...links, conversationId: null, messageId: null }, insert, logger, event, attempt + 1);
+    }
     if (links.messageId && violatesLinkConstraint(error, MESSAGE_LINK_CONSTRAINT)) {
-      logger?.warn({ constraint: MESSAGE_LINK_CONSTRAINT }, "Usage event link dropped after its foreign key rejected it");
-      return withLinkFallback({ ...links, messageId: null }, insert, logger, attempt + 1);
+      logger?.warn({ constraint: MESSAGE_LINK_CONSTRAINT, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation }, "Usage event link dropped after its foreign key rejected it");
+      return withLinkFallback({ ...links, messageId: null }, insert, logger, event, attempt + 1);
     }
     if (links.copilotConversationId && violatesLinkConstraint(error, COPILOT_CONVERSATION_LINK_CONSTRAINT)) {
-      logger?.warn({ constraint: COPILOT_CONVERSATION_LINK_CONSTRAINT }, "Usage event link dropped after its foreign key rejected it");
-      return withLinkFallback({ ...links, copilotConversationId: null, copilotMessageId: null }, insert, logger, attempt + 1);
+      logger?.warn({ constraint: COPILOT_CONVERSATION_LINK_CONSTRAINT, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation }, "Usage event link dropped after its foreign key rejected it");
+      return withLinkFallback({ ...links, copilotConversationId: null, copilotMessageId: null }, insert, logger, event, attempt + 1);
     }
     if (links.copilotMessageId && violatesLinkConstraint(error, COPILOT_MESSAGE_LINK_CONSTRAINT)) {
-      logger?.warn({ constraint: COPILOT_MESSAGE_LINK_CONSTRAINT }, "Usage event link dropped after its foreign key rejected it");
-      return withLinkFallback({ ...links, copilotMessageId: null }, insert, logger, attempt + 1);
+      logger?.warn({ constraint: COPILOT_MESSAGE_LINK_CONSTRAINT, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation }, "Usage event link dropped after its foreign key rejected it");
+      return withLinkFallback({ ...links, copilotMessageId: null }, insert, logger, event, attempt + 1);
     }
     if (links.documentId && violatesLinkConstraint(error, DOCUMENT_LINK_CONSTRAINT)) {
-      logger?.warn({ constraint: DOCUMENT_LINK_CONSTRAINT }, "Usage event link dropped after its foreign key rejected it");
-      return withLinkFallback({ ...links, documentId: null, documentRevision: null }, insert, logger, attempt + 1);
+      logger?.warn({ constraint: DOCUMENT_LINK_CONSTRAINT, workspaceId: event.workspaceId, surface: event.surface, operation: event.operation }, "Usage event link dropped after its foreign key rejected it");
+      return withLinkFallback({ ...links, documentId: null, documentRevision: null }, insert, logger, event, attempt + 1);
     }
+    warnUnrecorded(logger, error, event);
     throw error;
   }
 };
@@ -114,16 +162,14 @@ export class DurableUsageEventRecorder implements UsageEventRecorder {
   ) {}
 
   async recordEmbedding(event: EmbeddingUsageEvent): Promise<void> {
-    const accountId = await resolveAccountId(this.db, {
-      accountId: event.accountId,
-      workspaceId: event.workspaceId,
-    });
+    const accountId = await resolveAccountIdOrWarn(this.db, this.logger, event);
     const occurredAt = event.occurredAt ?? new Date();
     const totalTokens = (event.inputTokens ?? 0) + (event.outputTokens ?? 0);
     const eventId = randomUUID();
 
     const inserted = await withLinkFallback(
       {
+        conversationId: event.conversationId ?? null,
         messageId: event.messageId ?? null,
         copilotConversationId: event.copilotConversationId ?? null,
         copilotMessageId: event.copilotMessageId ?? null,
@@ -142,7 +188,7 @@ export class DurableUsageEventRecorder implements UsageEventRecorder {
           source_id: event.sourceId ?? null,
           document_id: links.documentId,
           document_revision: links.documentRevision,
-          conversation_id: event.conversationId ?? null,
+          conversation_id: links.conversationId,
           message_id: links.messageId,
           copilot_conversation_id: links.copilotConversationId,
           copilot_message_id: links.copilotMessageId,
@@ -192,6 +238,7 @@ export class DurableUsageEventRecorder implements UsageEventRecorder {
       return true;
     }),
       this.logger,
+      event,
     );
 
     if (inserted && accountId && event.status === "succeeded") {
@@ -236,16 +283,14 @@ export class DurableUsageEventRecorder implements UsageEventRecorder {
   }
 
   async recordModelCall(event: ModelUsageEvent): Promise<void> {
-    const accountId = await resolveAccountId(this.db, {
-      accountId: event.accountId,
-      workspaceId: event.workspaceId,
-    });
+    const accountId = await resolveAccountIdOrWarn(this.db, this.logger, event);
     const occurredAt = event.occurredAt ?? new Date();
     const totalTokens = event.totalTokens ?? ((event.inputTokens ?? 0) + (event.outputTokens ?? 0));
     const eventId = randomUUID();
 
     const inserted = await withLinkFallback(
       {
+        conversationId: event.conversationId ?? null,
         messageId: event.messageId ?? null,
         copilotConversationId: event.copilotConversationId ?? null,
         copilotMessageId: event.copilotMessageId ?? null,
@@ -263,7 +308,7 @@ export class DurableUsageEventRecorder implements UsageEventRecorder {
           agent_id: event.agentId ?? null,
           document_id: links.documentId,
           document_revision: links.documentRevision,
-          conversation_id: event.conversationId ?? null,
+          conversation_id: links.conversationId,
           message_id: links.messageId,
           copilot_conversation_id: links.copilotConversationId,
           copilot_message_id: links.copilotMessageId,
@@ -293,6 +338,7 @@ export class DurableUsageEventRecorder implements UsageEventRecorder {
       return Boolean(insertedRow);
     }),
       this.logger,
+      event,
     );
 
     if (inserted && accountId && event.status === "succeeded") {

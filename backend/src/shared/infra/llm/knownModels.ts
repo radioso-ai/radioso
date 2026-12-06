@@ -1,4 +1,4 @@
-import type { LlmProviderName, ReasoningEffort } from "./providerTypes.js";
+import type { LlmProviderName, ProviderImageInputCapability, ReasoningEffort } from "./providerTypes.js";
 
 /**
  * Single source of truth for the (provider, model) pairs Radioso supports for
@@ -49,6 +49,28 @@ export const isKnownModelForProvider = (provider: LlmProviderName, model: string
     return model.trim().length > 0;
   }
   return knownModelsByProvider[provider].includes(model);
+};
+
+/**
+ * Every catalog model reads images. `openai-compatible` serves whatever model the operator's
+ * endpoint names, which Radioso cannot know reads images, and a model outside the catalog is
+ * unvetted, so both are unsupported rather than guessed.
+ */
+export const imageInputCapabilityFor = (provider: LlmProviderName, model: string): ProviderImageInputCapability =>
+  provider !== "openai-compatible" && knownModelsByProvider[provider].includes(model) ? "supported" : "unsupported";
+
+const catalogModelIds: ReadonlySet<string> = new Set(Object.values(knownModelsByProvider).flat());
+
+/**
+ * A model id as a metric label: a catalog id as it is, `other` for any id outside the catalog
+ * (an openai-compatible endpoint serves free-form ids, which would make the label unbounded),
+ * and `unreported` when the caller does not know the model.
+ */
+export const metricModelLabel = (model: string | undefined): string => {
+  if (model === undefined) {
+    return "unreported";
+  }
+  return catalogModelIds.has(model) ? model : "other";
 };
 
 const GPT_5_MODEL_PATTERN = /^gpt-5(?:(?:\.(\d+))|[.-]|$)/i;

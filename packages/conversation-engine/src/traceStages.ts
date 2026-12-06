@@ -12,11 +12,14 @@ import type {
   ConversationSkillInputResolution,
   AwaitingSkillInput,
   RoutineActionRequest,
-  RoutineAwaitingDecision,
+  RoutineHostEffects,
+  RoutineTurnDecline,
   RoutineTurnYield,
   SelectionDecision,
   TurnOutcome,
 } from "@radioso/conversation-contract";
+
+import { clarificationStage } from "./clarification.js";
 
 export const reportProgress = (
   input: ProcessTurnInput | ProcessTurnStreamInput | AttemptRoutineInput,
@@ -153,6 +156,18 @@ export const routineYieldStage = (routineYield: RoutineTurnYield): ConversationT
   },
 });
 
+/**
+ * Routine activation that started nothing although a ranking cleared the floor, recorded on the
+ * turn it left to the answer as the routine-activation decision: `none`, its reason, and the
+ * routines it held back by id, label, and confidence.
+ */
+export const routineDeclineStage = (decline: RoutineTurnDecline): ConversationTraceStage => clarificationStage({
+  surface: "routine_activation",
+  decision: decline.decisionMetadata.decision,
+  consideredCandidates: decline.decisionMetadata.consideredCandidates,
+  reason: decline.decisionMetadata.reason,
+});
+
 export const createProcessTurnResult = (input: {
   sessionId: string;
   events: ConversationEvent[];
@@ -165,7 +180,7 @@ export const createProcessTurnResult = (input: {
   operatorNotice?: ProcessTurnResult["operatorNotice"];
   routineExecution?: ProcessTurnResult["routineExecution"];
   routineClarificationRoutineIds?: ProcessTurnResult["routineClarificationRoutineIds"];
-  awaitingDecision?: RoutineAwaitingDecision;
+  hostEffects?: RoutineHostEffects;
   skillsWithExternalEffects?: string[];
   awaitingSkillInput?: AwaitingSkillInput[];
 }): ProcessTurnResult => ({
@@ -182,7 +197,7 @@ export const createProcessTurnResult = (input: {
   ...(input.routineClarificationRoutineIds && input.routineClarificationRoutineIds.length > 0
     ? { routineClarificationRoutineIds: input.routineClarificationRoutineIds }
     : {}),
-  ...(input.awaitingDecision ? { awaitingDecision: input.awaitingDecision } : {}),
+  ...(input.hostEffects ? { hostEffects: input.hostEffects } : {}),
   ...(input.skillsWithExternalEffects && input.skillsWithExternalEffects.length > 0 ? { skillsWithExternalEffects: input.skillsWithExternalEffects } : {}),
   ...(input.awaitingSkillInput && input.awaitingSkillInput.length > 0
     ? { awaitingSkillInput: input.awaitingSkillInput }

@@ -1,9 +1,12 @@
 import { z } from "zod";
 
+import { chatInputMetadataSchema } from "../../../shared/domain/chatInputMetadata.js";
 import { isLocaleTag } from "../../../shared/domain/locale.js";
 import { PRIVACY_NOTICE_VERSION_MAX_LENGTH } from "../../../modules/agents/public.js";
+import { pageReadCapabilitySchema, replyBlocksCapabilitySchema } from "../../../modules/chat/contracts/index.js";
 
 import { chatMessageSchema } from "../schemas/textInputLimits.js";
+import { visitorImageIdsSchema } from "../schemas/visitorImageSchemas.js";
 import { browserTimeZoneSchema } from "../schemas/timeZoneSchemas.js";
 
 const localeHintSchema = z.string().trim().max(35);
@@ -37,15 +40,13 @@ export const pageContextSchema = z.object({
 }).optional();
 
 const clientContextCapabilitiesSchema = z.object({
-  "page.read": z.object({
-    available: z.boolean(),
-    mode: z.enum(["metadata", "content"]).nullable(),
-    supportedOperations: z.array(z.enum(["metadata", "lookup", "summarize"])).max(3),
-  }).optional(),
+  "page.read": pageReadCapabilitySchema.optional(),
+  "reply.blocks": replyBlocksCapabilitySchema.optional(),
 }).optional();
 
 export const anonymousChatSchema = z.object({
   message: chatMessageSchema.optional(),
+  imageIds: visitorImageIdsSchema.optional(),
   stream: z.boolean().default(false),
   conversationId: z.string().uuid().optional(),
   bootstrapGreetingId: z.string().uuid().optional(),
@@ -53,41 +54,28 @@ export const anonymousChatSchema = z.object({
   userExpectedLocale: localeHintSchema.optional(),
   pageContext: pageContextSchema,
   clientContextCapabilities: clientContextCapabilitiesSchema,
-  signedIdentity: z.string().max(8192).optional(),
+  // Not length-bounded here: the request body cap bounds it, and a token the verifier cannot
+  // accept (too long included) leaves the turn anonymous instead of failing the message.
+  signedIdentity: z.string().optional(),
   /**
    * The `version` of the `branding.privacyNotice` entry the page showed before this first message.
    * Recorded on the conversation the message starts when the agent's notices carry it now.
    */
   privacyNoticeVersion: z.string().trim().min(1).max(PRIVACY_NOTICE_VERSION_MAX_LENGTH).optional(),
-  inputMetadata: z.object({
-    method: z.enum(["typed", "suggestion_click", "intent_click"]),
-    suggestionSourceMessageId: z.string().uuid().optional(),
-    intent: z.object({
-      skillName: z.string().trim().min(1).max(120),
-      intentName: z.string().trim().min(1).max(120).optional(),
-    }).optional(),
-  }).superRefine((value, ctx) => {
-    if (value.method === "suggestion_click" && !value.suggestionSourceMessageId) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "suggestionSourceMessageId is required for suggestion_click",
-        path: ["suggestionSourceMessageId"],
-      });
-    }
-    if (value.method === "intent_click" && !value.intent) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "intent is required for intent_click",
-        path: ["intent"],
-      });
-    }
-  }).optional(),
+  inputMetadata: chatInputMetadataSchema.optional(),
 }).superRefine((value, ctx) => {
-  if (!value.message && !value.startConversation) {
+  if (!value.message && !value.startConversation && !value.imageIds) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "message is required unless startConversation is true",
+      message: "message is required unless startConversation is true or imageIds is present",
       path: ["message"],
+    });
+  }
+  if (value.startConversation && value.imageIds) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "imageIds may only be sent with a persisted user turn",
+      path: ["imageIds"],
     });
   }
   if (value.startConversation && value.conversationId) {

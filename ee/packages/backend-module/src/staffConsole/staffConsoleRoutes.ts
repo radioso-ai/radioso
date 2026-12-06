@@ -11,7 +11,7 @@ import type { AccountUsageSummary, UsageLimitProfile } from "../usageLimits/usag
 import { OrganizationDirectoryService } from "./organizationDirectoryService.js";
 import type { OrganizationDirectoryPage } from "./organizationDirectoryService.js";
 import { StaffAuthService, defaultStaffSessionTtlHours, type StaffAuthResult } from "./staffAuthService.js";
-import { hashStaffPassword, STAFF_PASSWORD_MIN_LENGTH } from "./staffCrypto.js";
+import { hashStaffPassword, prepareStaffPasswordChecks, STAFF_PASSWORD_MIN_LENGTH } from "./staffCrypto.js";
 import { PostgresStaffSessionRepository, type StaffSessionRepository } from "./staffSessionRepository.js";
 import { PostgresStaffUserRepository, type StaffUserRepository } from "./staffRepository.js";
 import { createStaffGoogleSignInRouter } from "./staffGoogleSignInRoutes.js";
@@ -59,6 +59,8 @@ const tierProfileBodySchema = z.object({
   monthlyIndexedByteLimit: nullableByteLimitSchema,
   monthlyConversationLimit: nullableLimitSchema.optional(),
   repliesPerConversation: z.number().int().min(1).max(1000).optional(),
+  // Per workspace, across all of its visitors. Null hands the cap back to the deployment default.
+  publicChatMessagesPerMinute: z.number().int().min(1).max(1_000_000).nullable().optional(),
 });
 
 const staffIdParamsSchema = z.object({
@@ -144,6 +146,7 @@ export const createStaffConsoleRoutes = (
   const logger = resolveLogger(dependencies);
   const securityEvents = new StaffSecurityEvents(dependencies.auditService, logger);
   const authService = new StaffAuthService(users, sessions, securityEvents, { ttlHours });
+  void prepareStaffPasswordChecks();
   const signIn = resolveStaffSignIn({ appBaseUrl: dependencies.env.APP_BASE_URL });
   if (signIn.mode === "workspace" && !signIn.oauth) {
     logger.warn?.(
@@ -226,22 +229,35 @@ export const createStaffConsoleRoutes = (
   });
 
   const authenticateStaffSession = requireStaffSession(authService, cookieName);
+  const logRejectedSession = (req: Request, error: unknown) => {
+    // A broken lookup is a fault, not a rejected caller, and the error handler reports it. A
+    // request with no cookie is refused for free and passes no limit, so logging it would let a
+    // scanner write one line per request.
+    if (!(error instanceof HttpError && error.statusCode === 401) || !hasSessionCookie(req)) {
+      return;
+    }
+    logger.warn?.({
+      event: "staff_console.session_rejected",
+      method: req.method,
+      path: req.path,
+      reason: "invalid_session",
+    }, "Staff console session rejected");
+  };
+  // One layer, so its place in the router is the whole rule: source budget, session, staff budget.
   const staffSessionGuard: RequestHandler = (req, res, next) => {
-    authenticateStaffSession(req, res, (error?: unknown) => {
-      if (error) {
-        // A broken lookup is a fault, not a rejected caller, and the error handler reports it.
-        if (error instanceof HttpError && error.statusCode === 401) {
-          logger.warn?.({
-            event: "staff_console.session_rejected",
-            method: req.method,
-            path: req.path,
-            reason: hasSessionCookie(req) ? "invalid_session" : "missing_session",
-          }, "Staff console session rejected");
-        }
-        next(error);
+    staffSessionSourceRateLimit(req, res, (limitError?: unknown) => {
+      if (limitError) {
+        next(limitError);
         return;
       }
-      staffSessionRateLimit(req, res, next);
+      authenticateStaffSession(req, res, (error?: unknown) => {
+        if (error) {
+          logRejectedSession(req, error);
+          next(error);
+          return;
+        }
+        staffSessionRateLimit(req, res, next);
+      });
     });
   };
   const logStaffRead = (input: {
@@ -301,7 +317,7 @@ export const createStaffConsoleRoutes = (
     }
   });
 
-  router.use(staffSessionSourceRateLimit, staffSessionGuard);
+  router.use(staffSessionGuard);
 
   router.post("/auth/logout", async (req, res, next) => {
     try {
@@ -417,6 +433,7 @@ export const createStaffConsoleRoutes = (
         const hasMonthlyIndexedByteLimit = Object.prototype.hasOwnProperty.call(body, "monthlyIndexedByteLimit");
         const hasMonthlyConversationLimit = Object.prototype.hasOwnProperty.call(body, "monthlyConversationLimit");
         const hasRepliesPerConversation = Object.prototype.hasOwnProperty.call(body, "repliesPerConversation");
+        const hasPublicChatMessagesPerMinute = Object.prototype.hasOwnProperty.call(body, "publicChatMessagesPerMinute");
         // The service treats a key's mere presence on this object as "the caller named this
         // field" (omitted = preserve, explicit null = clear). A key set to `undefined` still
         // counts as present in JS, so each optional field is spread in only when the request
@@ -430,6 +447,7 @@ export const createStaffConsoleRoutes = (
           ...(hasMonthlyIndexedByteLimit ? { monthlyIndexedByteLimit: body.monthlyIndexedByteLimit ?? null } : {}),
           ...(hasMonthlyConversationLimit ? { monthlyConversationLimit: body.monthlyConversationLimit } : {}),
           ...(hasRepliesPerConversation ? { repliesPerConversation: body.repliesPerConversation } : {}),
+          ...(hasPublicChatMessagesPerMinute ? { publicChatMessagesPerMinute: body.publicChatMessagesPerMinute ?? null } : {}),
         });
         const fields = [
           "monthlyAnswerLimit",
@@ -438,6 +456,7 @@ export const createStaffConsoleRoutes = (
           ...(hasMonthlyIndexedByteLimit ? ["monthlyIndexedByteLimit"] : []),
           ...(hasMonthlyConversationLimit ? ["monthlyConversationLimit"] : []),
           ...(hasRepliesPerConversation ? ["repliesPerConversation"] : []),
+          ...(hasPublicChatMessagesPerMinute ? ["publicChatMessagesPerMinute"] : []),
         ];
         await dependencies.auditService.record({
           accountId: null,

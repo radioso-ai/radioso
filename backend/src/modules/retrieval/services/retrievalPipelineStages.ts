@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../../db/repositories/messageRepository.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { RetrievalSettingsRecord } from "../../settings/contracts/retrieval.js";
 import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";
 import type { ModelCallUsageContext } from "../../../shared/domain/modelCallUsageContext.js";
@@ -23,6 +23,7 @@ import { isSomeTermsLexicalMatch, type RetrievedChunk } from "../domain/vectorSe
 import type { LexicalSomeTermsPassReport } from "../domain/lexicalSomeTermsMatch.js";
 import { type RequestedDateRange, requestedDateRangeDays } from "../domain/temporal/requestedDateRange.js";
 import type { PromptBuildResult } from "./promptBuilder.js";
+import type { AnswerLayout } from "../domain/answerLayout.js";
 
 export interface RetrievalPipelineRequest {
   workspaceId: string;
@@ -33,6 +34,13 @@ export interface RetrievalPipelineRequest {
   responseBehavior?: RetrievalResponseBehavior;
   responseLanguagePolicy?: ResponseLanguagePolicy;
   responseLanguage?: string;
+  /** The caller hears the answer rather than reads it, so it is laid out for speech. */
+  spokenReply?: boolean;
+  /**
+   * Whether the reader's channel draws Markdown tables. False where it shows a table's pipes as
+   * text, and a procedure then gives its table rows as lines. Drawn when absent.
+   */
+  markdownTables?: boolean;
   metadataFilter?: Record<string, unknown>;
   documentScope?: string[];
   sourceScope?: RetrievalSourceScope;
@@ -166,6 +174,11 @@ export interface CandidatePreparationStageResult extends CandidateRetrievalStage
   mergedCandidates: import("../domain/retrievalPipelineTypes.js").RetrievedCandidate[];
   scoredCandidates: import("../domain/retrievalPipelineTypes.js").RetrievedCandidate[];
   /**
+   * How many of the question's closest semantic matches the ranked order had placed past the
+   * answer's reach, and candidate preparation moved back within it.
+   */
+  semanticBestLiftedCount?: number;
+  /**
    * A range lookup's candidates within the request's document scope and metadata rules, in the
    * lookup's order. Present only when a range lookup ran; they stay out of the ranked lists,
    * and context selection composes the answer from both.
@@ -189,6 +202,8 @@ export interface ContextSelectionStageResult extends CandidatePreparationStageRe
 export interface PromptAssemblyStageResult extends ContextSelectionStageResult {
   systemPrompt: string;
   prompt: string;
+  /** The layout the system prompt asks the answer to take. */
+  answerLayout: AnswerLayout;
   citations: PromptBuildResult["citations"];
   responseSettings: {
     citationDisplayEnabled: boolean;
@@ -291,6 +306,7 @@ type TraceCandidatePreparationInput = TraceCandidateRetrievalInput & {
   normalizedCandidates?: Array<unknown>;
   mergedCandidates?: Array<unknown>;
   scoredCandidates?: Array<unknown>;
+  semanticBestLiftedCount?: number;
   appliedConstraints?: Array<unknown>;
   candidateFallbackApplied?: unknown;
 };
@@ -306,6 +322,7 @@ type TraceContextSelectionInput = TraceCandidatePreparationInput & {
 
 type TracePromptAssemblyInput = TraceContextSelectionInput & {
   citations?: Array<unknown>;
+  answerLayout?: AnswerLayout;
   responseSettings?: {
     citationDisplayEnabled?: unknown;
     suggestedQuestionsEnabled?: unknown;
@@ -440,6 +457,7 @@ export const buildCandidatePreparationTraceAttributes = (result: TraceCandidateP
     "retrieval.candidates.normalized.count": boundedTraceCount(result.normalizedCandidates?.length),
     "retrieval.candidates.merged.count": boundedTraceCount(result.mergedCandidates?.length),
     "retrieval.candidates.scored.count": boundedTraceCount(result.scoredCandidates?.length),
+    "retrieval.candidates.semantic_best_lifted.count": boundedTraceCount(result.semanticBestLiftedCount),
     "retrieval.constraint.count": boundedTraceCount(result.appliedConstraints?.length),
     "retrieval.candidate_fallback.applied": result.candidateFallbackApplied,
   });
@@ -459,6 +477,7 @@ export const buildPromptAssemblyTraceAttributes = (result: TracePromptAssemblyIn
   compactTraceAttributes({
     ...buildContextSelectionTraceAttributes(result),
     "retrieval.assembly.citation.count": boundedTraceCount(result.citations?.length),
+    "retrieval.assembly.answer_layout": result.answerLayout,
     "retrieval.response.citation_display.enabled": result.responseSettings?.citationDisplayEnabled,
     "retrieval.response.suggested_questions.enabled": result.responseSettings?.suggestedQuestionsEnabled,
     "retrieval.response.suggested_questions.count": boundedTraceCount(result.responseSettings?.suggestedQuestionsCount),

@@ -2,8 +2,11 @@ import { z } from "zod";
 
 import {
   ROUTINE_DEFINITION_LIMITS,
+  routineConsentSchema,
+  routineDefinitionDraftInputSchema,
   routineExposureSchema,
   routineReentryModes,
+  routineSlotSaveToSchema,
   routineSlotSensitivities,
   type RoutineDefinition,
   type RoutineDefinitionDraftAuthoringInput,
@@ -73,10 +76,16 @@ export const routineFieldPatchSchema = z.object({
     // Whether the field's value may leave the conversation (#1543). Only ever the operator's
     // choice: an edit sets it because they asked, never because of what the field is called.
     sensitivity: z.enum(routineSlotSensitivities).optional(),
-  }).strict().refine((slot) => slot.description !== undefined || slot.required !== undefined || slot.sensitivity !== undefined, {
+    // Whether the visitor may correct the value after the routine completes ("Editable after
+    // completion" in the routine editor). Only ever the operator's choice, like sensitivity.
+    mutable: z.boolean().optional(),
+    // The attribute the value is saved to when the routine ends (#1884); null stops saving it.
+    // Only ever the attribute the operator names, never one matched by the field's key or type.
+    saveTo: routineSlotSaveToSchema.nullable().optional(),
+  }).strict().refine((slot) => slot.description !== undefined || slot.required !== undefined || slot.sensitivity !== undefined || slot.mutable !== undefined || slot.saveTo !== undefined, {
     // An entry that names a field and changes nothing about it would still produce a card to apply
     // and a write that only moves the routine's version.
-    message: "an information field edit must set a description, a required flag, or a sensitivity",
+    message: "an information field edit must set a description, a required flag, a sensitivity, whether it is editable after completion, or the attribute it saves to",
   })).min(1), (slot) => slot.key, "information field").optional(),
   // How the routine is offered to a calling agent as a tool. The whole block is replaced: a
   // tool name is frozen once published, so an edit that changes it is refused at publish, not
@@ -84,6 +93,11 @@ export const routineFieldPatchSchema = z.object({
   // routine's stored one (`resolveRoutineFieldPatch`), so an edit that only switches the
   // exposure or rewords its description need not repeat it.
   exposure: routineExposureSchema.extend({ toolName: routineExposureSchema.shape.toolName.optional() }).optional(),
+  // The routine's consents (#1544), replaced whole like `exposure`: an edit that keeps one consent
+  // and changes another carries both, and an empty list removes them all. The wording in each is
+  // the operator's own, shown to visitors verbatim; validation, not this schema, holds it to the
+  // agent's language and to covering every sensitive field a step asks the visitor for.
+  consents: z.array(routineConsentSchema).optional(),
 }).strict().refine((patch) => Object.keys(patch).length > 0, {
   message: "a routine edit must change at least one field",
 });
@@ -126,6 +140,38 @@ const requireExactlyOneAddress = <T>(
 export const draftInputFromRoutine = (routine: RoutineDefinition): RoutineDefinitionDraftAuthoringInput => {
   const { id: _id, agentId: _agentId, lineageId: _lineageId, version: _version, createdAt: _createdAt, updatedAt: _updatedAt, ...draft } = routine;
   return draft;
+};
+
+/**
+ * The authoring input with absence made uniform: storage reads an unset field back as null (and
+ * a routine without a completion export as a disabled one) where a client leaves it out.
+ */
+const withoutAbsentValues = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withoutAbsentValues);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, entry]) => entry !== null && entry !== undefined)
+      .map(([key, entry]) => [key, withoutAbsentValues(entry)]),
+  );
+};
+
+const normalizedAuthoring = (draft: RoutineDefinitionDraftAuthoringInput): string | null => {
+  const parsed = routineDefinitionDraftInputSchema.safeParse(draft);
+  if (!parsed.success) return null;
+  const { completionExport, ...rest } = parsed.data;
+  const exportIsUnused = !completionExport || (!completionExport.enabled && completionExport.triggerKinds.length === 0 && !completionExport.destinationRef);
+  return JSON.stringify(withoutAbsentValues(exportIsUnused ? rest : { ...rest, completionExport }));
+};
+
+/**
+ * Whether saving `draft` would leave the stored routine exactly as it is. A false negative only
+ * costs a redundant write; a false positive would drop an edit, so an unparseable side counts as
+ * different.
+ */
+export const routineMatchesDraft = (routine: RoutineDefinition, draft: RoutineDefinitionDraftAuthoringInput): boolean => {
+  const stored = normalizedAuthoring(draftInputFromRoutine(routine));
+  return stored !== null && stored === normalizedAuthoring(draft);
 };
 
 /** Canonical persistence-free authoring projection for external bounded readers. */
@@ -192,6 +238,21 @@ const withSensitivity = (slot: DraftSlot, sensitivity: DraftSlot["sensitivity"])
   return sensitivity === "sensitive" ? { ...rest, sensitivity } : rest;
 };
 
+// Not editable is the absence of the flag, as a stored slot reads back, so a field switched back
+// projects exactly as it did before it was ever opened to corrections.
+const withMutable = (slot: DraftSlot, mutable: boolean | undefined): DraftSlot => {
+  if (mutable === undefined) return slot;
+  const { mutable: _previous, ...rest } = slot;
+  return mutable ? { ...rest, mutable } : rest;
+};
+
+// No save target is the absence of the field, as a stored slot reads back.
+const withSaveTo = (slot: DraftSlot, saveTo: DraftSlot["saveTo"] | null | undefined): DraftSlot => {
+  if (saveTo === undefined) return slot;
+  const { saveTo: _previous, ...rest } = slot;
+  return saveTo ? { ...rest, saveTo } : rest;
+};
+
 export const applyRoutineFieldPatch = (
   routine: RoutineDefinition,
   rawPatch: RoutineFieldPatch,
@@ -211,15 +272,16 @@ export const applyRoutineFieldPatch = (
     ...(patch.name ? { name: patch.name } : {}),
     ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
     ...(patch.exposure === undefined ? {} : { exposure: patch.exposure }),
+    ...(patch.consents === undefined ? {} : { consents: patch.consents }),
     activation: { ...draft.activation, ...patch.activation },
     slots: draft.slots?.map((slot) => {
       const edit = slotEdits.get(slot.key);
       if (!edit) return slot;
-      return withSensitivity({
+      return withSaveTo(withMutable(withSensitivity({
         ...slot,
         ...(edit.description === undefined ? {} : { description: edit.description }),
         ...(edit.required === undefined ? {} : { required: edit.required }),
-      }, edit.sensitivity);
+      }, edit.sensitivity), edit.mutable), edit.saveTo);
     }),
     steps: draft.steps.map((step) => {
       const edit = stepEdits.get(step.stableStepId);
@@ -253,6 +315,9 @@ export const describeRoutineFieldPatch = (patch: RoutineFieldPatch): string => {
   for (const terminal of patch.terminals ?? []) parts.push(`ending ${terminal.stableStepId}`);
   for (const slot of patch.slots ?? []) parts.push(`field ${slot.key}`);
   if (patch.exposure) parts.push(patch.exposure.enabled ? `exposed as tool ${patch.exposure.toolName}` : "tool exposure off");
+  if (patch.consents) {
+    parts.push(patch.consents.length === 0 ? "consents removed" : patch.consents.map((consent) => `consent ${consent.key}`).join(", "));
+  }
   return parts.join(", ");
 };
 
@@ -280,8 +345,9 @@ export const projectRoutineForReview = (routine: RoutineDefinitionDraftAuthoring
     type: slot.type,
     required: slot.required,
     description: slot.description ?? null,
-    mutable: slot.mutable ?? null,
+    mutable: slot.mutable ?? false,
     sensitivity: slot.sensitivity ?? "normal",
+    saveTo: slot.saveTo ?? null,
     ordinal: slot.ordinal,
   }]))),
   steps: Object.fromEntries(uniquelyKeyed(routine.steps.map((step) => [step.stableStepId, {
@@ -317,6 +383,18 @@ export const projectRoutineForReview = (routine: RoutineDefinitionDraftAuthoring
   }]))),
   completionExport: routine.completionExport ?? null,
   exposure: routine.exposure ?? null,
+  // Keyed by consent key, and each consent's wording by language, so a reviewer sees which
+  // consent and which language an edit rewords rather than one changed list.
+  consents: Object.fromEntries(uniquelyKeyed((routine.consents ?? []).map((consent, ordinal) => [consent.key, {
+    slotKeys: consent.slotKeys,
+    onDecline: consent.onDecline,
+    variants: Object.fromEntries(consent.variants.map((variant) => [variant.locale, {
+      body: variant.body,
+      agreeLabel: variant.agreeLabel,
+      declineLabel: variant.declineLabel,
+    }])),
+    ordinal,
+  }]))),
 });
 
 // Two transitions may share a from/to pair with different guards; the ordinal disambiguates

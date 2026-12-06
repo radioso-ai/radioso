@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { DocumentEnrichmentReplyRepository } from "../../src/db/repositories/documentEnrichmentReplyRepository.js";
+import { documentEventEraser } from "../../src/app/composition/workspaceEventLog.js";
 import { DocumentRepository } from "../../src/db/repositories/documentRepository.js";
 import type { DocumentEnrichmentGateway } from "../../src/modules/documents/domain/enrichment/enrichmentGateway.js";
 import { DocumentEnrichmentService } from "../../src/modules/documents/services/documentEnrichmentService.js";
@@ -28,7 +29,7 @@ describeIntegration("DocumentEnrichmentReplyRepository (Postgres)", () => {
 
   beforeAll(async () => {
     database = new Database(integrationDatabaseUrl);
-    documents = new DocumentRepository(database.kysely);
+    documents = new DocumentRepository(database.kysely, documentEventEraser);
     replies = new DocumentEnrichmentReplyRepository(database.kysely);
     await database.query(
       `INSERT INTO accounts (id, name, email, password_hash) VALUES ($1, $2, $3, $4)`,
@@ -167,6 +168,7 @@ describeIntegration("DocumentEnrichmentReplyRepository (Postgres)", () => {
       ...refOf(document),
       sourceContent: "Dates: July 17-19, 2026.",
       markdownContent: "Dates: July 17-19, 2026.",
+      pageReading: null,
     });
     expect(await replies.find(refOf(document))).toEqual(REPLY);
 
@@ -174,6 +176,7 @@ describeIntegration("DocumentEnrichmentReplyRepository (Postgres)", () => {
       ...refOf(document),
       sourceContent: "Dates: 17-19 July 2026.",
       markdownContent: "Dates: 17-19 July 2026.",
+      pageReading: null,
     });
     expect(await replies.find(refOf(document))).toBeNull();
   });
@@ -200,7 +203,7 @@ describeIntegration("DocumentEnrichmentReplyRepository (Postgres)", () => {
         createdAt: document.createdAt,
       },
       chunks: [{ chunkIndex: 0, startOffset: 0, endOffset: document.markdownContent.length, metadata: {} }],
-      anchor: { source: "document_created_at" as const, date: "2026-07-01" },
+      anchor: { source: "document_created_at" as const, date: "2026-07-01", timeZone: "UTC" },
     };
 
     await service.enrich(input);

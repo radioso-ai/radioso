@@ -40,6 +40,14 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_STEP_REASK_PROMPT",
   },
   {
+    source: "routine-step-reask-unanswered.md",
+    exportName: "DEFAULT_ROUTINE_STEP_REASK_UNANSWERED_PROMPT",
+  },
+  {
+    source: "routine-step-reask-unreadable.md",
+    exportName: "DEFAULT_ROUTINE_STEP_REASK_UNREADABLE_PROMPT",
+  },
+  {
     source: "routine-step-reask-gap.md",
     exportName: "DEFAULT_ROUTINE_STEP_REASK_GAP_PROMPT",
   },
@@ -60,6 +68,26 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_STEP_CONTEXT_EVIDENCE_PROMPT",
   },
   {
+    source: "routine-step-sources.md",
+    exportName: "DEFAULT_ROUTINE_STEP_SOURCES_PROMPT",
+  },
+  {
+    source: "routine-step-sources-none.md",
+    exportName: "DEFAULT_ROUTINE_STEP_SOURCES_NONE_PROMPT",
+  },
+  {
+    source: "routine-step-sources-tool-results.md",
+    exportName: "DEFAULT_ROUTINE_STEP_SOURCES_TOOL_RESULTS_PROMPT",
+  },
+  {
+    source: "routine-step-ending.md",
+    exportName: "DEFAULT_ROUTINE_STEP_ENDING_PROMPT",
+  },
+  {
+    source: "routine-step-tool-results.md",
+    exportName: "DEFAULT_ROUTINE_STEP_TOOL_RESULTS_PROMPT",
+  },
+  {
     source: "routine-next-step.md",
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_PROMPT",
   },
@@ -72,8 +100,20 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT",
   },
   {
+    source: "routine-next-step-earlier-slots.md",
+    exportName: "DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT",
+  },
+  {
     source: "routine-next-step-date-rule.md",
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_DATE_RULE_PROMPT",
+  },
+  {
+    source: "routine-next-step-item-rule.md",
+    exportName: "DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT",
+  },
+  {
+    source: "routine-next-step-slot-fallback.md",
+    exportName: "DEFAULT_ROUTINE_NEXT_STEP_SLOT_FALLBACK_PROMPT",
   },
   {
     source: "directive-match.md",
@@ -92,8 +132,24 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_SLOT_CORRECTION_INVALID_PROMPT",
   },
   {
+    source: "routine-ranked-activation.md",
+    exportName: "DEFAULT_ROUTINE_RANKED_ACTIVATION_PROMPT",
+  },
+  {
+    source: "routine-ranking-asks.md",
+    exportName: "DEFAULT_ROUTINE_RANKING_ASKS_PROMPT",
+  },
+  {
     source: "routine-reentry-gate.md",
     exportName: "DEFAULT_ROUTINE_REENTRY_GATE_PROMPT",
+  },
+  {
+    source: "routine-consent-reply.md",
+    exportName: "DEFAULT_ROUTINE_CONSENT_REPLY_PROMPT",
+  },
+  {
+    source: "routine-consent-unclear-answer.md",
+    exportName: "DEFAULT_ROUTINE_CONSENT_UNCLEAR_ANSWER_PROMPT",
   },
   {
     source: "steering.md",

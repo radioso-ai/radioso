@@ -25,6 +25,19 @@ const eligibleProposal: CopilotMcpDisposition = {
   retry: { effect: "proposal", idempotent: true, operationIdentity: "client" },
 };
 
+/**
+ * A teammate's edit of a named conversation's attribute. A set writes the option it names and a reset
+ * deletes the conversation's own value, so a lost-response retry lands on the state the first call
+ * left: a repeated set finds the teammate's option and neither writes nor audits, and a repeated
+ * reset finds no value and neither audits nor asks the AI again.
+ */
+const conversationAttributeEdit: CopilotMcpDisposition = {
+  status: "eligible",
+  inputStrategy: "explicit",
+  scope: "operator:act",
+  retry: { effect: "act", idempotent: true, operationIdentity: "client" },
+};
+
 export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposition>> = {
   agent_configuration: eligibleRead,
   agent_skills: eligibleRead,
@@ -61,6 +74,8 @@ export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposit
   eval_results: eligibleRead,
   needs_attention: contextDependent,
   operator_notice_destinations: eligibleRead,
+  list_notification_deliveries: eligibleRead,
+  list_event_subscriptions: eligibleRead,
   product_doc_page: deferredRead,
   product_docs: deferredRead,
   propose_agent: deferredProposal,
@@ -75,6 +90,7 @@ export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposit
   prepare_ingestion_settings: eligibleProposal,
   prepare_agent_settings: eligibleProposal,
   prepare_directive: eligibleProposal,
+  prepare_context_variable: eligibleProposal,
   propose_workspace_setting: eligibleProposal,
   propose_privacy_setting: eligibleProposal,
   propose_time_zone_setting: eligibleProposal,
@@ -88,6 +104,7 @@ export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposit
   quality_signals: eligibleRead,
   replay_eval_case: contextDependent,
   recrawl_source: unsafeAct,
+  set_recrawl_cadence: unsafeAct,
   reprocess_document: unsafeAct,
   retrieval_probe: {
     status: "eligible",
@@ -127,6 +144,8 @@ export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposit
     scope: "operator:act",
     retry: { effect: "act", idempotent: true, operationIdentity: "client" },
   },
+  set_conversation_attribute: conversationAttributeEdit,
+  reset_conversation_attribute: conversationAttributeEdit,
   test_agent_turn: contextDependent,
   // Test Chat's reads scope by the request's own agent and session ids, the same explicit shape as
   // the conversation readers.

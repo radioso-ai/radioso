@@ -1,7 +1,7 @@
 ---
 title: "Code Quality Gates"
 description: "How the workspace lint run, the dead-code, file-size, and architecture ratchets, and the route coverage check work, what each one catches, and what to do when they fail."
-last_updated: 2026-10-27
+last_updated: 2026-12-04
 ---
 
 # Code Quality Gates
@@ -11,7 +11,7 @@ These checks gate every pull request and every push to `main`. They catch what a
 The workspace-wide checks run from the repo root:
 
 ```bash
-pnpm run lint                    # ESLint across backend, frontend, packages, ee, docs-portal
+pnpm run lint                    # ESLint across every area, one area per process
 pnpm run lint:fix                # the same, applying every safe autofix
 pnpm run lint:dead-code          # the full dead-code report
 pnpm run lint:dead-code:ci       # the dead-code gate CI runs
@@ -28,12 +28,34 @@ pnpm run lint:architecture          # module cycles and dependency direction
 pnpm run lint:architecture:baseline # re-record the architecture baseline after fixing an edge
 ```
 
-A full lint pass takes about 80 seconds and needs headroom: `NODE_OPTIONS=--max-old-space-size=8192`. The `pnpm run lint` script sets it for you.
-
 Type-aware rules read each workspace package through its built `.d.ts`, so build the packages before linting a fresh checkout:
 
 ```bash
 pnpm --filter "./packages/*" --filter "./ee/packages/*" run build
+```
+
+## How lint runs
+
+`pnpm run lint` starts `scripts/lint-areas.mjs`, which runs ESLint five times, one process after the other, all with the same `eslint.config.mjs`:
+
+| Run | Lints |
+|-----|-------|
+| `backend` | `backend/` |
+| `frontend` | `frontend/` |
+| `ee` | `ee/` |
+| `packages` | `packages/` |
+| `everything else` | `eslint .` with the four directories above ignored: `typescript-sdk/`, `docs-portal/`, `scripts/`, `tests/`, and the files at the repo root |
+
+The split exists for memory. The type-aware rules keep the TypeScript programs for every project they touch in memory until the process exits, so one `eslint .` over the whole workspace holds every area's programs at once, and that total grows with each backend file. With one process per area, each area's memory is released before the next starts and the peak is the largest area's: about 4.8 GB of live heap for `backend` against about 7.3 GB for a single run over everything, with 8 GB as the limit. Each process gets `--max-old-space-size=8192`; the script sets it, so you don't.
+
+The last run is a catch-all built from the same `AREAS` list the script iterates, so a new top-level directory is linted there without an edit, and an area added to the list leaves the catch-all by itself. `tests/ratchets/lint-areas.test.mjs` checks that the catch-all ignores exactly the areas that run on their own.
+
+The script runs every area even when an earlier one fails, so a single pass lists all the findings, then names each area that failed and exits with the first failing area's exit code. It hands any extra arguments to every run: `pnpm run lint:fix` is `pnpm run lint` plus `--fix`.
+
+To lint one area while you work on it, call ESLint on that directory from the repo root:
+
+```bash
+NODE_OPTIONS=--max-old-space-size=8192 pnpm exec eslint backend
 ```
 
 ## What ESLint checks
@@ -59,6 +81,25 @@ Suppress it inline, with a reason:
 The `-- <reason>` half is the point. A bare disable comment tells the next reader nothing, and the reason is what lets someone remove the suppression later when the underlying cause is gone.
 
 That particular rule is worth a warning. `no-unnecessary-type-assertion` judges an assertion by whether it changes the type where it stands, so it flags assertions whose job is to stop TypeScript from *narrowing* a literal — `'variable' as RoutineChipKind`, `{} as Record<string, …>`, a `as const`-style pin on a ternary. Removing one of those typechecks fine in its own file and breaks a consumer several files away. Run `tsc` after `pnpm run lint:fix`, not just the tests.
+
+## The pre-push hook
+
+The file-size and dead-code ratchets are the gates a pull request fails most often, so they also run when you push. `pnpm install` at the repo root installs a git pre-push hook that runs `scripts/pre-push-gates.mjs`. The hook blocks the push when a gate fails, prints the same report CI would, and you fix it, commit, and push again.
+
+What it runs:
+
+- The file-size ratchet on every push, which takes about a second.
+- The dead-code ratchet when the branch changes anything knip reads: source files, `package.json` and other JSON config, `knip-baseline.json`, or `pnpm-lock.yaml`. That takes 10 to 60 seconds.
+
+Both gates read the working tree, so the hook checks a push only when the pushed commit is the one checked out. It lets a push through with a note, and leaves the gate to CI, in three cases:
+
+- You push a commit other than `HEAD`.
+- Dependencies aren't installed, so knip can't run. Run `pnpm install` and the next push is checked.
+- The checkout path has a dot directory, such as a worktree under `.claude/worktrees/` or `.context/`. knip loses the `packages/*` and `ee/packages/*` workspaces there and reports dozens of findings that aren't real, so the dead-code gate is skipped.
+
+The hook lives in the repository's shared `.git/hooks`, so every worktree uses it, and branches that predate `scripts/pre-push-gates.mjs` push without gates. A pre-push hook you already had is kept as `.git/hooks/pre-push.local` and runs first with the same refs. When `core.hooksPath` points somewhere else, the installer leaves it alone and says so.
+
+To run the same gates without pushing, use `pnpm run lint:file-size` and `pnpm run lint:dead-code:ci`. To skip them for one push and still run your other hooks, set `RADIOSO_SKIP_PUSH_GATES=1`.
 
 ## What the dead-code ratchet checks
 
@@ -106,21 +147,24 @@ Files already past the limit are recorded in `file-size-baseline.json` with thei
 
 Two rules from `AGENTS.md` are tracked by `backend/scripts/checkArchitectureRatchet.mjs` instead, because existing code breaks them:
 
-- **Modules form no import cycles.** Imports from one module's files into another's are collapsed to module-to-module edges (`chat -> retrieval`), and any edge that lies on a cycle is a finding. Dependency direction only means something when the module graph is acyclic. The check follows direct module-to-module imports; a path that runs through the repositories in `src/db`, which modules import and which import module types, is outside it.
+- **Modules form no import cycles.** Imports from one module's files into another's are collapsed to module-to-module edges (`chat -> retrieval`), and any edge that lies on a cycle is a finding. Dependency direction only means something when the module graph is acyclic. An import into `src/db` counts as well: the repositories there import module types and code back, so the check follows a module file's import through the `src/db` and `src/shared` files it leads to, up to the module files they reach, and records an edge between the two modules. Each repository is followed on its own, so two modules that use unrelated repositories stay unrelated. A module's own import of `src/shared` is left to the direction rule below, which reports every `src/shared` file that imports a module.
 - **Dependencies point down.** `src/modules` never imports `src/app` (`no-module-imports-app`), and `src/shared` imports neither `src/modules` (`no-shared-imports-modules`) nor `src/app` (`no-shared-imports-app`). A finding is keyed by the importing area and the imported file — `modules/auth -> src/app/config/env.ts` — so splitting or moving a file inside its module keeps its baselined entry.
 
 Type-only imports count for both, the same as for the boundary rules.
 
 Today's findings are recorded in `backend/scripts/architectureRatchetBaseline.json`, and the ratchet works like the file-size one: a finding outside the baseline fails, a baseline entry that no longer occurs fails until you re-record with `pnpm run lint:architecture:baseline`, and `--update` refuses to add entries unless you pass `--allow-growth`.
 
-A failure names the edge and the path that closes the cycle:
+A failure names the edge and the path that closes the cycle. An edge that runs through `src/db` lists its file chain on the line below it, from the importing module file to the module file it reaches. A step of the closing path that runs through `src/db` lists, in brackets, every `src/db` and `src/shared` file on its chain:
 
 ```text
 ✖ New module edges inside an import cycle:
   documentTypes -> chat  (closed by chat -> documents -> documentTypes)
+  routines -> agents  (closed by agents -> routines)
+    via src/modules/routines/assist.ts -> src/db/repositories/agentRepository.ts -> src/modules/agents/public.ts
+  retrieval -> embeddingProfiles  (closed by embeddingProfiles -[src/db/repositories/documentProcessingJobRepository.ts]-> documents -> retrieval)
 ```
 
-To fix one, invert the dependency: have the lower-level module own the port or type, and let the higher-level module depend on it. For a direction finding, pass the dependency in as a constructor or route-factory argument wired in `src/app/`, or move the shared type into `src/shared`.
+To fix one, invert the dependency: have the lower-level module own the port or type, and let the higher-level module depend on it. For an edge through `src/db`, look at what the module takes from the repository: a record or port type the repository declares moves to the owning module's `contracts/`, or to `src/shared/domain` when code in `src/shared` reads it too, and the repository imports it from there (`backend/src/db/repositories/README.md` walks through it); another module's code the repository calls comes in as a constructor argument wired in `src/app/`. For a direction finding, pass the dependency in as a constructor or route-factory argument wired in `src/app/`, or move the shared type into `src/shared`.
 
 ## Routes and the OpenAPI document
 
@@ -151,9 +195,13 @@ pnpm run typecheck   # builds workspace deps, then tsc -p tsconfig.json --noEmit
 
 A fixture that falls behind a domain type fails here, not in a flaky test months later.
 
+Workspace packages get the same treatment. The `package-tests` job builds `packages/*` and runs `pnpm --filter "./packages/*" run test`, so any package that defines a `test` script runs on every pull request that touches packages, with no list to edit. The packages that have their own CI job (`census`, `crawler`, `zapier`, and `mcp-server` with the `mcp-source-proof` and `product-docs` suites it runs) are excluded by name in that one step, so no suite runs twice. Run a package's tests locally from its directory with `pnpm test`.
+
 ## Common failure modes
 
 **`Parsing error: … was not found by the project service`** — the file belongs to no tsconfig. Add it to the wide `tsconfig.json` of its package.
+
+**`FATAL ERROR: Ineffective mark-compacts near heap limit … JavaScript heap out of memory`, exit 134** — one area's typed programs no longer fit in 8 GB. The summary line names the area. Run ESLint on that directory alone, as above, to reproduce it without waiting for the other areas.
 
 **Lint passes locally and fails in CI** — CI builds the workspace packages first. Without their `.d.ts` files, type-aware rules see `any` and quietly find less than CI does.
 

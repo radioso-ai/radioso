@@ -2,8 +2,6 @@ import { badRequest } from "../../../shared/domain/errors.js";
 import { normalizeLocaleTag } from "../../../shared/domain/locale.js";
 import { PUBLIC_ASSISTANT_FALLBACK_NAME } from "../../../shared/domain/responseIdentity.js";
 
-export { normalizeLocaleTag };
-
 const MAX_TEXT_LENGTH = 200;
 
 export interface AssistantBootstrapSettingsRecord {
@@ -51,12 +49,6 @@ export const validateAssistantBootstrapSettings = (
   assistantDefaultLocale: normalizeLocaleTag(input.assistantDefaultLocale),
   proactiveGreetingEnabled: Boolean(input.proactiveGreetingEnabled),
 });
-
-export const isAssistantBootstrapConfigured = (input: AssistantBootstrapSettingsRecord): boolean =>
-  input.assistantName.length > 0;
-
-export const isAssistantBootstrapActive = (input: AssistantBootstrapSettingsRecord): boolean =>
-  input.proactiveGreetingEnabled && isAssistantBootstrapConfigured(input);
 
 export const resolveAssistantDisplayName = (input: {
   assistantName: string;

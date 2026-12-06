@@ -1,5 +1,5 @@
 import type { RoutineInputBinding, SkillArgumentOrigin } from "@radioso/conversation-contract";
-import { redactSensitiveValues } from "@radioso/conversation-contract";
+import { readableSlotValue, redactSensitiveValues } from "@radioso/conversation-contract";
 
 /** A routine skill step's arguments, and where each one came from, keyed alike. */
 export interface ResolvedSkillArguments {
@@ -17,12 +17,14 @@ export interface ResolvedSkillArguments {
  *
  * A `variableRef`/`contextVariableRef` that resolves to `undefined` is omitted rather
  * than passed as an explicit `undefined`, so an unfilled slot leaves the skill's own
- * default in place. A literal is always included.
+ * default in place. A literal is always included. A context variable named in
+ * `verifiedContextVariables` (the host verified its value) comes from `verified_context`.
  */
 export const resolveSkillArguments = (
   inputBindings: Record<string, RoutineInputBinding> | undefined,
   variables: Record<string, unknown>,
   contextValues: Record<string, unknown> = {},
+  verifiedContextVariables: ReadonlySet<string> = new Set(),
 ): ResolvedSkillArguments => {
   const values: Record<string, unknown> = {};
   const origins: Record<string, SkillArgumentOrigin> = {};
@@ -37,7 +39,9 @@ export const resolveSkillArguments = (
       : contextValues[binding.contextVariable];
     if (value !== undefined) {
       values[inputKey] = value;
-      origins[inputKey] = binding.kind === "variableRef" ? "slot" : "context";
+      origins[inputKey] = binding.kind === "variableRef"
+        ? "slot"
+        : verifiedContextVariables.has(binding.contextVariable) ? "verified_context" : "context";
     }
   }
   return { values, origins };
@@ -47,7 +51,8 @@ export const resolveSkillArguments = (
  * The arguments of a skill step that authors no input bindings: the routine's variables,
  * passed through wholesale, each one a `slot`. No binding named any of them, so a sensitive
  * slot's value reads as the redaction marker; a skill receives it only through a binding that
- * names the slot ({@link resolveSkillArguments}).
+ * names the slot ({@link resolveSkillArguments}). A picked card (an `item` slot, #1763) is passed
+ * as its title, the name a skill can look up; a typed binding never names an item slot.
  */
 export const resolveUntypedSkillArguments = (
   variables: Record<string, unknown>,
@@ -57,5 +62,6 @@ export const resolveUntypedSkillArguments = (
   for (const key of Object.keys(variables)) {
     origins[key] = "slot";
   }
-  return { values: redactSensitiveValues(variables, sensitiveSlotKeys), origins };
+  const readable = Object.fromEntries(Object.entries(variables).map(([key, value]) => [key, readableSlotValue(value)]));
+  return { values: redactSensitiveValues(readable, sensitiveSlotKeys), origins };
 };

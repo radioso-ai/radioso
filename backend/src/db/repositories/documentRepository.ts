@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { sql, type ExpressionBuilder, type RawBuilder, type SelectQueryBuilder } from "kysely";
+import { sql, type Expression, type ExpressionBuilder, type SelectQueryBuilder, type SqlBool } from "kysely";
 
 import type {
   BulkDocumentProcessingJobOptions,
@@ -12,6 +12,7 @@ import type {
   DocumentProcessingJobOptions,
   DocumentReviewedWriteGuard,
   DocumentQueueUpdateInput,
+  DocumentPageState,
   DocumentRecord,
   DocumentRepositoryPort,
   DocumentRetrievalSettingsResult,
@@ -22,9 +23,12 @@ import type {
 import type { MetadataFieldSuggestion, MetadataValueType } from "../../modules/settings/contracts/retrieval.js";
 import { decodeCursorWithKeys, encodeCursor } from "../../shared/domain/cursorPagination.js";
 import { conflict, notFound } from "../../shared/domain/errors.js";
+import type { DocumentEventEraser } from "../../shared/domain/workspaceEventLog.js";
 import { anyOf, currentTimestamp, optionalTimestampMatch, toJsonb } from "../../shared/infra/kysely/sqlHelpers.js";
-import type { DB, JsonValue } from "../../shared/infra/kysely/schema.js";
+import type { DB } from "../../shared/infra/kysely/schema.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
+import { enrichmentReplyAfterContentWrite, enrichmentReplyAfterUpsert } from "./documentEnrichmentReplySql.js";
+import { documentSelectColumns, documentSummarySelectColumns } from "./documentProjections.js";
 import {
   collectMetadataPaths,
   mapDocument,
@@ -36,104 +40,10 @@ import {
   appendVectorTombstonesForDocuments,
 } from "./vectorIndexWorkRepository.js";
 
-/**
- * A document's stored extraction reply quotes its title and text, so a write that changes either
- * drops it rather than keep quotes of content the document no longer holds.
- */
-const enrichmentReplyAfterContentWrite = (next: { title?: string; markdownContent: string }): RawBuilder<JsonValue | null> =>
-  next.title === undefined
-    ? sql`CASE WHEN documents.markdown_content IS DISTINCT FROM ${next.markdownContent} THEN NULL ELSE documents.enrichment_reply END`
-    : sql`CASE WHEN documents.markdown_content IS DISTINCT FROM ${next.markdownContent} OR documents.title IS DISTINCT FROM ${next.title} THEN NULL ELSE documents.enrichment_reply END`;
-
-const enrichmentReplyAfterUpsert = (): RawBuilder<JsonValue | null> =>
-  sql`CASE WHEN documents.markdown_content IS DISTINCT FROM excluded.markdown_content OR documents.title IS DISTINCT FROM excluded.title THEN NULL ELSE documents.enrichment_reply END`;
-
 interface QueuedDocumentRow {
   id: string;
   revision: number;
 }
-
-/**
- * Correlated `source` summary subquery shared by the full and summary projections: a single-row
- * `jsonb_build_object` from `document_sources` keyed on `documents.source_id`. Built as a
- * `sql` fragment because the column list is a fixed projection the Kysely builder can't
- * model more concisely than the SQL itself.
- */
-const sourceSummaryExpression = sql<DocumentRow["source"]>`(
-    SELECT jsonb_build_object(
-      'id', s.id,
-      'kind', s.kind,
-      'name', s.name,
-      'externalId', s.external_id
-    )
-    FROM document_sources s
-    WHERE s.id = documents.source_id
-  )`;
-
-/**
- * `COALESCE(content_size_bytes, source_size_bytes, OCTET_LENGTH(source_content))` — the
- * derived size used by the summary projection. Preserves the raw `content_size` fallback
- * chain and ordering.
- */
-const contentSizeExpression = sql<
-  number | string | null
->`COALESCE(content_size_bytes, source_size_bytes, OCTET_LENGTH(source_content))`;
-
-const documentSelectColumns = [
-  "id",
-  "workspace_id",
-  "title",
-  "source_content",
-  "markdown_content",
-  "source_id",
-  sourceSummaryExpression.as("source"),
-  "external_document_id",
-  "status",
-  "revision",
-  "failure_reason",
-  "created_at",
-  "updated_at",
-  "retrieval_enabled",
-  "retrieval_expires_at",
-  "metadata",
-  "enrichment",
-  "source_kind",
-  "source_filename",
-  "source_mime_type",
-  "source_storage_bucket",
-  "source_storage_object",
-  "source_storage_generation",
-  "source_size_bytes",
-  "content_size_bytes",
-  "content_hash",
-] as const;
-
-const documentSummarySelectColumns = [
-  "id",
-  "workspace_id",
-  "title",
-  "status",
-  "failure_reason",
-  "created_at",
-  "updated_at",
-  "retrieval_enabled",
-  "retrieval_expires_at",
-  "metadata",
-  "enrichment",
-  "source_id",
-  sourceSummaryExpression.as("source"),
-  "external_document_id",
-  "source_kind",
-  "source_filename",
-  "source_mime_type",
-  "source_storage_bucket",
-  "source_storage_object",
-  "source_storage_generation",
-  "source_size_bytes",
-  "content_size_bytes",
-  "content_hash",
-  contentSizeExpression.as("content_size"),
-] as const;
 
 const documentCursorCreatedAtExpression = sql<Date>`date_trunc('milliseconds', created_at)`;
 
@@ -165,7 +75,14 @@ export class DocumentRepository implements DocumentRepositoryPort {
     const counts = await scoped.executeTakeFirst();
     return { eligible: Number(counts?.eligible_count ?? "0"), skipped: Number(counts?.skipped_count ?? "0") };
   }
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, private readonly documentEvents: DocumentEventEraser) {}
+
+  async hasReadyDocuments(workspaceId: string): Promise<boolean> {
+    const row = await this.db
+      .selectNoFrom((eb) => eb.exists(eb.selectFrom("documents").select("id").where("workspace_id", "=", workspaceId).where("status", "=", "ready")).as("has_ready"))
+      .executeTakeFirstOrThrow();
+    return Boolean(row.has_ready);
+  }
 
   async summarizeWorkspace(workspaceId: string): Promise<DocumentWorkspaceSummaryRecord> {
     const row = await this.db
@@ -277,6 +194,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
             // keys on the new revision.
             enrichment: null,
             enrichment_reply: enrichmentReplyAfterUpsert(),
+            page_reading: null,
             source_kind: eb.ref("excluded.source_kind"),
             source_filename: eb.ref("excluded.source_filename"),
             source_mime_type: eb.ref("excluded.source_mime_type"),
@@ -359,6 +277,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
               ? toJsonb(input.enrichment)
               : eb.ref("enrichment"),
           enrichment_reply: enrichmentReplyAfterContentWrite(input),
+          page_reading: null,
           external_document_id: eb.fn.coalesce(
             eb.val(input.externalDocumentId ?? null),
             "external_document_id",
@@ -645,6 +564,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
         source_content: input.sourceContent,
         markdown_content: input.markdownContent,
         enrichment_reply: enrichmentReplyAfterContentWrite({ markdownContent: input.markdownContent }),
+        page_reading: input.pageReading === null ? null : toJsonb(input.pageReading),
         updated_at: currentTimestamp(),
       })
       .where("id", "=", input.documentId)
@@ -996,10 +916,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
       if (!document) {
         return false;
       }
-      await appendVectorTombstonesForDocuments(trx, {
-        workspaceId,
-        documentIds: [documentId],
-      });
+      await this.releaseDeletedDocuments(trx, workspaceId, [documentId]);
       await trx
         .deleteFrom("documents")
         .where("id", "=", documentId)
@@ -1087,10 +1004,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
         .where("workspace_id", "=", workspaceId)
         .forUpdate()
         .execute();
-      await appendVectorTombstonesForDocuments(trx, {
-        workspaceId,
-        documentIds: documents.map((document) => document.id),
-      });
+      await this.releaseDeletedDocuments(trx, workspaceId, documents.map((document) => document.id));
       return trx
         .deleteFrom("documents")
         .where("source_id", "=", sourceId)
@@ -1122,12 +1036,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
     workspaceId: string;
     sourceId?: string | null;
     externalDocumentId: string;
-  }): Promise<{
-    documentId: string;
-    revision: number;
-    contentSizeBytes: number | null;
-    contentHash: string | null;
-  } | null> {
+  }): Promise<DocumentPageState | null> {
     return this.findPageStateByStatus(input, true);
   }
 
@@ -1135,12 +1044,7 @@ export class DocumentRepository implements DocumentRepositoryPort {
     workspaceId: string;
     sourceId?: string | null;
     externalDocumentId: string;
-  }): Promise<{
-    documentId: string;
-    revision: number;
-    contentSizeBytes: number | null;
-    contentHash: string | null;
-  } | null> {
+  }): Promise<DocumentPageState | null> {
     return this.findPageStateByStatus(input, false);
   }
 
@@ -1148,17 +1052,12 @@ export class DocumentRepository implements DocumentRepositoryPort {
     workspaceId: string;
     sourceId?: string | null;
     externalDocumentId: string;
-  }, activeOnly: boolean): Promise<{
-    documentId: string;
-    revision: number;
-    contentSizeBytes: number | null;
-    contentHash: string | null;
-  } | null> {
+  }, activeOnly: boolean): Promise<DocumentPageState | null> {
     const sourceId = input.sourceId ?? null;
 
     let query = this.db
       .selectFrom("documents")
-      .select(["id", "revision", "content_size_bytes", "content_hash"])
+      .select(["id", "revision", "content_size_bytes", "content_hash", "title"])
       .where("workspace_id", "=", input.workspaceId)
       .where("external_document_id", "=", input.externalDocumentId);
     if (activeOnly) query = query.where("status", "<>", "failed");
@@ -1178,55 +1077,47 @@ export class DocumentRepository implements DocumentRepositoryPort {
       revision: row.revision,
       contentSizeBytes: typeof bytes === "number" && Number.isFinite(bytes) ? bytes : null,
       contentHash: row.content_hash ?? null,
+      title: row.title,
     };
   }
 
-  async deleteMissingPagesBySourceAndExternalIds(input: {
-    workspaceId: string;
-    sourceId: string;
-    keepExternalDocumentIds: string[];
-  }): Promise<{ deletedCount: number; deletedContentBytes: number }> {
-    const keep = Array.from(new Set(input.keepExternalDocumentIds.filter((value) => value && value.length > 0)));
+  /** Deletes exactly the given pages of the source, leaving any the operator kept, locking each one it deletes. */
+  async deleteMissingSourcePages(input: { workspaceId: string; sourceId: string; documentIds: readonly string[] }): Promise<{ deletedCount: number; deletedContentBytes: number }> {
+    if (input.documentIds.length === 0) return { deletedCount: 0, deletedContentBytes: 0 };
+    return this.deleteSourcePages(input, (eb) => eb.and([eb("id", "in", [...new Set(input.documentIds)]), eb.not(eb.exists(eb.selectFrom("website_source_missing_pages as k")
+      .select("k.document_id").whereRef("k.document_id", "=", "documents.id").where("k.decision", "=", "kept")))]));
+  }
 
+  /** Deletes the source's pages still held for review, locking each hold so a crawl cannot clear it mid-deletion. */
+  async deleteHeldSourcePages(input: { workspaceId: string; sourceId: string }): Promise<{ deletedCount: number; deletedContentBytes: number }> {
+    return this.deleteSourcePages(input, (eb) => eb("id", "in", eb.selectFrom("website_source_missing_pages").select("document_id").forUpdate()
+      .where("workspace_id", "=", input.workspaceId).where("source_id", "=", input.sourceId).where("decision", "=", "pending")));
+  }
+
+  private async deleteSourcePages(
+    input: { workspaceId: string; sourceId: string },
+    pages: (eb: ExpressionBuilder<DB, "documents">) => Expression<SqlBool>,
+  ): Promise<{ deletedCount: number; deletedContentBytes: number }> {
+    // Deletes exactly the rows it locked, so what it releases and what it deletes cannot drift apart.
     const rows = await this.db.transaction().execute(async (trx) => {
-      let documentsQuery = trx
-        .selectFrom("documents")
-        .select("id")
-        .where("source_id", "=", input.sourceId)
-        .where("workspace_id", "=", input.workspaceId)
-        .where("external_document_id", "is not", null);
-      if (keep.length > 0) {
-        documentsQuery = documentsQuery.where(
-          sql<boolean>`external_document_id <> ALL(${sql.val(keep)}::text[])`,
-        );
-      }
-      const documents = await documentsQuery.forUpdate().execute();
-      await appendVectorTombstonesForDocuments(trx, {
-        workspaceId: input.workspaceId,
-        documentIds: documents.map((document) => document.id),
-      });
-      let deleteQuery = trx
-        .deleteFrom("documents")
-        .where("source_id", "=", input.sourceId)
-        .where("workspace_id", "=", input.workspaceId)
-        .where("external_document_id", "is not", null);
-      if (keep.length > 0) {
-        deleteQuery = deleteQuery.where(
-          sql<boolean>`external_document_id <> ALL(${sql.val(keep)}::text[])`,
-        );
-      }
-      return deleteQuery.returning(["id", "content_size_bytes"]).execute();
+      const ids = (await trx.selectFrom("documents").select("id")
+        .where("source_id", "=", input.sourceId).where("workspace_id", "=", input.workspaceId).where(pages)
+        .forUpdate().execute()).map((document) => document.id);
+      if (ids.length === 0) return [];
+      await this.releaseDeletedDocuments(trx, input.workspaceId, ids);
+      return trx.deleteFrom("documents").where("id", "in", ids).returning(["id", "content_size_bytes"]).execute();
     });
-
-    let deletedContentBytes = 0;
-    for (const row of rows) {
-      const raw = row.content_size_bytes;
-      const bytes = typeof raw === "string" ? Number(raw) : raw;
-      if (typeof bytes === "number" && Number.isFinite(bytes)) {
-        deletedContentBytes += bytes;
-      }
-    }
+    const deletedContentBytes = rows.reduce((total, row) => {
+      const bytes = Number(row.content_size_bytes ?? Number.NaN);
+      return Number.isFinite(bytes) ? total + bytes : total;
+    }, 0);
     return { deletedCount: rows.length, deletedContentBytes };
+  }
+
+  /** What goes with documents a deletion has locked: their vectors' tombstones and their workspace events. */
+  private async releaseDeletedDocuments(trx: Db, workspaceId: string, documentIds: string[]): Promise<void> {
+    await appendVectorTombstonesForDocuments(trx, { workspaceId, documentIds });
+    await this.documentEvents.forgetDocuments(trx, { workspaceId, documentIds });
   }
 
   private async insertProcessingJob(

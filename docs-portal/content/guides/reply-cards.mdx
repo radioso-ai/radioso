@@ -1,0 +1,118 @@
+---
+title: "Show picture cards in replies"
+description: "How an agent shows the pictures from your documents, and the records a skill returns, as cards beside a reply on the web and on WhatsApp: the reply cards setting, which pictures Radioso keeps from crawled pages, WordPress posts and uploaded files, the rules it applies, and what to check when a picture is missing."
+---
+
+# Show picture cards in replies
+
+Some answers are better seen than read. A visitor asking for hiking books wants to see the covers; one asking what the guest house looks like wants the rooms. Turn on reply cards for an agent and, when an answer draws on pages that have pictures, the agent can show them as cards beside its text: the cover of each book with its title and a link to its page, or a small gallery of the photos on the page it quoted.
+
+The pictures come from your own content. Radioso keeps a copy of the images your website pages and WordPress posts name, and of the pictures in the Word documents, PDFs and Markdown files you upload, while it processes them, for every document whether or not an agent shows them, so turning the setting on takes effect on the next answer with no re-sync.
+
+## Turn reply cards on
+
+Open the agent's **Profile**, find **Answers**, and turn on **Show cards in replies**. You can also ask Ray to turn it on and apply the card it drafts, or set `replyCardsEnabled` over the API:
+
+```bash
+curl -sS -X PUT https://api.radioso.ai/api/v1/agents/$AGENT_ID \
+  -H "Authorization: Bearer $RADIOSO_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"replyCardsEnabled":true}'
+```
+
+The setting is off on every agent until you turn it on, and it applies as soon as you change it. It is the one switch for every kind of card a reply can carry: the pictures of an answer's documents, and the records a skill returns, such as the listings of a property search ([Cards from a skill's records](/api/agents-and-skills#cards-from-a-skills-records)). Cards appear where a client draws them: the website widget, the public chat link, Test Chat, WhatsApp ([Cards on WhatsApp](#cards-on-whatsapp)), and any client of the [chat API](/api/public-chat-and-embed#reply-blocks) that declares `reply.blocks`. Channels that carry text alone, such as voice and email, get the answer as text.
+
+## What the agent shows
+
+The agent shows a picture whenever it shows what the answer is about, whether or not the visitor asked to see anything: ask how many bedrooms the guest house has, and the answer comes with the photos of its rooms. It picks from the pictures of the documents the answer cites, and leaves out a picture of something else. A page's main picture goes only with an answer about the item or place itself, never with one about a policy, a procedure, opening hours or a price rule; a picture inside the passage, such as the screen a step refers to, can still illustrate those. It writes a short caption for the cards and never invents a picture or an address: Radioso builds every card from a stored image, its document's title and its document's link.
+
+- **A document's main picture.** The picture a page names for itself, such as a book's cover or a post's featured image. When an answer draws on several documents, their main pictures form a row of cards, one per document.
+- **Pictures in the text.** An image inside a page or an uploaded file is tied to the passage around it, so the agent can show it only when the answer uses that passage. A figure in a PDF whose reading runs across several passages, such as a poster with a long table, is tied to every one of them, so the answer shows the picture whichever of those passages it cites, on the first of them the answer uses. A picture with no alt text or caption of its own, as most pictures in a PDF have, is read as showing what its passage describes. Several of them form a gallery.
+
+An answer shows at most ten cards, and each document offers at most three of its pictures to one answer. An answer that says the content does not cover the question shows none.
+
+## Let visitors pick a card
+
+Cards from your documents can be picked. When a reply asks the visitor to choose, such as which of three tours to hear more about, the agent lets them pick: each card gets a **Select** button. Picking one sends the card's title as the visitor's message, and the pick names the card's page as the subject of the next reply, which answers from what the agent finds on it, in the language the visitor writes in. A reply is picked from once: after the pick, its other cards stay on screen and can no longer be picked. The pick comes back with the conversation's history, for the visitor and in the Inbox.
+
+The agent decides when a reply is a choice, the same way it decides which cards to show. Radioso reads the picked item from the reply it stored, never from what the browser sends, so a visitor can pick only a card the agent showed them. Each pick records a `chat.item_selected` analytics event with the conversation, the reply, the block and the item's key.
+
+A skill's cards in an open conversation are shown, never picked: a pick there is answered from your documents, so it would never reach the skill. To let a visitor choose one of a skill's records and act on it, show them from a routine step. A routine's skill step searches, the chat step after it shows the results as cards with **Select** buttons, and the pick fills one of the routine's values, which later steps, the operator notice and the hand-off name by the card's title ([Show a skill's results as cards](/guides/authoring-routines#show-a-skills-results-as-cards)). Where cards are off or the channel draws none, that step lists the results in text and the visitor names the one they want.
+
+Many sites name the same picture on every page, a banner or a logo, and many uploaded letters carry the same logo above their text. A picture that more than five documents in the workspace carry in the same place, as their main picture or in their text, is treated as the site's, never as any one document's: the document's next main picture stands in, or it shows none.
+
+## Cards on WhatsApp
+
+On a number connected through the [WhatsApp connector](/api/connectors-and-webhooks#built-in-connectors), the same cards go out as WhatsApp messages. Say a routine searches homes for a customer who writes in Italian and asks them to choose: they get a carousel of homes, each with its photo, its name and a **Scegli** button, and tapping one fills the routine's value just as **Select** does in the widget.
+
+| The cards | What the customer gets |
+|---|---|
+| 2 to 10 to pick from, all with a picture | A carousel, one button per card that picks it |
+| 2 to 10 shown, all with a picture and a page | A carousel, one button per card that opens its page |
+| Shown, all with a picture, some without a page (a gallery) | The reply's text, then up to 4 pictures, each captioned with its title, then the rest as a numbered list |
+| 1 with a picture | The reply's text, then the picture; when it can be picked, one message with the picture and a button that picks it |
+| To pick from, some without a picture | A list the customer opens to pick a row, each row the card's title |
+| Anything else, such as a skill's records that are only shown and not all have a picture | The reply's text, then the cards as a numbered list, each with its page |
+
+The customer always sees the items. The reply's text is the carousel's or the button message's own text when it fits in 1,024 characters. A longer reply goes first as a message of its own, and the cards follow under the caption the agent wrote for them. A card's text is its title and subtitle, cut to WhatsApp's 160 characters, and a list row's title is cut to 24 characters with the whole title beneath it. Every cut falls between whole characters, so an emoji, a flag or an accented letter is never split.
+
+WhatsApp has no words of its own for buttons, so the agent writes them with the reply, in the language the customer writes in and at most 20 characters each: one label for the button that picks a card and one for the button that opens a card's page. When the reply leaves out the label its message needs, the customer gets the reply's text followed by the cards as a numbered list, and they can answer with a number or a name where a routine step showed the cards.
+
+Meta fetches each picture from Radioso's own copy, at the address the widget loads it from, the moment the cards are sent. A skill's pictures are copied after the reply is written, so Radioso copies them at once and waits up to 6 seconds for them before it sends the cards; when they are not ready by then, the customer gets the reply's text and the numbered list instead.
+
+When WhatsApp cannot take the cards for the moment (a server error, a timeout) and nothing of the reply has gone, Radioso sends the whole reply again later, cards and all. When WhatsApp refuses the cards, or reports afterwards that it could not deliver them (a picture it could not fetch, say), the customer gets the reply's text, unless it already went, and the numbered list, once per reply. A late report sends the list only while the customer's last message is less than 24 hours old and no newer reply has gone to them. These are all replies to a message the customer sent, inside WhatsApp's 24-hour window: Radioso never sends cards on its own. Each outcome is counted in `whatsapp_block_send_total`.
+
+A tap carries a short id that names the reply and the card, and Radioso reads the card from the reply it stored, as it does for a pick in the widget: the customer's message is the card's title. Tapping the same card twice within a few seconds is one pick. A tap on a card that can no longer be picked, such as a second card of a reply already picked from, is refused just as the widget refuses it: no turn runs, and the tap is a message the connector does not support, answered with your unsupported-message reply when you set one. So is a tap on a reply whose log Radioso no longer holds.
+
+## Which pictures Radioso keeps
+
+| Content | Main picture | Pictures in the text |
+|---|---|---|
+| Crawled website pages | `og:image`, then `twitter:image`, then the JSON-LD `image` | Each `<img>` in the page's main content, with its alt text and its `<figcaption>` |
+| WordPress posts and products | The featured image, from the REST sync and from the Radioso Sync plugin 0.8.0 or later | — |
+| Uploaded Word documents (`.docx`) | — | Each picture in the document's body, in order, with its alt text (Word's **Alt Text**, else the picture's title). The paragraph after or before it is its caption when that paragraph has Word's **Caption** style. |
+| Uploaded PDFs | — | Each picture a page draws, tied to where it sits on the page: just before the text under it in its column, after the text above it when nothing is under it, and to the page's start when the page has no text |
+| Uploaded Markdown files | — | Each `![alt](https://…)` image, with its alt text and its title as the caption |
+| Text files, spreadsheets, and text added by hand | — | — |
+
+Each picture goes through the same steps:
+
+- **Fetched from a public address**, the way the crawler fetches a page: private and internal addresses are refused, every redirect is checked, and a fetch has 8 seconds and 15 MB. A picture embedded in a Word document or a PDF is read from the uploaded file instead, which stays the only copy of its original bytes; a `data:` image in a Markdown file is never read.
+- **Read from its bytes.** JPEG, PNG, WebP, GIF (its first frame) and AVIF are kept. SVG never is.
+- **Filtered.** A picture under 200 pixels on its short side is an icon or a tracking pixel and is not kept. Each address, or each embedded picture, is kept once per document, and a document keeps at most 50 pictures, in the order its content names them. A page names far fewer: Radioso takes up to 3 from its metadata and the first 24 in its main content, and the first 24 addresses an uploaded Markdown file links, so a page keeps every one of those that passes the other checks. Once a document has 50, the pictures after them wait, unfetched, until the content drops one of the 50 or one is not kept.
+- **Re-encoded** to WebP 320, 640 and 2048 pixels wide (a smaller picture keeps its own width in each), turned upright, with its EXIF and GPS data dropped. Visitors load Radioso's copy, never your site's.
+
+Pictures are fetched after the document's text is processed, by the same worker, so a page is searchable before its pictures are ready. A picture that cannot be fetched never holds up or fails its document. A page's picture that timed out is fetched again on the page's next crawl or sync. An uploaded file is processed once, so the worker keeps going until its pictures are done: each round holds at most 32 MB of the pictures it has not kept yet, and a round that keeps any picture is followed by the next one at once. In practice, a 10 MB PDF of 50 photos 800 pixels wide usually takes one round. A round that keeps nothing is tried twice more within a few seconds, and then what is left is marked not kept until the file is processed again.
+
+A PDF's pictures take the most work, so its reading is bounded. A picture larger than 12 megapixels or under 200 pixels on its short side is never decoded, at most 200 pictures are decoded per file and 100 different ones listed, and reading stops after 45 seconds; the pictures read by then are kept, and so are the ones an earlier read stored past that point. Masks, pictures under 200 pixels, a picture repeated on three or more pages (a letterhead or a logo), and a scanned page under the text OCR added are left out. A Word document's archive passes the same size checks as its text before any picture is read.
+
+## Check what a document kept
+
+Open the document from **Knowledge**. **Images** lists every picture its content names: a thumbnail of each one kept, and whether it is the document's main picture or sits in its text. A picture that is still waiting reads **Not fetched yet**; one that was refused (too small, not a picture Radioso reads, too large, or at an address it may not fetch), or an uploaded file's picture the worker could not finish, reads **Not kept**, and processing the file again tries it again; a page's picture that failed to fetch keeps reading **Not fetched yet** until the page's next sync. A picture after the 50 a document keeps reads **Over the picture limit**. A picture more than five documents carry in the same place reads **Site-wide, not shown**: answers never show it as this document's own.
+
+## When content changes
+
+A re-crawl or a re-sync checks each picture again. One whose address and content did not change keeps its copy, asked about with the entity tag the site sent; one the content no longer names is deleted, copy and all; a new one is fetched. A page crawled before Radioso kept pictures gets its pictures on its next crawl, even when its text did not change.
+
+Processing an uploaded file again, after a reprocess or a new upload over it, reads its pictures again and tries again the ones it did not keep. An embedded picture is known by the SHA-256 of its bytes, so one the file still carries keeps its copy wherever it moved in the text, and one the file no longer carries is deleted.
+
+Pictures belong to their document. Deleting a document, or a source with its documents, stops its pictures from being served at once, and the worker deletes their stored copies within a few minutes. Deleting the workspace deletes them with it. A conversation that showed a card keeps the card's title and link, and its picture stops loading.
+
+## Common failure modes
+
+- **A page shows no main picture.** Its `og:image` may be an SVG, smaller than 200 pixels, or shared by more than five pages. Check the document's **Images**.
+- **A picture from the page never appears in answers.** Pictures in the text are offered only with their passage. Ask about what the passage says, or give the page an `og:image`.
+- **Answers show the site logo.** It is in the main content of five pages or fewer, larger than 200 pixels. From the sixth document that carries it in its text, the banner rule leaves it out; before that, move it out of `<main>` or `<article>`.
+- **An uploaded PDF shows no pictures.** Its pictures may be scans under OCR text, a logo on every page, larger than 12 megapixels, or past the 45-second reading budget of a very large file. A PDF whose pages are vector drawings has no pictures to keep. Check the document's **Images**.
+- **WordPress pushes carry no picture.** The plugin sends the featured image from version 0.8.0. A post without a featured image has no main picture.
+- **WhatsApp customers get a numbered list instead of cards.** The pictures were not copied within 6 seconds, Meta could not fetch them, or the reply left out a button label. Meta fetches pictures from the backend's public address, so a stack that Meta cannot reach from the internet always falls back to the list.
+- **A WhatsApp tap gets no reply.** The card can no longer be picked: another card of the same reply was picked, or the conversation has since timed out. Set an unsupported-message reply on the connector to answer these taps.
+
+## Read next
+
+- [Reply blocks](/api/public-chat-and-embed#reply-blocks) for the cards' shape and the image address.
+- [Cards from a skill's records](/api/agents-and-skills#cards-from-a-skills-records) for cards built from what an MCP tool returns.
+- [Show a skill's results as cards](/guides/authoring-routines#show-a-skills-results-as-cards) for a routine step whose cards the visitor picks.
+- [Connectors and webhooks](/api/connectors-and-webhooks#built-in-connectors) for connecting a WhatsApp number.
+- [Document processing](/operators/document-processing) for the worker that fetches and reads pictures.
+- [WordPress connector](/operators/wordpress-connector) for featured images.

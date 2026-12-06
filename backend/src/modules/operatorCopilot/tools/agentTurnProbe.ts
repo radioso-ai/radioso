@@ -1,14 +1,15 @@
 import { z } from "zod";
 import { Buffer } from "node:buffer";
 
+import { pageReadCapabilitySchema } from "../../chat/contracts/index.js";
 import type { CopilotToolDescriptor } from "../contracts.js";
 import type {
   CopilotAgentTurnProbePort,
   CopilotAgentTurnProbeResult,
 } from "../contracts/agentTurnProbe.js";
 export type { CopilotAgentTurnProbePort } from "../contracts/agentTurnProbe.js";
-import { describeNamedAgent, requiredCopilotConversation, requiredPageAgent, type CopilotAgentLookupPort } from "./shared.js";
-import { TIME_ZONE_MAX_LENGTH } from "../../../shared/domain/referenceTimeZone.js";
+import { describeNamedAgent, requiredCopilotConversation, requiredPageAgent, testTurnTimeZoneSchema, type CopilotAgentLookupPort } from "./shared.js";
+import { strictChatInputMetadataSchema } from "../../../shared/domain/chatInputMetadata.js";
 
 const idSchema = z.string().uuid();
 const boundedIdSchema = z.string().min(1).max(160);
@@ -28,22 +29,6 @@ const omissionReasonSchema = z.enum([
   "string_length",
 ]);
 
-const userInputMetadataSchema = z.object({
-  method: z.enum(["typed", "suggestion_click", "intent_click"]),
-  suggestionSourceMessageId: idSchema.optional(),
-  intent: z.object({
-    skillName: z.string().trim().min(1).max(120),
-    intentName: z.string().trim().min(1).max(120).optional(),
-  }).strict().optional(),
-}).strict().superRefine((value, context) => {
-  if (value.method === "suggestion_click" && !value.suggestionSourceMessageId) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "suggestionSourceMessageId is required for suggestion_click", path: ["suggestionSourceMessageId"] });
-  }
-  if (value.method === "intent_click" && !value.intent) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "intent is required for intent_click", path: ["intent"] });
-  }
-});
-
 const assistantPageContextSchema = z.object({
   pageUrl: z.string().trim().max(2_048).nullable().optional(),
   pageTitle: z.string().trim().max(180).nullable().optional(),
@@ -52,12 +37,9 @@ const assistantPageContextSchema = z.object({
   content: z.string().trim().max(6_000).nullable().optional(),
 }).strict();
 
+// A probe reads the page a client hands it; it renders no reply blocks, so it declares none.
 const clientContextCapabilitiesSchema = z.object({
-  "page.read": z.object({
-    available: z.boolean(),
-    mode: z.enum(["metadata", "content"]).nullable(),
-    supportedOperations: z.array(z.enum(["metadata", "lookup", "summarize"])).max(3),
-  }).strict().optional(),
+  "page.read": pageReadCapabilitySchema.strict().optional(),
 }).strict();
 
 const agentTurnProbeInputSchema = z.object({
@@ -68,8 +50,8 @@ const agentTurnProbeInputSchema = z.object({
   previewRoutineIds: z.array(idSchema).max(20).optional(),
   userExpectedLocale: z.string().trim().max(35).optional(),
   /** Tests the turn as a visitor in this IANA zone: relative dates resolve against their today. */
-  userTimeZone: z.string().trim().min(1).max(TIME_ZONE_MAX_LENGTH).optional(),
-  inputMetadata: userInputMetadataSchema.optional(),
+  userTimeZone: testTurnTimeZoneSchema.optional(),
+  inputMetadata: strictChatInputMetadataSchema.optional(),
   pageContext: assistantPageContextSchema.optional(),
   clientContextCapabilities: clientContextCapabilitiesSchema.optional(),
 }).strict();

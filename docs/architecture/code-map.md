@@ -1,7 +1,7 @@
 ---
 title: "Code Map"
 description: "Navigation map from product areas to public surfaces, owners, tests, and related docs for focused feature work."
-last_updated: 2026-11-07
+last_updated: 2026-12-05
 ---
 
 # Code Map
@@ -98,6 +98,15 @@ Primary paths:
 - `backend/src/app/http/presenters/`
 - `backend/src/app/http/middleware/`
 - `backend/src/app/http/openapi/`
+- `backend/src/app/http/routes/replyImageRoutes.ts` — the unauthenticated
+  `GET /api/v1/public/reply-images/{imageId}/{width}`, serving a reply block's
+  stored image by its capability id through `AppDependencies.replyImageObjectLookup`,
+  within each calling source's budget of public reads (`public.reply_image`);
+  `replyImageAddress.ts` beside it owns the path, the served widths (spelled from
+  the documents contract's `DOCUMENT_IMAGE_RENDITION_WIDTHS`), the URL builder and
+  the lookup port, which has the documents lookup's shape under the route's name;
+  `src` names `DOCUMENT_IMAGE_DEFAULT_WIDTH`, `srcSet` the card widths, `fullSizeSrc` the full-size width, and a lookup answers a width with the widest
+  stored copy no wider (`backend/src/shared/domain/widestRenditionWithin.ts`)
 
 Useful searches:
 
@@ -180,6 +189,11 @@ Primary paths:
 - `backend/src/shared/infra/database.ts` — the pg Pool wrapper; exposes `.kysely` (the
   shared `Kysely<DB>`) plus the legacy `query`/`queryOne`/`withTransaction` used by the
   migration runner and allowlisted raw-SQL adapters
+- `backend/src/shared/infra/databaseConnectionFailure.ts` — names a failure to get a database
+  connection: an unreachable database or an exhausted pool. `Database`'s pool marks failures
+  raised while borrowing a connection. `backend/src/shared/errors/databaseFailureReport.ts` turns
+  either kind into its report (`database.unavailable` or `database.pool_exhausted`), which the
+  HTTP error handler (with a 503) and a failed chat turn's report both use
 - `backend/src/shared/infra/kysely/` — `kyselyDatabase.ts` (builds Kysely on the pool),
   generated `schema.ts` (the `DB` type), and `sqlHelpers.ts` (the only home for
   Postgres-specific fragments: pgvector, jsonb, `now()`, etc.)
@@ -517,13 +531,14 @@ Public surfaces and key files:
 - `backend/src/shared/domain/voiceVendor.ts` — `VOICE_VENDORS`, shared by the `voice.runtime` binding, the workspace credential store (`settingsCredentialsRoutes.ts`, migration `226_workspace_provider_credentials_voice_vendors.sql`) and the starters
 - `backend/src/modules/voiceChannel/services/voiceTurnService.ts` and the pure `speechSegmenter.ts`, `speechText.ts`, `voiceTurnPolicy.ts` (bridge and turn limit, `VOICE_BEHAVIOR`), `voiceTurnOutcome.ts` (outcome from chat's `done` event) and `voiceLines.ts` (the turn's language and its lines); `voiceSessionMemory.ts` (in-process per-session memory: newest request, last bridge, replayable exchange); `languageSwitchFollowUp.ts` (a turn's switch of the call's language and the runtime's follow-up after it), `switchedTurns.ts` (the switched turn, held with its running reply) and `voiceTurnRecord.ts` (the turn record, speech helpers and the switch's pairing)
 - `backend/src/modules/agents/voiceSettings.ts` — the agent's `voice` block on `GET`/`PUT /api/v1/agents/:agentId`, read by the voice services as types from `agents/public.ts`
-- `frontend/components/dashboard/settings/voice-channel-card.tsx` (with `locale-lines-editor.tsx` and `frontend/lib/voice-settings-form.ts`) — the Voice card on the agent's Channels → API page, which saves the `voice` and `mechanicsReplies` blocks together, carrying `runtime` over as stored; its runtime section `voice-runtime-connection.tsx` (over `frontend/lib/api-agent-voice-connection.ts`) is Connect, Reconnect and Disconnect of the ElevenLabs agent Radioso maintains (`/api/v1/agents/:agentId/voice/connection`), and hands the binding each answer carries to the form; the ElevenLabs key is the **Voice runtime keys** card in `providers-panel.tsx`
-- `frontend/lib/use-voice-session.ts` with the pure `voice-session.ts` (call states, transcript lines), `voice-call.ts` (the vendor client, then the start, then the vendor's session and its microphone prompt, with `VOICE_CALL_BEHAVIOR.connectTimeoutMs`), `api-public-voice.ts` (the session start through the relay) and `voice-runtime.ts` (the vendor port; `voice-runtime-elevenlabs.ts` loads `@elevenlabs/client` when a call starts, or when Talk is offered on iOS) — the website embed's Talk button, shown when the embed config's `voice.available` (`VoiceSessionAvailabilityPort`) is true; `frontend/components/chat/voice-call-controls.tsx` draws it, and `frontend/app/voice-worklets/[name]/route.ts` serves the client's audio worklets from the app host. The operator's switch is `surfaceSettings.websiteEmbed.voiceCallsOffered`, edited by `frontend/components/dashboard/settings/website-voice-calls-setting.tsx` (readiness from `voiceCallReadiness` on `GET /api/v1/agents/:agentId`, hint text and its re-reads from `frontend/lib/voice-call-readiness.ts`, which the Voice card also uses to name the `publication` gap). A public chat session for an agent nobody published is refused with `agent_not_published`; `frontend/lib/public-chat-unavailable.ts` maps that code and `not_found` to what the public chat page and the embed frame say
-- `backend/src/modules/voiceChannel/services/voiceRuntimeConnectionService.ts`, `adapters/elevenlabs/runtimeProvisioner.ts`, `persistence/voiceRuntimeConnectionRepository.ts` and `persistence/voiceRuntimeConnectionLock.ts` (one change per agent at a time, a Postgres session advisory lock) — the ElevenLabs agent Radioso creates and maintains for an agent (`VoiceRuntimeProvisioner`; `agent_voice_runtime_connections`, migration `249_agent_voice_runtime_connections.sql`), mounted at `GET|POST|DELETE /api/v1/agents/:agentId/voice/connection` by `backend/src/app/http/routes/agentVoiceConnectionRoutes.ts`; composition (`createVoiceRuntimeConnectionComposition`, `keepVoiceRuntimesInStepWithAgents`) issues its `Voice calls` REST credential through the access grants, writes `voice.runtime` through `AgentService`, and follows the agent service's default-locale and before-delete hooks; `voiceRuntimeCompletionsAddress.ts` builds the vendor's completions address under `APP_BASE_URL`'s `/backend` proxy path, null when it is unset or not reachable from the public internet
+- `frontend/components/dashboard/settings/voice-channel-card.tsx` (with `locale-lines-editor.tsx` and `frontend/lib/voice-settings-form.ts`) — the Voice card on the agent's Channels → API page, which saves the `voice` and `mechanicsReplies` blocks together, carrying `runtime` over as stored; its runtime section `voice-runtime-connection.tsx` (over `frontend/lib/api-agent-voice-connection.ts`) holds the **Voice channel** switch (saved at once through `PUT /api/v1/agents/:agentId/voice/channel`, which connects the ElevenLabs agent first when none is bound, and asks for the workspace's ElevenLabs key in place when the connect needs one), Reconnect and Disconnect of the ElevenLabs agent Radioso maintains (`/api/v1/agents/:agentId/voice/connection`), and hands the binding and `enabled` each answer carries to the form; the ElevenLabs key is the **Voice runtime keys** card in `providers-panel.tsx`
+- `frontend/lib/use-voice-session.ts` (a surface hands it its own `VoiceSessionCalls`: `publicVoiceSessionCalls` from `api-public-voice.ts` for the embed, Test Chat's start for Test Chat) with the pure `voice-session.ts` (call states, transcript lines), `voice-call.ts` (the vendor client, then the start, then the vendor's session and its microphone prompt, with `VOICE_CALL_BEHAVIOR.connectTimeoutMs`), `api-public-voice.ts` (the session start through the relay) and `voice-runtime.ts` (the vendor port; `voice-runtime-elevenlabs.ts` loads `@elevenlabs/client` when a call starts, or when Talk is offered on iOS) — the website embed's Talk button, shown when the embed config's `voice.available` (`VoiceSessionAvailabilityPort`) is true; `frontend/components/chat/voice-call-controls.tsx` draws it, and `frontend/app/voice-worklets/[name]/route.ts` serves the client's audio worklets from the app host. The operator's switch is `surfaceSettings.websiteEmbed.voiceCallsOffered`, edited by `frontend/components/dashboard/settings/website-voice-calls-setting.tsx`, which does the voice setup that is missing (the voice channel, the ElevenLabs agent, the key) when it turns on (readiness from `voiceCallReadiness` on `GET /api/v1/agents/:agentId`, hint text and its re-reads from `frontend/lib/voice-call-readiness.ts`, which the Voice card also uses to name the `publication` gap). A public chat session for an agent nobody published is refused with `agent_not_published`; `frontend/lib/public-chat-unavailable.ts` maps that code and `not_found` to what the public chat page and the embed frame say
+- `backend/src/modules/voiceChannel/services/voiceRuntimeConnectionService.ts`, `adapters/elevenlabs/runtimeProvisioner.ts`, `persistence/voiceRuntimeConnectionRepository.ts` and `persistence/voiceRuntimeConnectionLock.ts` (one change per agent at a time, a Postgres session advisory lock) — the ElevenLabs agent Radioso creates and maintains for an agent (`VoiceRuntimeProvisioner`; `agent_voice_runtime_connections`, migration `249_agent_voice_runtime_connections.sql`), mounted at `GET|POST|DELETE /api/v1/agents/:agentId/voice/connection` and `PUT /api/v1/agents/:agentId/voice/channel` (`switchChannel`: on connects first when no runtime is bound, off keeps the runtime) by `backend/src/app/http/routes/agentVoiceConnectionRoutes.ts`; composition (`createVoiceRuntimeConnectionComposition`, `keepVoiceRuntimesInStepWithAgents`) issues its `Voice calls` REST credential through the access grants, writes `voice.runtime` through `AgentService`, and follows the agent service's default-locale and before-delete hooks; `voiceRuntimeCompletionsAddress.ts` builds the vendor's completions address under `APP_BASE_URL`'s `/backend` proxy path, null when it is unset or not reachable from the public internet
 - `backend/src/modules/voiceChannel/persistence/voiceSessionRepository.ts` (`voice_sessions`, migration `214_voice_sessions.sql`; the recording's region and vendor conversation id, migration `230_voice_session_recordings.sql`)
 - `backend/src/modules/voiceChannel/services/voiceRecordingService.ts`, `voiceRecordingErasureService.ts`, `voiceRecordingErasureJob.ts` and `adapters/elevenlabs/recordingSource.ts` — a call's recording, kept by the vendor: the embed's report (`POST /api/v1/public/chat/:token/voice/sessions/:sessionKey/vendor-conversation`, relayed by `frontend/app/api/public/chat/[token]/voice/sessions/[sessionKey]/vendor-conversation/route.ts`), `recording.available` on the history detail (`historyRoutes.ts`), playback at `GET /api/v1/conversations/:conversationId/recording` (`conversationRecordingRoutes.ts`), and deletion with the conversation, visitor, workspace or organization through `VendorHeldConversationDataEraser` in `shared/domain/conversationDataErasure.ts`: the deletion's transaction hands each recording and the sealed vendor key to the erasure backlog (`persistence/voiceRecordingErasureRepository.ts`, migration `245_voice_recording_erasures.sql`), and the `voice.recording_erasure` background job deletes them at the vendor, retrying each recording for about a day, with a `voice-recording-erasure-recovery` periodic task for erasures no job is working on (`persistence/voiceSessionEraser.ts` is the `voice-channel` eraser); what is left at the vendor is listed for the organization's owners and admins at `GET /api/v1/account/voice-recordings/left-at-vendor` (`accountVoiceRecordingRoutes.ts`); the Inbox's Listen is `frontend/components/dashboard/inbox/conversation-recording.tsx`
 - `backend/src/modules/voiceChannel/adapters/openaiCompletions/` — dialects as data, request schema, SSE presenter (the `language_detection` tool call of a switching turn), route (the switch's follow-up), `languageSwitches.ts` (the vendor's switch calls and results in the replayed history)
-- `backend/src/app/composition/voiceChannel.ts` and `backend/src/app/http/routes/agentVoiceRoute.ts` (mounted beside the REST agent channel)
+- `backend/src/app/composition/voiceChannel.ts` and `backend/src/app/http/routes/agentVoiceRoute.ts` (mounted beside the REST agent channel); the port the adapters call is `services/voiceSessionTurnRouter.ts`, which runs a session started from Test Chat on its private test (`services/testChatVoiceTurns.ts` over `TestExecutionService.streamSpokenMessage`, wired by `createTestChatVoiceTurns`) and every other session as a conversation
+- Test Chat's Talk: `backend/src/app/http/routes/testChatVoiceSessionRoute.ts` (`POST /api/v1/agents/:agentId/test-executions/:executionId/voice-sessions`, the session's binding in `voice_sessions.test_execution_id`, migration `255_voice_sessions_test_chat.sql`; its key `radioso-test-chat_` before a UUID, `testChatSessionDomain.ts`), and `frontend/components/dashboard/test-chat-composer.tsx` over `frontend/lib/api-test-chat-voice.ts`, which hands `useVoiceSession` Test Chat's own start
 - `backend/src/modules/voiceChannel/README.md`
 
 Useful searches:
@@ -533,9 +548,10 @@ Useful searches:
 
 Focused checks:
 
-- `cd backend && pnpm exec vitest run tests/unit/voice-channel-*.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/voice-channel-*.test.ts tests/contract/test-chat-voice-session.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/test-chat-voice.integration.test.ts --no-file-parallelism`
 - `cd backend && pnpm exec vitest run tests/contract/agent-voice-settings.contract.test.ts tests/contract/public-voice-session.contract.test.ts tests/contract/voice-recording.contract.test.ts tests/contract/account-voice-recordings-left-at-vendor.contract.test.ts tests/contract/voice-operator-reply.contract.test.ts tests/contract/voice-cut-reply.contract.test.ts tests/contract/voice-turn-language.contract.test.ts`
-- `cd frontend && pnpm exec playwright test tests/e2e/voice-settings.spec.ts tests/e2e/provider-settings.spec.ts tests/e2e/embed-voice-talk.spec.ts tests/e2e/inbox-call-recording.spec.ts tests/e2e/inbox-voice-operator-reply.spec.ts tests/e2e/inbox-interrupted-reply.spec.ts`
+- `cd frontend && pnpm exec playwright test tests/e2e/voice-settings.spec.ts tests/e2e/provider-settings.spec.ts tests/e2e/embed-voice-talk.spec.ts tests/e2e/test-chat-voice-talk.spec.ts tests/e2e/inbox-call-recording.spec.ts tests/e2e/inbox-voice-operator-reply.spec.ts tests/e2e/inbox-interrupted-reply.spec.ts`
 - `cd frontend && pnpm exec vitest run tests/unit/voice-session.test.ts tests/unit/voice-call.test.ts tests/unit/api-public-voice.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/voice-session-repository.integration.test.ts tests/integration/voice-recording-erasure.integration.test.ts --no-file-parallelism`
 
@@ -547,11 +563,27 @@ Related docs:
 ## Agent Skill Definitions (shared spine)
 
 External MCP skills (`externalSkills`), customer email skills (`customerEmail`),
-webhook skills (`webhookSkills`), and Slack skills (`slackSkills`) share one persistence spine: `agent_skills`
+webhook skills (`webhookSkills`), Slack skills (`slackSkills`), and API request skills (`apiRequestSkills`, capability `api_request`) share one persistence spine: `agent_skills`
 holds the common columns, a single `@mention` namespace per agent enforced
 **across kinds**, generic `target_type` / `target_id` references, and a JSON
-`config` object. Database triggers enforce the current target references for MCP
-connections, customer email connections, and webhook destinations. Each module's
+`config` object. A target in use cannot be deleted: one SQL function,
+`agent_skill_target_uses` (migration `276_skill_target_delete_checks_published_release.sql`),
+lists the agents and skills that use an API connection, MCP connection, webhook
+destination, customer email connection, or Slack installation, from the live
+rows (the draft) and from each agent's published release snapshot. The per-kind
+`BEFORE DELETE` triggers call it through `block_agent_skill_target_delete`, and
+each target's service reads it through `SkillTargetUseReader`
+(`backend/src/shared/domain/skillTargetUses.ts`, implemented by
+`agentSkills/targetUses.ts`, wired in `app/server/builders/integrations.ts`) to
+answer a `409` that names each agent and skill, and maps the trigger's refusal
+with `isForeignKeyViolationOn` (`shared/infra/kysely/sqlHelpers.ts`). The MCP
+connection's `usedByAgents` reads the same uses. A webhook destination is also
+held by routine completion exports: `routine_export_destination_uses` (migration
+`280_webhook_destination_delete_checks_published_routine_exports.sql`) lists the
+enabled routines that export to it in each agent's draft and published release,
+the destination's delete trigger refuses on it, and the webhook service reads it
+through `RoutineExportUse` (`shared/domain/skillTargetUses.ts`, implemented by
+`RoutineDefinitionRepository.listRoutineExportUses`). Each module's
 repository port and record shape own kind-specific config validation, so future
 config-backed skill kinds should not add a table or migration unless they need
 genuinely relational state outside the shared skill definition.
@@ -561,7 +593,10 @@ consumed by both MCP and customer email.
 
 Public surfaces and key files:
 
-- `backend/src/modules/agentSkills/public.ts` (spine vocabulary + shared type)
+- `backend/src/modules/agentSkills/public.ts` (spine vocabulary + shared type, `AgentSkillTargetUses`)
+- `backend/src/modules/agentSkills/turnPolicy.ts` (`AgentSkillTurnPolicy`: which skills a chat turn offers, the skill definition each runs as, and when a run is suppressed or needs a durable conversation) and `skillExecution.ts` (`agentSkillExecution`, the one parser for a skill's `config.execution` and its kind's default; `agentSkillRunDefinition`, the skill definition both a turn and a context-variable resolver run an agent skill as; `agentSkillCapabilityDenied`, the one fail-closed check of a kind's required capabilities that both ask; `contextResolverSkillRun`, which refuses a resolver skill whose kind's runtime does not declare `resolvesContextVariables` (`kind_not_resolvable`) or whose required capabilities the workspace denies (`capability_denied`))
+- Each kind's runtime (executor adapter, required capabilities, durable-conversation need, whether it resolves context variables; type `AgentSkillKindRuntime` in `backend/src/shared/domain/agentSkillKindRuntime.ts`) is declared once beside its routine skill resolver, which reads it (`externalSkillRuntime`, `webhookSkillRuntime`, `notifySkillRuntime`, …), and assembled in `backend/src/app/composition/agentSkillKindRuntimes.ts`; chat's `services/repositoryAgentSkillTurnSkillProvider.ts` runs the turn side
+- `backend/src/shared/domain/skillTargetUses.ts` (target-in-use port and the shared `409` message)
 - `backend/src/modules/integrationOauth/public.ts` (OAuth lifecycle)
 - `backend/src/modules/externalSkills/public.ts` (MCP skill executor and routine resolver)
 - `backend/src/modules/webhookSkills/public.ts` (webhook skill executor and routine resolver)
@@ -572,6 +607,7 @@ Focused checks (real Postgres via `INTEGRATION_DATABASE_URL`):
 
 - `cd backend && pnpm exec vitest run tests/integration/externalSkills/repositories.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/customerEmail/email-skill-definition-repository.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/skill-target-published-release-guard.integration.test.ts` (every target kind, draft and published release)
 
 ## Integration Connections
 
@@ -608,6 +644,33 @@ Focused checks:
 
 - `cd backend && pnpm exec vitest run tests/unit/webhook-destinations-service.test.ts tests/unit/webhook-delivery.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/webhook-destination-repository.integration.test.ts`
+
+## API Request Skills
+
+Owns API connections (workspace-owned base URL and encrypted credential) and the
+`api_request` skill: parameter placement, typed input resolution with the
+verified-only gate, the executor, outcome mapping, and the connection test
+request. Routines run these skills; the typed output contract is shared. The
+routine resolver and the executor read the skill row from the conversation's
+release (`app/composition/conversationSkills.ts`); the connection is read live.
+
+Public surfaces and key files:
+
+- `backend/src/modules/apiRequestSkills/public.ts`
+- `backend/src/modules/apiRequestSkills/connections/apiConnectionService.ts`
+- `backend/src/modules/apiRequestSkills/executor/apiRequestSkillExecutor.ts`
+- `backend/src/modules/apiRequestSkills/routineSkillResolver.ts`
+- `backend/src/db/repositories/apiConnectionRepository.ts`
+- `backend/src/app/http/routes/settingsApiConnectionRoutes.ts`
+- `backend/src/shared/domain/skillDataContract/` (typed contract, pure)
+- `backend/src/shared/infra/http/publicHttpRequest.ts` (egress transport)
+- `backend/src/db/migrations/269_api_connections.sql`
+- Module brief: `backend/src/modules/apiRequestSkills/README.md`; docs: `docs/api-request-skills.md`
+
+Focused checks:
+
+- `cd backend && pnpm exec vitest run tests/unit/apiRequestSkills tests/unit/skillDataContract tests/unit/public-http-request.test.ts tests/unit/release-pinned-skill-runtime.test.ts tests/contract/settings-api-connections.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/api-connection-repository.integration.test.ts tests/integration/agent-revision-skill-draft.integration.test.ts`
 
 ## Notify
 
@@ -729,10 +792,45 @@ first-party surfaces. Contributed descriptors merge into the catalog before
 governance and enrichment, so duplicate names, permission parity, dashboard
 handoffs, and per-turn permission filtering apply to them unchanged, and the
 permissions a turn resolves are derived from the assembled catalog rather than a
-list a contributing module cannot edit. Contributions supply reads, probes, and
-acts; a proposal needs an adapter for its target type, and the target-type set is
-closed by the public contract enum, repository narrowing, and the dashboard's
-card presentation.
+list a contributing module cannot edit. Tool contributions supply reads, probes,
+and acts.
+
+A module contributes a proposal through `registerCopilotProposalAdapter`
+(`operatorCopilot/proposalContribution.ts`): a target type the module owns, the
+adapter that drafts, previews, and applies it, the read and manage permissions it
+asks for, and the identity of the propose tool Ray offers for it.
+`app/composition/copilotContributions.ts` resolves the contributions and
+assembles the proposal target-type set, the first-party list plus each contributed
+type, and boot fails when a contribution names a first-party type or one another
+module already contributed. Every reader of a stored or streamed proposal narrows
+against that set: the copilot repository's row mapping, the service's live card
+and its permission checks, `proposal_detail`, and the availability route's
+applyable targets. A stored type outside the set (a module removed or renamed, a
+rollback, a rollout in progress) leaves its card out of the conversation with a
+warning, while reading or claiming it by id refuses it. The
+`copilot_proposals.target_type` column checks only the identifier syntax. Ray builds the propose tool itself
+(`tools/contributedProposals.ts`): it drafts through the adapter, stores the
+card's label, sentence, and `presentation` (the link label and a
+workspace-relative dashboard path) beside the adapter's `change` on the payload,
+and audits the draft. Apply runs through the same claim, reauthorization, and
+interrupted-apply rule as a first-party proposal, and a contributed adapter must
+say whether an interrupted apply may run again. The published OpenAPI enum lists
+the first-party types only, because the contract describes this repository's
+surfaces. Contributed propose tools stay off Operator MCP.
+
+What Ray should know on every turn, without choosing to look it up, arrives through
+context contributors (`context/contributor.ts`). The runtime asks each one once per
+turn and renders the blocks that answer into the system prompt, ahead of the
+safety boundaries; a contributor that fails costs the turn its block, not the turn.
+The workspace-setup contributor reads the same `CopilotWorkspaceSetupStatePort`
+that `workspace_setup_state` reads, through `WorkspaceSummaryService.getSetupSignals`:
+existence checks rather than the counts `GET /workspace/summary` reports, because
+it runs on every turn. It derives the next incomplete steps, each with
+the dashboard path that completes it (`dashboardLinks.ts`). The empty panel's
+greeting and suggestions come from that same derivation through
+`services/emptyStateService.ts`: the module decides which steps may be offered and
+where each one is completed, and the model writes only the words, in the
+operator's language, from `backend/prompts/copilot/empty-state.md`.
 
 Ray's operational envelope has three parts, all keyed off the turn/tool boundary.
 Every operator-initiated `copilot.*` audit event carries the operator principal
@@ -786,9 +884,10 @@ Public and tool surfaces:
 - `backend/src/modules/operatorCopilot/tools/agentTurnProbe.ts` (`test_agent_turn` contract and projection)
 - `backend/src/modules/operatorCopilot/tools/testChat.ts`, `contracts/testChat.ts`, and `services/testChatService.ts` (`test_chat_sessions`, `test_chat_transcript`, `test_chat_turn_trace`, `send_test_chat_message`), which add spend, bounds, and surface policy over test-execution's own turn reads, list summaries, and default-revision start in `backend/src/modules/test-execution/`; the turn trace reuses `turn_trace`'s envelope schema and bound from `tools/chatPayloadBounds.ts`
 - `backend/src/modules/operatorCopilot/tools/routines.ts` (`routine_definition`, `validate_routine`, `propose_routine`, `propose_routine_edit`, `propose_routine_exposure`)
-- `backend/src/modules/operatorCopilot/proposalAdapters.ts` (proposal adapters: directive, agent setting, and the routine edit apply rules)
+- `backend/src/modules/operatorCopilot/proposalAdapters.ts` (proposal adapters: directive, agent setting, and the routine edit apply rules; the context-variable adapter lives in `contextVariableProposalAdapter.ts`)
 - `backend/src/app/composition/copilotToolCatalog.ts` (default wiring and contributed-tool assembly)
 - `backend/src/modules/operatorCopilot/contribution.ts` (what a contributing module declares)
+- `backend/src/modules/operatorCopilot/proposalContribution.ts`, `tools/contributedProposals.ts`, and `proposalCard.ts` (a contributed proposal target type, the propose tool Ray builds for it, and both card producers); `backend/src/app/composition/copilotContributions.ts` assembles the target-type set
 - `ee/packages/backend-module/src/usageLimits/copilotTools.ts` (`workspace_usage_limits`, the Enterprise contribution)
 - `backend/src/modules/operatorCopilot/contracts/agentTurnProbe.ts` and `services/agentTurnProbeService.ts` (probe orchestration boundary)
 - `backend/src/modules/operatorCopilot/tools/eval.ts` (`eval_results`, `create_eval_case_from_turn`, `run_eval_suite`, `replay_eval_case`)
@@ -804,6 +903,8 @@ Public and tool surfaces:
 - `backend/src/modules/operatorCopilot/tools/workspaceSettingProposals.ts`, `contracts/workspaceSettingAuthoring.ts`, and `workspaceSettingProposalAdapter.ts` (`propose_workspace_setting`), applying through `backend/src/modules/settings/services/platformSettingsService.ts` via the token-dropping port in `backend/src/app/composition/copilotToolCatalog.ts`; the reach signal it puts on the card is read back in `backend/src/db/repositories/copilotRepository.ts`
 - `backend/src/modules/operatorCopilot/tools/websiteCrawlProposals.ts`, `contracts/websiteCrawlAuthoring.ts`, and `websiteCrawlProposalAdapter.ts` (`start_crawl`)
 - `backend/src/modules/operatorCopilot/tools/agentProposals.ts`, `contracts/agentAuthoring.ts`, `agentProposalAdapter.ts`, and `services/websiteAnalysisProbeService.ts` (`analyze_website`, `propose_agent`; the wizard service they reach is composed in `backend/src/app/server/dependencies.ts` and shared with `backend/src/modules/agentWizard/`)
+- `backend/src/modules/operatorCopilot/context/contributor.ts` and `context/workspaceSetup.ts`, `turnPrompt.ts` (system prompt and turn input assembly), `services/emptyStateService.ts`, `backend/prompts/copilot/empty-state.md`, and `backend/src/app/composition/copilotContext.ts` (the setup-aware empty state and the per-turn setup context; `GET /api/v1/copilot/empty-state`)
+- `frontend/components/dashboard/copilot-empty-state.tsx` and `frontend/lib/copilot-empty-state.ts` (what the empty panel shows from the server's state and the screen)
 - `backend/src/modules/operatorCopilot/proposalEvidence.ts` and `services/proposalEvidenceService.ts` (replay evidence carried on a proposal)
 - `backend/src/db/repositories/copilotReplayEvidenceRepository.ts` (evidence rows a proposal cites)
 - `frontend/components/dashboard/copilot-proposal-card.tsx` (evidence section on the card)
@@ -831,7 +932,7 @@ Focused checks:
 - `cd backend && pnpm run evals:copilot:ci` — live Ray behaviour run, sampled (needs Postgres and
   `OPENAI_API_KEY`); on demand, not per-PR
 - `cd backend && pnpm run lint:boundaries`
-- `cd frontend && pnpm exec vitest run tests/unit/api-copilot.test.ts tests/unit/copilot-context.test.ts tests/unit/copilot-proposal-card.test.ts tests/unit/copilot-proposal-card-render.test.tsx`
+- `cd frontend && pnpm exec vitest run tests/unit/api-copilot.test.ts tests/unit/copilot-context.test.ts tests/unit/copilot-empty-state.test.ts tests/unit/copilot-proposal-card.test.ts tests/unit/copilot-proposal-card-render.test.tsx`
 
 Related docs, specs, and issues:
 
@@ -884,22 +985,43 @@ Owns the generic approval-gate primitive a routine step or Operator Copilot
 tool call pauses on: a pending decision proposal, its content hash, and the
 resume path once an operator decides.
 
+Resolving claims the decision (`PendingDecisionRepository.claimInTransaction`:
+an advisory lock on the handle and a plain read), then runs the `ResumeRunner`
+(`chat/services/approvalResumeTurn.ts`). The runner reaches the claim's
+transaction only through `commit(work)`, which it calls after its model calls
+and skill dispatches. `commit` locks the conversation row, writes the
+resolution and the `approval_decided` activity, then runs the turn's writes in
+the same transaction. So the transaction takes its transaction id only to
+commit, and the workspace event log keeps serving events while the routine
+resumes. Every write that changes a decision's status holds the
+`pending-decision:<handle>` advisory lock.
+
+The claim locks no rows while the routine resumes. An erasure, including the
+inactivity retention sweep, can therefore remove the conversation mid-resume.
+A skill that already acted has acted once, and the resolve returns `404`
+with nothing of the turn written.
+
 Public surfaces and key files:
 
 - `backend/src/modules/approvals/public.ts`
 - `backend/src/modules/approvals/decisionProposal.ts`
 - `backend/src/modules/approvals/service.ts`
+- `backend/src/db/repositories/pendingDecisionRepository.ts`
 
 Focused checks:
 
-- `cd backend && pnpm exec vitest run tests/unit/approval-decision-service.test.ts tests/unit/approval-request-action-handler.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/approval-decision-service.test.ts tests/unit/approval-request-action-handler.test.ts tests/unit/approval-resume-time-zone.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/approvals --no-file-parallelism` (needs `INTEGRATION_DATABASE_URL`)
 - `cd backend && pnpm exec vitest run tests/integration/operatorMcp/operator-mcp-reviewed-approval.integration.test.ts`
 
 ## Operator Notifications
 
 Owns notifying operators outside the dashboard (email) about conversation and
 routine events: recipient confirmation and tokens, delivery admission policy,
-provider suppression handling, and routine-ending notification text.
+provider suppression handling, routine-ending notification text, the per-address
+delivery log, the alert to owners and admins when a notice skips an address, and
+sending the notice itself to them when recipient policy leaves out every configured
+address and no webhook is set.
 
 Public surfaces and key files:
 
@@ -908,10 +1030,25 @@ Public surfaces and key files:
 - `backend/src/modules/operatorNotifications/notificationRecipientConfirmationMailer.ts`,
   `notificationRecipientPolicy.ts`
 - `backend/src/modules/operatorNotifications/routineEndingNotificationFromAction.ts`
+- `backend/src/modules/operatorNotifications/notificationEmailPlan.ts`,
+  `notificationDelivery.ts` (plan and send, recording one row per address),
+  `notificationAdministratorFallback.ts` (who gets a notice no configured address can
+  receive, and the line their copy opens with; composed in `app/composition/contactDelivery.ts`)
+- `backend/src/modules/operatorNotifications/notificationDeliveryLog.ts`,
+  `undeliveredRecipientAlert.ts` (the record's writer and reader, and the throttled alert)
+- `backend/src/db/repositories/notificationDeliveryRepository.ts`,
+  `undeliveredRecipientAlertRepository.ts` (the alert's throttle),
+  `notificationAdministratorRepository.ts` (the one owners-and-admins query the alert and the
+  fallback share, behind `NotificationAdministratorReader`)
+- `backend/src/app/http/routes/notificationDeliveryRoutes.ts` (`GET /api/v1/notification-deliveries`),
+  `backend/src/modules/operatorCopilot/tools/notificationDeliveries.ts` (`list_notification_deliveries`)
+- `frontend/components/dashboard/settings/skills/RecentNotifications.tsx`
 
 Focused checks:
 
-- `cd backend && pnpm exec vitest run tests/unit/operator-notifications`
+- `cd backend && pnpm exec vitest run tests/unit/operator-notifications tests/contract/notification-deliveries.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/notification-delivery-log.integration.test.ts --no-file-parallelism`
+- `cd frontend && pnpm exec playwright test tests/e2e/notification-deliveries.spec.ts`
 
 ## Agent Bundle (portable agent export/import)
 
@@ -971,9 +1108,11 @@ Public surfaces and key files:
 - `backend/src/modules/test-execution/testExecutionTurns.ts` (turn read model: turns per side with state and failure code)
 - `backend/src/app/http/routes/testExecutionRoutes.ts`
 - `backend/src/app/http/openapi/paths/testExecutionPaths.ts`
-- `backend/src/modules/chat/services/trustedTestExecutionRunnerAdapter.ts` (drives `WorkbenchReplayRunner.stream`)
-- `frontend/lib/agent-test-execution-state.ts` (stream event reducer; `frontend/tests/unit/agent-test-execution-state.test.ts`)
-- `backend/tests/unit/test-execution-service.test.ts`
+- `backend/src/modules/chat/services/trustedTestExecutionRunnerAdapter.ts` (drives `WorkbenchReplayRunner.stream`; carries the replayed answer's sources through `answerSources`, typed by `backend/src/shared/domain/answerCitation.ts`, whose `storedCitations` and `storedAnswerSegments` read a stored reply's sources for a seeded test (`chat/services/conversationTestExecutionSeedSource.ts`) and an eval snapshot)
+- `backend/src/app/composition/testExecution.ts` (`buildTestExecutionService`: the store, the trusted runner, the seed source and Test Chat's photo turns)
+- `frontend/lib/agent-test-execution-state.ts` (stream event reducer; `frontend/tests/unit/agent-test-execution-state.test.ts`); `frontend/lib/test-execution-events.ts` (the turn stream's parser); `frontend/components/dashboard/test-chat-thread-messages.ts` (a side's messages as the thread shows them, sources and cards included; journeys `frontend/tests/e2e/test-chat-sources.spec.ts`, `test-chat-cards.spec.ts`); the routine reply sources test is `backend/tests/unit/test-chat-routine-citations.test.ts`
+- Test Chat photos: `photos` on `TestExecutionService.streamMessage` through `TestExecutionPhotoTurnsPort` (`backend/src/modules/chat/services/testChatPhotoTurns.ts`, over the chat door's claim), bound to the test (`visitor_images.test_execution_id`) in the transaction that stores the turn (`bindVisitorImageClaimIn`); a repeat of a stored turn replays and claims nothing; `backend/src/app/http/routes/testChatImageRoutes.ts` (`GET /api/v1/agents/:agentId/test-executions/:executionId/images/:imageId`); `frontend/lib/use-test-chat-photos.ts` over the pure `test-chat-photos.ts`, rendered by `frontend/components/dashboard/test-chat-composer.tsx`; the journey is `frontend/tests/e2e/test-chat-images.spec.ts`
+- `backend/tests/unit/test-execution-service.test.ts`, `test-execution-photo-turns.test.ts`
 - `backend/tests/integration/test-execution-repository.integration.test.ts`
 - `backend/tests/integration/test-execution-routes.integration.test.ts`
 
@@ -995,36 +1134,154 @@ Public surfaces and key files:
 
 ## Context Variables
 
-Owns workspace context-variable definitions, per-agent enablements, pushed
-values, resolver-backed values, and the bounded projections staged into an
-agent turn. `ContextVariableService` is the authoring boundary used by HTTP and
-Ray: it resolves agents and variables inside the workspace, validates resolver
+Owns workspace context-variable definitions (the dashboard and docs call them
+attributes), per-agent enablements, stored values, resolver-backed values, and
+the bounded projections staged into an agent turn. A definition's `valueType`
+is `string`, `json` or `enum`; an enum carries `options` (`key`, `label`,
+`description`, `archived`), whose keys never change and which are archived,
+never removed. `ContextVariableService` is the authoring boundary used by HTTP
+and Ray: it resolves agents and variables inside the workspace, checks options
+and refuses a type change on a variable that has values, validates resolver
 skills against the target agent, and applies definition and enablement writes.
-The resolver service owns turn-time reads, caching, timeouts, and compatibility
-checks.
+Every value write goes through `validateValue` and records its writer
+(`written_by_kind` `api | operator | routine | classifier`, `written_by_ref`);
+the repository applies `mayOverwrite` inside the upsert, so the classifier
+fills only an empty or classifier-written value. `contextScopeLadder` is the
+resolution order, `conversation → session → person → agent → workspace`, where
+the person is the verified customer, else a channel's person key
+(`shared/domain/channelPersonKey.ts`: `whatsapp_contact`, the WhatsApp sender's
+number as `wa_id` digits; `readWhatsAppNumber` there is the one reading of a typed
+number, and `contextScopeLadder`'s person rung the one precedence beside a verified
+customer); chat builds each turn's scopes with it. A turn carries the key its
+connector attested: `ConnectorChatPort.answer({ personKey: { id } })`, read as the
+kind `app/composition/connectorChat.ts` binds to that connector id (only `whatsapp`
+has one; a key from another connector, or one that can't be read, is counted in
+`radioso_connector_person_keys_unused_total{connector, reason}` and the turn runs
+without it) → `AssistantChatRequest.channelPersonKey` →
+`PreparedSession.channelPersonKey`. A turn that carries none (a review, an approval
+resume: `modules/chat/services/turnChannelPersonKey.ts`) and readers outside a turn
+(Inbox, classifier, consent withholder) ask the `ConversationChannelPersonKeys`
+port, bound in `app/composition/conversationReadSources.ts` to the WhatsApp
+plugin's `connector_whatsapp_conversations` lookup (migration 282), which answers
+only for a conversation whose source channel is WhatsApp. The plugin writes the row
+through `answer({ onMessageStored })`, as soon as the conversation's first message
+is stored and before any model call. The same callback keeps the stored message's
+id with the turn's inbound rows (`radioso.storedTurn` in `connector_whatsapp_message_log`),
+so a retry of a failed turn answers that message in its conversation
+(`answer({ resumeMessageId })` → `ResumableTurn.resumeUserMessageId`, text turns
+only; the port refuses it with photos or a pick) instead of storing it again, and a
+batch that mixes stored and new messages stores only the new text; the sender's next
+message after a failed first turn continues the newest recorded conversation the
+contact row does not yet point at (`whatsappMessageHandler.ts`,
+`continuingConversation`). A failed turn retries as the group it was, not re-batched.
+Restart and periodic recovery (every half lease) claim unanswered inbound rows
+received within the last 24 hours (Meta's reply window) with one atomic update
+(`claimRecoverableInboundLogs`): a row untouched for the recovery lease (5 minutes,
+tracked as `radioso.activeAt` in the row's payload) is taken by one instance. The
+handler marks every message it holds (batching, running, waiting for a retry) each third
+of the lease, so a long turn is not taken, and on shutdown hands back the ones not yet
+started so the next instance answers them at once. The resolver service
+owns turn-time reads, caching, timeouts, and compatibility checks. It caches
+under the chat session, verified customer or channel person key, or under the
+conversation when the turn has none, never under the agent or workspace, and
+hands its skill the first scope past the conversation that is not a channel
+person key, so a number never reaches a host skill.
+
+An enablement's source is `pushed`, `resolver` or `classified` (`browser` and
+`request` are refused at authoring). `pushed` and `classified` values are
+stored ones, and both resolve paths read the store for them (`readsStoredValue`).
+`classified` takes only a Choice variable that is neither sensitive nor signed,
+at most `CONTEXT_VARIABLES_BEHAVIOR.maxClassifiedPerAgent` (8) per agent; the
+service refuses any other, and refuses a definition edit that would leave a
+classified variable in such a state (`classificationRefusal`). The module gives
+the classifier its two ports: `ClassifiedVariableReader` (each target says
+whether another writer set it for the conversation, its session or its
+customer, `classificationTargetFrom`; an agent or workspace value is a default
+that holds nothing) and `ConversationValueWriter` (`conversationValueWriter.ts`, which plans each write
+with `planConversationWrite` and counts it in
+`radioso_context_value_writes_total{writer, outcome}`).
 
 Public surfaces and key files:
 
 - `backend/src/modules/context-variables/public.ts`
+- `backend/src/modules/context-variables/domain.ts` (types, `mayOverwrite`, `contextScopeLadder`)
+- `backend/src/modules/context-variables/valueValidation.ts` (`validateValue`, `validateOptions`; limits in `CONTEXT_VARIABLES_BEHAVIOR.enumOptions`)
+- `backend/src/modules/context-variables/optionSchema.ts` (the one option schema and key pattern the routes, OpenAPI, Ray and `validateOptions` share)
 - `backend/src/modules/context-variables/repository.ts`
 - `backend/src/modules/context-variables/services/contextVariableService.ts`
 - `backend/src/modules/context-variables/contextVariableResolverService.ts`
 - `backend/src/modules/context-variables/copilotPrimitiveRegistry.ts`
 - `backend/src/modules/context-variables/visitorRequestFacts.ts` (the `visitor_request` built-in: narrowing and language parsing)
-- `backend/src/db/repositories/contextVariableRepository.ts`
-- `backend/src/app/http/routes/contextVariableRoutes.ts`
-- `backend/src/modules/operatorCopilot/proposalAdapters.ts`
+- `backend/src/modules/context-variables/identitySigning.ts` (`verifySignedIdentityOutcome` names why a visitor identity token did not verify, from a closed set; `verifySignedIdentity` is its null-or-identity form) and `backend/src/app/http/shared/publicChatIdentity.ts` (the public chat message's use of it: `radioso_public_chat_identity_verifications_total{outcome}`, one log line per refusal with ids and the outcome)
+- `backend/src/app/composition/identityNoncePrune.ts` and `backend/src/db/repositories/identityNonceRepository.ts` (the built-in `identity-nonce-prune` periodic task, every 15 minutes, deletes spent nonces in bounded batches; `identity_nonce_prune_schedule` in `infra/terraform/scheduler.tf` calls its `/internal/tasks/periodic-tasks/:taskId/run` route)
+- `backend/src/db/repositories/contextVariableRepository.ts` (also `ContextVariableValueEraser`, which is the `ChannelPersonDataEraser` too, and `ContextVariableValueExporter`, which cover the `conversation`, `session`, `customer` and `whatsapp_contact` scopes)
+- `backend/src/db/repositories/contextVariableValueReads.ts` (stored-value reads; `readMostSpecificValues` reads every variable's ladder for a turn in one query; `filterIndexPredicate`, which a read filtering by an enum key carries to use the filter index)
+- `backend/src/db/repositories/classifiedContextVariableReads.ts` (the classifier's reads: a conversation's classified variables from its pinned revision, read through the agents module's `findRevisionEnablements`, which reads only the release's enablements, with what its ladder holds for each)
+- `backend/src/db/migrations/273_classified_context_variables.sql` (the `classified` enablement source)
+- `backend/src/db/repositories/contextVariableRowLocks.ts` (the row locks the repository's writes take: a definition edit's variable lock, under which option keys and the type are checked, and a value write's conversation share lock)
+- `backend/src/db/migrations/270_typed_context_variables.sql` (enum type, `options`, `conversation` scope, writer columns; catalog changes only, CHECKs `NOT VALID`) and `271_typed_context_variables_validate_and_index.sql` (validates those CHECKs and builds the filter index, under locks no read waits for)
+- `backend/src/app/http/routes/contextVariableRoutes.ts` (stamps `api` provenance from the credential or session user)
+- `backend/src/modules/operatorCopilot/contextVariableProposalAdapter.ts` and `backend/src/modules/operatorCopilot/tools/contextVariables.ts` (Ray's `propose_context_variable`, options included)
+- `backend/src/modules/operatorCopilot/tools/contextVariableReviewedPreparation.ts` (operator MCP's `prepare_context_variable`: `create`, `edit` and `set_enablement`, reviewed and applied through the same adapter, whose apply commits the execution's receipt in the owner's transaction; a definition is `live` and needs signed-in approval, an enablement is an `agent_draft`)
+- `frontend/components/dashboard/settings/assistant-context-variables-section.tsx` and `frontend/components/dashboard/settings/attribute-options-editor.tsx` (the agent's **Attributes** page)
+- `backend/src/modules/context-variables/conversationAttributes.ts` (`ConversationAttributeService`: a conversation's attributes as the operator reads them, the most specific of its `conversation`, `session` and `customer` values, a Private value redacted; and `resolveFilter`, which turns an attribute name and option key, or `_not_set`, into the list filter and refuses anything but a non-Private Choice) with its read port in `backend/src/db/repositories/conversationAttributeReads.ts`; the list filter is `conversationHoldsValue` in `contextVariableValueReads.ts`, used by `historyItemsRepository.ts` and `conversationRepository.ts`. `ChatHistoryService` takes it as its attribute reader (default in `historyReaderDefaults.ts`): it adds `attributes` to the first page of an operator detail read and resolves `attribute` + `attributeOption` on the history lists, so REST and Ray's `conversation_transcript` and `conversation_history_search` (`operatorCopilot/tools/chat.ts`) read through the history service alike
+- `backend/src/modules/context-variables/conversationAttributeEdits.ts` (`ConversationAttributeEditService`: a teammate's set and reset of one conversation's Choice attribute, refusing Private and non-Choice attributes; a reset of an attribute the conversation's release classifies queues the classification job; content-free audit and the `radioso_conversation_attribute_edits_total` counter), composed in `backend/src/app/composition/conversationAttributeEdits.ts` and called by the Inbox's `PUT`/`DELETE /api/v1/history/chat/{conversationId}/attributes/{name}` (`historyAttributeRoutes.ts`) and by Ray and operator MCP's `set_conversation_attribute` and `reset_conversation_attribute` (`operatorCopilot/tools/conversationAttributes.ts`)
+- `backend/src/modules/context-variables/contextValueSaves.ts` (`ContextValueSaves`: saves values a visitor gave by attribute name in a transaction its caller owns, refusing a signed attribute, a sensitive value into a non-Private one and a value of the wrong type against the definition as it is now; reads the conversation's save context in the same transaction (`readConversationSaveContext` in `conversationClassifiedVariables.ts`: the customer its row is bound to, else the channel person key the turn carries or the conversation is recorded with, for a `person` save or `no_person_key`, and the attributes its pinned release keeps, else `not_enabled`); counted in `radioso_context_value_writes_total{writer, outcome}`) with its store port implemented by `backend/src/db/repositories/contextVariableValueWrites.ts` (`lockDefinitionNamedIn`, `storeIn`, which records `context_value.changed` with the routine id in the same transaction, for a person value with the saving conversation and its scope, never the person's id). A routine's ending uses it (#1884): `routines/slotSaves.ts` (`routineSlotSaves`, a complete or handoff ending's filled slots with a `saveTo`) rides the turn's captured transition (`chat/services/routines/routineRunEvents.ts`), `chat/infra/routineSlotSaveWrites.ts` saves them inside `PostgresAssistantTurnPersistence`'s transaction and puts each outcome on the routine's trace (`routineSaveTrace.ts`), composed in `backend/src/app/composition/routineValueSaves.ts`. `backend/src/db/repositories/contextValueConsentWithholder.ts` deletes, in the withdrawal's transaction, the values a withdrawn routine's runs in that conversation saved (matched in SQL on the writer ref `<routineId>:<executionId>@<conversationId>`). A `safe_test` or review turn saves nothing (`TurnExecutionCapabilities.routineValueSaves`), and Test Chat's trace shows each save as `not_saved_in_test` (`withUnwrittenRoutineSavesOnTrace`). Save targets are validated by `routines/saveTargetValidation.ts`; the Document tab's **Save to** is `frontend/components/dashboard/settings/routine-slot-save-to.tsx` over `frontend/lib/routine-save-targets.ts`
+- `frontend/components/dashboard/conversation-attributes.tsx` (the **Attributes** block in the Inbox reading pane and the conversation drawer, kept current by `use-live-conversation-attributes.ts`) and the Inbox's **Attribute** filter in `frontend/components/dashboard/inbox/all-conversations-list-pane.tsx`, fed by `use-inbox-attribute-options.ts` (one cached catalog read per workspace, shared with the block's menus) and `frontend/lib/conversation-attributes.ts`
 
 Focused checks:
 
-- `cd backend && pnpm exec vitest run tests/contract/context-variables.contract.test.ts tests/unit/context-variable-resolver-service.test.ts tests/unit/operatorCopilot/copilotProposalAdapters.test.ts`
-- `cd backend && pnpm exec vitest run tests/integration/context-variable-repository.integration.test.ts tests/integration/context-variable-repository-resolver-skill.integration.test.ts tests/integration/context-variable-repository-apply-proposal-conflicts.integration.test.ts tests/integration/context-variable-enablement-references-migration.integration.test.ts`
+- `cd backend && pnpm exec vitest run tests/contract/context-variables.contract.test.ts tests/unit/context-variable-resolver-service.test.ts tests/unit/operatorCopilot/copilotProposalAdapters.test.ts tests/unit/context-variable-attribute-rules.test.ts tests/unit/context-variable-service-attributes.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/identity-signing.test.ts tests/unit/identity-nonce-prune.test.ts tests/integration/identity-nonce-repository.integration.test.ts` and the signed-identity case in `tests/contract/public-chat.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/context-variable-attributes.integration.test.ts tests/integration/context-variable-repository.integration.test.ts tests/integration/context-variable-repository-resolver-skill.integration.test.ts tests/integration/context-variable-repository-apply-proposal-conflicts.integration.test.ts tests/integration/context-variable-enablement-references-migration.integration.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/visitor-request-facts.test.ts tests/unit/context-resolution-service.test.ts tests/unit/chat-session-preparer-visitor-request.test.ts tests/integration/chat/postgres-assistant-turn-persistence.integration.test.ts` (the `visitor_request` built-in: narrowing, snapshot wiring, and the metadata_json persistence guarantee)
+- `cd frontend && pnpm exec playwright test tests/e2e/context-variables-settings.spec.ts` (the Attributes page: a Choice attribute with options, archiving one, and the Yes/no, Number and Date types)
+- `cd backend && pnpm exec vitest run tests/unit/context-value-saves.test.ts tests/unit/routines/save-target-validation.test.ts tests/unit/routines/slot-saves.test.ts tests/unit/routine-save-trace.test.ts tests/integration/routine-value-saves.integration.test.ts` and `cd frontend && pnpm exec playwright test tests/e2e/routine-document-editor.spec.ts -g 1884` (a routine saving a field to an attribute: the rules, the write in the turn's transaction, consent withdrawal, and **Save to**)
+- `cd backend && pnpm exec vitest run tests/unit/conversation-attributes.test.ts tests/contract/history-attributes.contract.test.ts tests/integration/conversation-attributes.integration.test.ts tests/integration/classified-attribute-readers.integration.test.ts` (a conversation's attributes and the list filter; the integration test runs `EXPLAIN` to prove the filter uses the partial index from migration 271)
+- `cd frontend && pnpm exec vitest run tests/unit/conversation-attributes.test.ts && pnpm exec playwright test tests/e2e/conversation-attributes.spec.ts` (the drawer block and the Inbox filter)
+- `cd backend && pnpm exec vitest run tests/unit/conversation-attribute-edits.test.ts tests/unit/operatorCopilot/copilot-conversation-attribute-tools.test.ts tests/contract/history-attribute-edits.contract.test.ts tests/integration/conversation-attribute-edits.integration.test.ts` (a teammate's set and reset over REST, Ray and MCP, and how they meet the classifier)
 
 Related specs and issues:
 
 - `specs/097-visitor-context-variables/`
-- Issues `#1036`, `#1046`, and `#1115`
+- `specs/1884-typed-attributes/`
+- Issues `#1036`, `#1046`, `#1115`, and `#1884`
+
+## Context Classification
+
+Fills an agent's classified attributes from the conversation: one
+`rewrite`-tier call per run reads the rolling summary and the visitor's latest
+messages and picks, per attribute, one active option key or none, under a
+strict JSON schema (`backend/prompts/context-classification.md`). It knows the
+recipe, the schema, the parse, the job kind and the model tier; how values are
+stored and overwritten belongs to context-variables, and how a conversation is
+read belongs to chat, which implements its `ConversationExcerptReader`.
+
+A committed turn writes the `context.classification` job (`rerun`, keyed by
+conversation) beside the summary refresh when its revision classifies an
+attribute (`chat/services/turnBackgroundJobs.ts`). Test Chat sides are not
+stored conversations, so the trusted Test Chat runner classifies each test turn
+itself once its answer is out (`chat/services/testChatClassification.ts`, bounded
+at 5 s, never after a turn that held a sensitive slot), carries the values and the
+withheld message ids in the side's continuation and shows every classified
+attribute on the turn trace as `attributes`, which `test_chat_turn_trace` returns
+and the dashboard's turn debug renders.
+
+Public surfaces and key files:
+
+- `backend/src/modules/contextClassification/README.md`
+- `backend/src/modules/contextClassification/public.ts`
+- `backend/src/modules/contextClassification/conversationClassifier.ts` (`classifyNow`, `classifyTranscript`, `radioso_context_classification_runs_total{trigger, outcome}`, the `context_classification.run` span)
+- `backend/src/modules/contextClassification/classificationJob.ts`
+- `backend/src/app/composition/contextClassification.ts` and `backend/src/app/composition/backgroundJobHandlers.ts`
+- `backend/src/modules/chat/services/contextClassificationExcerptReader.ts`
+- `backend/scripts/runClassificationEvals.ts` and `backend/tests/fixtures/context-classification/` (the labelled set and its baseline)
+
+Focused checks:
+
+- `cd backend && pnpm exec vitest run tests/unit/context-classification.test.ts tests/unit/context-variable-conversation-value-writer.test.ts tests/unit/context-classification-excerpt-reader.test.ts tests/unit/test-chat-classification.test.ts tests/unit/turn-background-jobs.test.ts tests/unit/eval-suite/context-classification-cases.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/classified-context-variables.integration.test.ts tests/integration/context-classification-excerpt.integration.test.ts tests/integration/context-classification-turn.integration.test.ts --no-file-parallelism`
+- `cd backend && pnpm run evals:classification` (live; one rewrite-tier call per case and sample)
 
 ## Visitors
 
@@ -1060,6 +1317,117 @@ Related specs:
 
 - `specs/1277-visitor-profile/`
 
+## Visitor Images
+
+Owns the photos a visitor or an API caller attaches to a chat message. The
+`visitorImages` module validates and re-encodes each upload through the shared
+image codec (JPEG, PNG or WebP by magic bytes; `sharp` to a JPEG at most
+1,600 px and 512 KB with no metadata), stores it under
+`workspaces/<ws>/visitor-images/<id>` through document storage, and reads it
+once at upload with the agent's chat model (`visitor_image.read`, fail-open to
+`unread`). The chat door
+(`AssistantChatService`) claims a send's photos for their owner through the
+`VisitorImageTurnInput` port, runs the turn on the typed text followed by
+`<attached_photo>` blocks, stores `inputMetadata.imageInput`, and binds the claim
+to the user message id the moment the preparer stores it
+(`onUserMessageStored`); a turn that stores no message releases the claim.
+An erasure deletes a conversation's photos and queues their objects to the
+`visitor_images.object_deletion` job in its transaction; a retention rule sweeps
+photos no message and no test carries after 24 hours. The agent flag is
+`visitorImagesEnabled`; the public session's and the conversation list's `acceptsImages` add whether the
+agent's chat model reads images. The switch is part of an agent revision
+(`visitorImagesEnabled` on the snapshot; the rule is `revisionTakesPhotos` in
+`modules/visitorImages/contracts/revisionSwitch.ts`, where a revision without a
+switch takes none): the agent's setting is the draft's value
+(`modules/agents/agentDraftChange.ts`), publishing freezes it, and every live
+channel follows the published revision, so an unpublished agent takes none
+(`createVisitorImageAvailability`). Test
+Chat uploads through the test's own route and sends through the same claim with
+the switch of the test's revisions, and binds the photos to the test
+(`test_execution_id`, migration `258`), since a test keeps its transcript apart
+from conversations.
+
+Public surfaces and key files:
+
+- `backend/src/modules/visitorImages/` (module brief in its `README.md`; `public.ts`, `composition.ts`, `contracts/turnInput.ts`)
+- `backend/src/app/composition/visitorImages.ts` (object store over document storage, reading model, availability, audit, wiring)
+- `backend/src/modules/chat/services/visitorImageTurn.ts` (the door's claim, rendering, bind and release); `turnUserMessage.ts` (stores the user message, then calls `onUserMessageStored`)
+- `backend/src/modules/chat/services/attachedPhotoRules.ts` (one `photosAttached` flag per turn, from `imageInput` or `turnTextCarriesPhotos`, and the photo rules in `backend/prompts/chat/attached-photos*.md`, which only a photo turn's grounded answer, focused decline, and direct or skill-result reply carry; checked by `backend/tests/unit/chat/attached-photo-rules.test.ts`, `grounded-answer-prompt-contract.test.ts`, `assistant-reply-prompt-builder.test.ts` and the `photo-turn` conversation-quality cases)
+- `backend/src/app/http/routes/publicVisitorImageRoutes.ts` (`POST`/`GET /api/v1/public/chat/{token}/images[/{imageId}]`)
+- `backend/src/app/http/routes/assistantRoutes.ts` (`POST /api/v1/assistant/images`), `agentChannelImageRoute.ts` (`POST /api/v1/agents/{agentId}/images`)
+- `backend/src/app/http/routes/conversationImageRoutes.ts` (`GET /api/v1/conversations/{conversationId}/images/{imageId}`, audited); `testChatImageRoutes.ts` (`POST /api/v1/agents/{agentId}/test-executions/{executionId}/images`, an upload that follows the switch of the test's revisions; `GET …/images/{imageId}`, a photo bound to the test, one its transcript names, or the caller's unsent upload, each read narrowly; every view audited, `agent.test_execution.image_viewed` or `conversation.image_viewed`)
+- `backend/src/app/http/shared/visitorImageUpload.ts`, `backend/src/app/http/middleware/visitorImageUploadRateLimiter.ts`
+- `backend/prompts/chat/visitor-image-reading.md`
+- `backend/src/db/migrations/256_visitor_images.sql`, `258_visitor_images_test_chat.sql` (the Test Chat holder)
+- `backend/src/modules/chat/services/testChatPhotoTurns.ts` (Test Chat's photos over `claimVisitorImageTurn`, bound with `bind({ testExecutionId })`)
+- `frontend/components/chat/visitor-image-composer.tsx` (attach button, preview chips, paste and drop) rendered by `PublicChatBubbleComposerForm` in `public-chat-bubble-view.tsx`; `frontend/lib/use-visitor-image-attachments.ts` over `visitor-image-attachment-controller.ts` (shrink, upload, remove, the three-photo limit) and the pure `visitor-image-attachments.ts` (state transitions), `visitor-image-downsize.ts` (sizing and fallbacks over an `ImageCodec`; `visitor-image-browser-codec.ts` is the browser one)
+- `backend/src/shared/domain/visibleMessageText.ts` (`visibleMessageText`: what an operator surface shows of a user message outside the thread, its typed text and photo count; the SQL twins `visibleMessageTextSql` and `visibleMessagePhotoCountSql` are in `shared/infra/kysely/sqlHelpers.ts`, held to the same answer by `tests/integration/visible-message-text-twin.integration.test.ts` and used by the conversation list preview (`previewPhotoCount`, a conversation nobody wrote a word in previews as its first photo message) in `messageRepository.ts`, its search in `historyItemsRepository.ts`, the Audience Pulse examples and evidence window in `modules/chat/audiencePulseHistorySource.ts` (`displayQuestion`; the census and the models read the full `question`) and the Test Chat history label; the Quality question reads the same helper in `modules/quality/service.ts`, an Eval snapshot message carries `imageInput` beside its turn text, and Ray's `needs_attention` and `workspace_triage` rows carry `titlePhotoCount`); the frontend reads the same `imageInput` through `visibleMessageText` in `frontend/lib/visitor-image-input.ts` (the Inbox situation card, the row titles in `conversation-title.ts`, the Needs you and Quality labels, `snapshotInputMetadata` for Eval threads, Send to eval's suggested name); transcripts a model reads (summaries, facets, eval replay) keep `content`, readings included
+- `frontend/components/chat/visitor-image-thumbnails.tsx` and `visitor-message-body.tsx` (the visitor's bubble from `inputMetadata.imageInput`, read with `frontend/lib/visitor-image-input.ts`; the public chat fetches a photo with its session header into `visitor-image-blob-cache.ts`, a teammate's view loads it from the conversation route), `ChatMessageThread`'s `visitorImages` prop, and the operator hosts `inbox-response-view.tsx` and `conversation-drawer.tsx`
+- `frontend/lib/anonymous-chat-context.tsx` (`acceptsImages`, `uploadImage`, `sendMessage(..., { imageIds })`), `frontend/lib/api-public-chat.ts` (`uploadImage`, `fetchImage`), `frontend/app/api/public/chat/[token]/route.ts` (the message relay; `imageIds` travels with every other field of the backend's message schema); `acceptsImages` comes from the conversation list each load (`GET /api/v1/public/chat/:token`), and `frontend/lib/use-public-chat-photos.ts` is the shell's photo glue (composer controls, thread config, the send, which gives the photos and words back when the server did not take them, per `public-chat-errors.ts`; photos the chat stops offering are dropped with a notice; `use-file-drop-guard.ts` keeps a file dropped outside the composer from navigating the page), with the shared shapes in `visitor-image-types.ts`; a teammate's thumbnail asks for its photo only once `use-once-intersecting.ts` says it is on screen. The agent's `chatModelReadsImages` is computed by `createChatModelImageReading` in `backend/src/app/composition/visitorImages.ts` (the same port the availability check uses) for `GET`/`PUT /api/v1/agents/:agentId`
+- `frontend/components/dashboard/settings/visitor-images-setting.tsx` (the Answers switch, over the agent's `chatModelReadsImages`)
+- `backend/src/modules/connectors/services/connectorImageTurns.ts` (a connector turn's photos: the per-conversation allowance, the upload for owner `connector_conversation`, then the turn through the chat door's `ChatDoorPhotoTurnPort`; a busy decode is a retryable 503, and `ConnectorStoredImage` receipts let a retry reuse stored photos); `connectorChatPort.ts` carries `imageAllowance` and `answer({ images, onImagesStored })`; WhatsApp keeps a receipt in the inbound message log's payload (`savePhotoReceipt`)
+- `backend/src/modules/connectors/plugins/whatsapp/whatsappMedia.ts` and `whatsappClient.ts` `downloadImage` (Graph media id to bytes: size cap, timeout, https-only redirects; counter `whatsapp_media_downloads_total{outcome}`); `whatsappMessageHandler.ts` turns an album batch into one turn of up to three photos, the caption as typed text
+- WhatsApp reply cards (#1763): the handler declares `replyBlocks` (`item_list` with `buttonLabels`) on every turn. `connectorChatPort.ts` (built by `app/composition/connectorChat.ts`) hands back `replyBlocks: {messageId, blocks}`, runs `answer({ selection })` through the chat door's `ChatDoorPickTurnPort` and refuses a pick the claim refuses (`connector_pick_refused`, so the tap is unsupported), and answers `awaitReplyPictures` through the chat module's `ReplyPictureReadiness`. `whatsappReplyCards.ts` is the pure block-to-Graph mapping and Meta's limits (carousel, reply button, list, image messages; the numbered-list fallback; cuts on whole graphemes in UTF-16 units); `whatsappReplyDelivery.ts` waits for pictures, sends a reply, retries the whole reply on a transient failure before anything went, otherwise falls back once per claimed reply (also on a later `failed` delivery status, while the contact's last message is under 24 hours old and no newer reply went) and counts `whatsapp_block_send_total{message_type, outcome}`; `whatsappReplyTaps.ts` reads `button_reply`, `list_reply` and undocumented carousel tap shapes and resolves a tap's `rb:<outbound wamid>:<block>:<item>` token through the reply's outbound log row (`payload.reply_cards`) to the stored card's title and ids; `whatsappWebhook.ts` routes failed statuses to `handleFailedStatus`. Focused checks: `cd backend && pnpm exec vitest run tests/unit/connectors/whatsapp tests/unit/connectors/connectorChatPort.test.ts tests/unit/chat/replyBlocks/present-button-labels.test.ts tests/unit/chat/replyBlocks/reply-picture-readiness.test.ts` (the routine scenario is `whatsappReplyCardsScenario.test.ts`); the live labels check is `tests/live/whatsapp-button-labels.verify.test.ts`
+
+Focused checks:
+
+- `cd backend && pnpm exec vitest run tests/unit/visitorImages tests/unit/shared/images tests/unit/chat/assistant-chat-visitor-images.test.ts tests/unit/http/visitor-image-upload-rate-limiter.test.ts tests/unit/agents/agent-visitor-images-flag.test.ts tests/contract/visitor-images.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/visitor-images.integration.test.ts --no-file-parallelism`
+- `cd backend && pnpm exec vitest run tests/unit/chat/test-chat-photo-turns.test.ts tests/unit/test-execution-photo-turns.test.ts tests/contract/test-chat-images.contract.test.ts` and `cd frontend && pnpm exec vitest run tests/unit/test-chat-photos.test.ts` (Test Chat photos)
+- `cd backend && pnpm exec vitest run tests/unit/connectors/connectorImageTurns.test.ts tests/unit/connectors/connectorChatPort.test.ts tests/unit/connectors/whatsapp tests/contract/connectors/connector-chat-port.contract.test.ts` (WhatsApp photos)
+- `cd typescript-sdk && pnpm exec vitest run tests/unit/chat-images.test.ts`
+- `cd frontend && pnpm exec vitest run tests/unit/visitor-image-*.test.ts tests/unit/anonymous-chat-images.test.tsx tests/unit/public-chat-relay-route.test.ts tests/unit/api-public-chat-images.test.ts`; the journey is `frontend/tests/e2e/visitor-image-composer.spec.ts`
+
+Related specs and docs:
+
+- `specs/visitor-image-input/spec.md`
+- [Let visitors send photos](../../docs-portal/content/guides/image-input.mdx)
+
+## Image Codec And Bounded Public Fetches
+
+Shared infrastructure for any image Radioso stores, whoever supplies it. The
+codec in `backend/src/shared/infra/images/` decides an image's type from its
+magic bytes, testing only the signatures of types the caller accepts. JPEG,
+PNG, WebP, GIF (first frame only) and AVIF are available; SVG never is. AVIF
+brands are read from the first 64 bytes of the `ftyp` box, whatever size the
+file declares. It then decodes with `sharp` under the caller's pixel cap, which
+the decoder must agree with, and re-encodes upright, with no metadata. A caller
+picks the output: `encodeJpegUnder` gives one JPEG within a byte budget (visitor
+images), and `encodeWebpRenditions` gives one WebP per requested width, at most
+16,383 px tall. A failure past the header checks is `encode_failed`.
+
+At most two images decode at once in the process, whichever caller asks, so
+libuv's four-thread pool keeps two threads for dns, fs and zlib; `sharp` runs
+one thread per image with its cache off. A caller may bring its own
+`NormalizationSlots` pool as its share of those two: its images wait there
+first, then for a process slot, within that pool's wait. Each caller owns its
+policy (types, limits, pool, sizes); the codec owns none.
+
+`fetchPublicBytes` (`backend/src/shared/infra/http/publicBytesFetch.ts`) is the
+opt-in bounded form of `fetchPublicUrl` for third-party bytes. It sets one
+timeout for every hop and the body, and a byte cap on the declared length and
+on the stream. It can check a content-type prefix and send an `Accept` header.
+It follows redirects one at a time, re-checking each target before requesting
+it. Given an entity tag, it asks conditionally and answers `not_modified` for an
+unchanged body; a fetched body carries the response's tag. Failures come back as
+typed reasons. Callers that need no bounds use `fetchPublicUrl` directly.
+
+Public surfaces and key files:
+
+- `backend/src/shared/infra/images/imageSniff.ts` (`sniffImageType`,
+  `ImageSourceType`), `guardedDecode.ts` (`decodeGuarded`, `DecodeGuard`),
+  `normalizationSlots.ts`, `encodeJpegUnder.ts`, `encodeWebpRenditions.ts`
+- `backend/src/shared/infra/http/publicBytesFetch.ts` (`fetchPublicBytes`)
+- Codec callers: `backend/src/modules/visitorImages/services/imageNormalizer.ts` (visitor images),
+  `backend/src/modules/documents/infra/documentImageCodec.ts` (document images: every
+  raster type, WebP at 320, 640 and 2048, one process slot, and the bounded fetch) and
+  `backend/src/modules/toolImages/services/toolImageCapture.ts` (copies of the pictures a
+  skill's cards show, fetched through `fetchPublicBytes`)
+
+Focused checks:
+
+- `cd backend && pnpm exec vitest run tests/unit/shared/images tests/unit/visitorImages/image-normalizer.test.ts tests/unit/visitorImages/image-normalizer-byte-identity.test.ts tests/unit/public-bytes-fetch.test.ts tests/unit/public-url-fetch.test.ts`
+
 ## Conversation Erasure
 
 Owns the permanent erasure of a conversation, or of a visitor with every
@@ -1074,12 +1442,16 @@ about which tables exist.
 Rows a foreign key cannot reach belong to the module that owns them, which
 implements `ConversationDataEraser` (and `VerifiedCustomerDataEraser` for
 customer-keyed rows) from `backend/src/shared/domain/conversationDataErasure.ts`:
-context-variable session and customer values (an eraser reads the session ids
-it keys by from the conversations before they go), `chat.answer` /
+context-variable conversation, session and customer values (an eraser reads the session ids
+it keys by from the conversations before they go), a WhatsApp number's values (the WhatsApp eraser
+hands the numbers whose latest conversation goes to `ChannelPersonDataEraser` in the same
+transaction; `WhatsAppNumberChanges` hands it a number Meta reports its sender left), `chat.answer` /
 `chat.suspended` audit events, inbound email deliveries and their events, email
 skill activity, eval cases and runs built on a conversation's snapshot, the
-WhatsApp message log of a number whose latest conversation goes, and an Audience
-Pulse report built on an erased question. Composition binds
+WhatsApp message log of a number whose latest conversation goes, an Audience
+Pulse report built on an erased question, and the turn coordination rows
+(`conversation_turn_leases`, `conversation_turn_heads`) an instance that stopped
+mid-turn left behind. Composition binds
 them to the erasure's transaction, and runs their workspace scope inside
 workspace and organization deletion. A new column that names a conversation,
 session, visitor or message needs a cascading key, an eraser, or a stated
@@ -1105,6 +1477,65 @@ Related docs:
 
 - [Deleting conversation data](../../docs-portal/content/operators/deleting-conversation-data.mdx)
 
+## Routine Consent Withdrawal
+
+Owns an operator's withdrawal of a visitor's routine consent on their request
+(#1544, Article 7(3)). `ConsentWithdrawalService` (`modules/privacy/`) runs it
+in one transaction over the `ConsentWithdrawalUnitOfWork` port: lock the
+record, erase its covered `slot_keys` from the conversation's `routine_states`
+row (locked whichever routine it holds) and read back the values erased, then
+`withholdMessagesWithCopies` (`backend/src/shared/domain/messageWithholding.ts`):
+withhold the messages whose `sensitiveSlotKeys` marker names one or whose text
+contains an erased value (`matchableValueTexts` / `containsValueText` in
+`shared/domain/sensitiveTranscript.ts`: strings of four characters or more,
+case and whitespace aside; numbers, booleans and shorter strings by marker
+only), with text to `[redacted]`, a `withheld` metadata marker, text-copying
+metadata fields and facets dropped, and run every module's
+`MessageCopyWithholder` for its copies of those messages and of the values;
+mark the record withdrawn with the actor, and write `routine_consent.withdrawn`.
+Withholders: the `chat.answer` / `chat.suspended` audit events of the turn, or
+any whose strings state a value; the coverage assessment's request text, by
+message or value; the inbound email's body and raw MIME, by message; the photos
+the message carried; and the conversation's summary and title (cleared, with a
+`conversation.summary_refresh` job queued). Privacy reads no routine: the
+record names the slots it covered. A turn racing the withdrawal strips the
+values from the state it saves (`stripWithdrawnSlots`) and, in the same
+transaction, withholds its own visitor message and reply through the same
+`withholdMessagesWithCopies` when they are marked with a withdrawn slot or state
+a value its routine state held (`PostgresAssistantTurnPersistence`, bound to
+`bindConsentMessageWithholding`). When a step fills a covered slot from the
+visitor's earlier messages (the run trace's `earlierMessageSlotKeys`), the turn
+marks the earlier visitor messages that state the value, or, for a value the
+rule does not search for, those it read from before the routine started
+(`sensitiveMessageMarks` in `chat/services/routines/sensitiveTurnMarker.ts`).
+After commit the service publishes `conversation.turn_committed` so dashboard
+lists re-read the conversation, and the routine consent telemetry logs
+`routine_consent_withdrawn` and counts outcome `withdrawn`. The visitor's open
+chat tail does not re-deliver a changed message; a reload shows the localized
+withheld label (`publicChatWithheldMessageLabel`).
+Ray and the operator MCP do not withdraw (`consentWithdrawalIsAPersons` in
+`tests/unit/operatorCopilot/catalogCoverage.ts`).
+
+Public surfaces and key files:
+
+- `backend/src/modules/privacy/consentWithdrawal.ts` (use case and ports)
+- `backend/src/shared/domain/messageWithholding.ts` (withheld marker, `MessageCopyWithholder` port, `withholdMessagesWithCopies`), `backend/src/shared/domain/sensitiveTranscript.ts` (the value-matching rule), `backend/src/shared/domain/routineConsentRecord.ts` (the record shape and the `RoutineConsentWithdrawn` report)
+- `backend/src/app/composition/consentWithdrawal.ts` (withholder list, unit of work, service)
+- `backend/src/db/repositories/consentWithdrawalRepository.ts` (record reads and lock, routine values, messages)
+- `backend/src/app/http/routes/historyRoutes.ts` (`GET /api/v1/history/chat/{conversationId}/consents`, `workspace.history.read`; `POST /api/v1/history/chat/{conversationId}/consents/{recordId}/withdraw`, `workspace.history.delete`), `backend/src/app/http/openapi/paths/historyConsentPaths.ts`
+- `backend/src/modules/chat/services/historyMessageFields.ts` (`withheld` on history messages)
+- `frontend/components/dashboard/conversation-consents.tsx`, `frontend/lib/conversation-consents.ts` (the drawer's **Consents** panel and withheld message view)
+
+Focused checks:
+
+- `cd backend && pnpm exec vitest run tests/unit/privacy/consent-withdrawal-service.test.ts tests/unit/routines/consentTelemetry.test.ts tests/contract/history-consents.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/consent-withdrawal.integration.test.ts --no-file-parallelism`
+- `cd frontend && pnpm exec vitest run tests/unit/conversation-consents.test.ts && pnpm exec playwright test tests/e2e/consent-withdrawal.spec.ts`
+
+Related docs:
+
+- [Withdrawing a consent](../../docs-portal/content/guides/authoring-routines.mdx)
+
 ## Privacy Notice
 
 Owns the operator's privacy notice (#1545): one line and a policy link per
@@ -1125,6 +1556,7 @@ Public surfaces and key files:
 - `backend/src/modules/agents/privacyNotice.ts` (schema, normalization and version, `choosePrivacyNotice`, `isPrivacyNoticeVersionOf`)
 - `backend/src/modules/chat/services/chatSessionPreparer.ts` (`acceptedPrivacyNoticeVersion`, the `privacy_notice_reports_total{outcome}` counter)
 - `backend/src/app/http/routes/publicChatRouteSchemas.ts` (`privacyNoticeVersion` on the public chat message body)
+- `frontend/lib/server/public-chat-message-body.ts` (the public chat relay's field list, typed over the generated `PublicChatRequest` so a field the backend accepts fails `tsc` until the relay carries it; `privacyNoticeVersion` and `signedIdentity` travel through it)
 - `backend/src/modules/emailChannel/outbound/sendCommitment.ts` and `backend/src/app/composition/emailChannel/outbound.ts` (`EmailFirstReplyNoticeScope` and its Postgres binding)
 - `backend/src/modules/voiceChannel/adapters/openaiCompletions/dialects.ts` (`privacyNoticeVersionFor`)
 - `frontend/lib/privacy-notice.ts`, `frontend/components/chat/assistant-identity.tsx` (`PrivacyNoticeLine`), `frontend/components/dashboard/settings/privacy-notice-card.tsx`, `frontend/lib/anonymous-chat-context.tsx` (the version the first message reports)
@@ -1199,11 +1631,21 @@ Related docs:
 
 Owns the zone a turn reads "today" in (#1600), so "tomorrow" and "this weekend"
 mean the visitor's day. `shared/domain/referenceTimeZone.ts` holds the one rule:
-the visitor's IANA zone when their client reports a valid one, else the
-workspace's (`workspaces.time_zone`, null for UTC), else UTC, validated with
-`Intl` and never throwing. The website embed and hosted chat page send the
-browser's zone as `pageContext.browserTimeZone`; the chat APIs and Ray's
-`test_agent_turn` take `userTimeZone`. A chat turn resolves the zone once in the
+the visitor's IANA zone when their client reports a valid one, else the zone the
+conversation last ran in (only a turn with no live visitor request names one),
+else the workspace's (`workspaces.time_zone`, null for UTC), else UTC, validated
+with `Intl` and never throwing. The website embed and hosted chat page send the
+browser's zone as `pageContext.browserTimeZone`; the chat APIs, Ray's
+`test_agent_turn` and `send_test_chat_message`, and Test Chat's message and
+retry requests take `userTimeZone` (Test Chat's reaches the replay as the
+visitor's zone). A visitor
+message that arrives with a valid zone records it in its metadata
+(`userMessageTurnMetadata`); a routine resumed by an approval click
+(`ApprovalResumeTurn`) reads it back from the conversation's last visitor
+message as the `conversation` source, and records the source on a
+`reference-time-zone` trace stage. Document enrichment
+(`DocumentProcessingService.processEnrichment`) reads the workspace zone to date
+the document's creation, which the enrichment prompt anchors relative dates to. A chat turn resolves the zone once in the
 session preparer and hands it to the planner, the turn interpreter, the
 retrieval request, and the conversation engine as `referenceTimeZone`, which
 rides on every `TurnContext` of the turn, so a routine's date slots
@@ -1211,13 +1653,15 @@ rides on every `TurnContext` of the turn, so a routine's date slots
 retrieval run reads the workspace zone in `RetrievalPipelineService.interpret`,
 and a turn without a zone reads UTC in the packages. Every "today" downstream is
 `formatIsoDate`/`formatPromptDate` (`shared/domain/clock.ts`) in that zone. The
-trace's context stage records `timeZoneSource` (`visitor`, `workspace`,
-`default`), never the zone.
+trace's context stage records `timeZoneSource` (`visitor`, `conversation`,
+`workspace`, `default`), never the zone.
 
 Public surfaces and key files:
 
 - `backend/src/shared/domain/referenceTimeZone.ts`, `backend/src/shared/domain/clock.ts`
-- `backend/src/modules/chat/services/turnReferenceTimeZone.ts` (a chat turn's zone)
+- `backend/src/modules/chat/services/turnReferenceTimeZone.ts` (a chat turn's zone, the zone a visitor's message records, the resume trace stage)
+- `backend/src/modules/chat/services/approvalResumeTurn.ts` (the zone of a routine resumed by an approval click)
+- `backend/src/modules/documents/services/documentProcessingService.ts` (the zone a document's enrichment anchors relative dates in)
 - `packages/conversation-contract/index.d.ts` (`ReferenceTimeZone` on `TurnContext` and the engine inputs)
 - `packages/conversation-defaults/src/localDate.ts` (a turn's local date for the routine selector and skill input resolver)
 - `backend/src/modules/retrieval/domain/workspaceTimeZoneReader.ts` (the workspace-zone port chat and retrieval read; `WorkspaceTimeZoneSettingsRepository` implements it)
@@ -1230,7 +1674,7 @@ Public surfaces and key files:
 
 Focused checks:
 
-- `cd backend && pnpm exec vitest run tests/unit/shared/referenceTimeZone.test.ts tests/unit/retrieval/relativeDatesTimeZone.test.ts tests/unit/chat-session-preparer-time-zone.test.ts tests/unit/time-zone-settings-service.test.ts tests/contract/settings-time-zone.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/shared/referenceTimeZone.test.ts tests/unit/retrieval/relativeDatesTimeZone.test.ts tests/unit/chat-session-preparer-time-zone.test.ts tests/unit/approval-resume-time-zone.test.ts tests/unit/document-processing-enrichment-time-zone.test.ts tests/unit/time-zone-settings-service.test.ts tests/contract/settings-time-zone.contract.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/workspace-time-zone.integration.test.ts --no-file-parallelism`
 - `cd frontend && pnpm exec vitest run tests/unit/public-chat-browser-time-zone.test.ts tests/unit/time-zone-options.test.ts`
 
@@ -1257,7 +1701,14 @@ The ports live in `backend/src/shared/domain/dataSubjectAccess.ts`. Each module
 that keeps identities implements `DataSubjectIdentityFinder` (web visitors by
 verified customer id in `db/repositories/visitorRepository.ts`, email senders in
 `modules/emailChannel/persistence/emailDataSubjectAccess.ts`, Slack thread
-starters in `modules/connectors/plugins/slack/slackPersistence.ts`); each module
+starters in `modules/connectors/plugins/slack/slackPersistence.ts`, WhatsApp
+numbers in `modules/connectors/plugins/whatsapp/whatsappNumbers.ts`, which also
+exports `whatsapp_contacts` and, through `whatsappMessageExport.ts`'s projection of
+the subject's own message, `whatsapp_messages`; a reach carries the
+`channelPersonKeys` the context-value and WhatsApp exporters and
+`ConversationErasure.eraseChannelPersons` key by, on one page of a paged request); a
+finder may refuse a query or a key written as its kind but impossible
+(`misreadQuery`, `400`); each module
 that keeps data about the subject implements `DataSubjectDataExporter` for its
 export section. Composition binds both to one read-only, repeatable-read
 transaction. A table that names a conversation, session, visitor or message
@@ -1274,7 +1725,8 @@ Public surfaces and key files:
 Focused checks:
 
 - `cd backend && pnpm exec vitest run tests/unit/data-subject-access-service.test.ts tests/contract/privacy-data-subjects.contract.test.ts`
-- `cd backend && pnpm exec vitest run tests/integration/data-subject-access.integration.test.ts tests/integration/data-subject-export-coverage.integration.test.ts --no-file-parallelism`
+- `cd backend && pnpm exec vitest run tests/integration/data-subject-access.integration.test.ts tests/integration/data-subject-export-coverage.integration.test.ts tests/integration/whatsapp-person-values.integration.test.ts --no-file-parallelism`
+- `cd backend && pnpm exec vitest run tests/integration/whatsapp-turn.integration.test.ts` (real turns from Meta's webhook: the number is recorded before the first model call, and its digits are in no log line, metric, span, event, job or audit record)
 
 Related docs:
 
@@ -1367,6 +1819,45 @@ Related docs:
 - [MCP Client Setup](../mcp-client-setup.md)
 - `docs-portal/content/guides/agent-converse.mdx`
 
+## A2A Endpoint
+
+Owns `POST /a2a/{publicId}`, the A2A v1.0 JSON-RPC binding a published agent's
+card names. `SendMessage` runs the converse turn MCP's `ask` runs, on the `a2a`
+source channel; `GetTask`, `ListTasks` and `CancelTask` read the tasks those turns
+left. A context is one conversation: its id is the settings
+`AgentConverseOpening`, sealed with the field encryption keys and re-verified on
+every request, so nothing about a context is stored. A task is references and
+state only (`a2a_tasks`), one open per conversation, decided by the precedence
+table in `domain/taskState.ts` after a turn and, for rows 1 and 3, on a read past
+the task's cursor. Task writes compare and set on a version. Sends are idempotent
+on the caller's `messageId` through `a2a_message_receipts`.
+
+The request is validated before anything is looked up; then the converse source
+budget, the card's 404, the walk-in conversation budget MCP spends too, admission,
+the per-caller budget keyed as MCP's, and the method. JSON-RPC errors answer HTTP
+200 with a `google.rpc.ErrorInfo`; refused credentials, a missing agent, and spent
+budgets answer at the HTTP level. A body that does not parse reaches the mount's
+error handler (`ApplicationRouteMount.createErrorHandler`), which answers -32700.
+
+Public surfaces and key files:
+
+- `backend/src/modules/a2a/routes.ts` (the request pipeline, `a2aWalkInPublicId`, `createA2aBodyErrorHandler`)
+- `backend/src/modules/a2a/services/` (`a2aService.ts`, `a2aAccess.ts`, `a2aSendMessage.ts`, `a2aTaskReads.ts`, `a2aTaskView.ts`, `a2aObserver.ts`, `transcriptReads.ts`)
+- `backend/src/modules/a2a/domain/` (`taskState.ts` precedence table, `jsonRpc.ts`, `requestParams.ts`, `a2aErrors.ts`, `contextClaims.ts`, `taskWire.ts`, `turnMessages.ts`)
+- `backend/src/modules/a2a/contracts/ports.ts` (`A2aTaskStore`, `A2aMessageReceiptStore`, `A2aTranscriptPort`, `A2aAgentDirectory`, `A2aContextSealer`)
+- `backend/src/modules/a2a/infra/` (Kysely repositories, `contextSealer.ts`, retention rules and the `a2a_tasks` export section)
+- `backend/src/app/composition/a2a.ts` and `a2aTranscript.ts` (the issuer for the `a2a` channel, the transcript and agent-directory adapters, the shared limits), `builtIn/a2aModule.ts` (the mount), `agentConverse.ts` (the converse service both MCP and A2A build)
+- `backend/src/db/migrations/253_a2a_tasks.sql`
+- `backend/tests/unit/a2a/`, `backend/tests/contract/a2a-binding.contract.test.ts`
+- `backend/tests/integration/a2a-binding.integration.test.ts`, `a2a-tasks.integration.test.ts`, `a2a-task-store.integration.test.ts`, `a2a-tasks-postgres.integration.test.ts` (the flows on the Postgres stores), `a2a-sdk-client.integration.test.ts` (an off-the-shelf `@a2a-js/sdk` client)
+
+Related docs:
+
+- `backend/src/modules/a2a/README.md`
+- `specs/1731-a2a-protocol-binding/spec.md`
+- `docs-portal/content/guides/a2a-converse.mdx`
+- `docs-portal/content/reference/a2a-converse-extension/v1.mdx`
+
 ## MCP Converse Sessions
 
 Owns who is allowed to hold a converse session and for how long. A session names
@@ -1387,19 +1878,32 @@ Walk-in exchanges spend a per-source and a per-agent budget before the exchange
 resolves anything about the agent, so a throttled caller and an agent that does
 not exist are indistinguishable. Turns inside an open session spend the shared
 agent-channel budgets, keyed by grant for a credential and by session for a
-walk-in caller.
+walk-in caller. `createWalkInConversationRateLimiter` takes the door (how a request
+names its walk-in target, and the audit `surface`) and spends the same budget keys
+for every door, so MCP and A2A walk-ins share one `walkInConversationsPerHour`.
+
+A door whose caller holds its own context instead of a session token (A2A) uses
+`AgentConversePrincipalIssuer` (`AgentConversePrincipalPort`, bound to one channel
+in composition). `open` runs the same walk-in and grant checks as the exchange but
+always opens a fresh conversation, a grant included, and returns the
+`AgentConverseOpening` the door seals; `verify` re-admits it through the same
+origin verifier on every call, and ends a walk-in opening at the walk-in session
+lifetime. An opening continues only under the origin that opened it: a grant
+opening needs the same grant presented again (resolved by its token, compared by
+id), and a walk-in opening presented with a credential is `origin_mismatch`. Both
+answer a typed refusal (`statusCode`, `code`) rather than throwing.
 
 Public surfaces and key files:
 
-- `backend/src/modules/settings/contracts/agentConverseSession.ts` (`AgentConverseOrigin`, `AgentConversePrincipal`, `AgentConverseOriginVerifier`, `AgentConverseWalkInIssuerPort`)
-- `backend/src/modules/settings/services/agentConverseSessionService.ts` and `converseExchangeOrigins.ts` (the two issue paths)
+- `backend/src/modules/settings/contracts/agentConverseSession.ts` (`AgentConverseOrigin`, `AgentConversePrincipal`, `AgentConverseChannel`, `AgentConverseOriginVerifier`, `AgentConverseWalkInIssuerPort`, `AgentConversePrincipalPort`)
+- `backend/src/modules/settings/services/agentConverseSessionService.ts` and `converseExchangeOrigins.ts` (the two issue paths), `agentConversePrincipalIssuer.ts` (principals without a session token), `domain/agentConversePrincipal.ts`
 - `backend/src/modules/settings/domain/publicChatSession.ts` (`issueConverseChatSession`, `verifyConverseChatSession`) and `converseGrantVersion.ts`
 - `backend/src/app/composition/agentConverseOrigins.ts` (both verifier adapters, the walk-in issuer, the outcome observer)
 - `backend/src/app/composition/converseVisitorIdentity.ts` (`signedIdentity` bound to the session rather than an origin)
 - `backend/src/app/http/middleware/mcpConverseWalkInRateLimiter.ts` and `requireMcpConverseSession.ts`
 - `backend/src/app/http/routes/mcpConverseRoutes.ts` (`POST /api/v1/mcp/converse/session` takes `launchToken` or `publicId`)
 - `packages/radioso-mcp-server/src/http/walkInRoutes.ts` and `auth/authService.ts` (`/mcp/a/{publicId}`)
-- `backend/tests/unit/settings/agentConverseOriginVerifier.test.ts`, `converseSessionPayload.test.ts`
+- `backend/tests/unit/settings/agentConverseOriginVerifier.test.ts`, `converseSessionPayload.test.ts`, `agentConversePrincipalIssuer.test.ts`, `backend/tests/unit/walk-in-conversation-rate-limiter.test.ts`
 - `backend/tests/integration/walk-in-converse.integration.test.ts`, `mcp-converse-session-revalidation.integration.test.ts`
 
 Related docs:
@@ -1414,9 +1918,10 @@ handoff. Two narrow ports: a **reader** that adapts the existing conversation ta
 into `{ id, author, createdAt, text }` — `author` comes from the message's `source`,
 because an operator's reply is stored with `role: "assistant"` — and a **waiter**
 that resolves when there is a reason to re-query. The waiter is a race, not a
-subscription: the conversation event bus is per-process, so it is raced against a
-jittered re-poll and the deadline, which is what makes a reply handled by another
-API instance reach a parked caller. The wait holds no database connection.
+subscription: the conversation event bus, which relays events between instances
+through Postgres, is raced against a jittered re-poll and the deadline. The bus
+wakes the caller on an event or when it may have missed one; the re-poll is the
+backstop. The wait holds no database connection.
 
 Public entry points:
 
@@ -1424,10 +1929,14 @@ Public entry points:
 - `backend/src/modules/chat/services/conversationUpdateReader.ts` (adapts `chatHistoryService.tailConversation`)
 - `backend/src/modules/chat/services/conversationUpdateWaiter.ts`
 - `backend/src/app/composition/conversationUpdates.ts` (default wiring over `publicConversationEventBus`)
+- `backend/src/app/composition/publicConversationEvents.ts` (the cross-instance bus: `modules/chat/services/crossInstancePublicConversationEventBus.ts` over `modules/chat/infra/postgresPublicConversationEventRelay.ts`)
+- `backend/src/app/http/presenters/publicConversationEventsPresenter.ts` (the visitor's push stream, `GET /api/v1/public/chat/:token/events/:conversationId`: `ready`, `message.created`, and `end` with a `retry:` hint once the stream reaches `CHAT_BEHAVIOR.streaming.visitorEventStreamLifetimeMs`, inside the platform's request deadline); `frontend/lib/public-chat-event-stream.ts` reopens it after that delay while the chat is in view (the tab showing and, in the embed, the panel open; `createChatVisibility` takes the panel state `embedded-chat-frame.tsx` hears from the launcher), and when the visitor comes back to it
 - `backend/src/app/http/routes/mcpConverseMessagesRoute.ts` (`GET /api/v1/mcp/converse/messages`)
 - `packages/radioso-mcp-server/src/tools/conversationUpdatesTools.ts` (`get_conversation_updates`)
 - `backend/tests/unit/chat/conversationUpdateReader.test.ts`, `conversationUpdateWaiter.test.ts`
 - `backend/tests/integration/converse-messages.integration.test.ts`
+- `backend/tests/integration/public-conversation-events.integration.test.ts` (two instances on one database)
+- `backend/tests/unit/public-chat-event-stream-lifetime.test.ts`; `cd frontend && pnpm exec vitest run tests/unit/public-chat-event-stream.test.ts tests/unit/api-public-chat-events.test.ts`; the journey is `frontend/tests/e2e/visitor-event-stream-reconnect.spec.ts`
 
 Related docs:
 
@@ -1478,7 +1987,12 @@ Public surfaces and contracts:
 
 - `packages/conversation-contract/index.d.ts`
 - `packages/conversation-contract/modelGateway.d.ts` (the model port a host implements: request, completion with its stop reason, and `ConversationModelGateway`; re-exported from `index.d.ts`)
+- `packages/conversation-contract/routineGraph.d.ts` (the authored routine graph: steps, transitions, guards, slots, and ending kinds; re-exported from `index.d.ts`)
 - `packages/conversation-contract/routineTrace.d.ts` (the routine sub-trace: per-step entries, captured and replaced slot keys, opt-in slot values; re-exported from `index.d.ts`)
+- `packages/conversation-contract/renderableTurn.d.ts` (`RenderableTurn`, `PendingRenderableTurn`, `DirectiveAdherenceEntry`) and `replyBlocks.d.ts` (`ReplyBlock`, the `item_list` kind and its item, image and action primitives a turn's `blocks` carry); both re-exported from `index.d.ts`
+- `packages/conversation-contract/routineConsent.d.ts` (a routine's consents before a sensitive slot, #1544: the compiled `RoutineConsent`, the `ConversationRoutineConsentPort` a host asks and reads them through, and the `RoutineConsentEvent`s a turn reports in `RoutineHostEffects.consentEvents`; re-exported from `index.d.ts`)
+- `packages/conversation-contract/routineReentry.d.ts` (whether a routine that already ended starts again: `ConversationRoutineReentryGate`; re-exported from `index.d.ts`)
+- `packages/conversation-contract/skillOutcome.d.ts` (what a skill reports when it runs: `SkillOutcome`, its status, control and error; re-exported from `index.d.ts`)
 - `packages/conversation-contract/index.js` (runtime values of the `declare const` code lists; change the two together)
 
 Useful searches:
@@ -1564,6 +2078,82 @@ Primary internals:
 - `backend/src/modules/documents/services/documentProcessingWorker.ts`
 - `backend/src/modules/documents/services/documentJobMessage.ts`
 - `backend/src/modules/documents/infra/`
+- `backend/src/modules/documents/infra/documentImageRepository.ts` — the
+  `document_images` rows (a document's stored pictures, primary or anchored to a
+  chunk): recorded by ingestion, filled by capture, read for an answer's evidence
+  (with how many documents carry each picture in the same role) and for the public image route
+- A document's detail lists its images (`DocumentImageListing`, each stored one with
+  the public image route's addresses, a PDF picture's page, and whether the banner rule
+  makes it site-wide, wired by `addressedDocumentImageListing`); the dashboard shows them in
+  `frontend/components/dashboard/documents/document-images-list.tsx`
+- A document's detail views (brief under "Detail Views" in the module README):
+  `services/documentViewService.ts` (the uploaded file, named on the detail as `original`
+  by `domain/storedDocumentFile.ts`, and the stored text in sections), routes
+  `GET /api/v1/document/:documentId/original` (headers in
+  `backend/src/app/http/routes/documentOriginalDownload.ts`) and `.../reading`, OpenAPI in
+  `backend/src/app/http/openapi/paths/documentViewPaths.ts`; the pure reading builder
+  `domain/documentReading.ts` reads the page and figure markers through
+  `domain/pageReading/figureMarkers.ts`. Tests: `tests/unit/documents/document-reading.test.ts`,
+  `tests/unit/document-original-download.test.ts`,
+  `tests/contract/document-views.contract.test.ts`
+- Document images (brief under "Document Images" in the module README):
+  `domain/documentImageCandidates.ts` (which candidates a document keeps, placed
+  in its stored text, and `imageLimitWalk`/`imageLimitPlaces`, the 50-picture walk capture, the
+  listing's `over_limit` and the queue all share),
+  `services/documentImageCaptureQueue.ts` (records them,
+  queues the `images` follow-up job, gives a new upload revision's skipped
+  pictures a fresh chance, and, at worker start and every ten minutes, queues capture
+  again for uploads with pictures still to capture, `requeueAwaitingUploads`), `services/documentImageCaptureService.ts`
+  (the job: fetch, re-encode, store, anchor, an upload's `continue` after a run that
+  settled a picture or `retry` within the job's three attempts, and the sweep of
+  released images),
+  `services/uploadedFileImages.ts` (an uploaded DOCX, PDF or Markdown file's pictures,
+  read from the stored upload, holding the bytes of at most 32 MB of unsettled ones per
+  run, and recorded under `embedded:<sha256>` keys or their linked address), `infra/documentImageCodec.ts`; wired by
+  `backend/src/app/composition/documentImageCapture.ts`
+- PDF page reading (brief under "PDF Page Reading" in the module README):
+  `services/documentPageReadingStage.ts` (the stage between parse and chunk;
+  `services/pageImagesInFlight.ts` gives pages their drawing turns and holds a page back while the reads
+  in flight hold 8 MiB of images or more),
+  `domain/pageReading/` (selection and plan, merge, figure markers and spans, `chunkFigureKeys.ts`, `chunkFigureOpening.ts`, store port,
+  report), `infra/documentPageReadingRepository.ts` (`document_page_readings`),
+  `shared/domain/documentPageReading.ts` (the `DocumentPageReader` port),
+  `shared/infra/llm/modelDocumentPageReader.ts` with
+  `backend/prompts/ingestion/document-page-reading.md`; wired by
+  `backend/src/app/composition/documentPageReading.ts`; a run that runs out of
+  budget requeues its job through `requeueToContinue` in
+  `db/repositories/documentProcessingJobOutcomes.ts`. Tests:
+  `tests/unit/documents/document-page-reading-stage.test.ts`,
+  `document-page-reading-merge.test.ts`, `tests/unit/document-parser-pages.test.ts`,
+  `tests/unit/model-document-page-reader.test.ts`,
+  `tests/integration/document-page-reading.integration.test.ts`; memory:
+  `pnpm run measure:page-reading-memory` (`scripts/measurePageReadingMemory.ts`,
+  `scripts/pageReadingMemoryPhase.mjs`, the manual in
+  `tests/support/figureHeavyPdf.ts`; "Measuring Memory" in the module README)
+- `packages/document-parser/` — `parseDocument` for text; `readPdfPages` (per-page
+  text layer, text runs, embedded pictures with sha256 key, box and text offset, and
+  each ruled table's grid box: `parsers/pdfPages.js`, `pdfPageWalk.js`,
+  `pdfRuledTables.js`); `openPdfPageRenderer` (pdfjs-dist with @napi-rs/canvas, a PNG
+  or a JPEG past 3.5 MB, one page held open at a time through `withPage`:
+  `parsers/pdfRender.js`); and `extractDocumentImages`
+  for the pictures a file carries: `parsers/docxImages.js` (mammoth's document tree:
+  `word/media` through each drawing's relationship, alt text, Word-styled captions),
+  `parsers/pdfImages.js` (pdf.js from `pdf-parse`: decoded image XObjects as PNG, each
+  naming the page it is first painted on,
+  through `parsers/pngEncode.js`, which deflates a batch of rows at a time and joins
+  the bytes only for a picture that is held, bounded by a pixel cap, a count and a time budget,
+  each placed among its page's text by `parsers/pdfPicturePlacement.js` from the
+  painted box and the text runs' positions; it lists every page first, then reads again
+  only the pages of the pictures it holds, so a picture painted on many pages never
+  spends the byte budget),
+  `parsers/markdownImages.js` (`![alt](https://…)`); each embedded picture is keyed by
+  its sha256, its bytes held only within the byte budget (the first one still wanted
+  whatever its size) and never for a key the caller passes in `knownImages`
+  (`parsers/heldImageBytes.js`); offsets index the text
+  `normalizeText.js` produces for both
+- `backend/src/db/repositories/documentProcessingJobRepository.ts`
+  (`ensureFollowUpJob` for the `enrich` and `images` follow-ups) and
+  `documentProcessingJobRows.ts` (job kinds, row mapping)
 
 Useful searches:
 
@@ -1574,6 +2164,8 @@ Useful searches:
 Focused checks:
 
 - `cd backend && pnpm test -- tests/unit/document-ingestion.test.ts tests/unit/document-processing-worker-runtime.test.ts tests/unit/document-import-service.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/documents tests/unit/retrieval/evidenceImageAttacher.test.ts` for document images and the site-banner rule
+- `cd backend && pnpm exec vitest run tests/unit/document-parser-images.test.ts` for the parser's picture readers (fixtures built by `tests/support/documentFileFixtures.ts`)
 - `cd backend && pnpm run test:integration`
 
 Related docs and specs:
@@ -1610,18 +2202,79 @@ port a crawled page is published through. The crawl implementation itself
 lives in `@radioso/crawler`; this module provides the Radioso-specific
 provider, job lifecycle, and copilot-facing crawl proposals.
 
+A crawled page also names its images by address
+(`packages/crawler/src/transport/htmlImageExtraction.ts`): the page's own
+picture from `og:image`, `twitter:image` or JSON-LD, and every `<img>` that the
+text extraction keeps as main content, with its alt text, its figure's caption
+and its offset in the page text. The provider passes them to ingestion as
+document image candidates; the documents module fetches and stores them.
+
+A source runs one crawl at a time: `WebsiteCrawlJobRepository.createForSource`
+holds the source row's lock and returns the source's queued or processing crawl
+instead of inserting a second, and every path that crawls an existing source
+(recrawl, scheduled recrawl, a new crawl of the same URL) goes through it. A job
+records its `crawl_trigger` (`manual` or `scheduled`).
+
+Scheduled recrawl (migration `272_scheduled_website_recrawl.sql`): a website
+source's `recrawl_cadence` (`off`, `monthly`, `weekly`, `daily`) and `next_recrawl_at` live
+on `document_sources`. `recrawlSchedule.ts` is the pure cadence arithmetic and
+plan clamp, with the `RecrawlPlanPort` the plan's ceiling arrives through;
+`recrawlScheduleService.ts` sets a cadence (`PUT
+/api/v1/document/sources/:sourceId/recrawl-cadence`, refusing a cadence over the
+plan with `403 recrawl_cadence_not_in_plan`); `recrawlSweep.ts` claims due
+sources (`db/repositories/websiteRecrawlRepository.ts`, `FOR UPDATE SKIP
+LOCKED`) and queues their recrawls through the documents module's
+`DocumentSourceRecrawlService`; `app/composition/websiteRecrawl.ts` wires it as
+the `website-recrawl` periodic task. A crawl removes missing pages only when
+`crawlSawWholeSite` (`missingPages.ts`) says it saw the whole site: the last
+slice's provider reported `frontierExhausted` (`crawlSiteStream` in
+`packages/crawler/src/transport/crawler.ts` returns it), no slice dropped a link
+at a limit (the checkpoint's sticky `linksDroppedAtLimit`) or failed to read
+`robots.txt` or a sitemap (sticky `sitemapUnread`), no page failed, and the
+checkpoint's lists were not cut. Then `reconcileMissingPages` asks the worker
+whether the job is still the source's newest
+(`WebsiteCrawlJobRepository.isNewestForSource`). The pages it did not find are
+the source's pages published under this site's external-id prefix
+(`websiteExternalDocumentIdPrefix` in `pageUrls.ts`) before the job started,
+less the ones the operator kept. Whatever started the crawl, it holds them when
+they are more than a fifth of the source's pages other than kept ones
+(`missingPageRemoval.ts`) in
+`website_source_missing_pages` (`db/repositories/websiteMissingPageRepository.ts`).
+Otherwise it asks the site about each one first (`missingPageVerification.ts`:
+the `WebsitePageProbe` port, the pure `judgePageAnswer` and
+`decideVerifiedRemoval`, at most `MAX_VERIFIED_MISSING_PAGES` per crawl) and
+removes exactly the ones the site says are gone
+(`DocumentRepository.deleteMissingSourcePages`). The probe is
+`createRadiosoWebsitePageProbe` in `radiosoCrawlerProvider.ts` over
+`probePages` (`packages/crawler/src/transport/pageProbe.ts`), the crawler's own
+guarded fetch, wired into the crawl worker in
+`app/server/builders/documentsRetrieval.ts`;
+`heldPagesService.ts` removes the pages still held (`DocumentRepository.deleteHeldSourcePages`)
+or keeps them (`POST .../held-pages/remove|keep`). The plan's ceiling
+is the catalog's `fastestRecrawlCadence`, read by the EE usage limit service's
+`getFastestRecrawlCadence`. The dashboard's controls are
+`frontend/components/dashboard/documents/source-recrawl-controls.tsx`; Ray's
+tool is `set_recrawl_cadence` in `operatorCopilot/tools/documents.ts`.
+
 Public surfaces and key files:
 
 - `backend/src/modules/websiteCrawler/public.ts`
 - `backend/src/modules/websiteCrawler/service.ts`
 - `backend/src/modules/websiteCrawler/jobService.ts`, `jobDispatcher.ts`, `jobQueue.ts`
-- `backend/src/modules/websiteCrawler/radiosoCrawlerProvider.ts`
+- `backend/src/modules/websiteCrawler/radiosoCrawlerProvider.ts` (`toWebsiteCrawlPage`, `createRadiosoWebsitePageProbe`)
 - `backend/src/modules/websiteCrawler/routes.ts`
+- `backend/src/modules/websiteCrawler/recrawlSchedule.ts`, `recrawlScheduleService.ts`, `recrawlSweep.ts`, `missingPages.ts`, `missingPageRemoval.ts`, `missingPageVerification.ts`, `heldPagesService.ts`
+- `backend/src/app/composition/websiteRecrawl.ts`
+- `packages/crawler/src/transport/htmlImageExtraction.ts`
+- `packages/crawler/src/transport/pageProbe.ts`
 
 Focused checks:
 
 - `cd backend && pnpm exec vitest run tests/unit/website-crawler-ingestion-port.test.ts tests/unit/amqp-website-crawl-job-queue.test.ts`
-- `cd backend && pnpm exec vitest run tests/integration/website-crawl-job-repository.integration.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/websiteCrawler tests/unit/app-composition/website-recrawl-composition.test.ts tests/contract/website-recrawl.contract.test.ts`
+- `cd packages/crawler && pnpm exec vitest run tests/unit/htmlImageExtraction.test.ts tests/unit/crawlFrontier.test.ts tests/unit/pageProbe.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/website-crawl-job-repository.integration.test.ts tests/integration/website-recrawl-repositories.integration.test.ts tests/integration/website-recrawl-held-pages.integration.test.ts tests/integration/website-recrawl-multi-slice.integration.test.ts`
+- `cd frontend && PLAYWRIGHT_SERVER_MODE=development pnpm exec playwright test tests/e2e/source-recrawl.spec.ts`
 
 Related docs:
 
@@ -1658,12 +2311,31 @@ Primary internals:
 - `backend/src/modules/retrieval/services/agenticTools/`
 - `backend/src/modules/retrieval/services/retrievalSearchService.ts`
 - `backend/src/modules/retrieval/services/retrievalAnswerService.ts`
+- `backend/src/modules/retrieval/services/evidenceImageAttacher.ts` over the pure
+  `domain/evidenceImages.ts` (#1763: the stored images each evidence item of an
+  answer carries, read once per turn through the documents' image reader)
 - `backend/src/modules/retrieval/infra/pgVectorAdapter.ts` (canonical
   `chunk_embeddings` candidate search)
 - `backend/src/modules/retrieval/infra/chunkEmbeddingVectorIndex.ts` (per-width
   HNSW index rule, shared by the index DDL and the query's `ORDER BY`)
-- `backend/src/modules/retrieval/infra/lexicalSearch.ts` (all-terms search, then
-  the some-terms pass planned by `domain/lexicalSomeTermsMatch.ts`)
+- `backend/src/modules/retrieval/infra/lexicalSearch.ts` (all-terms search under
+  `lexicalAllTermsTimeoutMs`, then the some-terms pass planned by
+  `domain/lexicalSomeTermsMatch.ts`);
+  `domain/lexicalQueryPlan.ts` splits a lexical query's top-level `OR` into
+  alternatives and marks one whose terms are part of a sibling's as its
+  relaxation, and `domain/lexicalRelaxation.ts` counts a relaxation's hits as
+  part matches unless a heading of the chunk names the item
+- Chunking, run by the documents worker: `domain/chunking/` (the fixed-window
+  strategy splits at sentence and word boundaries itself, in
+  `textBoundaryWindows.ts`, then `tableAwareWindows.ts` keeps each Markdown
+  table (found by `markdownTables.ts`) whole or splits it between rows with its
+  header repeated; recursive and semantic go through
+  `infra/chonkieChunkingProvider.ts`) and `domain/documentAttributes.ts` (the
+  front matter or leading `Label: value` block a document opens with, stamped on
+  every chunk's metadata as `documentAttributes` and rendered by
+  `services/searchTextRenderer.ts` after the chunk's text in search text and on
+  the answer prompt's bounded `Attributes:` line, which
+  `services/promptContextSelectorService.ts` charges to the passage)
 
 Operator scripts:
 
@@ -1697,6 +2369,7 @@ Focused checks:
 - `cd backend && pnpm test -- tests/unit/retrieval-pipeline-stages.test.ts tests/unit/retrieval-shape-resolver.test.ts tests/unit/hybrid-retrieval-search.test.ts`
 - `cd backend && pnpm test -- tests/unit/sense-grouping-service.test.ts tests/unit/retrieval-sense-clarification.test.ts`
 - `cd backend && pnpm test -- tests/unit/agentic-retrieval-runner.test.ts tests/unit/agentic-retrieval-pipeline-service.test.ts tests/unit/agentic-tools.test.ts tests/unit/agentic-activity-trace-builder.test.ts tests/unit/query-rewrite-port.test.ts tests/unit/retrieval-context-stage-override.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/text-boundary-windows.test.ts tests/unit/document-attributes.test.ts tests/unit/document-attributes-retrieval-text.test.ts tests/unit/chunking-provider.test.ts` for chunk boundaries and per-chunk document attributes; `tests/integration/document-attributes-retrieval.integration.test.ts` runs them through the worker and lexical search on Postgres
 - `cd backend && pnpm run test:integration`
 
 Related docs and specs:
@@ -1767,9 +2440,50 @@ Primary internals:
   writes the reply from a directive-bound skill's result;
   `prompts/chat/skill-result-answer.md`)
 - `backend/src/modules/chat/services/turnPlanService.ts` and
-  `turnPlanCoordinator.ts` (fused turn planning), with `turnPlanQuickReply.ts`
+  `turnPlanCoordinator.ts` (fused turn planning), with `turnPlanWireFormat.ts`
+  (the planner's strict response schema) and `turnPlanQuickReply.ts`
   (when the direct answer is the planner's own quick reply)
 - `backend/src/modules/chat/services/groundedAnswerPromptComposer.ts`
+- `backend/src/modules/chat/services/replyBlocks/` and `contracts/replyBlocks.ts`
+  (#1763: offered only to an agent with `replyCardsEnabled`; the turn's image ledger,
+  the `present` field ahead of `answer`, building a reply block from the picked handles,
+  and presenting stored image ids as URLs),
+  wired by `backend/src/app/composition/replyBlocks.ts`; the golden prompt and
+  schema of a turn without them are in `backend/tests/fixtures/reply-blocks/`.
+  Cards from a skill's result: `toolRecords.ts` (records and JSON Pointers),
+  `recordPresentHead.ts`, `recordBlockBuilder.ts`, `skillResultCardsGate.ts` (the
+  one gate for skill-result cards), `skillResultReplyBlocks.ts` (the offer) and `presentReplyEnvelope.ts` (the `{present, answer}` envelope
+  `assistantReplyComposer.ts` asks for); their pictures are copied by
+  `backend/src/modules/toolImages/` (module brief in its `README.md`; rows,
+  capture job, on-demand lookup, eraser and sweep), wired by
+  `backend/src/app/composition/toolImages.ts`. Focused checks:
+  `cd backend && pnpm exec vitest run tests/unit/chat/replyBlocks tests/unit/toolImages tests/unit/eval-suite/tool-card-cases.test.ts tests/contract/skill-result-reply-blocks.contract.test.ts`,
+  and `tests/integration/tool-result-cards.integration.test.ts` on the disposable
+  integration database. A routine step that shows a skill step's results
+  (`present`, slot type `item`): `services/routines/routinePresentingStepRenderer.ts`
+  (chosen ahead of the grounded step renderer), the binding's selection and origin
+  in `recordBlockBuilder.ts`, the pick read in `itemSelection.ts`
+  (`routineItemSelectionOf`), the binding's rules in
+  `backend/src/modules/routines/presentBindingValidation.ts`, and the engine's side
+  in `packages/conversation-engine/src/itemSelection.ts`. Focused checks:
+  `tests/unit/chat/replyBlocks/routine-presenting-step.test.ts`,
+  `tests/unit/routines/present-binding-validation.test.ts`,
+  `tests/contract/routine-present-binding.contract.test.ts`,
+  `tests/integration/routine-present-select.integration.test.ts` (host, engine and
+  Postgres), the `routine-property-flow` eval case
+  (`tests/fixtures/conversation-quality/routineCardCases.ts`, run on an agent of its
+  own), and the live `tests/live/routine-present-pick.verify.test.ts`
+- `backend/src/modules/chat/services/answerLinkGuard.ts` and
+  `streamedAnswerText.ts` (#1751, #1761: a visitor answer's link or bare address
+  its model was not sent becomes its text or is removed, streamed and finished
+  alike), over the pure `backend/src/shared/text/markdownLinkGuard.ts` (Markdown
+  link syntax, bare addresses, autolinks, reference definitions, and the
+  streaming holdback), `shared/text/givenLinkTargets.ts` (URL forms matched
+  against the prompt text), and `shared/text/givenPhoneNumbers.ts` (phone
+  numbers). `modules/retrieval/services/retrievalAnswerService.ts` applies them to
+  the standalone retrieval answer, `assistantReplyComposer.ts` to direct and
+  skill-result replies, `services/linkGuardedChatGateway.ts` to every request marked
+  `writesVisitorText` (routine steps, clarifying questions, the greeting), and the operator eval runner to its generated answer
 - `backend/src/modules/answerCoverage/` (validated assessment producer,
   immutable assessment/reaction storage, and history/Pulse read ports)
 - `backend/src/modules/chat/services/groundedAnswerHeadReader.ts` (parses the
@@ -1836,6 +2550,7 @@ Focused checks:
 
 - `cd backend && pnpm test -- tests/unit/chat-service-streaming.test.ts tests/unit/chat-history-service.test.ts tests/unit/chat-presenter.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/grounded-answer-head-reader.test.ts tests/unit/retrieval-answer-coverage-verdict.test.ts tests/unit/chat/answerCoverageHeadRecorder.test.ts tests/unit/chat/answerCoverageShadowAssessor.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/shared/markdownLinkGuard.test.ts tests/unit/shared/givenLinkTargets.test.ts tests/unit/chat/answerLinkGuard.test.ts tests/unit/chat/visitorAnswerLinkGuard.test.ts tests/unit/retrieval-answer-link-guard.test.ts tests/unit/retrieval/retrievalAnswerLinks.test.ts` (links to addresses the model was not given)
 - `cd backend && pnpm exec vitest run tests/unit/chat/agentReplyEnvelope.test.ts tests/unit/routines/routineTurnReporter.test.ts tests/contract/agent-reply-envelope.contract.test.ts tests/integration/agent-reply-envelope.integration.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/chat/agentTurnInput.test.ts tests/contract/mcp-converse.contract.test.ts tests/integration/routine-invocation.integration.test.ts` (tool catalog route and routine invocation turns on both doors)
 - `cd frontend && pnpm test -- tests/unit/chat-message-thread.test.tsx tests/unit/chat-citations.test.tsx`
@@ -1922,9 +2637,10 @@ Public surfaces and contracts:
 - `packages/routine-definition` (shared definition schemas and types, including `routineExposureSchema` and `routineExposureToolNamePattern`)
 - `packages/routine-document` (routine block-document projection and shared guard/condition labeling, including `branchDecisionLabel` — the one place a branch's decision is named for the Document editor and the map)
 - `packages/routine-definition` also owns the shared slot-collection rule (`collectedSlotsByStep`, `SLOT_REFERENCE_PATTERN`) so the compiler, the population analysis, and the authoring surfaces agree on which step captures a slot
-- Sensitive slots (#1543): the authored `sensitivity` lives on the slot schema (`routineSlotSensitivities`, column `routine_slot.sensitivity`, migration `248`); the masking rule is `redactSensitiveValues` / `REDACTED_VALUE` in `packages/conversation-contract` (shared with `context-variables/redaction.ts`); the runner masks its copy-outs (`sensitiveSlotKeys` in `packages/conversation-engine/src/routineRunner.ts`) and `resolveUntypedSkillArguments` masks unbound skill arguments; `sensitiveSlotsAwaited` (routines `sensitiveSlots.ts`) lets `ChatSessionPreparer` mark a visitor message that answers a sensitive step as it is created, and `RoutineTurnReporter.sensitiveSlotKeysHeld` lets the chat lifecycle mark a turn's messages; `backend/src/shared/domain/sensitiveTranscript.ts` turns a marked message into withheld text for summaries, facets, notice AI summaries, eval capture, Test Chat seeds, and the stored coverage request
+- Sensitive slots (#1543): the authored `sensitivity` lives on the slot schema (`routineSlotSensitivities`, column `routine_slot.sensitivity`, migration `248`); the masking rule is `redactSensitiveValues` / `REDACTED_VALUE` in `packages/conversation-contract` (shared with `context-variables/redaction.ts`); the runner masks its copy-outs (`sensitiveSlotKeys` in `packages/conversation-engine/src/routineSlotValues.ts`) and `resolveUntypedSkillArguments` masks unbound skill arguments; `sensitiveSlotsAwaited` (routines `sensitiveSlots.ts`) lets `ChatSessionPreparer` mark a visitor message that answers a sensitive step as it is created, and `RoutineTurnReporter.sensitiveSlotKeysHeld` lets the chat lifecycle mark a turn's messages (`chat/services/routines/sensitiveTurnMarker.ts`, which also marks a value the routine trace rejected for want of consent, #1544); `backend/src/shared/domain/sensitiveTranscript.ts` turns a marked message into withheld text for summaries, facets, notice AI summaries, eval capture, Test Chat seeds, and the stored coverage request
+- Routine consents (#1544): the authored `consents` list lives in `packages/routine-definition/src/consent.ts` (column `routine_definition.consents`, migration `257`, read back by `routineDefinitionRowMapper.ts` through `routineConsentStoredSchema`, which drops unknown fields and fails on a broken known one); `backend/src/modules/routines/consentGates.ts` is where the compiler puts a `consent` step before each step that collects a covered slot, and `consentValidation.ts` holds the authoring rules, run by `validator.ts` only when the context carries `agentDefaultLocale` (`RoutineDefinitionService` and `assertCandidateSnapshotIsRunnable` pass it): every sensitive slot a chat step collects covered once, every covered slot one a chat step collects (`collectedSlotsByStep`, the rule the gates are placed by), the shape of each consent, and a `continue` consent's collecting step asking nothing else and having a default exit. `consentPublishRuleCodes` names the rules that hold back a publish but not a run, which agent bundle import leaves to the imported agent's first publish (`app/composition/agentBundleComposition.ts`). Operators author consents in the routine Document view (`frontend/lib/routine-consent-editor.ts`, `frontend/components/dashboard/settings/routine-consent-section.tsx`) and through Ray (`changes.consents` in `routines/authoringEdit.ts`, listed by `routine_definition` in full). `backend/src/db/repositories/routineConsentRepository.ts` keeps the proof: wording versions (id from `shared/domain/routineConsentWording.ts`), decision records, the standing and latest-prompt reads, the turn writer `PostgresAssistantTurnPersistence` calls (`writeTurnEvents`, `stripWithdrawnSlots`), the `consent_records` export section, and the two retention rules. At runtime, `backend/src/modules/routines/consent/` holds the host port (`consentTurnPort.ts`: variant choice, channel presentation from `consentPresentationFor` in `shared/domain/conversationSource.ts`, standing reuse, button clicks verified against the latest prompt, typed-reply reading), the compiled wording metadata (`consentWording.ts`) and the post-commit logs and counter (`consentTelemetry.ts`); chat produces the turn facts and carries `hostEffects.consentEvents` to persistence (`chat/services/routines/routineConsentTurn.ts`), or, for a replayed turn, to the session's own store that Test Chat's continuation carries (`chat/services/routines/sessionRoutineConsentStore.ts`). An operator withdraws a grant through the privacy module (Routine Consent Withdrawal above). Tests: `tests/unit/routines/consentTurnPort.test.ts`, `tests/unit/test-chat-routine-consent.test.ts`, `tests/integration/routine-consent-chat.integration.test.ts` (harness in `tests/integration/support/routineConsentChatHarness.ts`), live `tests/live/routine-consent-reply.verify.test.ts`
 - `backend/src/app/http/routes/agentRoutes.ts` (`/api/v1/agents/:agentId/routines` CRUD and validate)
-- `packages/conversation-contract/index.d.ts` (the `Routine` graph and guards the compiler targets)
+- `packages/conversation-contract/routineGraph.d.ts` (the `Routine` graph and guards the compiler targets)
 - `packages/conversation-defaults/src/routineRegistry.ts` (ranked one-call
   activation over registered `{ routine, trigger: { description, priority } }`
   metadata)
@@ -1932,15 +2648,20 @@ Public surfaces and contracts:
 Primary internals:
 
 - `backend/src/modules/routines/compiler.ts`, `validator.ts`, `domain.ts`, `service.ts`
-- `backend/src/db/repositories/routineDefinitionRepository.ts`, migrations `084`–`090` and `194` (exposure columns)
-- `backend/src/app/composition/routineDefinitionSource.ts` (loads + compiles the agent's enabled routines for activation and pinned routines for resume)
-- `packages/conversation-engine/src/routineRunner.ts` (runtime: activation, resume, guards, fast-forward, re-ask limit; `claim` decides the turn before the reply exists, `resume` claims and renders)
-- `packages/conversation-engine/src/routineTraceSlots.ts` (what the routine trace records about slots: the keys each step captured or replaced, and the capped values only when the runner opts in); `frontend/lib/routine-run-trace.ts` reads that sub-trace for the turn inspector
-- `packages/conversation-engine/src/stepReferences.ts` (fills `{{slot.<key>}}` and `{{context.<name>}}` into a step instruction, and collects the `contextEvidence` the referenced context variables carry to the step reply; the host renders both in `backend/src/modules/context-variables/routineContextRenderer.ts`)
+- `backend/src/db/repositories/routineDefinitionRepository.ts`, migrations `084`–`090` and `194` (exposure columns); `routineDefinitionRowMapper.ts` reads a row back into a definition
+- `backend/src/app/composition/routineDefinitionSource.ts` (loads + compiles the agent's enabled routines for activation and pinned routines for resume); `routineTurnProvider.ts` wires that source and the turn plan's adapters into the routines module's `createRoutineTurnProvider`
+- `packages/conversation-engine/src/routineRunner.ts` (runtime: activation, resume, guards, fast-forward, re-ask limit; `claim` decides the turn before the reply exists, `resume` claims and renders), with `routineSlotValues.ts` (which values may enter a run's state, and how they read in a copy that leaves), `routineFieldGuard.ts` (field guards evaluated in code), and `routineEnding.ts` (how a run ends: the terminal it reports, the completion export, the hand-off and notice effects)
+- `packages/conversation-engine/src/routineConsentGate.ts` (a routine's consents within one turn, #1544: the covered slots that take no value until granted, the ones the run goes on without after a decline, and what a `consent` step does — pass on, park on the wording, or end `consent_declined`; asks twice before an unclear reply counts as declined). `packages/conversation-defaults/src/routineConsentReplies.ts` reads a typed reply (`backend/prompts/chat/routine-consent-reply.md`) and writes the answer shown before the wording again (`routine-consent-unclear-answer.md`)
+- `RoutineHostEffects` in `packages/conversation-contract/index.d.ts` (what a routine turn asks its host to record with the turn: a decision gate, consent events; the engine carries it unread from the runner to the claim's effects and `ProcessTurnResult` as `hostEffects`)
+- `packages/conversation-engine/src/routineReask.ts` (what a step asked again is told it lacks, whether its reply went unread, and which turns count as progress toward the re-ask limit)
+- `backend/src/modules/routines/selectorCompletionTelemetry.ts` (counts every next-step selector completion in `routine_next_step_completions_total` by model, step kind, call, and result, and logs an unreadable one)
+- `backend/src/modules/routines/routineRankingTelemetry.ts` (the ranked-activation registry's `onRankings` observer: counts rankings in `routine_activation_rankings_total` by verdict, `routine`, `information`, or `unjudged`, and logs `routine.activation.rankings` at debug with counts and routine ids when a decision held a routine back or ranked without a verdict)
+- `packages/conversation-engine/src/routineTraceSlots.ts` (what the routine trace records about slots: the keys each step captured or replaced, and the capped values only when the runner opts in); `frontend/lib/routine-run-trace.ts` reads that sub-trace for the turn inspector, and `frontend/components/dashboard/routine-filled-slots.tsx` lists the filled slots, beside their values on a Test Chat trace
+- `packages/conversation-engine/src/stepReferences.ts` (fills `{{slot.<key>}}` and `{{context.<name>}}` into a step instruction, collects the `contextEvidence` the referenced context variables carry to the step reply, and gives it the turn's typed tool results (`skillResults`, read by `turnSkillResults` in `routineStepContext.ts` and written by `packages/conversation-defaults/src/routineStepToolResults.ts`); the host renders both in `backend/src/modules/context-variables/routineContextRenderer.ts`)
 - `packages/conversation-engine/src/routineActivation.ts` and `routineResume.ts` (`claimRoutine` → the host renders or streams the reply → `settle`; `attemptRoutine` is that sequence rendered whole)
 - `backend/src/modules/chat/services/routines/routineReplyDelivery.ts` (the delivery rule: a claimed reply streams when its turn only moves the routine to its next step, and is persisted first and shown whole when a skill acted outside the conversation, the turn queued an action, or ended the routine; `skillActsOutsideConversation` in `backend/src/modules/retrieval/public.ts` is the one rule for which skills act outside, shared with safe-test suppression), consulted through `routineReplyFor.ts` by both live streaming chat (`ChatService`) and streamed Test Chat replay (`WorkbenchReplayRunner.stream`)
 - `packages/conversation-engine/src/slotValue.ts` (the one per-type check every stored slot value passes)
-- `backend/prompts/chat/routine-next-step.md` with `routine-next-step-slots.md`, `routine-next-step-filled-slots.md`, and `routine-next-step-date-rule.md` (the selector's declared slots and the rules for filling them), `routine-step-reply.md` with `routine-step-progress.md` (a chat step's reply ends on its question), `routine-step-context-evidence.md` (frames the visitor's page as evidence), and `routine-step-reask.md` with `routine-step-reask-gap.md`, `routine-step-reask-exhausted-gap.md`, `routine-step-reask-missing-slots.md`, and `routine-step-reask-exhausted.md` (a step asked again, and past the re-ask limit), `routine-step-stuck-handoff.md` (a routine that ends stuck and hands the visitor to a person), `routine-step-steering.md` (directives as guidance subordinate to the step instruction), `routine-step-answer-steering.md` (the same roles when a retrieval-fed step composes a grounded answer), `routine-ranked-activation.md`. Every one of these but `routine-ranked-activation.md` and `routine-step-answer-steering.md` reaches `RoutineNextStepSelector` or `RoutineStepRenderer` as a template option from `backend/src/modules/routines/turnProvider.ts`, and `pnpm run generate:prompts` copies each into `packages/conversation-defaults/src/generated/defaultPrompts.ts` as the package default. `routine-ranked-activation.md` reaches the routine activator instead, as a `turnProvider.ts`-loaded option on its ranked-activation registry; `routine-step-answer-steering.md` is loaded directly by `backend/src/shared/infra/prompts/steeringPromptRenderer.ts`, outside the generator's manifest. `packages/conversation-defaults/tests/routineModelInputGolden.test.ts` pins the exact model input both send. Before editing any of them (or the fragments still built in `packages/conversation-defaults/src/routineNextStepSelector.ts` and `routineStepRenderer.ts`), read *Changing the routine prompts* in [Conversational Routines](conversational-routines.md): it lists the layout rules each prompt depends on and how to A/B a change live
+- `backend/prompts/chat/routine-next-step.md` with `routine-next-step-slots.md`, `routine-next-step-filled-slots.md`, and `routine-next-step-date-rule.md` (the selector's declared slots and the rules for filling them), `routine-next-step-slot-fallback.md` (the selector's slot-only reading when its decision stays unreadable), `routine-step-reply.md` with `routine-step-progress.md` (a chat step's reply ends on its question), `routine-step-context-evidence.md` (frames the visitor's page as evidence), `routine-step-sources.md` and `routine-step-sources-none.md` (which quoted sources the reply has), `routine-step-tool-results.md` (what the turn's tool steps returned, by their output contracts), `routine-step-ending.md` (what the run did, on an ending's reply and inside `routine-step-terminal-handoff-with-message.md`), and `routine-step-reask.md` with `routine-step-reask-unanswered.md` or `routine-step-reask-unreadable.md`, `routine-step-reask-gap.md`, `routine-step-reask-exhausted-gap.md`, `routine-step-reask-missing-slots.md`, and `routine-step-reask-exhausted.md` (a step asked again, and past the re-ask limit), `routine-step-stuck-handoff.md` (a routine that ends stuck and hands the visitor to a person), `routine-step-steering.md` (directives as guidance subordinate to the step instruction), `routine-step-answer-steering.md` (the same roles when a retrieval-fed step composes a grounded answer), `routine-ranked-activation.md` with `routine-ranking-asks.md` (the `asks` verdict rule, shared with the turn planner's `turn-planning-routines.md`). Every one of these but `routine-ranked-activation.md`, `routine-ranking-asks.md`, and `routine-step-answer-steering.md` reaches `RoutineNextStepSelector` or `RoutineStepRenderer` as a template option from `backend/src/modules/routines/turnProvider.ts`, and `pnpm run generate:prompts` copies each into `packages/conversation-defaults/src/generated/defaultPrompts.ts` as the package default. `routine-ranked-activation.md` reaches the routine activator instead, as a `turnProvider.ts`-loaded option on its ranked-activation registry, and the generator copies it and `routine-ranking-asks.md` too: the registry's default prompt is that copy, and it fills `{{routine_ranking_asks}}` from the fragment's; `routine-step-answer-steering.md` is loaded directly by `backend/src/shared/infra/prompts/steeringPromptRenderer.ts`, outside the generator's manifest. `packages/conversation-defaults/tests/routineModelInputGolden.test.ts` pins the exact model input both send. Before editing any of them (or the fragments still built in `packages/conversation-defaults/src/routineNextStepSelector.ts` and `routineStepRenderer.ts`), read *Changing the routine prompts* in [Conversational Routines](conversational-routines.md): it lists the layout rules each prompt depends on and how to A/B a change live
 - `frontend/components/dashboard/settings/assistant-routines-section.tsx` (authoring UI)
 - `frontend/lib/routine-flow.ts` (block document → canvas graph, guard provenance, slot collection)
 - `frontend/components/dashboard/settings/routine-canvas.tsx` (read-only map over that graph)
@@ -1962,6 +2683,41 @@ Related docs and specs:
 
 - [Conversational Routines](conversational-routines.md), [Authoring routines](../authoring-routines.md)
 - `specs/082-routines-as-data/`, `specs/069-conversation-routines/`
+
+## Agent Starter Pack
+
+Turns one sentence about an agent's purpose into up to six directives and exactly
+one routine for the operator to review, then applies the selected items. Drafting
+only reads; applying writes through the directive and routine services in one
+transaction under the agent's draft lock, with a stored idempotency record, so it
+is all or nothing and never overwrites an existing item. Applied items land in the
+agent draft and go live through the agent revision flow. See the module brief in
+`backend/src/modules/agentStarterPack/README.md`.
+
+Public surfaces and contracts:
+
+- `backend/src/modules/agentStarterPack/public.ts` (request schemas, draft and apply services)
+- `backend/src/app/http/routes/agentRoutes.ts` (`POST /api/v1/agents/:agentId/starter-pack/draft` and `/apply`)
+- `backend/src/app/http/openapi/schemas/agentStarterPackSchemas.ts` (`draftAgentStarterPack`, `applyAgentStarterPack`)
+- `backend/prompts/agent-setup/starter-pack-draft.md` (pack prompt, with `{{output_language_instruction}}`)
+- `GET /api/v1/workspace/summary` `llmConfigured`, from `backend/src/shared/infra/llm/chatReadiness.ts` over `LlmProviderRegistry.assertChatPipelineResolvable` (also used by Ray's availability and turns); `frontend/lib/llm-readiness.ts` reads Ray's availability
+
+Primary internals:
+
+- `backend/src/modules/agentStarterPack/draftGenerator.ts`, `draftService.ts`, `applyService.ts`
+- `backend/src/app/composition/agentStarterPackComposition.ts` (the apply transaction and the transaction-bound authoring services), built by `backend/src/app/server/builders/agentStarterPack.ts`
+- `backend/src/db/repositories/agentStarterPackApplyRepository.ts`, migration `277`
+- `backend/src/shared/domain/outputLanguageInstruction.ts` (also renders the routine draft-assist prompt's language line)
+
+Focused checks:
+
+- `cd backend && pnpm exec vitest run tests/unit/agentStarterPack tests/unit/eval-suite/starter-pack-draft-quality.test.ts tests/contract/agent-starter-pack.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/agent-starter-pack-apply.integration.test.ts` (rollback and concurrency against Postgres)
+- `cd frontend && pnpm exec vitest run tests/unit/llm-readiness.test.ts`
+
+Related docs and specs:
+
+- [Agents and skills API](../../docs-portal/content/api/agents-and-skills.mdx) (Starter pack section)
 
 ## Settings
 
@@ -2143,19 +2899,122 @@ Focused checks:
 - `cd backend && pnpm exec vitest run tests/unit/handoff tests/unit/approval-decision-service.test.ts tests/unit/quality-triage-service.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/handoff tests/integration/approvals tests/integration/quality-triage.integration.test.ts tests/integration/conversation-activity-backfill-migration.integration.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/handoff/held-reply-service.test.ts tests/unit/handoff/held-reply-state.test.ts tests/unit/app-composition/held-reply-unit-of-work.test.ts tests/integration/held-reply-repository.integration.test.ts tests/contract/held-replies.contract.test.ts`
-- `cd frontend && pnpm exec vitest run tests/unit/conversation-activity.test.ts tests/unit/needs-attention.test.ts tests/unit/needs-attention-query-state.test.tsx`
+- `cd frontend && pnpm exec vitest run tests/unit/conversation-activity.test.ts tests/unit/needs-attention.test.ts tests/unit/needs-attention-query-state.test.tsx tests/unit/needs-attention-bulk-dismiss.test.ts tests/unit/needs-attention-format.test.ts`
+- `cd frontend && pnpm exec playwright test tests/e2e/needs-you-filters-and-bulk-dismiss.spec.ts tests/e2e/hitl-needs-attention.spec.ts` (the Needs-you queue: filters, who holds a row, bulk dismiss, Assign and Reassign)
 
 Related docs:
 
 - `docs/human-takeover.md#conversation-activity`
 - `docs/human-takeover.md#held-replies`
 
+## Workspace Event Log
+
+Owns the workspace event log (#1851): business events an automation acts on
+(`conversation.started`, `contact_request.created`, `handoff.requested`,
+`routine.completed`, `decision.pending`, `context_value.changed`), each written in the transaction of the
+change it records and listed at `GET /api/v1/workspace/events` by a cursor that
+never passes a row still being committed. It is not the dashboard's
+`GET /api/v1/events` invalidation stream ([Realtime](#realtime)). The owning
+module builds each event from its own facts and records it through the
+`WorkspaceEventRecorder` that `app/composition/workspaceEventLog.ts`, the one
+seam, hands it; the log copies the conversation's agent, channel, caller kind
+and visitor from the conversation row in the same statement, and records
+nothing for a conversation history's default lists leave out (operator testing).
+
+Where each type is recorded:
+
+- `conversation.started`: `ConversationRepository`'s insert methods, which take
+  the recorder in their constructor (`forExistingConversations(db)` builds one
+  that cannot start a conversation)
+- `contact_request.created`, `decision.pending`, `routine.completed`: the chat
+  turn's transaction (`modules/chat/infra/turnOutboxWrites.ts`), and a notify
+  step's `contact.send` through `ContactRequestRecordingOutbox`, with an input
+  bound to a sensitive slot masked (`maskedPayload`); an ended run's masked
+  values and the routine's declared slots are captured with the routine-state
+  transition (`modules/chat/services/routines/routineRunEvents.ts`)
+- `handoff.requested`: every `handoff_requested` conversation activity, through
+  `withWorkspaceEvents` in the composition seam
+- `context_value.changed`: every write or delete that changes a conversation's
+  attribute value (`db/repositories/contextVariableValueWrites.ts`), from the
+  draft `modules/context-variables/contextValueChangedEvent.ts` builds; the
+  repository a turn's resolver caches through is built without the recorder
+- `document.processed`, `document.failed`: a vectorize job's terminal write
+  (`db/repositories/documentProcessingJobOutcomes.ts`), only when its claim
+  fence (`status = 'processing'` and the claimed attempt) hits, from drafts the
+  worker builds (`modules/documents/services/documentWorkspaceEvents.ts`); the
+  log copies the document's title, content kind and source from its row, and
+  records nothing for a revision the document has moved past. Deleting a
+  document removes its events through `DocumentEventEraser`, which
+  `DocumentRepository` takes from the composition seam
+
+Reads run in one repeatable-read snapshot and stop at
+`pg_snapshot_xmin(pg_current_snapshot())`, ordered by (`tx_id`, `position`). A
+long write transaction delays newer events until it ends; every pool sets
+`idle_in_transaction_session_timeout` to five minutes (`shared/infra/database.ts`)
+so one left open cannot hold the horizon for long, and the `workspace_events.list`
+span reports `workspace_events.horizon_xid_lag`. Events are kept 30 days (a
+`ConversationDataRetentionRule`), go with their conversation by a cascading key,
+and a withdrawn consent's events leave through a `MessageCopyWithholder` that
+removes them by routine and slot keys as well as by value.
+
+Event subscriptions (#1852) push the same events to URLs that receivers
+subscribe and unsubscribe over the API at
+`/api/v1/workspace/event-subscriptions` under
+`workspace.event_subscriptions.manage`. One `workspace_events.deliver`
+background job per subscription (`rerun`, keyed by the subscription) drains up
+to ten of its events per run, in log order through the log's own reader, and
+moves its cursor to the read's horizon when it catches up; one signed POST per event
+(`createSignedWebhookHeaders`, `Idempotency-Key` = event id), after re-checking
+the creating credential or teammate (`EventSubscriptionOwnerCheck`, adapted from
+machine access and account access in the composition seam). A `2xx` advances the
+subscription's cursor, `410` deletes it, anything else backs off
+`min(30 s × 2^(n−1), 1 h)` with newer events behind it, and a day of failures
+(five tries at least) disables it. The built-in `workspace-event-delivery`
+periodic task (every minute; Cloud Scheduler `workspace_event_delivery` in
+`infra/terraform/scheduler.tf`) starts every due drain, and the chat turn's
+`afterCommit` and the document worker's event-bearing completions and failures
+wake their workspace's drains sooner. Target URLs pass the outbound
+URL rule (`normalizeWebhookTargetUrl` in `shared/infra/http/signedWebhook.ts`,
+shared with webhook destinations) at create and the DNS-pinned guard at every
+hop; the URL and secret are sealed under `CONNECTOR_ENCRYPTION_KEY`, and a keyed
+hash of the URL makes a create of a subscribed URL replace its subscription with a
+new id (carrying an active one's cursor). Settings
+lists and deletes them on the API access tab; Ray reads them with
+`list_event_subscriptions`.
+
+Public surfaces and key files:
+
+- `backend/src/shared/domain/workspaceEventLog.ts` (types, versions, data schemas, recorder and store ports)
+- `backend/src/shared/domain/workspaceEventSubscriptions.ts` (subscription store port, delivery wake port)
+- `backend/src/modules/workspaceEventLog/README.md`, `public.ts` (`WorkspaceEventLog`, read permissions, `EventSubscriptionService`, `WorkspaceEventDeliveryDrain`, `WorkspaceEventDeliveryScheduler`)
+- `backend/src/db/repositories/workspaceEventLogRepository.ts` (recorder, snapshot reads, retention, withholder)
+- `backend/src/db/repositories/workspaceEventSubscriptionRepository.ts` (subscriptions, cap under an advisory lock, due search)
+- `backend/src/app/composition/workspaceEventLog.ts` (the recorder seam, the bridged activity recorder, the log, delivery, the owner check, the wake)
+- `backend/src/app/http/routes/workspaceEventLogRoutes.ts` (`GET /api/v1/workspace/events`, `workspace.events.read`)
+- `backend/src/app/http/routes/workspaceEventSubscriptionRoutes.ts` (subscription CRUD; the push is the OpenAPI `workspaceEvent` webhook)
+- `frontend/components/dashboard/settings/event-subscriptions-card.tsx` (Settings → API access list and delete)
+
+Focused checks:
+
+- `cd backend && pnpm exec vitest run tests/unit/workspaceEventLog tests/unit/deferred-routine-store.test.ts tests/contract/workspace-event-log.contract.test.ts tests/contract/workspace-event-subscriptions.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/workspace-event-log.integration.test.ts tests/integration/workspace-event-subscriptions.integration.test.ts tests/integration/consent-withdrawal.integration.test.ts --no-file-parallelism`
+- `cd frontend && pnpm exec playwright test tests/e2e/event-subscriptions.spec.ts`
+
+Related docs:
+
+- [Workspace event log](../../docs-portal/content/api/workspace-event-log.mdx)
+- [Workspace event subscriptions](../../docs-portal/content/api/workspace-event-subscriptions.mdx)
+- `specs/957-workspace-events/spec.md`
+
 ## Audience Pulse
 
 Owns the saved 30-day dashboard analysis that groups recurring conversation
 topics, identifies recurring content gaps from grounding evidence, proposes
 content to write, and opens bounded evidence or a seeded document draft in the
-existing dashboard surfaces. It also owns the topic census: an exact
+existing dashboard surfaces. The report also counts the whole window by answer
+status, by UTC day, and by channel, against the 30 days before it, and keeps the
+operator's state on its content queue: topics marked "not for us" and documents
+drafted from a topic. It also owns the topic census: an exact
 clustering of every eligible visitor question in an analysis window into
 topics, with topic identity (survived, split, merged, emerged, dissolved)
 tracked across analyses so growth and decline are attributable rather than
@@ -2174,15 +3033,25 @@ Public surfaces and contracts:
 - `backend/src/modules/audiencePulse/contracts/topicCensus.ts` (`TopicRepositoryPort` and the run/topic/membership/transition input shapes)
 - `backend/src/modules/audiencePulse/contracts/topicLabel.ts` (`TopicNamingPort`, `TopicLabelPrivacyAuditPort`)
 - `backend/src/modules/audiencePulse/composition.ts`
-- `backend/src/modules/audiencePulse/routes.ts` (`GET|POST /api/v1/quality/audience-pulse`, `GET /api/v1/quality/audience-pulse/refresh-status`, and `POST /api/v1/quality/audience-pulse/evidence-anchor`)
-- `frontend/components/dashboard/audience-pulse-view.tsx`
-- `frontend/lib/api-audience-pulse.ts`
-- `frontend/lib/audience-pulse-draft-seed.ts` and `frontend/lib/audience-pulse-evidence-handoff.ts`
-- `frontend/lib/audience-pulse-answer-status.ts` (pure answer-status labels, counts line, and example ordering for the topic rows)
+- `backend/src/modules/audiencePulse/contracts/history.ts` (`AudiencePulseHistorySource`, including `readPeriodOutcomes`, the text-free per-question outcomes of the previous window; `AudiencePulseQuestionSource.readQuestions`, a topic's listed questions by id under the same eligibility)
+- `backend/src/modules/audiencePulse/routes.ts` (`GET|POST /api/v1/quality/audience-pulse`, `GET /api/v1/quality/audience-pulse/refresh-status`, `POST /api/v1/quality/audience-pulse/evidence-anchor`, `GET /api/v1/quality/audience-pulse/topics/:topicId/questions`, `PUT|DELETE /api/v1/quality/audience-pulse/topics/:topicId/dismissal`, and `POST /api/v1/quality/audience-pulse/topics/:topicId/drafts`)
+- `frontend/components/dashboard/audience-pulse-view.tsx` (read, refresh, the conversation drawer it opens in place on a question, with `audience-pulse/drawer-selection.ts` following the drawer to a visitor's other conversations, and the draft handoff) over `frontend/components/dashboard/audience-pulse/` (`pulse-report.tsx` composes tiles, the answer split, the topics table, By channel, Content to write, and the footer; `topic-question-list.tsx` and `use-topic-questions.ts` page a topic's full list; `use-topic-dismissals.ts` saves "not for us" behind an optimistic choice)
+- `frontend/lib/api-audience-pulse.ts` (including `listTopicQuestions`, `dismissTopic`, `restoreTopic`, and `linkTopicDraft`)
+- `frontend/lib/audience-pulse-figures.ts` (pure figures: the answer split shared by the window and each topic, tile deltas, the 50-question sample floor, topic comparison, filters and sorting, the Other row, the channel flag) and `frontend/lib/audience-pulse-queue.ts` (Content to write: ranking, titles and questions with their fallbacks, dismissals)
+- `frontend/lib/audience-pulse-draft-seed.ts` (the seed carries its `topicId`; `linkAudiencePulseDraft` records the saved document, best-effort)
+- `frontend/components/dashboard/shared/stat-tile.tsx`, `delta-chip.tsx`, and `sparkline.tsx`, the tile anatomy Quality's health row shares
+- `backend/src/modules/audiencePulse/shareRoutes.ts` and `contracts/share.ts` (operator share routes under `/api/v1/quality/audience-pulse/shares`: create, list, revoke), `backend/src/app/http/routes/publicAudiencePulseShareRoutes.ts` (`GET /api/v1/public/audience-pulse-shares/:token` and `/:token/logo`, unauthenticated, noindex), and `backend/src/app/http/openapi/schemas/audiencePulseShareSchemas.ts`
+- `backend/src/modules/audiencePulse/services/audiencePulseShareService.ts` (create with the fail-closed summary audit, list, revoke), `domain/shareSnapshot.ts` (the allow-list projection of a report into a frozen shared copy, no visitor text), `services/shareSummaryAuditPrompt.ts`, and `infra/modelShareSummaryAuditGateway.ts`
+- `backend/src/db/repositories/audiencePulseShareRepository.ts` (`audience_pulse_shares`, token stored hashed; the view count moves only on a non-preview read), `backend/src/db/migrations/285_audience_pulse_shares.sql`, `backend/src/app/server/builders/audiencePulseShare.ts`, `backend/prompts/audience-pulse-share-summary-audit.md`
+- `frontend/components/dashboard/audience-pulse/share-dialog.tsx`, `frontend/lib/api-audience-pulse-shares.ts`, and `frontend/lib/audience-pulse-share.ts` (the owner-side dialog and its client)
+- `frontend/app/pulse/[token]/` (`layout.tsx`, `page.tsx`, `opengraph-image.tsx`: the public one-page report and its preview card) over `frontend/components/audience-pulse-share/`
+- [Share an Audience Pulse report](../../docs-portal/content/operators/audience-pulse-sharing.mdx), the operator guide
 
 Primary internals:
 
-- `backend/src/modules/audiencePulse/services/audiencePulseService.ts`
+- `backend/src/modules/audiencePulse/services/audiencePulseService.ts` (refresh orchestration, the previous-period read, and the topic queue actions) and `topicQuestions.ts` (a topic's full list: the saved report's census run, `TopicRepository.listTopicMembers`, then chat's `readQuestions`)
+- `backend/src/modules/audiencePulse/services/reportHydration.ts` (stored report plus rehydrated evidence plus topic state into the response) and `narrativeReuse.ts`
+- `backend/src/modules/audiencePulse/domain/report.ts` and `domain/periodTotals.ts` (pure report aggregation: totals with the unclassified remainder, daily volume, channels, previous period)
 - `backend/src/modules/audiencePulse/services/censusService.ts` (orchestrates one census run: population, facets, clustering, naming, identity matching, persistence)
 - `backend/src/modules/audiencePulse/infra/censusServiceFactory.ts`, `modelTopicNamingGateway.ts`, `modelTopicLabelPrivacyAuditGateway.ts`
 - `backend/src/modules/audiencePulse/services/topicLabelPrivacyAudit.ts` (regenerate-once-then-neutral-fallback privacy pass over a generated label)
@@ -2190,8 +3059,10 @@ Primary internals:
 - `backend/src/modules/audiencePulse/infra/audiencePulseRefreshRateLimiter.ts`
 - `backend/src/modules/chat/audiencePulseHistorySource.ts`
 - `backend/src/db/repositories/audiencePulseSnapshotRepository.ts`
+- `backend/src/db/repositories/audiencePulseTopicStateRepository.ts` (`audience_pulse_topic_dismissals`, `audience_pulse_topic_drafts`)
+- `backend/src/db/repositories/audiencePulseHistoryHorizonRepository.ts` (workspace creation and conversation retention, which bound the previous-period comparison)
 - `backend/src/db/repositories/topicRepository.ts` (`topics`, `topic_census_runs`, `topic_memberships`, `topic_transitions`)
-- `backend/src/db/migrations/135_audience_pulse_snapshots.sql`, `137_topic_census.sql`, `138_topic_transition_centroid_fallback.sql`
+- `backend/src/db/migrations/135_audience_pulse_snapshots.sql`, `137_topic_census.sql`, `138_topic_transition_centroid_fallback.sql`, `263_audience_pulse_topic_state.sql`
 - `backend/prompts/audience-pulse.md`, `audience-pulse-topic-naming.md`, `audience-pulse-topic-fallback.md`, `audience-pulse-topic-audit.md`
 
 Useful searches:
@@ -2201,7 +3072,11 @@ Useful searches:
 Focused checks:
 
 - `cd backend && pnpm exec vitest run tests/unit/audiencePulse tests/integration/audiencePulse tests/contract/audiencePulse`
-- `cd frontend && pnpm exec playwright test tests/e2e/audience-pulse.spec.ts`
+- `cd frontend && pnpm exec vitest run tests/unit/audience-pulse-figures.test.ts tests/unit/audience-pulse-queue.test.ts`
+- `cd frontend && pnpm exec vitest run tests/unit/audience-pulse-share.test.ts tests/unit/api-audience-pulse-shares.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/public-audience-pulse-share-routes.test.ts` (the share service, routes, snapshot, and audit gateway tests sit in `tests/unit/audiencePulse/`; the repository test in `tests/integration/audiencePulse/`)
+- `cd frontend && pnpm exec playwright test tests/e2e/audience-pulse-share.spec.ts`
+- `cd frontend && pnpm exec playwright test tests/e2e/audience-pulse.spec.ts` (busy and quiet reports in `tests/e2e/audience-pulse-fixtures.ts`)
 
 Related specs:
 
@@ -2235,6 +3110,9 @@ Public surfaces and contracts:
   `BackgroundJobStore`, `BackgroundJobRuntime`)
 - `backend/src/app/composition/backgroundJobs.ts` (queue, runtime, retention
   sweep) and `createDefaultBackgroundJobWake` in `defaultComposition.ts`
+- `backend/src/app/composition/backgroundJobHandlers.ts` (every kind's handler,
+  the list `dependencies.ts` builds the runtime over; a new kind adds an input
+  field and a list entry here, and its argument in `dependencies.ts`)
 
 Primary internals:
 
@@ -2271,7 +3149,7 @@ knows nothing about what a facet is: extraction arrives as an injected port,
 registered through application composition. With no extractor registered
 neither path below is built, so queued jobs stay durable rather than being
 drained into a no-op. Eligibility for a job is decided once, at enqueue time,
-by `isEligibleForFacetExtraction` in the Chat module (`chatSessionPreparer.ts`)
+by `isEligibleForFacetExtraction` in the Chat module (`facetExtractionEligibility.ts`)
 — the same predicate Audience Pulse reads history with, restated as a
 write-time check rather than duplicated.
 
@@ -2411,7 +3289,9 @@ mapping.
 Primary paths:
 
 - `frontend/components/dashboard/README.md`
-- `frontend/app/`
+- `frontend/app/`; operator-session routes sit in `frontend/app/(workspace-app)/`,
+  whose layout mounts the auth and workspace providers, and visitor surfaces
+  (embed, public chat) sit outside it
 - `frontend/components/dashboard/`
 - `frontend/components/chat/`
 - `frontend/components/auth/`
@@ -2422,18 +3302,44 @@ Primary paths:
 
 Agent settings and channels entry points:
 
-- `frontend/lib/dashboard-areas.ts` — nav areas and section ids; the Web chat
-  page is section id `web-chat`, reached at `?tab=channels&anchor=web-chat`
+- `frontend/lib/dashboard-areas.ts` — nav areas, section ids and which agent-menu
+  row (Build, Test, Channels) a section sits under; the Web chat page is section
+  id `web-chat`, reached at `?tab=channels&anchor=web-chat`. An agent URL with no
+  tab opens Build, Profile; Test chat is `?tab=chat`
+- `frontend/components/dashboard/agent-switcher.tsx`, `area-subnavs.tsx`,
+  `agent-channels-overview.tsx` and `frontend/lib/agent-channel-catalog.ts` — the
+  agent menu, its Channels summary and the grouped Channels overview
+- `frontend/lib/agents-context.tsx`, `agent-channels-context.tsx` and
+  `agent-revision-context.tsx`, mounted by
+  `frontend/components/dashboard/agent-area-providers.tsx` — the agent list and
+  selection, the channel entries and the draft state, shared by the sidebar and
+  the agent view
 - `frontend/components/dashboard/settings/assistant-profile-section.tsx` —
   exports `AssistantProfileSection`, owning the Profile page: Name, Instructions,
   Model, and Answers. It is section id `profile`, reached at
-  `?tab=behavior&anchor=assistant-profile`
+  `?anchor=assistant-profile` (the `behavior` tab is the default and leaves the
+  URL)
 - `frontend/components/dashboard/settings/chat-channel-section.tsx` — exports
   `ChatChannelSection`, owning the Web chat page: Look, Wording, Footer, and the
   Where it runs placements (public link and website widget) beside a live preview
 - `frontend/components/dashboard/settings/website-embed-settings-controller.tsx`
   — owns the website widget placement and persistence of every `websiteEmbed*`
   settings key
+
+Reply blocks in the chat (#1763) entry points:
+
+- `frontend/lib/reply-blocks.ts` — the `reply.blocks` declaration, the block kinds
+  the chat draws, layout fallback, picture frame, and item links;
+  `frontend/lib/api-chat-stream.ts` parses the `block` event, one block per id
+- `frontend/components/chat/item-list-block.tsx` — carousel, grid and list, rendered
+  by `frontend/components/dashboard/chat-message-thread.tsx`
+- `cd frontend && pnpm exec vitest run tests/unit/reply-blocks.test.ts tests/unit/anonymous-chat-reply-blocks.test.tsx tests/unit/api-chat-stream.test.ts`
+- `cd frontend && pnpm run test:e2e -- reply-blocks.spec.ts reply-card-selection.spec.ts`
+- A routine step's cards in the Document tab:
+  `frontend/components/dashboard/settings/routine-present-editor.tsx` (the step
+  panel's **Show results as cards** and **Pick fills**) over
+  `frontend/lib/routine-present-edits.ts`; checked by
+  `tests/unit/routine-present-edits.test.ts` and `routine-document-editor.spec.ts`
 
 Turn debug view entry points:
 
@@ -2447,7 +3353,13 @@ Turn debug view entry points:
   by the Flow, the dispatch stage detail, and the routine step timeline
 - `frontend/components/dashboard/turn-flow-graph.tsx` and `turn-flow-overlay.tsx` —
   the draw layer and its full-screen host
-- `cd frontend && pnpm exec vitest run tests/unit/turn-flow.test.ts`
+- `frontend/lib/turn-trace.ts` (`answerCoverageFromTurnTrace`) — a turn's coverage
+  from its verdict stage or its summary's `answerCoverageAvailability`
+- Test Chat's messages carry the ids its transcript stores them under (each side's
+  history entries, and `side_started.userMessageId` for a message just sent), the
+  ids the turn's trace names, so the Flow's Message and History steps resolve them;
+  `TrustedTestExecutionRunnerAdapter` replays a turn under those ids
+- `cd frontend && pnpm exec vitest run tests/unit/turn-flow.test.ts tests/unit/turn-trace.test.ts tests/unit/agent-test-execution-state.test.ts`
 
 Useful searches:
 
@@ -2526,6 +3438,34 @@ Related docs and specs:
 - `packages/radioso-mcp-server/README.md`
 - `specs/043-mcp-context-server/`
 - `specs/061-mcp-deployment-modes/`
+
+## n8n Community Node
+
+Owns the `@radioso/n8n-nodes-radioso` package: the Radioso API credential and the
+Radioso action node (ask an agent, search and answer from knowledge, add a
+document, get a conversation), usable as an AI Agent tool.
+
+Should not import the TypeScript SDK or any runtime dependency: n8n verifies
+community nodes only when the package has none, so requests go through n8n's own
+HTTP helpers. Backend and frontend never import it. Its linter is `n8n-node lint`
+(the root ESLint config ignores it); it installs with npm and its own
+`package-lock.json` outside the pnpm workspace, so n8n's tooling advisories stay
+out of the root lockfile. It has its own CI job and provenance publish workflow.
+
+Primary paths:
+
+- `packages/n8n-nodes-radioso/nodes/Radioso/requests.ts` (operation to request mapping)
+- `packages/n8n-nodes-radioso/nodes/Radioso/errors.ts` (HTTP status to n8n error text)
+- `packages/n8n-nodes-radioso/credentials/RadiosoApi.credentials.ts`
+- `.github/workflows/publish-n8n-node.yml`
+
+Focused checks:
+
+- `cd packages/n8n-nodes-radioso && npm ci && npm run lint && npm test && npm run build`
+
+Every route the node calls must stay machine-eligible in
+`backend/src/app/http/apiPrincipalRoutePolicy.ts`; operator reply and decision
+routes are session-only, so the node does not expose them.
 
 ## TypeScript SDK
 
@@ -2620,7 +3560,8 @@ Primary paths:
 - relevant `backend/src/modules/*/composition.ts` files
 - `ee/packages/plan-catalog/` — the source of truth for Radioso Cloud plan numbers
   (prices, quotas, default plan, self-serve ceiling, usage-counting weights,
-  top-up, managed service, the managed-plan model set, whether prices include
+  top-up, managed service, the managed-plan model set, the fastest scheduled
+  website recrawl (`fastestRecrawlCadence`), whether prices include
   VAT). Entry point `src/index.ts` (`PLAN_CATALOG`, `findPlan`, `formatPrice`);
   data in `src/plans.json`, all of it public through `GET /api/v1/plans`. The
   staff-only model spend estimate (list prices, `eurPerUsd`, the conversation
@@ -2749,7 +3690,22 @@ Primary paths:
 
 - `backend/src/modules/eval/suite/` — case schema, trace assertions (including
   the voice-only `voice_bridge_emitted`, `voice_turn_limit_reached`,
-  `voice_turn_outcome`), scoring, baseline diff, sampling reducer, report
+  `voice_turn_outcome`, `reply_block` and `answer_excludes_image_url` in
+  `replyBlockAssertions.ts`, and the passage assertions
+  `retrieval_lexical_top_k_includes_passage`,
+  `retrieval_lexical_full_matches_exclude_passage` and
+  `retrieval_answer_top_k_includes_passage` in `passageAssertions.ts`, which read
+  the retrieval trace's lexical stages, the answer's passages, and the passage
+  texts the live runner reads through the chunk store), scoring,
+  baseline diff, sampling reducer, report
+- `backend/tests/fixtures/conversation-quality/sectionedPageCases.ts` — the
+  `sectioned-page` cases (#1876, #1912) and their English and Italian pricing and
+  help pages; `tests/unit/eval-suite/sectioned-page-cases.test.ts` holds the pages
+  to the shape the cases test
+- `backend/tests/fixtures/conversation-quality/replyBlockCases.ts` — the
+  `reply-blocks` cases and their product and guest house pages; the live runner
+  seeds their `document_images` rows after the corpus is processed
+  (`evalRunnerSupport.ts`'s `seedReplyBlockImages`)
 - `backend/tests/fixtures/conversation-quality/` — the dataset (corpus, seed
   routines and directives, agent, cases, `baseline.json`) and its `README.md`
 - `backend/tests/fixtures/voice-eval/` — the voice cases (bridge timing, the

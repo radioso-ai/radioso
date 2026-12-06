@@ -7,10 +7,15 @@ import {
   validateExactContentItem,
 } from "../../shared/domain/exactContent.js";
 import { routineDefinitionSchema, toSafeRoutineValidationDiagnostic, validateExposureAcrossSnapshot, validateRoutineDefinition, type RoutineDefinition, type RoutineValidationResult } from "../routines/public.js";
+import { CONTEXT_VARIABLE_SOURCES, type AvailableContextVariable } from "../context-variables/public.js";
 import { authoredDirectiveInputSchema } from "./authoredDirectives.js";
 import { canonicalGreeting, readAgentRevisionGreeting } from "./agentRevisionGreeting.js";
 import { describeCandidateReleaseDiff, type CandidateReleaseChange } from "./candidateReleaseReview.js";
+import { describeCandidateReleasePreview } from "./candidateReleasePreview.js";
+import { sameVisitorImagesSwitch } from "./agentRevisionVisitorImages.js";
+import { diffAgentRevisionSkills, redactedRevisionSkill } from "./agentRevisionSkills.js";
 import { canonicalContentHash } from "../../shared/domain/canonicalContentHash.js";
+import { DEFAULT_AGENT_LOCALE_FALLBACK } from "../../shared/domain/locale.js";
 import { errorClassOf } from "../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../shared/observability/logger.js";
 
@@ -28,15 +33,7 @@ interface CandidatePublicationReview {
   readonly contentHash: string;
 }
 
-/**
- * Bootstrap never resolves `resolveChatLocale` to a hardcoded language (it returns `null`
- * when the agent has never set `assistantDefaultLocale`), but exact content's "one
- * mandatory default-locale variant" rule (spec 1150 FR-005/FR-007) needs an actual language
- * to require. An agent that has never set a default locale falls back to English here —
- * both at draft-save time (`AgentService.updateDraftGreeting`) and at candidate/publish
- * time (`AgentRevisionRepository`) — so the two checks never disagree with each other.
- */
-export const DEFAULT_AGENT_LOCALE_FALLBACK = "en";
+export { DEFAULT_AGENT_LOCALE_FALLBACK };
 
 /**
  * Publishing a candidate makes the draft's current content the one customers see, and an earlier
@@ -46,6 +43,8 @@ export const DEFAULT_AGENT_LOCALE_FALLBACK = "en";
 export const agentPublicationReviewedEffect: ReviewedChangeEffect = { exposure: "live", reversibility: "reversible", metered: false };
 
 const persistedDate = z.coerce.date();
+// A routine finding takes the routine owner's safe message, which names the field, step or consent
+// to fix from its structural location and never quotes authored text.
 const safeRevisionDiagnostic = (diagnostic: { readonly routineId: string | null; readonly code: string; readonly location: string }): { readonly safeDiagnostic: true; readonly routineId: string | null; readonly code: string; readonly location: string; readonly message: string } => ({
   safeDiagnostic: true,
   routineId: diagnostic.routineId,
@@ -55,7 +54,9 @@ const safeRevisionDiagnostic = (diagnostic: { readonly routineId: string | null;
     ? "Exact greeting content is required when exact words is enabled."
     : diagnostic.code.startsWith("missing_scoped_routine")
       ? "A directive references a routine or step that is unavailable in this revision."
-      : "The agent revision contains content that is not valid for serving.",
+      : diagnostic.routineId !== null
+        ? toSafeRoutineValidationDiagnostic(diagnostic).message
+        : "The agent revision contains content that is not valid for serving.",
 });
 const revisionConflict = (message: string): AppError => new AppError(409, "revision_conflict", message);
 const authoredDirectiveSnapshotSchema = authoredDirectiveInputSchema.extend({
@@ -71,7 +72,7 @@ const routineSnapshotSchema = routineDefinitionSchema
   .strip();
 const contextVariableEnablementSnapshotSchema = z.object({
   id: z.string().uuid(), agentId: z.string().uuid(), variableId: z.string().uuid(),
-  source: z.enum(["pushed", "browser", "resolver", "request"]), resolverSkillId: z.string().uuid().nullable(),
+  source: z.enum(CONTEXT_VARIABLE_SOURCES), resolverSkillId: z.string().uuid().nullable(),
   maxAgeSeconds: z.number().int().nonnegative().nullable(), resolverTimeoutMs: z.number().int().positive().nullable(),
   surfacing: z.enum(["always", "on_reference", "operator_only"]), enabled: z.boolean(),
   createdAt: persistedDate, updatedAt: persistedDate,
@@ -127,33 +128,64 @@ export const agentRevisionSnapshotSchema = z.object({
   // reader with an absent value must fall back to the live agent_skills table rather than
   // treat it as an empty list.
   agentSkills: z.array(agentSkillSnapshotSchema).optional(),
+  // Whether visitors may attach photos in this release. The agent's own setting is the draft's
+  // value; publishing freezes it here. Optional: a release that holds none takes no photos
+  // (`revisionTakesPhotos`).
+  visitorImagesEnabled: z.boolean().optional(),
 }).strict();
 export type AgentRevisionSnapshot = z.infer<typeof agentRevisionSnapshotSchema>;
+export { visitorImagesSwitchChanged } from "./agentRevisionVisitorImages.js";
 export type AgentGreetingSnapshot = z.infer<typeof agentGreetingSnapshotSchema>;
 export const parseAgentRevisionSnapshot = (value: unknown): AgentRevisionSnapshot => agentRevisionSnapshotSchema.parse(value);
+export type ContextVariableEnablementSnapshot = AgentRevisionSnapshot["contextVariableEnablements"][number];
+/** A release's `contextVariableEnablements`, read without the rest of its snapshot and checked the same way. */
+export const parseContextVariableEnablementSnapshots = (value: unknown): ContextVariableEnablementSnapshot[] =>
+  agentRevisionSnapshotSchema.shape.contextVariableEnablements.parse(value);
 
 export { readAgentRevisionGreeting };
+
+/**
+ * A directive or routine as an operator authored it. `createdAt`/`updatedAt` record when a row was
+ * written, not what it says: a save that restores earlier content moves them without changing
+ * anything publishable, so the draft-dirty check and the review diff both compare without them.
+ */
+export const withoutWriteTimestamps = <T extends { createdAt: Date; updatedAt: Date }>(
+  value: T,
+): Omit<T, "createdAt" | "updatedAt"> => {
+  const { createdAt: _createdAt, updatedAt: _updatedAt, ...authored } = value;
+  return authored;
+};
 
 /**
  * The authorable release surface deliberately excludes cutover-only retained
  * pins. It also gives routine arrays the same priority-first ordering used by
  * draft selection, so equivalent published and draft closures compare cleanly.
+ * Context-variable enablements compare as the review diff reads them: enabled
+ * rows only, by their settings.
  */
 const projectScopedAuthoringSnapshot = (snapshot: AgentRevisionSnapshot) => ({
   customInstruction: snapshot.customInstruction,
-  directives: snapshot.directives,
+  directives: snapshot.directives.map(withoutWriteTimestamps),
+  // createdAt orders routines of equal priority, as draft selection does, and is not compared.
   routines: [...snapshot.routines].sort((left, right) =>
     right.activation.priority - left.activation.priority ||
     left.createdAt.getTime() - right.createdAt.getTime() ||
-    left.id.localeCompare(right.id)),
-  contextVariableEnablements: snapshot.contextVariableEnablements,
+    left.id.localeCompare(right.id)).map(withoutWriteTimestamps),
+  contextVariableEnablements: snapshot.contextVariableEnablements
+    .filter((enablement) => enablement.enabled)
+    .map(({ variableId, source, resolverSkillId, maxAgeSeconds, resolverTimeoutMs, surfacing }) =>
+      ({ variableId, source, resolverSkillId, maxAgeSeconds, resolverTimeoutMs, surfacing }))
+    .sort((left, right) => left.variableId.localeCompare(right.variableId)),
   greeting: canonicalGreeting(snapshot),
 });
 
+/** Whether a draft holds exactly what a release serves: the draft-dirty check. */
 export const equalScopedAuthoringSnapshots = (
   left: AgentRevisionSnapshot,
   right: AgentRevisionSnapshot,
-): boolean => JSON.stringify(projectScopedAuthoringSnapshot(left)) === JSON.stringify(projectScopedAuthoringSnapshot(right));
+): boolean => JSON.stringify(projectScopedAuthoringSnapshot(left)) === JSON.stringify(projectScopedAuthoringSnapshot(right))
+  && sameVisitorImagesSwitch(left, right)
+  && diffAgentRevisionSkills(right, left).length === 0;
 
 /** Candidate/release validation happens after draft saves: incomplete graphs can
  * be authored, but cannot become a runnable immutable revision.
@@ -162,22 +194,36 @@ export const equalScopedAuthoringSnapshots = (
  * of pre-existing unit tests that call this without the option keep compiling; both real
  * callers (`AgentRevisionRepository#createCandidate`/`#publish`) always pass the agent's
  * live `assistantDefaultLocale`, because FR-005 requires re-checking against the *current*
- * default locale, not one frozen at authoring time.
+ * default locale, not one frozen at authoring time. The routine consent rules (#1544) run only
+ * when it is passed, against the same language.
  *
  * `publishedSnapshot` is the agent's currently published revision, when it has one: the
  * routines module's cross-snapshot exposure rules freeze a routine's tool name from the
  * revision that first published it, so the candidate is checked against what calling agents
- * already see. Both real callers pass it; a unit test of the other rules may leave it out. */
+ * already see. Both real callers pass it; a unit test of the other rules may leave it out.
+ *
+ * `saveTargetAttributes` are the attributes the candidate's own enablements keep, read as they are
+ * now: a field's save target (#1884) is checked against them, so a release never saves to an
+ * attribute it disabled or stopped keeping. Both real callers pass them. */
 export const assertCandidateSnapshotIsRunnable = (
   snapshot: AgentRevisionSnapshot,
-  options: { agentDefaultLocale?: string; publishedSnapshot?: AgentRevisionSnapshot | null } = {},
+  options: {
+    agentDefaultLocale?: string;
+    publishedSnapshot?: AgentRevisionSnapshot | null;
+    saveTargetAttributes?: ReadonlyMap<string, AvailableContextVariable>;
+  } = {},
 ): void => {
+  // Consents are checked against the agent's language as it is now, like the greeting below.
+  const consentValidationContext = {
+    ...(options.agentDefaultLocale === undefined ? {} : { agentDefaultLocale: options.agentDefaultLocale }),
+    ...(options.saveTargetAttributes ? { saveTargetAttributes: options.saveTargetAttributes } : {}),
+  };
   // A disabled routine cannot activate, so it cannot break a conversation: parking a
   // half-finished flow must not block the agent's release. Directive scope closure below
   // still spans every routine, because a tag naming a parked routine is still a real one.
   const diagnostics: Array<{ routineId: string | null; code: string; location: string; message: string }> = snapshot.routines.flatMap((routine) =>
     routine.enabled
-      ? validateRoutineDefinition(routine).diagnostics.map((diagnostic) => ({ routineId: routine.id, ...toSafeRoutineValidationDiagnostic(diagnostic) }))
+      ? validateRoutineDefinition(routine, consentValidationContext).diagnostics.map((diagnostic) => ({ routineId: routine.id, ...toSafeRoutineValidationDiagnostic(diagnostic) }))
       : []
   );
   diagnostics.push(...validateExposureAcrossSnapshot(snapshot.routines, options.publishedSnapshot?.routines ?? []));
@@ -410,6 +456,12 @@ export class AgentRevisionService {
       contentHash: canonicalContentHash(JSON.parse(JSON.stringify(candidate.snapshot)) as unknown),
     };
   }
+  /** The readable face of `describeCandidatePublicationReview`: named changes an operator can read, bounded to `limit` rows. */
+  async describeCandidatePublicationPreview(workspaceId: string, agentId: string, revisionId: string, limit: number) {
+    const candidate = await this.detail(workspaceId, agentId, revisionId);
+    const base = candidate.sourceBasePublishedRevisionId ? await this.detail(workspaceId, agentId, candidate.sourceBasePublishedRevisionId) : null;
+    return describeCandidateReleasePreview(base?.snapshot ?? null, candidate.snapshot, limit);
+  }
   async readCandidateReleaseChange(workspaceId: string, agentId: string, revisionId: string, input: { field: "customInstruction" | "greeting" | "directives" | "routines" | "contextVariableEnablements" | "agentSkills"; id: string; side: "before" | "after"; offset: number; limit: number }): Promise<{ text: string | null; nextOffset: number | null; totalLength: number }> {
     if (!Number.isInteger(input.offset) || input.offset < 0 || !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 2000) throw new AppError(400, "invalid_release_review_chunk", "Invalid release review chunk range.");
     const candidate = await this.detail(workspaceId, agentId, revisionId);
@@ -429,7 +481,7 @@ export class AgentRevisionService {
         : (input.side === "before" ? beforeCollection : afterCollection).find((entry) => entry.id === input.id) ?? null;
     if (value === null) return { text: null, nextOffset: null, totalLength: 0 };
     const safeValue = field === "agentSkills" && typeof value === "object"
-      ? (() => { const { config: _config, ...metadata } = value as Record<string, unknown>; return metadata; })()
+      ? redactedRevisionSkill(value as NonNullable<AgentRevisionSnapshot["agentSkills"]>[number])
       : value;
     const full = typeof safeValue === "string" ? safeValue : JSON.stringify(safeValue);
     return { text: full.slice(input.offset, input.offset + input.limit), nextOffset: input.offset + input.limit < full.length ? input.offset + input.limit : null, totalLength: full.length };

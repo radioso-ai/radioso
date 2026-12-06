@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { ConversationDrawer } from '@/components/dashboard/conversation-drawer'
 import type { HistoryListItem, SelectedHistoryItem } from '@/components/dashboard/history/history-list'
@@ -11,14 +11,9 @@ import { LogoSpinner } from '@/components/ui/spinner'
 import { buildDashboardHref, type DashboardRouteState } from '@/lib/dashboard-routes'
 import { editionController } from '@/lib/edition-controller'
 import { useNeedsAttentionOpenCount } from '@/lib/needs-attention-query-state'
-import { buildConversationSearchParams, EMPTY_CONVERSATION_FILTERS } from '@/lib/conversation-filters'
+import { buildConversationSearchParams, EMPTY_CONVERSATION_FILTERS, type ConversationFilterState } from '@/lib/conversation-filters'
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
 import { useDashboardQueryInvalidation } from '@/components/providers/dashboard-query-provider'
-import {
-  clearAudiencePulseEvidenceHandoff,
-  consumeAudiencePulseEvidenceHandoff,
-  type AudiencePulseEvidenceHandoff,
-} from '@/lib/audience-pulse-evidence-handoff'
 import {
   AllConversationsListPane,
   buildAgentOptions,
@@ -26,6 +21,7 @@ import {
   filterAllLensItems,
 } from './all-conversations-list-pane'
 import { InboxLensToggle } from './inbox-lens-toggle'
+import { useInboxAttributeOptions } from './use-inbox-attribute-options'
 import { InboxResponseView, type InboxResponseSelection } from './inbox-response-view'
 
 // Matches the "collapse rapid keystrokes into one request" convention documented on
@@ -66,7 +62,17 @@ export function AllConversationsView({
   accountId: string
   routeState: DashboardRouteState
 }) {
-  const [conversationFilters, setConversationFilters] = useState(EMPTY_CONVERSATION_FILTERS)
+  const workspaceId = routeState.workspaceId ?? ''
+  const [filterState, setFilterState] = useState({ workspaceId, filters: EMPTY_CONVERSATION_FILTERS })
+  // An attribute filter names one workspace's attribute: another workspace's list starts without it.
+  const conversationFilters = useMemo(
+    () => (filterState.workspaceId === workspaceId ? filterState.filters : { ...filterState.filters, attribute: null }),
+    [filterState, workspaceId],
+  )
+  const setConversationFilters = useCallback(
+    (filters: ConversationFilterState) => setFilterState({ workspaceId, filters }),
+    [workspaceId],
+  )
   // Debounced so typing doesn't fire a request per keystroke; the input itself stays
   // responsive (conversationFilters.search updates immediately for the controlled Input).
   const debouncedSearch = useDebouncedValue(conversationFilters.search, SEARCH_DEBOUNCE_MS)
@@ -83,6 +89,7 @@ export function AllConversationsView({
     isListLoading,
     hasAnyHistory,
     listError,
+    listErrorStatus,
     conversations,
     conversationTotal,
     conversationPage,
@@ -135,70 +142,11 @@ export function AllConversationsView({
   }, [])
   const invalidateDashboardQueries = useDashboardQueryInvalidation()
 
-  // Audience Pulse evidence handoff (ported from the old chat-history-view.tsx):
-  // a one-shot, out-of-URL selection consumed from sessionStorage that
-  // auto-selects a conversation and anchors the reading pane to a specific
-  // message, without ever putting the conversation/message id in a URL.
-  const evidenceHandoffRef = useRef<{
-    scope: string | null
-    handoff: AudiencePulseEvidenceHandoff | null | undefined
-    delivered: boolean
-  }>({ scope: null, handoff: undefined, delivered: false })
-  const [audiencePulseEvidence, setAudiencePulseEvidence] = useState<AudiencePulseEvidenceHandoff | null>(null)
-
-  useEffect(() => {
-    const workspaceId = routeState.workspaceId
-    if (!workspaceId || (routeState.historyItemKind && routeState.historyItemId)) {
-      clearAudiencePulseEvidenceHandoff()
-      evidenceHandoffRef.current = {
-        scope: workspaceId ? `${accountId}:${workspaceId}` : null,
-        handoff: null,
-        delivered: true,
-      }
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- An explicit Activity URL must supersede a transient Audience Pulse selection.
-      setAudiencePulseEvidence(null)
-      return
-    }
-
-    const scope = `${accountId}:${workspaceId}`
-    if (evidenceHandoffRef.current.scope !== scope) {
-      evidenceHandoffRef.current = { scope, handoff: undefined, delivered: false }
-    }
-    if (evidenceHandoffRef.current.handoff === undefined) {
-      evidenceHandoffRef.current.handoff = consumeAudiencePulseEvidenceHandoff({ accountId, workspaceId })
-    }
-
-    const handoff = evidenceHandoffRef.current.handoff
-    if (!handoff) {
-      setAudiencePulseEvidence(null)
-      return
-    }
-    if (evidenceHandoffRef.current.delivered) {
-      return
-    }
-    if (selectedItem?.kind === 'chat' && selectedItem.id === handoff.conversationId) {
-      evidenceHandoffRef.current.delivered = true
-      return
-    }
-
-    setAudiencePulseEvidence(handoff)
-    setSelectedItem({ kind: 'chat', id: handoff.conversationId })
-  }, [
-    accountId,
-    routeState.historyItemId,
-    routeState.historyItemKind,
-    routeState.workspaceId,
-    selectedItem,
-    setSelectedItem,
-  ])
-
   const handleDrawerClosed = () => {
-    setAudiencePulseEvidence(null)
     pushHistoryRoute({ selectedItem: null })
   }
 
   const handleSelectRow = (nextSelection: Parameters<typeof onSelectItem>[0]) => {
-    setAudiencePulseEvidence(null)
     setNotFoundNotice(null)
     onSelectItem(nextSelection)
   }
@@ -209,7 +157,6 @@ export function AllConversationsView({
   // re-404 on refresh or re-share, and silently landing on an empty pane with
   // no explanation reads as broken rather than as "that's gone."
   const handleReadingPaneItemNotFound = () => {
-    setAudiencePulseEvidence(null)
     setNotFoundNotice('This conversation is no longer available.')
     onSelectedItemNotFound()
   }
@@ -317,6 +264,22 @@ export function AllConversationsView({
   )
   const agentOptions = useMemo(() => buildAgentOptions(unfilteredChatConversations), [unfilteredChatConversations])
   const siteOptions = useMemo(() => buildSiteOptions(unfilteredChatConversations), [unfilteredChatConversations])
+  // Only the 'all' variant filters by attribute: the other three filter their loaded page here,
+  // and a page carries no attribute values.
+  const attributeOptions = useInboxAttributeOptions({ workspaceId, enabled: activeFilter === 'all' })
+  const { reload: reloadAttributeOptions } = attributeOptions
+
+  // The list refuses an attribute filter once its attribute is renamed, deleted or made Private.
+  // The filter came from an older catalog: drop it and show the list, and read the catalog again.
+  const isAttributeFilterRefused = activeFilter === 'all' && listErrorStatus === 400 && conversationFilters.attribute !== null
+  useEffect(() => {
+    if (!isAttributeFilterRefused) {
+      return
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Responds to the list query refusing the filter.
+    setFilterState((current) => ({ workspaceId, filters: { ...current.filters, attribute: null } }))
+    reloadAttributeOptions()
+  }, [isAttributeFilterRefused, reloadAttributeOptions, workspaceId])
 
   // A chat selection always resolves — the response view loads the
   // conversation independently by id (same as the old history drawer), so a
@@ -328,29 +291,16 @@ export function AllConversationsView({
     ? items.find((entry): entry is Extract<HistoryListItem, { kind: 'chat' }> =>
       entry.kind === 'chat' && entry.id === selectedItem.id)?.conversation ?? null
     : null
-  const isAudiencePulseEvidenceSelection = Boolean(
-    audiencePulseEvidence && selectedItem?.kind === 'chat' && audiencePulseEvidence.conversationId === selectedItem.id,
-  )
-  // Audience Pulse evidence is a "jump to the debug drawer for this specific
-  // historical exchange" analyst action, not an operator-reply moment — it
-  // opens the builder drawer directly (matching the pre-1116 behavior), not
-  // the reading pane. The reading pane deliberately stays empty for this
-  // selection so it doesn't duplicate-fetch the same conversation the drawer
-  // is already loading.
-  const responseSelection: InboxResponseSelection | null = selectedItem?.kind === 'chat' && !isAudiencePulseEvidenceSelection
+  const responseSelection: InboxResponseSelection | null = selectedItem?.kind === 'chat'
     ? { source: 'readonly', conversationId: selectedItem.id, conversation: selectedConversation ?? undefined }
     : null
-  const anchorMessageId = isAudiencePulseEvidenceSelection
-    ? (audiencePulseEvidence?.messageId ?? null)
-    : (routeState.historyMessageId ?? null)
+  const anchorMessageId = routeState.historyMessageId ?? null
 
   const drawerSelectedItem: SelectedHistoryItem = useMemo(
     () => debugConversationId
       ? { kind: 'chat', id: debugConversationId }
-      : isAudiencePulseEvidenceSelection && selectedItem?.kind === 'chat'
-        ? selectedItem
-        : (selectedItem && selectedItem.kind !== 'chat' ? selectedItem : null),
-    [debugConversationId, isAudiencePulseEvidenceSelection, selectedItem],
+      : (selectedItem && selectedItem.kind !== 'chat' ? selectedItem : null),
+    [debugConversationId, selectedItem],
   )
 
   const buildRoutineHref = (agentId: string, routineId: string) =>
@@ -370,7 +320,7 @@ export function AllConversationsView({
   return (
     <>
       <DashboardPage title="Inbox" contentScroll={false} contentClassName="flex min-h-0 flex-1 flex-col p-0">
-        {listError ? (
+        {listError && !isAttributeFilterRefused ? (
           <div className="m-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
             {listError}
           </div>
@@ -386,6 +336,8 @@ export function AllConversationsView({
               items={filteredItems}
               agentOptions={agentOptions}
               siteOptions={siteOptions}
+              attributeChoices={activeFilter === 'all' ? attributeOptions.choices : []}
+              attributeFilterUnavailable={activeFilter === 'all' && attributeOptions.unavailable}
               filters={conversationFilters}
               onFiltersChange={setConversationFilters}
               now={now}
@@ -416,7 +368,6 @@ export function AllConversationsView({
               onOpenDebugView={setDebugConversationId}
               onItemNotFound={handleReadingPaneItemNotFound}
               anchorMessageId={anchorMessageId}
-              isAudiencePulseEvidence={isAudiencePulseEvidenceSelection}
               emptyPlaceholder={notFoundNotice ?? undefined}
             />
           </div>
@@ -425,8 +376,6 @@ export function AllConversationsView({
 
       <ConversationDrawer
         selectedItem={drawerSelectedItem}
-        anchorMessageId={isAudiencePulseEvidenceSelection ? anchorMessageId : undefined}
-        isAudiencePulseEvidence={isAudiencePulseEvidenceSelection}
         onSelectedItemChange={(next) => {
           if (debugConversationId) {
             drawerModeRef.current = 'debug'

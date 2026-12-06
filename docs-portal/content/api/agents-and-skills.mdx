@@ -1,7 +1,7 @@
 ---
 title: "Agents and skills"
 description: "Configure workspace agents, directives, named agent skills, revisions, and inspect the read-only skills catalog exposed by the API."
-last_updated: 2026-11-06
+last_updated: 2026-12-05
 ---
 
 # Agents and skills
@@ -13,7 +13,7 @@ Authoring and execution are different. Agent skills are created through the agen
 ## Draft revisions and private tests
 
 Agent behavior is saved in a private draft. A successful directive, routine,
-context-variable, or agent-setting write advances the draft generation; it does
+skill, context-variable, or agent-setting write advances the draft generation; it does
 not change the revision used by new visitor conversations. The dashboard then
 materializes one immutable candidate for that generation, lets you test it, and
 publishes it as a separate action.
@@ -40,6 +40,30 @@ to the draft. It returns `400 bad_request` with the field-level issues in
 with it `false`, the content is saved as written and the issues come back in the
 response's `validation` object. Like every draft write, a successful `PUT`
 advances the draft generation.
+
+Skills are part of the draft as well. Adding, editing, switching, or deleting a
+skill, through `/api/v1/agents/{agentId}/skills` or a per-kind skill route,
+changes the draft: while the draft's skills differ from the published release,
+`revision-state` reports `draft_dirty`, Test Chat runs the draft, and visitors
+get the change once you publish. Until then a conversation runs the skills of
+the release it started on, so switching a skill off or changing its settings
+reaches no running conversation before you publish. The MCP connections, API
+connections, webhook destinations, and mailboxes a skill uses are workspace
+settings and apply at once.
+
+Because visitors run the published release's skills, deleting one of those
+targets, or disconnecting the Slack installation a skill posts through, answers
+`409` while a skill in the agent's draft or in its published release uses it.
+The message names each agent and skill. When only the published release still
+uses the target, remove or retarget the skill in the draft, publish the agent,
+and delete again. Releases that only earlier conversations still run are not
+counted, so a skill in such a conversation can find its target gone.
+
+`GET .../revisions/{revisionId}` lists each skill the revision adds, removes, or
+changes against its base release under `scopedChanges.agentSkills`, by
+`skillName`. A skill's settings stay out of that list; `settingsChanged` says
+whether they changed. The agent's default-answer `retrieve` skill holds its
+retrieval settings, which apply as soon as you save them, so it is not listed.
 
 `POST .../publish` requires the draft generation, the expected published
 revision, and an idempotency key. A stale request returns `409
@@ -73,6 +97,29 @@ trim whitespace or citation anchors the stream carried. The turn closes with
 `execution_completed`, or `execution_partial` when a side failed. Repeating the
 request for an attempt that already completed replays its stored answer as one
 `message_delta` without running the turn again.
+
+A test message can carry photos. Upload each one with
+`POST /api/v1/agents/{agentId}/test-executions/{executionId}/images` and send the
+ids as `imageIds`, at most three, with or without `message`; only the credential
+or signed-in user that uploaded a photo can send it, once, and its reading counts
+as a test run. The upload and the send follow the photo
+switch of the versions the test runs (`visitorImagesEnabled` in a revision
+snapshot; a version that holds none takes no photos), so a draft can take photos
+before the published version does. Every side runs on the message followed by
+one `<attached_photo>` block per photo, and the user entry in the side's
+`history` keeps `content` as that turn text and `imageInput` as what was typed
+and each photo's id and reading. A repeat of a completed photo turn, with the
+same `turnId`, `attemptId` and `imageIds`, replays its answer like any other;
+the same turn with other photos is refused with `409`. Read a photo back with
+`GET /api/v1/agents/{agentId}/test-executions/{executionId}/images/{imageId}` in
+a dashboard session. See [Let visitors send photos](/guides/image-input#try-photos-in-test-chat).
+
+A test message can pick a card a routine step showed. Send the card's title as
+`message` with `selection`, the `{ messageId, blockId, itemKey }` of the answer
+that showed it, and no photos. A side whose own answer showed that card takes it
+as a pick from the stored card, as live chat does, and fills the step's `item`
+value; another side, such as the other version in a comparison, runs `message`
+as typed.
 
 Use `GET /api/v1/agents/{agentId}/test-executions?limit=50` to page through
 private Test Chat history. An execution is listed once it has a user message,
@@ -118,7 +165,7 @@ The read-only `GET /api/v1/settings/retrieval-defaults` endpoint returns those i
 
 If an agent has `retrievalEnabled: true`, assistant chat may use retrieval and return citations. If `retrievalEnabled: false`, the agent answers through the direct assistant path and returns diagnostics with `retrievalInvoked: false`.
 
-Delete an agent with `DELETE /api/v1/agents/{agentId}`. A workspace always keeps at least one agent, so deleting the last one returns `400`. Deleting the default agent hands that role to another agent in the workspace.
+Delete an agent with `DELETE /api/v1/agents/{agentId}`. In the dashboard, choose **Delete agent…** in the agent menu and type the agent's name to confirm; only owners and admins can. A workspace always keeps at least one agent, so deleting the last one returns `400`. Deleting the default agent hands that role to another agent in the workspace.
 
 An agent's anonymous chat and website embed each carry their own launch token. Rotate either one directly on the agent, independently of the other and of the workspace-wide tokens in [Settings](/api/settings#general-settings):
 
@@ -134,9 +181,11 @@ Both return the updated agent. The old link or install code stops launching new 
 Directives add steering to matching turns. A directive has a `condition`, an
 `action`, optional priority and relationship fields, and optional scope tags.
 
-In the dashboard you author directives in the agent's **Directives** settings, where your own rules sit above the built-in Radioso directives you can **Override**.
+In the dashboard you author directives in the agent's **Directives** settings, where your own rules are listed one to a line above the collapsed group of built-in Radioso directives you can **Customize**.
 
-![The dashboard Directives screen with an authored directive "Shipping delay empathy" above the read-only built-in directives, each with an Override button.](/screenshots/dashboard-agent-directives.png)
+![The Directives tab as a list of one-line rows: two directives that each name the situation they apply to, a customized Readable formatting row marked with a layers icon and "Always · using your version", and a collapsed Radioso defaults group below.](/screenshots/dashboard-agent-directives.png)
+
+`GET /api/v1/agents/{agentId}/directives` returns the agent's authored `directives` and the Radioso `builtIns`. Each built-in carries its stable `name` (the value a directive lists in `excludes` to replace it), a human `title` such as `Readable formatting`, its `condition`, `action`, `priority`, and `description`. Built-ins are read-only; replacing one means creating a directive that lists its `name` in `excludes`.
 
 Create a directive with `POST /api/v1/agents/{agentId}/directives`:
 
@@ -204,15 +253,20 @@ it.
 
 When a directive with an external MCP binding matches a non-routine turn, the
 turn selector routes to the bound skill if that skill is available as a runtime
-turn skill. The agent's model then writes the reply from the tool's text, read as
-findings rather than instructions, in the agent's voice and with the directive
-action steering it. If the bound skill then fails, times out, returns no answer text, or
-is kept off by a private test, the agent answers through normal selection
-without claiming the tool's results, and the turn trace records the failure
-reason on the bound skill's dispatch. When a directive with a retrieval binding
-matches, the answer loop receives a lookup tool for that skill. The directive
-action still steers the answer. A non-matching directive has no selection
-effect.
+turn skill. The agent's model then writes the reply from what the tool returned,
+read as findings rather than instructions, in the agent's voice and with the
+directive action steering it. What the tool returned is its text and, where the
+reply may show cards (see
+[Cards from a skill's records](#cards-from-a-skills-records)), the records in
+its structured content: each object of an array, such as one listing or one
+product. If the bound skill then
+fails, times out, returns nothing the reply can be written from (no text, and no
+records where cards are shown), or is kept off by a private test, the agent
+answers through normal selection without claiming the tool's results, and the
+turn trace records the failure reason on the bound skill's dispatch. When a
+directive with a retrieval binding matches, the answer loop receives a lookup
+tool for that skill. The directive action still steers the answer. A
+non-matching directive has no selection effect.
 
 When multiple matched directives bind skills, one binding wins:
 
@@ -239,11 +293,220 @@ Bindings on directives scoped with `routine:<id>` or
 `step:<routineId>:<stepId>` are accepted but inert during routine turns, because
 routine flow bypasses terminal turn selection.
 
+### Cards from a skill's records
+
+When the agent's **Show cards in replies** switch is on (`replyCardsEnabled`,
+the one switch for every kind of card; see
+[Show picture cards in replies](/guides/reply-cards)) and the client renders
+reply blocks (it sends `clientContextCapabilities["reply.blocks"]`, as the web
+chat, the embed and Test Chat do), a reply written from records can carry an
+`item_list` block: a short lead in the text and up to ten cards beside it. With
+the switch off, a skill's reply is written from its text alone. The model picks which records to show and where in each record its title,
+subtitle, picture and link are; every value on a card is read from the record
+itself, and a picture or link must be a public `http` or `https` address. Cards
+with pictures come as a `carousel`, cards without as a `list`. When the model
+names cards none of which can be built, a non-streamed reply is written again
+without cards; a streamed one has already gone out, so the loss is logged as
+`chat.skill_result.cards_lost`.
+
+The model reads the records in a shortened form: at most 20 of them, each
+expanded three levels deep with up to 12 keys, 3 items of any array and 120
+characters of any string, and an address longer than 80 characters or carrying
+a query, such as a signed link, cut to its host and last path segment.
+The whole list stays within about 3,000 tokens, so a long result loses its last
+records first. The card's own values are read from the full record, so a title
+or an address the model saw shortened arrives whole. When the tool's text only
+repeats its structured content as JSON, the reply is written from the records
+alone.
+
+A card's picture is copied for the conversation that showed it: fetched once
+from its address, with an 8 MB cap, re-encoded to WebP at 320, 640 and 2048 pixels
+wide, and served from `/api/v1/public/reply-images/{imageId}/{width}` like the
+pictures of an answer's documents. A job copies the pictures a few seconds after
+the reply is stored, within 20 seconds each. A browser that asks for a picture
+first gets it copied on the spot: the server copies four at a time and holds
+each request until its picture is ready, for up to 6 seconds, so a carousel's
+pictures arrive together. A picture not ready by then answers `404`, as does
+one asked for while the server already has many waiting; the card shows without
+its picture, and the job copies it for the next time the conversation is opened. JPEG, PNG, WebP, GIF and AVIF are read; an SVG,
+a page that is not a picture, a private address or a link that has expired
+leaves the card without a picture. The copies are deleted with the
+conversation, and one no stored reply carries goes after a day. A data-subject
+export carries each card with its message.
+
+Test Chat shows the same cards and copies their pictures, deleted after a day. A
+routine's tool step shows no cards, and a visitor cannot pick a card: each card
+opens its link.
+
+## Starter pack
+
+A starter pack gives a new agent a first set of behavior from one sentence about
+what it is for. You describe the purpose, review the suggested directives and
+routine, and keep the ones you want. Drafting and applying are separate calls,
+and nothing reaches the agent until you apply.
+
+Draft with `POST /api/v1/agents/{agentId}/starter-pack/draft`. The purpose can
+be in any language; the suggestions come back in the language it is written in.
+
+```json
+{
+  "purpose": "Hilf Besuchern unserer Zahnarztpraxis, Termine zu buchen oder abzusagen."
+}
+```
+
+The response holds one to six directives and exactly one routine. Each item has
+an `itemKey`, and `outputLanguage` is the language that was detected (`null`
+when it could not be told, in which case the suggestions mirror the purpose):
+
+```json
+{
+  "outputLanguage": "German",
+  "items": [
+    {
+      "itemKey": "directive-1",
+      "kind": "directive",
+      "directive": {
+        "name": "termindetails-bestaetigen",
+        "condition": { "kind": "always" },
+        "action": "Wiederhole Datum und Uhrzeit und bitte um Bestätigung."
+      },
+      "conflict": null
+    },
+    {
+      "itemKey": "routine-1",
+      "kind": "routine",
+      "routine": { "name": "termin-buchen", "activation": { "triggerDescription": "Der Besucher möchte einen Termin buchen." }, "slots": [], "steps": [], "transitions": [], "terminals": [] },
+      "procedure": "Frage nach dem Wunschtermin @wunschtermin und bestätige die Buchung für @wunschtermin.",
+      "validation": { "ok": true, "diagnostics": [] },
+      "conflict": null
+    }
+  ]
+}
+```
+
+The routine is abbreviated above; a real response carries its full slots,
+steps, transitions, and terminals. A directive is in the same shape
+`POST /api/v1/agents/{agentId}/directives` accepts, and a routine in the shape
+`POST /api/v1/agents/{agentId}/routines` accepts, so you can edit either before
+applying. `procedure` is the plain-language text the routine was drafted from;
+each value the routine collects is marked in it with an `@key`, which becomes
+one of the routine's slots. `validation` is the routine validator's result, and
+`conflict` is `name_exists` when the agent already has an item with that name;
+applying a pack that includes it is refused.
+
+Apply the items you keep with `POST /api/v1/agents/{agentId}/starter-pack/apply`.
+Send only the selected items, and an `idempotencyKey` you choose: 8 to 128
+characters of letters, digits, `.`, `_`, `:`, or `-`. Each item carries three
+fields from its draft item: `itemKey`, `kind`, and `directive` for a directive,
+or `itemKey`, `kind`, and `routine` for the routine. Leave out `conflict`, and
+for the routine `procedure` and `validation`; an item with any other field is
+refused with `400`.
+
+```json
+{
+  "idempotencyKey": "praxis-starter-2026-11-07",
+  "items": [
+    {
+      "itemKey": "directive-1",
+      "kind": "directive",
+      "directive": {
+        "name": "termindetails-bestaetigen",
+        "condition": { "kind": "always" },
+        "action": "Wiederhole Datum und Uhrzeit und bitte um Bestätigung."
+      }
+    },
+    {
+      "itemKey": "routine-1",
+      "kind": "routine",
+      "routine": { "name": "termin-buchen", "activation": { "triggerDescription": "Der Besucher möchte einen Termin buchen." }, "slots": [], "steps": [], "transitions": [], "terminals": [] }
+    }
+  ]
+}
+```
+
+Apply is all or nothing: either every selected item is created, or none is.
+It never overwrites a directive or routine the agent already has; if a selected
+name is taken, the whole apply is refused and the response lists the clashing
+items. Items are created, and the agent lists its directives, in the order you send
+them, so a directive whose `excludes` names another directive from the same
+pack must come after it. An
+excluded name can also be a directive already on the agent or a built-in one;
+anything else is refused with `400`, and `details.items` lists each directive
+with the names it could not find. Names and `excludes` are checked before any
+model call, so a refused apply answers quickly.
+
+A first apply returns `201` with the created `id` and `name` of each item.
+Sending the same key and items again returns `200` with the same result and
+`replayed: true`, and creates nothing, so a client can retry safely after a
+timeout. Two requests racing with the same key give the same outcome.
+
+The routine item carries `validation`, the same result
+`POST /api/v1/agents/{agentId}/routines` returns. A routine that is not `ok`,
+for example one whose step names a skill the agent does not have, is still
+created, but publishing the agent's draft is refused until the routine is fixed
+or turned off:
+
+```json
+{
+  "itemKey": "routine-1",
+  "kind": "routine",
+  "id": "c4a8e2f1-6d3b-4f7a-9e20-1b5d7c9a3e48",
+  "name": "termin-buchen",
+  "validation": { "ok": true, "diagnostics": [] }
+}
+```
+
+Each created directive also carries `coherence`, the same advisory check
+`POST /api/v1/agents/{agentId}/directives` runs: whether the directive can be
+followed together with the agent's other directives, the built-in ones, and the
+pack's earlier directives. It never blocks the apply. A conflict names the
+directive it clashes with by `directiveId`, including one created by the same
+apply:
+
+```json
+{
+  "itemKey": "directive-2",
+  "kind": "directive",
+  "id": "5d1f0c7e-3b8a-4c52-9a51-0f6f2a7f9c11",
+  "name": "keine-diagnosen",
+  "coherence": {
+    "coherent": false,
+    "conflicts": [
+      { "directiveId": "9b2e4f10-7c1d-4e3a-8f65-2d4c6b8a1e07", "directiveName": "termindetails-bestaetigen", "reason": "Both claim the closing turn." }
+    ],
+    "rationale": "The two directives give competing instructions at the end of a booking."
+  }
+}
+```
+
+When the check could not run, `coherent` is `true` and `rationale` says the check
+was unavailable. The apply saves the same verdict when the agent's directives or
+instructions change between the check and the save, because the check judged
+the agent as it was before that change.
+
+Applied items land in the agent's draft. Publish them the same way as any other
+draft change; see [Draft revisions and private tests](#draft-revisions-and-private-tests).
+
+Drafting runs on the platform's chat model: the chat provider and model this
+deployment runs Ray on, with the workspace's own API key for that provider or
+the deployment's. The provider a workspace picks for its agents does not change
+it. Before offering the starter pack, read `llmConfigured` from
+`GET /api/v1/workspace/summary`; when it is `false`, the draft call returns
+`503` with `provider_misconfigured`, and `details.provider` names the provider
+whose key is missing. Add a workspace credential for that provider in the
+provider settings, or set the deployment's key for it.
+
+Drafting is limited to 5 requests an hour, and applying to 10 an hour, per
+signed-in user (per workspace for API credentials). A request counts only once
+it reaches its model calls: a draft for an unknown agent or without a chat
+model, a replayed apply, and an apply refused for its names or `excludes` do not
+use any of the limit.
+
 ## Agent skills
 
 `GET /api/v1/agents/{agentId}/skill-capabilities` returns the capability registry projection for the agent. Each capability includes its targets, whether it requires a target, input schema, outcomes, supported invocation modes, and availability.
 
-Every agent has three built-in answer skills: **Clarification answer**, **Retrieval answer**, and **Direct answer**. They are always present in the Skills list and cannot be edited or removed. Direct and clarification answers stay on. Turn **Retrieval answer** off in the dashboard to set the agent's existing `retrievalEnabled` setting to `false`; the agent then uses the direct answer path instead of workspace retrieval.
+Every agent has three built-in answer skills: **Clarification answer**, **Retrieval answer**, and **Direct answer**. They wait under **Built-in skills** below the agent's own skills and cannot be edited or removed. Direct and clarification answers stay on. Turn **Retrieval answer** off in the dashboard to set the agent's existing `retrievalEnabled` setting to `false`; the agent then uses the direct answer path instead of workspace retrieval.
 
 `GET /api/v1/agents/{agentId}/skills` keeps its existing flat `skills` array of persisted agent skills, including the default-answer retrieve skill. It also adds a read-only `platformSkills` array for the built-in answer skills. Each platform row has only `owner: "platform"`, `name`, `displayName`, and `description`; it cannot be updated or removed through the agent skill routes. Persisted rows in `skills` retain their existing behavior and fields:
 
@@ -254,14 +517,18 @@ Every agent has three built-in answer skills: **Clarification answer**, **Retrie
 - `invocationMode`
 - `enabled`
 
-Create skills with `POST /api/v1/agents/{agentId}/skills`. In the dashboard, **Add new skill** first opens a capability picker; enabled tiles then open the configuration form for that capability. The form shows only the skill name, enabled state, required target or tool fields, and essential capability settings by default. Invocation mode and advanced retrieval tuning live under **Advanced**. Input binding, outcomes, and advanced JSON live under **Routine integration** because they only matter when a routine or the agent selects the skill. The form and API use the same model for `retrieve`, `mcp_tool`, `email`, `slack_post`, `webhook_call`, and `notify`.
+Create skills with `POST /api/v1/agents/{agentId}/skills`. In the dashboard, **Add new skill** first opens a capability picker; enabled tiles then open the configuration form for that capability. The form shows only the skill name, enabled state, required target or tool fields, and essential capability settings by default. Invocation mode and advanced retrieval tuning live under **Advanced**. Input binding, outcomes, and advanced JSON live under **Routine integration** because they only matter when a routine or the agent selects the skill. The form and API use the same model for `retrieve`, `mcp_tool`, `email`, `slack_post`, `webhook_call`, `notify`, and `api_request`.
+
+An `api_request` skill calls a REST API through a workspace API connection: its target is `{ "kind": "api_connection", "id": "<connectionId>" }`, and its only invocation mode is `routine_named`, so routines run it and directives or the agent's own tool choice cannot. Create the connection under `/api/v1/settings/api-connections` (see [Settings](/api/settings#api-connections)); [Call a REST API from a routine](/automation/api-request-skills) covers the skill config, typed outputs and outcomes.
 
 A `mcp_tool` skill (and the `external_mcp` directive binding below) is Radioso calling out to *someone else's* MCP server as a tool. That's the opposite direction from [Radioso's own MCP server](/guides/mcp-server), which a client like Cursor or Claude Desktop connects into.
 
-Each row in the Skills list says which authored surfaces reach it — "Used by 2
-directives and 1 routine", or "Not used by a directive or routine". A skill
-nothing references never fires, and the count is the fastest way to spot one
-after a rename or a deleted directive. The dashboard derives it from
+Each skill is one row in the Skills list: its switch, its name, its capability
+and target, and which authored surfaces reach it. Select a row to see when the
+skill runs and to edit or delete it; a delete asks you to confirm. The usage
+part reads "Used by 2 directives and 1 routine", or "Not used by a directive or
+routine". A skill nothing references never fires, and the count is the fastest
+way to spot one after a rename or a deleted directive. The dashboard derives it from
 `GET /api/v1/agents/{agentId}/directives` and
 `GET /api/v1/agents/{agentId}/routines`; the skill envelope itself carries no
 usage field. A routine counts once however many of its steps call the skill.
@@ -277,7 +544,7 @@ The main tuning fields are:
 - `retrievalStrategy`: `fixed` runs one search pass, `reasoning` lets the model plan and run multiple searches, and `auto` lets Radioso choose per query.
 - `vectorTopK`: how many chunks are fetched from the vector index before filtering and reranking. After filters, boosts, and merging, only the top `rerankTopK` candidates (at least 12) go on to the answer, so a deeper fetch matters when filters or boosts lift lower-ranked chunks into that group.
 - `rerankEnabled`: whether the fetched chunks are re-scored with the reranker model. Off by default because it adds a model call to every retrieval.
-- `rerankTopK`: how many top candidates go on to the answer, reordered by the reranker when it's enabled. Values below 12 act as 12; the max is 50. The answer itself still uses up to 12 passages, at most 2 per document. When temporal structured lookup finds passages in the period a question names, the answer holds up to 20: those passages plus up to 4 of the best matches from outside the period. A match dated to another period keeps its place only when the question is about a named topic and search ranks the match above everything in the period; otherwise its place goes to the period's own passages, and it comes in only to fill out a sparse period.
+- `rerankTopK`: how many top candidates go on to the answer, reordered by the reranker when it's enabled. Values below 12 act as 12; the max is 50. The answer itself still uses up to 12 passages, at most 2 per document while another document's passage is waiting to go in. When temporal structured lookup finds passages in the period a question names, the answer holds up to 20: those passages plus up to 4 of the best matches from outside the period. A match dated to another period keeps its place only when the question is about a named topic and search ranks the match above everything in the period; otherwise its place goes to the period's own passages, and it comes in only to fill out a sparse period.
 - `queryRewriteEnabled`: whether the user message is rewritten into search queries before retrieval.
 - `semanticRewriteInstructions`: the instructions used to rewrite the user message into the semantic vector search query. A non-empty value replaces the default. The dashboard shows the default read-only until you choose Override, which copies it into the editor so you can adjust it. It is relevant when query rewrite is enabled.
 - `lexicalRewriteInstructions`: the instructions used to rewrite the user message into the lexical keyword search query. It behaves the same way as the semantic instructions. It is relevant when query rewrite is enabled.
@@ -286,32 +553,86 @@ The main tuning fields are:
 
 ## Context variables
 
-Context variables are workspace declarations that an agent may enable per agent.
-They are separate from skills. A skill is something the assistant can do; a
-context variable is data the turn may resolve and use.
+Context variables are the API's name for the attributes the dashboard shows:
+workspace definitions of typed facts about a conversation or a visitor, which
+an agent may enable per agent. They are separate from skills. A skill is
+something the assistant can do; a context variable is data the turn may
+resolve and use.
 
-The catalog endpoints create and update host-defined variable declarations:
+The catalog endpoints create and update the definitions:
 
 - `name`
 - `description`
-- `valueType`: `string` or `json`
+- `valueType`: `string`, `enum`, `boolean`, `number`, `date`, or `json`. A
+  `boolean` value is `true` or `false`, a `number` value a finite JSON number,
+  and a `date` value a calendar date string such as `"2026-11-24"`. A variable
+  that has a value keeps its type; a `PATCH` that changes it returns `409` with
+  the code `context_variable_has_values`.
+- `options`: required for `enum` and refused for other types. Each option is
+  `{ "key", "label", "description", "archived" }`; `description` and
+  `archived` are optional on input. Keys use letters, digits and underscores,
+  start with a letter, never change, and differ from each other by more than
+  case. A `PATCH` that sends `options` sends
+  the full list with every existing key: set `archived: true` to retire an
+  option, keeping at least one active. When another edit adds an option while
+  yours is saved, yours returns `409`; read the variable again and resend the
+  list. Up to 50 options, with descriptions up to
+  300 characters.
 - `trustTier`: `unverified` or `signed`
 - `sensitivity`: `normal` or `sensitive`
 - `defaultSurfacing`: `always`, `on_reference`, or `operator_only`
 
+```json
+{
+  "name": "topic",
+  "description": "What the conversation is about.",
+  "valueType": "enum",
+  "options": [
+    { "key": "billing", "label": "Billing", "description": "Invoices, refunds and payment methods." },
+    { "key": "shipping", "label": "Shipping" }
+  ],
+  "trustTier": "unverified",
+  "sensitivity": "normal",
+  "defaultSurfacing": "on_reference"
+}
+```
+
 The per-agent enablement endpoints choose how a catalog variable is wired for
 one agent:
 
-- `source`: `pushed` or `resolver`
+- `source`: `pushed`, `resolver`, or `classified`
 - `surfacing`: `always`, `on_reference`, or `operator_only`
 - `enabled`
 
-The dashboard exposes the `pushed` source. Resolver-backed variables
+`classified` has the AI pick one of an `enum` variable's options from the
+conversation after each reply and store it in the `conversation` scope, with
+`writtenBy.kind` `classifier`. It never replaces a value your API or a teammate
+set for this visitor or conversation (`conversation`, `session` or `customer`
+scope); an `agent` or `workspace` value is a default, which applies until the
+AI picks a value. It takes an `enum` variable that is neither `sensitive` nor `signed`, at
+most 8 per agent; any other is refused with `400` and a message naming the
+reason. Use `surfacing: on_reference` to keep the value out of the answer.
+
+The dashboard exposes the `pushed` and `classified` sources. Resolver-backed variables
 are part of the API contract; the operator UI does not configure them. A
 resolver enablement also supplies `resolverSkillId`, which must name an enabled
 skill on the same agent. Disabling that skill disables its resolver enablements;
 re-enabling the skill does not opt those variables back in automatically.
 Deleting the skill removes its resolver enablements.
+
+A resolver hands its skill the variable's name and the visitor's scope, so the
+skills that can resolve a variable are the ones that answer from those alone:
+`retrieve`, `mcp_tool`, `webhook_call`, `email`, and `slack_post`. An
+`api_request` skill takes its inputs from a routine and a `notify` skill sends a
+contact request for a conversation, so a variable bound to either has no value.
+The enablement accepts any enabled skill, so check the kind when you bind one.
+
+The resolver skill runs under the workspace capability policy, as a skill a
+directive binds does: a `retrieve` skill needs `retrieval.answer`, and the other
+four need `external_skills.invoke`. When the policy refuses the skill, the
+variable has no value for that turn and the agent answers without it; a value
+the resolver cached earlier still applies until it is older than the
+enablement's `maxAgeSeconds`.
 
 Host backends push runtime values through
 `PUT /api/v1/context-variables/{id}/values`. The request identifies the scope:
@@ -325,10 +646,20 @@ Host backends push runtime values through
 }
 ```
 
+The value matches the variable's type: a string for `string`, the key of an
+active option for `enum`, any JSON for `json`. A `conversation` scope takes the
+conversation's id and works on every channel; an id that names no conversation
+of the workspace returns `404`.
+
 Values resolve from most specific to least specific scope:
-`session`, `customer`, `agent`, then `workspace`. Use the narrowest scope that
-matches the data. For example, a cart usually belongs to a session or customer;
-a market-wide promotion may belong to an agent or workspace.
+`conversation`, `session`, `customer`, `agent`, then `workspace`. Use the
+narrowest scope that matches the data. For example, a conversation's topic
+belongs to the conversation, a cart to a session or customer, and a
+market-wide promotion to an agent or workspace.
+
+Each value carries `writtenBy`, its last writer. A value written through this
+endpoint reads `{ "kind": "api", "ref": "<id>" }`, where `ref` is the API
+credential's id, or the teammate's user id for a dashboard session.
 
 ## Contact requests
 
@@ -343,7 +674,7 @@ Configure delivery in the notify skill config:
 
 An agent can have more than one `notify` skill — for example `contact_sales` and `contact_support`, each with its own `delivery` config. A routine step that calls a specific skill by name (`#contact_sales`) delivers through that skill's own recipients and webhook. A routine step that reaches the chat-only contact flow without naming a skill, or names a skill that turns out to be disabled or missing, delivers through the `contact_human` skill when one is configured, then through the agent's own delivery setting, then through the workspace owner.
 
-An external recipient confirms before it receives a contact request or operator notice. Radioso sends the confirmation message as soon as an address is added to a notify skill or the agent's contact settings, so the address can confirm before the first notice is due; an address that missed that message gets it at its first notice instead, and that notice is skipped. Confirmation applies to one normalized address in one workspace. A verified login address for an active workspace member counts as confirmed for as long as that person stays a member. The Skills form shows **Waiting for confirmation**, **Confirmed**, **Notifications stopped by the recipient**, or **Suppressed after a bounce or complaint** beside each address; owners and admins can resend a waiting confirmation from there, at most once a day per address. Every confirmation message, including a resend, counts against a daily allowance of 25 per workspace and 50 across all workspaces of an account. A confirmation the mail transport never dispatched does not count and leaves the earlier link working.
+An external recipient confirms before it receives a contact request or operator notice. Radioso sends the confirmation message as soon as an address is added to a notify skill or the agent's contact settings, so the address can confirm before the first notice is due; an address that missed that message gets it at its first notice instead, and that notice skips the address. When no other address or webhook can take the notice, it goes to the workspace's owners and admins instead (see [When no address can receive a notice](#when-no-address-can-receive-a-notice)). Confirmation applies to one normalized address in one workspace. A verified login address for an active workspace member counts as confirmed for as long as that person stays a member. The Skills form shows **Waiting for confirmation**, **Confirmed**, **Notifications stopped by the recipient**, or **Suppressed after a bounce or complaint** beside each address; owners and admins can resend a waiting confirmation from there, at most once a day per address. Every confirmation message, including a resend, counts against a daily allowance of 25 per workspace and 50 across all workspaces of an account. A confirmation the mail transport never dispatched does not count and leaves the earlier link working.
 
 Addresses grandfathered by the confirmation rollout carry a recorded 14-day deadline. Their first notice also sends the confirmation message, and they keep receiving notices until they confirm or until both the recorded deadline and 14 days after that message have passed, so a quiet agent's address is never cut off before it was asked. After that, an address that has not confirmed is skipped; its link keeps working. Every delivered contact or notice email includes a one-click unsubscribe link; using it stops notifications to that address only in the workspace that sent the message. The page that confirms the stop offers **Resume notifications**. Radioso never asks a stopped address to confirm again, so only the recipient can resume.
 
@@ -395,12 +726,14 @@ Planet, and 100 by default on self-hosted installations. When the daily email
 allowance is exhausted, Radioso skips email but still calls the configured
 webhook. When the conversation allowance is exhausted, it skips both. Each skip
 records `workspace_daily_email_cap` or `conversation_dispatch_cap` for the
-operator without recording an address. Once the daily allowance stops an email,
+operator without recording an address. A notice that goes to the owners and
+admins in place of its addresses counts one email per owner or admin against the
+same daily allowance. Once the daily allowance stops an email,
 the routine editor says so under the notice's destination, and the destinations
 endpoint and the Operator MCP `operator_notice_destinations` tool report
 `dailyEmailAllowance.reachedToday`.
 
-Resend hard-bounce and complaint events add the address to the deployment-wide notification suppression list. Suppression applies to contact messages, operator notices, and recipient confirmations. Authentication mail such as password resets and login-address verification keeps its separate delivery path. When every email recipient is skipped, the delivery outcome names why: `notification_recipient_unconfirmed` while any address still has to confirm, then `notification_recipient_revoked` when a recipient stopped notifications, then `notification_recipient_suppressed`. Logs and metrics carry only the reason and recipient count.
+Resend hard-bounce and complaint events add the address to the deployment-wide notification suppression list. Suppression applies to contact messages, operator notices, and recipient confirmations. Authentication mail such as password resets and login-address verification keeps its separate delivery path. When some of the addresses are skipped, the others still receive the email and the [delivery log](#delivery-log) records each address on its own. When every email recipient is skipped, the delivery outcome names why: `notification_recipient_unconfirmed` while any address still has to confirm, then `notification_recipient_revoked` when a recipient stopped notifications, then `notification_recipient_suppressed`. Logs and metrics carry only the reason and recipient count.
 
 Visitor content is bounded before delivery: contact names use at most 200
 characters, contact messages 4,000, and each routine slot value in a notice
@@ -416,6 +749,66 @@ Radioso also tells a person when a conversation needs one, or when a routine fin
 `GET /api/v1/agents/{agentId}/skills/{skillId}/notification-recipients` returns the same `recipients` list, with `email` and `state`, for one notify skill whatever its invocation mode; it takes the same permission and workspace session.
 
 An owner or admin can call `POST /api/v1/agents/{agentId}/notification-recipient-confirmations/resend` with `{ "email": "support@example.com" }`. The address must be the agent's default destination or a recipient of one of its notify skills. A `202` response returns `{ "sent": true }` when the confirmation was admitted, or `false` when confirmation is disabled, the recipient is already confirmed, stopped notifications, or is suppressed, the address was asked within the last 24 hours, or the daily confirmation allowance is exhausted.
+
+### Delivery log
+
+The notify skills' recipient list tells you who a notice is meant for. The delivery log tells you what happened to it: one entry for each address of each contact request or operator notice, whichever skill or default destination it went through.
+
+`GET /api/v1/notification-deliveries` lists them newest first. It needs `workspace.agents.read` and a workspace session; a machine API token gets `401`, because the entries name recipient emails. Narrow the list with `agentId` or `outcome`, and page through it with `limit` (1 to 100, default 50) and the `nextCursor` of the previous page passed back as `cursor`.
+
+```json
+{
+  "items": [
+    {
+      "id": "...",
+      "agentId": "...",
+      "conversationId": "...",
+      "kind": "handoff",
+      "recipientEmail": "front-desk@example.com",
+      "outcome": "skipped_unconfirmed",
+      "createdAt": "2026-11-07T10:00:00.000Z",
+      "updatedAt": "2026-11-07T10:00:00.000Z"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+`kind` says what raised the notice: `contact_request`, `approval`, `handoff`, or `completion`. `outcome` is one of:
+
+| Outcome | What happened |
+|---|---|
+| `sent` | The mail provider accepted the email. |
+| `skipped_unconfirmed` | The address has not confirmed yet. |
+| `skipped_revoked` | Its owner stopped notifications from the workspace. |
+| `skipped_suppressed` | An earlier email to it bounced or was reported as spam. |
+| `skipped_cap` | The daily email allowance or the conversation's dispatch allowance stopped it. |
+| `not_dispatched` | The deployment has no mail provider, so the email was written to the log. |
+| `failed` | The email was attempted and did not go out, or the address's state could not be read. |
+
+A retry of the same notice updates its entries rather than adding new ones, so an address that failed and then went out reads `sent`; an entry that reads `sent` is never changed afterwards. The log lists email only: a webhook post is not an entry. A notice for a conversation with no agent, or whose agent has since been deleted, has `agentId` set to `null`. Entries go with their conversation, so [deleting a conversation](/operators/deleting-conversation-data), or a retention window erasing it, deletes them too.
+
+In the dashboard, the same entries show under **Recent notifications** at the bottom of the agent's Skills page, with a link to the conversation and, for an address that has not confirmed, **Resend confirmation**. Ray reads them with `list_notification_deliveries`, and so does an Operator MCP client.
+
+#### When no address can receive a notice
+
+A request still reaches a person while its address waits to be fixed. When every address of a contact request or operator notice is skipped because it is waiting for confirmation, stopped notifications, or is suppressed, and no webhook is configured, Radioso emails the notice to the people who can fix the address: the organization's owners and admins, and members who are admins of that workspace through a workspace grant. These are the people the [alert](#alert-to-owners-and-admins) below reaches, chosen the same way.
+
+Each of them gets the notice as written, with its subject and its `Reply-To`, so a reply still goes to the visitor. One line on top says why it came to them:
+
+```text
+This notification came to you because front-desk@example.com cannot receive it: the address has not confirmed yet that it wants notifications. Fix it on the agent's page: https://app.example.com/w/acme/agents/...
+```
+
+Each copy carries the same one-click unsubscribe link any notice email does, for the owner's or admin's own address; using it leaves them out of these copies and of the alert for that workspace. Their copies count against the daily email allowance like any notice email, and a retry sends each of them the same message once. In the delivery log, the address reads as skipped and each owner or admin appears as a `sent` entry with the same conversation, kind, and time; nothing else marks those entries. The action records `partially_dispatched` with the skip reason, because the address the notice was meant for still missed it.
+
+A notice stopped by the daily or conversation allowance stays stopped, and an email that failed in transit retries to its own address. A notice with no destination configured at all goes to the workspace owner through the destination chain above, so it never needs this step. Slack is a separate destination: a workspace with an escalation channel and an address that has not confirmed gets the notice in Slack and by email to its owners and admins.
+
+#### Alert to owners and admins
+
+When a notice skips an address because it has not confirmed, its owner stopped notifications, or it bounced, Radioso emails the people who can fix it: the organization's owners and admins, and members who are admins of that workspace through a workspace grant. The email names the address, says why it was skipped, names the agent, and links to the agent's Skills page, where the address can be replaced or asked again. Only active members with a verified login address receive it, and an address that itself bounced, or whose owner stopped notifications from the workspace, is left out. When the notice itself went to them because no address could receive it, that copy already names the address and why, so no separate alert follows.
+
+Each address triggers at most one alert a day for a workspace, however many notices it misses. A skip because of a daily allowance, and an email that failed in transit, send no alert: neither is something the address's owner or the operator fixes by changing the recipient. The alert uses the deployment's mail transport. Without a mail provider it is not sent, the log shows only that an alert was due, and the day's alert is spent anyway, since a retry would send nothing either.
 
 Each notice is emailed to the resolved recipients as plain text and, when a webhook is configured, posted to it as JSON. Here is the notice a "Book accommodation" routine sends when it finishes with a notice of its own:
 
@@ -442,7 +835,7 @@ Each notice is emailed to the resolved recipients as plain text and, when a webh
 }
 ```
 
-`reason` says what raised the notice: `routine_handoff` when a routine reached its hand-off ending, `routine_stuck` when a routine ended on a step its visitor stayed stuck on, or `retrieval_miss` — all three for a handoff — and `routine_completed` for a routine that finished and kept the conversation with the agent. `routine` names the routine whose ending raised the notice, with `name` set to `null` when the routine has since been deleted; it is `null` for a retrieval-miss handoff. `collected` holds the routine's declared values keyed by slot key, in the order the routine declares them (in storage order once the routine has been deleted), and is empty for a retrieval-miss handoff. Text, number, and boolean values are included; text is capped at 1,000 characters and a slot holding a structured value is left out. The email version of the notice reads as plain prose: it lists the same values under a `Collected:` heading and, when the conversation has one, the page it started on. The JSON body carries `collected` as structured data instead of that heading, and has no field for the entry page.
+`reason` says what raised the notice: `routine_handoff` when a routine reached its hand-off ending, `routine_stuck` when a routine ended on a step its visitor stayed stuck on, `routine_consent_declined` when a visitor declined a consent whose decline choice hands off, or `retrieval_miss` — all four for a handoff — and `routine_completed` for a routine that finished and kept the conversation with the agent. `routine` names the routine whose ending raised the notice, with `name` set to `null` when the routine has since been deleted; it is `null` for a retrieval-miss handoff. `collected` holds the routine's declared values keyed by slot key, in the order the routine declares them (in storage order once the routine has been deleted), and is empty for a retrieval-miss handoff. Text, number, and boolean values are included; text is capped at 1,000 characters and a slot holding a structured value is left out. The email version of the notice reads as plain prose: it lists the same values under a `Collected:` heading and, when the conversation has one, the page it started on. The JSON body carries `collected` as structured data instead of that heading, and has no field for the entry page.
 
 `subject` and `intro` are the text the routine's author wrote for that ending, with each `{{slot.<key>}}` replaced by the collected value, or `—` when the routine did not collect it. Each is `null` when the author wrote none; the email then uses the default subject (`Book accommodation: completed`, or `Book accommodation: needs a human` for a handoff) and no intro.
 
@@ -454,7 +847,7 @@ An approval carries `handle` instead — the value you pass to `POST /api/v1/age
 
 ## Move an agent between workspaces
 
-In the dashboard, an agent's Profile page carries **Move this agent → Export bundle**, which downloads the file. To bring one in, open **Agents** in the sidebar, choose **New agent**, then **Import a bundle**; the dialog shows what the file contains before it creates anything, and reports what needs your attention afterwards. The API below is the same pair of operations.
+In the dashboard, the agent menu at the top of the Agents sidebar section carries **Export bundle**, which downloads the file; the **Move this agent** card on the agent's Profile does the same. To bring one in, choose **Import a bundle** from the same menu; the dialog shows what the file contains before it creates anything, and reports what needs your attention afterwards. The API below is the same pair of operations.
 
 `GET /api/v1/agents/{agentId}/bundle` reads one agent — its configuration, routines, context-variable enablements, and named skills — into a single portable document. `POST /api/v1/agents/bundle` reads that document back and creates a new agent from it. Use the pair to back up an agent, promote one from a staging workspace into production, or hand a configured agent to a teammate's workspace.
 
@@ -501,7 +894,7 @@ The bundle looks like this, trimmed:
 }
 ```
 
-`routines` carries the agent's [routines](/concepts), each with its own `enabled` flag, so a routine parked out of service arrives parked rather than going live in the destination workspace. A routine names its own skills and context variables (`toolRef`, slot bindings) rather than a database id, so nothing in it needs remapping on import. `contextVariables` re-keys each enablement to `variableName` and `resolverSkillName` in place of the ids the source database used. `surfaceSettings.websiteEmbed.voiceCallsOffered` always exports as `false`, so an imported agent's website widget offers no voice calls until an operator in the destination workspace turns them on. `agent.contactRequestDelivery` is always redacted: its recipients and webhook URL stay in the source workspace, because an imported agent that kept them would quietly route contact requests to the original workspace's people and endpoint. `agentSkills` carries only the config fields the skill's capability marked portable — a webhook URL or delivery recipient stays home — and replaces `target.id`, the workspace connection the skill points at, with a `{ "__ref": "agentSkillTarget" }` placeholder, because that connection is where the credential lives. Each skill also carries `omittedConfigKeys`: the names — never the values — of the settings that stayed behind, so import can tell you exactly what to re-enter.
+`routines` carries the agent's [routines](/concepts), each with its own `enabled` flag, so a routine parked out of service arrives parked rather than going live in the destination workspace. A routine names its own skills and context variables (`toolRef`, slot bindings, a slot's `saveTo`) rather than a database id, so nothing in it needs remapping on import. `contextVariables` re-keys each enablement to `variableName` and `resolverSkillName` in place of the ids the source database used. `surfaceSettings.websiteEmbed.voiceCallsOffered` always exports as `false`, so an imported agent's website widget offers no voice calls until an operator in the destination workspace turns them on. `agent.contactRequestDelivery` is always redacted: its recipients and webhook URL stay in the source workspace, because an imported agent that kept them would quietly route contact requests to the original workspace's people and endpoint. `agentSkills` carries only the config fields the skill's capability marked portable — a webhook URL or delivery recipient stays home — and replaces `target.id`, the workspace connection the skill points at, with a `{ "__ref": "agentSkillTarget" }` placeholder, because that connection is where the credential lives. Each skill also carries `omittedConfigKeys`: the names — never the values — of the settings that stayed behind, so import can tell you exactly what to re-enter.
 
 Authored directives travel with the agent configuration, including any
 `coverageCriteria`. Import preserves those values, so a directive conditioned on
@@ -554,11 +947,12 @@ Each `kind` names one thing to go fix, and where:
 - `skill_target_unbound`: the skill's connection — a webhook, an MCP server, a mailbox — holds a credential and stayed in the source workspace. Point the skill at a connection here, then enable it.
 - `skill_capability_unknown`: the bundle names a capability this deployment doesn't register. The skill wasn't created, so anything that called it stays unbound.
 - `context_variable_missing`: no context variable with this name exists in the destination workspace. Create it, then re-enable the enablement on the agent.
+- `context_variable_not_classifiable`: the enablement has the AI fill the attribute (`source: "classified"`), but the destination workspace's attribute of that name is not a Choice attribute, is Private, or is treated as proof, or the agent already has the AI fill 8 attributes. The enablement is not written; the `detail` names the reason. Change the attribute, or enable it on the agent with another source.
 - `resolver_skill_missing`: the enablement's resolver skill isn't on the imported agent — often because that skill itself hit `skill_capability_unknown`. Re-enable the variable once the skill exists.
-- `routine_invalid`: the routine could not be written into the destination workspace. A completion export pointing at a webhook destination that only exists in the source workspace is the usual cause. The `detail` names the reason; create what it names, then add the routine through the routine endpoints.
+- `routine_invalid`: the routine could not be written into the destination workspace, or it was written out of service because it doesn't pass validation there. A completion export pointing at a webhook destination that only exists in the source workspace is the usual cause, as is a field that saves to an attribute the imported agent doesn't have. The `detail` names the reason; create what it names, then fix or enable the routine.
 - `document_source_unresolved`: the source agent answered from a specific set of documents. Document ids don't carry across workspaces, so the imported agent starts with no sources selected — pick its sources under Knowledge.
 - `surface_credential_unbound`: a chat surface (public chat link, website embed) was on, but its access token stayed in the source workspace. The surface imports off; turn it on to mint a new token.
-- `mcp_connection_unbound`: an external MCP connection, or a skill built on one. Reconnect the server under External skills, re-entering its credential.
+- `mcp_connection_unbound`: an external MCP connection, or a skill built on one. Connect the server under **Skills → Manage MCP connections** with its credential, or use a connection the workspace already has, then re-create the skill.
 - `asset_not_portable`: the agent's logo lives in object storage, not in the bundle. Re-upload it.
 - `contact_delivery_unbound`: contact requests are on, but the recipient list and webhook stayed in the source workspace — an imported agent must never deliver to another workspace's people. Set a destination under the agent's contact settings.
 - `chat_model_unavailable`: the source agent ran on a chat model this workspace can't pick — on a deployment whose shared OpenAI key is an Azure OpenAI key, a model with no deployment there. The agent imports without its chat model override and answers on the workspace's chat model. Pick a chat model on the agent from the ones listed under Settings → Providers, or add the workspace's own key for that provider first.
@@ -613,6 +1007,8 @@ GET    /api/v1/agents/{agentId}/operator-notice-destinations
 GET    /api/v1/agents/{agentId}/directives
 POST   /api/v1/agents/{agentId}/directives
 POST   /api/v1/agents/{agentId}/directives/draft
+POST   /api/v1/agents/{agentId}/starter-pack/draft
+POST   /api/v1/agents/{agentId}/starter-pack/apply
 PATCH  /api/v1/agents/{agentId}/directives/{directiveId}
 DELETE /api/v1/agents/{agentId}/directives/{directiveId}
 GET    /api/v1/agents/{agentId}/skills
@@ -642,6 +1038,12 @@ GET    /api/v1/skills/{skillName}
 - A skill can be listed even when the work is executed through another route. Use `contractReferences` to find the stable execution path.
 - `400` on a bundle import usually means an unsupported `bundleVersion` or `agent.schemaVersion` — re-export the agent from a deployment this one reads.
 - `409` with `agent_bundle_import_in_progress` means another request with the same idempotency key is still applying. Query its `importId` or retry after it reaches a terminal state.
+- `503` with `provider_misconfigured` on a starter pack draft means the platform's chat model has no usable API key for this workspace; `details.provider` names the provider to add a key for. `llm_unavailable` means the model call failed; retry shortly.
+- `400` on a starter pack apply that names `procedure`, `validation`, or `conflict` means an item was sent as the draft returned it. Send only `itemKey`, `kind`, and `directive` or `routine`.
+- `422` with `invalid_starter_pack_draft` means the model did not return a usable pack or routine after a retry. Draft again, or reword the purpose.
+- `409` with `starter_pack_name_conflict` on apply means a selected directive or routine name is already on the agent; `details.items` lists them. Rename or deselect them and apply again with a new key.
+- `409` with `idempotency_key_reused` means the key was already used to apply different items. Use a new key for a different selection.
+- `400` on a starter pack apply whose `details.items` lists `unknownExcludes` means a directive excludes one that is neither on the agent nor listed before it in the pack. List the excluded directive first, or drop it from `excludes`.
 
 ## Read next
 

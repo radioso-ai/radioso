@@ -5,6 +5,7 @@ import {
   OPERATOR_TEST_SOURCE_CHANNELS,
   WORKBENCH_TEST_SOURCE_CHANNELS,
   callerKindForSourceChannel,
+  consentPresentationFor,
   isOperatorTestSourceChannel,
 } from "../../src/shared/domain/conversationSource.js";
 import { assistantChatSchema } from "../../src/app/http/schemas/assistantChatSchemas.js";
@@ -52,10 +53,16 @@ describe("conversationSource", () => {
   });
 
   it("reads the machine-driven channels as agent callers", () => {
-    expect(AGENT_SOURCE_CHANNELS).toEqual(["mcp", "agent_api"]);
+    expect(AGENT_SOURCE_CHANNELS).toEqual(["mcp", "agent_api", "a2a"]);
     for (const channel of AGENT_SOURCE_CHANNELS) {
       expect(callerKindForSourceChannel(channel)).toBe("agent");
     }
+  });
+
+  it("reads an A2A caller as an agent, exactly as an MCP caller", () => {
+    expect(callerKindForSourceChannel("a2a")).toBe(callerKindForSourceChannel("mcp"));
+    expect(callerKindForSourceChannel("a2a")).toBe("agent");
+    expect(isOperatorTestSourceChannel("a2a")).toBe(false);
   });
 
   it("reads every channel a person speaks through as a human caller", () => {
@@ -68,7 +75,7 @@ describe("conversationSource", () => {
     // An email sender is a person writing from a mail client; automated mail is dropped by the
     // inbound classification before any turn, so it never needs an agent caller kind.
     expect(callerKindForSourceChannel("email")).toBe("human");
-    expect(AGENT_SOURCE_CHANNELS).toEqual(["mcp", "agent_api"]);
+    expect(AGENT_SOURCE_CHANNELS).toEqual(["mcp", "agent_api", "a2a"]);
     expect(AGENT_SOURCE_CHANNELS).not.toContain("email");
   });
 
@@ -80,5 +87,37 @@ describe("conversationSource", () => {
     expect(callerKindForSourceChannel(null)).toBe("human");
     expect(callerKindForSourceChannel(undefined)).toBe("human");
     expect(callerKindForSourceChannel("")).toBe("human");
+  });
+
+  describe("consentPresentationFor (#1544)", () => {
+    it("asks no consent on voice, where a transcript is weak proof", () => {
+      expect(consentPresentationFor("voice")).toBe("not_asked");
+    });
+
+    it("asks no consent of a calling agent, which cannot give a person's consent", () => {
+      for (const channel of AGENT_SOURCE_CHANNELS) {
+        expect(consentPresentationFor(channel)).toBe("not_asked");
+      }
+    });
+
+    it("shows the wording and both choices as text where the channel has no buttons", () => {
+      for (const channel of ["email", "whatsapp", "slack"]) {
+        expect(consentPresentationFor(channel)).toBe("text");
+      }
+    });
+
+    it("shows the choices as text in Test Chat and Ray's probe, which show a reply's text alone", () => {
+      for (const channel of ["workbench_replay", "operator_copilot_probe"]) {
+        expect(consentPresentationFor(channel)).toBe("text");
+      }
+    });
+
+    it("offers the choices as buttons on the web, the REST assistant API, and on any unclassified channel", () => {
+      for (const channel of ["website_embed", "anonymous", "assistant", "authenticated_chat", "a_channel_nobody_has_classified"]) {
+        expect(consentPresentationFor(channel)).toBe("buttons");
+      }
+      expect(consentPresentationFor(null)).toBe("buttons");
+      expect(consentPresentationFor(undefined)).toBe("buttons");
+    });
   });
 });

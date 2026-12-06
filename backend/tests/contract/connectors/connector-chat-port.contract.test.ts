@@ -1,10 +1,18 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
-import type { ConversationChannelContext } from "@radioso/conversation-contract";
+import type { ConversationChannelContext, ReplyBlock, ReplyBlockLayout } from "@radioso/conversation-contract";
 import type {
   ConnectorChatOutcome,
   ConnectorChatPort,
+  ConnectorImageAllowance,
+  ConnectorInboundImage,
+  ConnectorItemSelection,
+  ConnectorPersonKey,
+  ConnectorReplyBlocks,
+  ConnectorReplyBlocksCapability,
+  ConnectorReplyMarkdownCapability,
   ConnectorIngestInput,
+  ConnectorStoredImage,
   ConnectorIngestResult,
   ConnectorReplyDraft,
   ConnectorRespondInput,
@@ -29,7 +37,7 @@ const answerResponse = {
   citations: [{ chunkId: "chunk-1" }],
 };
 
-const portFor = (review?: ChatReviewResult) => {
+const portFor = (review?: ChatReviewResult, binding: { connectorId?: string; personKeyKind?: "whatsapp_contact" } = {}) => {
   const chatService = {
     answer: vi.fn(async () => answerResponse),
     review: vi.fn(async () => review),
@@ -46,7 +54,7 @@ const portFor = (review?: ChatReviewResult) => {
   return {
     chatService,
     conversationIngest,
-    port: createConnectorChatPort(chatService as unknown as ChatAnswerPort, conversationIngest),
+    port: createConnectorChatPort(chatService as unknown as ChatAnswerPort, conversationIngest, binding),
   };
 };
 
@@ -60,12 +68,52 @@ describe("ConnectorChatPort contract", () => {
         query: string;
         sourceChannel?: string | null;
         channelContext?: ConversationChannelContext | null;
+        images?: readonly ConnectorInboundImage[];
+        onImagesStored?: (stored: readonly ConnectorStoredImage[]) => Promise<void>;
+        onMessageStored?: (stored: { conversationId: string; messageId: string }) => Promise<void>;
+        resumeMessageId?: string;
+        replyBlocks?: ConnectorReplyBlocksCapability;
+        replyMarkdown?: ConnectorReplyMarkdownCapability;
+        selection?: ConnectorItemSelection;
+        personKey?: ConnectorPersonKey;
       }>();
+      expectTypeOf<ConnectorPersonKey>().toEqualTypeOf<{ id: string }>();
       expectTypeOf<Awaited<ReturnType<ConnectorChatPort["answer"]>>>().toEqualTypeOf<{
         conversationId: string;
         answer: string;
+        replyBlocks?: ConnectorReplyBlocks;
         outcome: ConnectorChatOutcome;
       }>();
+    });
+
+    it("keeps the shapes a channel that shows cards declares, receives and picks by", () => {
+      expectTypeOf<ConnectorReplyBlocksCapability>().toEqualTypeOf<{
+        item_list?: { layouts: readonly ReplyBlockLayout[]; buttonLabels?: boolean };
+      }>();
+      expectTypeOf<ConnectorReplyBlocks>().toEqualTypeOf<{ messageId: string; blocks: readonly ReplyBlock[] }>();
+      expectTypeOf<ConnectorItemSelection>().toEqualTypeOf<{ messageId: string; blockId: string; itemKey: string }>();
+    });
+
+    it("keeps the shape a channel declares the Markdown it draws in", () => {
+      expectTypeOf<ConnectorReplyMarkdownCapability>().toEqualTypeOf<{ tables: boolean }>();
+      expectTypeOf<ConnectorRespondInput["replyMarkdown"]>().toEqualTypeOf<ConnectorReplyMarkdownCapability | undefined>();
+    });
+
+    it("keeps the shape a connector asks about photos in", async () => {
+      expectTypeOf<Parameters<ConnectorChatPort["imageAllowance"]>[0]>().toEqualTypeOf<{
+        workspaceId: string;
+        agentId?: string;
+        conversationId?: string;
+      }>();
+      expectTypeOf<Awaited<ReturnType<ConnectorChatPort["imageAllowance"]>>>().toEqualTypeOf<ConnectorImageAllowance | null>();
+      expectTypeOf<ConnectorInboundImage>().toEqualTypeOf<
+        | { key: string; bytes: Uint8Array; receipt?: undefined }
+        | { key: string; receipt: string; bytes?: undefined }
+      >();
+      expectTypeOf<ConnectorStoredImage>().toEqualTypeOf<{ key: string; receipt: string }>();
+      const { port } = portFor();
+
+      await expect(port.imageAllowance({ workspaceId: "workspace-1" })).resolves.toBeNull();
     });
 
     it("answers a Slack message exactly as before", async () => {
@@ -122,6 +170,47 @@ describe("ConnectorChatPort contract", () => {
         answer: "Refunds take five days.",
         outcome: "answered",
       });
+    });
+  });
+
+  describe("a person key", () => {
+    const whatsApp = { connectorId: "whatsapp", personKeyKind: "whatsapp_contact" as const };
+
+    it("runs the turn as the person the connector attests, under the kind its binding names, in the form the channel stores the key", async () => {
+      const { chatService, port } = portFor(undefined, whatsApp);
+
+      await port.answer({
+        workspaceId: "workspace-1",
+        query: "Do you deliver on Sundays?",
+        sourceChannel: "whatsapp",
+        personKey: { id: "+1 555 010 0101" },
+      });
+
+      expect(chatService.answer).toHaveBeenCalledWith(expect.objectContaining({
+        channelPersonKey: { kind: "whatsapp_contact", id: "15550100101" },
+      }));
+    });
+
+    it("answers without a person when the key is not one the channel stores", async () => {
+      const { chatService, port } = portFor(undefined, whatsApp);
+
+      const answered = await port.answer({
+        workspaceId: "workspace-1",
+        query: "Do you deliver on Sundays?",
+        sourceChannel: "whatsapp",
+        personKey: { id: "customer-1" },
+      });
+
+      expect(answered.conversationId).toBe(answerResponse.conversationId);
+      expect(chatService.answer).toHaveBeenCalledWith(expect.not.objectContaining({ channelPersonKey: expect.anything() }));
+    });
+
+    it("answers without a person for a connector bound to no person-key kind", async () => {
+      const { chatService, port } = portFor(undefined, { connectorId: "slack" });
+
+      await port.answer({ workspaceId: "workspace-1", query: "Do you deliver on Sundays?", personKey: { id: "15550100101" } });
+
+      expect(chatService.answer).toHaveBeenCalledWith(expect.not.objectContaining({ channelPersonKey: expect.anything() }));
     });
   });
 

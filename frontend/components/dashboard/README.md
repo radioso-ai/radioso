@@ -20,9 +20,10 @@ services.
 ## Read First
 
 - `dashboard-shell.tsx`: top-level dashboard layout.
-- `app-sidebar.tsx` and `area-subnavs.tsx`: sidebar navigation, agent selection and creation, and configured agent channel links. `frontend/lib/agent-channel-catalog.ts` maps channel configuration into the compact list.
-- `agent-view.tsx`: agent shell and persistent settings owner across cockpit tabs. It retains unsaved private instructions while Test Chat uses the real async save port in `frontend/lib/agent-draft-save-port.ts`.
-- `agent-revision-test-chat.tsx`: immutable single/comparison tests, proactive greeting startup when enabled, lazy first-send when disabled, history adoption, and revision eval evidence. Each test view renders in a card with a labelled revision header; the single header also offers the direct **Compare versions** action, and comparison cards expose a visible close control that retains the other version as a single private thread. Its title-row overflow menu uses the shell’s DOM portal target and does not switch comparison to single chat; the same menu's **Run skills for real** checkbox chooses the private test's per-execution skill-effects policy (`suppressed` keeps outward-effect skills — external tools, webhooks, email, Slack, notify — off; retrieval always runs), frozen at start like test values, with a `Skills run for real` chip on each test card while it is on. Conversation rendering reuses `chat-message-thread.tsx`, while context and eval controls open on demand. `test-execution-history-view.tsx` reads paginated private execution history through `frontend/lib/api-agent-revisions.ts`; the state helper preserves recorded turn/attempt identities, and `frontend/lib/agent-revision-test-chat-session.ts` keeps the agent-scoped session alive across dashboard route remounts, including the skill-effects choice.
+- `app-sidebar.tsx` and `area-subnavs.tsx`: sidebar navigation. `AgentAreaSubNav` is the agent switcher (`agent-switcher.tsx`: agents, Rename, Export bundle, Delete, New agent, Import a bundle; creation dialogs in `agent-creation-dialogs.tsx`) over three rows, Build, Test and Channels. `frontend/lib/dashboard-areas.ts` (`agentRowForSection`) decides which row a page belongs to.
+- The agent area's shared ports, mounted once above the sidebar and the agent view by `agent-area-providers.tsx` (from `dashboard-shell.tsx`): `frontend/lib/agents-context.tsx` (`useAgents`: the agent list, the selected agent, refresh, create, rename, delete, the delete confirmation's request, and a rename subscription for Profile), `frontend/lib/agent-channels-context.tsx` (`useAgentChannels`: the selected agent's channel entries, read once for the Channels row and the Channels overview, with `refresh()` for the pages that change a channel) and `frontend/lib/agent-revision-context.tsx` (`useAgentRevision`: the draft-versus-published state the Publish header and Build's amber dot both read). A failed refresh keeps the last list, and what was read for one agent is never shown for another. The channel entries come from the pure `frontend/lib/agent-channel-catalog.ts`; the workspace's WhatsApp number has no per-agent binding, so the default agent answers it and only that agent counts it.
+- `agent-view.tsx`: agent shell and persistent settings owner across Build's tab bar (`agent-cockpit-nav.tsx`: Profile, Directives, Routines, Skills, Attributes; Test has no tab bar). It mounts the delete confirmation (`agent-delete-dialog.tsx`), which the agent menu opens through `useAgents().requestDelete` and the `#agent-danger-zone` anchor opens from the URL; deleting moves the selection to the next agent, and the agent view's one canonicalizing replace follows it. First-run onboarding takes over Test chat only (`dashboard-shell.tsx`), so the bare agent URL is a Build page. It retains unsaved private instructions while Test Chat uses the real async save port in `frontend/lib/agent-draft-save-port.ts`.
+- `agent-revision-test-chat.tsx`: immutable single/comparison tests, proactive greeting startup when enabled, lazy first-send when disabled, history adoption, and revision eval evidence. Each test view renders in a card with a labelled revision header; the single header also offers the direct **Compare versions** action, and comparison cards expose a visible close control that retains the other version as a single private thread. Its title-row overflow menu uses the shell’s DOM portal target and does not switch comparison to single chat; the same menu's **Run skills for real** checkbox chooses the private test's per-execution skill-effects policy (`suppressed` keeps outward-effect skills — external tools, webhooks, email, Slack, notify — off; retrieval always runs), frozen at start like test values, with a `Skills run for real` chip on each test card while it is on. Conversation rendering reuses `chat-message-thread.tsx`, while context and eval controls open on demand; `test-value-input.tsx` takes each sample value the way its type is written, a Choice attribute as a picker of its active options that sends the key. `test-execution-history-view.tsx` reads paginated private execution history through `frontend/lib/api-agent-revisions.ts`; the state helper preserves recorded turn/attempt identities, and `frontend/lib/agent-revision-test-chat-session.ts` keeps the agent-scoped session alive across dashboard route remounts, including the skill-effects choice.
 - `turn-inspector/turn-diagnostics-panel.tsx`: the shared turn-diagnostics panel
   reused by the Test Chat debug sheet and the activity `conversation-drawer.tsx`
   (driven by a surface-neutral `TurnDiagnosticsInput`) — change turn diagnostics
@@ -36,8 +37,16 @@ services.
   in those two modules; the graph component only draws.
 - `documents-view.tsx` and `documents/`: document list, import, crawl, edit, and
   inspection UI.
-- `audience-pulse-view.tsx`: saved topic, grounding-gap, and content-recommendation
-  dashboard, with evidence and document-draft handoffs.
+- `audience-pulse-view.tsx`: the saved 30-day Audience Pulse report, its refresh
+  lifecycle, the shared `conversation-drawer.tsx` it opens in place on a
+  question (`audience-pulse/drawer-selection.ts` decides what the drawer shows
+  as the operator moves to a visitor's other conversations), and the
+  document-draft handoff. The report itself is
+  `audience-pulse/pulse-report.tsx`: headline tiles, the answer split, the topics
+  table (`topics-table.tsx`, expanding into `topic-detail.tsx`, whose full
+  question list is `topic-question-list.tsx` over `use-topic-questions.ts`), By
+  channel, and Content to write (`content-queue-section.tsx`). The figures are pure helpers in
+  `frontend/lib/audience-pulse-figures.ts` and `audience-pulse-queue.ts`.
 - `settings-view.tsx` and `settings/`: assistant, retrieval, ingestion, provider,
   and channel settings.
 - `activity-*`: retrieval and activity diagnostics views.
@@ -47,9 +56,21 @@ services.
 - Dashboard route or workspace switching: `dashboard-shell.tsx`,
   `workspace-switcher.tsx`, `frontend/lib/dashboard-routes.ts`.
 - Chat UI: `agent-revision-test-chat.tsx` is the one operator test surface (the
-  agent's **Test Chat** tab, backed by `/agents/:id/test-executions`), rendering
-  `chat-message-thread.tsx`; `conversation-drawer.tsx` and `chat-citations.tsx` are the
-  activity-side readers.
+  agent's **Test** row, backed by `/agents/:id/test-executions`), rendering
+  `chat-message-thread.tsx` from `test-chat-thread-messages.ts`, so a test reply shows
+  its sources and cards; a source opens its document in the Inbox's
+  `history/history-document-dialog.tsx`. `conversation-drawer.tsx` and `chat-citations.tsx` are the
+  activity-side readers. `chat-citations.tsx` renders an answer's citation markers
+  (footnote order, with a run of markers as one pill that highlights its sources);
+  `answer-segment-layout.ts` holds the pure segment shaping it relies on: punctuation
+  and prose rejoining a cited line, and list items merging into one list.
+  `frontend/components/chat/item-list-block.tsx` draws an assistant message's reply
+  blocks (#1763) under its text in `chat-message-thread.tsx`, so the public chat, the
+  embed, the conversation drawer and the Inbox show the same picture cards. A block
+  whose `selection` is `single` gets a Select button per card; the thread reads what
+  was picked from later visitor messages (`replyPicks` in `lib/reply-blocks.ts`), and
+  only a thread given `onItemSelect` (the public chat shell) can pick. The skill chip
+  and receipt card live in `frontend/components/chat/skill-cards.tsx`.
 - Turn diagnostics (both surfaces): `turn-inspector/turn-diagnostics-panel.tsx`.
 - Test history: Test Chat's **History** view lists durable immutable executions
   (`test-execution-history-view.tsx`, reopened through `reopenExecution`) above
@@ -64,7 +85,7 @@ services.
   single-mode test execution on the live published revision with
   `seedConversationId` set and no test values (`agentRevisionsApi.startTest`) — the
   backend copies the source thread into the side's history and carries its routine
-  state, without a greeting — then navigates to the agent's Test Chat tab with
+  state, without a greeting — then navigates to the agent's Test page (`?tab=chat`) with
   `agentTestExecutionId` (`dashboard-routes` param, query key `testExecution`). The
   backend's `seededTurnCount` on the reopened detail (greater than zero for a seeded
   test) is what picks the "continuing a copy" notice; the route carries only the id.
@@ -101,6 +122,12 @@ services.
   server's `conversation.deleted` event elsewhere; an open drawer or Inbox reading
   pane on a conversation that is gone clears itself when its tail poll answers
   `not_found` (`hooks/use-conversation-tail.ts`, `onNotFound`).
+- Withdraw a consent: `conversation-consents.tsx`, the drawer's **Consents** panel
+  under the Visitor panel, lists `GET /history/chat/{id}/consents` and, for an owner
+  or admin, withdraws a granted one after a confirm. It then reloads the detail and
+  restarts the tail (`restartKey`), since the tail never re-delivers a message that
+  was withheld. Withheld messages render through `withheldMessageView`
+  (`lib/conversation-consents.ts`) in the drawer and the Inbox reading pane.
 - Share a saved test: `agent-view.tsx` passes `testExecutionHref` (the
   `?testExecution=<id>` link above) into Test Chat, which backs the **Copy link to
   this chat** menu item and the per-row link button in `test-execution-history-view.tsx`.
@@ -117,7 +144,7 @@ services.
   and `buildAgentSectionHref` drops both Test Chat params so section links land on the
   section.
 - Test an unpublished routine: **Test draft** on a saved draft in
-  `settings/assistant-routines-section.tsx` navigates to the agent's Test Chat tab
+  `settings/assistant-routines-section.tsx` navigates to the agent's Test page (`?tab=chat`)
   (`agent-revision-test-chat.tsx`), whose Draft candidate is built from the agent draft
   snapshot and so already carries the routine draft; the button is disabled while the
   routine is disabled because the snapshot's activation set leaves it out.
@@ -130,17 +157,27 @@ services.
   it survives clicks on the graph.
 - Settings UI: `settings-view.tsx`, `settings/`, and settings docs sources.
 - Agent **Skills → Manage MCP connections** opens `settings/skills/McpServersPanel.tsx`,
-  which hosts outbound targets through `McpConnectionsSection.tsx`. The capability
+  which hosts outbound targets through `McpConnectionsSection.tsx`. Connections belong
+  to the workspace, so every agent's panel shows the same list. The list is a
+  `QuietList`; a row drills into `McpConnectionDetail.tsx` inside the same panel (the
+  panel is already a sheet, so no second sheet opens), and each connection's actions lock
+  through `useScopedRowMutations`. The capability
   picker opens the same panel and refreshes its caller's catalog on close.
   **Channels → MCP** owns inbound
   client access through `settings/mcp-channel-card.tsx`. The shared credential
   list keeps revoked access in a collapsed history disclosure.
 - Documents UI: `documents-view.tsx`, `document-sources-view.tsx`, `documents/`.
-- Audience Pulse: `audience-pulse-view.tsx`, `frontend/lib/api-audience-pulse.ts`,
-  `frontend/lib/audience-pulse-answer-status.ts`,
-  `frontend/lib/audience-pulse-draft-seed.ts`,
-  `frontend/lib/audience-pulse-evidence-handoff.ts`, `dashboard-routes.ts`, and
-  `documents-view.tsx` / `conversation-drawer.tsx` for handoffs.
+- Audience Pulse: `audience-pulse-view.tsx`, `audience-pulse/`,
+  `frontend/lib/api-audience-pulse.ts`, `frontend/lib/audience-pulse-figures.ts`,
+  `frontend/lib/audience-pulse-queue.ts`, `frontend/lib/audience-pulse-draft-seed.ts`,
+  `dashboard-routes.ts`, and `documents-view.tsx` (which records a document saved
+  from a Draft against its topic) for the draft handoff; `conversation-drawer.tsx`
+  opens a question's conversation over the report (`isAudiencePulseEvidence`
+  keeps it on that question, with no live tail). "Not for us" and Draft show for
+  owners and admins (`useWorkspaceCanManage`).
+- Stat tiles: `shared/stat-tile.tsx`, `shared/delta-chip.tsx`, and
+  `shared/sparkline.tsx`, shared by Quality's health row and Audience Pulse;
+  `shared/undo-toast.tsx` is the transient notice with Undo.
 - Shared table/page patterns: `shared/`.
 
 ## Tests

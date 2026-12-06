@@ -24,7 +24,7 @@ export const realCatalogDependencies = () => {
     voiceRecordings: { availability: stub() },
     documentSearchService: { search: stub() },
     documentChunks: { listPageForDocument: stub() },
-    documentMaintenance: { reprocessDocument: stub(), reprocessSource: stub(), recrawlSource: stub() },
+    documentMaintenance: { reprocessDocument: stub(), reprocessSource: stub(), recrawlSource: stub(), setRecrawlCadence: stub() },
     documentStatusService: { summarize: stub() },
     evalResultsService: { listWithLatestRun: stub() },
     replyDraft: { draft: stub() },
@@ -35,6 +35,8 @@ export const realCatalogDependencies = () => {
     audiencePulseService: { read: stub() },
     agentSkillsService: { list: stub() },
     operatorNoticeDestinations: { read: stub() },
+    notificationDeliveries: { list: stub() },
+    eventSubscriptions: { list: stub() },
     skillCapabilityTargets: { list: stub() },
     contextVariables: { listByWorkspace: stub(), listByAgent: stub() },
     workspaceSettings: {

@@ -332,7 +332,7 @@ describe("copilot catalog shape", () => {
     const agentService = { listExisting: vi.fn(), resolve: vi.fn() };
     const descriptors = [
       ...createAgentConfigurationCopilotTools({ agentService }),
-      ...createRoutineDefinitionCopilotTools({ agentLookup: agentService, routineDefinitionService: { list: vi.fn(), get: vi.fn(), validate: vi.fn(), skillInputKeys: vi.fn() } }),
+      ...createRoutineDefinitionCopilotTools({ agentLookup: agentService, routineDefinitionService: { list: vi.fn(), get: vi.fn(), validate: vi.fn(), advisoryCatalog: vi.fn() } }),
       ...createChatCopilotTools({
         chatHistoryService: { getConversation: vi.fn(), getConversationTurn: vi.fn(), listConversations: vi.fn() },
         voiceRecordings: { availability: vi.fn(async () => null) },
@@ -391,6 +391,27 @@ describe("model-facing descriptions", () => {
       .map((entry) => entry.name);
 
     expect(drifted).toEqual([]);
+  });
+
+  it("tells the model a routine edit can switch a field's \"Editable after completion\" on or off, and only when asked", () => {
+    // Ray reads only this text for the shape of `changes`, so a field the patch accepts but the
+    // description never names is a field nobody proposes.
+    const descriptor = realCatalog().find((candidate) => candidate.name === "propose_routine_edit")!;
+
+    expect(descriptor.description).toContain("mutable");
+    expect(descriptor.description).toContain("Editable after completion");
+    expect(descriptor.description).toContain("only when the operator asks");
+  });
+
+  it("tells the model a routine edit takes consents whole, and only in the operator's own wording (#1544)", () => {
+    // Consent wording is legal text a visitor agrees to, so Ray never drafts it: it proposes only
+    // what the operator wrote, verbatim, and asks for the wording when it has none.
+    const descriptor = realCatalog().find((candidate) => candidate.name === "propose_routine_edit")!;
+
+    expect(descriptor.description).toContain("`consents`");
+    expect(descriptor.description).toContain("verbatim");
+    expect(descriptor.description).toMatch(/never write/);
+    expect(descriptor.description).toMatch(/ask for/i);
   });
 
   it("keeps proposing distinguishable from applying, for the tools that say so", () => {
@@ -472,6 +493,7 @@ describe("reviewed operations stay MCP-only", () => {
       "execute_reviewed_proposal",
       "prepare_agent_publication",
       "prepare_agent_settings",
+      "prepare_context_variable",
       "prepare_directive",
       "prepare_document_import",
       "prepare_document_removal",

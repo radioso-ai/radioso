@@ -18,7 +18,7 @@ const PATH_SHAPE_PATTERN = /^\/[\w\-./[\]:]*$/u;
 
 export const isUuid = (value: string): boolean => UUID_PATTERN.test(value);
 
-const isCode = (value: string): boolean => CODE_PATTERN.test(value);
+export const isCode = (value: string): boolean => CODE_PATTERN.test(value);
 
 export const isClassName = (value: string): boolean => CLASS_NAME_PATTERN.test(value);
 
@@ -60,7 +60,7 @@ const MAX_NUMERIC_CODE = 2 ** 31;
 
 type SafeErrorCode = string | number;
 
-const isErrorCode = (value: unknown): value is SafeErrorCode =>
+export const isErrorCode = (value: unknown): value is SafeErrorCode =>
   typeof value === "number"
     ? Number.isInteger(value) && Math.abs(value) < MAX_NUMERIC_CODE
     : typeof value === "string" && (isCode(value) || UPPERCASE_CODE_PATTERN.test(value) || SQLSTATE_PATTERN.test(value));
@@ -176,9 +176,10 @@ const CLASS_NAME_KEYS = new Set(["errorType", "errorName", "errorClass", "causeT
 // Keys whose values are an error code: an errno, a SQLSTATE, a lowercase code (`isErrorCode`).
 const ERROR_CODE_KEYS = new Set(["code", "sqlState"]);
 
-// Keys whose values are a provider's opaque id: a WhatsApp message id, a Stripe or Slack event id,
-// a Slack team or channel id. The only correlation a line has with the provider's own records.
-const PROVIDER_ID_KEYS = new Set(["wamid", "localWamid", "providerWamid", "outboundWamid", "eventId", "teamId", "channelId"]);
+// Keys whose values are an opaque id: our own WhatsApp reply ids (`local-<uuid>`), a Stripe or Slack
+// event id, a Slack team or channel id. A WhatsApp message id is not one: it base64-encodes the
+// sender's phone number, so `wamid` and `providerWamid` are never kept.
+const PROVIDER_ID_KEYS = new Set(["localWamid", "outboundWamid", "eventId", "teamId", "channelId"]);
 
 // An opaque id: at least one letter (so never a bare phone number), then letters, digits and the
 // punctuation provider ids use, no spaces or `@`, at most 128 characters.

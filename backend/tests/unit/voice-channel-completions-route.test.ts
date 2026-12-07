@@ -163,9 +163,9 @@ describe("voice completions route", () => {
     expect(dependencies.accessGrantService.recordAgentChannelChatSucceeded).toHaveBeenCalledWith({
       grant: expect.objectContaining({ id: grant().id, agentId }),
     });
+    // Calls spend the workspace's voice budget, apart from its REST agent turns and the credential's.
     expect(dependencies.abuseControlService.enforceBatch).toHaveBeenCalledWith([
-      expect.objectContaining({ scope: "agent.channel.chat.grant", subjectKey: `grant:${grant().id}` }),
-      expect.objectContaining({ scope: "agent.channel.chat.workspace", subjectKey: `workspace:${workspaceId}:global` }),
+      expect.objectContaining({ scope: "agent.channel.voice.workspace", subjectKey: `workspace:${workspaceId}:voice` }),
     ]);
   });
 

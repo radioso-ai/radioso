@@ -6,7 +6,7 @@ import {
   type AgentChannelCredentialLocals,
 } from "../middleware/requireAgentChannelCredential.js";
 import {
-  agentChannelChatRateLimiters,
+  agentChannelVoiceRateLimiters,
   createAgentChannelSourceRateLimiter,
   type AgentChannelRateLimiterDependencies,
 } from "../middleware/agentChannelRateLimiter.js";
@@ -19,9 +19,10 @@ type AgentVoiceRouteDependencies = AgentChannelRateLimiterDependencies
 const grantOf = (locals: object) => (locals as AgentChannelCredentialLocals).agentChannelGrant;
 
 /**
- * Mounts the voice vendor adapters behind the REST agent channel's credential and turn budget: a
- * voice runtime holds an `agent-api` credential for one agent, and its turns spend that
- * credential's budget like any other REST agent turn.
+ * Mounts the voice vendor adapters behind the REST agent channel's credential: a voice runtime
+ * holds an `agent-api` credential for one agent. Its turns spend the source budget every agent
+ * channel request does, then the workspace's voice budget rather than the credential's, which
+ * every concurrent call on that credential would share.
  */
 export const registerAgentVoiceRoutes = (router: Router, dependencies: AgentVoiceRouteDependencies): void => {
   registerOpenAiCompletionsRoute(router, {
@@ -31,7 +32,7 @@ export const registerAgentVoiceRoutes = (router: Router, dependencies: AgentVoic
       handlers: [
         createAgentChannelSourceRateLimiter(dependencies),
         requireRestAgentChannelCredential(dependencies),
-        ...agentChannelChatRateLimiters(dependencies, "rest"),
+        ...agentChannelVoiceRateLimiters(dependencies),
       ],
       callerOf: (res) => {
         const grant = grantOf(res.locals);

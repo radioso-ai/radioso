@@ -337,7 +337,9 @@ planner's tag for the turn's response language. The domain never imports an adap
 
 The completions route takes its credential check, turn budget and success
 record from the HTTP layer as a `CompletionsAdmission`, so the adapter does
-not know which credential admits a caller. It does import two generic HTTP
+not know which credential admits a caller (`app/http/routes/agentVoiceRoute.ts`
+admits a turn on the source budget, the agent's `agent-api` credential, and
+the workspace's voice budget, `agent.channel.voice.workspace`). It does import two generic HTTP
 helpers and the shared chat message limit from `app/http`
 (`consumeSseWithDisconnectCeiling`, `markHttpResponseFailed`,
 `CHAT_MESSAGE_MAX_LENGTH`), the same way `connectors/http` does.

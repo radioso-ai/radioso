@@ -96,6 +96,35 @@ export const agentChannelChatRateLimiters = (
   }),
 ];
 
+/**
+ * The voice door's turn budget. Every concurrent call of an agent runs on the one credential its
+ * voice runtime holds, so a per-credential budget would let a few calls starve the rest: a call's
+ * turns spend the workspace's voice budget alone, sized like its agent chat budget and kept apart
+ * from it, so REST agent traffic and calls never starve each other.
+ */
+export const agentChannelVoiceRateLimiters = (
+  dependencies: AgentChannelRateLimiterDependencies,
+): RequestHandler[] => [
+  createRateLimitBatchMiddleware({
+    service: dependencies.abuseControlService,
+    auditService: dependencies.auditService,
+    resolvePolicies: (_req, res) => {
+      const identity = identityForAudience(res, "rest");
+      if (!identity) return [];
+      return [{
+        scope: "agent.channel.voice.workspace",
+        subjectKey: `workspace:${identity.workspaceId}:voice`,
+        limit: dependencies.env.AGENT_CHANNEL_CHAT_WORKSPACE_RATE_LIMIT_MAX_ATTEMPTS,
+        windowMs: dependencies.env.AGENT_CHANNEL_CHAT_RATE_LIMIT_WINDOW_MS,
+      }];
+    },
+    resolveAuditContext: (_req, res) => {
+      const identity = identityForAudience(res, "rest");
+      return identity ? { workspaceId: identity.workspaceId, metadata: { audience: "voice", agentId: identity.agentId } } : {};
+    },
+  }),
+];
+
 export const createAgentChannelSourceRateLimiter = (
   dependencies: AgentChannelRateLimiterDependencies,
 ): RequestHandler => createPreAuthSourceRateLimiter({

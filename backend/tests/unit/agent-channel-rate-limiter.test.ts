@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { describe, expect, it, vi } from "vitest";
 
-import { agentChannelChatRateLimiters } from "../../src/app/http/middleware/agentChannelRateLimiter.js";
+import { agentChannelChatRateLimiters, agentChannelVoiceRateLimiters } from "../../src/app/http/middleware/agentChannelRateLimiter.js";
 
 const dependencies = (enforceBatch = vi.fn().mockResolvedValue(undefined)) => ({
   env: {
@@ -98,5 +98,20 @@ describe("agent channel chat rate limiter", () => {
     const subjectKeyOf = (enforceBatch: ReturnType<typeof vi.fn>) =>
       (enforceBatch.mock.calls[0]?.[0] as { subjectKey: string }[])[0]?.subjectKey;
     expect(subjectKeyOf(second.enforceBatch)).toBe(subjectKeyOf(first.enforceBatch));
+  });
+});
+
+describe("agent channel voice rate limiter (#1526)", () => {
+  it("spends only the workspace's own voice budget, sized like its chat budget, never the credential's", async () => {
+    // Every concurrent call of an agent runs on the one credential its voice runtime holds.
+    const enforceBatch = vi.fn().mockResolvedValue(undefined);
+    const [middleware] = agentChannelVoiceRateLimiters(dependencies(enforceBatch));
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware({} as Request, { locals: { agentChannelGrant: { id: "grant-voice", workspaceId: "workspace-1", agentId: "agent-1" } } } as unknown as Response, next);
+
+    expect(enforceBatch).toHaveBeenCalledWith([
+      { scope: "agent.channel.voice.workspace", subjectKey: "workspace:workspace-1:voice", limit: 9, windowMs: 60_000 },
+    ]);
   });
 });

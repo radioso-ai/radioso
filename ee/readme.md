@@ -239,7 +239,9 @@ able to sign in. New staff need only an address, a name, and a role.
 The first sign-in binds the Google account to the staff identity. If Workspace later
 hands that address to someone else, their sign-in is refused until an owner disables
 and re-enables the identity, which releases the binding. Disabling also ends the
-identity's open sessions.
+identity's open sessions. A Google account binds to one staff identity at most, so if
+Workspace renames the account to another identity's address, that sign-in is refused
+too, until an owner releases the first identity's binding the same way.
 
 If the account is refused, the page says "That Google account can't sign in here" and
 a `staff.auth.login` audit event records the `reason`: `wrong_workspace`, `not_staff`,

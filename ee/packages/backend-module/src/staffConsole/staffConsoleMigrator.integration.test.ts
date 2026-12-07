@@ -98,6 +98,10 @@ describeIfDatabase("staff console migrator", () => {
       expect.objectContaining({ indexname: "idx_ee_staff_sessions_staff_id" }),
       expect.objectContaining({ indexname: "idx_ee_staff_sessions_token_hash_unique" }),
       expect.objectContaining({ indexname: "idx_ee_staff_users_email_lower_unique" }),
+      expect.objectContaining({
+        indexname: "idx_ee_staff_users_google_subject_unique",
+        indexdef: expect.stringMatching(/^CREATE UNIQUE INDEX .* \(google_subject\) WHERE \(google_subject IS NOT NULL\)$/),
+      }),
     ]));
   });
 });

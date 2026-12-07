@@ -95,6 +95,15 @@ describeIfDatabase("staff session repository", () => {
     expect(reset).toMatchObject({ passwordHash: null, googleSubject: null, status: "active" });
   });
 
+  it("binds one Google account to one staff member at most", async () => {
+    const first = await users.create({ email: "first@example.com", name: "First", passwordHash: null, role: "owner" });
+    const second = await users.create({ email: "second@example.com", name: "Second", passwordHash: null, role: "support_read" });
+
+    await expect(users.bindGoogleSubject(first.id, "subject-shared")).resolves.toBe(true);
+    await expect(users.bindGoogleSubject(second.id, "subject-shared")).resolves.toBe(false);
+    await expect(users.findById(second.id)).resolves.toMatchObject({ googleSubject: null });
+  });
+
   it("releases the bound Google account when a disabled staff member is re-enabled, and only then", async () => {
     const staff = await users.create({ email: "rebound@example.com", name: "Rebound", passwordHash: null, role: "support_read" });
     await users.bindGoogleSubject(staff.id, "subject-a");

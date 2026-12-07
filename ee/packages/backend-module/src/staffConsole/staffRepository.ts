@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { UsageLimitDatabasePort } from "../radiosoModuleTypes.js";
+import { STAFF_GOOGLE_SUBJECT_UNIQUE_INDEX } from "./staffConsoleMigrator.js";
 import type { StaffRole, StaffStatus, StaffUser } from "./staffTypes.js";
 
 interface StaffUserRow {
@@ -35,6 +36,11 @@ const STAFF_USER_COLUMNS =
 const rowsOf = <T>(result: T[] | { rows: T[] }): T[] =>
   Array.isArray(result) ? result : result.rows;
 
+const isUniqueViolationOn = (error: unknown, constraint: string): boolean => {
+  const { code, constraint: violated } = (error ?? {}) as { code?: unknown; constraint?: unknown };
+  return code === "23505" && violated === constraint;
+};
+
 export interface StaffUserRepository {
   findByEmail(email: string): Promise<StaffUser | null>;
   findById(id: string): Promise<StaffUser | null>;
@@ -49,7 +55,7 @@ export interface StaffUserRepository {
   }): Promise<StaffUser>;
   /** Replaces every credential at once: the password, and whichever Google account was bound. */
   resetCredentials(id: string, passwordHash: string | null): Promise<StaffUser | null>;
-  /** False when a different Google account is already bound to this staff member. */
+  /** False when a different Google account is bound to this staff member, or this account to another. */
   bindGoogleSubject(id: string, subject: string): Promise<boolean>;
   setRole(id: string, role: StaffRole): Promise<StaffUser | null>;
   /** Re-enabling releases the bound Google account: an owner is vouching for whoever holds the address now. */
@@ -117,14 +123,21 @@ export class PostgresStaffUserRepository implements StaffUserRepository {
   }
 
   async bindGoogleSubject(id: string, subject: string): Promise<boolean> {
-    const rows = rowsOf(await this.database.query<{ id: string }>(
-      `UPDATE ee_staff_users
-       SET google_subject = $2, updated_at = NOW()
-       WHERE id = $1 AND (google_subject IS NULL OR google_subject = $2)
-       RETURNING id`,
-      [id, subject],
-    ));
-    return rows.length > 0;
+    try {
+      const rows = rowsOf(await this.database.query<{ id: string }>(
+        `UPDATE ee_staff_users
+         SET google_subject = $2, updated_at = NOW()
+         WHERE id = $1 AND (google_subject IS NULL OR google_subject = $2)
+         RETURNING id`,
+        [id, subject],
+      ));
+      return rows.length > 0;
+    } catch (error) {
+      if (isUniqueViolationOn(error, STAFF_GOOGLE_SUBJECT_UNIQUE_INDEX)) {
+        return false;
+      }
+      throw error;
+    }
   }
 
   async resetCredentials(id: string, passwordHash: string | null): Promise<StaffUser | null> {

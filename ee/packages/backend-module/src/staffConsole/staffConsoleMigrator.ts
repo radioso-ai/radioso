@@ -1,5 +1,8 @@
 import type { ApplicationDatabaseMigrator } from "../radiosoModuleTypes.js";
 
+/** The repository names this index to tell a Google account already bound elsewhere from a failure. */
+export const STAFF_GOOGLE_SUBJECT_UNIQUE_INDEX = "idx_ee_staff_users_google_subject_unique";
+
 export const staffConsoleMigrator: ApplicationDatabaseMigrator = {
   id: "ee-staff-console",
   async migrate(database) {
@@ -30,6 +33,13 @@ export const staffConsoleMigrator: ApplicationDatabaseMigrator = {
     await database.query(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_ee_staff_users_email_lower_unique
         ON ee_staff_users (LOWER(email))
+    `);
+
+    // One Google account signs in as one staff member at most.
+    await database.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS ${STAFF_GOOGLE_SUBJECT_UNIQUE_INDEX}
+        ON ee_staff_users (google_subject)
+        WHERE google_subject IS NOT NULL
     `);
 
     await database.query(`

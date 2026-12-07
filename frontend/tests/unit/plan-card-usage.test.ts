@@ -9,6 +9,8 @@ import {
   planUsageLevelMessage,
   planUsageLevelTone,
   planUsagePercent,
+  PLAN_USAGE_KIND_LABELS,
+  voiceMinutesUsed,
 } from '@/lib/plan-card-usage'
 
 describe('planUsagePercent', () => {
@@ -96,20 +98,38 @@ describe('isPlanUsageMetered', () => {
 describe('largestPlanUsageKind', () => {
   it('returns the kind with the highest count', () => {
     expect(
-      largestPlanUsageKind({ conversation: 40, copilot: 2, test_run: 0.5, pulse_report: 0, page_read: 0 }),
+      largestPlanUsageKind({ conversation: 40, copilot: 2, test_run: 0.5, pulse_report: 0, page_read: 0, voice_minute: 0 }),
     ).toBe('conversation')
   })
 
   it('picks the first max on a tie', () => {
     expect(
-      largestPlanUsageKind({ conversation: 5, copilot: 5, test_run: 0, pulse_report: 0, page_read: 0 }),
+      largestPlanUsageKind({ conversation: 5, copilot: 5, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 }),
     ).toBe('conversation')
   })
 
   it('returns null when every kind is at zero', () => {
     expect(
-      largestPlanUsageKind({ conversation: 0, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 }),
+      largestPlanUsageKind({ conversation: 0, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 }),
     ).toBeNull()
+  })
+})
+
+describe('voice minutes', () => {
+  it('names a voice call\'s minutes when they drive the month\'s usage', () => {
+    expect(
+      largestPlanUsageKind({ conversation: 1, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 4.5 }),
+    ).toBe('voice_minute')
+    expect(PLAN_USAGE_KIND_LABELS.voice_minute).toBe('Voice minutes')
+  })
+
+  it('counts each started minute whole, and the platform\'s share apart', () => {
+    expect(voiceMinutesUsed({ seconds: 61, platformSeconds: 0 })).toEqual({ minutes: 2, platformMinutes: 0 })
+    expect(voiceMinutesUsed({ seconds: 600, platformSeconds: 59 })).toEqual({ minutes: 10, platformMinutes: 1 })
+  })
+
+  it('has nothing to show for a month without calls', () => {
+    expect(voiceMinutesUsed({ seconds: 0, platformSeconds: 0 })).toBeNull()
   })
 })
 

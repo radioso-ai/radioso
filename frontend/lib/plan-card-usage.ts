@@ -4,7 +4,7 @@
 
 import type { PlanUsageLevel } from './api-types'
 
-export type PlanUsageKind = 'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read'
+export type PlanUsageKind = 'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read' | 'voice_minute'
 
 /** A tone for a compact meter display. */
 export type PlanUsageTone = 'ok' | 'warning' | 'destructive'
@@ -21,6 +21,7 @@ export const PLAN_USAGE_KIND_LABELS: Readonly<Record<PlanUsageKind, string>> = {
   test_run: 'Test runs',
   pulse_report: 'Pulse',
   page_read: 'PDF pages read',
+  voice_minute: 'Voice minutes',
 }
 
 /** `used / capacity` as a percent, clamped to [0, 100]. The server computes `capacity`
@@ -105,6 +106,17 @@ export const largestPlanUsageKind = (
 
   return winner
 }
+
+/**
+ * The month's voice call minutes, each started minute counted whole, and the share that ran on
+ * Radioso's voice account; null when no call ran this month.
+ */
+export const voiceMinutesUsed = (
+  voice: { seconds: number; platformSeconds: number },
+): { minutes: number; platformMinutes: number } | null =>
+  voice.seconds > 0
+    ? { minutes: Math.ceil(voice.seconds / 60), platformMinutes: Math.ceil(voice.platformSeconds / 60) }
+    : null
 
 /**
  * Mirrors `@radioso/plan-catalog`'s `formatPrice`. Duplicated rather than imported: the

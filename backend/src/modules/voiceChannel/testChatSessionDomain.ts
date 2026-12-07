@@ -1,3 +1,4 @@
+import type { AnswerUsageKind } from "../../shared/domain/usageLimitPolicy.js";
 import { isVoiceVendor } from "../../shared/domain/voiceVendor.js";
 
 /**
@@ -53,6 +54,8 @@ export interface VoiceTestChatTurns {
     testExecutionId: string;
     accountId: string | null;
     utterance: string;
+    /** `voice_call_turn`: the call's recorded minutes pay for the answer, so the test charges no test run. */
+    answerUsage?: Extract<AnswerUsageKind, "voice_call_turn">;
     signal: AbortSignal;
   }): AsyncIterable<VoiceTestChatTurnEvent>;
 }

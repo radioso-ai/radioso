@@ -190,6 +190,7 @@ export const createTestChatVoiceTurns = (executions: Pick<TestExecutionService, 
       accountId: input.accountId,
       executionId: input.testExecutionId,
       message: input.utterance,
+      ...(input.answerUsage ? { answerUsage: input.answerUsage } : {}),
       signal: input.signal,
     });
     for await (const event of turn) {
@@ -251,7 +252,7 @@ export const createVoiceChannelComposition = (deps: {
       meter,
       ...(deps.timing ? { timing: deps.timing } : {}),
     }),
-    testChats: new TestChatVoiceTurnService({ turns: createTestChatVoiceTurns(deps.testExecutions), meter, logger: deps.logger }),
+    testChats: new TestChatVoiceTurnService({ turns: createTestChatVoiceTurns(deps.testExecutions), meter, logger: deps.logger, metrics: deps.metricsRegistry }),
     logger: deps.logger,
   });
 };

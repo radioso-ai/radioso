@@ -1,3 +1,4 @@
+import { isUsageLimitExceededError, USAGE_LIMIT_EXCEEDED_CODE } from "../../../shared/domain/usageLimitPolicy.js";
 import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import {
@@ -11,6 +12,7 @@ import {
   type VoiceTurnInput,
 } from "../domain.js";
 import { createSentenceCutter } from "./speechSegmenter.js";
+import { recordVoiceTurnUsageRefused, refusedResourceOf, type VoiceTurnMetricsSink, type VoiceUsageRefusedResource } from "./voiceTurnMetrics.js";
 
 /** The `event` field of a Test Chat voice turn's one log line, apart from `voice.turn`, which the voice turn health alert counts. */
 export const VOICE_TEST_CHAT_TURN_LOG_EVENT = "voice.test_chat_turn";
@@ -24,6 +26,13 @@ class VoiceTestChatTurnFailedError extends Error {
 }
 
 const CONTINUE: VoiceTurnEvent = { type: "outcome", outcome: { kind: "continue" } };
+
+/** The allowance that refused the turn: the call's charge, or the test's own charge for its answer; null for any other failure. */
+const usageRefusalOf = (error: unknown): VoiceUsageRefusedResource | null => {
+  if (isUsageLimitExceededError(error)) return refusedResourceOf(error);
+  // The test reports its refusal by code alone, without the allowance.
+  return error instanceof VoiceTestChatTurnFailedError && error.failureCode === USAGE_LIMIT_EXCEEDED_CODE ? "other" : null;
+};
 
 const meteredFields = (charge: VoiceCallCharge | null) =>
   (charge ? { meteredSeconds: charge.seconds, vendorCredential: charge.vendorCredential } : {});
@@ -40,6 +49,7 @@ interface TestChatVoiceTurnServiceDependencies {
   /** Charges each caller turn its call's time, like any call's: the vendor bills a Test Chat call too. */
   meter?: VoiceCallMeterPort;
   logger: Pick<AppLogger, "info" | "warn">;
+  metrics?: VoiceTurnMetricsSink | null;
   now?: () => number;
 }
 
@@ -56,7 +66,9 @@ interface TestChatVoiceTurnServiceDependencies {
  * neither records nor charges what nobody is listening for.
  *
  * The call's time is metered at each turn it runs, on no conversation: the vendor bills a Test Chat
- * call like any other, while the test charges its answer as a test run.
+ * call like any other, while the test charges its answer as a test run, or, on a call whose recorded
+ * minutes price it, not at all. A turn the account refuses is logged and counted as refused, and
+ * still speaks nothing.
  */
 export class TestChatVoiceTurnService {
   private readonly now: () => number;
@@ -90,7 +102,7 @@ export class TestChatVoiceTurnService {
     let charge: VoiceCallCharge | null = null;
     try {
       charge = await this.dependencies.meter?.chargeTurn({ session: input.session }) ?? null;
-      for await (const event of this.speak(input, binding, signal)) {
+      for await (const event of this.speak(input, binding, signal, charge)) {
         if (event.type === "speech" && firstSpeechMs === null) firstSpeechMs = this.now() - startedAt;
         yield event;
       }
@@ -99,16 +111,21 @@ export class TestChatVoiceTurnService {
         "Test Chat voice turn finished",
       );
     } catch (error) {
-      this.dependencies.logger.warn(
-        {
-          ...this.logFields(input, binding),
-          ...meteredFields(charge),
-          result: "failed",
-          durationMs: this.now() - startedAt,
-          ...(error instanceof VoiceTestChatTurnFailedError ? { failureCode: error.failureCode } : { errorClass: errorClassOf(error) }),
-        },
-        "Test Chat voice turn failed",
-      );
+      const ended = { ...this.logFields(input, binding), ...meteredFields(charge), durationMs: this.now() - startedAt };
+      const refused = usageRefusalOf(error);
+      if (refused) {
+        recordVoiceTurnUsageRefused(this.dependencies.metrics, refused);
+        this.dependencies.logger.info({ ...ended, result: "refused", usageRefusedResource: refused }, "Test Chat voice turn refused by the account's usage limit");
+      } else {
+        this.dependencies.logger.warn(
+          {
+            ...ended,
+            result: "failed",
+            ...(error instanceof VoiceTestChatTurnFailedError ? { failureCode: error.failureCode } : { errorClass: errorClassOf(error) }),
+          },
+          "Test Chat voice turn failed",
+        );
+      }
       throw error;
     } finally {
       turn.release();
@@ -147,7 +164,7 @@ export class TestChatVoiceTurnService {
     };
   }
 
-  private async *speak(input: VoiceTurnInput, binding: VoiceTestChatBinding, signal: AbortSignal): AsyncGenerator<VoiceTurnEvent> {
+  private async *speak(input: VoiceTurnInput, binding: VoiceTestChatBinding, signal: AbortSignal, charge: VoiceCallCharge | null): AsyncGenerator<VoiceTurnEvent> {
     const speech = createSentenceCutter();
     let written = "";
     let answered = false;
@@ -157,6 +174,7 @@ export class TestChatVoiceTurnService {
       testExecutionId: binding.testExecutionId,
       accountId: binding.accountId,
       utterance: input.utterance,
+      ...(charge?.answerUsage ? { answerUsage: charge.answerUsage } : {}),
       signal,
     });
     try {

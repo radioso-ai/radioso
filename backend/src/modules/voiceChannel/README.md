@@ -126,7 +126,10 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   `vendorCredential` when the call's meter charged the turn), apart from the
   `voice.turn` line the turn health alert counts. A Test Chat turn charges its
   call's time like any call's, on no conversation; the test charges its
-  answer as a test run.
+  answer as a test run, or nothing on a call whose recorded minutes price it.
+  A turn the account refuses (the call's charge, or the test's own) logs
+  `result: "refused"` with `usageRefusedResource` and counts in
+  `voice_turn_usage_refused_total`; it still speaks nothing.
   `voiceSessionStartService.ts` starts a session: it reads whether the agent
   is published (the agents module's `AgentPublicationReader`, by a type-only
   import from its `public.ts`: every turn runs on the published release, so an

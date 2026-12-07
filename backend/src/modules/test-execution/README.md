@@ -100,7 +100,8 @@ A turn can be spoken: Test Chat's Talk runs each utterance of a call through
 `streamSpokenMessage`, which mints the turn and attempt identity itself (a call
 has no client that names or retries a turn), runs at the test's own generation,
 marks both history entries `spoken`, and charges the turn as a `test_run` like a
-typed one. Only a single test takes one (`test_execution_not_single`, 409).
+typed one, unless the call's recorded minutes price its answer
+(`answerUsage: "voice_call_turn"`). Only a single test takes one (`test_execution_not_single`, 409).
 `spokenSessionOpening` says what such a call opens with: the test's greeting
 while no message has been sent, else nothing. The voice module reaches both
 through composition (`createTestChatVoiceTurns` in

@@ -150,6 +150,15 @@ describe("a spoken Test Chat turn (#1536)", () => {
     expect(reserveAnswer).toHaveBeenCalledWith({ accountId: spokenTurn.accountId, workspaceId, surface: "test_execution", usage: "test_run" });
   });
 
+  it("charges no test run for a turn on a call whose minutes price its answer", async () => {
+    const reserveAnswer = vi.fn(async () => ({ commit: vi.fn(async () => undefined), release: vi.fn(async () => undefined) }));
+    const { service } = serviceOver(single(), { usage: { reserveAnswer } });
+
+    await drain(service.streamSpokenMessage({ ...spokenTurn, answerUsage: "voice_call_turn" }));
+
+    expect(reserveAnswer).toHaveBeenCalledWith({ accountId: spokenTurn.accountId, workspaceId, surface: "test_execution", usage: "voice_call_turn" });
+  });
+
   it("refuses a comparison, which would answer twice", async () => {
     const { service, stream } = serviceOver(comparison());
 

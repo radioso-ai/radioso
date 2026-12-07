@@ -2,6 +2,7 @@ import type { Request, RequestHandler, Response, Router } from "express";
 import type { Pool } from "pg";
 
 import type { CopilotProposalAdapterContribution, CopilotToolContribution } from "./copilotContributionTypes.js";
+import type { DocumentCapacityReadPort, UsageLimitPolicy } from "./usageLimitPolicyTypes.js";
 import type {
   SkillDefinition,
   SkillDisplayMetadata,
@@ -40,6 +41,8 @@ export interface ApplicationModuleRegistrationContext {
 // The copilot contribution contracts live in `copilotContributionTypes.ts`; their registrations
 // stay here because the registration context carries this file's database port.
 export type * from "./copilotContributionTypes.js";
+// The usage-limit port mirror lives in `usageLimitPolicyTypes.ts`; its registrations stay here.
+export type * from "./usageLimitPolicyTypes.js";
 
 /** What OSS hands a copilot registration factory once its infrastructure exists. */
 export interface ApplicationCopilotRegistrationContext {
@@ -145,83 +148,6 @@ export interface ErrorSink {
 // SkillDefinition, SkillDisplayMetadata, and SkillTurnStatus are imported
 // from @radioso/skill-contract at the top of this file. The contract package
 // owns the canonical shape so EE and OSS cannot drift.
-
-export interface UsageLimitReservation {
-  commit(): Promise<void>;
-  release(): Promise<void>;
-}
-
-export interface IndexedStorageReservationInput {
-  accountId?: string | null;
-  workspaceId: string;
-  contentSizeBytes: number;
-  sourceKind?: string;
-  externalDocumentId?: string | null;
-}
-
-export interface MonthlyIndexedContentReservationInput {
-  accountId?: string | null;
-  workspaceId: string;
-  contentSizeBytes: number;
-  sourceKind?: string;
-  externalDocumentId?: string | null;
-}
-
-/**
- * Mirrors OSS's `AnswerUsageKind` (in `backend/src/shared/domain/usageLimitPolicy.ts`). Kept
- * structurally compatible so EE can price a reservation without importing OSS types directly, the
- * same arrangement the rest of this file uses.
- */
-export type AnswerUsageKind =
-  | "conversation_reply"
-  | "standalone_answer"
-  | "greeting"
-  | "copilot_turn"
-  | "test_run" | "pulse_report" | "page_read";
-
-/**
- * Mirrors OSS's `DocumentCapacityUsage` (in `backend/src/shared/domain/usageLimitPolicy.ts`).
- */
-export interface DocumentCapacityUsage {
-  storedDocuments: { used: number; limit: number | null };
-  storedIndexedBytes: { used: number; limit: number | null };
-  monthlyIndexedBytes: { used: number; limit: number | null };
-}
-
-/**
- * Mirrors OSS's `DocumentCapacityReadPort` (in `backend/src/shared/domain/usageLimitPolicy.ts`).
- * A narrow read consumed only by the documents reviewed-operation service, kept off
- * `UsageLimitPolicy` so its reservation fakes never need to stub it.
- */
-export interface DocumentCapacityReadPort {
-  getDocumentCapacityUsage(input: { accountId?: string | null; workspaceId: string }): Promise<DocumentCapacityUsage>;
-}
-
-type PlanLimitLookup = { accountId?: string | null; workspaceId: string };
-
-export interface UsageLimitPolicy {
-  getNotificationEmailDailyLimit?(input: PlanLimitLookup): Promise<number | null>;
-  getPublicChatMessagesPerMinute?(input: PlanLimitLookup): Promise<number | null>;
-  getFastestRecrawlCadence?(input: PlanLimitLookup): Promise<"daily" | "weekly" | "monthly" | null>;
-  reserveAnswer(input: {
-    accountId?: string | null;
-    workspaceId: string;
-    /** Attribution only (logs/audit). Pricing comes from `usage`. */
-    surface: string;
-    usage: AnswerUsageKind;
-    /** Customer conversations are metered in blocks of replies; pass the id so
-     *  the second reply of a conversation is not charged like the first. */
-    conversationId?: string | null;
-  }): Promise<UsageLimitReservation>;
-  reserveDocument(input: {
-    accountId?: string | null;
-    workspaceId: string;
-    sourceKind: string;
-    externalDocumentId?: string | null;
-  }): Promise<UsageLimitReservation>;
-  reserveIndexedStorage(input: IndexedStorageReservationInput): Promise<UsageLimitReservation>;
-  reserveMonthlyIndexedContent(input: MonthlyIndexedContentReservationInput): Promise<UsageLimitReservation>;
-}
 
 export type OrganizationCoreProvisioningRequest =
   | {

@@ -72,6 +72,14 @@ interface EeUsageLimitUnitKindCountersTable {
   updated_at: Generated<Date>;
 }
 
+interface EeUsageLimitVoiceSecondsTable {
+  account_id: string;
+  period_start: string;
+  vendor_credential: "workspace" | "platform";
+  seconds: Generated<number>;
+  updated_at: Generated<Date>;
+}
+
 interface EeUsageLimitCreditsTable {
   account_id: string;
   balance_tenths: Generated<number>;
@@ -288,6 +296,7 @@ export interface EeDatabase {
   ee_usage_limit_conversation_replies: EeUsageLimitConversationRepliesTable;
   ee_usage_limit_unit_counters: EeUsageLimitUnitCountersTable;
   ee_usage_limit_unit_kind_counters: EeUsageLimitUnitKindCountersTable;
+  ee_usage_limit_voice_seconds: EeUsageLimitVoiceSecondsTable;
   ee_usage_limit_credits: EeUsageLimitCreditsTable;
   ee_usage_limit_credit_grants: EeUsageLimitCreditGrantsTable;
   ee_usage_limit_alerts: EeUsageLimitAlertsTable;

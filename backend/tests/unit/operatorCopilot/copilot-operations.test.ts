@@ -19,7 +19,7 @@ const usageLimitPolicy = () => ({
   reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release: vi.fn(async () => {}) })),
   reserveDocument: vi.fn(),
   reserveIndexedStorage: vi.fn(),
-  reserveMonthlyIndexedContent: vi.fn(),
+  reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn(),
 });
 
 const pageContext = { view: "other" as const, agentId: null, conversationId: null, selection: null, entities: [] };

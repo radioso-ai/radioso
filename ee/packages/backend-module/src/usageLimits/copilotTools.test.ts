@@ -23,6 +23,7 @@ const summary = (overrides: Partial<AccountUsageSummary> = {}): AccountUsageSumm
   storedIndexedBytes: { used: 2048, limit: null },
   monthlyIndexedBytes: { periodStart: "2026-08-01", resetAt: "2026-09-01", used: 1024, limit: null },
   monthlyConversations: null,
+  monthlyVoice: { periodStart: "2026-08-01", resetAt: "2026-09-01", seconds: 0, platformSeconds: 0 },
   ...overrides,
 });
 
@@ -77,7 +78,21 @@ describe("usage limit copilot contribution", () => {
       storedIndexedBytes: { used: 2048, limit: null, remaining: null, resetAt: null },
       monthlyIndexedBytes: { used: 1024, limit: null, remaining: null, resetAt: "2026-09-01T00:00:00.000Z" },
     monthlyConversations: null,
+      monthlyVoiceMinutes: { used: 0, platformUsed: 0, resetAt: "2026-09-01T00:00:00.000Z" },
     });
+  });
+
+  it("reports the period's voice call minutes, each started minute counted whole", async () => {
+    const getAccountUsage = vi.fn(async () => summary({
+      monthlyVoice: { periodStart: "2026-08-01", resetAt: "2026-09-01", seconds: 61, platformSeconds: 30 },
+    }));
+    const [descriptor] = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage } }).descriptors;
+    const tool = descriptor.createTool(toolContext);
+
+    const result = await tool.invoke({}, invocation);
+
+    expect(result).toMatchObject({ monthlyVoiceMinutes: { used: 2, platformUsed: 1, resetAt: "2026-09-01T00:00:00.000Z" } });
+    expect(tool.outputSchema.safeParse(result).success).toBe(true);
   });
 
   it("never reports negative headroom for an account already over its limit", async () => {
@@ -126,7 +141,7 @@ describe("usage limit copilot contribution", () => {
         capacity: 50,
         grace: { limit: 5, borrowed: 0 },
         level: "ok",
-        byKind: { conversation: 0, copilot: 12.5, test_run: 0, pulse_report: 0, page_read: 0 },
+        byKind: { conversation: 0, copilot: 12.5, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 },
       },
     }));
     const [descriptor] = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage } }).descriptors;
@@ -196,7 +211,7 @@ describe("usage limit copilot contribution", () => {
         capacity: 100,
         grace: { limit: 10, borrowed: 0 },
         level: "ok",
-        byKind: { conversation: 0, copilot: 0, test_run: 0.5, pulse_report: 0, page_read: 0 },
+        byKind: { conversation: 0, copilot: 0, test_run: 0.5, pulse_report: 0, page_read: 0, voice_minute: 0 },
       },
     }));
     const [descriptor] = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage } }).descriptors;
@@ -229,7 +244,7 @@ describe("usage limit copilot contribution", () => {
         capacity: 1300,
         grace: { limit: 100, borrowed: 0 },
         level: "ok",
-        byKind: { conversation: 1050, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 },
+        byKind: { conversation: 1050, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 },
       },
     }));
     const [descriptor] = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage } }).descriptors;
@@ -252,7 +267,7 @@ describe("usage limit copilot contribution", () => {
         capacity: 110,
         grace: { limit: 10, borrowed: 10 },
         level: "grace_exhausted",
-        byKind: { conversation: 110, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 },
+        byKind: { conversation: 110, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 },
       },
     }));
     const [descriptor] = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage } }).descriptors;

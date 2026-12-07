@@ -4,6 +4,7 @@ import {
   DEFAULT_NOTIFICATION_EMAIL_DAILY_LIMIT,
   NoopUsageLimitPolicy,
   resolveNotificationEmailDailyLimit,
+  usageLimitResourceOf,
 } from "../../src/shared/domain/usageLimitPolicy.js";
 
 describe("NoopUsageLimitPolicy", () => {
@@ -44,5 +45,20 @@ describe("NoopUsageLimitPolicy", () => {
     await expect(resolveNotificationEmailDailyLimit({}, {
       workspaceId: "workspace-1",
     })).resolves.toBe(DEFAULT_NOTIFICATION_EMAIL_DAILY_LIMIT);
+  });
+});
+
+const refusal = (details: unknown) => Object.assign(new Error("Usage limit exceeded"), { code: "usage_limit_exceeded", statusCode: 429, details });
+
+describe("usageLimitResourceOf", () => {
+  it("reads the allowance a usage refusal names", () => {
+    expect(usageLimitResourceOf(refusal({ resource: "monthly_conversations" }))).toBe("monthly_conversations");
+    expect(usageLimitResourceOf(refusal({ resource: "monthly_voice_minutes" }))).toBe("monthly_voice_minutes");
+  });
+
+  it("names nothing for an allowance outside the vocabulary, a refusal without details, or another error", () => {
+    expect(usageLimitResourceOf(refusal({ resource: "monthly_widgets" }))).toBeNull();
+    expect(usageLimitResourceOf(refusal(undefined))).toBeNull();
+    expect(usageLimitResourceOf(Object.assign(new Error("gone"), { details: { resource: "monthly_answers" } }))).toBeNull();
   });
 });

@@ -15,6 +15,7 @@ import type {
   VoiceTestChatBindingLookup,
   VoiceVendorConversationReport,
 } from "../domain.js";
+import { pruneIdleCallMeters } from "./voiceCallMeterRepository.js";
 import { isEmptyScope, voiceSessionsInScope } from "./voiceSessionScope.js";
 
 interface RecordingRow {
@@ -89,10 +90,11 @@ export class VoiceSessionRepository implements VoiceSessionStartRegistry, VoiceS
    * never came, and sessions whose conversation was deleted), and the workspace's from agents since
    * deleted. A row whose page reported a recording stays. A Test Chat session's row goes once its
    * window has passed like any other start; its key stays in Test Chat's namespace, so a later turn is
-   * refused all the same.
+   * refused all the same. A few of the agent's call meters idle past the gap cap go too.
    */
   async register(start: Parameters<VoiceSessionStartRegistry["register"]>[0]): Promise<void> {
     const { session } = start;
+    await pruneIdleCallMeters(this.db, session);
     await this.db
       .deleteFrom("voice_sessions")
       .where("workspace_id", "=", session.workspaceId)

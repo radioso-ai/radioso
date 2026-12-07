@@ -513,6 +513,16 @@ export const VOICE_BEHAVIOR = {
   // greeting, or the vendor agent's own language) rather than keep the visitor on Connecting; the
   // greeting still lands in the cache for the next call.
   sessionPreparationWaitMs: 2_500,
+  // The vendor bills a call from connect to hang-up, and Radioso sees a call only at its caller
+  // turns, so each turn charges the time since the last one (the first, since the session
+  // started). A live call's gap between caller turns is seconds to a few minutes: one long answer
+  // and the caller's reply. A gap longer than this is not talk time but a session key used again
+  // later, or turns lost in between, so one charge never exceeds it.
+  callMeterMaxChargeSeconds: 600,
+  // How long a turn's charge may take before the turn runs unmetered. It runs beside the turn's
+  // other reads, which take tens of milliseconds, and the caller waits on it before the answer
+  // starts, so a slow ledger costs the caller at most this.
+  callMeterTimeoutMs: 1_000,
 } as const;
 
 export const DOCUMENT_BEHAVIOR = {

@@ -1,6 +1,7 @@
 import type { ChatTurnHandoffReason, DeliveredReplyPart } from "../../chat/contracts/index.js";
 import type { AgentVoiceSettings } from "../../agents/public.js";
 import type {
+  VoiceCallCharge,
   VoiceLanguageSwitchOutcome,
   VoiceTurnEvent,
   VoiceTurnInput,
@@ -12,6 +13,7 @@ import type { OperatorReplySpeaker } from "./operatorReplySpeaker.js";
 import { splitCompleteSentences } from "./speechSegmenter.js";
 import type { SwitchedReply } from "./switchedTurns.js";
 import type { VoiceStoredReply, VoiceTurnClaim } from "./voiceSessionMemory.js";
+import type { VoiceUsageRefusedResource } from "./voiceTurnMetrics.js";
 import type { VoiceTurnDrain, VoiceTurnPolicy } from "./voiceTurnPolicy.js";
 
 /** What a voice turn needs from the agent's settings. */
@@ -31,7 +33,8 @@ export interface VoiceTurnSetting {
 /** The turn's policy, when the agent has voice on, with the language its lines were picked in. */
 export type PreparedVoicePolicy = { policy: VoiceTurnPolicy; linesLanguage: VoiceTurnLanguage | null };
 
-export type VoiceTurnResult = "completed" | "replayed" | "superseded" | "abandoned" | "failed";
+/** `refused`: the account's usage limit refused the turn, and the caller heard the fallback line in the answer's place. */
+export type VoiceTurnResult = "completed" | "replayed" | "superseded" | "abandoned" | "failed" | "refused";
 
 /**
  * A piece of speech that left the turn; `reached`: it reached the runtime before the turn lost its
@@ -103,6 +106,10 @@ export interface VoiceTurnRecord {
   switched?: SwitchedTurn;
   /** On a follow-up that found no switched turn here: it spoke the answer it read from the conversation. */
   spokeStoredReply?: boolean;
+  /** What the turn charged for its call before it ran; absent when it charged nothing or its meter could not be read. */
+  charge?: VoiceCallCharge;
+  /** The allowance that refused the turn, when the account's usage limit refused it. */
+  usageRefusal?: VoiceUsageRefusedResource;
 }
 
 /**

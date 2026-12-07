@@ -1,7 +1,7 @@
 ---
 title: "Voice Channel"
-description: "Let a voice runtime such as ElevenLabs Agents speak for a Radioso agent through an OpenAI-compatible chat-completions endpoint, with sessions Radioso starts on your vendor key, one conversation per voice session, authored lines that cover the wait in the language of each turn, a call that switches language with its caller, a teammate's Inbox replies spoken to the caller, the call's recording in the Inbox, the period's call numbers on the Quality page, and calls from Test Chat that run on the draft under test."
-last_updated: 2026-11-16
+description: "Let a voice runtime such as ElevenLabs Agents speak for a Radioso agent through an OpenAI-compatible chat-completions endpoint, with sessions Radioso starts on your vendor key, one conversation per voice session, authored lines that cover the wait in the language of each turn, a call that switches language with its caller, a teammate's Inbox replies spoken to the caller, the call's recording in the Inbox, the period's call numbers on the Quality page, the month's call minutes on Plan & usage, and calls from Test Chat that run on the draft under test."
+last_updated: 2026-12-07
 ---
 
 # Voice Channel
@@ -1561,6 +1561,59 @@ the threshold is for a burst); see [Monitoring On Google Cloud](monitoring-googl
 other deployments, the Prometheus rules in
 [Monitoring And Alerts](monitoring-alerts.md).
 
+## Call minutes
+
+Radioso counts how long your calls run, so **Plan & usage** shows the month's
+**Voice minutes** beside your conversations, and Ray answers "how many voice
+minutes did we use this month?" from the same number
+(`workspace_usage_limits`, `monthlyVoiceMinutes`).
+
+Radioso hears a call only when the caller speaks, so it measures the call at
+each caller turn, before the agent answers. The first turn of a session Radioso
+started counts from the start, because the greeting plays before the caller
+says anything; every later turn counts the time since the turn before it. A
+session your own page started counts from its first turn. The page rounds the
+month's total up to a whole minute, not each call: two 61-second calls read 3
+minutes.
+
+A few things the count leaves out, so expect it to run a little under what
+ElevenLabs bills:
+
+- The time after the caller's last turn, while the last reply plays and the
+  call hangs up.
+- Anything past 10 minutes between two turns of one session: a gap that long
+  is a session key used again later, not a conversation.
+
+Calls from Test Chat count too, since ElevenLabs bills them like any other
+call. Your calls run on your own ElevenLabs key, so ElevenLabs bills you for
+the minutes and Radioso only counts them; the minutes never stop a call. Each
+answer on a call spends your conversations the way a chat answer does.
+
+### When the plan's conversations run out
+
+When the account has no conversations left, a caller's turn gets no answer.
+The caller hears the agent's [fallback line](#bridge-lines-and-the-turn-limit)
+for the turn's language instead, and the call stays open, so the caller's next
+turn is tried again; once the month resets or you add conversations, the next
+turn gets its answer. Write a fallback line for every language your agent
+speaks. These turns fail with `429` (`usage_limit_exceeded`) instead, and
+ElevenLabs treats them like any failed turn:
+
+- a turn with no fallback line for its language;
+- a turn on a conversation a teammate owns;
+- a turn of an agent whose voice channel is off.
+
+A Test Chat call speaks no lines, so its refused turn fails with `429` too.
+
+Each such turn logs `Voice turn refused by the account's usage limit` with
+`result: "refused"` and counts in `voice_turn_usage_refused_total`
+(`resource`). Every `voice.turn` line carries `workspaceId`, `usageRefused`,
+and, when the turn charged its call, `meteredSeconds` and `vendorCredential`;
+`voice_call_seconds_total` counts the seconds the account recorded. A turn
+whose charge fails, or takes longer than a second, runs anyway and goes
+uncounted: it logs `voice.call_meter_failed` (`stage`: `advance`, `record` or
+`timeout`) and counts in `voice_call_meter_failed_total`.
+
 ## Recordings
 
 ElevenLabs records each call and keeps the audio in your ElevenLabs account.
@@ -1835,12 +1888,22 @@ phone number, records no notice.
 
 ## Limits and failure modes
 
-- Voice turns spend the credential's REST agent-channel turn budget: by
-  default 30 turns a minute per credential
-  (`AGENT_CHANNEL_CHAT_GRANT_RATE_LIMIT_MAX_ATTEMPTS`) and 300 a minute per
-  workspace. The credential budget is shared by every call that uses the
-  credential at the same time, so five concurrent calls share 30 turns a
-  minute. Past it, the runtime gets `429`.
+- Calls on the vendor agent **Connect** created spend the workspace's voice
+  turn budget: by default 300 turns a minute per workspace, shared by every
+  call the workspace has running. It takes its size and window from the agent
+  chat settings (`AGENT_CHANNEL_CHAT_WORKSPACE_RATE_LIMIT_MAX_ATTEMPTS`,
+  `AGENT_CHANNEL_CHAT_RATE_LIMIT_WINDOW_MS`) and is counted apart from the
+  workspace's REST agent-channel turns, so a busy integration and your calls
+  never take turns from each other. Only the credential Radioso made for that
+  vendor agent spends it.
+- A runtime you set up yourself, on a credential you created, keeps that
+  credential's REST agent-channel budget: 30 turns a minute per credential
+  (`AGENT_CHANNEL_CHAT_GRANT_RATE_LIMIT_MAX_ATTEMPTS`) and the workspace's 300
+  a minute. Every call on that credential shares its 30 turns, so five
+  concurrent calls share 30 turns a minute.
+- Every request also spends the per-source budget
+  (`AGENT_CHANNEL_CHAT_SOURCE_RATE_LIMIT_MAX_ATTEMPTS`, 300 a minute by
+  default). Past any of these, the runtime gets `429`.
 - The newest-utterance rule, the 30-second replay and the bridge rule hold
   within one Radioso instance. Requests of one session that land on different
   instances do not see each other there: a burst of revised transcripts split

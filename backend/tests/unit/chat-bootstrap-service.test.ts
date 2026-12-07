@@ -25,7 +25,7 @@ const createUsageLimitPolicy = () => {
       reserveAnswer,
       reserveDocument: vi.fn(),
       reserveIndexedStorage: vi.fn(),
-      reserveMonthlyIndexedContent: vi.fn(),
+      reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn(),
     },
   };
 };

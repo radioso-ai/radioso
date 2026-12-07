@@ -6,16 +6,17 @@ import type {
   DeliveredReplyPart,
   DeliveredReplyReader,
   OperatorReplySpeechClaims,
-  VoiceTurnFacts,
 } from "../../chat/contracts/index.js";
-import { errorClassOf, failureFieldsOf } from "../../../shared/observability/errorClass.js";
+import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import { VOICE_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { VOICE_SOURCE_CHANNEL } from "../../../shared/domain/conversationSource.js";
+import { isUsageLimitExceededError } from "../../../shared/domain/usageLimitPolicy.js";
 import {
   VOICE_REPLY_INTERRUPTED_EVENT,
-  VOICE_TURN_LOG_EVENT,
   VoiceTurnIncompleteError,
+  type VoiceCallCharge,
+  type VoiceCallMeterPort,
   type VoiceChannelContext,
   type VoiceSessionRef,
   type VoiceSessionStartLookup,
@@ -27,15 +28,13 @@ import { chooseVoiceTurnLines } from "./voiceLines.js";
 import {
   recordVoiceBridgeDue,
   recordVoiceFirstSpeech,
-  recordVoiceReplyInterrupted,
-  recordVoiceTurnAbandoned,
-  recordVoiceTurnLanguage,
   recordVoiceTurnLimit,
-  recordVoiceTurnOutcome,
   recordVoiceTurnReplayed,
-  recordVoiceTurnSuperseded,
+  refusedResourceOf,
   type VoiceTurnMetricsSink,
 } from "./voiceTurnMetrics.js";
+import { logVoiceTurn } from "./voiceTurnReport.js";
+import { VoiceTurnNoteWriter, withinNoteTimeout, type VoiceTurnNotes } from "./voiceTurnNotes.js";
 import { deriveVoiceTurnOutcome } from "./voiceTurnOutcome.js";
 import {
   applyVoiceTurnPolicy,
@@ -51,7 +50,6 @@ import {
   emptyRecord,
   endWithoutSpeech,
   isAnswerSpeech,
-  languageFields,
   lastSpeech,
   answerSpeech,
   speakerOf,
@@ -119,6 +117,8 @@ export interface VoiceChatTurnRequest {
   userExpectedLocale?: string;
   /** On a turn that may switch the call's language: the stream reports the language the turn answers in before the answer. */
   reportResponseLanguage?: true;
+  /** On a call on Radioso's vendor account: the call's minutes price the answer, so chat does not. */
+  answerUsage?: VoiceCallCharge["answerUsage"];
   signal: AbortSignal;
 }
 
@@ -151,27 +151,6 @@ interface VoiceTurnTiming {
   languageSwitchDecisionMs: number;
 }
 
-/** Durable notes on a session's turns, keyed to their stored replies. Never the reply's text. */
-export interface VoiceTurnNotes {
-  /**
-   * The vendor replayed a reply that had finished cut short: how much of it the caller heard. (A
-   * reply cut off while it streamed is stored marked, and audited, by chat with its heard part.)
-   */
-  replyInterrupted(note: {
-    workspaceId: string;
-    conversationId: string;
-    assistantMessageId: string;
-    heardCharacterCount: number;
-    spokenCharacterCount: number;
-  }): Promise<void>;
-  /** An identical re-request heard the stored reply again, without a new turn. */
-  replyReplayed(note: { workspaceId: string; conversationId: string; assistantMessageId: string }): Promise<void>;
-  /** A turn spoke a teammate's replies and completed, and they are recorded as spoken: by id only. */
-  operatorRepliesSpoken(note: { workspaceId: string; conversationId: string; messageIds: string[] }): Promise<void>;
-  /** How the turn went for its caller, kept on the reply it stored and spoke: timings and closed values only. */
-  turnFacts(note: { workspaceId: string; conversationId: string; assistantMessageId: string; facts: VoiceTurnFacts }): Promise<void>;
-}
-
 type ChatStatusStage = Extract<ChatStreamEvent, { type: "status" }>["stage"];
 
 /** The chat stage each status event reports, as the phase the turn policy reads. */
@@ -194,6 +173,8 @@ interface VoiceTurnServiceDependencies {
   operatorReplies: { claims: OperatorReplySpeechClaims; newClaimTurnId: () => string };
   /** The visitor a Radioso-started session was started for; without it, first turns join no visitor. */
   starts?: VoiceSessionStartLookup;
+  /** Charges each caller turn its call's time before chat runs; without it, calls go unmetered. */
+  meter?: VoiceCallMeterPort;
   /** Mints the id of each switch of the call's language a turn asks the runtime for. */
   newLanguageSwitchId?: () => string;
   /** Read by a switch's follow-up that finds no switched turn here; without it, that follow-up waits for the turn limit. */
@@ -203,62 +184,12 @@ interface VoiceTurnServiceDependencies {
   now?: () => number;
 }
 
-/** How long a turn's audit note may take before it is reported as not recorded. */
-const NOTE_TIMEOUT_MS = 5_000;
-
-class VoiceTurnNoteTimeoutError extends Error {
-  constructor() {
-    super(`Voice turn note took longer than ${NOTE_TIMEOUT_MS} ms`);
-    this.name = "VoiceTurnNoteTimeoutError";
-  }
-}
-
-/** The note, or a timeout error once it has taken too long; the write itself goes on either way. */
-const withinNoteTimeout = <T>(note: Promise<T>): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new VoiceTurnNoteTimeoutError()), NOTE_TIMEOUT_MS);
-  });
-  return Promise.race([note, timeout]).finally(() => clearTimeout(timer));
-};
-
 /** The speech that reached the runtime before the turn lost its caller, in order. */
 const reachedSpeechOf = (record: VoiceTurnRecord): ReachedSpeech => ({
   operatorReplies: record.spoken.operatorReplies.filter((piece) => piece.reached).map((piece) => piece.text),
   bridge: record.spoken.bridge,
   answer: record.spoken.answer.filter((piece) => piece.reached).map((piece) => piece.text),
 });
-
-/**
- * When the caller first heard the turn, from its start: the policy's first speech, timed from the
- * switched turn's start on a follow-up that speaks a switched turn's answer. Unknown (null) on a
- * follow-up that holds no switched turn here, which can time only its own request, and on a
- * response that is not streamed, whose speech reaches the runtime only with the outcome.
- */
-const firstSpeechMsOf = (record: VoiceTurnRecord): number | null =>
-  record.languageSwitch === "unheld" || !record.streamsSpeech ? null : record.policy?.firstSpeechMs ?? null;
-
-/**
- * The facts the turn keeps on the reply it spoke of its own, with that reply's id; null when it
- * stored none. A replay speaks an earlier turn's reply, which keeps that turn's facts, and a turn
- * that switched the call's language speaks nothing: its follow-up keeps the facts of its answer.
- */
-const turnFactsOf = (record: VoiceTurnRecord): { assistantMessageId: string; facts: VoiceTurnFacts } | null => {
-  const assistantMessageId = chatTurnOf(record).reply?.messageId;
-  if (!assistantMessageId || record.result === "replayed" || record.languageSwitch === "emitted") {
-    return null;
-  }
-  const outcome = record.switched?.reply.outcome() ?? record.outcome;
-  return {
-    assistantMessageId,
-    facts: {
-      firstSpeechMs: firstSpeechMsOf(record),
-      bridged: record.policy?.bridged ?? false,
-      turnLimitReached: record.policy?.turnLimitReached ?? false,
-      outcome: outcome?.kind ?? null,
-    },
-  };
-};
 
 /** Whether any of the turn's speech reached the runtime before the turn lost its caller. */
 const anyReached = (record: VoiceTurnRecord): boolean =>
@@ -329,6 +260,8 @@ export class VoiceTurnService implements VoiceTurnPort {
   private readonly shortBridgeWarned = new Set<string>();
   /** A turn's switch of the call's language and the runtime's follow-up after it. */
   private readonly switching: LanguageSwitchFollowUps;
+  /** The turns' notes, written off their path. */
+  private readonly noteWriter: VoiceTurnNoteWriter;
 
   constructor(private readonly dependencies: VoiceTurnServiceDependencies) {
     this.now = dependencies.now ?? Date.now;
@@ -361,6 +294,7 @@ export class VoiceTurnService implements VoiceTurnPort {
       logger: dependencies.logger,
       metrics: dependencies.metrics,
     };
+    this.noteWriter = new VoiceTurnNoteWriter({ notes, logger: dependencies.logger, metrics: dependencies.metrics });
   }
 
   /**
@@ -417,6 +351,8 @@ export class VoiceTurnService implements VoiceTurnPort {
       } else {
         record.conversationId = sessionClaim.conversationId;
       }
+      // The call's time is charged beside the turn's other reads; the answer waits for it.
+      const charging = this.chargeCall(input);
       const mayBridge = this.mayBridgeFor(record, sessionKey, claim);
       const [prepared, replies] = claim.supersededAt === null
         ? await Promise.all([
@@ -439,10 +375,11 @@ export class VoiceTurnService implements VoiceTurnPort {
         record.language = prepared.linesLanguage;
       }
       // Only a turn that may switch the call's language asks chat for its language.
-      const reply = this.replyEvents(input, sessionClaim, record, signal, sessionKey, prepared?.policy.languageSwitch !== undefined);
+      const reply = this.replyEvents(input, sessionClaim, record, signal, sessionKey, prepared?.policy.languageSwitch !== undefined, charging);
       yield* this.delivered(prepared ? applyVoiceTurnPolicy(reply, prepared.policy) : withoutPhaseMarkers(reply), record, claim, sessionKey);
     } catch (error) {
       record.result = "failed";
+      if (isUsageLimitExceededError(error)) record.usageRefusal ??= refusedResourceOf(error);
       failure = error;
       throw error;
     } finally {
@@ -458,13 +395,13 @@ export class VoiceTurnService implements VoiceTurnPort {
         if (record.reported && exchange?.reply && !exchange.reply.partial) {
           // A newer request reported this turn's whole reply cut short before the turn settled; it
           // is measured against this turn's exchange, whichever turn of the session settled last.
-          this.writeInterruptionNote(input, this.memory.reserveInterruptionOf(exchange, record.reported.text));
+          this.noteWriter.interruption(input, this.memory.reserveInterruptionOf(exchange, record.reported.text));
         }
         // The log names how many replies were recorded spoken, so it waits for the settling writes;
         // its duration is the turn's own. The facts are the same record's, written beside it.
         const report = (): void => {
-          this.logTurn(input, record, { startedAt, finishedAt, streamAbandoned: streamAbandoned(claim) }, failure);
-          this.noteTurnFacts(input, record);
+          logVoiceTurn(this.dependencies, input, record, { startedAt, finishedAt, streamAbandoned: streamAbandoned(claim) }, failure);
+          this.noteWriter.turnFacts(input, record);
         };
         if (repliesSettled) {
           void repliesSettled.then(report);
@@ -486,6 +423,13 @@ export class VoiceTurnService implements VoiceTurnPort {
         finish();
       }
     }
+  }
+
+  /** The turn's charge for its call, under way; a refusal reaches the turn when its answer awaits it, or nowhere. */
+  private chargeCall(input: VoiceTurnInput): Promise<VoiceCallCharge | null> {
+    const charging = this.dependencies.meter?.chargeTurn({ session: input.session }) ?? Promise.resolve(null);
+    charging.catch(() => undefined);
+    return charging;
   }
 
   /**
@@ -569,21 +513,8 @@ export class VoiceTurnService implements VoiceTurnPort {
     } finally {
       // Written once the outcome has left, off the response's path: the turn neither waits for
       // the audit write nor depends on it to settle.
-      this.noteReplayed(input, exchange);
+      this.noteWriter.replayed(input, exchange);
     }
-  }
-
-  private noteReplayed(input: VoiceTurnInput, exchange: ReplayableVoiceExchange): void {
-    const { notes } = this.dependencies;
-    if (!notes) {
-      return;
-    }
-    const note = {
-      workspaceId: input.session.workspaceId,
-      conversationId: exchange.conversationId,
-      assistantMessageId: exchange.reply.messageId,
-    };
-    withinNoteTimeout(notes.replyReplayed(note)).catch((error: unknown) => this.warnNoteFailed(input, "reply_replayed", note.conversationId, error));
   }
 
   /**
@@ -606,7 +537,7 @@ export class VoiceTurnService implements VoiceTurnPort {
       }
       return;
     }
-    this.writeInterruptionNote(input, this.memory.reserveInterruption(sessionKey, input.heardUntil));
+    this.noteWriter.interruption(input, this.memory.reserveInterruption(sessionKey, input.heardUntil));
   }
 
   /**
@@ -627,66 +558,6 @@ export class VoiceTurnService implements VoiceTurnPort {
       }, "Voice reply reported heard does not match what reached the runtime; the stored part follows what reached it");
     }
     return heard;
-  }
-
-  /** Writes a finished reply's interruption note off the turn's path, once the session reserved it. */
-  private writeInterruptionNote(input: VoiceTurnInput, reservation: ReturnType<VoiceSessionMemory["reserveInterruption"]>): void {
-    if (!reservation) {
-      return;
-    }
-    const { interruption } = reservation;
-    const recorded = (): void => {
-      reservation.recorded();
-      this.reportInterruption(input, { ...interruption, partial: false });
-    };
-    const notes = this.dependencies.notes;
-    if (!notes) {
-      recorded();
-      return;
-    }
-    withinNoteTimeout(notes.replyInterrupted({ workspaceId: input.session.workspaceId, ...interruption })).then(recorded, (error: unknown) => {
-      reservation.failed();
-      this.warnNoteFailed(input, "reply_interrupted", interruption.conversationId, error);
-    });
-  }
-
-  /** Counts and logs an interrupted reply once its record is durable. Ids and counts only. */
-  private reportInterruption(
-    input: VoiceTurnInput,
-    interruption: { conversationId: string; assistantMessageId: string; heardCharacterCount: number; spokenCharacterCount: number; partial: boolean },
-  ): void {
-    recordVoiceReplyInterrupted(this.dependencies.metrics, interruption.partial);
-    this.dependencies.logger.info({
-      agentId: input.session.agentId,
-      vendor: input.session.vendor,
-      ...interruption,
-    }, "Voice reply was interrupted");
-  }
-
-  /**
-   * Keeps the finished turn's facts on the reply it stored, off the turn's path: the turn neither
-   * waits for the write nor fails with it.
-   */
-  private noteTurnFacts(input: VoiceTurnInput, record: VoiceTurnRecord): void {
-    const { notes } = this.dependencies;
-    const { conversationId } = record;
-    const kept = turnFactsOf(record);
-    if (!notes || !conversationId || !kept) {
-      return;
-    }
-    withinNoteTimeout(notes.turnFacts({ workspaceId: input.session.workspaceId, conversationId, ...kept }))
-      .catch((error: unknown) => this.warnNoteFailed(input, "turn_facts", conversationId, error));
-  }
-
-  /** Names the note that failed (the teammate replies' audit warns the same way from the speaker). */
-  private warnNoteFailed(input: VoiceTurnInput, note: "reply_interrupted" | "reply_replayed" | "turn_facts", conversationId: string, error: unknown): void {
-    this.dependencies.logger.warn({
-      agentId: input.session.agentId,
-      vendor: input.session.vendor,
-      conversationId,
-      errorClass: errorClassOf(error),
-      note,
-    }, "Voice turn note could not be recorded");
   }
 
   /**
@@ -717,80 +588,6 @@ export class VoiceTurnService implements VoiceTurnPort {
     };
   }
 
-  private logTurn(
-    input: VoiceTurnInput,
-    record: VoiceTurnRecord,
-    request: { startedAt: number; finishedAt: number; streamAbandoned: boolean },
-    failure: unknown,
-  ): void {
-    const { metrics, logger } = this.dependencies;
-    const spokenTexts = [...record.spoken.operatorReplies, ...record.spoken.answer].map((piece) => piece.text).concat(record.spoken.fallback ?? []);
-    const supersededAt = spokenTexts.some((text) => text.length > 0) ? "after_speech" : "before_speech";
-    if (record.result === "superseded") {
-      recordVoiceTurnSuperseded(metrics, supersededAt);
-    }
-    if (request.streamAbandoned) {
-      recordVoiceTurnAbandoned(metrics);
-    }
-    // A turn that switched the call's language counts neither its outcome nor its lines' language
-    // here: the follow-up that speaks its answer counts the lines' language, and the switched
-    // reply's outcome is counted once as it ends. A follow-up that found no switched turn counts
-    // no outcome either.
-    const handoffReason = chatTurnOf(record).handoffReason;
-    // A turn that switched delivered only the switch, and its follow-up maybe a part of the answer;
-    // the switched reply's own outcome is the turn's, counted once by `countSwitchedOutcome`.
-    const outcome = record.switched?.reply.outcome() ?? record.outcome;
-    if (outcome && record.languageSwitch === undefined) {
-      recordVoiceTurnOutcome(metrics, outcome.kind, handoffReason);
-    }
-    if (record.language && record.languageSwitch !== "emitted") {
-      recordVoiceTurnLanguage(metrics, record.language.source);
-    }
-    // A failure of the switched turn's reply is that turn's to report, once.
-    const failedWithSwitchedTurn = record.result === "failed" && record.switched?.speaker === record && record.switched.reply.failedWith(failure);
-    // One line per turn, named by one event whichever message it carries: the alert counts it by
-    // this event and the line's fields.
-    const fields = {
-      event: VOICE_TURN_LOG_EVENT,
-      agentId: input.session.agentId,
-      vendor: input.session.vendor,
-      transport: input.transport,
-      conversationId: record.conversationId,
-      result: record.result,
-      ...(record.result === "superseded" ? { supersededAt } : {}),
-      durationMs: request.finishedAt - request.startedAt,
-      // The runtime closed the request before the outcome reached it, whatever `result` says.
-      streamAbandoned: request.streamAbandoned,
-      speechPieceCount: record.speechPieceCount,
-      ...(record.operatorReplyClaims.spokenCount > 0 ? { spokenOperatorReplies: record.operatorReplyClaims.spokenCount } : {}),
-      ...(outcome ? { outcome: outcome.kind } : {}),
-      ...(handoffReason ? { handoffReason } : {}),
-      ...(chatTurnOf(record).reply?.partial ? { storedPartialReply: true } : {}),
-      // The first-speech time the turn's facts keep, by the same rule.
-      ...(record.policy ? { ...record.policy, firstSpeechMs: firstSpeechMsOf(record) } : {}),
-      ...languageFields(record.language, input),
-      ...(record.languageSwitch ? { languageSwitch: record.languageSwitch } : {}),
-    };
-    if (failedWithSwitchedTurn) {
-      logger.info(fields, "Voice language switch follow-up ended with its switched turn's failure");
-    } else if (record.result === "failed") {
-      logger.warn({ ...fields, ...failureFieldsOf(failure) }, "Voice turn failed");
-    } else if (record.result === "abandoned") {
-      // The runtime gave up on the request before the turn reached its outcome, whatever else the
-      // turn reached: the caller heard no end to it.
-      logger.warn(fields, "Voice turn abandoned before it finished");
-    } else if (record.languageSwitch === "unheld") {
-      // The expected path when the switched turn runs on another instance: the caller heard its
-      // stored answer whole, or the fallback line.
-      logger.info(fields, "Voice language switch follow-up found no switched turn here");
-    } else if (record.policy?.turnLimitReached) {
-      // The caller heard the fallback line, or kept waiting when the agent has none for the locale.
-      logger.warn(fields, "Voice turn reached the turn limit");
-    } else {
-      logger.info(fields, "Voice turn finished");
-    }
-  }
-
   /**
    * The chat turn's reply as voice events, re-cut into sentences, with the chat's status stages as
    * phase markers for the policy. Binds a new session as soon as chat names its conversation.
@@ -802,7 +599,11 @@ export class VoiceTurnService implements VoiceTurnPort {
     signal: AbortSignal,
     sessionKey: string,
     reportsLanguage: boolean,
+    charging: Promise<VoiceCallCharge | null>,
   ): AsyncGenerator<VoiceReplyEvent> {
+    // Chat runs once the call's time is charged, so the account's refusal comes before any answer.
+    const charge = await charging;
+    if (charge) record.charge = charge;
     const speech = createSentenceCutter();
     this.memory.chatTurnStarted(sessionKey, this.now());
     try {
@@ -818,6 +619,7 @@ export class VoiceTurnService implements VoiceTurnPort {
         channelContext: channelContextFor(input),
         supersession: "latest_input_wins",
         ...(reportsLanguage ? { reportResponseLanguage: true as const } : {}),
+        ...(charge?.answerUsage ? { answerUsage: charge.answerUsage } : {}),
         deliveredReply: () => {
           // A switched turn's answer reaches its caller through the runtime's follow-up request.
           record.deliveredPart = this.deliveredReplyPart(input, speakerOf(record), record.written);
@@ -860,7 +662,7 @@ export class VoiceTurnService implements VoiceTurnPort {
           if (stored?.partial && record.deliveredPart && record.conversationId) {
             // Stored with its audit event in one transaction, so it is counted as it commits.
             record.reply = { messageId: stored.assistantMessageId, text: record.deliveredPart.text.trimEnd(), partial: true };
-            this.reportInterruption(input, {
+            this.noteWriter.reportInterruption(input, {
               conversationId: record.conversationId,
               assistantMessageId: stored.assistantMessageId,
               heardCharacterCount: record.deliveredPart.heardCharacterCount,
@@ -974,10 +776,11 @@ export class VoiceTurnService implements VoiceTurnPort {
     const policy: VoiceTurnPolicy = {
       ...(languageSwitch ? { languageSwitch } : {}),
       ...lines,
-      // The bridge and the limit cover the agent's own answers. When a person owns the
-      // conversation, chat answers with its short waiting message, and neither a bridge line
-      // before it nor a fallback line over it belongs on the call.
+      // The bridge, the limit and a usage refusal's fallback line cover the agent's own answers.
+      // When a person owns the conversation, chat answers with its short waiting message, and
+      // neither a bridge line before it nor a fallback line over it belongs on the call.
       bridge: humanOwned ? null : lines.bridge,
+      fallbackLine: humanOwned ? null : lines.fallbackLine,
       bridgeAfterMs: this.timing.bridgeAfterMs,
       bridgeAfterComposingIdleMs: this.timing.bridgeAfterComposingIdleMs,
       turnLimitMs: humanOwned ? null : this.timing.turnLimitMs,
@@ -996,6 +799,11 @@ export class VoiceTurnService implements VoiceTurnPort {
         },
         drainingAfterLimit: (drained) => {
           record.drain = drained;
+        },
+        usageRefused: (refusal, spoken) => {
+          record.usageRefusal = refusedResourceOf(refusal);
+          outcome.fallbackSpoken = spoken;
+          if (spoken) record.result = "refused";
         },
         firstSpeech: (elapsedMs, bridged) => {
           outcome.firstSpeechMs ??= elapsedMs;

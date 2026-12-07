@@ -1034,7 +1034,13 @@ export const baseAccountUsageSummary = () => ({
     capacity: 1000,
     grace: { limit: 100, borrowed: 0 },
     level: "ok" as const,
-    byKind: { conversation: 380, copilot: 15, test_run: 5, pulse_report: 0, page_read: 0 },
+    byKind: { conversation: 380, copilot: 15, test_run: 5, pulse_report: 0, page_read: 0, voice_minute: 0 },
+  },
+  monthlyVoice: {
+    periodStart: "2026-04-01",
+    resetAt: "2026-05-01T00:00:00.000Z",
+    seconds: 0,
+    platformSeconds: 0,
   },
 });
 

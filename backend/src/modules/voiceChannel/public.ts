@@ -1,4 +1,5 @@
 export type {
+  VoiceCallMeterStore,
   VoiceGreetingSource,
   VoiceRecordingAvailabilityPort,
   VoiceRecordingErasureBacklog,
@@ -18,6 +19,7 @@ export type {
   VoiceRuntimeConnectionFailure,
   VoiceRuntimeConnectionPort,
   VoiceRuntimeConnectionStore,
+  VoiceRuntimeCredentialCheck,
   VoiceRuntimeProvisioner,
   VoiceSessionAvailabilityPort,
   VoiceSessionLanguageSource,
@@ -33,8 +35,10 @@ export type {
   VoiceTestChatTurns,
   VoiceTurnPort,
 } from "./domain.js";
-export { VoiceTurnService, type VoiceChatTurnRequest, type VoiceSessionStore, type VoiceTurnNotes } from "./services/voiceTurnService.js";
+export { VoiceTurnService, type VoiceChatTurnRequest, type VoiceSessionStore } from "./services/voiceTurnService.js";
+export type { VoiceTurnNotes } from "./services/voiceTurnNotes.js";
 export { TestChatVoiceTurnService } from "./services/testChatVoiceTurns.js";
+export { VoiceCallMeter } from "./services/voiceCallMeter.js";
 export { VoiceSessionTurnRouter } from "./services/voiceSessionTurnRouter.js";
 export type { VoiceStoredReplyReader } from "./services/languageSwitchFollowUp.js";
 export { VoiceSessionStartService } from "./services/voiceSessionStartService.js";
@@ -49,6 +53,7 @@ export {
 } from "./services/voiceRecordingErasureJob.js";
 export { createElevenLabsRecordingSource } from "./adapters/elevenlabs/recordingSource.js";
 
+export { runtimeCredentialCheckOver } from "./domain.js";
 export {
   VOICE_CALL_READINESS_GAPS,
   VOICE_RECORDING_LEFT_REASONS,
@@ -59,6 +64,7 @@ export {
 export { createElevenLabsSessionStarter } from "./adapters/elevenlabs/sessionStarter.js";
 export { ELEVENLABS_SESSION_LANGUAGES, createElevenLabsRuntimeProvisioner } from "./adapters/elevenlabs/runtimeProvisioner.js";
 export { VoiceSessionRepository } from "./persistence/voiceSessionRepository.js";
+export { VoiceCallMeterRepository } from "./persistence/voiceCallMeterRepository.js";
 export { VoiceSessionEraser } from "./persistence/voiceSessionEraser.js";
 export { VoiceRecordingErasureRepository } from "./persistence/voiceRecordingErasureRepository.js";
 export { VoiceRuntimeConnectionRepository } from "./persistence/voiceRuntimeConnectionRepository.js";

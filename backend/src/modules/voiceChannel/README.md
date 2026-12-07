@@ -82,7 +82,27 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   routine state and that language (tag structure only, never the lines' words);
   `voiceSessionMemory.ts` is the in-process memory of each session between its
   requests (the newest request, the last bridge, the last exchange);
-  `voiceTurnMetrics.ts` names the turn's series;
+  `voiceTurnNotes.ts` (`VoiceTurnNoteWriter`) writes the turns' notes
+  (`VoiceTurnNotes`: an interruption, a replay, the turn's facts) off their
+  path, each within the note timeout;
+  `voiceTurnMetrics.ts` names the turn's series; `voiceTurnReport.ts` counts a
+  finished turn in them and writes its one `voice.turn` log line
+  (`logVoiceTurn`), and derives the facts kept on the reply it stored
+  (`turnFactsOf`);
+  `voiceCallMeter.ts` (`VoiceCallMeter`, the `VoiceCallMeterPort` in
+  `callMeterDomain.ts`) charges each caller turn its call's time, beside the
+  turn's other reads and before chat runs: it advances the call's meter
+  (`VoiceCallMeterStore`) to now and has the usage policy `recordVoiceTime`
+  the seconds in one write, on the vendor credential the call runs on
+  (`workspace` or `platform`). A `platform` call whose seconds were recorded
+  also names how chat prices the answer (`voice_call_turn`), so the call's
+  minutes pay for it once. The account's refusal rejects, so the turn speaks
+  the fallback line; a meter or ledger that fails, or a charge slower than
+  `VOICE_BEHAVIOR.callMeterTimeoutMs`, lets the turn run unmetered, with a
+  `voice.call_meter_failed` warning and `voice_call_meter_failed_total`. A
+  replay and a switch's follow-up charge nothing: the meter is time-based, so
+  the next caller turn charges the span. The tail after the last turn is never
+  charged;
   `voiceSessionTurnRouter.ts` is the `VoiceTurnPort` composition hands the
   adapters: a session whose key is not in Test Chat's reserved form
   (`isTestChatSession`) runs as a conversation on `VoiceTurnService` with no
@@ -102,8 +122,14 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   replaces it, and one whose request was aborted or whose runtime hung up runs
   no turn;
   each logs one `voice.test_chat_turn` line (ids, `result`, `durationMs`,
-  `firstSpeechMs`, the test's `failureCode`), apart from the `voice.turn` line
-  the turn health alert counts.
+  `firstSpeechMs`, the test's `failureCode`, and `meteredSeconds` with
+  `vendorCredential` when the call's meter charged the turn), apart from the
+  `voice.turn` line the turn health alert counts. A Test Chat turn charges its
+  call's time like any call's, on no conversation; the test charges its
+  answer as a test run, or nothing on a call whose recorded minutes price it.
+  A turn the account refuses (the call's charge, or the test's own) logs
+  `result: "refused"` with `usageRefusedResource` and counts in
+  `voice_turn_usage_refused_total`; it still speaks nothing.
   `voiceSessionStartService.ts` starts a session: it reads whether the agent
   is published (the agents module's `AgentPublicationReader`, by a type-only
   import from its `public.ts`: every turn runs on the published release, so an
@@ -221,6 +247,18 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   holds that id outlives its agent, its conversation (both links are SET
   NULL) and the next start's cleanup; it goes with its workspace. A session
   whose conversation is gone is unbound, and its next turn binds a new one.
+  `voiceCallMeterRepository.ts` is the `VoiceCallMeterStore` over
+  `voice_call_meters` (migration `289_voice_call_meters.sql`): one row per
+  call, keyed like its session, naming no conversation or visitor. Each
+  advance is one upsert: the first charges from the session's
+  `voice_sessions.created_at` when Radioso started it, else starts the meter;
+  later ones charge the span since `metered_until`, at most
+  `VOICE_BEHAVIOR.callMeterMaxChargeSeconds` for one gap, never backwards, and
+  a span two turns race for once. It keeps exact milliseconds and charges
+  whole seconds of the running total. The row goes with its workspace or
+  agent; `voiceSessionEraser.ts` removes it with its erased session (every
+  meter of an erased workspace), and the agent's next session start clears out
+  a few meters idle past the gap cap (`pruneIdleCallMeters`).
   `voiceRecordingErasureRepository.ts` is the erasure backlog
   (`VoiceRecordingErasureBacklog`, migration `245_voice_recording_erasures.sql`):
   `voice_recording_erasures` (organization, workspace, vendor, sealed key) and
@@ -307,7 +345,9 @@ planner's tag for the turn's response language. The domain never imports an adap
 
 The completions route takes its credential check, turn budget and success
 record from the HTTP layer as a `CompletionsAdmission`, so the adapter does
-not know which credential admits a caller. It does import two generic HTTP
+not know which credential admits a caller (`app/http/routes/agentVoiceRoute.ts`
+admits a turn on the source budget, the agent's `agent-api` credential, and
+the workspace's voice budget, `agent.channel.voice.workspace`). It does import two generic HTTP
 helpers and the shared chat message limit from `app/http`
 (`consumeSseWithDisconnectCeiling`, `markHttpResponseFailed`,
 `CHAT_MESSAGE_MAX_LENGTH`), the same way `connectors/http` does.
@@ -315,6 +355,7 @@ helpers and the shared chat message limit from `app/http`
 ## Entry points
 
 - `public.ts` — `VoiceTurnPort`, `VoiceTurnService`, `VoiceSessionRepository`,
+  `VoiceCallMeter`, `VoiceCallMeterRepository`, `VoiceCallMeterStore`,
   `registerOpenAiCompletionsRoute`; `VoiceSessionStartPort`,
   `VoiceSessionStartResult`, `VoiceGreetingSource`, `VoiceSessionStartService`,
   `createElevenLabsSessionStarter`; the recording ports,
@@ -782,6 +823,14 @@ helpers and the shared chat message limit from `app/http`
   completion for it.
 - **Bridge lines are not stored.** A bridge is a channel-level utterance, like
   a typing indicator: it reaches the caller, never the conversation history.
+- **When the account may not spend the turn.** A usage refusal (from the
+  call's meter or chat's own reservation, recognised by its code alone)
+  before the turn spoke anything gets the agent's fallback line in the
+  answer's place and `continue`: the vendor's outcome vocabulary has no
+  ending, and the call's next turn is asked again. No line for the turn's
+  language, a turn a person owns, or an agent with voice off keeps the
+  failure, and the route answers with the error as before. The turn logs
+  `result: "refused"` at info.
 - **After the limit.** The policy speaks the fallback line, ends its events
   with `continue`, and hands the reply's drain to the service
   (`observer.drainingAfterLimit`), so the chat turn still finishes and is
@@ -1034,8 +1083,10 @@ helpers and the shared chat message limit from `app/http`
 
 ## Observability
 
-One log per turn with `agentId`, `vendor`, `transport`, `conversationId`,
-`result`, `durationMs` and `speechPieceCount`, `outcome` (the kind the runtime
+One log per turn with `workspaceId`, `agentId`, `vendor`, `transport`, `conversationId`,
+`result`, `durationMs` and `speechPieceCount`, `usageRefused` (with
+`usageRefusedResource` when true), `meteredSeconds` and `vendorCredential`
+when the call's meter charged the turn, `outcome` (the kind the runtime
 received), `handoffReason` (when the turn handed off) and
 `spokenOperatorReplies` (when it spoke a teammate's replies),
 `storedPartialReply: true` (when chat kept the heard part of its cut-off
@@ -1058,7 +1109,8 @@ agent nobody published), never its message; `Voice turn abandoned before it fini
 (`result: "abandoned"`) when the runtime tore the request down before the turn
 reached any end of its own, whatever else the turn reached; `Voice turn
 reached the turn limit` at warn when the limit fired on a turn that ended;
-else `Voice turn finished` at info (`completed`, `replayed`, `superseded` with
+`Voice turn refused by the account's usage limit` at info (`refused`: the
+caller heard the fallback line); else `Voice turn finished` at info (`completed`, `replayed`, `superseded` with
 `supersededAt`: `before_speech` or `after_speech`). Every turn line, whichever
 message it carries, has `event: "voice.turn"` (`VOICE_TURN_LOG_EVENT` in
 `domain.ts`) and `streamAbandoned`: true when the runtime closed the request
@@ -1132,7 +1184,10 @@ had no line, so nothing was spoken) and `voice_turn_limit_total`
 waiting). The service records `voice_turn_language_source_total` (`source`,
 the same values as `languageSource`) once per turn that runs with the lines
 it chose: not for a turn a person owns, which speaks neither line, nor for one
-a newer request overtook while it set up. It records `voice_turn_superseded_total` (`stage`:
+a newer request overtook while it set up. It records `voice_call_seconds_total`
+(`vendor_credential`: the seconds each charge metered) and
+`voice_turn_usage_refused_total` (`resource`: `monthly_voice_minutes`,
+`monthly_conversations`, `monthly_answers` or `other`). It records `voice_turn_superseded_total` (`stage`:
 `before_speech`, `after_speech`), `voice_turn_abandoned_total` (no labels;
 the turns whose line says `streamAbandoned: true`),
 `voice_turn_replayed_total`,
@@ -1203,7 +1258,10 @@ secret id or a URL.
 
 - `cd backend && pnpm exec vitest run tests/unit/voice-channel-*.test.ts` (the
   policy tests use fake timers; `voice-channel-composition-notes` covers the
-  mark-then-audit order of the notes)
+  mark-then-audit order of the notes; `voice-channel-call-meter` and
+  `voice-channel-turn-metering` cover the meter and a refused turn)
+- `cd backend && pnpm exec vitest run tests/integration/voice-call-meter-repository.integration.test.ts`
+  (the meter's upsert: start, cap, races, credential)
 - `cd backend && pnpm exec vitest run tests/unit/conversation-turn-registry.test.ts tests/unit/chat-service-routine-reply-streaming.test.ts`
   (the chat side of `latest_input_wins`: cancelling after emission, and the
   replaced turn's user message; and the `handoff` report on a streamed

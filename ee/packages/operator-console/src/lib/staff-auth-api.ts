@@ -59,7 +59,7 @@ export interface AccountUsageSummary {
     limit: number;
     /** Remaining prepaid top-up conversations from grants made in the last 12 months. */
     credits: number;
-    byKind: Record<"conversation" | "copilot" | "test_run" | "pulse_report" | "page_read", number>;
+    byKind: Record<"conversation" | "copilot" | "test_run" | "pulse_report" | "page_read" | "voice_minute", number>;
   } | null;
 }
 

@@ -31,7 +31,7 @@ test('plan card under 80% usage shows the plan, actions, and no banner', async (
         capacity: 1000,
         grace: { limit: 100, borrowed: 0 },
         level: 'ok',
-        byKind: { conversation: 380, copilot: 15, test_run: 5, pulse_report: 0, page_read: 0 },
+        byKind: { conversation: 380, copilot: 15, test_run: 5, pulse_report: 0, page_read: 0, voice_minute: 0 },
       },
     },
     billingSummary: baseBillingSummary(),
@@ -66,7 +66,7 @@ test('plan card at 80-99% usage shows a banner naming the largest kind, no butto
         capacity: 1000,
         grace: { limit: 100, borrowed: 0 },
         level: 'nearing_limit',
-        byKind: { conversation: 300, copilot: 50, test_run: 500, pulse_report: 0, page_read: 0 },
+        byKind: { conversation: 300, copilot: 50, test_run: 500, pulse_report: 0, page_read: 0, voice_minute: 0 },
       },
     },
     billingSummary: baseBillingSummary(),
@@ -99,7 +99,7 @@ test('plan card at 100% usage shows a banner naming the grace allowance, carryin
         capacity: 1000,
         grace: { limit: 100, borrowed: 0 },
         level: 'limit_reached',
-        byKind: { conversation: 900, copilot: 50, test_run: 50, pulse_report: 0, page_read: 0 },
+        byKind: { conversation: 900, copilot: 50, test_run: 50, pulse_report: 0, page_read: 0, voice_minute: 0 },
       },
     },
     billingSummary: baseBillingSummary(),
@@ -130,7 +130,7 @@ test('plan card with grace exhausted shows a banner naming the reset date, carry
         capacity: 1100,
         grace: { limit: 100, borrowed: 100 },
         level: 'grace_exhausted',
-        byKind: { conversation: 1000, copilot: 50, test_run: 50, pulse_report: 0, page_read: 0 },
+        byKind: { conversation: 1000, copilot: 50, test_run: 50, pulse_report: 0, page_read: 0, voice_minute: 0 },
       },
     },
     billingSummary: baseBillingSummary(),
@@ -380,4 +380,24 @@ test('shows the disabled-after-failure line when auto top-up was turned off by a
   const planCard = page.getByTestId('plan-card')
   await expect(planCard.getByText(/Turned off after a payment failed on/)).toBeVisible()
   await expect(planCard.getByRole('switch', { name: 'Auto top-up' })).not.toBeChecked()
+})
+
+test("an operator sees this month's voice minutes, and no voice calls row while Radioso paid for none", async ({ page }) => {
+  await seedDashboardStorage(page)
+  await installDashboardApiMocks(page, {
+    accountUsageSummary: {
+      ...baseAccountUsageSummary(),
+      // 12 minutes 34 seconds of calls, all on the workspace's own voice key.
+      monthlyVoice: { periodStart: '2026-04-01', resetAt: '2026-05-01T00:00:00.000Z', seconds: 754, platformSeconds: 0 },
+    },
+    billingSummary: baseBillingSummary(),
+    planCatalog: basePlanCatalog(),
+  })
+
+  await page.goto(`/w/${workspaceKey}/usage`)
+
+  const voiceMinutes = page.locator('[data-slot="card"]', { has: page.getByText('Voice minutes', { exact: true }) })
+  await expect(voiceMinutes).toContainText('13')
+  await expect(voiceMinutes).toContainText('Call minutes this month.')
+  await expect(page.getByTestId('plan-card').getByText("Voice calls on Radioso's account")).toHaveCount(0)
 })

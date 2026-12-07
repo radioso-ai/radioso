@@ -1,6 +1,7 @@
 import type { RequestHandler, Response } from "express";
 
 import type { AgentConversePrincipal } from "../../../modules/settings/contracts/agentConverseSession.js";
+import type { VoiceRuntimeCredentialCheck } from "../../../modules/voiceChannel/public.js";
 import type { Env } from "../../config/env.js";
 import {
   createRateLimitBatchMiddleware,
@@ -57,6 +58,22 @@ const identityForAudience = (res: Response, audience: AgentChannelAudience): Cha
   return { callerKey, workspaceId: principal.workspaceId, agentId: principal.agentId };
 };
 
+/** The caller's own turn budget, and the workspace's agent chat budget every caller also spends. */
+const chatPolicies = (env: AgentChannelRateLimiterDependencies["env"], identity: ChannelCallerIdentity) => [
+  {
+    scope: "agent.channel.chat.grant",
+    subjectKey: identity.callerKey,
+    limit: env.AGENT_CHANNEL_CHAT_GRANT_RATE_LIMIT_MAX_ATTEMPTS,
+    windowMs: env.AGENT_CHANNEL_CHAT_RATE_LIMIT_WINDOW_MS,
+  },
+  {
+    scope: "agent.channel.chat.workspace",
+    subjectKey: `workspace:${identity.workspaceId}:global`,
+    limit: env.AGENT_CHANNEL_CHAT_WORKSPACE_RATE_LIMIT_MAX_ATTEMPTS,
+    windowMs: env.AGENT_CHANNEL_CHAT_RATE_LIMIT_WINDOW_MS,
+  },
+];
+
 /**
  * Shared durable budget for costly agent turns. A credential may have its own
  * budget, but all credentials in a workspace also spend the workspace budget.
@@ -70,21 +87,7 @@ export const agentChannelChatRateLimiters = (
     auditService: dependencies.auditService,
     resolvePolicies: (_req, res) => {
       const identity = identityForAudience(res, audience);
-      if (!identity) return [];
-      return [
-        {
-          scope: "agent.channel.chat.grant",
-          subjectKey: identity.callerKey,
-          limit: dependencies.env.AGENT_CHANNEL_CHAT_GRANT_RATE_LIMIT_MAX_ATTEMPTS,
-          windowMs: dependencies.env.AGENT_CHANNEL_CHAT_RATE_LIMIT_WINDOW_MS,
-        },
-        {
-          scope: "agent.channel.chat.workspace",
-          subjectKey: `workspace:${identity.workspaceId}:global`,
-          limit: dependencies.env.AGENT_CHANNEL_CHAT_WORKSPACE_RATE_LIMIT_MAX_ATTEMPTS,
-          windowMs: dependencies.env.AGENT_CHANNEL_CHAT_RATE_LIMIT_WINDOW_MS,
-        },
-      ];
+      return identity ? chatPolicies(dependencies.env, identity) : [];
     },
     resolveAuditContext: (_req, res) => {
       const identity = identityForAudience(res, audience);
@@ -92,6 +95,43 @@ export const agentChannelChatRateLimiters = (
         workspaceId: identity.workspaceId,
         metadata: { audience, agentId: identity.agentId },
       } : {};
+    },
+  }),
+];
+
+/**
+ * The voice door's turn budget. Every concurrent call of an agent's maintained vendor agent runs on
+ * the one credential Radioso minted for it, so a per-credential budget would let a few calls starve
+ * the rest: that credential's turns spend the workspace's voice budget alone, sized like its agent
+ * chat budget and kept apart from it, so REST agent traffic and calls never starve each other. Any
+ * other credential (a runtime set up outside Radioso, any agent-api caller) spends what it spends on
+ * agent chat: its own budget and the workspace's.
+ */
+export const agentChannelVoiceRateLimiters = (
+  dependencies: AgentChannelRateLimiterDependencies,
+  runtimeCredentials: VoiceRuntimeCredentialCheck,
+): RequestHandler[] => [
+  createRateLimitBatchMiddleware({
+    service: dependencies.abuseControlService,
+    auditService: dependencies.auditService,
+    resolvePolicies: async (_req, res) => {
+      const identity = identityForAudience(res, "rest");
+      const grant = res.locals.agentChannelGrant as { id?: string } | undefined;
+      if (!identity || !grant?.id) return [];
+      const isRuntime = await runtimeCredentials.isRuntimeCredential({ workspaceId: identity.workspaceId, agentId: identity.agentId, credentialId: grant.id });
+      return isRuntime
+        ? [{
+            scope: "agent.channel.voice.workspace",
+            subjectKey: `workspace:${identity.workspaceId}:voice`,
+            limit: dependencies.env.AGENT_CHANNEL_CHAT_WORKSPACE_RATE_LIMIT_MAX_ATTEMPTS,
+            windowMs: dependencies.env.AGENT_CHANNEL_CHAT_RATE_LIMIT_WINDOW_MS,
+          }]
+        : chatPolicies(dependencies.env, identity);
+    },
+    // The refusal's scopes name which budget it was.
+    resolveAuditContext: (_req, res) => {
+      const identity = identityForAudience(res, "rest");
+      return identity ? { workspaceId: identity.workspaceId, metadata: { audience: "voice", agentId: identity.agentId } } : {};
     },
   }),
 ];

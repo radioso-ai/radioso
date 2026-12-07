@@ -351,6 +351,7 @@ const sampleUsageSummary: AccountUsageSummary = {
     limit: 1_000_000,
   },
 monthlyConversations: null,
+  monthlyVoice: { periodStart: "2026-06-01", resetAt: "2026-07-01T00:00:00.000Z", seconds: 0, platformSeconds: 0 },
 };
 
 const sampleProfiles: UsageLimitProfile[] = [

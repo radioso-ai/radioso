@@ -1,3 +1,5 @@
+import type { VoiceVendorCredential } from "./voiceVendor.js";
+
 export interface UsageLimitReservation {
   commit(): Promise<void>;
   release(): Promise<void>;
@@ -33,7 +35,8 @@ export type AnswerUsageKind =
   | "copilot_turn" // Ray turn or Ray probe
   | "test_run" // dashboard test chat, workbench replay, eval replay, test execution
   | "pulse_report" // Audience Pulse report
-  | "page_read"; // a PDF page a model read during document processing
+  | "page_read" // a PDF page a model read during document processing
+  | "voice_call_turn"; // a reply in a call on Radioso's voice account; the call's minutes price it
 
 export interface IndexedStorageReservationInput {
   accountId?: string | null;
@@ -49,6 +52,19 @@ export interface MonthlyIndexedContentReservationInput {
   contentSizeBytes: number;
   sourceKind?: string;
   externalDocumentId?: string | null;
+}
+
+/**
+ * Seconds of a voice call Radioso measured, for the account the workspace belongs to. A call on the
+ * workspace's own vendor key is recorded and never refused; one on Radioso's vendor account spends
+ * the plan's allowance at the voice minute's price, and is refused when that is out.
+ */
+export interface VoiceTimeRecordInput {
+  accountId?: string | null;
+  workspaceId: string;
+  /** Call time since the call was last charged, in whole seconds. */
+  seconds: number;
+  vendorCredential: VoiceVendorCredential;
 }
 
 export interface UsageLimitPolicy {
@@ -96,6 +112,12 @@ export interface UsageLimitPolicy {
   }): Promise<UsageLimitReservation>;
   reserveIndexedStorage(input: IndexedStorageReservationInput): Promise<UsageLimitReservation>;
   reserveMonthlyIndexedContent(input: MonthlyIndexedContentReservationInput): Promise<UsageLimitReservation>;
+  /**
+   * Records the call's seconds, and their price on a call Radioso pays the vendor for, as one write:
+   * nothing to commit or release. Rejects with a usage refusal ({@link isUsageLimitExceededError})
+   * when the account cannot pay, having recorded nothing.
+   */
+  recordVoiceTime(input: VoiceTimeRecordInput): Promise<void>;
 }
 
 export const DEFAULT_NOTIFICATION_EMAIL_DAILY_LIMIT = 100;
@@ -127,6 +149,29 @@ export const isUsageLimitExceededError = (
       (error as { code?: unknown }).code === USAGE_LIMIT_EXCEEDED_CODE,
   );
 
+/**
+ * The allowances a usage refusal can name (its `details.resource`): the vocabulary a policy (EE)
+ * refuses in, read here so OSS code can tell them apart without depending on the policy.
+ */
+const USAGE_LIMIT_RESOURCES = [
+  "monthly_answers",
+  "monthly_conversations",
+  "stored_documents",
+  "stored_indexed_bytes",
+  "monthly_indexed_bytes",
+  "monthly_voice_minutes",
+] as const;
+
+export type UsageLimitResource = (typeof USAGE_LIMIT_RESOURCES)[number];
+
+/** The allowance a usage refusal names; null for any other error, or an allowance outside the vocabulary. */
+export const usageLimitResourceOf = (refusal: unknown): UsageLimitResource | null => {
+  if (!isUsageLimitExceededError(refusal)) return null;
+  const details = "details" in refusal ? (refusal as { details?: unknown }).details : null;
+  const resource = details && typeof details === "object" && "resource" in details ? (details as { resource?: unknown }).resource : null;
+  return USAGE_LIMIT_RESOURCES.find((known) => known === resource) ?? null;
+};
+
 const noopReservation: UsageLimitReservation = {
   async commit() {},
   async release() {},
@@ -157,6 +202,8 @@ export class NoopUsageLimitPolicy implements UsageLimitPolicy {
   async reserveMonthlyIndexedContent(_input: MonthlyIndexedContentReservationInput): Promise<UsageLimitReservation> {
     return noopReservation;
   }
+
+  async recordVoiceTime(_input: VoiceTimeRecordInput): Promise<void> {}
 }
 
 /** OSS default for {@link DocumentCapacityReadPort}: unbounded, until a module (EE) registers a metered reader. */

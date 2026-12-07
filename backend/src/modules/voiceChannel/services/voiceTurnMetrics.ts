@@ -1,3 +1,5 @@
+import { usageLimitResourceOf, type UsageLimitResource } from "../../../shared/domain/usageLimitPolicy.js";
+import type { VoiceVendorCredential } from "../../../shared/domain/voiceVendor.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { VoiceBridgeStyle } from "../../agents/public.js";
 import type { ChatTurnHandoffReason } from "../../chat/contracts/index.js";
@@ -127,5 +129,45 @@ export const recordVoiceTurnOutcome = (
   metrics?.incrementCounter("voice_turn_outcome_total", {
     help: "Voice turns by the outcome the runtime received; handoff_reason says why the turn handed the conversation to a person, none when it did not",
     labels: { kind, handoff_reason: handoffReason ?? "none" },
+  });
+};
+
+/** Seconds of calls Radioso metered at their caller turns, by whose vendor account the calls run on. */
+export const recordVoiceCallSeconds = (
+  metrics: VoiceTurnMetricsSink | null | undefined,
+  seconds: number,
+  vendorCredential: VoiceVendorCredential,
+): void => {
+  metrics?.incrementCounter("voice_call_seconds_total", {
+    help: "Seconds of voice calls the account recorded at their caller turns, by vendor credential: the workspace's own key or Radioso's account",
+    labels: { vendor_credential: vendorCredential },
+    value: seconds,
+  });
+};
+
+/** Where a turn's charge failed: reading the call's meter, the account's ledger, or the time it may take. */
+export type VoiceCallMeterFailureStage = "advance" | "record" | "timeout";
+
+export const recordVoiceCallMeterFailed = (
+  metrics: VoiceTurnMetricsSink | null | undefined,
+  stage: VoiceCallMeterFailureStage,
+  vendorCredential: VoiceVendorCredential | "unknown",
+): void => {
+  metrics?.incrementCounter("voice_call_meter_failed_total", {
+    help: "Caller turns that ran without their call time recorded, by the stage that failed and the call's vendor credential (unknown before the meter was read)",
+    labels: { stage, vendor_credential: vendorCredential },
+  });
+};
+
+/** The allowance a usage refusal names, as a closed label; any other is `other`. */
+export type VoiceUsageRefusedResource = UsageLimitResource | "other";
+
+/** Reads the allowance off a usage refusal through the usage port's own reader: the policy that throws it is not this module's. */
+export const refusedResourceOf = (refusal: unknown): VoiceUsageRefusedResource => usageLimitResourceOf(refusal) ?? "other";
+
+export const recordVoiceTurnUsageRefused = (metrics: VoiceTurnMetricsSink | null | undefined, resource: VoiceUsageRefusedResource): void => {
+  metrics?.incrementCounter("voice_turn_usage_refused_total", {
+    help: "Voice turns the account's usage limit refused, by the allowance that refused them; the caller hears the agent's fallback line when it has one",
+    labels: { resource },
   });
 };

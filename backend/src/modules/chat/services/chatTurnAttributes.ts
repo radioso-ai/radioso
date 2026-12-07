@@ -1,13 +1,15 @@
 import type { AnswerUsageKind } from "../../../shared/domain/usageLimitPolicy.js";
+import type { ChatDeclaredAnswerUsage } from "../types/assistantApi.js";
 import { WORKBENCH_TEST_SOURCE_CHANNELS } from "../../../shared/domain/conversationSource.js";
 import type { TurnExecutionMode } from "../../../shared/domain/turnExecutionMode.js";
 
 /** Operator-driven workbench/test-chat traffic metering as a cheaper `test_run`; every
- *  other channel is a real customer conversation reply. */
-export const chatAnswerUsageKind = (sourceChannel?: string | null): AnswerUsageKind =>
-  sourceChannel != null && (WORKBENCH_TEST_SOURCE_CHANNELS as readonly string[]).includes(sourceChannel)
+ *  other channel is a real customer conversation reply, unless the channel declares its own
+ *  price for the answer (`declared`: a voice call on Radioso's vendor account, whose minutes pay). */
+export const chatAnswerUsageKind = (sourceChannel?: string | null, declared?: ChatDeclaredAnswerUsage): AnswerUsageKind =>
+  declared ?? (sourceChannel != null && (WORKBENCH_TEST_SOURCE_CHANNELS as readonly string[]).includes(sourceChannel)
     ? "test_run"
-    : "conversation_reply";
+    : "conversation_reply");
 
 export const chatTurnTraceAttributes = (input: {
   accountId?: string;

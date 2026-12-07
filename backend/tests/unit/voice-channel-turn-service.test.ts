@@ -409,6 +409,7 @@ describe("VoiceTurnService", () => {
     const [fields] = logger.info.mock.calls[0];
     expect(fields).toEqual({
       event: "voice.turn",
+      workspaceId,
       agentId,
       vendor: "elevenlabs",
       transport: "web",
@@ -418,6 +419,7 @@ describe("VoiceTurnService", () => {
       streamAbandoned: false,
       speechPieceCount: 2,
       outcome: "continue",
+      usageRefused: false,
     });
     expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/open|nine/u);
   });
@@ -1045,7 +1047,8 @@ describe("VoiceTurnService", () => {
       expect(logger.warn).toHaveBeenCalledWith(
         { agentId, vendor: "elevenlabs", transport: "web", conversationId, result: "completed", durationMs: 11_000,
           speechPieceCount: 1, outcome: "continue", bridged: true, turnLimitReached: true, fallbackSpoken: false,
-          firstSpeechMs: 11_000, turnLanguage: "en", languageSource: "builtin_default", event: "voice.turn", streamAbandoned: false },
+          firstSpeechMs: 11_000, turnLanguage: "en", languageSource: "builtin_default", event: "voice.turn", streamAbandoned: false,
+          workspaceId, usageRefused: false },
         "Voice turn reached the turn limit",
       );
     });
@@ -1408,6 +1411,7 @@ describe("VoiceTurnService", () => {
       expect(superseded[0]?.[0]).toEqual({
         event: "voice.turn", agentId, vendor: "elevenlabs", transport: "web", conversationId, result: "superseded",
         supersededAt: "before_speech", durationMs: 150, streamAbandoned: false, speechPieceCount: 0, outcome: "continue",
+        workspaceId, usageRefused: false,
       });
     });
 

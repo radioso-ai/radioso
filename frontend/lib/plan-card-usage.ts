@@ -4,7 +4,7 @@
 
 import type { PlanUsageLevel } from './api-types'
 
-export type PlanUsageKind = 'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read' | 'voice_minute'
+type PlanUsageKind = 'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read' | 'voice_minute'
 
 /** A tone for a compact meter display. */
 export type PlanUsageTone = 'ok' | 'warning' | 'destructive'

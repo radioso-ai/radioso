@@ -341,18 +341,24 @@ describe("operator console Workspace sign-in", () => {
       }), expect.any(String));
     });
 
-    it("does not tell staff their account was refused when a step of ours broke", async () => {
+    it("does not tell staff their account was refused when a step of ours broke, nor log what it was given", async () => {
       useWorkspaceSignIn();
       const { app, users, logger } = await createApp();
-      vi.spyOn(users, "findByEmail").mockRejectedValue(new Error("database unavailable"));
+      // A database error's `detail` repeats the values in the statement.
+      const databaseError = Object.assign(new Error("database unavailable"), {
+        code: "57P01",
+        detail: `Key (email)=(owner@${WORKSPACE_DOMAIN})`,
+      });
+      vi.spyOn(users, "findByEmail").mockRejectedValue(databaseError);
 
       const callback = await completeGoogleSignIn(app);
 
       expect(callback.headers.location).toBe(FAILURE_REDIRECT);
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ event: "staff_console.google_sign_in_error" }),
+        expect.objectContaining({ event: "staff_console.google_sign_in_error", errorName: "Error", errorCode: "57P01" }),
         expect.any(String),
       );
+      expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(`@${WORKSPACE_DOMAIN}`);
     });
 
     it.each([
@@ -385,6 +391,82 @@ describe("operator console Workspace sign-in", () => {
       expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
         metadata: { method: "google", reason: "provider_error" },
       }));
+    });
+  });
+
+  describe("when a sign-in cannot be recorded", () => {
+    const callbackPath = `${MOUNT}/auth/google/callback`;
+    // Each way the callback can end: [label, Google's answer, how the browser arrives, where it lands].
+    const callbackExits: Array<[string, () => typeof fetch, (app: express.Express) => Promise<request.Response>, string]> = [
+      [
+        "a cancelled consent screen",
+        () => googleAnswering(workspaceIdentity),
+        (app) => request(app).get(callbackPath).query({ error: "access_denied" }).expect(302),
+        FAILURE_REDIRECT,
+      ],
+      [
+        "a callback from another browser",
+        () => googleAnswering(workspaceIdentity),
+        (app) => request(app)
+          .get(callbackPath)
+          .query({ code: "authorization-code", state: "other-state" })
+          .set("Cookie", "radioso_staff_google_state=this-state")
+          .expect(302),
+        FAILURE_REDIRECT,
+      ],
+      ["a failed exchange with Google", () => googleAnswering(workspaceIdentity, 500), completeGoogleSignIn, FAILURE_REDIRECT],
+      ["a refused account", () => googleAnswering({ ...workspaceIdentity, hd: undefined }), completeGoogleSignIn, REFUSED_REDIRECT],
+      ["a staff member Google vouches for", () => googleAnswering(workspaceIdentity), completeGoogleSignIn, "/operator/organizations"],
+    ];
+
+    it.each(callbackExits)("lands %s where it would have, when the audit write fails", async (_label, google, arrive, landing) => {
+      useWorkspaceSignIn();
+      const { app, auditRecord } = await createApp({ fetchImpl: google() });
+      auditRecord.mockRejectedValue(new Error("audit store unavailable"));
+
+      const callback = await arrive(app);
+
+      expect(callback.headers.location).toBe(landing);
+    });
+
+    it.each(callbackExits)("sends %s back to sign in, with no session, when its sign-in line cannot be written", async (_label, google, arrive) => {
+      useWorkspaceSignIn();
+      const { app, logger } = await createApp({ fetchImpl: google() });
+      const refuseSignInLines = (entry: unknown) => {
+        if ((entry as { event?: string }).event === "staff_console.sign_in") {
+          throw new Error("log transport closed");
+        }
+      };
+      logger.warn.mockImplementation(refuseSignInLines);
+      logger.info.mockImplementation(refuseSignInLines);
+
+      const callback = await arrive(app);
+
+      expect(callback.headers.location).toBe(FAILURE_REDIRECT);
+      expect(sessionCookieOf(callback)).toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ event: "staff_console.google_sign_in_error" }),
+        expect.any(String),
+      );
+      const logged = JSON.stringify([...logger.warn.mock.calls, ...logger.info.mock.calls]);
+      for (const secret of [`@${WORKSPACE_DOMAIN}`, GOOGLE_SUBJECT, "authorization-code", "google-access-token"]) {
+        expect(logged).not.toContain(secret);
+      }
+    });
+
+    it.each(callbackExits)("still sends %s back to sign in when no log line can be written at all", async (_label, google, arrive) => {
+      useWorkspaceSignIn();
+      const { app, logger } = await createApp({ fetchImpl: google() });
+      const refuseEveryLine = () => {
+        throw new Error("log transport closed");
+      };
+      logger.warn.mockImplementation(refuseEveryLine);
+      logger.info.mockImplementation(refuseEveryLine);
+
+      const callback = await arrive(app);
+
+      expect(callback.headers.location).toBe(FAILURE_REDIRECT);
+      expect(sessionCookieOf(callback)).toBeUndefined();
     });
   });
 

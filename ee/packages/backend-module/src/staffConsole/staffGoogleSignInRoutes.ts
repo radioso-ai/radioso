@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { Router, type ErrorRequestHandler, type RequestHandler, type Response } from "express";
+import { Router, type ErrorRequestHandler, type Request, type RequestHandler, type Response } from "express";
 
 import {
   GoogleOAuthError,
@@ -17,6 +17,7 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 const SIGNED_IN_REDIRECT = "/operator/organizations";
 const ACCOUNT_REFUSED_REDIRECT = "/operator/login?error=google_account_refused";
 const SIGN_IN_FAILED_REDIRECT = "/operator/login?error=google_sign_in_failed";
+const SIGN_IN_ERROR_LOG_EVENT = "staff_console.google_sign_in_error";
 
 interface StaffGoogleSignInRouterOptions {
   /** Null when Workspace sign-in is off or incomplete: both routes then answer 404. */
@@ -55,23 +56,22 @@ export const createStaffGoogleSignInRouter = (options: StaffGoogleSignInRouterOp
     }));
   });
 
-  router.get("/callback", requireConfigured, options.createEntryRateLimit("ee.staff_console.google.callback"), async (req, res) => {
+  /** Where the browser goes next. A step that throws instead lands on the sign-in page by `redirectOnError`. */
+  const completeCallback = async (req: Request, res: Response): Promise<string> => {
     const expectedState: unknown = req.cookies?.[STATE_COOKIE];
     res.clearCookie(STATE_COOKIE, stateCookieOptions);
 
-    const refuse = async (reason: "provider_error" | "invalid_state" | "oauth_exchange_failed"): Promise<void> => {
+    const refuse = async (reason: "provider_error" | "invalid_state" | "oauth_exchange_failed"): Promise<string> => {
       await events.signIn({ method: "google", outcome: "failure", reason });
-      res.redirect(SIGN_IN_FAILED_REDIRECT);
+      return SIGN_IN_FAILED_REDIRECT;
     };
 
     const { code, state, error } = req.query;
     if (typeof error === "string" && error.length > 0) {
-      await refuse("provider_error");
-      return;
+      return refuse("provider_error");
     }
     if (typeof code !== "string" || typeof state !== "string" || typeof expectedState !== "string" || expectedState !== state) {
-      await refuse("invalid_state");
-      return;
+      return refuse("invalid_state");
     }
 
     let identity: Awaited<ReturnType<typeof resolveGoogleIdentity>>;
@@ -80,44 +80,71 @@ export const createStaffGoogleSignInRouter = (options: StaffGoogleSignInRouterOp
     } catch (caught) {
       options.logger.warn?.(
         {
-          event: "staff_console.google_sign_in_error",
+          event: SIGN_IN_ERROR_LOG_EVENT,
           step: "exchange",
           code: caught instanceof GoogleOAuthError ? caught.code : "unexpected",
         },
         "Staff Google sign-in could not complete the exchange with Google",
       );
-      await refuse("oauth_exchange_failed");
-      return;
+      return refuse("oauth_exchange_failed");
     }
 
+    let session: StaffAuthResult;
     try {
-      options.setSessionCookie(res, await authService.loginWithGoogle(identity, workspaceDomain!));
-      res.redirect(SIGNED_IN_REDIRECT);
+      session = await authService.loginWithGoogle(identity, workspaceDomain!);
     } catch (caught) {
       // `loginWithGoogle` records its own refusals, and those are an answer about this account.
-      // Anything else is a broken step, and this is the only place that error exists.
+      // Anything else is a broken step, which `redirectOnError` reports.
       if (caught instanceof HttpError) {
-        res.redirect(ACCOUNT_REFUSED_REDIRECT);
-        return;
+        return ACCOUNT_REFUSED_REDIRECT;
       }
-      options.logger.warn?.(
-        { event: "staff_console.google_sign_in_error", step: "sign_in", err: caught },
-        "Staff Google sign-in did not complete",
-      );
-      res.redirect(SIGN_IN_FAILED_REDIRECT);
+      throw caught;
+    }
+    options.setSessionCookie(res, session);
+    return SIGNED_IN_REDIRECT;
+  };
+
+  router.get("/callback", requireConfigured, options.createEntryRateLimit("ee.staff_console.google.callback"), async (req, res, next) => {
+    try {
+      res.redirect(await completeCallback(req, res));
+    } catch (caught) {
+      next(caught);
     }
   });
 
-  // Both routes are browser navigations, so a limit's answer has to land where a person can act on it.
-  const redirectWhenThrottled: ErrorRequestHandler = (error, _req, res, next) => {
-    const { statusCode } = error as { statusCode?: number };
-    if (statusCode === 429 || statusCode === 503) {
-      res.redirect(SIGN_IN_FAILED_REDIRECT);
+  /** Names the failure's class, never the error itself: a database error's `detail` repeats the values it was given. */
+  const reportBrokenStep = (route: string, caught: unknown): void => {
+    const errorCode = (caught as { code?: unknown } | null)?.code;
+    try {
+      options.logger.warn?.(
+        {
+          event: SIGN_IN_ERROR_LOG_EVENT,
+          route,
+          errorName: caught instanceof Error ? caught.name : typeof caught,
+          ...(typeof errorCode === "string" ? { errorCode } : {}),
+        },
+        "Staff Google sign-in did not complete",
+      );
+    } catch {
+      // A logger that cannot write must not keep the browser from its redirect.
+    }
+  };
+
+  // Both routes are browser navigations, so whatever stops one has to land where a person can act
+  // on it. A limit's answer is expected; anything else is a broken step worth a line. With sign-in
+  // off, the routes do not exist and their 404 stays an API answer.
+  const redirectOnError: ErrorRequestHandler = (error, req, res, next) => {
+    if (!oauth || !workspaceDomain) {
+      next(error);
       return;
     }
-    next(error);
+    const { statusCode } = error as { statusCode?: number };
+    if (statusCode !== 429 && statusCode !== 503) {
+      reportBrokenStep(req.path, error);
+    }
+    res.redirect(SIGN_IN_FAILED_REDIRECT);
   };
-  router.use(redirectWhenThrottled);
+  router.use(redirectOnError);
 
   return router;
 };

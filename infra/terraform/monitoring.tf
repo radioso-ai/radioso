@@ -470,6 +470,9 @@ resource "google_logging_metric" "staff_sign_in_failures" {
     "resource.type=\"cloud_run_revision\"",
     "resource.labels.service_name=\"${local.resource_name_prefix}-backend\"",
     "jsonPayload.event=\"staff_console.sign_in\" AND jsonPayload.outcome=\"failure\"",
+    # Any Google account, inside the Workspace or not, can produce these: the round trip's own
+    # failures, and the two checks made before the domain is known to match.
+    "NOT jsonPayload.reason=(\"provider_error\" OR \"invalid_state\" OR \"oauth_exchange_failed\" OR \"email_unverified\" OR \"wrong_workspace\")",
   ])
 
   metric_descriptor {

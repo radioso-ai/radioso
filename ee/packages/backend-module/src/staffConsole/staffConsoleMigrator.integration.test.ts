@@ -77,6 +77,7 @@ describeIfDatabase("staff console migrator", () => {
       expect.objectContaining({ table_name: "ee_staff_users", column_name: "id" }),
       expect.objectContaining({ table_name: "ee_staff_users", column_name: "email" }),
       expect.objectContaining({ table_name: "ee_staff_users", column_name: "password_hash" }),
+      expect.objectContaining({ table_name: "ee_staff_users", column_name: "google_subject" }),
       expect.objectContaining({ table_name: "ee_staff_users", column_name: "role" }),
       expect.objectContaining({ table_name: "ee_staff_sessions", column_name: "session_token_hash" }),
       expect.objectContaining({ table_name: "ee_staff_sessions", column_name: "staff_id" }),
@@ -97,6 +98,10 @@ describeIfDatabase("staff console migrator", () => {
       expect.objectContaining({ indexname: "idx_ee_staff_sessions_staff_id" }),
       expect.objectContaining({ indexname: "idx_ee_staff_sessions_token_hash_unique" }),
       expect.objectContaining({ indexname: "idx_ee_staff_users_email_lower_unique" }),
+      expect.objectContaining({
+        indexname: "idx_ee_staff_users_google_subject_unique",
+        indexdef: expect.stringMatching(/^CREATE UNIQUE INDEX .* \(google_subject\) WHERE \(google_subject IS NOT NULL\)$/),
+      }),
     ]));
   });
 });

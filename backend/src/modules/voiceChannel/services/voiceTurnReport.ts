@@ -7,6 +7,7 @@ import {
   recordVoiceTurnLanguage,
   recordVoiceTurnOutcome,
   recordVoiceTurnSuperseded,
+  recordVoiceTurnUsageRefused,
   type VoiceTurnMetricsSink,
 } from "./voiceTurnMetrics.js";
 import { chatTurnOf, languageFields, type VoiceTurnRecord } from "./voiceTurnRecord.js";
@@ -68,6 +69,9 @@ export const logVoiceTurn = (
   if (request.streamAbandoned) {
     recordVoiceTurnAbandoned(metrics);
   }
+  if (record.usageRefusal) {
+    recordVoiceTurnUsageRefused(metrics, record.usageRefusal);
+  }
   // A turn that switched the call's language counts neither its outcome nor its lines' language
   // here: the follow-up that speaks its answer counts the lines' language, and the switched
   // reply's outcome is counted once as it ends. A follow-up that found no switched turn counts
@@ -88,6 +92,7 @@ export const logVoiceTurn = (
   // this event and the line's fields.
   const fields = {
     event: VOICE_TURN_LOG_EVENT,
+    workspaceId: input.session.workspaceId,
     agentId: input.session.agentId,
     vendor: input.session.vendor,
     transport: input.transport,
@@ -106,11 +111,17 @@ export const logVoiceTurn = (
     ...(record.policy ? { ...record.policy, firstSpeechMs: firstSpeechMsOf(record) } : {}),
     ...languageFields(record.language, input),
     ...(record.languageSwitch ? { languageSwitch: record.languageSwitch } : {}),
+    ...(record.charge ? { meteredSeconds: record.charge.seconds, vendorCredential: record.charge.vendorCredential } : {}),
+    usageRefused: record.usageRefusal !== undefined,
+    ...(record.usageRefusal ? { usageRefusedResource: record.usageRefusal } : {}),
   };
   if (failedWithSwitchedTurn) {
     logger.info(fields, "Voice language switch follow-up ended with its switched turn's failure");
   } else if (record.result === "failed") {
     logger.warn({ ...fields, ...failureFieldsOf(failure) }, "Voice turn failed");
+  } else if (record.result === "refused") {
+    // An expected end while the account is out of its allowance: the caller heard the fallback line.
+    logger.info(fields, "Voice turn refused by the account's usage limit");
   } else if (record.result === "abandoned") {
     // The runtime gave up on the request before the turn reached its outcome, whatever else the
     // turn reached: the caller heard no end to it.

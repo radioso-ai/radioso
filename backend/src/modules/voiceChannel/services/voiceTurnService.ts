@@ -12,9 +12,12 @@ import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import { VOICE_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { VOICE_SOURCE_CHANNEL } from "../../../shared/domain/conversationSource.js";
+import { isUsageLimitExceededError } from "../../../shared/domain/usageLimitPolicy.js";
 import {
   VOICE_REPLY_INTERRUPTED_EVENT,
   VoiceTurnIncompleteError,
+  type VoiceCallCharge,
+  type VoiceCallMeterPort,
   type VoiceChannelContext,
   type VoiceSessionRef,
   type VoiceSessionStartLookup,
@@ -29,6 +32,7 @@ import {
   recordVoiceReplyInterrupted,
   recordVoiceTurnLimit,
   recordVoiceTurnReplayed,
+  refusedResourceOf,
   type VoiceTurnMetricsSink,
 } from "./voiceTurnMetrics.js";
 import { logVoiceTurn, turnFactsOf } from "./voiceTurnReport.js";
@@ -114,6 +118,8 @@ export interface VoiceChatTurnRequest {
   userExpectedLocale?: string;
   /** On a turn that may switch the call's language: the stream reports the language the turn answers in before the answer. */
   reportResponseLanguage?: true;
+  /** On a call on Radioso's vendor account: the call's minutes price the answer, so chat does not. */
+  answerUsage?: VoiceCallCharge["answerUsage"];
   signal: AbortSignal;
 }
 
@@ -189,6 +195,8 @@ interface VoiceTurnServiceDependencies {
   operatorReplies: { claims: OperatorReplySpeechClaims; newClaimTurnId: () => string };
   /** The visitor a Radioso-started session was started for; without it, first turns join no visitor. */
   starts?: VoiceSessionStartLookup;
+  /** Charges each caller turn its call's time before chat runs; without it, calls go unmetered. */
+  meter?: VoiceCallMeterPort;
   /** Mints the id of each switch of the call's language a turn asks the runtime for. */
   newLanguageSwitchId?: () => string;
   /** Read by a switch's follow-up that finds no switched turn here; without it, that follow-up waits for the turn limit. */
@@ -407,6 +415,7 @@ export class VoiceTurnService implements VoiceTurnPort {
       yield* this.delivered(prepared ? applyVoiceTurnPolicy(reply, prepared.policy) : withoutPhaseMarkers(reply), record, claim, sessionKey);
     } catch (error) {
       record.result = "failed";
+      if (isUsageLimitExceededError(error)) record.usageRefusal ??= refusedResourceOf(error);
       failure = error;
       throw error;
     } finally {
@@ -693,6 +702,9 @@ export class VoiceTurnService implements VoiceTurnPort {
     sessionKey: string,
     reportsLanguage: boolean,
   ): AsyncGenerator<VoiceReplyEvent> {
+    // The call's time is charged before chat runs, so the account's refusal comes before any answer.
+    const charge = await this.dependencies.meter?.chargeTurn({ session: input.session, conversationId: sessionClaim.conversationId });
+    if (charge) record.charge = charge;
     const speech = createSentenceCutter();
     this.memory.chatTurnStarted(sessionKey, this.now());
     try {
@@ -708,6 +720,7 @@ export class VoiceTurnService implements VoiceTurnPort {
         channelContext: channelContextFor(input),
         supersession: "latest_input_wins",
         ...(reportsLanguage ? { reportResponseLanguage: true as const } : {}),
+        ...(charge?.answerUsage ? { answerUsage: charge.answerUsage } : {}),
         deliveredReply: () => {
           // A switched turn's answer reaches its caller through the runtime's follow-up request.
           record.deliveredPart = this.deliveredReplyPart(input, speakerOf(record), record.written);
@@ -864,10 +877,11 @@ export class VoiceTurnService implements VoiceTurnPort {
     const policy: VoiceTurnPolicy = {
       ...(languageSwitch ? { languageSwitch } : {}),
       ...lines,
-      // The bridge and the limit cover the agent's own answers. When a person owns the
-      // conversation, chat answers with its short waiting message, and neither a bridge line
-      // before it nor a fallback line over it belongs on the call.
+      // The bridge, the limit and a usage refusal's fallback line cover the agent's own answers.
+      // When a person owns the conversation, chat answers with its short waiting message, and
+      // neither a bridge line before it nor a fallback line over it belongs on the call.
       bridge: humanOwned ? null : lines.bridge,
+      fallbackLine: humanOwned ? null : lines.fallbackLine,
       bridgeAfterMs: this.timing.bridgeAfterMs,
       bridgeAfterComposingIdleMs: this.timing.bridgeAfterComposingIdleMs,
       turnLimitMs: humanOwned ? null : this.timing.turnLimitMs,
@@ -886,6 +900,11 @@ export class VoiceTurnService implements VoiceTurnPort {
         },
         drainingAfterLimit: (drained) => {
           record.drain = drained;
+        },
+        usageRefused: (refusal, spoken) => {
+          record.usageRefusal = refusedResourceOf(refusal);
+          outcome.fallbackSpoken = spoken;
+          if (spoken) record.result = "refused";
         },
         firstSpeech: (elapsedMs, bridged) => {
           outcome.firstSpeechMs ??= elapsedMs;

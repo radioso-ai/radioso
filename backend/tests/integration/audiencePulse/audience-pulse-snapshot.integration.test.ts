@@ -90,6 +90,7 @@ const unreachableReadDependencies = (input: {
     async reserveDocument() { throw new Error("not used"); },
     async reserveIndexedStorage() { throw new Error("not used"); },
     async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+    async reserveVoiceTime() { throw new Error("not used"); },
   },
   auditService: { async record() {} },
   topicStateStore: {

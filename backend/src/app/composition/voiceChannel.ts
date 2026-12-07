@@ -11,6 +11,7 @@ import type {
 import {
   PostgresVoiceRuntimeConnectionLock,
   TestChatVoiceTurnService,
+  VoiceCallMeter,
   VoiceRecordingErasureDrain,
   VoiceRecordingErasureRepository,
   VoiceRecordingErasureService,
@@ -27,6 +28,7 @@ import {
   recoverStrandedVoiceRecordingErasures,
   voiceRecordingErasureJobHandler,
   voiceRecordingErasureRequest,
+  type VoiceCallMeterStore,
   type VoiceChatTurnRequest,
   type VoiceGreetingSource,
   type VoiceRecordingAudit,
@@ -62,6 +64,7 @@ import type { ApplicationPeriodicTaskHandle } from "./applicationModule.js";
 import { isHumanOwned, type ConversationOwnershipReader } from "../../modules/handoff/public.js";
 import type { AppLogger } from "../../shared/observability/logger.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
+import type { UsageLimitPolicy } from "../../shared/domain/usageLimitPolicy.js";
 import type { PinnableDatabase } from "../../shared/infra/database.js";
 import type { MetricsRegistry } from "../../shared/observability/metrics/metricsRegistry.js";
 import { isHumanAuthoredMessageSource } from "../../shared/domain/messageAuthorship.js";
@@ -199,6 +202,8 @@ export const createTestChatVoiceTurns = (executions: Pick<TestExecutionService, 
  * The voice turn port the vendor adapters call: a router over the conversation path (`VoiceTurnService`
  * over `AssistantChatService.streamAnswer`, the agent's published release) and the Test Chat path
  * (`TestChatVoiceTurnService` over the test-execution module), chosen by what the session was started for.
+ * Both meter each caller turn's call time through one `VoiceCallMeter`, charged to the account by the
+ * usage policy.
  */
 export const createVoiceChannelComposition = (deps: {
   sessions: VoiceSessionStore & VoiceSessionStartLookup & VoiceTestChatBindingLookup;
@@ -214,10 +219,19 @@ export const createVoiceChannelComposition = (deps: {
   auditService: Pick<AuditPort, "record">;
   metricsRegistry: MetricsRegistry | null;
   logger: AppLogger;
+  /** Where each call's meter is kept (`VoiceCallMeterRepository`). */
+  callMeters: VoiceCallMeterStore;
+  usageLimitPolicy: Pick<UsageLimitPolicy, "reserveVoiceTime">;
   /** Overrides `VOICE_BEHAVIOR`'s turn timing; tests only. */
   timing?: ConstructorParameters<typeof VoiceTurnService>[0]["timing"];
-}): VoiceTurnPort =>
-  new VoiceSessionTurnRouter({
+}): VoiceTurnPort => {
+  const meter = new VoiceCallMeter({
+    store: deps.callMeters,
+    usage: deps.usageLimitPolicy,
+    metrics: deps.metricsRegistry,
+    logger: deps.logger,
+  });
+  return new VoiceSessionTurnRouter({
     bindings: deps.sessions,
     conversations: new VoiceTurnService({
       sessions: deps.sessions,
@@ -232,11 +246,13 @@ export const createVoiceChannelComposition = (deps: {
       notes: createVoiceTurnNotes({ replies: deps.replies, auditService: deps.auditService, logger: deps.logger }),
       metrics: deps.metricsRegistry,
       logger: deps.logger,
+      meter,
       ...(deps.timing ? { timing: deps.timing } : {}),
     }),
-    testChats: new TestChatVoiceTurnService({ turns: createTestChatVoiceTurns(deps.testExecutions), logger: deps.logger }),
+    testChats: new TestChatVoiceTurnService({ turns: createTestChatVoiceTurns(deps.testExecutions), meter, logger: deps.logger }),
     logger: deps.logger,
   });
+};
 
 /** A stored key the store cannot decrypt, as opposed to a store that cannot be read at all. */
 const isUnreadableCredential = (error: unknown): boolean =>

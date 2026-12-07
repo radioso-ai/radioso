@@ -1,3 +1,4 @@
+import { isUsageLimitExceededError } from "../../../shared/domain/usageLimitPolicy.js";
 import type { VoiceBridgeStyle } from "../../agents/public.js";
 import type { VoiceTurnEvent } from "../domain.js";
 import type { VoiceTurnLines } from "./voiceLines.js";
@@ -15,6 +16,11 @@ export interface VoiceTurnPolicyObserver {
    * reply has finished unheard, with its failure if it failed. Called before the outcome leaves.
    */
   drainingAfterLimit(drained: Promise<VoiceTurnDrain>): void;
+  /**
+   * The account's usage limit refused the turn before it answered: `spoken` when the fallback line
+   * takes the answer's place, false when the agent has none and the turn fails with the refusal.
+   */
+  usageRefused(refusal: unknown, spoken: boolean): void;
 }
 
 /** How a reply drained after the turn limit ended. */
@@ -114,7 +120,8 @@ const waitFor = (pull: Promise<IteratorResult<VoiceReplyEvent>>, deadline: Deadl
  * bridge line at most once, on a turn that has one, decided by the turn's phase: at once when the
  * turn starts searching, `bridgeAfterComposingIdleMs` after it starts composing without speech, or
  * `bridgeAfterMs` into a turn that has done neither. Past `turnLimitMs`, on a turn that has one, it speaks the fallback
- * line and closes the turn with `continue`. An outcome disarms both. After the limit its events
+ * line and closes the turn with `continue`. A reply the account's usage limit refuses before it spoke
+ * gets the same fallback line and `continue`, so the call goes on and its next turn is asked again. An outcome disarms both. After the limit its events
  * end with the outcome, and the reply drains behind them (`observer.drainingAfterLimit`), so the
  * chat turn still finishes and is stored as usual — the stored answer is then not what the
  * caller heard. On a turn that may switch the call's language (`languageSwitch`), the phase bridges
@@ -177,7 +184,22 @@ export async function* applyVoiceTurnPolicy(
     for (;;) {
       pending ??= iterator.next();
       const due = nextDeadline();
-      const pull: Pull = due ? await waitFor(pending, due.deadline, due.delayMs) : { kind: "event", step: await pending };
+      let pull: Pull;
+      try {
+        pull = due ? await waitFor(pending, due.deadline, due.delayMs) : { kind: "event", step: await pending };
+      } catch (error) {
+        // A refusal comes before the reply's first word; a failure after it is the turn's own.
+        if (!isUsageLimitExceededError(error) || spoken || ended) throw error;
+        const fallbackLine = policy.fallbackLine;
+        policy.observer.usageRefused(error, fallbackLine !== null);
+        if (fallbackLine === null) throw error;
+        finished = true;
+        spoken = true;
+        policy.observer.firstSpeech(elapsed(), bridged);
+        yield { type: "speech", text: fallbackLine, last: true };
+        yield { type: "outcome", outcome: { kind: "continue" } };
+        return;
+      }
 
       if (pull.kind === "deadline" && pull.deadline === "bridge") {
         const bridge = bridgeNow();

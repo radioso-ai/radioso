@@ -1,3 +1,4 @@
+import type { VoiceVendorCredential } from "../../../shared/domain/voiceVendor.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { VoiceBridgeStyle } from "../../agents/public.js";
 import type { ChatTurnHandoffReason } from "../../chat/contracts/index.js";
@@ -127,5 +128,37 @@ export const recordVoiceTurnOutcome = (
   metrics?.incrementCounter("voice_turn_outcome_total", {
     help: "Voice turns by the outcome the runtime received; handoff_reason says why the turn handed the conversation to a person, none when it did not",
     labels: { kind, handoff_reason: handoffReason ?? "none" },
+  });
+};
+
+/** Seconds of calls Radioso metered at their caller turns, by whose vendor account the calls run on. */
+export const recordVoiceCallSeconds = (
+  metrics: VoiceTurnMetricsSink | null | undefined,
+  seconds: number,
+  vendorCredential: VoiceVendorCredential,
+): void => {
+  metrics?.incrementCounter("voice_call_seconds_total", {
+    help: "Seconds of voice calls metered at their caller turns, by vendor credential: the workspace's own key or Radioso's account",
+    labels: { vendor_credential: vendorCredential },
+    value: seconds,
+  });
+};
+
+/** The allowance a usage refusal names, as a closed label; any other is `other`. */
+const VOICE_REFUSED_RESOURCES = ["monthly_voice_minutes", "monthly_conversations", "monthly_answers"] as const;
+
+export type VoiceUsageRefusedResource = (typeof VOICE_REFUSED_RESOURCES)[number] | "other";
+
+/** Reads the allowance off a usage refusal (`details.resource`), structurally: the policy that throws it is not this module's. */
+export const refusedResourceOf = (refusal: unknown): VoiceUsageRefusedResource => {
+  const details = refusal && typeof refusal === "object" && "details" in refusal ? (refusal as { details?: unknown }).details : null;
+  const resource = details && typeof details === "object" && "resource" in details ? (details as { resource?: unknown }).resource : null;
+  return VOICE_REFUSED_RESOURCES.find((known) => known === resource) ?? "other";
+};
+
+export const recordVoiceTurnUsageRefused = (metrics: VoiceTurnMetricsSink | null | undefined, resource: VoiceUsageRefusedResource): void => {
+  metrics?.incrementCounter("voice_turn_usage_refused_total", {
+    help: "Voice turns the account's usage limit refused, by the allowance that refused them; the caller hears the agent's fallback line when it has one",
+    labels: { resource },
   });
 };

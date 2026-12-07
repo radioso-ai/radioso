@@ -64,6 +64,10 @@ class RecordingUsageLimitPolicy implements UsageLimitPolicy {
       },
     };
   }
+
+  async reserveVoiceTime(): Promise<UsageLimitReservation> {
+    return noopReservation;
+  }
 }
 
 const noopReservation: UsageLimitReservation = {

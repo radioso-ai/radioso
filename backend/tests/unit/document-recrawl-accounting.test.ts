@@ -36,6 +36,10 @@ class RecordingUsageLimitPolicy implements UsageLimitPolicy {
     this.monthlyIndexedContentCalls.push(input);
     return noopReservation;
   }
+
+  async reserveVoiceTime(): Promise<UsageLimitReservation> {
+    return noopReservation;
+  }
 }
 
 const noopReservation: UsageLimitReservation = {

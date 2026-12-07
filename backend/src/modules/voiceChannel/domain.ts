@@ -18,6 +18,7 @@ export type {
   VoiceVendorCredentialPresence,
 } from "./runtimeConnectionDomain.js";
 export type { VoiceSessionSurface, VoiceTestChatBinding, VoiceTestChatSubject, VoiceTestChatTurnEvent, VoiceTestChatTurns } from "./testChatSessionDomain.js";
+export type { VoiceCallCharge, VoiceCallMeterPort, VoiceCallMeterStore } from "./callMeterDomain.js";
 
 export type VoiceTransport = "phone" | "web";
 

@@ -41,6 +41,10 @@ class BlockingUsageLimitPolicy implements UsageLimitPolicy {
     }
     return noopReservation;
   }
+
+  async reserveVoiceTime(): Promise<UsageLimitReservation> {
+    return noopReservation;
+  }
 }
 
 const noopReservation: UsageLimitReservation = {

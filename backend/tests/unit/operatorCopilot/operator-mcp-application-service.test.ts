@@ -1289,7 +1289,7 @@ describe("operator MCP operation identity", () => {
     const owner = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository: proposals as unknown as CopilotRepositoryPort,
       capabilityRunner: { runStreaming: vi.fn() }, auditService: ownerAudit, prompt: "system", tools: [],
-      usageLimitPolicy: { reserveAnswer: vi.fn(), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn() },
+      usageLimitPolicy: { reserveAnswer: vi.fn(), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), reserveVoiceTime: vi.fn() },
       workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "workspace-key" },
       currentAuthorization: { hasAllPermissions: vi.fn(async () => false) },
     });

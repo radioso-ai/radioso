@@ -1,3 +1,5 @@
+import type { VoiceVendorCredential } from "./voiceVendor.js";
+
 export interface UsageLimitReservation {
   commit(): Promise<void>;
   release(): Promise<void>;
@@ -33,7 +35,8 @@ export type AnswerUsageKind =
   | "copilot_turn" // Ray turn or Ray probe
   | "test_run" // dashboard test chat, workbench replay, eval replay, test execution
   | "pulse_report" // Audience Pulse report
-  | "page_read"; // a PDF page a model read during document processing
+  | "page_read" // a PDF page a model read during document processing
+  | "voice_call_turn"; // a reply in a call on Radioso's voice account; the call's minutes price it
 
 export interface IndexedStorageReservationInput {
   accountId?: string | null;
@@ -49,6 +52,19 @@ export interface MonthlyIndexedContentReservationInput {
   contentSizeBytes: number;
   sourceKind?: string;
   externalDocumentId?: string | null;
+}
+
+/**
+ * Seconds of a voice call Radioso measured, charged to the account the workspace belongs to. A
+ * call on the workspace's own vendor key is recorded and never refused; one on Radioso's vendor
+ * account spends the plan's allowance at the voice minute's price, and is refused when that is out.
+ */
+export interface VoiceTimeReservationInput {
+  accountId?: string | null;
+  workspaceId: string;
+  conversationId?: string | null;
+  seconds: number;
+  vendorCredential: VoiceVendorCredential;
 }
 
 export interface UsageLimitPolicy {
@@ -96,6 +112,7 @@ export interface UsageLimitPolicy {
   }): Promise<UsageLimitReservation>;
   reserveIndexedStorage(input: IndexedStorageReservationInput): Promise<UsageLimitReservation>;
   reserveMonthlyIndexedContent(input: MonthlyIndexedContentReservationInput): Promise<UsageLimitReservation>;
+  reserveVoiceTime(input: VoiceTimeReservationInput): Promise<UsageLimitReservation>;
 }
 
 export const DEFAULT_NOTIFICATION_EMAIL_DAILY_LIMIT = 100;
@@ -155,6 +172,10 @@ export class NoopUsageLimitPolicy implements UsageLimitPolicy {
   }
 
   async reserveMonthlyIndexedContent(_input: MonthlyIndexedContentReservationInput): Promise<UsageLimitReservation> {
+    return noopReservation;
+  }
+
+  async reserveVoiceTime(_input: VoiceTimeReservationInput): Promise<UsageLimitReservation> {
     return noopReservation;
   }
 }

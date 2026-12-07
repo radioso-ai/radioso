@@ -1,4 +1,5 @@
 export type {
+  VoiceCallMeterStore,
   VoiceGreetingSource,
   VoiceRecordingAvailabilityPort,
   VoiceRecordingErasureBacklog,
@@ -35,6 +36,7 @@ export type {
 } from "./domain.js";
 export { VoiceTurnService, type VoiceChatTurnRequest, type VoiceSessionStore, type VoiceTurnNotes } from "./services/voiceTurnService.js";
 export { TestChatVoiceTurnService } from "./services/testChatVoiceTurns.js";
+export { VoiceCallMeter } from "./services/voiceCallMeter.js";
 export { VoiceSessionTurnRouter } from "./services/voiceSessionTurnRouter.js";
 export type { VoiceStoredReplyReader } from "./services/languageSwitchFollowUp.js";
 export { VoiceSessionStartService } from "./services/voiceSessionStartService.js";
@@ -59,6 +61,7 @@ export {
 export { createElevenLabsSessionStarter } from "./adapters/elevenlabs/sessionStarter.js";
 export { ELEVENLABS_SESSION_LANGUAGES, createElevenLabsRuntimeProvisioner } from "./adapters/elevenlabs/runtimeProvisioner.js";
 export { VoiceSessionRepository } from "./persistence/voiceSessionRepository.js";
+export { VoiceCallMeterRepository } from "./persistence/voiceCallMeterRepository.js";
 export { VoiceSessionEraser } from "./persistence/voiceSessionEraser.js";
 export { VoiceRecordingErasureRepository } from "./persistence/voiceRecordingErasureRepository.js";
 export { VoiceRuntimeConnectionRepository } from "./persistence/voiceRuntimeConnectionRepository.js";

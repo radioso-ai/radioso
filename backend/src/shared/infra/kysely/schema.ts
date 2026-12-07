@@ -2222,6 +2222,20 @@ export interface Visitors {
   workspace_id: string;
 }
 
+export interface VoiceCallMeters {
+  agent_id: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  last_charged_seconds: Generated<number>;
+  metered_ms: Generated<Int8>;
+  metered_until: Timestamp;
+  session_key: string;
+  started_at: Timestamp;
+  vendor: string;
+  vendor_credential: string;
+  workspace_id: string;
+}
+
 export interface VoiceRecordingErasureItems {
   attempts: Generated<number>;
   conversation_id: string | null;
@@ -2597,6 +2611,7 @@ export interface DB {
   vector_index_work: VectorIndexWork;
   visitor_images: VisitorImages;
   visitors: Visitors;
+  voice_call_meters: VoiceCallMeters;
   voice_recording_erasure_items: VoiceRecordingErasureItems;
   voice_recording_erasures: VoiceRecordingErasures;
   voice_sessions: VoiceSessions;

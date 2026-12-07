@@ -10,6 +10,7 @@ import {
   wireVoiceRecordings,
   wireVoiceRuntimeConnections,
 } from "../composition/voiceChannel.js";
+import { VoiceCallMeterRepository } from "../../modules/voiceChannel/public.js";
 import { createPostgresDeliveryFailures } from "../composition/deliveryFailures.js";
 import { createEmailChannelComposition, createEmailHeldReplyChannelRegistration } from "../composition/emailChannel/index.js";
 import {
@@ -1331,9 +1332,8 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
       routineStates: new RoutineStateRepository(infrastructure.database.kysely),
       conversationOwnership: repositories.conversationOwnershipRepository,
       replies: repositories.messageRepository,
-      auditService: infrastructure.auditService,
-      metricsRegistry: infrastructure.metricsRegistry,
-      logger,
+      auditService: infrastructure.auditService, metricsRegistry: infrastructure.metricsRegistry, logger,
+      callMeters: new VoiceCallMeterRepository(infrastructure.database.kysely), usageLimitPolicy: infrastructure.usageLimitPolicy,
     }),
     voiceSessionStarts,
     voiceSessionAvailability: voiceSessionStarts,

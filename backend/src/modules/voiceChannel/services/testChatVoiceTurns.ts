@@ -2,6 +2,8 @@ import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import {
   VoiceTurnIncompleteError,
+  type VoiceCallCharge,
+  type VoiceCallMeterPort,
   type VoiceSessionRef,
   type VoiceTestChatBinding,
   type VoiceTestChatTurns,
@@ -23,6 +25,9 @@ class VoiceTestChatTurnFailedError extends Error {
 
 const CONTINUE: VoiceTurnEvent = { type: "outcome", outcome: { kind: "continue" } };
 
+const meteredFields = (charge: VoiceCallCharge | null) =>
+  (charge ? { meteredSeconds: charge.seconds, vendorCredential: charge.vendorCredential } : {});
+
 /** Settles once `signal` aborts, at once when it has. */
 const abortedOf = (signal: AbortSignal): Promise<void> =>
   signal.aborted ? Promise.resolve() : new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
@@ -32,6 +37,8 @@ const sessionKeyOf = (session: VoiceSessionRef): string =>
 
 interface TestChatVoiceTurnServiceDependencies {
   turns: VoiceTestChatTurns;
+  /** Charges each caller turn its call's time, like any call's: the vendor bills a Test Chat call too. */
+  meter?: VoiceCallMeterPort;
   logger: Pick<AppLogger, "info" | "warn">;
   now?: () => number;
 }
@@ -47,6 +54,9 @@ interface TestChatVoiceTurnServiceDependencies {
  * earlier answer hears the newer one. At most one utterance waits per session: a newer one replaces
  * it, and a waiting one whose request was aborted or whose runtime hung up runs no turn, so the test
  * neither records nor charges what nobody is listening for.
+ *
+ * The call's time is metered at each turn it runs, on no conversation: the vendor bills a Test Chat
+ * call like any other, while the test charges its answer as a test run.
  */
 export class TestChatVoiceTurnService {
   private readonly now: () => number;
@@ -77,19 +87,22 @@ export class TestChatVoiceTurnService {
       return;
     }
     let firstSpeechMs: number | null = null;
+    let charge: VoiceCallCharge | null = null;
     try {
+      charge = await this.dependencies.meter?.chargeTurn({ session: input.session, conversationId: null }) ?? null;
       for await (const event of this.speak(input, binding, signal)) {
         if (event.type === "speech" && firstSpeechMs === null) firstSpeechMs = this.now() - startedAt;
         yield event;
       }
       this.dependencies.logger.info(
-        { ...this.logFields(input, binding), result: "completed", durationMs: this.now() - startedAt, firstSpeechMs },
+        { ...this.logFields(input, binding), ...meteredFields(charge), result: "completed", durationMs: this.now() - startedAt, firstSpeechMs },
         "Test Chat voice turn finished",
       );
     } catch (error) {
       this.dependencies.logger.warn(
         {
           ...this.logFields(input, binding),
+          ...meteredFields(charge),
           result: "failed",
           durationMs: this.now() - startedAt,
           ...(error instanceof VoiceTestChatTurnFailedError ? { failureCode: error.failureCode } : { errorClass: errorClassOf(error) }),

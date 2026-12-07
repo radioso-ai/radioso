@@ -4623,6 +4623,30 @@ CREATE TABLE public.visitors (
 
 
 --
+-- Name: voice_call_meters; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.voice_call_meters (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    vendor text NOT NULL,
+    session_key text NOT NULL,
+    vendor_credential text NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    metered_until timestamp with time zone NOT NULL,
+    metered_ms bigint DEFAULT 0 NOT NULL,
+    last_charged_seconds integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT voice_call_meters_last_charged_seconds_check CHECK ((last_charged_seconds >= 0)),
+    CONSTRAINT voice_call_meters_metered_ms_check CHECK ((metered_ms >= 0)),
+    CONSTRAINT voice_call_meters_session_key_check CHECK (((length(session_key) >= 1) AND (length(session_key) <= 256))),
+    CONSTRAINT voice_call_meters_vendor_check CHECK (((length(vendor) >= 1) AND (length(vendor) <= 64))),
+    CONSTRAINT voice_call_meters_vendor_credential_check CHECK ((vendor_credential = ANY (ARRAY['workspace'::text, 'platform'::text])))
+);
+
+
+--
 -- Name: voice_recording_erasure_items; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -7252,6 +7276,22 @@ ALTER TABLE ONLY public.visitor_images
 
 ALTER TABLE ONLY public.visitors
     ADD CONSTRAINT visitors_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: voice_call_meters voice_call_meters_agent_vendor_session_key_uniq; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_call_meters
+    ADD CONSTRAINT voice_call_meters_agent_vendor_session_key_uniq UNIQUE (agent_id, vendor, session_key);
+
+
+--
+-- Name: voice_call_meters voice_call_meters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_call_meters
+    ADD CONSTRAINT voice_call_meters_pkey PRIMARY KEY (id);
 
 
 --
@@ -10246,6 +10286,13 @@ CREATE INDEX visitor_images_unbound_idx ON public.visitor_images USING btree (cr
 --
 
 CREATE INDEX visitor_images_workspace_idx ON public.visitor_images USING btree (workspace_id);
+
+
+--
+-- Name: voice_call_meters_workspace_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX voice_call_meters_workspace_id_idx ON public.voice_call_meters USING btree (workspace_id);
 
 
 --
@@ -14034,6 +14081,22 @@ ALTER TABLE ONLY public.visitor_images
 
 ALTER TABLE ONLY public.visitors
     ADD CONSTRAINT visitors_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: voice_call_meters voice_call_meters_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_call_meters
+    ADD CONSTRAINT voice_call_meters_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: voice_call_meters voice_call_meters_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_call_meters
+    ADD CONSTRAINT voice_call_meters_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

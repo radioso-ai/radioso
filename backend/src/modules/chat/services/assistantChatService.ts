@@ -192,6 +192,7 @@ export class AssistantChatService {
         supersession: input.supersession,
         deliveredReply: input.deliveredReply,
         ...(input.reportResponseLanguage ? { reportResponseLanguage: true } : {}),
+        ...(input.answerUsage ? { answerUsage: input.answerUsage } : {}),
         signal: input.signal,
       });
       yield* scope ? runAsyncIterableWithModelCallGovernance(scope, events) : events();

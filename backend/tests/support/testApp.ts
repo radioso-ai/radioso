@@ -3528,6 +3528,9 @@ export const createTestDependencies = (overrides: {
       auditService,
       metricsRegistry,
       logger,
+      // Route tests meter no call time: the meter's own tests cover it.
+      callMeters: { advance: async () => ({ seconds: 0, vendorCredential: "workspace" }) },
+      usageLimitPolicy,
       timing: overrides.voiceTurnTiming,
     }),
     voiceSessionStarts,

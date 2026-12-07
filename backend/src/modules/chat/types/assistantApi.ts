@@ -7,6 +7,10 @@ import type { RoutineInvocation } from "../contracts/routineInvocation.js";
 import type { ConversationTurnSupersession, DeliveredReplyReader } from "../contracts/interruption.js";
 import type { VisitorImageOwner } from "../../visitorImages/public.js";
 import type { ChannelPersonKey } from "../../../shared/domain/channelPersonKey.js";
+import type { AnswerUsageKind } from "../../../shared/domain/usageLimitPolicy.js";
+
+/** An answer price a channel may declare in place of its own: a voice call whose minutes pay for its answers. */
+export type ChatDeclaredAnswerUsage = Extract<AnswerUsageKind, "voice_call_turn">;
 
 export type AssistantRouteType = "direct" | "retrieval";
 export type AssistantRouteReason =
@@ -138,6 +142,11 @@ export interface AssistantChatRequest {
    * for a channel that acts on it before the answer. Absent: the stream carries no such event.
    */
   reportResponseLanguage?: boolean;
+  /**
+   * Set by an in-process channel, never from a request body: how the turn's answer is priced when
+   * the channel's own metering pays for it (`voice_call_turn`). Absent: the channel's usual price.
+   */
+  answerUsage?: ChatDeclaredAnswerUsage;
   /**
    * Caller-owned abort signal (#885), used only by `streamAnswer`. The HTTP
    * presenter fires this once the client has disconnected and the turn has

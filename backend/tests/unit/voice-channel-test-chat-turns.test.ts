@@ -157,6 +157,49 @@ describe("a Test Chat voice turn (#1536)", () => {
   });
 });
 
+describe("a Test Chat voice call's minutes (#1526)", () => {
+  const meterCharging = (order: string[] = []) => ({
+    chargeTurn: vi.fn(async () => {
+      order.push("meter");
+      return { seconds: 12, vendorCredential: "workspace" as const };
+    }),
+  });
+
+  it("charges the call's time before the test's turn runs, and logs the charge", async () => {
+    const order: string[] = [];
+    const streamTurn = vi.fn<VoiceTestChatTurns["streamTurn"]>(async function* () {
+      order.push("test");
+      yield { type: "answered", answer: "We open at nine." };
+    });
+    const meter = meterCharging(order);
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const service = new TestChatVoiceTurnService({ turns: { streamTurn }, meter, logger, now: () => now });
+
+    await collect(service.runTurn(turnInput(), binding(), new AbortController().signal));
+
+    expect(order).toEqual(["meter", "test"]);
+    // A Test Chat call runs on no conversation; the test charges its own answer.
+    expect(meter.chargeTurn).toHaveBeenCalledWith({ session: turnInput().session, conversationId: null });
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ result: "completed", meteredSeconds: 12, vendorCredential: "workspace" }),
+      expect.any(String),
+    );
+  });
+
+  it("charges nothing for the runtime's follow-up after a language switch, which is no caller turn", async () => {
+    const meter = meterCharging();
+    const service = new TestChatVoiceTurnService({ turns: testAnswering(), meter, logger: { info: vi.fn(), warn: vi.fn() }, now: () => now });
+
+    await collect(service.runTurn(
+      { ...turnInput(), languageSwitchResult: { switchId: "switch-1", confirmed: true } },
+      binding(),
+      new AbortController().signal,
+    ));
+
+    expect(meter.chargeTurn).not.toHaveBeenCalled();
+  });
+});
+
 describe("a Test Chat voice turn that waits (#1536 review)", () => {
   /** A test whose first utterance is held until released, recording which utterances it ran. */
   const heldTest = () => {

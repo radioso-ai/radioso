@@ -82,7 +82,10 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   routine state and that language (tag structure only, never the lines' words);
   `voiceSessionMemory.ts` is the in-process memory of each session between its
   requests (the newest request, the last bridge, the last exchange);
-  `voiceTurnMetrics.ts` names the turn's series;
+  `voiceTurnMetrics.ts` names the turn's series; `voiceTurnReport.ts` counts a
+  finished turn in them and writes its one `voice.turn` log line
+  (`logVoiceTurn`), and derives the facts kept on the reply it stored
+  (`turnFactsOf`);
   `voiceSessionTurnRouter.ts` is the `VoiceTurnPort` composition hands the
   adapters: a session whose key is not in Test Chat's reserved form
   (`isTestChatSession`) runs as a conversation on `VoiceTurnService` with no

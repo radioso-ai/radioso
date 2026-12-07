@@ -17,11 +17,14 @@ describe("the staff console log lines the Cloud alerts match", () => {
     expect(monitoring).toContain(`jsonPayload.event=\\"${STAFF_PRIVILEGED_CHANGE_LOG_EVENT}\\"`);
   });
 
-  it("leaves out refusals anyone can produce without presenting an identity", async () => {
+  // `loginWithGoogle` checks the address is verified before it checks the Workspace domain, so any
+  // Google account can reach `email_unverified` as well as `wrong_workspace`. Refusals that need an
+  // account inside the domain (`not_staff`, `disabled`, `subject_mismatch`) still count.
+  it("leaves out refusals any Google account outside the Workspace can produce", async () => {
     const monitoring = await readFile(new URL("../../../../../infra/terraform/monitoring.tf", import.meta.url), "utf8");
 
     expect(monitoring).toContain(
-      'NOT jsonPayload.reason=(\\"provider_error\\" OR \\"invalid_state\\" OR \\"oauth_exchange_failed\\")',
+      'NOT jsonPayload.reason=(\\"provider_error\\" OR \\"invalid_state\\" OR \\"oauth_exchange_failed\\" OR \\"email_unverified\\" OR \\"wrong_workspace\\")',
     );
   });
 });

@@ -846,8 +846,18 @@ export interface AccountUsageSummary {
     /** How far a customer conversation may still push the account-wide balance negative. */
     grace: { limit: number; borrowed: number }
     level: PlanUsageLevel
-    byKind: Record<'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read', number>
+    byKind: Record<'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read' | 'voice_minute', number>
   } | null
+  /**
+   * Voice call seconds this month; `platformSeconds` ran on Radioso's voice account and also spend
+   * conversations. Absent from a backend from before voice was metered.
+   */
+  monthlyVoice?: {
+    periodStart: string
+    resetAt: string
+    seconds: number
+    platformSeconds: number
+  }
 }
 
 export type BillingSubscriptionStatus = 'active' | 'past_due' | 'canceled' | 'none'

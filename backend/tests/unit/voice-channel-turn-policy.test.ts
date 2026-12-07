@@ -50,6 +50,7 @@ const recordingObserver = () => {
     turnLimitReached: (spoken) => calls.push(["turnLimitReached", spoken]),
     firstSpeech: (elapsedMs, bridged) => calls.push(["firstSpeech", elapsedMs, bridged]),
     drainingAfterLimit: (drained) => drains.push(drained),
+    usageRefused: (refusal, spoken) => calls.push(["usageRefused", refusal, spoken]),
   };
   return { observer, calls, drains };
 };
@@ -619,5 +620,90 @@ describe("voice turn policy", () => {
 
     expect(reply.state.closed).toBe(true);
     expect(reply.state.exhausted).toBe(false);
+  });
+});
+
+/** What an EE usage policy throws when the account may not spend a turn: recognised by its code alone. */
+const usageRefusal = (resource: string) => Object.assign(new Error("Usage limit exceeded"), {
+  code: "usage_limit_exceeded",
+  statusCode: 429,
+  details: { resource },
+});
+
+/** A reply stream that fails once its earlier events have left, at the fake clock's `atMs`. */
+const failingReply = (steps: TimedStep[], failAtMs: number, error: unknown) => (async function* (): AsyncGenerator<VoiceReplyEvent> {
+  const startedAt = Date.now();
+  for (const step of steps) {
+    const wait = startedAt + step.atMs - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    yield step.event;
+  }
+  const wait = startedAt + failAtMs - Date.now();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  throw error;
+})();
+
+/** `run` for a turn that may fail: what left it, and the failure it ended with, caught as it happens. */
+const runSettled = async (events: AsyncIterable<VoiceReplyEvent>, turnPolicy: VoiceTurnPolicy): Promise<{ seen: TimedEvent[]; failure: unknown }> => {
+  const startedAt = Date.now();
+  const seen: TimedEvent[] = [];
+  const consumer = (async () => {
+    for await (const event of applyVoiceTurnPolicy(events, turnPolicy)) {
+      seen.push({ atMs: Date.now() - startedAt, event });
+    }
+  })().then(() => undefined, (error: unknown) => error);
+  await vi.runAllTimersAsync();
+  return { seen, failure: await consumer };
+};
+
+describe("voice turn policy when the account may not spend the turn", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("speaks the fallback line in the answer's place and keeps the call going", async () => {
+    const { observer, calls } = recordingObserver();
+    const refusal = usageRefusal("monthly_conversations");
+
+    const seen = await run(failingReply([{ atMs: 0, event: phase("interpreting") }], 300, refusal), policy({ observer }));
+
+    expect(seen.map(({ atMs, event }) => [atMs, event])).toEqual([
+      [300, { type: "speech", text: "Sorry, that took too long. Could you ask me again?", last: true }],
+      [300, outcome],
+    ]);
+    expect(calls).toEqual([["usageRefused", refusal, true], ["firstSpeech", 300, false]]);
+  });
+
+  it("speaks the fallback line after a bridge line the caller already heard", async () => {
+    const refusal = usageRefusal("monthly_voice_minutes");
+
+    const seen = await run(failingReply([{ atMs: 0, event: phase("searching") }], 200, refusal), policy());
+
+    expect(seen.map(({ event }) => event.type)).toEqual(["bridge", "speech", "outcome"]);
+  });
+
+  it("fails the turn as before when the agent has no fallback line for the call's language", async () => {
+    const { observer, calls } = recordingObserver();
+    const refusal = usageRefusal("monthly_conversations");
+
+    const { seen, failure } = await runSettled(failingReply([], 100, refusal), policy({ observer, fallbackLine: null }));
+
+    expect(failure).toBe(refusal);
+    expect(seen).toEqual([]);
+    expect(calls).toEqual([["usageRefused", refusal, false]]);
+  });
+
+  it("passes every other failure through untouched", async () => {
+    const { observer, calls } = recordingObserver();
+    const failure = new Error("provider down");
+
+    const settled = await runSettled(failingReply([], 100, failure), policy({ observer }));
+
+    expect(settled.failure).toBe(failure);
+    expect(calls).toEqual([]);
   });
 });

@@ -21,9 +21,10 @@ const baseUsage = (
     capacity: 1000,
     grace: { limit: 100, borrowed: 0 },
     level: 'ok',
-    byKind: { conversation: 400, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 },
+    byKind: { conversation: 400, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 },
     ...overrides,
   },
+  monthlyVoice: { periodStart: '2026-04-01', resetAt: '2026-05-01T00:00:00.000Z', seconds: 0, platformSeconds: 0 },
 })
 
 const baseBilling = (overrides: Partial<EnterpriseBillingSummary> = {}): EnterpriseBillingSummary => ({

@@ -5,6 +5,7 @@ import { AppError, badRequest, conflict, notFound } from "../../shared/domain/er
 import {
   isUsageLimitExceededError,
   USAGE_LIMIT_EXCEEDED_CODE,
+  type AnswerUsageKind,
   type UsageLimitPolicy,
   type UsageLimitReservation,
 } from "../../shared/domain/usageLimitPolicy.js";
@@ -757,7 +758,7 @@ export class TestExecutionService {
    * generation, and both of the turn's history entries are marked spoken. It runs and is charged
    * like a typed turn. Only a single test takes one: a comparison would answer twice.
    */
-  async *streamSpokenMessage(input: Pick<TestExecutionMessageInput, "workspaceId" | "agentId" | "accountId" | "executionId" | "message" | "signal">): AsyncGenerator<TestExecutionEvent> {
+  async *streamSpokenMessage(input: Pick<TestExecutionMessageInput, "workspaceId" | "agentId" | "accountId" | "executionId" | "message" | "signal" | "answerUsage">): AsyncGenerator<TestExecutionEvent> {
     if (!input.message.trim()) throw badRequest("Test message is required.");
     const execution = requireSingle(await this.requireExecution(input));
     const turn: TestExecutionMessageInput = { ...input, generation: execution.generation, turnId: this.options.createId(), attemptId: this.options.createId(), spoken: true };
@@ -852,7 +853,7 @@ export class TestExecutionService {
         accountId: identity.accountId,
         workspaceId: identity.workspaceId,
         surface: "test_execution",
-        usage: "test_run",
+        usage: identity.answerUsage ?? "test_run",
       });
       const turn = this.options.runner.stream({ workspaceId: identity.workspaceId, agentId: identity.agentId, candidateRevision: side.revision, conversationId: side.conversationId, attemptId: identity.attemptId, message: claim.attempt.message, ...(identity.selection ? { itemSelection: identity.selection } : {}), ...(claim.attempt.userMessageId ? { userMessageId: claim.attempt.userMessageId } : {}), history: side.history, continuation: side.continuation, testValues: execution.testValues, executionMode: "safe_test", skillEffects: execution.skillEffects, accountId: identity.accountId, userTimeZone: identity.userTimeZone, signal: identity.signal });
       let streamed = "";
@@ -939,6 +940,8 @@ interface TestExecutionMessageInput {
   userTimeZone?: string;
   /** The operator spoke this turn on a call; both of its history entries are marked spoken. */
   spoken?: true;
+  /** A spoken turn on a call whose recorded minutes price its answer (`voice_call_turn`): no test run is charged. */
+  answerUsage?: Extract<AnswerUsageKind, "voice_call_turn">;
   /** Photos uploaded for this message, in the order they were attached, and who uploaded them. */
   photos?: { ids: readonly string[]; owner: VisitorImageOwner };
   /** The card this message picks; every side runs it, and a side that showed the card takes it as the pick. */

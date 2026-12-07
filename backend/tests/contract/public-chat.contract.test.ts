@@ -50,6 +50,8 @@ class BlockingUsageLimitPolicy implements UsageLimitPolicy {
   async reserveMonthlyIndexedContent(): Promise<UsageLimitReservation> {
     return noopReservation;
   }
+
+  async recordVoiceTime(): Promise<void> {}
 }
 
 describe("public chat contract", () => {

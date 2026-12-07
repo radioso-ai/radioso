@@ -324,6 +324,7 @@ const createService = (overrides: Partial<AudiencePulseServiceDependencies> = {}
       async reserveDocument() { throw new Error("not used"); },
       async reserveIndexedStorage() { throw new Error("not used"); },
       async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+      async recordVoiceTime() { throw new Error("not used"); },
     },
     auditService: {
       async record(input) {
@@ -672,6 +673,7 @@ describe("AudiencePulseService", () => {
         async reserveDocument() { throw new Error("not used"); },
         async reserveIndexedStorage() { throw new Error("not used"); },
         async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+        async recordVoiceTime() { throw new Error("not used"); },
       },
     });
 
@@ -706,6 +708,7 @@ describe("AudiencePulseService", () => {
         async reserveDocument() { throw new Error("not used"); },
         async reserveIndexedStorage() { throw new Error("not used"); },
         async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+        async recordVoiceTime() { throw new Error("not used"); },
       },
     });
 
@@ -2598,6 +2601,7 @@ describe("AudiencePulseService", () => {
         async reserveDocument() { throw new Error("not used"); },
         async reserveIndexedStorage() { throw new Error("not used"); },
         async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+        async recordVoiceTime() { throw new Error("not used"); },
       },
     });
 
@@ -2666,6 +2670,7 @@ describe("AudiencePulseService", () => {
         async reserveDocument() { throw new Error("not used"); },
         async reserveIndexedStorage() { throw new Error("not used"); },
         async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+        async recordVoiceTime() { throw new Error("not used"); },
       },
     });
 
@@ -2698,6 +2703,7 @@ describe("AudiencePulseService", () => {
         async reserveDocument() { throw new Error("not used"); },
         async reserveIndexedStorage() { throw new Error("not used"); },
         async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+        async recordVoiceTime() { throw new Error("not used"); },
       },
     });
 
@@ -2889,6 +2895,7 @@ describe("AudiencePulseService", () => {
         async reserveDocument() { throw new Error("not used"); },
         async reserveIndexedStorage() { throw new Error("not used"); },
         async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+        async recordVoiceTime() { throw new Error("not used"); },
       },
     });
     await expect(usageLimited.service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID }))
@@ -3214,6 +3221,7 @@ describe("whole-window counts and comparisons", () => {
         async reserveDocument() { throw new Error("not used"); },
         async reserveIndexedStorage() { throw new Error("not used"); },
         async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+        async recordVoiceTime() { throw new Error("not used"); },
       },
     });
 

@@ -76,6 +76,7 @@ const createDependencies = (overrides: Partial<AppDependencies> = {}): AppDepend
     findByIdAndWorkspaceId: vi.fn().mockResolvedValue({ id: agentId, workspaceId }),
   },
   voiceTurns: voiceTurns(),
+  voiceRuntimeCredentials: { isRuntimeCredential: vi.fn().mockResolvedValue(true) },
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   ...overrides,
 } as unknown as AppDependencies);
@@ -163,6 +164,23 @@ describe("voice completions route", () => {
     expect(dependencies.accessGrantService.recordAgentChannelChatSucceeded).toHaveBeenCalledWith({
       grant: expect.objectContaining({ id: grant().id, agentId }),
     });
+    // Calls on the credential Radioso minted for the agent's vendor agent spend the workspace's
+    // voice budget, apart from its REST agent turns and the credential's.
+    expect(dependencies.voiceRuntimeCredentials.isRuntimeCredential).toHaveBeenCalledWith({ workspaceId, agentId, credentialId: grant().id });
+    expect(dependencies.abuseControlService.enforceBatch).toHaveBeenCalledWith([
+      expect.objectContaining({ scope: "agent.channel.voice.workspace", subjectKey: `workspace:${workspaceId}:voice` }),
+    ]);
+  });
+
+  it("keeps a runtime on any other credential to the credential's budget and the workspace's agent chat budget", async () => {
+    const dependencies = createDependencies({ voiceRuntimeCredentials: { isRuntimeCredential: vi.fn().mockResolvedValue(false) } });
+
+    await request(createApp(dependencies))
+      .post(completionsPath())
+      .set("Authorization", "Bearer voice-secret")
+      .send(elevenlabsBody())
+      .expect(200);
+
     expect(dependencies.abuseControlService.enforceBatch).toHaveBeenCalledWith([
       expect.objectContaining({ scope: "agent.channel.chat.grant", subjectKey: `grant:${grant().id}` }),
       expect.objectContaining({ scope: "agent.channel.chat.workspace", subjectKey: `workspace:${workspaceId}:global` }),

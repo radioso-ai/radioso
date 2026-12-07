@@ -277,7 +277,7 @@ interface TurnCoordinationState {
   disconnectSignal?: AbortSignal;
 }
 
-interface ChatAnswerInput extends Pick<AssistantChatRequest, "channelPersonKey">, ResumableTurn {
+interface ChatAnswerInput extends Pick<AssistantChatRequest, "channelPersonKey" | "answerUsage">, ResumableTurn {
   workspaceId: string;
   agentId?: string | null;
   accountId?: string;
@@ -1061,7 +1061,7 @@ export class ChatService {
         accountId: input.accountId,
         workspaceId: input.workspaceId,
         surface: usageSurface ?? "assistant",
-        usage: chatAnswerUsageKind(usageSurface),
+        usage: chatAnswerUsageKind(usageSurface, input.answerUsage),
         conversationId: session.conversation.id,
       });
       await this.registerPreparedTurn(coordination, session.conversation.id);
@@ -1515,7 +1515,7 @@ export class ChatService {
         accountId: input.accountId,
         workspaceId: input.workspaceId,
         surface: input.sourceChannel ?? "assistant",
-        usage: chatAnswerUsageKind(input.sourceChannel),
+        usage: chatAnswerUsageKind(input.sourceChannel, input.answerUsage),
         conversationId: session.conversation.id,
       });
       await this.registerPreparedTurn(coordination, session.conversation.id);

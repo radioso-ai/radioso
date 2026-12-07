@@ -21,3 +21,14 @@ export const DEFAULT_VOICE_VENDOR_REGION: VoiceVendorRegion = "us";
 export const isVoiceVendor = (value: string): value is VoiceVendor => (VOICE_VENDORS as readonly string[]).includes(value);
 
 export const isVoiceVendorRegion = (value: string): value is VoiceVendorRegion => (VOICE_VENDOR_REGIONS as readonly string[]).includes(value);
+
+/**
+ * Whose vendor account a call runs on, which decides who pays the vendor for it: the workspace's
+ * own key (`workspace`), or Radioso's account (`platform`). Usage metering prices the two apart.
+ */
+const VOICE_VENDOR_CREDENTIALS = ["workspace", "platform"] as const;
+
+export type VoiceVendorCredential = (typeof VOICE_VENDOR_CREDENTIALS)[number];
+
+export const isVoiceVendorCredential = (value: string): value is VoiceVendorCredential =>
+  (VOICE_VENDOR_CREDENTIALS as readonly string[]).includes(value);

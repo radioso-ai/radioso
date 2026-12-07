@@ -46,8 +46,17 @@ describe("catalog invariants", () => {
     }
     expect(["exclusive", "inclusive"]).toContain(PLAN_CATALOG.taxBehavior);
     expect(Object.keys(PLAN_CATALOG.countsAs).sort()).toEqual(
-      ["conversation", "copilot", "other", "page_read", "pulse_report", "test_run"],
+      ["conversation", "copilot", "other", "page_read", "pulse_report", "test_run", "voice_minute"],
     );
+  });
+
+  it("prices every usage kind as a number of conversations, and leaves only a voice minute unpriced until it has a price", () => {
+    const { voice_minute: voiceMinute, ...pricedPerCall } = PLAN_CATALOG.countsAs;
+    for (const weight of Object.values(pricedPerCall)) {
+      expect(typeof weight).toBe("number");
+      expect(weight).toBeGreaterThanOrEqual(0);
+    }
+    expect(voiceMinute === null || voiceMinute > 0).toBe(true);
   });
 
   it("prices every Stripe price excluding VAT, so Stripe Tax adds VAT on top of the catalog number", () => {

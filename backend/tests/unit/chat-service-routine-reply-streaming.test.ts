@@ -182,6 +182,7 @@ const chatService = async (input: {
     reserveDocument: vi.fn(async () => reservation),
     reserveIndexedStorage: vi.fn(async () => reservation),
     reserveMonthlyIndexedContent: vi.fn(async () => reservation),
+    recordVoiceTime: vi.fn(async () => {}),
   };
   const metrics = { incrementCounter: vi.fn(), observeHistogram: vi.fn() };
   const logger = { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() };

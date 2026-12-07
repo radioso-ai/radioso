@@ -23,10 +23,10 @@ import {
   formatResetDate,
   largestPlanUsageKind,
   planUsageLevelHasActions,
+  planUsageKindsShown,
   planUsageLevelMessage,
   planUsagePercent,
   PLAN_USAGE_KIND_LABELS,
-  type PlanUsageKind,
 } from '@/lib/plan-card-usage'
 
 type MonthlyConversations = NonNullable<AccountUsageSummary['monthlyConversations']>
@@ -36,8 +36,6 @@ const INTERVAL_OPTIONS: readonly SegmentedControlOption<BillingInterval>[] = [
   { value: 'month', label: 'Monthly' },
   { value: 'year', label: 'Yearly' },
 ]
-
-const usageKinds = Object.keys(PLAN_USAGE_KIND_LABELS) as PlanUsageKind[]
 
 export function PlanCard({ monthlyConversations }: { monthlyConversations: MonthlyConversations }) {
   const pathname = usePathname()
@@ -240,7 +238,7 @@ export function PlanCard({ monthlyConversations }: { monthlyConversations: Month
           </div>
         </div>
         <div className="grid gap-2 text-sm text-muted-foreground sm:grid-cols-2">
-          {usageKinds.map((kind) => (
+          {planUsageKindsShown(monthlyConversations.byKind).map((kind) => (
             <div key={kind} className="flex items-center justify-between">
               <span>{PLAN_USAGE_KIND_LABELS[kind]}</span>
               <span className="text-foreground">{monthlyConversations.byKind[kind]}</span>

@@ -16,7 +16,7 @@ const serviceWith = (contextContributors: ReadonlyArray<CopilotContextContributo
     contributedProposals: noContributedCopilotProposals,
     repository: new InMemoryCopilotRepository(),
     capabilityRunner: { runStreaming },
-    usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release: vi.fn(async () => {}) })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn() },
+    usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release: vi.fn(async () => {}) })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn() },
     auditService: { record: vi.fn(async () => {}) },
     prompt: "system",
     workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "acme" },

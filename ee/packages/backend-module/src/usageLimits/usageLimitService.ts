@@ -14,138 +14,32 @@ import type {
   UsageLimitDatabasePort,
   UsageLimitPolicy,
   UsageLimitReservation,
+  VoiceTimeRecordInput,
 } from "../radiosoModuleTypes.js";
-import {
-  conversationUsageLevel,
-  graceLimitTenths,
-  TENTHS_PER_CONVERSATION,
-  type ConversationGrace,
-  type ConversationUsageLevel,
-} from "./conversationUsageLevel.js";
+import { conversationUsageLevel, graceLimitTenths, TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
 import { UsageLimitAccountNotFoundError, UsageLimitExceededError } from "./errors.js";
 import { currentPeriodStart, nextPeriodStart } from "./period.js";
 import { claimGraceExhaustedSafely, claimLevelsCrossed, clearAlertClaims } from "./alerts/alertClaims.js";
 import { addKindTenths, bumpConversationReplies, meteredInAnswers, recordUncappedTenths, refundKindTenths } from "./usageMeter.js";
 import { tenthsFor, USAGE_KINDS, usageWeight, type UsageKind } from "./usageWeight.js";
+import { mapProfile, type UsageLimitProfile } from "./usageLimitProfile.js";
+import type { AccountUsageSummary } from "./accountUsageSummary.js";
+import { countPersistedAssistantAnswers, countStoredDocuments, readMonthlyIndexedBytes, sumStoredIndexedBytes } from "./accountUsageReads.js";
+import { readVoiceSeconds, recordOwnKeyVoiceSeconds, recordPlatformVoiceSeconds } from "./voiceTime.js";
 
 // Re-exported for existing importers (e.g. staffConsole/organizationDirectoryService.ts):
 // conversationUsageLevel.ts is the one owner of this unit now that reserveTenths' grace
 // floor and /me both need it alongside the level math.
 export { TENTHS_PER_CONVERSATION };
+export type { AccountUsageSummary, UsageLimitProfile };
 
 const CREDIT_GRANT_LIFETIME_MONTHS = 12;
 type PlanLimitLookup = { accountId?: string | null; workspaceId: string };
-
-export interface UsageLimitProfile {
-  key: string;
-  displayName: string;
-  monthlyAnswerLimit: number | null;
-  storedDocumentLimit: number | null;
-  storedIndexedByteLimit: number | null;
-  monthlyIndexedByteLimit: number | null;
-  /** When set, the account is metered in conversations (see `usageWeight`)
-   *  and `monthlyAnswerLimit` is ignored. */
-  monthlyConversationLimit: number | null;
-  /** A customer conversation is charged once per this many replies. */
-  repliesPerConversation: number;
-  /** Public chat messages per minute across all of one workspace's visitors. Null keeps the
-   *  deployment's own workspace budget, not unlimited. */
-  publicChatMessagesPerMinute: number | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface AccountUsageSummary {
-  accountId: string;
-  profile: UsageLimitProfile | null;
-  monthlyAnswers: {
-    periodStart: string;
-    resetAt: string;
-    used: number;
-    limit: number | null;
-  };
-  storedDocuments: {
-    used: number;
-    limit: number | null;
-  };
-  storedIndexedBytes: {
-    used: number;
-    limit: number | null;
-  };
-  monthlyIndexedBytes: {
-    periodStart: string;
-    resetAt: string;
-    used: number;
-    limit: number | null;
-  };
-  /** Present when the profile meters conversations. Values are conversations,
-   *  to one decimal, because ten test runs are one. */
-  monthlyConversations: {
-    periodStart: string;
-    resetAt: string;
-    used: number;
-    limit: number;
-    /** Remaining prepaid top-up conversations from grants made in the last 12 months.
-     *  `max(balance, 0)`: a negative balance (borrowed grace) reports 0 here rather
-     *  than a negative credit figure. */
-    credits: number;
-    /** Conversations spendable before borrowing: max(used, limit) + max(balance, 0). Replaces
-     *  `limit + credits` as the bar denominator, which drifts wrong once credits are partly spent. */
-    capacity: number;
-    /** How far a customer conversation may still push the account-wide balance negative. */
-    grace: ConversationGrace;
-    level: ConversationUsageLevel;
-    byKind: Record<UsageKind, number>;
-  } | null;
-}
+/** The account a unit charge spends from, and when. */
+type UnitAccount = { accountId: string; profile: UsageLimitProfile | null; periodStart: string; now: Date };
 
 const DOCUMENT_RESERVATION_TTL_MS = 10 * 60 * 1000;
 const STORAGE_RESERVATION_TTL_MS = 10 * 60 * 1000;
-
-const toIsoDate = (date: Date): string => date.toISOString().slice(0, 10);
-
-const toNullableNumber = (value: unknown): number | null => {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  if (typeof value === "number") {
-    return Number.isFinite(value) ? value : null;
-  }
-  if (typeof value === "string") {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  if (typeof value === "bigint") {
-    return Number(value);
-  }
-  return null;
-};
-
-const mapProfile = (row: {
-  key: string;
-  display_name: string;
-  monthly_answer_limit: number | null;
-  stored_document_limit: number | null;
-  stored_indexed_byte_limit: number | string | null;
-  monthly_indexed_byte_limit: number | string | null;
-  monthly_conversation_limit: number | null;
-  replies_per_conversation: number;
-  public_chat_messages_per_minute: number | null;
-  created_at: Date;
-  updated_at: Date;
-}): UsageLimitProfile => ({
-  key: row.key,
-  displayName: row.display_name,
-  monthlyAnswerLimit: row.monthly_answer_limit,
-  storedDocumentLimit: row.stored_document_limit,
-  storedIndexedByteLimit: toNullableNumber(row.stored_indexed_byte_limit),
-  monthlyIndexedByteLimit: toNullableNumber(row.monthly_indexed_byte_limit),
-  monthlyConversationLimit: row.monthly_conversation_limit,
-  repliesPerConversation: row.replies_per_conversation,
-  publicChatMessagesPerMinute: row.public_chat_messages_per_minute,
-  createdAt: row.created_at.toISOString(),
-  updatedAt: row.updated_at.toISOString(),
-});
 
 export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCapacityReadPort {
   private readonly db: EeDb;
@@ -329,10 +223,10 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
       .where("account_id", "=", accountId)
       .where("period_start", "=", sql<string>`${periodStart}::date`)
       .executeTakeFirst();
-    const persistedAnswerCount = await this.countPersistedAssistantAnswers(accountId, periodStart);
-    const storedDocumentCount = await this.countStoredDocuments(accountId, this.db, false);
-    const storedIndexedBytes = await this.sumStoredIndexedBytes(accountId, this.db, false);
-    const monthlyIndexedBytes = await this.readMonthlyIndexedBytes(accountId, periodStart);
+    const persistedAnswerCount = await countPersistedAssistantAnswers(this.db, accountId, periodStart);
+    const storedDocumentCount = await countStoredDocuments(this.db, accountId, false);
+    const storedIndexedBytes = await sumStoredIndexedBytes(this.db, accountId, false);
+    const monthlyIndexedBytes = await readMonthlyIndexedBytes(this.db, accountId, periodStart);
 
     return {
       accountId,
@@ -360,6 +254,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         limit: profile?.monthlyIndexedByteLimit ?? null,
       },
       monthlyConversations: profile ? await this.readConversationUsage(accountId, profile, periodStart) : null,
+      monthlyVoice: { periodStart, resetAt: nextPeriodStart(periodStart), ...await readVoiceSeconds(this.db, accountId, periodStart) },
     };
   }
 
@@ -478,12 +373,9 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
       }
     }
 
-    const conversationLimit = profile?.monthlyConversationLimit;
     let unit: UsageLimitReservation;
     try {
-      unit = profile && typeof conversationLimit === "number"
-        ? await this.reserveTenths(accountId, profile, periodStart, weight.kind, weight.tenths, conversationLimit * TENTHS_PER_CONVERSATION, now)
-        : await recordUncappedTenths(this.db, { accountId, periodStart, kind: weight.kind, tenths: weight.tenths });
+      unit = await this.chargeUnits({ accountId, profile, periodStart, now }, weight.kind, weight.tenths);
     } catch (error) {
       if (releaseReply) {
         await releaseReply();
@@ -503,10 +395,37 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
   }
 
   /**
+   * A call's time since it was last charged. Seconds on the workspace's own vendor key are recorded
+   * and never refused, without reading the plan; seconds Radioso paid the vendor for spend
+   * conversation units at `countsAs.voice_minute` a minute, with no grace borrowing, in the write that
+   * records them, and are refused, recording nothing, while the allowance is out or a minute has no price.
+   */
+  async recordVoiceTime(input: VoiceTimeRecordInput): Promise<void> {
+    const accountId = await this.resolveAccountId(input);
+    if (!accountId || input.seconds <= 0) return;
+    const now = this.now();
+    const seconds = { accountId, periodStart: currentPeriodStart(now), seconds: input.seconds };
+    if (input.vendorCredential === "workspace") return recordOwnKeyVoiceSeconds(this.db, seconds);
+    const profile = await this.findProfileForAccount(accountId);
+    const account = { accountId, profile, periodStart: seconds.periodStart, now };
+    await recordPlatformVoiceSeconds(this.db, { ...seconds, profileKey: profile?.key ?? null }, (trx, tenths) => this.chargeUnits(account, "voice_minute", tenths, trx));
+  }
+
+  /** Spends `tenths` of `kind` against a conversation limit, or records them where none governs the account; inside `within` when given. */
+  private chargeUnits(account: UnitAccount, kind: UsageKind, tenths: number, within?: EeDb): Promise<UsageLimitReservation> {
+    const { accountId, profile, periodStart, now } = account;
+    const limit = profile?.monthlyConversationLimit;
+    return profile && typeof limit === "number"
+      ? this.reserveTenths(accountId, profile, periodStart, kind, tenths, limit * TENTHS_PER_CONVERSATION, now, within)
+      : recordUncappedTenths(within ?? this.db, { accountId, periodStart, kind, tenths });
+  }
+
+  /**
    * Charge `tenths` against the period's allowance plus prepaid credits, in one
    * transaction serialised on the account's counter row. Credits are consumed
    * only for the part of a charge that runs past the plan limit, so the plan
-   * allowance is always spent first and credits carry over month to month.
+   * allowance is always spent first and credits carry over month to month. Inside `within`, the
+   * caller's transaction, when given, so the charge commits or rolls back with the caller's write.
    */
   private async reserveTenths(
     accountId: string,
@@ -516,9 +435,10 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     tenths: number,
     limitTenths: number,
     now = this.now(),
+    within?: EeDb,
   ): Promise<UsageLimitReservation> {
     try {
-      await this.db.transaction().execute(async (trx) => {
+      const spend = async (trx: EeDb): Promise<void> => {
         await trx
           .insertInto("ee_usage_limit_unit_counters")
           .values({ account_id: accountId, period_start: sql<string>`${periodStart}::date`, used_tenths: 0 })
@@ -555,7 +475,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         // larger than the current grace (carried across a downgrade to a smaller plan, say)
         // must not eat into a fresh period's allowance — it only shrinks the borrowing room
         // left, down to zero, never below. The two formulas agree whenever borrowed <= grace.
-        // Every other kind (copilot, test_run, pulse_report, page_read) never borrows: its ceiling is the
+        // Every other kind (copilot, test_run, pulse_report, page_read, voice_minute) never borrows: its ceiling is the
         // positive part of the balance alone, so carried debt caps it at the allowance rather
         // than refusing it any earlier than that.
         const borrowedTenths = Math.max(-balanceTenths, 0);
@@ -610,7 +530,8 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
             .execute();
         }
         await addKindTenths(trx, { accountId, periodStart, kind, tenths });
-      });
+      };
+      await (within ? spend(within) : this.db.transaction().execute(spend));
     } catch (error) {
       // The refusing transaction above rolled back without committing anything, so the
       // grace_exhausted claim for a refused customer conversation is a separate statement
@@ -841,7 +762,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
           .execute();
 
     if (enforcement && rows.length === 0) {
-      const used = await this.readMonthlyIndexedBytes(accountId, periodStart);
+      const used = await readMonthlyIndexedBytes(this.db, accountId, periodStart);
       throw new UsageLimitExceededError({
         profileKey: enforcement.profileKey,
         resource: "monthly_indexed_bytes",
@@ -894,7 +815,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         .where("account_id", "=", accountId)
         .where("expires_at", "<=", sql<Date>`now()`)
         .execute();
-      const used = await this.sumStoredIndexedBytes(accountId, trx, true);
+      const used = await sumStoredIndexedBytes(trx, accountId, true);
       if (used + requestedBytes > limit) {
         throw new UsageLimitExceededError({
           profileKey: profile.key,
@@ -955,7 +876,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         .where("account_id", "=", accountId)
         .where("expires_at", "<=", sql<Date>`now()`)
         .execute();
-      const used = await this.countStoredDocuments(accountId, trx, true);
+      const used = await countStoredDocuments(trx, accountId, true);
       if (used >= limit) {
         throw new UsageLimitExceededError({
           profileKey: profile.key,
@@ -1035,87 +956,11 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     return row ? mapProfile(row) : null;
   }
 
-  private async sumStoredIndexedBytes(
-    accountId: string,
-    db: EeDb,
-    includeReservations: boolean,
-  ): Promise<number> {
-    const row = await db
-      .selectFrom("documents as d")
-      .innerJoin("workspaces as w", "w.id", "d.workspace_id")
-      .select(sql<string>`coalesce(sum(d.content_size_bytes), 0)::text`.as("bytes"))
-      .where("w.account_id", "=", accountId)
-      .executeTakeFirst();
-    const documentBytes = Number(row?.bytes ?? "0");
-    if (!includeReservations) {
-      return documentBytes;
-    }
-
-    const reservations = await db
-      .selectFrom("ee_usage_limit_storage_reservations")
-      .select(sql<string>`coalesce(sum(bytes_reserved), 0)::text`.as("bytes"))
-      .where("account_id", "=", accountId)
-      .where("expires_at", ">", sql<Date>`now()`)
-      .executeTakeFirst();
-
-    return documentBytes + Number(reservations?.bytes ?? "0");
-  }
-
-  private async readMonthlyIndexedBytes(accountId: string, periodStart: string): Promise<number> {
-    const row = await this.db
-      .selectFrom("ee_usage_limit_monthly_indexed_byte_counters")
-      .select("used_bytes")
-      .where("account_id", "=", accountId)
-      .where("period_start", "=", sql<string>`${periodStart}::date`)
-      .executeTakeFirst();
-    return Number(row?.used_bytes ?? 0);
-  }
-
   private async releaseStorageReservation(reservationId: string): Promise<void> {
     await this.db
       .deleteFrom("ee_usage_limit_storage_reservations")
       .where("id", "=", reservationId)
       .execute();
-  }
-
-  private async countPersistedAssistantAnswers(accountId: string, periodStart: string): Promise<number> {
-    const answers = await this.db
-      .selectFrom("messages as m")
-      .innerJoin("workspaces as w", "w.id", "m.workspace_id")
-      .select(sql<string>`count(*)::text`.as("count"))
-      .where("w.account_id", "=", accountId)
-      .where("m.role", "=", "assistant")
-      .where("m.created_at", ">=", sql<Date>`${periodStart}::date`)
-      .where("m.created_at", "<", sql<Date>`${nextPeriodStart(periodStart)}::timestamptz`)
-      .executeTakeFirst();
-
-    return Number(answers?.count ?? "0");
-  }
-
-  private async countStoredDocuments(
-    accountId: string,
-    db: EeDb,
-    includeReservations: boolean,
-  ): Promise<number> {
-    const documents = await db
-      .selectFrom("documents as d")
-      .innerJoin("workspaces as w", "w.id", "d.workspace_id")
-      .select(sql<string>`count(*)::text`.as("count"))
-      .where("w.account_id", "=", accountId)
-      .executeTakeFirst();
-    const documentCount = Number(documents?.count ?? "0");
-    if (!includeReservations) {
-      return documentCount;
-    }
-
-    const reservations = await db
-      .selectFrom("ee_usage_limit_document_reservations")
-      .select(sql<string>`count(*)::text`.as("count"))
-      .where("account_id", "=", accountId)
-      .where("expires_at", ">", sql<Date>`now()`)
-      .executeTakeFirst();
-
-    return documentCount + Number(reservations?.count ?? "0");
   }
 
   private async isExistingInlineExternalDocument(input: {
@@ -1150,13 +995,4 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
 const noopReservation: UsageLimitReservation = {
   async commit() {},
   async release() {},
-};
-
-export const normalizePeriodStart = (value: string | undefined): string => {
-  if (!value) {
-    return currentPeriodStart();
-  }
-
-  const date = new Date(`${value}-01T00:00:00.000Z`);
-  return toIsoDate(date);
 };

@@ -157,6 +157,87 @@ describe("a Test Chat voice turn (#1536)", () => {
   });
 });
 
+describe("a Test Chat voice call's minutes (#1526)", () => {
+  const meterCharging = (order: string[] = []) => ({
+    chargeTurn: vi.fn(async () => {
+      order.push("meter");
+      return { seconds: 12, vendorCredential: "workspace" as const };
+    }),
+  });
+
+  it("charges the call's time before the test's turn runs, and logs the charge", async () => {
+    const order: string[] = [];
+    const streamTurn = vi.fn<VoiceTestChatTurns["streamTurn"]>(async function* () {
+      order.push("test");
+      yield { type: "answered", answer: "We open at nine." };
+    });
+    const meter = meterCharging(order);
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const service = new TestChatVoiceTurnService({ turns: { streamTurn }, meter, logger, now: () => now });
+
+    await collect(service.runTurn(turnInput(), binding(), new AbortController().signal));
+
+    expect(order).toEqual(["meter", "test"]);
+    // A Test Chat call runs on no conversation; the test charges its own answer.
+    expect(meter.chargeTurn).toHaveBeenCalledWith({ session: turnInput().session });
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ result: "completed", meteredSeconds: 12, vendorCredential: "workspace" }),
+      expect.any(String),
+    );
+  });
+
+  it("asks the test to price a platform call's answer by the call's minutes, not as a test run", async () => {
+    const turns = testAnswering({ type: "answered", answer: "We open at nine." });
+    const meter = { chargeTurn: vi.fn(async () => ({ seconds: 12, vendorCredential: "platform" as const, answerUsage: "voice_call_turn" as const })) };
+    const service = new TestChatVoiceTurnService({ turns, meter, logger: { info: vi.fn(), warn: vi.fn() }, now: () => now });
+
+    await collect(service.runTurn(turnInput(), binding(), new AbortController().signal));
+
+    expect(turns.streamTurn).toHaveBeenCalledWith(expect.objectContaining({ answerUsage: "voice_call_turn" }));
+  });
+
+  it("logs and counts a turn the account refused as refused, speaking nothing", async () => {
+    const refusal = Object.assign(new Error("Usage limit exceeded"), { code: "usage_limit_exceeded", statusCode: 429, details: { resource: "monthly_voice_minutes" } });
+    const turns = testAnswering({ type: "answered", answer: "We open at nine." });
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const metrics = { incrementCounter: vi.fn(), observeHistogram: vi.fn() };
+    const service = new TestChatVoiceTurnService({ turns, meter: { chargeTurn: vi.fn().mockRejectedValue(refusal) }, logger, metrics, now: () => now });
+
+    await expect(collect(service.runTurn(turnInput(), binding(), new AbortController().signal))).rejects.toBe(refusal);
+
+    expect(turns.streamTurn).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "voice.test_chat_turn", result: "refused", usageRefusedResource: "monthly_voice_minutes" }),
+      "Test Chat voice turn refused by the account's usage limit",
+    );
+    expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_turn_usage_refused_total", expect.objectContaining({ labels: { resource: "monthly_voice_minutes" } }));
+  });
+
+  it("logs the test's own refusal of its answer as refused", async () => {
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const service = new TestChatVoiceTurnService({ turns: testAnswering({ type: "failed", code: "usage_limit_exceeded" }), logger, now: () => now });
+
+    await expect(collect(service.runTurn(turnInput(), binding(), new AbortController().signal))).rejects.toThrow();
+
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ result: "refused", usageRefusedResource: "other" }), expect.any(String));
+  });
+
+  it("charges nothing for the runtime's follow-up after a language switch, which is no caller turn", async () => {
+    const meter = meterCharging();
+    const service = new TestChatVoiceTurnService({ turns: testAnswering(), meter, logger: { info: vi.fn(), warn: vi.fn() }, now: () => now });
+
+    await collect(service.runTurn(
+      { ...turnInput(), languageSwitchResult: { switchId: "switch-1", confirmed: true } },
+      binding(),
+      new AbortController().signal,
+    ));
+
+    expect(meter.chargeTurn).not.toHaveBeenCalled();
+  });
+});
+
 describe("a Test Chat voice turn that waits (#1536 review)", () => {
   /** A test whose first utterance is held until released, recording which utterances it ran. */
   const heldTest = () => {

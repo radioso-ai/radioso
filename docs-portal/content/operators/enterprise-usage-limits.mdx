@@ -1,7 +1,7 @@
 ---
 title: "Enterprise usage limits"
-description: "How Enterprise Edition meters and caps indexed storage, monthly indexed content, and monthly answers or conversations per account, and enforces the caps before work begins."
-last_updated: 2026-12-05
+description: "How Enterprise Edition meters and caps indexed storage, monthly indexed content, and monthly answers or conversations per account, counts voice call minutes, and enforces the caps before work begins."
+last_updated: 2026-12-07
 ---
 
 # Enterprise usage limits
@@ -89,11 +89,12 @@ The account usage endpoint returns current usage and limits for each meter:
   "storedIndexedBytes": { "used": 134217728, "limit": 5368709120 },
   "monthlyIndexedBytes": { "used": 8388608, "limit": 1073741824, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" },
   "monthlyAnswers": { "used": 42, "limit": 2000, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" },
-  "storedDocuments": { "used": 17, "limit": null }
+  "storedDocuments": { "used": 17, "limit": null },
+  "monthlyVoice": { "seconds": 754, "platformSeconds": 0, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" }
 }
 ```
 
-When a meter has no configured limit, `limit` is `null`. The `used` value is always reported. On an account whose profile meters conversations, the response also carries a `monthlyConversations` object — see [Conversation metering](#conversation-metering).
+When a meter has no configured limit, `limit` is `null`. The `used` value is always reported. `monthlyVoice` counts the seconds of the account's voice calls this month, measured at each caller turn from the start of the call, and has no limit. `platformSeconds` is the part of it that ran on Radioso's own voice vendor account; a call on the workspace's own key leaves it alone. On an account whose profile meters conversations, the response also carries a `monthlyConversations` object — see [Conversation metering](#conversation-metering).
 
 ## Conversation metering
 
@@ -111,6 +112,9 @@ Every kind of work that reserves against the account counts toward the conversat
 | An Audience Pulse report | 10 |
 | A PDF page a vision model reads while a document is processed | 0.3 |
 | The widget greeting on open | 0 |
+| A minute of a voice call on the workspace's own vendor key | 0 |
+
+A voice call's answers count like any conversation's replies, and the vendor bills a call on the workspace's own key to the workspace, so its minutes read no weight at all: they show in `monthlyVoice` and spend nothing. `countsAs.voice_minute` prices a minute of a call on Radioso's own voice vendor account; `null` means a voice minute has no price, so Radioso refuses the turns of such a call.
 
 The account usage response breaks this down under `monthlyConversations`:
 
@@ -128,7 +132,7 @@ The account usage response breaks this down under `monthlyConversations`:
     "level": "ok",
     "periodStart": "2026-05-01",
     "resetAt": "2026-06-01T00:00:00.000Z",
-    "byKind": { "conversation": 40, "copilot": 2, "test_run": 0.5, "pulse_report": 0, "page_read": 0 }
+    "byKind": { "conversation": 40, "copilot": 2, "test_run": 0.5, "pulse_report": 0, "page_read": 0, "voice_minute": 0 }
   }
 }
 ```
@@ -182,7 +186,7 @@ An `accountId` that does not exist returns `404`.
 
 ## Plan card
 
-On a conversation-metered account, the dashboard's **Plan & usage** page (account menu → Plan & usage) shows a plan card above the meters. It reads `GET /api/v1/ee/billing/me` and `GET /api/v1/plans` alongside the account usage response above, and renders the plan name and price, a bar for `used / capacity`, and the `byKind` breakdown split into customer conversations, Ray, test runs, and Pulse.
+On a conversation-metered account, the dashboard's **Plan & usage** page (account menu → Plan & usage) shows a plan card above the meters. It reads `GET /api/v1/ee/billing/me` and `GET /api/v1/plans` alongside the account usage response above, and renders the plan name and price, a bar for `used / capacity`, and the `byKind` breakdown split into customer conversations, Ray, test runs, Pulse, and PDF pages read, plus voice calls on Radioso's account once those spend conversations. A **Voice minutes** card below it shows the month's call minutes, the month's total rounded up to a whole minute, in a month with calls.
 
 The banner follows `level`:
 
@@ -258,6 +262,8 @@ Limits are enforced before expensive work begins, so customers cannot race past 
 - The reservation is released if the work fails before commit.
 
 Requests that exceed a cap receive a `429` response with `code: "usage_limit_exceeded"` and a `details.resource` of `stored_indexed_bytes`, `monthly_indexed_bytes`, `stored_documents`, `monthly_answers`, or `monthly_conversations`. On a conversation-metered account, a `monthly_conversations` refusal only happens once the [grace allowance](#grace-allowance) is also exhausted — Ray, Test Chat, Workbench replays, eval runs, Pulse reports, and PDF page reads reach this `429` as soon as the allowance and any positive credits run out, since they never borrow.
+
+On a voice call, a turn the account cannot pay for answers the caller with the agent's fallback line for the call's language instead of a `429`, and the call stays open, so the next turn tries again. These turns still get the `429`: a turn on a conversation a teammate owns, a turn of an agent whose voice channel is off, and a turn with no fallback line for its language.
 
 In the dashboard, this response becomes a short notice naming the exhausted resource, with a **Review plan and usage** link to Plan & usage, where the operator can top up or upgrade.
 

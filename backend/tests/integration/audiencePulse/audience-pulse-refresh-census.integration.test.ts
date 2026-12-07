@@ -86,6 +86,7 @@ describeIntegration("AudiencePulseService.refresh() (Postgres, real census)", ()
         async reserveDocument() { throw new Error("not used"); },
         async reserveIndexedStorage() { throw new Error("not used"); },
         async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+        async recordVoiceTime() { throw new Error("not used"); },
       },
       auditService: { async record() {} },
       topicStateStore: new AudiencePulseTopicStateRepository(database.kysely),

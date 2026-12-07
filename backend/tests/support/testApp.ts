@@ -99,6 +99,7 @@ import {
   type VoiceSessionVisitor,
   type VoiceTestChatBindingLookup,
   type VoiceTestChatSubject,
+  runtimeCredentialCheckOver,
 } from "../../src/modules/voiceChannel/public.js";
 import { AssistantHistoryService } from "../../src/modules/chat/services/assistantHistoryService.js";
 import {
@@ -3528,6 +3529,9 @@ export const createTestDependencies = (overrides: {
       auditService,
       metricsRegistry,
       logger,
+      // Route tests meter no call time: the meter's own tests cover it.
+      callMeters: { advance: async () => ({ seconds: 0, vendorCredential: "workspace" }) },
+      usageLimitPolicy,
       timing: overrides.voiceTurnTiming,
     }),
     voiceSessionStarts,
@@ -3538,6 +3542,7 @@ export const createTestDependencies = (overrides: {
     visitorImageAvailability,
     chatModelImageReading,
     voiceRuntimeConnections,
+    voiceRuntimeCredentials: runtimeCredentialCheckOver(voiceRuntimeConnectionStore),
     assistantHistoryService,
     conversationAttributeEdits,
     conversationErasure: overrides.conversationErasure ?? {

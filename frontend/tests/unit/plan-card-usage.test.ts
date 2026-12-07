@@ -8,7 +8,9 @@ import {
   planUsageLevelHasActions,
   planUsageLevelMessage,
   planUsageLevelTone,
+  planUsageKindsShown,
   planUsagePercent,
+  voiceMinutesUsed,
 } from '@/lib/plan-card-usage'
 
 describe('planUsagePercent', () => {
@@ -96,20 +98,47 @@ describe('isPlanUsageMetered', () => {
 describe('largestPlanUsageKind', () => {
   it('returns the kind with the highest count', () => {
     expect(
-      largestPlanUsageKind({ conversation: 40, copilot: 2, test_run: 0.5, pulse_report: 0, page_read: 0 }),
+      largestPlanUsageKind({ conversation: 40, copilot: 2, test_run: 0.5, pulse_report: 0, page_read: 0, voice_minute: 0 }),
     ).toBe('conversation')
   })
 
   it('picks the first max on a tie', () => {
     expect(
-      largestPlanUsageKind({ conversation: 5, copilot: 5, test_run: 0, pulse_report: 0, page_read: 0 }),
+      largestPlanUsageKind({ conversation: 5, copilot: 5, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 }),
     ).toBe('conversation')
   })
 
   it('returns null when every kind is at zero', () => {
     expect(
-      largestPlanUsageKind({ conversation: 0, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 }),
+      largestPlanUsageKind({ conversation: 0, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 }),
     ).toBeNull()
+  })
+})
+
+describe('voice minutes', () => {
+  const byKind = { conversation: 1, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 }
+
+  it('names calls Radioso pays for when they drive the month\'s usage', () => {
+    expect(largestPlanUsageKind({ ...byKind, voice_minute: 4.5 })).toBe('voice_minute')
+  })
+
+  it('shows the voice calls row only once calls Radioso pays for have spent conversations', () => {
+    expect(planUsageKindsShown(byKind)).toEqual(['conversation', 'copilot', 'test_run', 'pulse_report', 'page_read'])
+    expect(planUsageKindsShown({ ...byKind, voice_minute: 0.5 })).toContain('voice_minute')
+    // A backend from before voice was metered reports no such kind at all.
+    const olderBackend: Partial<typeof byKind> = { ...byKind }
+    delete olderBackend.voice_minute
+    expect(planUsageKindsShown(olderBackend)).not.toContain('voice_minute')
+  })
+
+  it('counts each started minute whole, and the platform\'s share apart', () => {
+    expect(voiceMinutesUsed({ seconds: 61, platformSeconds: 0 })).toEqual({ minutes: 2, platformMinutes: 0 })
+    expect(voiceMinutesUsed({ seconds: 600, platformSeconds: 59 })).toEqual({ minutes: 10, platformMinutes: 1 })
+  })
+
+  it('has nothing to show for a month without calls, or from a backend that reports no voice time', () => {
+    expect(voiceMinutesUsed({ seconds: 0, platformSeconds: 0 })).toBeNull()
+    expect(voiceMinutesUsed(undefined)).toBeNull()
   })
 })
 

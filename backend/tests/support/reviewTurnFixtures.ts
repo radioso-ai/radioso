@@ -143,7 +143,7 @@ export const reviewServiceHarness = async (options: ReviewServiceHarnessOptions 
     reserveDocument: vi.fn(async () => reservation),
     reserveIndexedStorage: vi.fn(async () => reservation),
     reserveMonthlyIndexedContent: vi.fn(async () => reservation),
-    reserveVoiceTime: vi.fn(async () => reservation),
+    recordVoiceTime: vi.fn(async () => {}),
   };
   const conversationOwnershipReader: NonNullable<ChatServiceOptions["conversationOwnershipReader"]> = {
     load: vi.fn(async () => (options.ownership === undefined

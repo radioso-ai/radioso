@@ -41,17 +41,27 @@ export type AnswerUsageKind =
 /** Mirrors OSS's `VoiceVendorCredential` (in `backend/src/shared/domain/voiceVendor.ts`). */
 type VoiceVendorCredential = "workspace" | "platform";
 
-/** Mirrors OSS's `VoiceTimeReservationInput` (in `backend/src/shared/domain/usageLimitPolicy.ts`). */
-export interface VoiceTimeReservationInput {
+/** Mirrors OSS's `VoiceTimeRecordInput` (in `backend/src/shared/domain/usageLimitPolicy.ts`). */
+export interface VoiceTimeRecordInput {
   accountId?: string | null;
   workspaceId: string;
-  /** Attribution only. */
-  conversationId?: string | null;
   /** Call time since the call was last charged, in whole seconds. */
   seconds: number;
   /** Whose vendor account the call runs on, and so who the vendor bills for it. */
   vendorCredential: VoiceVendorCredential;
 }
+
+/**
+ * Mirrors OSS's `UsageLimitResource` (in `backend/src/shared/domain/usageLimitPolicy.ts`): the
+ * allowances a refusal may name, which OSS reads off `details.resource`.
+ */
+export type UsageLimitResource =
+  | "monthly_answers"
+  | "monthly_conversations"
+  | "stored_documents"
+  | "stored_indexed_bytes"
+  | "monthly_indexed_bytes"
+  | "monthly_voice_minutes";
 
 /**
  * Mirrors OSS's `DocumentCapacityUsage` (in `backend/src/shared/domain/usageLimitPolicy.ts`).
@@ -95,5 +105,6 @@ export interface UsageLimitPolicy {
   }): Promise<UsageLimitReservation>;
   reserveIndexedStorage(input: IndexedStorageReservationInput): Promise<UsageLimitReservation>;
   reserveMonthlyIndexedContent(input: MonthlyIndexedContentReservationInput): Promise<UsageLimitReservation>;
-  reserveVoiceTime(input: VoiceTimeReservationInput): Promise<UsageLimitReservation>;
+  /** One write: the seconds, and their price on a platform call; a refusal records nothing. */
+  recordVoiceTime(input: VoiceTimeRecordInput): Promise<void>;
 }

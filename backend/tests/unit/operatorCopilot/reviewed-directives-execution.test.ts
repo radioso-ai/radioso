@@ -340,7 +340,7 @@ const buildFixture = () => {
   });
   const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
     repository: proposalRepository, capabilityRunner: { runStreaming: vi.fn() }, usageLimitPolicy: {
-      reserveAnswer: vi.fn(), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), reserveVoiceTime: vi.fn(),
+      reserveAnswer: vi.fn(), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn(),
     }, auditService: { record: vi.fn() }, prompt: "system", workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "workspace" },
     currentAuthorization, tools: [], proposalAdapters: [adapter],
   });
@@ -626,7 +626,7 @@ describe("prepare_directive is an MCP-only tool", () => {
     };
     const dashboardService = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
       repository: new MemoryProposalRepository(), capabilityRunner: { runStreaming: runStreaming },
-      usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release: vi.fn(async () => {}) })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), reserveVoiceTime: vi.fn() },
+      usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release: vi.fn(async () => {}) })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn() },
       auditService: { record: vi.fn() }, prompt: "system", workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "workspace" },
       currentAuthorization: { hasAllPermissions: async () => true }, tools: [descriptor],
     });

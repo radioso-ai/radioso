@@ -574,7 +574,7 @@ describe("EvalRunService.executeFrozenRevisionCase config validation", () => {
     const commit = vi.fn(async () => {});
     const release = vi.fn(async () => {});
     const reserveAnswer = vi.fn(async (_input: { accountId?: string | null; workspaceId: string; surface: string }) => ({ commit, release }));
-    return { commit, release, reserveAnswer, policy: { reserveAnswer, reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), reserveVoiceTime: vi.fn() } };
+    return { commit, release, reserveAnswer, policy: { reserveAnswer, reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn() } };
   };
   const frozenCandidate: AgentRevision = {
     id: "candidate-cfg", sourceDraftGeneration: 1, sourceBasePublishedRevisionId: null, createdAt: new Date(0), publishedAt: null, publishedVersion: null,
@@ -1979,7 +1979,7 @@ describe("EvalRunService metering", () => {
         reserveAnswer,
         reserveDocument: vi.fn(),
         reserveIndexedStorage: vi.fn(),
-        reserveMonthlyIndexedContent: vi.fn(), reserveVoiceTime: vi.fn(),
+        reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn(),
       },
     };
   };
@@ -2124,7 +2124,7 @@ describe("EvalRunService metering", () => {
       reserveAnswer: vi.fn(async () => { throw Object.assign(new Error("Usage limit exceeded"), { code: "usage_limit_exceeded", statusCode: 429 }); }),
       reserveDocument: vi.fn(),
       reserveIndexedStorage: vi.fn(),
-      reserveMonthlyIndexedContent: vi.fn(), reserveVoiceTime: vi.fn(),
+      reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn(),
     };
     const service = new EvalRunService(repo, new StubRunner([]), passJudge(), undefined, undefined, exhausted);
 
@@ -2141,7 +2141,7 @@ describe("EvalRunService metering", () => {
       reserveAnswer: vi.fn(async () => { throw Object.assign(new Error("Usage limit exceeded"), { code: "usage_limit_exceeded", statusCode: 429 }); }),
       reserveDocument: vi.fn(),
       reserveIndexedStorage: vi.fn(),
-      reserveMonthlyIndexedContent: vi.fn(), reserveVoiceTime: vi.fn(),
+      reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn(),
     };
     const runner = new StubRunner([{ chunkId: "c1", documentId: "doc-refund", title: "Refund Policy", rank: 0 }]);
     const service = new EvalRunService(repo, runner, passJudge(), undefined, undefined, exhausted);

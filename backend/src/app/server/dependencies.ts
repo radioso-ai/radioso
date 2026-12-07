@@ -5,12 +5,11 @@ import { AgentRevisionRuntimeRepository } from "../../db/repositories/agentRevis
 import { createAgentPublicProfileComposition } from "../composition/agentDiscovery.js";
 import { createAgentToolCatalogComposition } from "../composition/agentToolCatalog.js";
 import {
-  createVoiceChannelComposition,
   refreshEmbedConfigsOnVoiceReadinessChange,
   wireVoiceRecordings,
   wireVoiceRuntimeConnections,
+  wireVoiceTurns,
 } from "../composition/voiceChannel.js";
-import { VoiceCallMeterRepository } from "../../modules/voiceChannel/public.js";
 import { createPostgresDeliveryFailures } from "../composition/deliveryFailures.js";
 import { createEmailChannelComposition, createEmailHeldReplyChannelRegistration } from "../composition/emailChannel/index.js";
 import {
@@ -1203,7 +1202,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     }),
   }));
   refreshEmbedConfigsOnVoiceReadinessChange({ credentials: workspaceProviderCredentialsService, publications: agentRevisionService, embedConfigs: agentService });
-  const { voiceSessionStarts, voiceRuntimeConnections, voiceRuntimeCredentials } = wireVoiceRuntimeConnections({
+  const voiceRuntime = wireVoiceRuntimeConnections({
     database: infrastructure.database,
     publication: publishedRevisionReader,
     starts: voiceSessions,
@@ -1325,22 +1324,23 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     }),
     chatHistoryService: chat.chatHistoryService,
     assistantChatService: chat.assistantChatService,
-    voiceTurns: createVoiceChannelComposition({
+    voiceTurns: wireVoiceTurns({
+      database: infrastructure.database,
       sessions: voiceSessions, testExecutions: testExecutionService,
       assistantChatService: chat.assistantChatService,
       agentRepository: repositories.agentRepository,
       routineStates: new RoutineStateRepository(infrastructure.database.kysely),
       conversationOwnership: repositories.conversationOwnershipRepository,
       replies: repositories.messageRepository,
-      auditService: infrastructure.auditService, metricsRegistry: infrastructure.metricsRegistry, logger,
-      callMeters: new VoiceCallMeterRepository(infrastructure.database.kysely), usageLimitPolicy: infrastructure.usageLimitPolicy,
+      auditService: infrastructure.auditService,
+      metricsRegistry: infrastructure.metricsRegistry,
+      logger,
+      usageLimitPolicy: infrastructure.usageLimitPolicy,
     }),
-    voiceSessionStarts,
-    voiceSessionAvailability: voiceSessionStarts,
+    ...voiceRuntime,
     voiceRecordings: voiceRecordings.recordings,
     voiceRecordingsLeftAtVendor: voiceRecordingErasures,
     ...visitorImages.ports,
-    voiceRuntimeConnections, voiceRuntimeCredentials,
     assistantHistoryService: chat.assistantHistoryService,
     conversationErasure, conversationAttributeEdits,
     conversationConsents: createConsentWithdrawal({ db: infrastructure.database.kysely, logger, metricsRegistry: infrastructure.metricsRegistry, auditLog: infrastructure.auditService, invalidation: realtimePublisherComposition.publisher }),

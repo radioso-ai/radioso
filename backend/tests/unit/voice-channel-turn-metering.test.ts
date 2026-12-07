@@ -74,13 +74,20 @@ const service = (deps: {
   humanOwned?: boolean;
   logger?: FakeLogger;
   metrics?: ReturnType<typeof metricsSink>;
+  /** Holds the agent's voice profile read until it settles. */
+  profileRead?: Promise<void>;
 }) => new VoiceTurnService({
   sessions: {
     findConversationId: vi.fn().mockResolvedValue(deps.existing === undefined ? conversationId : deps.existing),
     bind: vi.fn().mockImplementation(async (_ref, id: string) => id),
   },
   chat: deps.chat,
-  agents: { findVoiceProfile: vi.fn().mockResolvedValue({ voice: deps.voice ?? voiceOn, defaultLocale: null }) },
+  agents: {
+    findVoiceProfile: vi.fn(async () => {
+      await deps.profileRead;
+      return { voice: deps.voice ?? voiceOn, defaultLocale: null };
+    }),
+  },
   routines: { isRoutineActive: vi.fn().mockResolvedValue(false) },
   ownership: { isHumanOwned: vi.fn().mockResolvedValue(deps.humanOwned ?? false) },
   operatorReplies: {
@@ -114,7 +121,7 @@ const turnLine = async (logger: FakeLogger) => {
 };
 
 describe("VoiceTurnService call metering", () => {
-  it("charges the call's time before its chat turn runs, on the session's conversation", async () => {
+  it("charges the call's time before its chat turn runs", async () => {
     const order: string[] = [];
     const meter = meterOf({ seconds: 14, vendorCredential: "workspace" }, order);
     const chat = chatOf(answered, order);
@@ -123,7 +130,7 @@ describe("VoiceTurnService call metering", () => {
     await run(service({ chat, meter, logger }));
 
     expect(order).toEqual(["meter", "chat"]);
-    expect(meter.chargeTurn).toHaveBeenCalledWith({ session: input().session, conversationId });
+    expect(meter.chargeTurn).toHaveBeenCalledWith({ session: input().session });
     // A call on the workspace's own vendor key leaves the answer's price to chat.
     expect(chat.requests[0]).not.toHaveProperty("answerUsage");
     const { fields } = await turnLine(logger);
@@ -135,7 +142,20 @@ describe("VoiceTurnService call metering", () => {
 
     await run(service({ chat: chatOf(answered), meter, existing: null }));
 
-    expect(meter.chargeTurn).toHaveBeenCalledWith({ session: input().session, conversationId: null });
+    expect(meter.chargeTurn).toHaveBeenCalledWith({ session: input().session });
+  });
+
+  it("charges the call's time beside the turn's other reads, not after them", async () => {
+    let charged!: () => void;
+    const chargeStarted = new Promise<void>((resolve) => { charged = resolve; });
+    const meter = { chargeTurn: vi.fn(async () => { charged(); return { seconds: 3, vendorCredential: "workspace" as const }; }) };
+    const chat = chatOf(answered);
+
+    // The agent's voice profile read finishes only once the charge has started: run one after the
+    // other, the turn would never get past it.
+    await run(service({ chat, meter, profileRead: chargeStarted }));
+
+    expect(chat.requests).toHaveLength(1);
   });
 
   it("tells chat a platform call's answer is priced by the call's minutes", async () => {

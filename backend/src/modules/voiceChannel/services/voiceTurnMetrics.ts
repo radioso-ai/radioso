@@ -1,3 +1,4 @@
+import { usageLimitResourceOf, type UsageLimitResource } from "../../../shared/domain/usageLimitPolicy.js";
 import type { VoiceVendorCredential } from "../../../shared/domain/voiceVendor.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { VoiceBridgeStyle } from "../../agents/public.js";
@@ -138,23 +139,31 @@ export const recordVoiceCallSeconds = (
   vendorCredential: VoiceVendorCredential,
 ): void => {
   metrics?.incrementCounter("voice_call_seconds_total", {
-    help: "Seconds of voice calls metered at their caller turns, by vendor credential: the workspace's own key or Radioso's account",
+    help: "Seconds of voice calls the account recorded at their caller turns, by vendor credential: the workspace's own key or Radioso's account",
     labels: { vendor_credential: vendorCredential },
     value: seconds,
   });
 };
 
-/** The allowance a usage refusal names, as a closed label; any other is `other`. */
-const VOICE_REFUSED_RESOURCES = ["monthly_voice_minutes", "monthly_conversations", "monthly_answers"] as const;
+/** Where a turn's charge failed: reading the call's meter, the account's ledger, or the time it may take. */
+export type VoiceCallMeterFailureStage = "advance" | "record" | "timeout";
 
-export type VoiceUsageRefusedResource = (typeof VOICE_REFUSED_RESOURCES)[number] | "other";
-
-/** Reads the allowance off a usage refusal (`details.resource`), structurally: the policy that throws it is not this module's. */
-export const refusedResourceOf = (refusal: unknown): VoiceUsageRefusedResource => {
-  const details = refusal && typeof refusal === "object" && "details" in refusal ? (refusal as { details?: unknown }).details : null;
-  const resource = details && typeof details === "object" && "resource" in details ? (details as { resource?: unknown }).resource : null;
-  return VOICE_REFUSED_RESOURCES.find((known) => known === resource) ?? "other";
+export const recordVoiceCallMeterFailed = (
+  metrics: VoiceTurnMetricsSink | null | undefined,
+  stage: VoiceCallMeterFailureStage,
+  vendorCredential: VoiceVendorCredential | "unknown",
+): void => {
+  metrics?.incrementCounter("voice_call_meter_failed_total", {
+    help: "Caller turns that ran without their call time recorded, by the stage that failed and the call's vendor credential (unknown before the meter was read)",
+    labels: { stage, vendor_credential: vendorCredential },
+  });
 };
+
+/** The allowance a usage refusal names, as a closed label; any other is `other`. */
+export type VoiceUsageRefusedResource = UsageLimitResource | "other";
+
+/** Reads the allowance off a usage refusal through the usage port's own reader: the policy that throws it is not this module's. */
+export const refusedResourceOf = (refusal: unknown): VoiceUsageRefusedResource => usageLimitResourceOf(refusal) ?? "other";
 
 export const recordVoiceTurnUsageRefused = (metrics: VoiceTurnMetricsSink | null | undefined, resource: VoiceUsageRefusedResource): void => {
   metrics?.incrementCounter("voice_turn_usage_refused_total", {

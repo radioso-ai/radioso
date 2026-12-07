@@ -179,7 +179,7 @@ describe("a Test Chat voice call's minutes (#1526)", () => {
 
     expect(order).toEqual(["meter", "test"]);
     // A Test Chat call runs on no conversation; the test charges its own answer.
-    expect(meter.chargeTurn).toHaveBeenCalledWith({ session: turnInput().session, conversationId: null });
+    expect(meter.chargeTurn).toHaveBeenCalledWith({ session: turnInput().session });
     expect(logger.info).toHaveBeenCalledWith(
       expect.objectContaining({ result: "completed", meteredSeconds: 12, vendorCredential: "workspace" }),
       expect.any(String),

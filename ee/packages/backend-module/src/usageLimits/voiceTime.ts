@@ -1,12 +1,12 @@
 import { sql } from "kysely";
 
 import type { EeDb } from "../db/eeSchema.js";
-import type { UsageLimitReservation, VoiceTimeReservationInput } from "../radiosoModuleTypes.js";
+import type { VoiceTimeRecordInput } from "../radiosoModuleTypes.js";
 import { UsageLimitExceededError } from "./errors.js";
 import { nextPeriodStart } from "./period.js";
 import { voiceMinuteTenths } from "./usageWeight.js";
 
-type VoiceVendorCredential = VoiceTimeReservationInput["vendorCredential"];
+type VoiceVendorCredential = VoiceTimeRecordInput["vendorCredential"];
 
 interface VoiceSeconds {
   accountId: string;
@@ -49,16 +49,6 @@ const recordVoiceSeconds = async (db: EeDb, input: VoiceSeconds): Promise<number
   return row.seconds;
 };
 
-const refundVoiceSeconds = async (db: EeDb, input: VoiceSeconds): Promise<void> => {
-  await db
-    .updateTable("ee_usage_limit_voice_seconds")
-    .set({ seconds: sql<number>`greatest(seconds - ${input.seconds}, 0)`, updated_at: sql<Date>`now()` })
-    .where("account_id", "=", input.accountId)
-    .where("period_start", "=", sql<string>`${input.periodStart}::date`)
-    .where("vendor_credential", "=", input.vendorCredential)
-    .execute();
-};
-
 /** The period's call time: every call's, and the part on Radioso's vendor account. */
 export const readVoiceSeconds = async (
   db: EeDb,
@@ -77,40 +67,36 @@ export const readVoiceSeconds = async (
   };
 };
 
+/** A call's seconds on the workspace's own vendor key: recorded, never priced or refused. The workspace pays its vendor. */
+export const recordOwnKeyVoiceSeconds = async (db: EeDb, input: Omit<VoiceSeconds, "vendorCredential">): Promise<void> => {
+  await recordVoiceSeconds(db, { ...input, vendorCredential: "workspace" });
+};
+
 /**
- * A call's seconds, recorded for the account whoever pays the vendor for them. Seconds on the
- * workspace's own vendor key are recorded and never refused: the workspace pays its vendor. Seconds
- * on Radioso's spend conversation units at the voice minute's price through `charge`, and are
- * refused while a voice minute has no price. Refused seconds stay recorded: the call used them.
+ * A call's seconds on Radioso's vendor account, and their price: conversation units at the voice
+ * minute's price, spent through `charge` in the same transaction. A refused or failed charge rolls
+ * the seconds back with it, so no seconds stay recorded and unbilled. Refused while a voice minute
+ * has no price.
  */
-export const reserveVoiceSeconds = async (
+export const recordPlatformVoiceSeconds = async (
   db: EeDb,
-  input: VoiceSeconds & { profileKey: string | null },
-  charge: (tenths: number) => Promise<UsageLimitReservation>,
-): Promise<UsageLimitReservation> => {
-  const totalAfter = await recordVoiceSeconds(db, input);
-  const refundSeconds = () => refundVoiceSeconds(db, input);
-  if (input.vendorCredential === "workspace") {
-    return { commit: async () => {}, release: refundSeconds };
-  }
+  input: Omit<VoiceSeconds, "vendorCredential"> & { profileKey: string | null },
+  charge: (trx: EeDb, tenths: number) => Promise<unknown>,
+): Promise<void> => {
   const tenthsPerMinute = voiceMinuteTenths();
-  if (tenthsPerMinute === null) {
-    throw new UsageLimitExceededError({
-      profileKey: input.profileKey,
-      resource: "monthly_voice_minutes",
-      limit: 0,
-      used: Math.ceil(totalAfter / 60),
-      periodStart: input.periodStart,
-      resetAt: nextPeriodStart(input.periodStart),
-    });
-  }
-  const tenths = voiceTenthsBetween(totalAfter - input.seconds, totalAfter, tenthsPerMinute);
-  const unit = tenths > 0 ? await charge(tenths) : null;
-  return {
-    commit: async () => {},
-    release: async () => {
-      await unit?.release();
-      await refundSeconds();
-    },
-  };
+  await db.transaction().execute(async (trx) => {
+    const totalAfter = await recordVoiceSeconds(trx, { ...input, vendorCredential: "platform" });
+    if (tenthsPerMinute === null) {
+      throw new UsageLimitExceededError({
+        profileKey: input.profileKey,
+        resource: "monthly_voice_minutes",
+        limit: 0,
+        used: Math.ceil(totalAfter / 60),
+        periodStart: input.periodStart,
+        resetAt: nextPeriodStart(input.periodStart),
+      });
+    }
+    const tenths = voiceTenthsBetween(totalAfter - input.seconds, totalAfter, tenthsPerMinute);
+    if (tenths > 0) await charge(trx, tenths);
+  });
 };

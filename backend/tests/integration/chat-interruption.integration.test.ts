@@ -65,9 +65,7 @@ const usagePolicyWith = (
   async reserveMonthlyIndexedContent() {
     return noopReservation();
   },
-  async reserveVoiceTime() {
-    return noopReservation();
-  },
+  async recordVoiceTime() {},
 });
 
 const createChatContext = async (overrides: Parameters<typeof createTestDependencies>[0]) => {

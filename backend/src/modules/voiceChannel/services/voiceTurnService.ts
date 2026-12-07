@@ -351,6 +351,8 @@ export class VoiceTurnService implements VoiceTurnPort {
       } else {
         record.conversationId = sessionClaim.conversationId;
       }
+      // The call's time is charged beside the turn's other reads; the answer waits for it.
+      const charging = this.chargeCall(input);
       const mayBridge = this.mayBridgeFor(record, sessionKey, claim);
       const [prepared, replies] = claim.supersededAt === null
         ? await Promise.all([
@@ -373,7 +375,7 @@ export class VoiceTurnService implements VoiceTurnPort {
         record.language = prepared.linesLanguage;
       }
       // Only a turn that may switch the call's language asks chat for its language.
-      const reply = this.replyEvents(input, sessionClaim, record, signal, sessionKey, prepared?.policy.languageSwitch !== undefined);
+      const reply = this.replyEvents(input, sessionClaim, record, signal, sessionKey, prepared?.policy.languageSwitch !== undefined, charging);
       yield* this.delivered(prepared ? applyVoiceTurnPolicy(reply, prepared.policy) : withoutPhaseMarkers(reply), record, claim, sessionKey);
     } catch (error) {
       record.result = "failed";
@@ -421,6 +423,13 @@ export class VoiceTurnService implements VoiceTurnPort {
         finish();
       }
     }
+  }
+
+  /** The turn's charge for its call, under way; a refusal reaches the turn when its answer awaits it, or nowhere. */
+  private chargeCall(input: VoiceTurnInput): Promise<VoiceCallCharge | null> {
+    const charging = this.dependencies.meter?.chargeTurn({ session: input.session }) ?? Promise.resolve(null);
+    charging.catch(() => undefined);
+    return charging;
   }
 
   /**
@@ -590,9 +599,10 @@ export class VoiceTurnService implements VoiceTurnPort {
     signal: AbortSignal,
     sessionKey: string,
     reportsLanguage: boolean,
+    charging: Promise<VoiceCallCharge | null>,
   ): AsyncGenerator<VoiceReplyEvent> {
-    // The call's time is charged before chat runs, so the account's refusal comes before any answer.
-    const charge = await this.dependencies.meter?.chargeTurn({ session: input.session, conversationId: sessionClaim.conversationId });
+    // Chat runs once the call's time is charged, so the account's refusal comes before any answer.
+    const charge = await charging;
     if (charge) record.charge = charge;
     const speech = createSentenceCutter();
     this.memory.chatTurnStarted(sessionKey, this.now());

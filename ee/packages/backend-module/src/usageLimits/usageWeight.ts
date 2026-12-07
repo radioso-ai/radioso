@@ -53,7 +53,7 @@ export const usageWeight = (usage: AnswerUsageKind): SurfaceWeight | null => {
     case "greeting":
       return null;
     // A turn of a call Radioso pays the vendor for: the call's minutes are its price
-    // (`reserveVoiceTime`), so its answer adds nothing.
+    // (`recordVoiceTime`), so its answer adds nothing.
     case "voice_call_turn":
       return null;
     case "copilot_turn":

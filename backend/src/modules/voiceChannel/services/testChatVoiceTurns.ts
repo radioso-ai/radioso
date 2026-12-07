@@ -89,7 +89,7 @@ export class TestChatVoiceTurnService {
     let firstSpeechMs: number | null = null;
     let charge: VoiceCallCharge | null = null;
     try {
-      charge = await this.dependencies.meter?.chargeTurn({ session: input.session, conversationId: null }) ?? null;
+      charge = await this.dependencies.meter?.chargeTurn({ session: input.session }) ?? null;
       for await (const event of this.speak(input, binding, signal)) {
         if (event.type === "speech" && firstSpeechMs === null) firstSpeechMs = this.now() - startedAt;
         yield event;

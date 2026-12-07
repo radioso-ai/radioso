@@ -366,7 +366,7 @@ describe("chat service streaming", () => {
       reserveDocument: vi.fn(async () => reservation),
       reserveIndexedStorage: vi.fn(async () => reservation),
       reserveMonthlyIndexedContent: vi.fn(async () => reservation),
-      reserveVoiceTime: vi.fn(async () => reservation),
+      recordVoiceTime: vi.fn(async () => {}),
     };
     return { usageLimitPolicy, reservation };
   };

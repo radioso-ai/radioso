@@ -90,16 +90,19 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   (`logVoiceTurn`), and derives the facts kept on the reply it stored
   (`turnFactsOf`);
   `voiceCallMeter.ts` (`VoiceCallMeter`, the `VoiceCallMeterPort` in
-  `callMeterDomain.ts`) charges each caller turn its call's time before chat
-  runs: it advances the call's meter (`VoiceCallMeterStore`) to now and asks
-  the usage policy to `reserveVoiceTime` for the seconds, on the vendor
-  credential the call runs on (`workspace` or `platform`). A `platform` call
+  `callMeterDomain.ts`) charges each caller turn its call's time, beside the
+  turn's other reads and before chat runs: it advances the call's meter
+  (`VoiceCallMeterStore`) to now and has the usage policy `recordVoiceTime`
+  the seconds in one write, on the vendor credential the call runs on
+  (`workspace` or `platform`). A `platform` call whose seconds were recorded
   also names how chat prices the answer (`voice_call_turn`), so the call's
   minutes pay for it once. The account's refusal rejects, so the turn speaks
-  the fallback line; a meter or ledger that fails lets the turn run unmetered,
-  with a `voice.call_meter_failed` warning. A replay and a switch's follow-up
-  charge nothing: the meter is time-based, so the next caller turn charges the
-  span. The tail after the last turn is never charged;
+  the fallback line; a meter or ledger that fails, or a charge slower than
+  `VOICE_BEHAVIOR.callMeterTimeoutMs`, lets the turn run unmetered, with a
+  `voice.call_meter_failed` warning and `voice_call_meter_failed_total`. A
+  replay and a switch's follow-up charge nothing: the meter is time-based, so
+  the next caller turn charges the span. The tail after the last turn is never
+  charged;
   `voiceSessionTurnRouter.ts` is the `VoiceTurnPort` composition hands the
   adapters: a session whose key is not in Test Chat's reserved form
   (`isTestChatSession`) runs as a conversation on `VoiceTurnService` with no

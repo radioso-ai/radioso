@@ -12,6 +12,7 @@ import {
   PostgresVoiceRuntimeConnectionLock,
   TestChatVoiceTurnService,
   VoiceCallMeter,
+  VoiceCallMeterRepository,
   VoiceRecordingErasureDrain,
   VoiceRecordingErasureRepository,
   VoiceRecordingErasureService,
@@ -220,9 +221,9 @@ export const createVoiceChannelComposition = (deps: {
   auditService: Pick<AuditPort, "record">;
   metricsRegistry: MetricsRegistry | null;
   logger: AppLogger;
-  /** Where each call's meter is kept (`VoiceCallMeterRepository`). */
+  /** Where each call's meter is kept (`VoiceCallMeterRepository`, which `wireVoiceTurns` builds). */
   callMeters: VoiceCallMeterStore;
-  usageLimitPolicy: Pick<UsageLimitPolicy, "reserveVoiceTime">;
+  usageLimitPolicy: Pick<UsageLimitPolicy, "recordVoiceTime">;
   /** Overrides `VOICE_BEHAVIOR`'s turn timing; tests only. */
   timing?: ConstructorParameters<typeof VoiceTurnService>[0]["timing"];
 }): VoiceTurnPort => {
@@ -254,6 +255,10 @@ export const createVoiceChannelComposition = (deps: {
     logger: deps.logger,
   });
 };
+
+/** The voice turn port with each call's meter kept in Postgres. */
+export const wireVoiceTurns = ({ database, ...deps }: Omit<Parameters<typeof createVoiceChannelComposition>[0], "callMeters"> & { database: PinnableDatabase }): VoiceTurnPort =>
+  createVoiceChannelComposition({ ...deps, callMeters: new VoiceCallMeterRepository(database.kysely) });
 
 /** A stored key the store cannot decrypt, as opposed to a store that cannot be read at all. */
 const isUnreadableCredential = (error: unknown): boolean =>
@@ -714,5 +719,10 @@ export const wireVoiceRuntimeConnections = (deps: {
     logger: deps.logger,
   });
   keepVoiceRuntimesInStepWithAgents({ agents: deps.agentService, connections: voiceRuntimeConnections });
-  return { voiceSessionStarts, voiceRuntimeConnections, voiceRuntimeCredentials: runtimeCredentialCheckOver(voiceRuntimeConnectionStore) };
+  return {
+    voiceSessionStarts,
+    voiceSessionAvailability: voiceSessionStarts,
+    voiceRuntimeConnections,
+    voiceRuntimeCredentials: runtimeCredentialCheckOver(voiceRuntimeConnectionStore),
+  };
 };

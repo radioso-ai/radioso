@@ -519,6 +519,10 @@ export const VOICE_BEHAVIOR = {
   // and the caller's reply. A gap longer than this is not talk time but a session key used again
   // later, or turns lost in between, so one charge never exceeds it.
   callMeterMaxChargeSeconds: 600,
+  // How long a turn's charge may take before the turn runs unmetered. It runs beside the turn's
+  // other reads, which take tens of milliseconds, and the caller waits on it before the answer
+  // starts, so a slow ledger costs the caller at most this.
+  callMeterTimeoutMs: 1_000,
 } as const;
 
 export const DOCUMENT_BEHAVIOR = {

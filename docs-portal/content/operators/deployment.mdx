@@ -1,7 +1,7 @@
 ---
 title: "Deployment"
 description: "Production deployment expectations for Radioso and the standalone docs portal."
-last_updated: 2026-11-16
+last_updated: 2026-12-07
 ---
 
 import { Callout } from 'nextra/components'
@@ -186,6 +186,8 @@ REST agent chat and MCP `ask` calls each spend two durable limits before model w
 - `AGENT_CHANNEL_CHAT_RATE_LIMIT_WINDOW_MS` defaults to 60 seconds.
 - `AGENT_CHANNEL_CHAT_GRANT_RATE_LIMIT_MAX_ATTEMPTS` defaults to 30 requests per credential and window.
 - `AGENT_CHANNEL_CHAT_WORKSPACE_RATE_LIMIT_MAX_ATTEMPTS` defaults to 300 requests per workspace and window.
+
+Voice calls spend a budget of their own. A voice runtime posts every call's turns with the one credential it holds for its agent, so a per-credential budget would let a few concurrent calls use up the rest. A voice turn spends the workspace's voice budget instead: the same size and window as the workspace budget above, counted apart from it, so REST agent traffic and calls never take turns from each other. Every agent-channel request, voice included, also spends a per-source budget first, `AGENT_CHANNEL_CHAT_SOURCE_RATE_LIMIT_MAX_ATTEMPTS`, 300 requests per window by default.
 
 ## Authenticated request limits
 

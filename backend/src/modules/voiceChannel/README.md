@@ -253,7 +253,9 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   `VOICE_BEHAVIOR.callMeterMaxChargeSeconds` for one gap, never backwards, and
   a span two turns race for once. It keeps exact milliseconds and charges
   whole seconds of the running total. The row goes with its workspace or
-  agent.
+  agent; `voiceSessionEraser.ts` removes it with its erased session (every
+  meter of an erased workspace), and the agent's next session start clears out
+  a few meters idle past the gap cap (`pruneIdleCallMeters`).
   `voiceRecordingErasureRepository.ts` is the erasure backlog
   (`VoiceRecordingErasureBacklog`, migration `245_voice_recording_erasures.sql`):
   `voice_recording_erasures` (organization, workspace, vendor, sealed key) and

@@ -10,7 +10,9 @@
 -- own vendor key, or one on Radioso's vendor account.
 --
 -- The row names the call, never its conversation or visitor: voice_sessions maps the session to
--- its conversation. It goes with its workspace or its agent.
+-- its conversation. It goes with its workspace or its agent, with its voice session when an erasure
+-- removes that, and once it has sat idle past the gap cap, a few at each of its agent's session
+-- starts (agent_id, metered_until).
 CREATE TABLE voice_call_meters (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -27,3 +29,4 @@ CREATE TABLE voice_call_meters (
 );
 
 CREATE INDEX voice_call_meters_workspace_id_idx ON voice_call_meters (workspace_id);
+CREATE INDEX voice_call_meters_agent_metered_until_idx ON voice_call_meters (agent_id, metered_until);

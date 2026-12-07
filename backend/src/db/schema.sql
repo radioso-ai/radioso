@@ -10289,6 +10289,13 @@ CREATE INDEX visitor_images_workspace_idx ON public.visitor_images USING btree (
 
 
 --
+-- Name: voice_call_meters_agent_metered_until_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX voice_call_meters_agent_metered_until_idx ON public.voice_call_meters USING btree (agent_id, metered_until);
+
+
+--
 -- Name: voice_call_meters_workspace_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 

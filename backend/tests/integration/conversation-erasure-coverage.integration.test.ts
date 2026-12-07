@@ -80,6 +80,16 @@ const coverage: Record<string, ErasureCoverage> = {
     owner: "tool-images",
     reason: "The message whose card showed a picture from a skill's result. The link is SET NULL so a message deleted on its own leaves the copy for the unbound sweep, which deletes its objects; a conversation's erasure deletes the row in the tool images eraser and hands its objects to the deletion job, and the row also cascades with conversation_id.",
   },
+  "voice_sessions.session_key": {
+    kind: "eraser",
+    owner: "voice-channel",
+    reason: "The voice vendor's key for the call. The voice eraser removes the row with its conversation, with the erased visitor's key for a call no turn bound, and with its workspace.",
+  },
+  "voice_call_meters.session_key": {
+    kind: "eraser",
+    owner: "voice-channel",
+    reason: "The call a meter charges, keyed like its voice session; it holds only times and a credential. The voice eraser removes it with that session, and every meter with the workspace; a meter idle past the gap cap goes at its agent's next start.",
+  },
   "voice_sessions.started_public_session_id": {
     kind: "eraser",
     owner: "voice-channel",
@@ -225,8 +235,9 @@ describeIntegration("conversation erasure schema coverage", () => {
 
   beforeAll(async () => {
     await runAllTestMigrations(database);
-    // Every column named like a conversation, chat session, visitor or message reference, whatever its
-    // type, with the subject tables its foreign keys cascade from.
+    // Every column named like a conversation, chat session, visitor or message reference, or a
+    // session key (a voice call's), whatever its type, with the subject tables its foreign keys
+    // cascade from.
     const rows = await database.query<ColumnRow>(`
       SELECT c.table_name, c.column_name,
              array_agg(k.confrelid::regclass::text) FILTER (
@@ -241,7 +252,7 @@ describeIntegration("conversation erasure schema coverage", () => {
         LEFT JOIN pg_constraint k
           ON k.conrelid = a.attrelid AND k.contype = 'f' AND a.attnum = ANY (k.conkey)
        WHERE c.table_schema = 'public'
-         AND c.column_name ~ '(^|_)(conversation|session|visitor|message)_id$'
+         AND c.column_name ~ '((^|_)(conversation|session|visitor|message)_id|(^|_)session_key)$'
        GROUP BY c.table_name, c.column_name`, [[...SUBJECT_TABLES]]);
     columns = new Map(rows.map((row) => [`${row.table_name}.${row.column_name}`, { cascadingParents: row.cascading_parents ?? [] }]));
   });

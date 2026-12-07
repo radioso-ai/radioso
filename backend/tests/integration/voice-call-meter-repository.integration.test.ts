@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { VoiceCallMeterRepository, VoiceSessionRepository } from "../../src/modules/voiceChannel/public.js";
+import { VoiceCallMeterRepository, VoiceSessionEraser, VoiceSessionRepository } from "../../src/modules/voiceChannel/public.js";
 import { Database } from "../../src/shared/infra/database.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
@@ -114,5 +114,95 @@ describeIntegration("VoiceCallMeterRepository (Postgres)", () => {
 
     await expect(advance(session, at, { credentialIfNew: "platform" })).resolves.toMatchObject({ vendorCredential: "platform" });
     await expect(advance(session, later(at, 5_000))).resolves.toEqual({ seconds: 5, vendorCredential: "platform" });
+  });
+
+  describe("retention and erasure", () => {
+    const eraser = new VoiceSessionEraser(database.kysely);
+    const minutes = (count: number): number => count * 60_000;
+
+    /** A workspace and agent of their own, so a workspace erasure here touches no other test's rows. */
+    const seedWorkspace = async () => {
+      const ownWorkspaceId = randomUUID();
+      const ownAgentId = randomUUID();
+      await database.query(
+        "INSERT INTO workspaces (id, account_id, name, public_route_key) VALUES ($1, $2, $3, $4)",
+        [ownWorkspaceId, accountId, "Voice Meter Erasure Workspace", `voice-meter-${ownWorkspaceId}`],
+      );
+      await database.query("INSERT INTO agents (id, workspace_id, name) VALUES ($1, $2, $3)", [ownAgentId, ownWorkspaceId, "Voice Agent"]);
+      const callOf = () => ({ workspaceId: ownWorkspaceId, agentId: ownAgentId, vendor: "elevenlabs", sessionKey: `conv_${randomUUID()}` });
+      const started = async (visitorKey: string | null = null) => {
+        const session = callOf();
+        await sessions.register({
+          session,
+          visitor: { publicSessionId: randomUUID(), visitorKey },
+          expiresAt: new Date(Date.now() + 60_000),
+          vendorAgent: { agentId: "vendor-agent", region: "us" },
+        });
+        await advance(session, new Date());
+        return session;
+      };
+      const bound = async (session: ReturnType<typeof callOf>) => {
+        const conversationId = randomUUID();
+        await database.query(
+          "INSERT INTO conversations (id, workspace_id, agent_id, source_channel) VALUES ($1, $2, $3, 'voice')",
+          [conversationId, ownWorkspaceId, ownAgentId],
+        );
+        await sessions.bind(session, conversationId);
+        return conversationId;
+      };
+      return { workspaceId: ownWorkspaceId, agentId: ownAgentId, callOf, started, bound };
+    };
+
+    const meterKeys = async (scopeWorkspaceId: string): Promise<string[]> =>
+      (await database.query<{ session_key: string }>("SELECT session_key FROM voice_call_meters WHERE workspace_id = $1 ORDER BY session_key", [scopeWorkspaceId]))
+        .map((row) => row.session_key);
+
+    it("erases an erased conversation's call meter with its voice session, and leaves the others", async () => {
+      const own = await seedWorkspace();
+      const erased = await own.started();
+      const kept = await own.started();
+      const conversationId = await own.bound(erased);
+      await own.bound(kept);
+
+      await eraser.erase({ kind: "conversations", workspaceId: own.workspaceId, conversationIds: [conversationId] });
+
+      expect(await meterKeys(own.workspaceId)).toEqual([kept.sessionKey]);
+    });
+
+    it("erases every call meter of an erased workspace, sessions or none", async () => {
+      const own = await seedWorkspace();
+      await own.bound(await own.started());
+      // A call a page started on its own has a meter and no voice session row once its session is gone.
+      await advance(own.callOf(), new Date());
+
+      await eraser.erase({ kind: "workspace", workspaceId: own.workspaceId });
+
+      expect(await meterKeys(own.workspaceId)).toEqual([]);
+    });
+
+    it("erases the call meter of an erased visitor's call that no turn bound", async () => {
+      const own = await seedWorkspace();
+      const erased = await own.started("visitor-erased");
+      const kept = await own.started("visitor-kept");
+
+      await eraser.eraseVisitorKey({ workspaceId: own.workspaceId, visitorKey: "visitor-erased" });
+
+      expect(await meterKeys(own.workspaceId)).toEqual([kept.sessionKey]);
+      expect(await meterKeys(own.workspaceId)).not.toContain(erased.sessionKey);
+    });
+
+    it("clears out the agent's call meters idle past the gap cap at its next start, and keeps a live call's", async () => {
+      const own = await seedWorkspace();
+      const idle = own.callOf();
+      await advance(idle, new Date(Date.now() - minutes(11)));
+      const live = own.callOf();
+      await advance(live, new Date(Date.now() - minutes(2)));
+
+      await own.started();
+
+      const keys = await meterKeys(own.workspaceId);
+      expect(keys).toContain(live.sessionKey);
+      expect(keys).not.toContain(idle.sessionKey);
+    });
   });
 });

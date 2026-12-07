@@ -34,7 +34,8 @@ export type {
   VoiceTestChatTurns,
   VoiceTurnPort,
 } from "./domain.js";
-export { VoiceTurnService, type VoiceChatTurnRequest, type VoiceSessionStore, type VoiceTurnNotes } from "./services/voiceTurnService.js";
+export { VoiceTurnService, type VoiceChatTurnRequest, type VoiceSessionStore } from "./services/voiceTurnService.js";
+export type { VoiceTurnNotes } from "./services/voiceTurnNotes.js";
 export { TestChatVoiceTurnService } from "./services/testChatVoiceTurns.js";
 export { VoiceCallMeter } from "./services/voiceCallMeter.js";
 export { VoiceSessionTurnRouter } from "./services/voiceSessionTurnRouter.js";

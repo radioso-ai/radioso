@@ -102,16 +102,32 @@ describe("agent channel chat rate limiter", () => {
 });
 
 describe("agent channel voice rate limiter (#1526)", () => {
-  it("spends only the workspace's own voice budget, sized like its chat budget, never the credential's", async () => {
-    // Every concurrent call of an agent runs on the one credential its voice runtime holds.
+  const runVoice = async (isRuntimeCredential: boolean) => {
     const enforceBatch = vi.fn().mockResolvedValue(undefined);
-    const [middleware] = agentChannelVoiceRateLimiters(dependencies(enforceBatch));
+    const runtimeCredentials = { isRuntimeCredential: vi.fn().mockResolvedValue(isRuntimeCredential) };
+    const [middleware] = agentChannelVoiceRateLimiters(dependencies(enforceBatch), runtimeCredentials);
     const next = vi.fn() as unknown as NextFunction;
-
     await middleware({} as Request, { locals: { agentChannelGrant: { id: "grant-voice", workspaceId: "workspace-1", agentId: "agent-1" } } } as unknown as Response, next);
+    return { enforceBatch, runtimeCredentials, next };
+  };
 
+  it("spends only the workspace's own voice budget on the credential Radioso minted for the agent's vendor agent", async () => {
+    // Every concurrent call of an agent runs on the one credential its voice runtime holds.
+    const { enforceBatch, runtimeCredentials } = await runVoice(true);
+
+    expect(runtimeCredentials.isRuntimeCredential).toHaveBeenCalledWith({ workspaceId: "workspace-1", agentId: "agent-1", credentialId: "grant-voice" });
     expect(enforceBatch).toHaveBeenCalledWith([
       { scope: "agent.channel.voice.workspace", subjectKey: "workspace:workspace-1:voice", limit: 9, windowMs: 60_000 },
+    ]);
+  });
+
+  it("keeps any other credential on its own budget and the workspace's agent chat budget", async () => {
+    // A runtime set up outside Radioso, or any agent-api credential, must not reach the larger voice budget.
+    const { enforceBatch } = await runVoice(false);
+
+    expect(enforceBatch).toHaveBeenCalledWith([
+      { scope: "agent.channel.chat.grant", subjectKey: "grant:grant-voice", limit: 3, windowMs: 60_000 },
+      { scope: "agent.channel.chat.workspace", subjectKey: "workspace:workspace-1:global", limit: 9, windowMs: 60_000 },
     ]);
   });
 });

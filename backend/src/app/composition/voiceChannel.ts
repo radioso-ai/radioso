@@ -17,6 +17,7 @@ import {
   VoiceRecordingErasureService,
   VoiceRecordingService,
   VoiceRuntimeConnectionRepository,
+  runtimeCredentialCheckOver,
   VoiceRuntimeConnectionService,
   VoiceSessionRepository,
   VoiceSessionStartService,
@@ -663,7 +664,8 @@ export const keepVoiceRuntimesInStepWithAgents = (deps: {
 /**
  * Starts voice sessions on each agent's vendor agent and, over the same voice-runtime-connection
  * store, connects agents to vendor agents Radioso creates and maintains, keeping each maintained
- * vendor agent in step with its agent from then on. One store and one per-agent lock
+ * vendor agent in step with its agent from then on, and tells the voice door which credential each
+ * maintained vendor agent holds. One store and one per-agent lock
  * (`VoiceRuntimeConnectionRepository`/`PostgresVoiceRuntimeConnectionLock` in production) back
  * both compositions, since a session start reads a maintained vendor agent's binding to hand the
  * page its first message, and the connection composition writes that same binding.
@@ -712,5 +714,5 @@ export const wireVoiceRuntimeConnections = (deps: {
     logger: deps.logger,
   });
   keepVoiceRuntimesInStepWithAgents({ agents: deps.agentService, connections: voiceRuntimeConnections });
-  return { voiceSessionStarts, voiceRuntimeConnections };
+  return { voiceSessionStarts, voiceRuntimeConnections, voiceRuntimeCredentials: runtimeCredentialCheckOver(voiceRuntimeConnectionStore) };
 };

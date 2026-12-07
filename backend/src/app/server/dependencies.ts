@@ -1203,7 +1203,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     }),
   }));
   refreshEmbedConfigsOnVoiceReadinessChange({ credentials: workspaceProviderCredentialsService, publications: agentRevisionService, embedConfigs: agentService });
-  const { voiceSessionStarts, voiceRuntimeConnections } = wireVoiceRuntimeConnections({
+  const { voiceSessionStarts, voiceRuntimeConnections, voiceRuntimeCredentials } = wireVoiceRuntimeConnections({
     database: infrastructure.database,
     publication: publishedRevisionReader,
     starts: voiceSessions,
@@ -1340,7 +1340,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     voiceRecordings: voiceRecordings.recordings,
     voiceRecordingsLeftAtVendor: voiceRecordingErasures,
     ...visitorImages.ports,
-    voiceRuntimeConnections,
+    voiceRuntimeConnections, voiceRuntimeCredentials,
     assistantHistoryService: chat.assistantHistoryService,
     conversationErasure, conversationAttributeEdits,
     conversationConsents: createConsentWithdrawal({ db: infrastructure.database.kysely, logger, metricsRegistry: infrastructure.metricsRegistry, auditLog: infrastructure.auditService, invalidation: realtimePublisherComposition.publisher }),

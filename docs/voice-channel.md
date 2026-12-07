@@ -1879,15 +1879,22 @@ phone number, records no notice.
 
 ## Limits and failure modes
 
-- Voice turns spend the workspace's voice turn budget: by default 300 turns
-  a minute per workspace, shared by every call the workspace has running. It
-  takes its size and window from the agent chat settings
-  (`AGENT_CHANNEL_CHAT_WORKSPACE_RATE_LIMIT_MAX_ATTEMPTS`,
+- Calls on the vendor agent **Connect** created spend the workspace's voice
+  turn budget: by default 300 turns a minute per workspace, shared by every
+  call the workspace has running. It takes its size and window from the agent
+  chat settings (`AGENT_CHANNEL_CHAT_WORKSPACE_RATE_LIMIT_MAX_ATTEMPTS`,
   `AGENT_CHANNEL_CHAT_RATE_LIMIT_WINDOW_MS`) and is counted apart from the
   workspace's REST agent-channel turns, so a busy integration and your calls
-  never take turns from each other. Every request also spends the per-source
-  budget (`AGENT_CHANNEL_CHAT_SOURCE_RATE_LIMIT_MAX_ATTEMPTS`, 300 a minute by
-  default). Past either one, the runtime gets `429`.
+  never take turns from each other. Only the credential Radioso made for that
+  vendor agent spends it.
+- A runtime you set up yourself, on a credential you created, keeps that
+  credential's REST agent-channel budget: 30 turns a minute per credential
+  (`AGENT_CHANNEL_CHAT_GRANT_RATE_LIMIT_MAX_ATTEMPTS`) and the workspace's 300
+  a minute. Every call on that credential shares its 30 turns, so five
+  concurrent calls share 30 turns a minute.
+- Every request also spends the per-source budget
+  (`AGENT_CHANNEL_CHAT_SOURCE_RATE_LIMIT_MAX_ATTEMPTS`, 300 a minute by
+  default). Past any of these, the runtime gets `429`.
 - The newest-utterance rule, the 30-second replay and the bridge rule hold
   within one Radioso instance. Requests of one session that land on different
   instances do not see each other there: a burst of revised transcripts split

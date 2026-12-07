@@ -99,6 +99,7 @@ import {
   type VoiceSessionVisitor,
   type VoiceTestChatBindingLookup,
   type VoiceTestChatSubject,
+  runtimeCredentialCheckOver,
 } from "../../src/modules/voiceChannel/public.js";
 import { AssistantHistoryService } from "../../src/modules/chat/services/assistantHistoryService.js";
 import {
@@ -3541,6 +3542,7 @@ export const createTestDependencies = (overrides: {
     visitorImageAvailability,
     chatModelImageReading,
     voiceRuntimeConnections,
+    voiceRuntimeCredentials: runtimeCredentialCheckOver(voiceRuntimeConnectionStore),
     assistantHistoryService,
     conversationAttributeEdits,
     conversationErasure: overrides.conversationErasure ?? {

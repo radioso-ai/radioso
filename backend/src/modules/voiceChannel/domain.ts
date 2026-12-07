@@ -358,6 +358,21 @@ export interface VoiceRuntimeConnectionStore {
 }
 
 /**
+ * Whether an agent-api credential is the one Radioso minted for the agent's maintained vendor agent,
+ * which every concurrent call of that vendor agent sends. The voice door spends the workspace's
+ * voice budget on it alone; any other credential keeps its own budget.
+ */
+export interface VoiceRuntimeCredentialCheck {
+  isRuntimeCredential(credential: { workspaceId: string; agentId: string; credentialId: string }): Promise<boolean>;
+}
+
+/** The check over the agent's connection record: its held credential, by id. */
+export const runtimeCredentialCheckOver = (connections: Pick<VoiceRuntimeConnectionStore, "find">): VoiceRuntimeCredentialCheck => ({
+  isRuntimeCredential: async ({ workspaceId, agentId, credentialId }) =>
+    (await connections.find({ workspaceId, agentId }))?.channelCredential?.id === credentialId,
+});
+
+/**
  * One change of an agent's runtime connection at a time, across every instance: Connect, Disconnect
  * and a language sync each run holding the agent's lock. `run` never waits for it: while another
  * holder has the agent it runs nothing and answers `ran: false`.

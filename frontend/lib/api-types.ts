@@ -848,8 +848,11 @@ export interface AccountUsageSummary {
     level: PlanUsageLevel
     byKind: Record<'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read' | 'voice_minute', number>
   } | null
-  /** Voice call seconds this month; `platformSeconds` ran on Radioso's voice account and also spend conversations. */
-  monthlyVoice: {
+  /**
+   * Voice call seconds this month; `platformSeconds` ran on Radioso's voice account and also spend
+   * conversations. Absent from a backend from before voice was metered.
+   */
+  monthlyVoice?: {
     periodStart: string
     resetAt: string
     seconds: number

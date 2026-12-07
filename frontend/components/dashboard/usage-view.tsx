@@ -131,7 +131,7 @@ export function UsageView({ accountId }: { accountId: string }) {
     }
   }, [usageLimitsEnabled])
 
-  const voiceMinutes = usage ? voiceMinutesUsed(usage.monthlyVoice) : null
+  const voiceMinutes = voiceMinutesUsed(usage?.monthlyVoice)
 
   return (
     <DashboardPage

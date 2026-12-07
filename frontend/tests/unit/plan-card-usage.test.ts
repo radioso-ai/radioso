@@ -8,8 +8,8 @@ import {
   planUsageLevelHasActions,
   planUsageLevelMessage,
   planUsageLevelTone,
+  planUsageKindsShown,
   planUsagePercent,
-  PLAN_USAGE_KIND_LABELS,
   voiceMinutesUsed,
 } from '@/lib/plan-card-usage'
 
@@ -116,11 +116,19 @@ describe('largestPlanUsageKind', () => {
 })
 
 describe('voice minutes', () => {
-  it('names a voice call\'s minutes when they drive the month\'s usage', () => {
-    expect(
-      largestPlanUsageKind({ conversation: 1, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 4.5 }),
-    ).toBe('voice_minute')
-    expect(PLAN_USAGE_KIND_LABELS.voice_minute).toBe('Voice minutes')
+  const byKind = { conversation: 1, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 }
+
+  it('names calls Radioso pays for when they drive the month\'s usage', () => {
+    expect(largestPlanUsageKind({ ...byKind, voice_minute: 4.5 })).toBe('voice_minute')
+  })
+
+  it('shows the voice calls row only once calls Radioso pays for have spent conversations', () => {
+    expect(planUsageKindsShown(byKind)).toEqual(['conversation', 'copilot', 'test_run', 'pulse_report', 'page_read'])
+    expect(planUsageKindsShown({ ...byKind, voice_minute: 0.5 })).toContain('voice_minute')
+    // A backend from before voice was metered reports no such kind at all.
+    const olderBackend: Partial<typeof byKind> = { ...byKind }
+    delete olderBackend.voice_minute
+    expect(planUsageKindsShown(olderBackend)).not.toContain('voice_minute')
   })
 
   it('counts each started minute whole, and the platform\'s share apart', () => {
@@ -128,8 +136,9 @@ describe('voice minutes', () => {
     expect(voiceMinutesUsed({ seconds: 600, platformSeconds: 59 })).toEqual({ minutes: 10, platformMinutes: 1 })
   })
 
-  it('has nothing to show for a month without calls', () => {
+  it('has nothing to show for a month without calls, or from a backend that reports no voice time', () => {
     expect(voiceMinutesUsed({ seconds: 0, platformSeconds: 0 })).toBeNull()
+    expect(voiceMinutesUsed(undefined)).toBeNull()
   })
 })
 

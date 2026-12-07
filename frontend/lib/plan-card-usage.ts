@@ -21,8 +21,17 @@ export const PLAN_USAGE_KIND_LABELS: Readonly<Record<PlanUsageKind, string>> = {
   test_run: 'Test runs',
   pulse_report: 'Pulse',
   page_read: 'PDF pages read',
-  voice_minute: 'Voice minutes',
+  // Conversations spent on calls Radioso pays the voice vendor for, not the calls' minutes.
+  voice_minute: "Voice calls on Radioso's account",
 }
+
+/**
+ * The kinds the plan card breaks the month's conversations into, in label order. Calls Radioso pays
+ * the voice vendor for show only once they spent some: until then every call runs on the workspace's
+ * own key and spends nothing here, and an older backend reports no such kind.
+ */
+export const planUsageKindsShown = (byKind: Readonly<Partial<Record<PlanUsageKind, number>>>): PlanUsageKind[] =>
+  (Object.keys(PLAN_USAGE_KIND_LABELS) as PlanUsageKind[]).filter((kind) => kind !== 'voice_minute' || (byKind.voice_minute ?? 0) > 0)
 
 /** `used / capacity` as a percent, clamped to [0, 100]. The server computes `capacity`
  *  (plan allowance plus positive credits); a stale client-side `limit + credits` denominator
@@ -108,13 +117,14 @@ export const largestPlanUsageKind = (
 }
 
 /**
- * The month's voice call minutes, each started minute counted whole, and the share that ran on
- * Radioso's voice account; null when no call ran this month.
+ * The month's voice call minutes, the running total's started minute counted whole, and the share
+ * that ran on Radioso's voice account; null when no call ran this month, or the backend reports no
+ * voice time.
  */
 export const voiceMinutesUsed = (
-  voice: { seconds: number; platformSeconds: number },
+  voice: { seconds: number; platformSeconds: number } | undefined,
 ): { minutes: number; platformMinutes: number } | null =>
-  voice.seconds > 0
+  voice && voice.seconds > 0
     ? { minutes: Math.ceil(voice.seconds / 60), platformMinutes: Math.ceil(voice.platformSeconds / 60) }
     : null
 

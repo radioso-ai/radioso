@@ -151,6 +151,19 @@ export const usageLimitMigrator: ApplicationDatabaseMigrator = {
       )
     `);
 
+    // The month's voice call time per account, by whose vendor account the calls ran on. Kept for
+    // every account; only seconds on Radioso's account (`platform`) also spend conversation units.
+    await database.query(`
+      CREATE TABLE IF NOT EXISTS ee_usage_limit_voice_seconds (
+        account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        period_start DATE NOT NULL,
+        vendor_credential TEXT NOT NULL CHECK (vendor_credential IN ('workspace', 'platform')),
+        seconds INTEGER NOT NULL DEFAULT 0 CHECK (seconds >= 0),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (account_id, period_start, vendor_credential)
+      )
+    `);
+
     // Prepaid top-ups use one aggregate counter; dated grant rows let the service expire
     // each grant after 12 months and consume oldest credit first. The balance may go negative
     // once a customer conversation borrows against its grace allowance (reserveTenths in

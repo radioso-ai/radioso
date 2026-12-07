@@ -8,7 +8,8 @@ import { HttpError } from "../shared/httpError.js";
 import { createRateLimitMiddleware } from "../shared/rateLimit.js";
 import { requireAccountSession } from "../shared/requireAccountSession.js";
 import { EnterpriseOrganizationCreationGuard } from "../orgCreation/organizationCreationGuard.js";
-import { EnterpriseUsageLimitService, normalizePeriodStart } from "./usageLimitService.js";
+import { EnterpriseUsageLimitService } from "./usageLimitService.js";
+import { normalizePeriodStart } from "./period.js";
 
 type RouteDependencies = Parameters<ApplicationRouteMount["createRouter"]>[0];
 

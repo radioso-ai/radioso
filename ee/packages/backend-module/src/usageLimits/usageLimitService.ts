@@ -14,6 +14,7 @@ import type {
   UsageLimitDatabasePort,
   UsageLimitPolicy,
   UsageLimitReservation,
+  VoiceTimeReservationInput,
 } from "../radiosoModuleTypes.js";
 import { conversationUsageLevel, graceLimitTenths, TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
 import { UsageLimitAccountNotFoundError, UsageLimitExceededError } from "./errors.js";
@@ -24,6 +25,7 @@ import { tenthsFor, USAGE_KINDS, usageWeight, type UsageKind } from "./usageWeig
 import { mapProfile, type UsageLimitProfile } from "./usageLimitProfile.js";
 import type { AccountUsageSummary } from "./accountUsageSummary.js";
 import { countPersistedAssistantAnswers, countStoredDocuments, readMonthlyIndexedBytes, sumStoredIndexedBytes } from "./accountUsageReads.js";
+import { readVoiceSeconds, reserveVoiceSeconds } from "./voiceTime.js";
 
 // Re-exported for existing importers (e.g. staffConsole/organizationDirectoryService.ts):
 // conversationUsageLevel.ts is the one owner of this unit now that reserveTenths' grace
@@ -33,11 +35,11 @@ export type { AccountUsageSummary, UsageLimitProfile };
 
 const CREDIT_GRANT_LIFETIME_MONTHS = 12;
 type PlanLimitLookup = { accountId?: string | null; workspaceId: string };
+/** The account a unit charge spends from, and when. */
+type UnitAccount = { accountId: string; profile: UsageLimitProfile | null; periodStart: string; now: Date };
 
 const DOCUMENT_RESERVATION_TTL_MS = 10 * 60 * 1000;
 const STORAGE_RESERVATION_TTL_MS = 10 * 60 * 1000;
-
-const toIsoDate = (date: Date): string => date.toISOString().slice(0, 10);
 
 export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCapacityReadPort {
   private readonly db: EeDb;
@@ -252,6 +254,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         limit: profile?.monthlyIndexedByteLimit ?? null,
       },
       monthlyConversations: profile ? await this.readConversationUsage(accountId, profile, periodStart) : null,
+      monthlyVoice: { periodStart, resetAt: nextPeriodStart(periodStart), ...await readVoiceSeconds(this.db, accountId, periodStart) },
     };
   }
 
@@ -370,12 +373,9 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
       }
     }
 
-    const conversationLimit = profile?.monthlyConversationLimit;
     let unit: UsageLimitReservation;
     try {
-      unit = profile && typeof conversationLimit === "number"
-        ? await this.reserveTenths(accountId, profile, periodStart, weight.kind, weight.tenths, conversationLimit * TENTHS_PER_CONVERSATION, now)
-        : await recordUncappedTenths(this.db, { accountId, periodStart, kind: weight.kind, tenths: weight.tenths });
+      unit = await this.chargeUnits({ accountId, profile, periodStart, now }, weight.kind, weight.tenths);
     } catch (error) {
       if (releaseReply) {
         await releaseReply();
@@ -392,6 +392,32 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         }
       },
     };
+  }
+
+  /**
+   * A call's time since it was last charged. Seconds on the workspace's own vendor key are
+   * recorded and never refused; seconds Radioso paid the vendor for spend conversation units at
+   * `countsAs.voice_minute` a minute, with no grace borrowing, and are refused while it has no price.
+   */
+  async reserveVoiceTime(input: VoiceTimeReservationInput): Promise<UsageLimitReservation> {
+    const accountId = await this.resolveAccountId(input);
+    if (!accountId || input.seconds <= 0) {
+      return noopReservation;
+    }
+    const now = this.now();
+    const periodStart = currentPeriodStart(now);
+    const profile = await this.findProfileForAccount(accountId);
+    const seconds = { accountId, periodStart, vendorCredential: input.vendorCredential, seconds: input.seconds, profileKey: profile?.key ?? null };
+    return reserveVoiceSeconds(this.db, seconds, (tenths) => this.chargeUnits({ accountId, profile, periodStart, now }, "voice_minute", tenths));
+  }
+
+  /** Spends `tenths` of `kind` against a conversation limit, or records them where none governs the account. */
+  private chargeUnits(account: UnitAccount, kind: UsageKind, tenths: number): Promise<UsageLimitReservation> {
+    const { accountId, profile, periodStart, now } = account;
+    const limit = profile?.monthlyConversationLimit;
+    return profile && typeof limit === "number"
+      ? this.reserveTenths(accountId, profile, periodStart, kind, tenths, limit * TENTHS_PER_CONVERSATION, now)
+      : recordUncappedTenths(this.db, { accountId, periodStart, kind, tenths });
   }
 
   /**
@@ -447,7 +473,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         // larger than the current grace (carried across a downgrade to a smaller plan, say)
         // must not eat into a fresh period's allowance — it only shrinks the borrowing room
         // left, down to zero, never below. The two formulas agree whenever borrowed <= grace.
-        // Every other kind (copilot, test_run, pulse_report, page_read) never borrows: its ceiling is the
+        // Every other kind (copilot, test_run, pulse_report, page_read, voice_minute) never borrows: its ceiling is the
         // positive part of the balance alone, so carried debt caps it at the allowance rather
         // than refusing it any earlier than that.
         const borrowedTenths = Math.max(-balanceTenths, 0);
@@ -966,13 +992,4 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
 const noopReservation: UsageLimitReservation = {
   async commit() {},
   async release() {},
-};
-
-export const normalizePeriodStart = (value: string | undefined): string => {
-  if (!value) {
-    return currentPeriodStart();
-  }
-
-  const date = new Date(`${value}-01T00:00:00.000Z`);
-  return toIsoDate(date);
 };

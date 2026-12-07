@@ -35,7 +35,23 @@ export type AnswerUsageKind =
   | "standalone_answer"
   | "greeting"
   | "copilot_turn"
-  | "test_run" | "pulse_report" | "page_read";
+  | "test_run" | "pulse_report" | "page_read"
+  | "voice_call_turn";
+
+/** Mirrors OSS's `VoiceVendorCredential` (in `backend/src/shared/domain/voiceVendor.ts`). */
+type VoiceVendorCredential = "workspace" | "platform";
+
+/** Mirrors OSS's `VoiceTimeReservationInput` (in `backend/src/shared/domain/usageLimitPolicy.ts`). */
+export interface VoiceTimeReservationInput {
+  accountId?: string | null;
+  workspaceId: string;
+  /** Attribution only. */
+  conversationId?: string | null;
+  /** Call time since the call was last charged, in whole seconds. */
+  seconds: number;
+  /** Whose vendor account the call runs on, and so who the vendor bills for it. */
+  vendorCredential: VoiceVendorCredential;
+}
 
 /**
  * Mirrors OSS's `DocumentCapacityUsage` (in `backend/src/shared/domain/usageLimitPolicy.ts`).
@@ -79,4 +95,5 @@ export interface UsageLimitPolicy {
   }): Promise<UsageLimitReservation>;
   reserveIndexedStorage(input: IndexedStorageReservationInput): Promise<UsageLimitReservation>;
   reserveMonthlyIndexedContent(input: MonthlyIndexedContentReservationInput): Promise<UsageLimitReservation>;
+  reserveVoiceTime(input: VoiceTimeReservationInput): Promise<UsageLimitReservation>;
 }

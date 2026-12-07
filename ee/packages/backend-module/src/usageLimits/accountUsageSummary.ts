@@ -45,4 +45,15 @@ export interface AccountUsageSummary {
     level: ConversationUsageLevel;
     byKind: Record<UsageKind, number>;
   } | null;
+  /**
+   * The period's voice call time, in seconds, as Radioso measures it at each caller turn: every
+   * call's, and the part on Radioso's vendor account (`platformSeconds`), which also spends
+   * conversation units (`monthlyConversations.byKind.voice_minute`).
+   */
+  monthlyVoice: {
+    periodStart: string;
+    resetAt: string;
+    seconds: number;
+    platformSeconds: number;
+  };
 }

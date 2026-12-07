@@ -90,9 +90,14 @@ export interface PlanManagedModels {
   readonly default: ManagedModelSelection;
 }
 
-export type UsageCountKind = "conversation" | "copilot" | "test_run" | "pulse_report" | "page_read" | "other";
+export type UsageCountKind = "conversation" | "copilot" | "test_run" | "pulse_report" | "page_read" | "voice_minute" | "other";
 
-export type PlanUsageWeights = Readonly<Record<UsageCountKind, number>>;
+/**
+ * Conversations each kind counts as. Every kind costs a fixed weight per use, except a minute of a
+ * voice call Radioso pays the vendor for, priced per minute: `null` until it has a price, and a call
+ * on Radioso's vendor account is refused while it has none.
+ */
+export type PlanUsageWeights = Readonly<Record<Exclude<UsageCountKind, "voice_minute">, number> & { voice_minute: number | null }>;
 
 /**
  * Whether catalog prices include VAT. Every Stripe price the catalog defines carries this as its

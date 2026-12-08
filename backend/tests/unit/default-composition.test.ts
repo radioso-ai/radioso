@@ -24,6 +24,7 @@ import { CloudTasksBackgroundJobWake } from "../../src/shared/infra/cloudTasksBa
 import { CONVERSATION_TRANSFER_NOTICE_ACTION_TYPE } from "../../src/modules/handoff/public.js";
 import type { OrganizationCreationGuard } from "../../src/shared/domain/organizationCreationGuard.js";
 import type { ManagedModelPolicy } from "../../src/shared/domain/managedModelPolicy.js";
+import type { VoicePlatformPolicy } from "../../src/shared/domain/voicePlatformPolicy.js";
 import type { DirectiveMatcherPort } from "../../src/modules/directives/public.js";
 import { capabilityNames } from "../../src/shared/domain/capabilityPolicy.js";
 import { AmqpDocumentJobConsumer, AmqpDocumentJobDispatcher } from "../../src/modules/documents/infra/amqpDocumentJobQueue.js";
@@ -338,6 +339,19 @@ describe("default application composition", () => {
     });
 
     expect(composition.managedModelPolicyRegistration).toBe(policy);
+  });
+
+  it("collects an optional voice platform policy through module registration", () => {
+    const policy: VoicePlatformPolicy = {
+      mayUsePlatformVoice: vi.fn(async () => true),
+      mayStartPlatformCall: vi.fn(async () => true),
+    };
+    const composition = createDefaultApplicationComposition({
+      logger: createLogger(),
+      modules: [{ id: "voice-platform-policy-module", register: (context) => context.registerVoicePlatformPolicy(policy) }],
+    });
+
+    expect(composition.voicePlatformPolicyRegistration).toBe(policy);
   });
 
   it("applies optional directive contributions through module registration", () => {

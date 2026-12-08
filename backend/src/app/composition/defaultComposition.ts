@@ -121,6 +121,7 @@ export interface ApplicationComposition {
   usageLimitPolicyRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["usageLimitPolicyRegistration"];
   documentCapacityReaderRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["documentCapacityReaderRegistration"];
   managedModelPolicyRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["managedModelPolicyRegistration"];
+  voicePlatformPolicyRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["voicePlatformPolicyRegistration"];
   organizationCreationGuardRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["organizationCreationGuardRegistration"];
   usageEventRecorderRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["usageEventRecorderRegistration"];
   publicChatActionAdvertiserRegistrations: ReturnType<typeof createApplicationExtensionRegistry>["publicChatActionAdvertiserRegistrations"];
@@ -219,6 +220,7 @@ export const createDefaultApplicationComposition = (options: {
     usageLimitPolicyRegistration: registry.usageLimitPolicyRegistration,
     documentCapacityReaderRegistration: registry.documentCapacityReaderRegistration,
     managedModelPolicyRegistration: registry.managedModelPolicyRegistration,
+    voicePlatformPolicyRegistration: registry.voicePlatformPolicyRegistration,
     organizationCreationGuardRegistration: registry.organizationCreationGuardRegistration,
     usageEventRecorderRegistration: registry.usageEventRecorderRegistration,
     publicChatActionAdvertiserRegistrations: registry.publicChatActionAdvertiserRegistrations,

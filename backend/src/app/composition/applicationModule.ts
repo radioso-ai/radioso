@@ -22,6 +22,7 @@ import type { JobConsumerPort } from "../../shared/domain/jobConsumer.js";
 import type { OrganizationCreationGuard } from "../../shared/domain/organizationCreationGuard.js";
 import type { DocumentCapacityReadPort, UsageLimitPolicy } from "../../shared/domain/usageLimitPolicy.js";
 import type { ManagedModelPolicy } from "../../shared/domain/managedModelPolicy.js";
+import type { VoicePlatformPolicy } from "../../shared/domain/voicePlatformPolicy.js";
 import type { UsageEventRecorder } from "../../shared/domain/usageEventRecorder.js";
 import type { LlmProviderRegistry } from "../../shared/infra/llm/providerRegistry.js";
 import type { WebsiteEmbedIntegrationProvider } from "../../modules/settings/contracts/websiteEmbedIntegration.js";
@@ -111,6 +112,13 @@ type ApplicationManagedModelPolicyRegistration =
       database: ApplicationDatabasePort;
       logger: AppLogger;
     }) => ManagedModelPolicy);
+
+type ApplicationVoicePlatformPolicyRegistration =
+  | VoicePlatformPolicy
+  | ((context: {
+      database: ApplicationDatabasePort;
+      logger: AppLogger;
+    }) => VoicePlatformPolicy);
 
 type ApplicationOrganizationCreationGuardRegistration =
   | OrganizationCreationGuard
@@ -390,6 +398,7 @@ interface ApplicationExtensionRegistry {
   usageLimitPolicyRegistration?: ApplicationUsageLimitPolicyRegistration;
   documentCapacityReaderRegistration?: ApplicationDocumentCapacityReaderRegistration;
   managedModelPolicyRegistration?: ApplicationManagedModelPolicyRegistration;
+  voicePlatformPolicyRegistration?: ApplicationVoicePlatformPolicyRegistration;
   organizationCreationGuardRegistration?: ApplicationOrganizationCreationGuardRegistration;
   usageEventRecorderRegistration?: ApplicationUsageEventRecorderRegistration;
   documentStorage?: DocumentStorageAdapter;
@@ -442,6 +451,8 @@ export interface ApplicationModuleRegistrationContext {
   /** Document capacity is a read only the documents reviewed-operation service consumes; kept off {@link UsageLimitPolicy} so its reservation fakes never need to stub it. */
   registerDocumentCapacityReader(reader: ApplicationDocumentCapacityReaderRegistration): void;
   registerManagedModelPolicy(policy: ApplicationManagedModelPolicyRegistration): void;
+  /** Which workspaces may run voice calls on Radioso's own vendor account; unregistered, none may. */
+  registerVoicePlatformPolicy(policy: ApplicationVoicePlatformPolicyRegistration): void;
   registerOrganizationCreationGuard(guard: ApplicationOrganizationCreationGuardRegistration): void;
   registerUsageEventRecorder(recorder: ApplicationUsageEventRecorderRegistration): void;
   registerDocumentStorage(storage: DocumentStorageAdapter): void;
@@ -548,6 +559,9 @@ const createRegistrationContext = (registry: ApplicationExtensionRegistry): Appl
   },
   registerManagedModelPolicy(policy) {
     registry.managedModelPolicyRegistration = policy;
+  },
+  registerVoicePlatformPolicy(policy) {
+    registry.voicePlatformPolicyRegistration = policy;
   },
   registerOrganizationCreationGuard(guard) {
     registry.organizationCreationGuardRegistration = guard;

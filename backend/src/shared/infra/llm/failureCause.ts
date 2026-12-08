@@ -5,9 +5,9 @@ import { classifyLlmProviderFailure } from "./llmProviderFailureClassification.j
 import { isProviderRequestTimeoutError } from "./providerTimeouts.js";
 
 /** Bounded, low-cardinality reason a turn-level failure happened, read from its `.cause` chain. */
-export type FailureCauseReason = "timeout" | "provider_error" | "invalid_response" | "unknown";
+type FailureCauseReason = "timeout" | "provider_error" | "invalid_response" | "unknown";
 
-export interface FailureCause {
+interface FailureCause {
   readonly reason: FailureCauseReason;
   /** Class name of the innermost error in the chain. Never a message. */
   readonly errorType: string;

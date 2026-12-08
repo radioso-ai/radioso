@@ -31,13 +31,13 @@ export interface SuiteAssertionVerdict {
   origin?: "turn";
 }
 
-export interface SuiteScore {
+interface SuiteScore {
   status: EvalRunStatus;
   reason: string | null;
   verdicts: SuiteAssertionVerdict[];
 }
 
-export interface SuiteScoreContext {
+interface SuiteScoreContext {
   workspaceId: string;
   question: string;
   runId: string;

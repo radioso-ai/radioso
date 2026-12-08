@@ -32,7 +32,6 @@ describe("VoiceCallMeter", () => {
       session,
       at: now,
       maxChargeSeconds: VOICE_BEHAVIOR.callMeterMaxChargeSeconds,
-      credentialIfNew: "workspace",
     });
     expect(policy.recordVoiceTime).toHaveBeenCalledWith({ workspaceId, seconds: 42, vendorCredential: "workspace" });
     // A call on the workspace's own vendor key keeps chat's own price for its answers.

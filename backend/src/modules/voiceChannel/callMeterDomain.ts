@@ -37,13 +37,13 @@ export interface VoiceCallMeterPort {
  * (the vendor bills from connect, and the greeting plays before the caller speaks), the first of any
  * other call starts it there. One gap never charges more than `maxChargeSeconds`, a turn timed
  * before the meter charges nothing, and two turns racing for the same span charge it once. The
- * credential is the call's from its first advance on.
+ * credential is the account the session was started on (the workspace's for a call Radioso did not
+ * start), fixed at the call's first advance.
  */
 export interface VoiceCallMeterStore {
   advance(input: {
     session: VoiceSessionRef;
     at: Date;
     maxChargeSeconds: number;
-    credentialIfNew: VoiceVendorCredential;
   }): Promise<{ seconds: number; vendorCredential: VoiceVendorCredential }>;
 }

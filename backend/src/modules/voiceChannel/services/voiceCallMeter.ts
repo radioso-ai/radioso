@@ -11,13 +11,6 @@ import {
   type VoiceTurnMetricsSink,
 } from "./voiceTurnMetrics.js";
 
-/**
- * The vendor account a call's meter starts on. Every session Radioso starts opens on the workspace's
- * own vendor key, so every call is a `workspace` call; the meter keeps the credential a call started
- * on for the rest of it.
- */
-const CALL_CREDENTIAL: VoiceVendorCredential = "workspace";
-
 class VoiceCallMeterTimeoutError extends Error {
   constructor(timeoutMs: number) {
     super(`Voice call charge took longer than ${timeoutMs} ms`);
@@ -91,7 +84,6 @@ export class VoiceCallMeter implements VoiceCallMeterPort {
         session,
         at: new Date(this.now()),
         maxChargeSeconds: VOICE_BEHAVIOR.callMeterMaxChargeSeconds,
-        credentialIfNew: CALL_CREDENTIAL,
       });
     } catch (error) {
       this.failed(session, "advance", "unknown", error);

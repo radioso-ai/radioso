@@ -18,16 +18,7 @@ describeIntegration("VoiceCallMeterRepository (Postgres)", () => {
   const maxChargeSeconds = 600;
 
   const call = () => ({ workspaceId, agentId, vendor: "elevenlabs", sessionKey: `conv_${randomUUID()}` });
-  const advance = (
-    session: ReturnType<typeof call>,
-    at: Date,
-    extra: { credentialIfNew?: "workspace" | "platform" } = {},
-  ) => meters.advance({
-    session,
-    at,
-    maxChargeSeconds,
-    credentialIfNew: extra.credentialIfNew ?? "workspace",
-  });
+  const advance = (session: ReturnType<typeof call>, at: Date) => meters.advance({ session, at, maxChargeSeconds });
   const later = (from: Date, ms: number): Date => new Date(from.getTime() + ms);
 
   beforeAll(async () => {
@@ -53,7 +44,7 @@ describeIntegration("VoiceCallMeterRepository (Postgres)", () => {
       session,
       visitor: { publicSessionId: randomUUID(), visitorKey: null },
       expiresAt: new Date(Date.now() + 60_000),
-      vendorAgent: { agentId: "vendor-agent", region: "us" },
+      vendorAgent: { agentId: "vendor-agent", region: "us", account: "workspace" },
     });
     const [{ created_at: startedAt }] = await database.query<{ created_at: Date }>(
       "SELECT created_at FROM voice_sessions WHERE agent_id = $1 AND session_key = $2",
@@ -108,12 +99,25 @@ describeIntegration("VoiceCallMeterRepository (Postgres)", () => {
     await expect(advance(session, later(at, 31_000))).resolves.toMatchObject({ seconds: 1 });
   });
 
-  it("keeps the credential a call's meter started on", async () => {
+  it("meters a call on the vendor account its session opened on, from its first advance on", async () => {
+    const session = call();
+    await sessions.register({
+      session,
+      visitor: { publicSessionId: randomUUID(), visitorKey: null },
+      expiresAt: new Date(Date.now() + 60_000),
+      vendorAgent: { agentId: "vendor-agent", region: "us", account: "platform" },
+    });
+    const at = new Date();
+
+    await expect(advance(session, at)).resolves.toMatchObject({ vendorCredential: "platform" });
+    await expect(advance(session, later(at, 5_000))).resolves.toEqual({ seconds: 5, vendorCredential: "platform" });
+  });
+
+  it("meters a call Radioso did not start, which no session row names, on the workspace's account", async () => {
     const session = call();
     const at = new Date();
 
-    await expect(advance(session, at, { credentialIfNew: "platform" })).resolves.toMatchObject({ vendorCredential: "platform" });
-    await expect(advance(session, later(at, 5_000))).resolves.toEqual({ seconds: 5, vendorCredential: "platform" });
+    await expect(advance(session, at)).resolves.toMatchObject({ vendorCredential: "workspace" });
   });
 
   describe("retention and erasure", () => {
@@ -136,7 +140,7 @@ describeIntegration("VoiceCallMeterRepository (Postgres)", () => {
           session,
           visitor: { publicSessionId: randomUUID(), visitorKey },
           expiresAt: new Date(Date.now() + 60_000),
-          vendorAgent: { agentId: "vendor-agent", region: "us" },
+          vendorAgent: { agentId: "vendor-agent", region: "us", account: "workspace" },
         });
         await advance(session, new Date());
         return session;

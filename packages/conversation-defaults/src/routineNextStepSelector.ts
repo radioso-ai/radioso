@@ -33,7 +33,7 @@ import {
 import { extractJsonObject } from "./extractJsonObject.js";
 import { localIsoDate, turnTimeZone, type LocalDate } from "./localDate.js";
 import { renderPromptTemplate } from "./promptTemplate.js";
-import { relativeDateOffer, resolveRelativeDate, type RelativeDateOffer, type RelativeDateTrace } from "./relativeDateReference.js";
+import { relativeDateOffer, replyAnchors, resolveRelativeDate, type RelativeDateOffer, type RelativeDateTrace } from "./relativeDateReference.js";
 
 export { DEFAULT_ROUTINE_NEXT_STEP_PROMPT } from "./generated/defaultPrompts.js";
 export type { RoutineUnreadableReason } from "@radioso/conversation-contract";
@@ -359,7 +359,7 @@ const PLACEHOLDER_KEY_PATTERN = /^<.*>$/;
  * legacy free-form capture, minus placeholder echoes.
  *
  * An object returned for a date slot the relative-date offer covers is a reference to a held
- * date (#1931): it is swapped for the date it resolves to. One that does not resolve passes on as
+ * date, or to one the same reply gives (#1931): it is swapped for the date it resolves to. One that does not resolve passes on as
  * the model wrote it, so the runner rejects it like any value that does not fit its slot and holds
  * the step — a condition the model judged on it cannot carry the run past an empty slot.
  */
@@ -371,6 +371,7 @@ const sanitizeVariables = (
   const slotTypes = new Map((routine.slots ?? []).map((slot) => [slot.key, slot.type]));
   const captured: Record<string, unknown> = {};
   const relativeDateTraces: RelativeDateTrace[] = [];
+  const anchors = relativeDates ? replyAnchors(relativeDates, variables) : null;
   let undeclaredKeyCount = 0;
   for (const [key, value] of Object.entries(variables)) {
     if (PLACEHOLDER_KEY_PATTERN.test(key) || (slotTypes.size > 0 && !slotTypes.has(key))) {
@@ -381,8 +382,8 @@ const sanitizeVariables = (
     if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) {
       continue;
     }
-    if (relativeDates?.targets.has(key) && typeof value === "object") {
-      const resolution = resolveRelativeDate(value, relativeDates.anchors);
+    if (anchors && relativeDates?.targets.has(key) && typeof value === "object") {
+      const resolution = resolveRelativeDate(value, anchors);
       relativeDateTraces.push({ key, outcome: resolution.outcome });
       captured[key] = resolution.outcome === "resolved" ? resolution.date : value;
       continue;

@@ -55,12 +55,15 @@ export interface RoutineSelectionTrace {
 /**
  * A date slot's value the selector's model gave as a held date slot and a number of days from it
  * (#1931), and what became of it. Key and outcome only — never a date.
- * - `resolved`: the reference named a held date the selector offered; the slot takes the date it
+ * - `resolved`: the reference named a held date the selector offered, or a date slot the same
+ *   reply gave a calendar date for, which wins over the held one; the slot takes the date it
  *   gives.
  * - `malformed`: the reference was not a held date's key with a whole number of days.
- * - `anchor_not_offered`: it named a slot that holds no date the selector offered: an unknown
- *   key, a slot that is not a date, a sensitive date, an empty one, or one the current step
- *   collects.
+ * - `anchor_not_offered`: it named a slot with no date to count from: an unknown key, a slot that
+ *   is not a date, a sensitive date, or a date neither offered nor given in the same reply, such
+ *   as an empty one or a held one the current step collects.
+ * - `anchor_not_a_date`: the same reply gave the slot it named a value that is not a calendar
+ *   date, a reference included, so the held date it replaced is not counted from either.
  * - `invalid_date`: the date it gives fails the date slot's own check.
  *
  * Anything but `resolved` reaches the runner as the object the model wrote, so it is rejected
@@ -68,7 +71,7 @@ export interface RoutineSelectionTrace {
  */
 export interface RoutineRelativeDateTrace {
   key: string;
-  outcome: "resolved" | "malformed" | "anchor_not_offered" | "invalid_date";
+  outcome: "resolved" | "malformed" | "anchor_not_offered" | "anchor_not_a_date" | "invalid_date";
 }
 
 /**

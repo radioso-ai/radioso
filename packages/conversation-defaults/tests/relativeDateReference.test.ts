@@ -238,7 +238,7 @@ describe("the next-step selector and a date given relative to a held one (#1931)
   // departure given cannot carry the run past an empty departure.
   it("passes a reference it cannot resolve on unchanged, for the runner to reject, and traces why", async () => {
     const unresolved = [
-      { anchor: "arrival", offsetDays: 2 },
+      { anchor: "course_middle", offsetDays: 2 },
       { anchor: "course_end" },
       { anchor: "course_end", offsetDays: 1e12 },
     ];
@@ -253,6 +253,58 @@ describe("the next-step selector and a date given relative to a held one (#1931)
       [{ key: "departure", outcome: "malformed" }],
       [{ key: "departure", outcome: "invalid_date" }],
     ]);
+  });
+
+  // A date the same reply gives for an anchor slot is the one the visitor means now: they
+  // corrected the held one, or gave both dates in one message.
+  it("counts from the date the same reply gives for a held anchor, not the held one it corrects", async () => {
+    const decision = await select(
+      gateway(decide({ course_end: "2027-11-03", arrival: "2027-10-30", departure: { anchor: "course_end", offsetDays: 0 } })),
+      heldCourse,
+    );
+
+    expect(decision.variables).toEqual({ course_end: "2027-11-03", arrival: "2027-10-30", departure: "2027-11-03" });
+    expect(decision.selection?.relativeDates).toEqual([{ key: "departure", outcome: "resolved" }]);
+  });
+
+  it("counts from a date of the current step the same reply gives", async () => {
+    const decision = await select(gateway(decide({ arrival: "2027-10-30", departure: { anchor: "arrival", offsetDays: 2 } })), heldCourse);
+
+    expect(decision.variables).toEqual({ arrival: "2027-10-30", departure: "2027-11-01" });
+    expect(decision.selection?.relativeDates).toEqual([{ key: "departure", outcome: "resolved" }]);
+  });
+
+  // Counting from the held date would fill the departure from a date the visitor just replaced.
+  // References do not chain: one given for the anchor slot, or the slot itself, is no date.
+  it("resolves nothing from an anchor the same reply gives a value that is not a date", async () => {
+    const reference = { anchor: "course_end", offsetDays: 0 };
+    const notDates: unknown[] = ["next week", "2027-02-30", 5, { anchor: "course_start", offsetDays: 2 }];
+    const decisions = [];
+    for (const courseEnd of notDates) {
+      decisions.push(await select(gateway(decide({ course_end: courseEnd, arrival: "2027-10-30", departure: reference })), heldCourse));
+    }
+    const chained = await select(
+      gateway(decide({ arrival: { anchor: "course_start", offsetDays: 0 }, departure: { anchor: "arrival", offsetDays: 2 } })),
+      heldCourse,
+    );
+    const ownSlot = await select(gateway(decide({ arrival: "2027-10-30", departure: { anchor: "departure", offsetDays: 0 } })), heldCourse);
+
+    expect(decisions.map((decision) => decision.variables?.departure)).toEqual(notDates.map(() => reference));
+    for (const decision of [...decisions, ownSlot]) {
+      expect(decision.selection?.relativeDates).toEqual([{ key: "departure", outcome: "anchor_not_a_date" }]);
+    }
+    expect(chained.variables).toEqual({ arrival: "2027-10-30", departure: { anchor: "arrival", offsetDays: 2 } });
+    expect(chained.selection?.relativeDates).toEqual([
+      { key: "arrival", outcome: "resolved" },
+      { key: "departure", outcome: "anchor_not_a_date" },
+    ]);
+  });
+
+  it("never counts from a sensitive date the same reply gives", async () => {
+    const decision = await select(gateway(decide({ birthday: "1990-05-04", departure: { anchor: "birthday", offsetDays: 0 } }, null)), heldCourse);
+
+    expect(decision.variables?.departure).toEqual({ anchor: "birthday", offsetDays: 0 });
+    expect(decision.selection?.relativeDates).toEqual([{ key: "departure", outcome: "anchor_not_offered" }]);
   });
 
   it("leaves an object on a slot the offer does not cover as it is, and traces nothing for it", async () => {

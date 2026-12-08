@@ -370,6 +370,8 @@ export const travelDaysRoutine: RoutineDefinition = {
   ],
 };
 
+// Eight is the turn planner's `maxRoutineCandidates` (backend/src/shared/domain/behaviorConfig.ts).
+// A ninth routine here would make every planned case skip planning (`routine_candidates_over_bound`).
 export const conversationQualityRoutines: RoutineDefinition[] = [
   contactSupportRoutine,
   bookDemoRoutine,

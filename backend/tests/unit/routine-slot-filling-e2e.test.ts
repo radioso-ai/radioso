@@ -259,9 +259,9 @@ describe("routine slot filling (authoring → compile → runtime)", () => {
       status: "active",
     };
     // The model judges the step answered: it returned a value, or a reference, for both slots.
-    const answering = (departure: unknown): ConversationModelGateway => ({
+    const answering = (departure: unknown, also: Record<string, unknown> = {}): ConversationModelGateway => ({
       complete: vi.fn(async () => ({
-        text: JSON.stringify({ claimsAuthority: false, condition: 1, offTopic: false, variables: { arrival: "2027-10-30", departure } }),
+        text: JSON.stringify({ claimsAuthority: false, condition: 1, offTopic: false, variables: { ...also, arrival: "2027-10-30", departure } }),
       })),
     });
     const runOnTravelStep = (gateway: ConversationModelGateway) =>
@@ -278,10 +278,22 @@ describe("routine slot filling (authoring → compile → runtime)", () => {
       expect(result.trace?.steps[0]?.selection?.relativeDates).toEqual([{ key: "departure", outcome: "resolved" }]);
     });
 
-    // The model judged the departure given, but the reference names a date the step itself
-    // collects: the departure stays empty and the step is asked again, never walked past.
+    // "...e riparto a fine corso, che finisce il 3 novembre": the held course end and the
+    // departure counted from it both take the date the visitor gives now.
+    it("counts from the course end the same message corrects", async () => {
+      const result = await runOnTravelStep(answering({ anchor: "course_end", offsetDays: 0 }, { course_end: "2027-11-03" }));
+
+      expect(result.nextState).toBeNull();
+      expect(result.trace?.slotValues).toEqual(expect.arrayContaining([
+        { key: "course_end", type: "date", value: "2027-11-03" },
+        { key: "departure", type: "date", value: "2027-11-03" },
+      ]));
+    });
+
+    // The model judged the departure given, but the reference names a date the routine does
+    // not hold: the departure stays empty and the step is asked again, never walked past.
     it("keeps the step and asks again when the reference does not resolve", async () => {
-      const result = await runOnTravelStep(answering({ anchor: "arrival", offsetDays: 2 }));
+      const result = await runOnTravelStep(answering({ anchor: "course_middle", offsetDays: 2 }));
 
       expect(result.nextState?.path.at(-1)).toBe("travel");
       expect(result.nextState?.variables).toEqual({ course_start: "2027-10-30", course_end: "2027-11-01", arrival: "2027-10-30" });

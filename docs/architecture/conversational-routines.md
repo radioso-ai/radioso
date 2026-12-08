@@ -118,11 +118,19 @@ Code computes the day (`packages/conversation-defaults/src/relativeDateReference
 and the slot stores it like any date the model wrote: with `course_end` holding
 `2027-11-01`, "riparto a fine corso" stores `2027-11-01` and "the day after the
 course" `2027-11-02`. A period is two `date` slots, its first and last day, and
-the anchor's key says which end a reference counts from. A date the current step
-collects is never an anchor, since the visitor may be answering or correcting it
-on this turn, and a sensitive date is never shown or counted from. A reference
-that names any other slot, is not a whole number of days, or gives no calendar
-day reaches the runner as the object the model wrote: it fills nothing, is
+the anchor's key says which end a reference counts from. A held date the current
+step collects is never shown as an anchor, since the visitor may be answering or
+correcting it on this turn, and a sensitive date is never shown or counted from.
+A calendar date the same reply gives for a date slot that is not sensitive is the
+one counted from, the current step's own slots included: with `course_end`
+returned as `2027-11-03` beside `{"anchor": "course_end", "offsetDays": 0}`, both
+slots store `2027-11-03`, and an arrival of `2027-10-30` with `{"anchor":
+"arrival", "offsetDays": 2}` stores a departure of `2027-11-01`. A value the reply
+gives for the anchor that is not a calendar date, a reference included, leaves
+nothing to count from, so references do not chain and the held date it replaced
+is not used either. A reference that names any other slot, is not a whole number
+of days, or gives no calendar day reaches the runner as the object the model
+wrote: it fills nothing, is
 listed under `rejectedSlots` as `not_scalar`, and holds the step, which is asked
 again even when the model chose its exit. The prompt section
 (`routine-next-step-relative-date.md`) is rendered only on a step that collects
@@ -881,8 +889,9 @@ routine prompts" was read (`read`, and its values are the `returnedSlotKeys`),
 found text posing as a system notice (`authority_claim`, nothing kept), or came
 back unreadable too (`unreadable`). `relativeDates` lists each date slot the
 model gave relative to a held date, by key, with its `outcome`: `resolved` (the
-slot takes the computed day), `malformed`, `anchor_not_offered`, or
-`invalid_date` (each of which also shows the key under `rejectedSlots` as
+slot takes the computed day), `malformed`, `anchor_not_offered`,
+`anchor_not_a_date` (the same reply gave the anchor a value that is not a
+date), or `invalid_date` (each of which also shows the key under `rejectedSlots` as
 `not_scalar`). The two signals answer
 different questions: `undeclaredKeyCount` is what the next-step selector
 already filtered out of its own response before returning it, while an

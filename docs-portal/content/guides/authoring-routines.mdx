@@ -183,9 +183,12 @@ holds. Store a period as two `date` values, such as `@course_start` and
 `@departure`. With `@course_end` holding 1 November, "I leave when the course
 ends" fills `@departure` with 1 November, and "the day after the course" with
 2 November. The routine computes the date from the held one, so it is always a
-real calendar day. A date the step itself asks for and a **Sensitive** date are
-never counted from, and "I leave towards the end of the course" names no one
-day, so `@departure` stays empty and the step asks again.
+real calendar day. A date given in the same message counts instead: "the course
+ends on 3 November and I leave that day" fills both with 3 November, and "I
+arrive on 30 October and leave two days later" fills `@departure` with 1
+November. A **Sensitive** date is never counted from, and "I leave towards the
+end of the course" names no one day, so `@departure` stays empty and the step
+asks again.
 
 The `@` menu also lists what the agent already knows about the visitor under
 **Visitor context**. Choose **Current page** to place it in a step, and the

@@ -462,6 +462,23 @@ describe("trace assertions", () => {
     expect(evaluateTraceAssertion({ type: "turn_grounding_verdict", verdict: "grounded" }, output).status).toBe("fail");
   });
 
+  it("fails turn_grounding_verdict when the turn completed direct and recorded no grounding", () => {
+    const output = observed({
+      turnTrace: trace([
+        { id: "turn_interpretation", kind: "turn_interpretation", status: "applied", outputs: { route: "direct" } },
+        { id: "compose", kind: "compose", status: "applied", outputs: { answerLength: 42 } },
+      ]),
+    });
+    const verdict = evaluateTraceAssertion({ type: "turn_grounding_verdict", verdict: "grounded" }, output);
+    expect(verdict.status).toBe("fail");
+    expect(verdict.reason).toContain("direct");
+    expect(verdict.reason).toContain("grounded");
+  });
+
+  it("errors turn_grounding_verdict when neither a trace nor a grounding verdict was captured", () => {
+    expect(evaluateTraceAssertion({ type: "turn_grounding_verdict", verdict: "grounded" }, observed()).status).toBe("error");
+  });
+
   it("reads the coverage verdict from the answer_coverage_head stage (#1260 F8)", () => {
     const output = observed({
       turnTrace: trace([{

@@ -18499,6 +18499,12 @@ components:
             - connected
             - connected_externally
           description: "`not_connected`: no runtime is bound. `connected`: the runtime is a vendor agent Radioso created and maintains. `connected_externally`: the runtime names a vendor agent set up outside Radioso."
+        vendorAccount:
+          type: string
+          enum:
+            - workspace
+            - platform
+          description: "The vendor account calls run on: `workspace`, the workspace's own, reached with its stored key; `platform`, Radioso's own account, for a workspace whose plan includes voice and that stores no key. A connected agent stays on the account it was connected on; for an agent not connected, the account Connect would choose."
         region:
           type:
             - string
@@ -18516,7 +18522,7 @@ components:
             - stored
             - missing
             - unreadable
-          description: "Whether the workspace stores the vendor's API key under Settings → Providers: `unreadable` is a key the backend cannot decrypt with its master key."
+          description: "Whether the workspace stores the vendor's API key under Settings → Providers: `unreadable` is a key the backend cannot decrypt with its master key. An agent on Radioso's account (`vendorAccount: platform`) needs none."
         connectAvailable:
           type: boolean
           description: False when this deployment's `APP_BASE_URL` is unset or its host is not reachable from the public internet, so a vendor agent could not reach it; Connect then answers `503`.
@@ -18552,6 +18558,7 @@ components:
       required:
         - vendor
         - state
+        - vendorAccount
         - region
         - vendorKey
         - connectAvailable

@@ -1247,7 +1247,12 @@ imports from `services/`.
   routine pass it runs the planner under (and of an active routine's resume) as a
   `RoutineActivationFailure`; `failTurn` looks through that wrapper's `.cause` for a
   `ModelCallShedError` and surfaces it, so a shed turn is `503 model_capacity_busy`
-  and unreported whichever consumer first met the shed call. Malformed output, a rejected request,
+  and unreported whichever consumer first met the shed call. The wrapper's message
+  names only the phase, so the `Routine activation failed` warn log and the turn-failure
+  audit event carry the typed cause from `describeFailureCause`
+  (`shared/infra/llm/failureCause.ts`: `timeout | provider_error | invalid_response |
+  unknown`, plus the innermost error class, never a message), and the conversation-quality
+  report appends the same cause to an errored turn. Malformed output, a rejected request,
   an unavailable model, or a rejected credential still fall back staged
   (`tests/unit/turn-plan-coordinator.test.ts`,
   `tests/unit/chat-service-turn-planning.test.ts`).

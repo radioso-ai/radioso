@@ -2,6 +2,7 @@ import { isReportableFault } from "../../../shared/domain/errors.js";
 import { databaseFailureReport } from "../../../shared/errors/databaseFailureReport.js";
 import { errorReportMessage, errorSummaryOf } from "../../../shared/errors/errorReportShape.js";
 import type { ErrorReportMessage, ErrorSeverity } from "../../../shared/errors/errorTypes.js";
+import { describeFailureCause } from "../../../shared/infra/llm/failureCause.js";
 import { classifyLlmProviderFailure, type LlmProviderFailureClassification } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
 import { modelCallShedBehind } from "../../../shared/infra/llm/modelCallAdmission.js";
 import { turnExecutionCapabilities, type TurnExecutionMode } from "../../../shared/domain/turnExecutionMode.js";
@@ -179,10 +180,20 @@ export const turnFailureAuditEvent = (input: {
           })
         : undefined,
       errorMessage: input.error instanceof Error ? input.error.message : "Unknown error",
+      ...failureCauseAuditMetadata(input.error),
       ...executionModeAuditMetadata(input.executionMode, session?.conversation.sourceChannel),
     },
   };
   return auditsWithoutContent(input.executionMode) ? reviewTurnFailureAuditEvent(event, input.error) : event;
+};
+
+/** A wrapped failure's typed cause for the audit event; its message names only the phase. */
+const failureCauseAuditMetadata = (error: unknown): { errorCauseReason?: string; errorCauseType?: string } => {
+  if (!(error instanceof Error) || error.cause === undefined) {
+    return {};
+  }
+  const cause = describeFailureCause(error);
+  return { errorCauseReason: cause.reason, errorCauseType: cause.errorType };
 };
 
 /**
@@ -208,6 +219,7 @@ export const routineActivationFailureFields = (error: unknown): Record<string, s
   return {
     event: "routine_activation_failed",
     phase,
+    causeReason: describeFailureCause(error).reason,
     causeType: cause instanceof Error ? cause.name : typeof cause,
     ...(causeFailure ? { causeFailureKind: causeFailure.kind } : {}),
   };

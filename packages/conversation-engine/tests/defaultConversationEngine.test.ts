@@ -13,6 +13,7 @@ import type {
   ConversationSkillInputResolver,
   ConversationTurnComposer,
   ConversationTurnStreamComposer,
+  DirectiveWithholdCheckSummary,
   ProcessTurnResult,
   ProcessTurnStreamEvent,
   ProcessTurnStreamInput,
@@ -780,7 +781,7 @@ describe("DefaultConversationEngine", () => {
   });
 
   it("records how the withhold check came out on the compose stage (#1959)", async () => {
-    const withholdCheck = {
+    const withholdCheck: DirectiveWithholdCheckSummary = {
       outcome: "regenerated_kept",
       checkedDirectives: ["prices-from-the-course-page"],
       brokenDirectives: [],

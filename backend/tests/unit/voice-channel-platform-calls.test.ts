@@ -39,6 +39,7 @@ const startServiceWith = (setup: {
   workspaceKey?: VoiceVendorCredentialReading;
   platformRegion?: "us" | null;
   callAllowed?: boolean | Error;
+  planAllows?: boolean;
 }) => {
   const startSession = vi.fn<VoiceSessionStarter["startSession"]>(async () => ({ signedUrl: "wss://vendor.example/session" }));
   const register = vi.fn<VoiceSessionStartRegistry["register"]>(async () => undefined);
@@ -46,6 +47,7 @@ const startServiceWith = (setup: {
   const platform = {
     accountFor: vi.fn<VoicePlatformAccounts["accountFor"]>(async () =>
       setup.platformRegion === null ? null : { credential: { apiKey: PLATFORM_KEY }, region: setup.platformRegion ?? "us" }),
+    mayConnect: vi.fn<VoicePlatformAccounts["mayConnect"]>(async () => setup.planAllows ?? true),
     mayStartCall: vi.fn<VoicePlatformAccounts["mayStartCall"]>(async () => {
       if (setup.callAllowed instanceof Error) throw setup.callAllowed;
       return setup.callAllowed ?? true;
@@ -154,12 +156,18 @@ describe("voice readiness on Radioso's vendor account", () => {
       .resolves.toEqual({ ready: true, missing: null });
   });
 
-  it("names the vendor key missing for an agent on Radioso's account once the deployment no longer reaches it", async () => {
+  it("names Radioso's account, never a key to store, when that account cannot take the agent's calls now", async () => {
     const connection = connectionOn("platform");
-    const { service } = startServiceWith({ connection, platformRegion: null });
+    const voice = voiceBoundTo(connection.vendorAgentId, connection.region);
+    const unreachable = startServiceWith({ connection, platformRegion: null });
+    const lapsed = startServiceWith({ connection, planAllows: false });
+    const spent = startServiceWith({ connection, callAllowed: false });
 
-    await expect(service.readiness({ workspaceId, agentId, voice: voiceBoundTo(connection.vendorAgentId, connection.region) }))
-      .resolves.toEqual({ ready: false, missing: "vendor_key" });
+    for (const { service } of [unreachable, lapsed, spent]) {
+      await expect(service.readiness({ workspaceId, agentId, voice })).resolves.toEqual({ ready: false, missing: "platform_account" });
+    }
+    expect(lapsed.platform.mayConnect).toHaveBeenCalledWith({ workspaceId });
+    expect(spent.platform.mayStartCall).toHaveBeenCalledWith({ workspaceId });
   });
 
   it("still needs the workspace's key for an agent connected on the workspace's account", async () => {

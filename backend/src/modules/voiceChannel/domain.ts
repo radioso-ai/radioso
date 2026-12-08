@@ -591,10 +591,12 @@ export type VoiceSessionStartResult =
  * What can keep an agent's voice from being ready, first missing first: the agent's publication,
  * since every turn runs on its published release and an agent nobody published answers nothing,
  * then in the order an operator sets voice up: the voice channel, the runtime binding, the vendor
- * key, then the backend's master key to read it. The API contract's `VoiceCallReadiness.missing`
- * is this list.
+ * key, then the backend's master key to read it. `platform_account` stands in for the last two on an
+ * agent connected on Radioso's account: that account cannot take the agent's calls now, because the
+ * deployment no longer reaches it, the plan no longer includes voice, or the allowance is spent. The
+ * API contract's `VoiceCallReadiness.missing` is this list.
  */
-export const VOICE_CALL_READINESS_GAPS = ["publication", "voice_channel", "runtime", "vendor_key", "encryption"] as const;
+export const VOICE_CALL_READINESS_GAPS = ["publication", "voice_channel", "runtime", "vendor_key", "encryption", "platform_account"] as const;
 
 export type VoiceCallReadinessGap = (typeof VOICE_CALL_READINESS_GAPS)[number];
 

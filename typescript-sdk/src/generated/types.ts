@@ -6777,11 +6777,11 @@ export interface components {
                 acknowledgement: string[];
             };
         };
-        /** @description Whether the agent's voice is ready for calls, and when it is not, the first piece missing: the agent's publication (an agent that has never been published answers no chats or calls), the voice channel, the runtime binding, the workspace's vendor key, or the backend's master key to read it. */
+        /** @description Whether the agent's voice is ready for calls, and when it is not, the first piece missing: the agent's publication (an agent that has never been published answers no chats or calls), the voice channel, the runtime binding, the workspace's vendor key, or the backend's master key to read it. `platform_account`: the agent runs on Radioso's own vendor account, which cannot take its calls now (the deployment cannot reach it, the plan does not include voice on it, or the allowance is spent). */
         VoiceCallReadiness: {
             ready: boolean;
             /** @enum {string|null} */
-            missing: "publication" | "voice_channel" | "runtime" | "vendor_key" | "encryption" | null;
+            missing: "publication" | "voice_channel" | "runtime" | "vendor_key" | "encryption" | "platform_account" | null;
         };
         /** @description The agent's privacy notice, keyed by language tag (at most 10): one line (`text`, 1 to 200 characters) and a link to the operator's policy (`url`, http or https, at most 500 characters). Chat surfaces show it before the visitor's first message, the first reply of an email conversation carries it, and a voice session start hands it to the call. `version` is derived from the language, line and link: the same notice keeps its version, a changed one gets a new one. Empty until the operator writes one. */
         AgentPrivacyNotices: {

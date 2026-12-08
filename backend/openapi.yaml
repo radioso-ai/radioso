@@ -2750,11 +2750,12 @@ components:
             - runtime
             - vendor_key
             - encryption
+            - platform_account
             - null
       required:
         - ready
         - missing
-      description: "Whether the agent's voice is ready for calls, and when it is not, the first piece missing: the agent's publication (an agent that has never been published answers no chats or calls), the voice channel, the runtime binding, the workspace's vendor key, or the backend's master key to read it."
+      description: "Whether the agent's voice is ready for calls, and when it is not, the first piece missing: the agent's publication (an agent that has never been published answers no chats or calls), the voice channel, the runtime binding, the workspace's vendor key, or the backend's master key to read it. `platform_account`: the agent runs on Radioso's own vendor account, which cannot take its calls now (the deployment cannot reach it, the plan does not include voice on it, or the allowance is spent)."
     AgentPrivacyNotices:
       type: object
       additionalProperties:

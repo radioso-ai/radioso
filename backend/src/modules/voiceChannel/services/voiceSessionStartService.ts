@@ -72,8 +72,8 @@ interface VoiceSessionStartServiceDependencies {
   publication: AgentPublicationReader;
   /** The workspace's own vendor keys. */
   credentials: VoiceVendorCredentialReader;
-  /** Radioso's own vendor accounts, and whether a call on one may start for the workspace now. */
-  platform: Pick<VoicePlatformAccounts, "accountFor" | "mayStartCall">;
+  /** Radioso's own vendor accounts, and whether the workspace's plan and allowance let a call on one start now. */
+  platform: Pick<VoicePlatformAccounts, "accountFor" | "mayConnect" | "mayStartCall">;
   starters: Readonly<Record<VoiceVendor, VoiceSessionStarter>>;
   starts: VoiceSessionStartRegistry;
   /**
@@ -172,12 +172,23 @@ export class VoiceSessionStartService implements VoiceSessionStartPort, VoiceSes
     if (binding.kind === "unavailable") return { ready: false, missing: READINESS_GAP_OF_OUTCOME[binding.outcome] };
     const { vendor } = binding.runtime;
     const connection = await this.dependencies.connections.find({ workspaceId, agentId });
-    // On Radioso's account the key is the deployment's: the vendor key is there while the deployment reaches the account.
+    // On Radioso's account the key is the deployment's, so no key is the operator's to store.
     if (connection && isMaintainedRuntime(binding.runtime, connection) && connection.account === "platform") {
-      return (await this.dependencies.platform.accountFor(vendor)) ? { ready: true, missing: null } : { ready: false, missing: "vendor_key" };
+      return await this.platformTakesCalls({ workspaceId, vendor }) ? { ready: true, missing: null } : { ready: false, missing: "platform_account" };
     }
     const presence = await this.dependencies.credentials.presence({ workspaceId, vendor });
     return presence === "stored" ? { ready: true, missing: null } : { ready: false, missing: READINESS_GAP_OF_PRESENCE[presence] };
+  }
+
+  /** The deployment reaches Radioso's account, the plan includes voice on it, and the allowance can pay for a call. */
+  private async platformTakesCalls(input: { workspaceId: string; vendor: VoiceVendor }): Promise<boolean> {
+    const workspace = { workspaceId: input.workspaceId };
+    const [account, planAllows, allowanceAllows] = await Promise.all([
+      this.dependencies.platform.accountFor(input.vendor),
+      this.dependencies.platform.mayConnect(workspace),
+      this.dependencies.platform.mayStartCall(workspace),
+    ]);
+    return account !== null && planAllows && allowanceAllows;
   }
 
   async isAvailable(input: VoiceReadinessSubject): Promise<boolean> {

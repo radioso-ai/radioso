@@ -553,7 +553,7 @@ export const createVoiceSessionStartComposition = (deps: {
   greetings: AgentGreetingReader;
   sessionLanguages: Readonly<Record<VoiceVendor, VoiceSessionLanguageSource>>;
   credentials: VoiceVendorCredentialStore;
-  platform: Pick<VoicePlatformAccounts, "accountFor" | "mayStartCall">;
+  platform: Pick<VoicePlatformAccounts, "accountFor" | "mayConnect" | "mayStartCall">;
   fetch: typeof globalThis.fetch;
   metricsRegistry: MetricsRegistry | null;
   logger: AppLogger;

@@ -475,6 +475,11 @@ describe("trace assertions", () => {
     expect(verdict.reason).toContain("grounded");
   });
 
+  it("fails turn_grounding_verdict when a review turn completed with no grounding verdict", () => {
+    const output = observed({ reviewTurn: { answerCoverage: null, persistedAssistantMessageCount: 0 } });
+    expect(evaluateTraceAssertion({ type: "turn_grounding_verdict", verdict: "grounded" }, output).status).toBe("fail");
+  });
+
   it("errors turn_grounding_verdict when neither a trace nor a grounding verdict was captured", () => {
     expect(evaluateTraceAssertion({ type: "turn_grounding_verdict", verdict: "grounded" }, observed()).status).toBe("error");
   });

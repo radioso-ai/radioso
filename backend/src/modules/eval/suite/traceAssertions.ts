@@ -602,7 +602,7 @@ export const evaluateTraceAssertion = (
     case "turn_grounding_verdict": {
       const verdict = output.groundingVerdict ?? output.groundingSummary?.verdict;
       if (!verdict) {
-        if (!output.turnTrace) {
+        if (!output.turnTrace && !output.reviewTurn) {
           return {
             assertion,
             status: "error",
@@ -612,7 +612,7 @@ export const evaluateTraceAssertion = (
         // The turn completed and recorded a trace but produced no grounding summary: it never
         // composed a grounded answer (for example the planner routed it direct). That is the
         // behaviour under test, not a harness fault.
-        const routes = observedRoutes(output);
+        const routes = [...new Set(observedRoutes(output))];
         return fail(
           assertion,
           `The turn completed (route: ${routes.length > 0 ? routes.join(", ") : "none recorded"}) without a grounding verdict; expected "${assertion.verdict}".`,

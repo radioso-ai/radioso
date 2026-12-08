@@ -12228,12 +12228,17 @@ export interface components {
              */
             state: "not_connected" | "connected" | "connected_externally";
             /**
+             * @description The vendor account calls run on: `workspace`, the workspace's own, reached with its stored key; `platform`, Radioso's own account, for a workspace whose plan includes voice and that stores no key. A connected agent stays on the account it was connected on; for an agent not connected, the account Connect would choose.
+             * @enum {string}
+             */
+            vendorAccount: "workspace" | "platform";
+            /**
              * @description The data residency region of the bound vendor account, where the vendor keeps the call's recording; null when no runtime is bound.
              * @enum {string|null}
              */
             region: "us" | "eu" | "in" | "sg" | null;
             /**
-             * @description Whether the workspace stores the vendor's API key under Settings → Providers: `unreadable` is a key the backend cannot decrypt with its master key.
+             * @description Whether the workspace stores the vendor's API key under Settings → Providers: `unreadable` is a key the backend cannot decrypt with its master key. An agent on Radioso's account (`vendorAccount: platform`) needs none.
              * @enum {string}
              */
             vendorKey: "stored" | "missing" | "unreadable";

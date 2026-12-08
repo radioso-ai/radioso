@@ -164,6 +164,17 @@ test("the arrow keys step between a block's large pictures, and Open original po
   await expect(viewer).toHaveCount(0);
 });
 
+test("Esc after stepping to another picture returns focus to that picture's tile", async ({ page }) => {
+  await openChat(page, [posters]);
+  await page.getByRole("button", { name: /Enlarge picture: Valley Ridge/ }).click();
+  const viewer = page.getByRole("dialog");
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer.getByText("2 / 2")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Enlarge picture: Hut timetable/ })).toBeFocused();
+});
+
 test("a picture without a full-size copy opens its src", async ({ page }) => {
   await openChat(page, [legacyPoster]);
   await page.getByRole("button", { name: /Enlarge picture: Older poster/ }).click();

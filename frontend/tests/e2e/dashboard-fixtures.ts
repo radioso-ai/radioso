@@ -1077,6 +1077,20 @@ export const basePlanCatalog = () => ({
   topUp: { conversations: 300, priceCents: 5000, stripeLookupKey: "topup_300" },
 });
 
+/** The default agent's voice connection as the mocked backend holds it; see `voiceConnection` below. */
+type VoiceConnectionFixture = {
+  vendorKey?: ApiSchemas["AgentVoiceConnection"]["vendorKey"];
+  platformVoice?: boolean;
+  connectAvailable?: boolean;
+  managedVendorAgentId?: string | null;
+  connectVendorAgentId?: string;
+  connectRegion?: NonNullable<ApiSchemas["AgentVoiceConnection"]["region"]>;
+  connectFailure?: { status: number; code: string };
+  vendorAgentLeftOnDisconnect?: boolean;
+};
+
+type VoiceVendorAccount = ApiSchemas["AgentVoiceConnection"]["vendorAccount"];
+
 export const installDashboardApiMocks = async (
   page: Page,
   options: {
@@ -1145,18 +1159,12 @@ export const installDashboardApiMocks = async (
      * with nothing bound, binds `connectVendorAgentId` in `connectRegion`, or answers `connectFailure`;
      * switching on with no usable key stored answers the key's own failure. Disconnect turns voice
      * off. Storing an
-     * ElevenLabs key under Settings → Providers makes `vendorKey` stored. Defaults to no key stored
-     * and no managed agent.
+     * ElevenLabs key under Settings → Providers makes `vendorKey` stored. `platformVoice`: the
+     * workspace's plan includes calls on Radioso's own ElevenLabs account, so with no key stored
+     * Connect and switching on bind there and need no key. Defaults to no key stored, no platform
+     * voice and no managed agent.
      */
-    voiceConnection?: {
-      vendorKey?: ApiSchemas["AgentVoiceConnection"]["vendorKey"];
-      connectAvailable?: boolean;
-      managedVendorAgentId?: string | null;
-      connectVendorAgentId?: string;
-      connectRegion?: NonNullable<ApiSchemas["AgentVoiceConnection"]["region"]>;
-      connectFailure?: { status: number; code: string };
-      vendorAgentLeftOnDisconnect?: boolean;
-    };
+    voiceConnection?: VoiceConnectionFixture;
     /** Every `POST`/`DELETE /agents/:id/voice/connection`, as `METHOD`. */
     voiceConnectionRequests?: string[];
     /** The `enabled` of every `PUT /agents/:id/voice/channel`. */
@@ -1299,13 +1307,18 @@ export const installDashboardApiMocks = async (
   const settingsUpdates = options.settingsUpdates;
   const ingestionSettingsUpdates = options.ingestionSettingsUpdates;
   const agentUpdates = options.agentUpdates;
-  const voiceConnection = { ...options.voiceConnection };
+  const voiceConnection: VoiceConnectionFixture & { connectedAccount?: VoiceVendorAccount } = { ...options.voiceConnection };
+  /** The account Connect chooses: the workspace's stored key wins, else Radioso's when the plan includes it. */
+  const accountToConnect = (): VoiceVendorAccount =>
+    (voiceConnection.vendorKey ?? "missing") === "missing" && voiceConnection.platformVoice ? "platform" : "workspace";
   /** `AgentVoiceConnection` for the default agent, as its voice is stored now. */
   const voiceConnectionStatus = () => {
     const bound = agentSettings.voice?.runtime ?? null;
+    const state = bound === null ? "not_connected" as const : bound.agentId === voiceConnection.managedVendorAgentId ? "connected" as const : "connected_externally" as const;
     return {
       vendor: "elevenlabs" as const,
-      state: bound === null ? "not_connected" as const : bound.agentId === voiceConnection.managedVendorAgentId ? "connected" as const : "connected_externally" as const,
+      state,
+      vendorAccount: state === "connected" ? voiceConnection.connectedAccount ?? "workspace" : state === "not_connected" ? accountToConnect() : "workspace" as const,
       region: bound?.region ?? null,
       vendorKey: voiceConnection.vendorKey ?? "missing",
       connectAvailable: voiceConnection.connectAvailable ?? true,
@@ -3213,6 +3226,7 @@ export const installDashboardApiMocks = async (
           return;
         }
         const vendorAgentId = voiceConnection.connectVendorAgentId ?? "agent_managed_1";
+        voiceConnection.connectedAccount ??= accountToConnect();
         voiceConnection.managedVendorAgentId = vendorAgentId;
         agentSettings = {
           ...agentSettings,
@@ -3223,6 +3237,7 @@ export const installDashboardApiMocks = async (
       }
       if (request.method() === "DELETE") {
         voiceConnection.managedVendorAgentId = null;
+        voiceConnection.connectedAccount = undefined;
         agentSettings = { ...agentSettings, voice: { ...agentSettings.voice, runtime: null, enabled: false } };
         await json(route, { ...voiceConnectionStatus(), state: "not_connected", region: null, runtime: null, enabled: false, vendorAgentLeft: voiceConnection.vendorAgentLeftOnDisconnect ?? false });
         return;
@@ -3233,10 +3248,11 @@ export const installDashboardApiMocks = async (
       const { enabled } = request.postDataJSON() as { enabled: boolean };
       options.voiceChannelSwitches?.push(enabled);
       const bound = agentSettings.voice?.runtime ?? null;
-      // On needs a usable key; with nothing bound it connects first, as Connect does. A failure
-      // leaves voice as it was.
+      // On needs a usable key on the workspace's account; with nothing bound it connects first, as
+      // Connect does, on the account Connect chooses. A failure leaves voice as it was.
       const vendorKey = voiceConnection.vendorKey ?? "missing";
-      const keyFailure = enabled && vendorKey !== "stored"
+      const account = bound === null ? accountToConnect() : voiceConnection.connectedAccount ?? "workspace";
+      const keyFailure = enabled && account === "workspace" && vendorKey !== "stored"
         ? { status: 409, code: vendorKey === "unreadable" ? "voice_vendor_key_unreadable" : "voice_vendor_key_missing" }
         : null;
       const failure = keyFailure ?? (enabled && bound === null ? voiceConnection.connectFailure : undefined);
@@ -3246,6 +3262,7 @@ export const installDashboardApiMocks = async (
       }
       if (enabled && bound === null) {
         const vendorAgentId = voiceConnection.connectVendorAgentId ?? "agent_managed_1";
+        voiceConnection.connectedAccount = account;
         voiceConnection.managedVendorAgentId = vendorAgentId;
         agentSettings = {
           ...agentSettings,

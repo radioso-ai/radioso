@@ -44,7 +44,9 @@ type StoredVoice = Pick<VoiceSettingsForm, 'enabled' | 'runtime'>
 /**
  * The agent's voice provider on the Voice card. The Voice channel switch saves at once: on, with
  * nothing bound, it has Radioso create and maintain the vendor agent on the workspace's own vendor
- * account, asking for the vendor key in place when needed; off keeps the vendor agent. Reconnect
+ * account, asking for the vendor key in place when needed, or on Radioso's own account for a
+ * workspace whose plan includes voice and that stores no key; off keeps the vendor agent. The card
+ * names the account calls run on. Reconnect
  * repairs that agent, "Let Radioso manage it" takes over one set up outside Radioso, and Disconnect
  * removes it (or only unbinds one set up outside Radioso). Each answer carries the voice as stored.
  */
@@ -75,7 +77,8 @@ export function VoiceRuntimeConnection({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState<Action | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [vendorAgentLeft, setVendorAgentLeft] = useState(false)
+  // The account the vendor agent Radioso could not delete was left on; null when none was left.
+  const [vendorAgentLeft, setVendorAgentLeft] = useState<AgentVoiceConnection['vendorAccount'] | null>(null)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
 
   useEffect(() => {
@@ -104,14 +107,15 @@ export function VoiceRuntimeConnection({
     setBusy(action)
     onBusyChange(true)
     setActionError(null)
-    setVendorAgentLeft(false)
+    setVendorAgentLeft(null)
     try {
       let next: AgentVoiceConnection
       if (action === 'connect') {
         next = await agentVoiceConnectionApi.connect(agentId)
       } else {
+        const leftOn = status?.vendorAccount ?? 'workspace'
         const disconnected = await agentVoiceConnectionApi.disconnect(agentId)
-        setVendorAgentLeft(disconnected.vendorAgentLeft)
+        setVendorAgentLeft(disconnected.vendorAgentLeft ? leftOn : null)
         next = disconnected
       }
       take(next)
@@ -127,14 +131,15 @@ export function VoiceRuntimeConnection({
   const switchVoice = async (enabled: boolean) => {
     onBusyChange(true)
     setActionError(null)
-    setVendorAgentLeft(false)
+    setVendorAgentLeft(null)
     const result = await voiceSwitch.switchChannel(enabled)
     if (!result.switched && result.error) setActionError(result.error)
     onBusyChange(false)
   }
 
   const idle = !disabled && busy === null && voiceSwitch.pending === null
-  const keyMissing = status !== null && status.vendorKey !== 'stored'
+  // Only calls on the workspace's own account need its key.
+  const keyMissing = status !== null && status.vendorAccount === 'workspace' && status.vendorKey !== 'stored'
   const canConnect = status !== null && !keyMissing && status.connectAvailable && idle
   // An agent stored with voice on but nothing bound takes no calls, so it reads off: turning it on connects.
   const voiceOn = status !== null && status.enabled && status.runtime !== null
@@ -158,7 +163,8 @@ export function VoiceRuntimeConnection({
       <div className="space-y-0.5">
         <h4 className="text-sm font-semibold text-foreground">Voice provider</h4>
         <p className="text-xs text-muted-foreground">
-          Calls run on your own {vendor} account. Radioso sets up the {vendor} side for this agent and keeps it in step.
+          {status?.vendorAccount === 'platform' ? `Calls run on Radioso’s ${vendor} account.` : `Calls run on your own ${vendor} account.`}
+          {' '}Radioso sets up the {vendor} side for this agent and keeps it in step.
         </p>
       </div>
       {loadError ? <p className="text-sm text-destructive" role="alert">{loadError}</p> : null}
@@ -210,7 +216,8 @@ export function VoiceRuntimeConnection({
           ) : null}
           {vendorAgentLeft ? (
             <p className="text-sm text-muted-foreground" role="status">
-              Radioso couldn’t delete the {vendor} agent it created. It can no longer reach this agent; delete it in your {vendor} account.
+              Radioso couldn’t delete the {vendor} agent it created. It can no longer reach this agent
+              {vendorAgentLeft === 'workspace' ? `; delete it in your ${vendor} account.` : '.'}
             </p>
           ) : null}
           {actionError ? <p className="text-sm text-destructive" role="alert">{actionError}</p> : null}

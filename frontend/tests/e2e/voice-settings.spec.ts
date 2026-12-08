@@ -294,6 +294,26 @@ test("an operator without a stored key is asked for it when turning voice on, an
   expect(agentUpdates).toEqual([]);
 });
 
+test("an operator whose plan includes voice turns it on without an ElevenLabs key, and the card says calls run on Radioso's account", async ({ page }) => {
+  const providerCredentialUpdates: Array<{ method: "PUT" | "DELETE"; provider: string; body?: unknown }> = [];
+  const voiceChannelSwitches: boolean[] = [];
+  await seedDashboardStorage(page);
+  await installDashboardApiMocks(page, { providerCredentialUpdates, voiceChannelSwitches, voiceConnection: { vendorKey: "missing", platformVoice: true } });
+
+  const card = await openVoiceCard(page);
+  await expect(card.getByText("Calls run on Radioso’s ElevenLabs account.", { exact: false })).toBeVisible();
+  const voiceSwitch = card.getByRole("switch", { name: "Voice channel" });
+  await voiceSwitch.click();
+
+  await expect(voiceSwitch).toBeChecked();
+  await expect(card.getByText("Connected to ElevenLabs", { exact: false })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "ElevenLabs API key" })).toHaveCount(0);
+  await expect(card.getByText("Calls run on Radioso’s ElevenLabs account.", { exact: false })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Reconnect" })).toBeEnabled();
+  expect(voiceChannelSwitches).toEqual([true]);
+  expect(providerCredentialUpdates).toEqual([]);
+});
+
 test("an operator whose agent was never published is told on the Voice card that it takes no calls until it is", async ({ page }) => {
   await seedDashboardStorage(page);
   await installDashboardApiMocks(page, { voiceCallReadiness: { ready: false, missing: "publication" } });

@@ -105,8 +105,9 @@ describeIntegration("voice recording erasure backlog (Postgres)", () => {
     auditLog: {},
   });
   const erasure = erasureWith();
-  const hooks = createWorkspaceDeletionHooks({ queue, vendorHeld: (trx) => voice.erasureIn(trx) });
-  const lifecycle = new PersonalCredentialLifecycleRepository(database.kysely, hooks.inTransaction, hooks.afterCommit);
+  // These workspaces' agents hold no vendor agents; their release is tested in voice-platform-agents-workspace-deletion.
+  const hooks = createWorkspaceDeletionHooks({ queue, vendorHeld: (trx) => voice.erasureIn(trx), vendorAgents: async () => async () => undefined });
+  const lifecycle = new PersonalCredentialLifecycleRepository(database.kysely, hooks.inTransaction);
   const seededAccountIds: string[] = [];
 
   beforeAll(async () => {

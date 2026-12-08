@@ -21,6 +21,7 @@ import {
   VoiceRuntimeConnectionRepository,
   runtimeCredentialCheckOver,
   VoiceRuntimeConnectionService,
+  releaseVendorAgentsOfDeletedWorkspaces,
   VoiceSessionRepository,
   VoiceSessionStartService,
   VoiceSessionTurnRouter,
@@ -67,6 +68,7 @@ import type { AuditEventInput, AuditPort } from "../../modules/audit/contracts/i
 import type { BackgroundJobHandlerRegistration, BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 import type { ErrorReporter } from "../../shared/errors/errorReporter.js";
 import type { ApplicationPeriodicTaskHandle } from "./applicationModule.js";
+import type { WorkspaceDeletionParticipant } from "./workspaceDeletion.js";
 import { isHumanOwned, type ConversationOwnershipReader } from "../../modules/handoff/public.js";
 import type { AppLogger } from "../../shared/observability/logger.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
@@ -694,6 +696,27 @@ export const keepVoiceRuntimesInStepWithAgents = (deps: {
 }): void => {
   deps.agents.onDefaultLocaleChange(({ workspaceId, agentId }) => deps.connections.syncPrimaryLanguage({ workspaceId, agentId }));
   deps.agents.onBeforeDelete((agent) => deps.connections.releaseForDeletedAgent(agent));
+};
+
+/**
+ * Workspace and organization deletion's part for the vendor agents on Radioso's own account: a
+ * workspace's cascade takes its agents without their delete hook, so the deletion reads those
+ * connections inside its transaction and, once it committed, deletes each vendor agent with
+ * Radioso's key, in the background. The deletion never waits on the vendor.
+ */
+export const releaseVoiceRuntimesOfDeletedWorkspaces = (deps: {
+  platform: Pick<VoicePlatformAccounts, "accountFor">;
+  provisioners: Readonly<Record<VoiceVendor, Pick<VoiceRuntimeProvisioner, "releaseAgent">>>;
+  metricsRegistry: MetricsRegistry | null;
+  logger: Pick<AppLogger, "info" | "warn">;
+}): WorkspaceDeletionParticipant => {
+  const release = releaseVendorAgentsOfDeletedWorkspaces({ ...deps, metrics: deps.metricsRegistry });
+  return async (trx, workspaceIds) => {
+    const held = await new VoiceRuntimeConnectionRepository(trx).findOnPlatform(workspaceIds);
+    return async () => {
+      if (held.length > 0) void release(held);
+    };
+  };
 };
 
 /**

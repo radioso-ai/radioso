@@ -10,7 +10,10 @@ import {
   type VoiceRuntimeProvisioner,
   type VoiceVendorCredentialReading,
 } from "../../src/modules/voiceChannel/domain.js";
-import { VoiceRuntimeConnectionService } from "../../src/modules/voiceChannel/services/voiceRuntimeConnectionService.js";
+import {
+  VoiceRuntimeConnectionService,
+  releaseVendorAgentsOfDeletedWorkspaces,
+} from "../../src/modules/voiceChannel/services/voiceRuntimeConnectionService.js";
 
 const workspaceId = "0b8f5f0e-7d4c-4e7a-9a51-6f2f3c1d2e10";
 const agentId = "4a1d9c3e-2b7f-4c18-8e60-5d9b0a7c3f21";
@@ -371,5 +374,56 @@ describe("voice runtime connection: the account the Voice card shows", () => {
     expect(switching.metrics.incrementCounter.mock.calls.map(([, counter]) => counter.labels)).toEqual([
       { vendor: "elevenlabs", operation: "channel_off", outcome: "switched", account: "none" },
     ]);
+  });
+});
+
+describe("voice runtime connection: a deleted workspace's vendor agents on Radioso's account", () => {
+  const releaseWith = (setup: { platformRegion?: "us" | null; releaseError?: Error } = {}) => {
+    const releaseAgent = vi.fn<VoiceRuntimeProvisioner["releaseAgent"]>(async () => {
+      if (setup.releaseError) throw setup.releaseError;
+    });
+    const metrics = { incrementCounter: vi.fn() };
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const release = releaseVendorAgentsOfDeletedWorkspaces({
+      platform: { accountFor: async () => (setup.platformRegion === null ? null : { credential: { apiKey: PLATFORM_KEY }, region: setup.platformRegion ?? "us" }) },
+      provisioners: { elevenlabs: { releaseAgent } },
+      metrics,
+      logger,
+    });
+    return { release, releaseAgent, metrics, logger };
+  };
+  const held = [platformConnection(), platformConnection({ agentId: "agent-2", vendorAgentId: "agent_platform_2", region: "eu" })];
+  const labelsOf = (metrics: { incrementCounter: ReturnType<typeof vi.fn> }) => metrics.incrementCounter.mock.calls.map(([, counter]) => (counter as { labels: unknown }).labels);
+
+  it("deletes each with Radioso's key in the region it lives in, and counts it released", async () => {
+    const { release, releaseAgent, metrics } = releaseWith();
+
+    await release(held);
+
+    expect(releaseAgent.mock.calls.map(([input]) => input)).toEqual([
+      { region: "us", credential: { apiKey: PLATFORM_KEY }, vendorAgentId: "agent_platform" },
+      { region: "eu", credential: { apiKey: PLATFORM_KEY }, vendorAgentId: "agent_platform_2" },
+    ]);
+    expect(labelsOf(metrics)).toEqual([
+      { vendor: "elevenlabs", operation: "workspace_deleted", outcome: "released", account: "platform" },
+      { vendor: "elevenlabs", operation: "workspace_deleted", outcome: "released", account: "platform" },
+    ]);
+  });
+
+  it("names each vendor agent it leaves behind, without rejecting, when the vendor refuses or the account is out of reach", async () => {
+    const refused = releaseWith({ releaseError: new VoiceVendorRequestError("refused", 500) });
+    const unreachable = releaseWith({ platformRegion: null });
+
+    await expect(refused.release(held.slice(0, 1))).resolves.toBeUndefined();
+    await expect(unreachable.release(held.slice(0, 1))).resolves.toBeUndefined();
+
+    for (const { logger, metrics } of [refused, unreachable]) {
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ workspaceId, agentId, vendor: "elevenlabs", account: "platform", vendorAgentId: "agent_platform", operation: "workspace_deleted", outcome: "vendor_agent_left" }),
+        "Voice vendor agent on Radioso's account left at the vendor after its workspace was deleted",
+      );
+      expect(labelsOf(metrics)).toEqual([{ vendor: "elevenlabs", operation: "workspace_deleted", outcome: "vendor_agent_left", account: "platform" }]);
+    }
+    expect(unreachable.releaseAgent).not.toHaveBeenCalled();
   });
 });

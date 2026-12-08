@@ -3,6 +3,44 @@ import { currentTimestamp } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
 import type { VoiceRuntimeConnection, VoiceRuntimeConnectionStore } from "../domain.js";
 
+const CONNECTION_COLUMNS = [
+  "workspace_id",
+  "agent_id",
+  "vendor",
+  "vendor_credential",
+  "region",
+  "vendor_agent_id",
+  "channel_credential_id",
+  "channel_credential_fingerprint",
+] as const;
+
+interface ConnectionRow {
+  workspace_id: string;
+  agent_id: string;
+  vendor: string;
+  vendor_credential: string;
+  region: string;
+  vendor_agent_id: string;
+  channel_credential_id: string | null;
+  channel_credential_fingerprint: string | null;
+}
+
+const connectionOf = (row: ConnectionRow | undefined): VoiceRuntimeConnection | null => {
+  if (!row || !isVoiceVendor(row.vendor) || !isVoiceVendorAccount(row.vendor_credential) || !isVoiceVendorRegion(row.region)) return null;
+  return {
+    workspaceId: row.workspace_id,
+    agentId: row.agent_id,
+    vendor: row.vendor,
+    account: row.vendor_credential,
+    region: row.region,
+    vendorAgentId: row.vendor_agent_id,
+    // A deleted credential row clears only the id; the fingerprint means nothing without it.
+    channelCredential: row.channel_credential_id && row.channel_credential_fingerprint
+      ? { id: row.channel_credential_id, fingerprint: row.channel_credential_fingerprint }
+      : null,
+  };
+};
+
 /**
  * `agent_voice_runtime_connections`: the vendor agent Radioso maintains for each agent, scoped to
  * the agent's workspace, with the vendor account it lives on. A row naming a vendor, account or
@@ -14,23 +52,23 @@ export class VoiceRuntimeConnectionRepository implements VoiceRuntimeConnectionS
   async find(agent: { workspaceId: string; agentId: string }): Promise<VoiceRuntimeConnection | null> {
     const row = await this.db
       .selectFrom("agent_voice_runtime_connections")
-      .select(["vendor", "vendor_credential", "region", "vendor_agent_id", "channel_credential_id", "channel_credential_fingerprint"])
+      .select(CONNECTION_COLUMNS)
       .where("agent_id", "=", agent.agentId)
       .where("workspace_id", "=", agent.workspaceId)
       .executeTakeFirst();
-    if (!row || !isVoiceVendor(row.vendor) || !isVoiceVendorAccount(row.vendor_credential) || !isVoiceVendorRegion(row.region)) return null;
-    return {
-      workspaceId: agent.workspaceId,
-      agentId: agent.agentId,
-      vendor: row.vendor,
-      account: row.vendor_credential,
-      region: row.region,
-      vendorAgentId: row.vendor_agent_id,
-      // A deleted credential row clears only the id; the fingerprint means nothing without it.
-      channelCredential: row.channel_credential_id && row.channel_credential_fingerprint
-        ? { id: row.channel_credential_id, fingerprint: row.channel_credential_fingerprint }
-        : null,
-    };
+    return connectionOf(row);
+  }
+
+  /** The connections on Radioso's own account in these workspaces, which their deletion's cascade takes. */
+  async findOnPlatform(workspaceIds: readonly string[]): Promise<VoiceRuntimeConnection[]> {
+    if (workspaceIds.length === 0) return [];
+    const rows = await this.db
+      .selectFrom("agent_voice_runtime_connections")
+      .select(CONNECTION_COLUMNS)
+      .where("workspace_id", "in", workspaceIds)
+      .where("vendor_credential", "=", "platform")
+      .execute();
+    return rows.map(connectionOf).filter((connection) => connection !== null);
   }
 
   async save(connection: VoiceRuntimeConnection): Promise<void> {

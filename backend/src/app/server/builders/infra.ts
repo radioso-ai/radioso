@@ -45,6 +45,7 @@ import { MachineAccessRepository } from "../../../db/repositories/machineAccessR
 import { PersonalCredentialLifecycleRepository } from "../../../db/repositories/personalCredentialLifecycleRepository.js";
 import { AuditService } from "../../../modules/audit/composition.js";
 import { type ApplicationComposition } from "../../composition/index.js";
+import { releaseVoiceRuntimesOfDeletedWorkspaces } from "../../composition/voiceChannel.js";
 import { createWorkspaceDeletionHooks } from "../../composition/workspaceDeletion.js";
 import { DocumentStorageOwnerRepository } from "../../../db/repositories/documentStorageOwnerRepository.js";
 import type { BackgroundJobQueue } from "../../../shared/background-jobs/index.js";
@@ -208,21 +209,23 @@ export const buildInfrastructure = (input: {
 /**
  * Workspace and organization deletion, with what each deletion does beyond its cascade: the
  * hand-offs to the background-job worker (the recordings vendors hold, the stored files) inside its
- * own transaction.
+ * own transaction, and the release of the vendor agents on Radioso's own account once it committed.
  */
 export const buildPersonalCredentialLifecycleRepository = (
   database: Database,
   deps: {
     backgroundJobs: Pick<BackgroundJobQueue, "enqueueInTransaction" | "wake">;
     vendorHeld: (trx: Db) => VendorHeldConversationDataEraser;
+    /** Radioso's own voice vendor accounts, which a deleted workspace's vendor agents on them are released from. */
+    voiceVendors: Parameters<typeof releaseVoiceRuntimesOfDeletedWorkspaces>[0];
   },
 ): PersonalCredentialLifecycleRepository => {
-  const workspaceDeletion = createWorkspaceDeletionHooks({ queue: deps.backgroundJobs, vendorHeld: deps.vendorHeld });
-  return new PersonalCredentialLifecycleRepository(
-    database.kysely,
-    workspaceDeletion.inTransaction,
-    workspaceDeletion.afterCommit,
-  );
+  const workspaceDeletion = createWorkspaceDeletionHooks({
+    queue: deps.backgroundJobs,
+    vendorHeld: deps.vendorHeld,
+    vendorAgents: releaseVoiceRuntimesOfDeletedWorkspaces(deps.voiceVendors),
+  });
+  return new PersonalCredentialLifecycleRepository(database.kysely, workspaceDeletion.inTransaction);
 };
 
 export const buildRepositories = (

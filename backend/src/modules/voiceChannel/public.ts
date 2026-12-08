@@ -46,7 +46,7 @@ export { VoiceCallMeter } from "./services/voiceCallMeter.js";
 export { VoiceSessionTurnRouter } from "./services/voiceSessionTurnRouter.js";
 export type { VoiceStoredReplyReader } from "./services/languageSwitchFollowUp.js";
 export { VoiceSessionStartService } from "./services/voiceSessionStartService.js";
-export { VoiceRuntimeConnectionService } from "./services/voiceRuntimeConnectionService.js";
+export { VoiceRuntimeConnectionService, releaseVendorAgentsOfDeletedWorkspaces } from "./services/voiceRuntimeConnectionService.js";
 export { VoiceRecordingService, type VoiceRecordingAudit } from "./services/voiceRecordingService.js";
 export { VoiceRecordingErasureService } from "./services/voiceRecordingErasureService.js";
 export {

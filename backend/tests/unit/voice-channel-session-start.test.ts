@@ -94,7 +94,7 @@ const serviceWith = (overrides: {
     publication: { isPublished },
     credentials: { read, presence },
     // These cases run on the workspace's own key: no account of Radioso's is reachable.
-    platform: { accountFor: async () => null, mayStartCall: async () => false },
+    platform: { accountFor: async () => null, mayConnect: async () => false, mayStartCall: async () => false },
     starters: { elevenlabs: { startSession } },
     starts: { register },
     connections: { find: findConnection },

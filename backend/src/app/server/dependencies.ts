@@ -225,11 +225,11 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     metricsRegistry: infrastructure.metricsRegistry,
     logger,
   });
-  // Workspace and organization deletion, with what each hands off in its own transaction: the
-  // recordings vendors hold, and the stored files.
+  // Workspace and organization deletion: the recordings vendors hold, the stored files, Radioso's vendor agents.
   const personalCredentialLifecycle = buildPersonalCredentialLifecycleRepository(infrastructure.database, {
     backgroundJobs: backgroundJobs.queue,
     vendorHeld: (trx) => voiceRecordings.erasureIn(trx),
+    voiceVendors: { ...voiceVendors, metricsRegistry: infrastructure.metricsRegistry, logger },
   });
   const access = buildAccessServices({
     auditService: infrastructure.auditService,

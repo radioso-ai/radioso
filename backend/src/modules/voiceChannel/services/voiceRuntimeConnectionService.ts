@@ -46,7 +46,7 @@ const FAILURE_OF_VENDOR_REASON: Readonly<Record<VoiceVendorRequestError["reason"
   malformed_response: "vendor_failed",
 };
 
-type ConnectionOperation = "connect" | "disconnect" | "channel_on" | "channel_off" | "sync" | "agent_deleted";
+type ConnectionOperation = "connect" | "disconnect" | "channel_on" | "channel_off" | "sync" | "agent_deleted" | "workspace_deleted";
 type ConnectionOutcome =
   | "created"
   | "repaired"
@@ -123,6 +123,50 @@ const vendorErrorFields = (error: unknown) => ({
   ...(error instanceof VoiceVendorRequestError ? { reason: error.reason } : {}),
   ...(error instanceof VoiceVendorRequestError && error.vendorStatus !== undefined ? { vendorStatus: error.vendorStatus } : {}),
 });
+
+type ConnectionMetrics = Pick<MetricsRegistry, "incrementCounter"> | null | undefined;
+
+/** Labels are closed values: the vendor, the account (`none` before one is known), the operation and how it ended. */
+const countConnection = (metrics: ConnectionMetrics, on: Attempt, operation: ConnectionOperation, outcome: ConnectionOutcome): void => {
+  metrics?.incrementCounter("voice_runtime_connection_total", {
+    help: "Voice runtime connection operations, by vendor, vendor account, operation and how each ended",
+    labels: { vendor: on.vendor, operation, outcome, account: on.account ?? "none" },
+  });
+};
+
+/**
+ * Lets go of the vendor agents Radioso's own account holds for workspaces that were deleted, each
+ * with Radioso's key in the region it lives in. The workspace's cascade has taken the connection
+ * rows, the agents' credentials and the audit trail by then, so a vendor agent left behind (the
+ * vendor refused, or the deployment no longer reaches the account) is logged by its vendor id, for
+ * staff to delete, and counted. Never rejects. A workspace's own account is the workspace's: its
+ * vendor agents are not Radioso's to delete.
+ */
+export const releaseVendorAgentsOfDeletedWorkspaces = (deps: {
+  platform: Pick<VoicePlatformAccounts, "accountFor">;
+  provisioners: Readonly<Record<VoiceVendor, Pick<VoiceRuntimeProvisioner, "releaseAgent">>>;
+  metrics?: ConnectionMetrics;
+  logger: Pick<AppLogger, "info" | "warn">;
+}) => async (held: readonly VoiceRuntimeConnection[]): Promise<void> => {
+  const release = async (connection: VoiceRuntimeConnection): Promise<void> => {
+    const { workspaceId, agentId, vendor, account, region, vendorAgentId } = connection;
+    const fields = { workspaceId, agentId, vendor, account, region, vendorAgentId, operation: "workspace_deleted" };
+    try {
+      const platform = await deps.platform.accountFor(vendor);
+      if (!platform) throw new VoiceRuntimeConnectionError("vendor_failed");
+      await deps.provisioners[vendor].releaseAgent({ region, credential: platform.credential, vendorAgentId });
+      deps.logger.info({ ...fields, outcome: "released" }, "Voice vendor agent on Radioso's account released after its workspace was deleted");
+      countConnection(deps.metrics, connection, "workspace_deleted", "released");
+    } catch (error) {
+      deps.logger.warn(
+        { ...fields, outcome: "vendor_agent_left", ...vendorErrorFields(error) },
+        "Voice vendor agent on Radioso's account left at the vendor after its workspace was deleted",
+      );
+      countConnection(deps.metrics, connection, "workspace_deleted", "vendor_agent_left");
+    }
+  };
+  await Promise.all(held.map(release));
+};
 
 /**
  * Connects an agent's voice channel to a vendor agent Radioso creates and maintains: on the
@@ -754,11 +798,7 @@ export class VoiceRuntimeConnectionService implements VoiceRuntimeConnectionPort
     return new VoiceRuntimeConnectionError(failure);
   }
 
-  /** Labels are closed values: the vendor, the account (`none` before one is known), the operation and how it ended. */
   private record(on: Attempt, operation: ConnectionOperation, outcome: ConnectionOutcome): void {
-    this.dependencies.metrics?.incrementCounter("voice_runtime_connection_total", {
-      help: "Voice runtime connection operations, by vendor, vendor account, operation and how each ended",
-      labels: { vendor: on.vendor, operation, outcome, account: on.account ?? "none" },
-    });
+    countConnection(this.dependencies.metrics, on, operation, outcome);
   }
 }

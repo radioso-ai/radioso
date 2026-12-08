@@ -1,7 +1,7 @@
 ---
 title: "Data Residency"
 description: "Where each outside service Radioso calls processes data, where each stack stores its logs, and which setting controls the region."
-last_updated: 2026-11-16
+last_updated: 2026-12-08
 ---
 
 # Data Residency
@@ -41,7 +41,7 @@ Claude and Gemini each take either a platform-held key (`ANTHROPIC_API_KEY`, `GE
 
 ## ElevenLabs (voice channel)
 
-A voice runtime key is a workspace's own ElevenLabs account, set under Settings → Providers → Voice runtime keys. The region is the account's own: an ElevenLabs account lives on exactly one region's host — United States (the default), European Union, India, or Singapore — so when you turn on **Voice channel** on an agent's **Voice** card, Radioso asks each host and works with the one that knows the key. The card then names it, for example **recordings stay in the European Union**, and calls, recordings and their deletion all go to that host. EU residency needs an Enterprise ElevenLabs account; to keep callers' recordings in the EU, store the key of an account provisioned there, then turn on **Voice channel** on the agent's **Voice** card, or select **Reconnect** there if the agent is already connected.
+A voice runtime key is a workspace's own ElevenLabs account, set under Settings → Providers → Voice runtime keys. The region is the account's own: an ElevenLabs account lives on exactly one region's host — United States (the default), European Union, India, or Singapore — so when you turn on **Voice channel** on an agent's **Voice** card, Radioso asks each host and works with the one that knows the key. The card then names it, for example **recordings stay in the European Union**, and calls, recordings and their deletion all go to that host. EU residency needs an Enterprise ElevenLabs account; to keep callers' recordings in the EU, store the key of an account provisioned there, then turn on **Voice channel** on the agent's **Voice** card, or select **Reconnect** there if the agent is already connected. An agent whose calls run on Radioso's own ElevenLabs account, which a workspace on a plan with voice minutes uses when it stores no key, keeps its recordings in the region of the account the deployment holds; the EU deployment's account is on EU residency (see [Radioso's own ElevenLabs account](/operators/deployment#radiosos-own-elevenlabs-account)).
 
 ## Resend (email)
 

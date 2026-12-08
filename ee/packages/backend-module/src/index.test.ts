@@ -12,6 +12,7 @@ import type {
   ApplicationOrganizationCreationGuardRegistration,
   ApplicationRouteMount,
   ApplicationUsageLimitPolicyRegistration,
+  ApplicationVoicePlatformPolicyRegistration,
   PeriodicTaskRegistration,
 } from "./radiosoModuleTypes.js";
 
@@ -22,6 +23,7 @@ const createCaptureContext = () => {
   const periodicTasks: PeriodicTaskRegistration[] = [];
   let usageLimitPolicy: ApplicationUsageLimitPolicyRegistration | undefined;
   let managedModelPolicy: ApplicationManagedModelPolicyRegistration | undefined;
+  let voicePlatformPolicy: ApplicationVoicePlatformPolicyRegistration | undefined;
   let organizationCreationGuard: ApplicationOrganizationCreationGuardRegistration | undefined;
 
   const context: ApplicationModuleRegistrationContext = {
@@ -39,6 +41,9 @@ const createCaptureContext = () => {
     },
     registerManagedModelPolicy(policy) {
       managedModelPolicy = policy;
+    },
+    registerVoicePlatformPolicy(policy) {
+      voicePlatformPolicy = policy;
     },
     registerOrganizationCreationGuard(guard) {
       organizationCreationGuard = guard;
@@ -62,6 +67,9 @@ const createCaptureContext = () => {
     },
     get managedModelPolicy() {
       return managedModelPolicy;
+    },
+    get voicePlatformPolicy() {
+      return voicePlatformPolicy;
     },
     get organizationCreationGuard() {
       return organizationCreationGuard;
@@ -93,6 +101,7 @@ describe("Enterprise backend module aggregation", () => {
     expect(capture.accountCreatedHandlers).toHaveLength(1);
     expect(capture.usageLimitPolicy).toBeTypeOf("function");
     expect(capture.managedModelPolicy).toBeTypeOf("function");
+    expect(capture.voicePlatformPolicy).toBeTypeOf("function");
     expect(capture.organizationCreationGuard).toBeTypeOf("function");
     expect(capture.periodicTasks.map((task) => task.id).sort()).toEqual([
       "ee-billing-auto-top-up",

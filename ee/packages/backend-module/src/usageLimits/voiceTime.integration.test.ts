@@ -136,7 +136,8 @@ describeIfDatabase("EE voice time metering integration", () => {
     voicePrice.conversationsPerMinute = 0.5;
   });
 
-  const seedAccount = async (monthlyConversationLimit: number | null): Promise<{ accountId: string; workspaceId: string }> => {
+  /** An account and workspace; with a plan of `monthlyConversationLimit` unless it is null, or `withPlan` names an unlimited one. */
+  const seedAccount = async (monthlyConversationLimit: number | null, options: { withPlan?: boolean } = {}): Promise<{ accountId: string; workspaceId: string }> => {
     const accountId = randomUUID();
     const workspaceId = randomUUID();
     await database.query(`INSERT INTO accounts (id, email) VALUES ($1, $2)`, [accountId, `voice-${accountId}@example.com`]);
@@ -144,7 +145,7 @@ describeIfDatabase("EE voice time metering integration", () => {
       `INSERT INTO workspaces (id, account_id, public_route_key) VALUES ($1, $2, $3)`,
       [workspaceId, accountId, `voice-route-${workspaceId}`],
     );
-    if (monthlyConversationLimit !== null) {
+    if (monthlyConversationLimit !== null || options.withPlan) {
       const service = new EnterpriseUsageLimitService(database);
       const key = `it_voice_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
       await service.upsertProfile({
@@ -250,5 +251,36 @@ describeIfDatabase("EE voice time metering integration", () => {
     await service.recordVoiceTime({ workspaceId, seconds: 0, vendorCredential: "platform" });
 
     expect((await service.getAccountUsage(accountId)).monthlyVoice).toMatchObject({ seconds: 0, platformSeconds: 0 });
+  });
+
+  describe("the allowance a call on Radioso's account may spend", () => {
+    it("is what the plan's allowance has left plus the prepaid credits, in tenths of a conversation", async () => {
+      const { accountId, workspaceId } = await seedAccount(2);
+      const service = new EnterpriseUsageLimitService(database);
+
+      await expect(service.findVoiceAllowance(workspaceId)).resolves.toEqual({ spendableTenths: 20 });
+      await service.recordVoiceTime({ workspaceId, seconds: 120, vendorCredential: "platform" });
+      await expect(service.findVoiceAllowance(workspaceId)).resolves.toEqual({ spendableTenths: 10 });
+      await service.addCredits({ accountId, conversations: 3, reference: `voice-allowance-${randomUUID()}` });
+      await expect(service.findVoiceAllowance(workspaceId)).resolves.toEqual({ spendableTenths: 40 });
+    });
+
+    it("is none once the allowance is spent", async () => {
+      const { workspaceId } = await seedAccount(1);
+      const service = new EnterpriseUsageLimitService(database);
+      await service.recordVoiceTime({ workspaceId, seconds: 120, vendorCredential: "platform" });
+
+      await expect(service.findVoiceAllowance(workspaceId)).resolves.toEqual({ spendableTenths: 0 });
+    });
+
+    it("is unlimited on a plan no conversation limit governs, and absent for an account with no plan", async () => {
+      const unlimited = await seedAccount(null, { withPlan: true });
+      const noPlan = await seedAccount(null);
+      const service = new EnterpriseUsageLimitService(database);
+
+      await expect(service.findVoiceAllowance(unlimited.workspaceId)).resolves.toEqual({ spendableTenths: null });
+      await expect(service.findVoiceAllowance(noPlan.workspaceId)).resolves.toBeNull();
+      await expect(service.findVoiceAllowance(randomUUID())).resolves.toBeNull();
+    });
   });
 });

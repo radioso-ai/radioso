@@ -17,7 +17,7 @@ import type {
   VoiceTimeRecordInput,
 } from "../radiosoModuleTypes.js";
 import { conversationUsageLevel, graceLimitTenths, TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
-import { clampCreditBalance, readConversationUsage } from "./conversationUsageRead.js";
+import { clampCreditBalance, readConversationUsage, readSpendableTenths } from "./conversationUsageRead.js";
 import { UsageLimitAccountNotFoundError, UsageLimitExceededError } from "./errors.js";
 import { currentPeriodStart, nextPeriodStart } from "./period.js";
 import { claimGraceExhaustedSafely, claimLevelsCrossed, clearAlertClaims } from "./alerts/alertClaims.js";
@@ -817,6 +817,23 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     }
     const profile = await this.findProfileForAccount(accountId);
     return profile?.key ?? null;
+  }
+
+  /**
+   * What a workspace's account may still spend on calls on Radioso's own vendor account, in tenths
+   * of a conversation: null where the account has no plan, and an unlimited allowance
+   * (`spendableTenths: null`) where no conversation limit governs the plan. Read-only; the voice
+   * platform policy is the consumer.
+   */
+  async findVoiceAllowance(workspaceId: string): Promise<{ spendableTenths: number | null } | null> {
+    const accountId = await this.resolveAccountId({ workspaceId });
+    const profile = accountId ? await this.findProfileForAccount(accountId) : null;
+    if (!accountId || !profile) return null;
+    const limit = profile.monthlyConversationLimit;
+    if (typeof limit !== "number") return { spendableTenths: null };
+    const now = this.now();
+    const limitTenths = limit * TENTHS_PER_CONVERSATION;
+    return { spendableTenths: await readSpendableTenths(this.db, { accountId, limitTenths, periodStart: currentPeriodStart(now), now }) };
   }
 
   private async lockAccountUsage(db: EeDb, accountId: string): Promise<void> {

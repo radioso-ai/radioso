@@ -4,6 +4,7 @@ import type { ApplicationModule } from "../radiosoModuleTypes.js";
 
 import { createPlansRoutes } from "./plansRoutes.js";
 import { EnterpriseManagedModelPolicy } from "../managedModels/managedModelPolicy.js";
+import { EnterpriseVoicePlatformPolicy } from "../platformVoice/voicePlatformPolicy.js";
 import { EnterpriseUsageLimitService } from "../usageLimits/usageLimitService.js";
 import { billingMigrator } from "./billingMigrator.js";
 import { createBillingRoutes, type BillingConfig } from "./billingRoutes.js";
@@ -50,6 +51,9 @@ export const createBillingApplicationModule = (): ApplicationModule => {
       // knows which plan an account is on, so the policy reads through it rather than re-deriving.
       context.registerManagedModelPolicy?.(({ database }) =>
         new EnterpriseManagedModelPolicy(new EnterpriseUsageLimitService(database)));
+      // Voice calls on Radioso's own vendor account follow the plan and its allowance, read the same way.
+      context.registerVoicePlatformPolicy?.(({ database }) =>
+        new EnterpriseVoicePlatformPolicy(new EnterpriseUsageLimitService(database)));
 
       context.registerDatabaseMigrator(billingMigrator);
       context.registerRouteMount({

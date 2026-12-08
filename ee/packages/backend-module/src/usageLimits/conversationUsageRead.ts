@@ -12,6 +12,17 @@ import { tenthsFor, USAGE_KINDS, type UsageKind } from "./usageWeight.js";
 /** How long a prepaid credit grant stays spendable. */
 const CREDIT_GRANT_LIFETIME_MONTHS = 12;
 
+/** The credits the account's unexpired grants still cover, in tenths: the most its balance may be. */
+const validGrantTenths = async (db: EeDb, accountId: string, now: Date): Promise<number> => {
+  const grants = await db
+    .selectFrom("ee_usage_limit_credit_grants")
+    .select(sql<number>`coalesce(sum(conversations), 0)`.as("valid_conversations"))
+    .where("account_id", "=", accountId)
+    .where(sql<boolean>`created_at + ${CREDIT_GRANT_LIFETIME_MONTHS} * interval '1 month' > ${now}`)
+    .executeTakeFirstOrThrow();
+  return Number(grants.valid_conversations) * TENTHS_PER_CONVERSATION;
+};
+
 /**
  * Reconcile the aggregate counter with grants that have not reached their exact
  * 12-month boundary. Consumption is oldest-first, so any balance above the sum
@@ -32,14 +43,7 @@ export const clampCreditBalance = async (trx: EeDb, accountId: string, now: Date
     .where("account_id", "=", accountId)
     .forUpdate()
     .executeTakeFirstOrThrow();
-  const grants = await trx
-    .selectFrom("ee_usage_limit_credit_grants")
-    .select(sql<number>`coalesce(sum(conversations), 0)`.as("valid_conversations"))
-    .where("account_id", "=", accountId)
-    .where(sql<boolean>`created_at + ${CREDIT_GRANT_LIFETIME_MONTHS} * interval '1 month' > ${now}`)
-    .executeTakeFirstOrThrow();
-  const validGrantTenths = Number(grants.valid_conversations) * TENTHS_PER_CONVERSATION;
-  const balanceTenths = Math.min(credits.balance_tenths, validGrantTenths);
+  const balanceTenths = Math.min(credits.balance_tenths, await validGrantTenths(trx, accountId, now));
 
   if (balanceTenths !== credits.balance_tenths) {
     await trx
@@ -115,4 +119,30 @@ export const readConversationUsage = async (
       byKind,
     };
   });
+};
+
+/**
+ * What a charge of a kind that never borrows (every kind but a customer conversation) may still
+ * spend this period, in tenths: the allowance left plus the positive part of the clamped credit
+ * balance, as `reserveTenths` would let it. Read without locks or writes, so a charge racing it may
+ * spend the room first; that charge refuses itself then.
+ */
+export const readSpendableTenths = async (
+  db: EeDb,
+  input: { accountId: string; limitTenths: number; periodStart: string; now: Date },
+): Promise<number> => {
+  const { accountId, periodStart, now } = input;
+  const counter = await db
+    .selectFrom("ee_usage_limit_unit_counters")
+    .select("used_tenths")
+    .where("account_id", "=", accountId)
+    .where("period_start", "=", sql<string>`${periodStart}::date`)
+    .executeTakeFirst();
+  const credits = await db
+    .selectFrom("ee_usage_limit_credits")
+    .select("balance_tenths")
+    .where("account_id", "=", accountId)
+    .executeTakeFirst();
+  const balanceTenths = Math.min(credits?.balance_tenths ?? 0, await validGrantTenths(db, accountId, now));
+  return Math.max(input.limitTenths - (counter?.used_tenths ?? 0), 0) + Math.max(balanceTenths, 0);
 };

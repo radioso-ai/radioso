@@ -24,6 +24,7 @@ export interface ApplicationModuleRegistrationContext {
   registerUsageLimitPolicy(policy: ApplicationUsageLimitPolicyRegistration): void;
   registerDocumentCapacityReader?(reader: ApplicationDocumentCapacityReaderRegistration): void;
   registerManagedModelPolicy?(policy: ApplicationManagedModelPolicyRegistration): void;
+  registerVoicePlatformPolicy?(policy: ApplicationVoicePlatformPolicyRegistration): void;
   registerOrganizationCreationGuard?(guard: ApplicationOrganizationCreationGuardRegistration): void;
   registerUsageEventRecorder?(recorder: ApplicationUsageEventRecorderRegistration): void;
   registerAccountCreatedHandler(handler: ApplicationAccountCreatedHandler): void;
@@ -544,6 +545,24 @@ export type ApplicationManagedModelPolicyRegistration =
         error(entry: unknown, message?: string): void;
       };
     }) => ManagedModelPolicy);
+
+/**
+ * Mirrors OSS's `VoicePlatformPolicy` (`backend/src/shared/domain/voicePlatformPolicy.ts`): which
+ * workspaces may connect agents to, and start calls on, Radioso's own voice vendor account.
+ */
+export interface VoicePlatformPolicy {
+  mayUsePlatformVoice(input: { workspaceId: string }): Promise<boolean>;
+  mayStartPlatformCall(input: { workspaceId: string }): Promise<boolean>;
+}
+
+export type ApplicationVoicePlatformPolicyRegistration =
+  | VoicePlatformPolicy
+  | ((context: {
+      database: UsageLimitDatabasePort;
+      logger: {
+        error(entry: unknown, message?: string): void;
+      };
+    }) => VoicePlatformPolicy);
 
 export type ApplicationOrganizationCreationGuardRegistration =
   | OrganizationCreationGuard

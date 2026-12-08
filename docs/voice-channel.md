@@ -58,8 +58,8 @@ and a session key. With ElevenLabs, Radioso sets up both ends: you turn on
 the agent's **Voice channel** and give it your ElevenLabs key when it asks, and
 Radioso creates the ElevenLabs agent in your account, gives it a credential,
 keeps it set up, and opens each session for the page, so the key never leaves
-the workspace. On Radioso Cloud, a workspace whose plan includes voice minutes
-can skip the key: its calls run on Radioso's own ElevenLabs account (see
+the workspace. When your Radioso Cloud plan includes voice minutes, you can
+skip the key: the agent's calls run on Radioso's own ElevenLabs account (see
 [Whose account the calls run on](#whose-account-the-calls-run-on)).
 
 A call runs on the agent's published release, like every chat, so publish the
@@ -98,20 +98,25 @@ Radioso's ElevenLabs account.**
   ElevenLabs agent, its calls and their recordings live in your account, and
   ElevenLabs bills you for the calls. Radioso counts their minutes and never
   stops a call over them.
-- **Radioso's account.** On Radioso Cloud, a workspace that stores no
-  ElevenLabs key and whose plan includes voice minutes turns **Voice channel**
-  on without one. Radioso creates the ElevenLabs agent in its own account,
+- **Radioso's account.** When your Radioso Cloud plan includes voice minutes
+  and the workspace stores no ElevenLabs key, **Voice channel** turns on
+  without one. Radioso creates the ElevenLabs agent in its own account,
   which keeps its data in the deployment's region (the European Union on the
   EU deployment), and each minute of a call spends the plan's conversations
   (see [Call minutes](#call-minutes)). A call starts only while the plan,
-  with any prepaid conversations, can pay for a minute of it, and ElevenLabs
-  ends a call at 30 minutes. You can't open that ElevenLabs agent, so its
-  voice, speech model and call limits stay as Radioso sets them.
+  with any prepaid conversations, can pay for a minute of it. Radioso sets
+  three things on that ElevenLabs agent: it opens only sessions Radioso
+  signed (ElevenLabs authentication is on), it takes at most 5 calls at once,
+  and ElevenLabs ends each call at 10 minutes. You can't open that ElevenLabs
+  agent, so its voice, speech model and these limits stay as Radioso sets
+  them.
 
 Connecting decides the account once: the workspace's own when it stores a
 key, Radioso's when the plan includes voice minutes, and otherwise the switch
 asks for your key. The agent stays on that account. Saving or removing the
-workspace's key later leaves it where it is, and so does **Reconnect**. To
+workspace's key later leaves it where it is, and so does **Reconnect**. An
+agent on Radioso's account reconnects, and its switch turns on again, only
+while the plan includes voice minutes. To
 move an agent, select **Disconnect**, save or remove the workspace's key, and
 turn **Voice channel** on again. Disconnect before you remove the key, so
 Radioso can still delete the ElevenLabs agent in your account. Recordings of
@@ -209,7 +214,7 @@ ElevenLabs agent linked:
 | `409` | `voice_vendor_key_unreadable` | A key is stored but no configured key decrypts it; see [Rotate the credential encryption key](../docs-portal/content/operators/self-hosting-operations.mdx#rotate-the-credential-encryption-key), or enter the key again. |
 | `422` | `voice_vendor_key_rejected` | No ElevenLabs region accepts the key. |
 | `422` | `voice_vendor_key_lacks_agents_permission` | ElevenLabs accepts the key, but it may not read and write agents. |
-| `502` | `voice_vendor_failed` | ElevenLabs refused to create or update the agent, or, for an agent on Radioso's account, this deployment can't reach that account now. |
+| `502` | `voice_vendor_failed` | ElevenLabs refused to create or update the agent, or, for an agent on Radioso's account, this deployment can't reach that account now or the plan no longer includes voice minutes. |
 | `503` | `voice_vendor_unreachable` | ElevenLabs did not answer, within 5 seconds for the region check and 10 seconds for each change. |
 | `503` | `voice_connection_unavailable` | This deployment's `APP_BASE_URL` is unset or not reachable from the public internet, so ElevenLabs could not reach it. |
 
@@ -421,7 +426,9 @@ is stored but no configured key decrypts it, usually because
 `CONNECTOR_ENCRYPTION_KEY` changed and the key it replaced is missing from
 `CONNECTOR_ENCRYPTION_PREVIOUS_KEYS`: add that key back, as
 [Rotate the credential encryption key](../docs-portal/content/operators/self-hosting-operations.mdx#rotate-the-credential-encryption-key)
-describes, or enter the ElevenLabs key again), `credential_read_failed` or `registration_failed`
+describes, or enter the ElevenLabs key again), `connection_read_failed`
+(Radioso could not read which account the agent's calls run on),
+`credential_read_failed` or `registration_failed`
 (Radioso could not reach its database), `allowance_read_failed` (Radioso could
 not read the plan's allowance for a call on its account), or `vendor_failed`
 (ElevenLabs refused the start or did not answer within 5 seconds;
@@ -568,8 +575,11 @@ until you turn them on. For a dashboard session, `GET /api/v1/agents/:agentId`
 also returns `voiceCallReadiness`: `{ "ready": true, "missing": null }`, or the
 first missing piece as `publication` (nobody has published the agent, so it
 answers no chats or calls; it comes first for that reason), `voice_channel`,
-`runtime`, `vendor_key` or `encryption` (a key is stored but
-`CONNECTOR_ENCRYPTION_KEY` is not set).
+`runtime`, `vendor_key`, `encryption` (a key is stored but
+`CONNECTOR_ENCRYPTION_KEY` is not set), or `platform_account` (the agent's
+calls run on Radioso's account, which can't take them now: this deployment
+can't reach the account, the plan no longer includes voice minutes, or the
+plan can't pay for a minute of a call; **Plan & usage** shows the plan).
 
 When a visitor presses **Talk**:
 
@@ -1616,8 +1626,13 @@ minutes did we use this month?" from the same number
 Radioso hears a call only when the caller speaks, so it measures the call at
 each caller turn, before the agent answers. The first turn of a session Radioso
 started counts from the start, because the greeting plays before the caller
-says anything; every later turn counts the time since the turn before it. A
-session your own page started counts from its first turn. The page rounds the
+says anything; every later turn counts the time since the turn before it. On
+your own account, a session your own page started counts from its first turn.
+On Radioso's account, only a session Radioso started gets answers: every turn
+of another session is refused the way a turn is
+[when the plan's conversations run out](#when-the-plans-conversations-run-out),
+and logs `Voice turn refused: a call on Radioso's account runs only on a
+session Radioso started`. The page rounds the
 month's total up to a whole minute, not each call: two 61-second calls read 3
 minutes.
 

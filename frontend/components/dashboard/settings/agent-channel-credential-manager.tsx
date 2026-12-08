@@ -114,15 +114,15 @@ export function AgentChannelCredentialList({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => setAction({ type: 'details', credential })}>
+            <DropdownMenuItem onSelectAfterClose={() => setAction({ type: 'details', credential })}>
               <Info className="mr-2 h-4 w-4" />
               Details
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={!active} onSelect={() => setAction({ type: 'rotate', credential })}>
+            <DropdownMenuItem disabled={!active} onSelectAfterClose={() => setAction({ type: 'rotate', credential })}>
               <RefreshCw className="mr-2 h-4 w-4" />
               Rotate
             </DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" disabled={!active} onSelect={() => setAction({ type: 'revoke', credential })}>
+            <DropdownMenuItem variant="destructive" disabled={!active} onSelectAfterClose={() => setAction({ type: 'revoke', credential })}>
               <Trash2 className="mr-2 h-4 w-4" />
               Revoke
             </DropdownMenuItem>

@@ -105,7 +105,7 @@ export function AgentSwitcher({
           {selectedAgent ? (
             <>
               <DropdownMenuLabel className="truncate text-xs font-medium text-muted-foreground">{selectedLabel}</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => setRenameOpen(true)}>
+              <DropdownMenuItem onSelectAfterClose={() => setRenameOpen(true)}>
                 <Pencil aria-hidden="true" />
                 Rename…
               </DropdownMenuItem>
@@ -113,7 +113,7 @@ export function AgentSwitcher({
                 <PackageCheck aria-hidden="true" />
                 Export bundle
               </DropdownMenuItem>
-              <DropdownMenuItem variant="destructive" onSelect={() => onDeleteAgent(selectedAgent.id)}>
+              <DropdownMenuItem variant="destructive" onSelectAfterClose={() => onDeleteAgent(selectedAgent.id)}>
                 <Trash2 aria-hidden="true" />
                 Delete agent…
               </DropdownMenuItem>

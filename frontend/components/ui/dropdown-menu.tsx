@@ -6,17 +6,30 @@ import { CheckIcon, ChevronRightIcon, CircleIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
+// An item that opens a dialog must not do it while the menu is still closing: the
+// menu's modal pointer lock and focus return collide with the dialog's, which can leave
+// the page unclickable and focus on a removed node. `onSelectAfterClose` parks the
+// action here and the content runs it once the menu is gone and focus is back on the
+// trigger.
+type AfterCloseSlot = { park: (action: () => void) => void; take: () => (() => void) | null }
+const AfterCloseActionContext = React.createContext<AfterCloseSlot | null>(null)
+
+function createAfterCloseSlot(): AfterCloseSlot {
+  let parked: (() => void) | null = null
+  return {
+    park: (action) => { parked = action },
+    take: () => { const action = parked; parked = null; return action },
+  }
+}
+
 function DropdownMenu({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
-}
-
-function DropdownMenuPortal({
-  ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Portal>) {
+  const [afterCloseAction] = React.useState(createAfterCloseSlot)
   return (
-    <DropdownMenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />
+    <AfterCloseActionContext.Provider value={afterCloseAction}>
+      <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+    </AfterCloseActionContext.Provider>
   )
 }
 
@@ -34,13 +47,22 @@ function DropdownMenuTrigger({
 function DropdownMenuContent({
   className,
   sideOffset = 4,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+  const afterCloseAction = React.useContext(AfterCloseActionContext)
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          const action = afterCloseAction?.take()
+          // Next task: by then the menu has returned focus to its trigger, which is where
+          // the dialog's own focus return should land.
+          if (action) setTimeout(action, 0)
+        }}
         className={cn(
           'bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-md',
           className,
@@ -63,14 +85,23 @@ function DropdownMenuItem({
   className,
   inset,
   variant = 'default',
+  onSelect,
+  onSelectAfterClose,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
   inset?: boolean
   variant?: 'default' | 'destructive'
+  /** Runs after the menu has closed and focus is back on its trigger. Use it for items that open a dialog or sheet. */
+  onSelectAfterClose?: () => void
 }) {
+  const afterCloseAction = React.useContext(AfterCloseActionContext)
   return (
     <DropdownMenuPrimitive.Item
       data-slot="dropdown-menu-item"
+      onSelect={(event) => {
+        onSelect?.(event)
+        if (onSelectAfterClose) afterCloseAction?.park(onSelectAfterClose)
+      }}
       data-inset={inset}
       data-variant={variant}
       className={cn(
@@ -176,22 +207,6 @@ function DropdownMenuSeparator({
   )
 }
 
-function DropdownMenuShortcut({
-  className,
-  ...props
-}: React.ComponentProps<'span'>) {
-  return (
-    <span
-      data-slot="dropdown-menu-shortcut"
-      className={cn(
-        'text-muted-foreground ml-auto text-xs tracking-widest',
-        className,
-      )}
-      {...props}
-    />
-  )
-}
-
 function DropdownMenuSub({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
@@ -240,7 +255,6 @@ function DropdownMenuSubContent({
 
 export {
   DropdownMenu,
-  DropdownMenuPortal,
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -250,7 +264,6 @@ export {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,

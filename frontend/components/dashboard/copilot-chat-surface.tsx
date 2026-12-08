@@ -594,7 +594,7 @@ export function CopilotChatSurface({
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" disabled={!session.selectedConversationId || session.isRunning} onSelect={() => setDeleteDialogOpen(true)}>
+        <DropdownMenuItem variant="destructive" disabled={!session.selectedConversationId || session.isRunning} onSelectAfterClose={() => setDeleteDialogOpen(true)}>
           <Trash2 className="size-4" aria-hidden />Delete conversation
         </DropdownMenuItem>
       </DropdownMenuContent>

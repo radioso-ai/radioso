@@ -199,7 +199,7 @@ export function WorkspaceSwitcher({ accountId, currentView, routeState }: Worksp
                             ) : null}
                           </DropdownMenuItem>
                         ))}
-                        <DropdownMenuItem onClick={() => setIsCreateOpen(true)}>
+                        <DropdownMenuItem onSelectAfterClose={() => setIsCreateOpen(true)}>
                           <Plus className="w-4 h-4 mr-2 text-muted-foreground" />
                           New workspace
                         </DropdownMenuItem>
@@ -245,7 +245,7 @@ export function WorkspaceSwitcher({ accountId, currentView, routeState }: Worksp
               {canCreateAdditionalOrganizations ? (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => setIsCreateOrganizationOpen(true)}>
+                  <DropdownMenuItem onSelectAfterClose={() => setIsCreateOrganizationOpen(true)}>
                     <Plus className="w-4 h-4 mr-2 text-muted-foreground" />
                     New organization
                   </DropdownMenuItem>

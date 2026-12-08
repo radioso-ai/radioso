@@ -29,6 +29,7 @@ import {
   type CopilotProductDocsPort,
   type CopilotEmailChannelPort,
   type CopilotWorkspaceSetupStatePort,
+  type CopilotVoiceAccountPort,
 } from "../../modules/operatorCopilot/tools/index.js";
 import type { DocumentInventoryPort } from "../../modules/documents/contracts/index.js";
 import type { CopilotWebsiteAnalysisProbePort } from "../../modules/operatorCopilot/contracts/agentAuthoring.js";
@@ -155,11 +156,20 @@ export const createCopilotWorkspaceRouteKeyResolver = (
   },
 });
 
+/** Ray's agent port over the agent service, each method bound to it. */
+export const createCopilotAgentPort = (agentService: CopilotAgentPort): CopilotAgentPort => ({
+  get: agentService.get.bind(agentService),
+  listExisting: agentService.listExisting.bind(agentService),
+  resolve: agentService.resolve.bind(agentService),
+});
+
 export const createCopilotToolCatalog = (deps: {
   readonly agentService: CopilotAgentPort;
   readonly routineDefinitionService: CopilotRoutineDefinitionPort;
   readonly chatHistoryService: CopilotConversationHistoryPort;
   readonly voiceRecordings: VoiceRecordingAvailabilityPort;
+  /** The vendor account each agent's calls run on, for `agent_configuration`. */
+  readonly voiceAccounts?: CopilotVoiceAccountPort;
   readonly replyDraft: CopilotReplyDraftPort;
   readonly agentTurnProbe: CopilotAgentTurnProbePort;
   readonly documentSearchService: CopilotDocumentSearchPort;

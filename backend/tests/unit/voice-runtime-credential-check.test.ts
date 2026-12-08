@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { runtimeCredentialCheckOver, type VoiceRuntimeConnection } from "../../src/modules/voiceChannel/public.js";
+import { agentAccountReaderOver, runtimeCredentialCheckOver, type VoiceRuntimeConnection } from "../../src/modules/voiceChannel/public.js";
 
 const connection = (channelCredential: VoiceRuntimeConnection["channelCredential"]): VoiceRuntimeConnection => ({
   workspaceId: "workspace-1",
@@ -28,5 +28,15 @@ describe("runtimeCredentialCheckOver (#1526)", () => {
     await expect(check(connection({ id: "grant-2", fingerprint: "fp" }))).resolves.toBe(false);
     await expect(check(connection(null))).resolves.toBe(false);
     await expect(check(null)).resolves.toBe(false);
+  });
+});
+
+describe("agentAccountReaderOver", () => {
+  it("names the vendor account an agent's connection records, and none without a connection", async () => {
+    const find = vi.fn().mockResolvedValue({ ...connection(null), account: "platform" });
+
+    await expect(agentAccountReaderOver({ find }).vendorAccountOf({ workspaceId: "workspace-1", agentId: "agent-1" })).resolves.toBe("platform");
+    expect(find).toHaveBeenCalledWith({ workspaceId: "workspace-1", agentId: "agent-1" });
+    await expect(agentAccountReaderOver({ find: async () => null }).vendorAccountOf({ workspaceId: "workspace-1", agentId: "agent-1" })).resolves.toBeNull();
   });
 });

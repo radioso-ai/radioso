@@ -84,18 +84,28 @@ export interface CopilotAgentConfigurationPort extends CopilotAgentLookupPort {
   resolve(workspaceId: string, agentId: string): Promise<ConversationAgent>;
 }
 
+/** The vendor account an agent's calls run on, as its voice connection records it; read-only. */
+export interface CopilotVoiceAccountPort {
+  /** Null when Radioso maintains no vendor agent for the agent. */
+  vendorAccountOf(agent: { workspaceId: string; agentId: string }): Promise<"workspace" | "platform" | null>;
+}
+
 export interface AgentConfigurationCopilotToolDependencies {
   readonly agentService: CopilotAgentConfigurationPort;
+  /** Absent where the deployment reads no voice connections: every agent then reads `voiceVendorAccount: null`. */
+  readonly voiceAccounts?: CopilotVoiceAccountPort;
 }
+
+const AGENT_CONFIGURATION_DESCRIPTION = "List workspace agents or read one agent's redacted portable configuration plus its live voice settings and the vendor account its calls run on (voiceVendorAccount: workspace, the workspace's own; platform, Radioso's; null when Radioso maintains no vendor agent for it). Use mode list to override page context. A directive id returns that directive in full.";
 
 export const createAgentConfigurationCopilotTools = (deps: AgentConfigurationCopilotToolDependencies): ReadonlyArray<CopilotToolDescriptor> => [
   {
     name: "agent_configuration", shape: "read", verificationCost: () => 0, uiLabel: "Reading agent configuration", contributingModule: "agents", dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.read"],
-    description: "List workspace agents or read one agent's redacted portable configuration plus its live voice settings. Use mode list to override page context. A directive id returns that directive in full.",
+    description: AGENT_CONFIGURATION_DESCRIPTION,
     inputSchema: agentConfigurationInputSchema, outputSchema: agentConfigurationOutputSchema,
     createTool: (context) => ({
       name: "agent_configuration",
-      description: "List workspace agents or read one agent's redacted portable configuration plus its live voice settings. Use mode list to override page context. A directive id returns that directive in full.",
+      description: AGENT_CONFIGURATION_DESCRIPTION,
       inputSchema: agentConfigurationInputSchema,
       outputSchema: agentConfigurationOutputSchema,
       invoke: async ({ mode = "auto", agentId, directiveId }) => {
@@ -126,12 +136,13 @@ export const createAgentConfigurationCopilotTools = (deps: AgentConfigurationCop
         }
 
         const selectedAgent = await deps.agentService.resolve(context.workspaceId, resolvedAgentId);
+        const voiceVendorAccount = await deps.voiceAccounts?.vendorAccountOf({ workspaceId: context.workspaceId, agentId: selectedAgent.id }) ?? null;
         return {
           mode: "detail" as const,
           agentCount: null,
           agentsTruncated: null,
           agents: [],
-          agent: projectAgentConfiguration(selectedAgent, directiveId),
+          agent: { ...projectAgentConfiguration(selectedAgent, directiveId), voiceVendorAccount },
         };
       },
     }),

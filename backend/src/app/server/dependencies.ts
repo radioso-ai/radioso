@@ -5,6 +5,7 @@ import { AgentRevisionRuntimeRepository } from "../../db/repositories/agentRevis
 import { createAgentPublicProfileComposition } from "../composition/agentDiscovery.js";
 import { createAgentToolCatalogComposition } from "../composition/agentToolCatalog.js";
 import {
+  createVoiceAgentAccounts,
   refreshEmbedConfigsOnVoiceReadinessChange,
   wireVoiceRecordings,
   wireVoiceRuntimeConnections,
@@ -98,7 +99,7 @@ import { AgenticCapabilityRunner, DefaultAgentRuntime } from "../../shared/agent
 import { loadPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import { createCopilotContext } from "../composition/copilotContext.js";
 import { createCopilotEvidencePorts } from "../composition/copilotEvidencePorts.js";
-import { createCopilotDocumentAuthoringPort, createCopilotToolCatalog, createCopilotWorkspaceAccountResolver, createCopilotWorkspaceRouteKeyResolver, createCopilotWorkspaceSettingPort } from "../composition/copilotToolCatalog.js";
+import { createCopilotAgentPort, createCopilotDocumentAuthoringPort, createCopilotToolCatalog, createCopilotWorkspaceAccountResolver, createCopilotWorkspaceRouteKeyResolver, createCopilotWorkspaceSettingPort } from "../composition/copilotToolCatalog.js";
 import { resolveCopilotContributions } from "../composition/copilotContributions.js";
 import { ConversationIngestService, ProbeConversationReader, ReplyDraftRunner } from "../../modules/chat/composition.js";
 import { ReviewTurnAuditReader } from "../../modules/chat/contracts/index.js";
@@ -983,11 +984,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     emailChannel: emailChannel?.copilotView ?? null,
     deliveryFailures: deliveryFailureRecords,
     heldReplies,
-    agentService: {
-      get: agentService.get.bind(agentService),
-      listExisting: agentService.listExisting.bind(agentService),
-      resolve: agentService.resolve.bind(agentService),
-    },
+    agentService: createCopilotAgentPort(agentService),
     routineDefinitionService: {
       get: routineDefinitionService.get.bind(routineDefinitionService),
       list: routineDefinitionService.list.bind(routineDefinitionService),
@@ -996,6 +993,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     },
     chatHistoryService: chat.chatHistoryService,
     voiceRecordings: voiceRecordings.recordings,
+    voiceAccounts: createVoiceAgentAccounts(infrastructure.database),
     agentTurnProbe: agentTurnProbeService,
     documentSearchService: retrieval.documentSearchService,
     documentInventory: {

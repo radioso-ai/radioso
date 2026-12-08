@@ -9,6 +9,7 @@ import type {
   VoiceTurnFactsRecorder,
 } from "../../modules/chat/contracts/index.js";
 import {
+  agentAccountReaderOver,
   PostgresVoiceRuntimeConnectionLock,
   TestChatVoiceTurnService,
   VoiceCallMeter,
@@ -40,6 +41,7 @@ import {
   type VoiceRuntimeConnectionAudit,
   type VoiceRuntimeConnectionLock,
   type VoiceRuntimeConnectionStore,
+  type VoiceAgentAccountReader,
   type VoicePlatformAccounts,
   type VoiceRuntimeProvisioner,
   type VoiceSessionLanguageSource,
@@ -505,6 +507,10 @@ export const refreshEmbedConfigsOnVoiceReadinessChange = (deps: {
 const voiceGreetingSource = (greetings: AgentGreetingReader): VoiceGreetingSource => ({
   greetingFor: ({ workspaceId, agentId, locale }) => greetings.readGreeting({ workspaceId, agentId, locale, surface: "voice" }),
 });
+
+/** The vendor account each agent's calls run on, read from its connection record, for Ray's `agent_configuration`. */
+export const createVoiceAgentAccounts = (database: PinnableDatabase): VoiceAgentAccountReader =>
+  agentAccountReaderOver(new VoiceRuntimeConnectionRepository(database.kysely));
 
 /**
  * Each vendor's adapter for the vendor agents Radioso maintains, built once: Connect sets them up

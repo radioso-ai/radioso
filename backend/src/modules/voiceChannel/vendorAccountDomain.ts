@@ -67,3 +67,16 @@ export const readAccountKey = async (
   const platform = await keys.platform.accountFor(input.vendor);
   return platform ? { kind: "present", credential: platform.credential } : { kind: "missing" };
 };
+
+/** The vendor account each agent's calls run on, as its connection records it; read-only, for Ray. */
+export interface VoiceAgentAccountReader {
+  /** Null when Radioso maintains no vendor agent for the agent. */
+  vendorAccountOf(agent: { workspaceId: string; agentId: string }): Promise<VoiceVendorAccount | null>;
+}
+
+/** The reader over the agents' connection records. */
+export const agentAccountReaderOver = (
+  connections: { find(agent: { workspaceId: string; agentId: string }): Promise<{ account: VoiceVendorAccount } | null> },
+): VoiceAgentAccountReader => ({
+  vendorAccountOf: async (agent) => (await connections.find(agent))?.account ?? null,
+});

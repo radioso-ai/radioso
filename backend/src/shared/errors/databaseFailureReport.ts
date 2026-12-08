@@ -1,4 +1,4 @@
-import { classifyDatabaseConnectionFailure, type DatabaseUnavailableReason } from "../infra/databaseConnectionFailure.js";
+import { connectionFailureReasonOf, type DatabaseUnavailableReason } from "../infra/databaseConnectionFailure.js";
 import { errorReportMessage, errorSummaryOf } from "./errorReportShape.js";
 import type { ErrorReportMessage, ErrorSeverity } from "./errorTypes.js";
 
@@ -19,11 +19,11 @@ interface DatabaseFailureReport {
  * connection kept across a slow call, slow queries filling the pool).
  */
 export const databaseFailureReport = (error: unknown): DatabaseFailureReport | null => {
-  const failure = classifyDatabaseConnectionFailure(error);
-  if (!failure) {
+  const reason = connectionFailureReasonOf(error);
+  if (!reason) {
     return null;
   }
-  if (failure.kind === "pool_exhausted") {
+  if (reason === "pool_exhausted") {
     return {
       errorType: "database.pool_exhausted",
       severity: "error",
@@ -33,7 +33,7 @@ export const databaseFailureReport = (error: unknown): DatabaseFailureReport | n
   return {
     errorType: "database.unavailable",
     severity: "warn",
-    message: errorReportMessage`Database unavailable (${failure.reason}): ${errorSummaryOf(error)}`,
-    metadata: { reason: failure.reason },
+    message: errorReportMessage`Database unavailable (${reason}): ${errorSummaryOf(error)}`,
+    metadata: { reason },
   };
 };

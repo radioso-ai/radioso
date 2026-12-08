@@ -69,8 +69,8 @@ describe("WhatsApp recovery sweep", () => {
 describe("scheduled recovery sweeps", () => {
   const pgShapedFailures: Array<[string, Error, Record<string, string>]> = [
     ["a lost connection", new Error("Connection terminated unexpectedly"), { reason: "connection_lost" }],
-    ["a server restart", Object.assign(new Error("terminating connection"), { code: "57P01" }), { reason: "server_unavailable", sqlstate: "57P01" }],
-    ["a reset socket", Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }), { sqlstate: "ECONNRESET" }],
+    ["a server restart", Object.assign(new Error("terminating connection"), { code: "57P01" }), { reason: "server_unavailable", sqlState: "57P01" }],
+    ["a reset socket", Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }), { sqlState: "ECONNRESET" }],
   ];
 
   const scheduled = async (failFirstClaims: Error[]) => {

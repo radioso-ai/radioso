@@ -1,31 +1,27 @@
 /**
  * What the completeness check makes of the model's per-ask verdict (#1961, #1973). The model
- * reports three things about each ask, each from its own source: what the customer wants from it
- * (the mail), whether the passages put a business step before it (the passages), and what the
- * drafted reply does with it (the reply). Whether the reply may go out is decided here, in code.
- * Pure: no model, no text.
+ * reports three things about each ask: what the customer wants from it, whether the business has to
+ * take a step for it first, and whether the drafted reply answers it. Whether the reply may go out
+ * is decided here, in code. Pure: no model, no text.
  */
 
 export const ASK_KINDS = ["question", "self_service", "business_action"] as const;
 /** What the customer wants from an ask: to know something, to do something themselves, or something only the business can do. */
 type AskKind = typeof ASK_KINDS[number];
 
-export const ASK_REPLIES = ["done", "answers", "does_not_answer"] as const;
-/**
- * What the drafted reply does with an ask: says the business has done it or will do it, answers
- * it without saying so (information, how to, the policy), or leaves it unanswered.
- */
+export const ASK_REPLIES = ["answers", "does_not_answer"] as const;
+/** Whether the drafted reply answers an ask: gives the information, how to do it, or the policy; or leaves it unanswered. */
 type AskReply = typeof ASK_REPLIES[number];
 
 export interface JudgedAsk {
   kind: AskKind;
-  /** The ask is about something the customer does, and the passages say the business has to act first. */
+  /** The ask is about something the customer does, and the business has to act for it first. */
   businessStepFirst: boolean;
   reply: AskReply;
 }
 
-/** Why an ask holds the reply: it is left unanswered, or it needs the business and the reply does not say it is done. */
-type UnmetAsk = "unanswered" | "business_action_not_done";
+/** Why an ask holds the reply: it needs the business to act, or the reply leaves it unanswered. */
+type UnmetAsk = "needs_business" | "unanswered";
 
 type CompletenessVerdict = "complete" | "partial" | "not_answered";
 
@@ -36,18 +32,20 @@ export interface CompletenessDecision {
   asks: readonly (JudgedAsk & { unmet: UnmetAsk | null })[];
 }
 
-const needsTheBusiness = (ask: JudgedAsk): boolean => ask.kind === "business_action" || ask.businessStepFirst;
-
+/**
+ * An ask that needs the business is never met by an automatic reply. The review turn behind it
+ * runs no skill with an outward effect, so "done" would be a claim nothing backs, and an automatic
+ * reply flags no teammate, so "will be done" would be a promise nobody hears. Such an ask holds the
+ * reply for a person, whatever the reply says.
+ */
 const unmetAsk = (ask: JudgedAsk): UnmetAsk | null => {
-  if (ask.reply === "does_not_answer") return "unanswered";
-  if (needsTheBusiness(ask) && ask.reply !== "done") return "business_action_not_done";
-  return null;
+  if (ask.kind === "business_action" || ask.businessStepFirst) return "needs_business";
+  return ask.reply === "does_not_answer" ? "unanswered" : null;
 };
 
 /**
- * A reply is complete when it meets every ask: it answers each, and says that each act the business
- * has to take is done or will be done. A customer who asked nothing is answered completely. Any
- * unmet ask makes it `partial`, or `not_answered` when no ask is met.
+ * A reply is complete when it meets every ask. A customer who asked nothing is answered completely.
+ * Any unmet ask makes it `partial`, or `not_answered` when no ask is met.
  */
 export const decideCompleteness = (judged: readonly JudgedAsk[]): CompletenessDecision => {
   const asks = judged.map((ask) => ({ ...ask, unmet: unmetAsk(ask) }));

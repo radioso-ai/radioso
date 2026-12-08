@@ -95,7 +95,7 @@ Counters use `metricsRegistry.incrementCounter`, like `agentSkillTurnSkillProvid
 | `email.inbound.disposition` | inbound processor | `classification`, `disposition`, `reason` |
 | `email.review.turn` | review runner (wraps the chat turn span) | `radioso.conversation_id`, `radioso.workspace_id`, `execution_mode=review` |
 | `email.review.reply_triage` | reply triage (`ModelEmailReplyTriage`) | `radioso.workspace_id`, `radioso.conversation_id`, `verdict` |
-| `email.review.completeness` | completeness check (`ModelEmailReplyCompleteness`) | `radioso.workspace_id`, `radioso.conversation_id`, `verdict`, `asks`, `unmet_asks`, `business_actions_not_done` |
+| `email.review.completeness` | completeness check (`ModelEmailReplyCompleteness`) | `radioso.workspace_id`, `radioso.conversation_id`, `verdict`, `asks`, `unmet_asks`, `asks_needing_business` |
 | `email.review.publication` | review runner | `decision`, `reason` |
 | `email.send.revalidate` | `EmailSendActionHandler` | `trigger`, `result` |
 | `email.send.provider` | `EmailSendActionHandler` | `provider`, `result`, `attempt` |

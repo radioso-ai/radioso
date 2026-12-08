@@ -101,10 +101,18 @@ const verdictSchema = z.object({
     business_step_first: z.boolean(),
     reply: z.enum(ASK_REPLIES),
   }).strict()),
-}).strict().refine((verdict) => verdict.asks.length < MAX_ASKS, { message: "email_completeness_asks_at_bound" });
+}).strict();
 
-const judgedAsksOf = (value: unknown): JudgedAsk[] =>
-  verdictSchema.parse(value).asks.map((ask) => ({ kind: ask.kind, businessStepFirst: ask.business_step_first, reply: ask.reply }));
+/** A verdict that lists as many asks as the schema allows: it may have left some out, so it is no verdict. */
+class EmailCompletenessAsksAtBound extends Error {
+  override name = "EmailCompletenessAsksAtBound";
+}
+
+const judgedAsksOf = (value: unknown): JudgedAsk[] => {
+  const { asks } = verdictSchema.parse(value);
+  if (asks.length >= MAX_ASKS) throw new EmailCompletenessAsksAtBound();
+  return asks.map((ask) => ({ kind: ask.kind, businessStepFirst: ask.business_step_first, reply: ask.reply }));
+};
 
 /** The check's result with the per-ask decision behind it, for the trace; null asks when no verdict was had. */
 type CheckedCompleteness = ReplyCompletenessResult & { asks: CompletenessDecision["asks"] | null };
@@ -162,7 +170,7 @@ export class ModelEmailReplyCompleteness implements EmailReplyCompletenessPort {
           verdict: result.completeness,
           asks: result.asks?.length ?? 0,
           unmet_asks: result.unansweredAsks ?? 0,
-          business_actions_not_done: result.asks?.filter((ask) => ask.unmet === "business_action_not_done").length ?? 0,
+          asks_needing_business: result.asks?.filter((ask) => ask.unmet === "needs_business").length ?? 0,
         }),
       });
     } catch (error) {
@@ -174,7 +182,7 @@ export class ModelEmailReplyCompleteness implements EmailReplyCompletenessPort {
       help: "Completeness checks on automatic email replies, by verdict.",
       labels: { verdict: completeness },
     });
-    // Each ask as enums only: its kind, the passages' business step, what the reply does with it, and why it holds.
+    // Each ask as enums only: its kind, whether a business step comes first, whether the reply answers it, and why it holds.
     this.deps.logger.info({ ...subjectIds(subject), verdict: completeness, unansweredAsks, asks }, "email_completeness_checked");
     return { completeness, unansweredAsks };
   }

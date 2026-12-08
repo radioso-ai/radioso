@@ -202,12 +202,12 @@ describe("ModelEmailReplyCompleteness", () => {
     ["a return the customer carries out, answered", verdictOf({ kind: "self_service", reply: "answers" }), "complete", 0, [
       { kind: "self_service", businessStepFirst: false, reply: "answers", unmet: null },
     ]],
-    ["a return the passages say the business enables first, answered with where to write", verdictOf({ kind: "self_service", reply: "answers", business_step_first: true }), "not_answered", 1, [
-      { kind: "self_service", businessStepFirst: true, reply: "answers", unmet: "business_action_not_done" },
+    ["a return the business enables first, answered with where to write", verdictOf({ kind: "self_service", reply: "answers", business_step_first: true }), "not_answered", 1, [
+      { kind: "self_service", businessStepFirst: true, reply: "answers", unmet: "needs_business" },
     ]],
-    ["a question answered beside a request left undone", verdictOf({ kind: "question", reply: "answers" }, { kind: "business_action", reply: "answers" }), "partial", 1, [
+    ["a question answered beside a request only the business can act on", verdictOf({ kind: "question", reply: "answers" }, { kind: "business_action", reply: "answers" }), "partial", 1, [
       { kind: "question", businessStepFirst: false, reply: "answers", unmet: null },
-      { kind: "business_action", businessStepFirst: false, reply: "answers", unmet: "business_action_not_done" },
+      { kind: "business_action", businessStepFirst: false, reply: "answers", unmet: "needs_business" },
     ]],
   ] as const)("decides in code on the model's per-ask verdict (%s), counted and logged with enums only", async (_label, verdict, expected, count, asks) => {
     const model = stubModel(verdict);
@@ -241,7 +241,7 @@ describe("ModelEmailReplyCompleteness", () => {
     expect(input).toEqual({ customer_messages: [QUESTION[0].text], reply: draft.text, context: PASSAGES });
   });
 
-  it("asks the model for each ask's kind, the passages' business step and what the reply does with it, never for a verdict", async () => {
+  it("asks the model for each ask's kind, whether a business step comes first and whether the reply answers it, never for a verdict", async () => {
     const model = stubModel(ANSWERED);
     const { check } = completeness(model);
 
@@ -259,7 +259,7 @@ describe("ModelEmailReplyCompleteness", () => {
             properties: {
               kind: { enum: ["question", "self_service", "business_action"] },
               business_step_first: { type: "boolean" },
-              reply: { enum: ["done", "answers", "does_not_answer"] },
+              reply: { enum: ["answers", "does_not_answer"] },
             },
           },
         },
@@ -267,8 +267,10 @@ describe("ModelEmailReplyCompleteness", () => {
     });
     expect(JSON.stringify(schema)).not.toContain("completeness");
     const prompt = (request?.prompt ?? "").replace(/\s+/gu, " ");
-    expect(prompt).toContain("`business_step_first`");
-    expect(prompt).toContain("`done`: it says the business has done it, or will do it");
+    // A business step the passages left out still counts when the reply itself names it.
+    expect(prompt).toContain("`context` or the drafted reply says the business has to do something");
+    // A wish only the business can act on is never folded into a question about it.
+    expect(prompt).toContain("A wish only the business can act on");
   });
 
   /** The input the completeness check sent the model, parsed from its envelope. */
@@ -360,14 +362,28 @@ describe("ModelEmailReplyCompleteness", () => {
     ["an ask without what the reply does with it", JSON.stringify({ asks: [{ ask: "hours", kind: "question", business_step_first: false }] })],
     ["a reply judgment outside the enum", verdictOf({ kind: "question", reply: "mostly" })],
     ["a business step that is not a boolean", verdictOf({ kind: "self_service", reply: "answers", business_step_first: "no" as never })],
+    ["a reply judgment the schema no longer offers", verdictOf({ kind: "business_action", reply: "done" })],
     ["a field the schema does not name", JSON.stringify({ asks: [{ ask: "hours", kind: "question", business_step_first: false, reply: "answers", answered: true }] })],
-    ["as many asks as the schema allows, which may have left some out", verdictOf(...Array.from({ length: 20 }, () => ({ kind: "question", reply: "answers" })))],
   ] as const)("is unavailable, which holds the reply, when the verdict has %s", async (_label, verdict) => {
     const { check, logger } = completeness(stubModel(verdict));
 
     expect(await check.assess({ ...subject, draft })).toEqual({ completeness: "unavailable", unansweredAsks: null });
-    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ conversationId: subject.conversationId }), "email_completeness_check_failed");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: subject.conversationId, errorName: "ZodError" }),
+      "email_completeness_check_failed",
+    );
     expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ verdict: "unavailable", asks: null }), "email_completeness_checked");
+  });
+
+  it("is unavailable, under its own error name, when the verdict lists as many asks as the schema allows, which may have left some out", async () => {
+    const atBound = verdictOf(...Array.from({ length: 20 }, () => ({ kind: "question", reply: "answers" })));
+    const { check, logger } = completeness(stubModel(atBound));
+
+    expect(await check.assess({ ...subject, draft })).toEqual({ completeness: "unavailable", unansweredAsks: null });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: subject.conversationId, errorName: "EmailCompletenessAsksAtBound" }),
+      "email_completeness_check_failed",
+    );
   });
 
   it("is unavailable when the model does not answer in time", async () => {

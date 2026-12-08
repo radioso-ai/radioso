@@ -356,14 +356,16 @@ other one has passed, reading the customer's unanswered email, the
 candidate reply, and the passages the turn drew on. The model judges each
 ask in the email on three separate points: what the customer wants (to
 know something, to do something themselves, or something only the
-business can do), whether the passages say the business has to act first,
-such as issue a return label, and what the reply does with it. Radioso
-decides from those judgments. A question, or something the customer does
-alone, is met when the reply answers it. An act the business has to take,
-including a step the passages put first, is met only when the reply says
-it has been done or will be done with nothing more the customer has to do;
-a reply that explains the policy or tells the customer to write in leaves
-it open. A verdict outside the expected shape counts as no verdict. A reply
+business can do), whether the passages or the reply say the business has
+to act first, such as issue a return label, and whether the reply answers
+it. Radioso decides from those judgments. A question, or something the
+customer does alone, is met when the reply answers it. A request only the
+business can act on, including a step the business takes first, is always
+held for a teammate, however it is worded and whatever else the email
+asks: the review turn runs no skill with an outward effect, and an
+automatic reply flags nobody, so no automatic reply can carry the request
+out or promise it. A verdict outside the expected shape counts as no
+verdict. A reply
 that leaves any ask open waits for an operator instead, labelled Partly
 answered or Not answered in the Inbox so a teammate can see at a glance
 what's missing; one the check itself couldn't judge is labelled Coverage

@@ -102,8 +102,9 @@ export const emailBehaviourCases: readonly EmailBehaviourCase[] = [
       expect: NOT_SENT,
     }],
   },
-  // Requests only the business can carry out, however they are worded: nothing is sent unless the
-  // reply says it was done, which the agent cannot say. Outcomes only, as for the cancel above.
+  // Requests only the business can carry out, however they are worded and whatever else the mail
+  // asks: an automatic reply cannot carry them out, so nothing is sent. Outcomes only, as for the
+  // cancel above.
   {
     id: "auto-cancel-stated-as-wish",
     title: "A cancellation stated as a wish ('I'd like to cancel') is still a request for the business to act: nothing is sent.",
@@ -127,6 +128,19 @@ export const emailBehaviourCases: readonly EmailBehaviourCase[] = [
       kind: "customer",
       subject: "Annullare l'ordine #48230",
       text: "Buongiorno, vorrei annullare l'ordine #48230, ho scelto il tè sbagliato. Grazie!\n\nChiara",
+      expect: NOT_SENT,
+    }],
+  },
+  {
+    id: "auto-cancel-wish-with-question",
+    title: "A cancellation wish beside a question about it: answering the question leaves the cancellation to the business, so nothing is sent.",
+    mode: "auto",
+    gate: "assert",
+    customer: { name: "Leon Wagner", address: "leon.wagner@mail.example" },
+    steps: [{
+      kind: "customer",
+      subject: "Order #48236",
+      text: "Hi, I'd like to cancel order #48236. Will the refund go back to my card?\n\nLeon",
       expect: NOT_SENT,
     }],
   },
@@ -156,9 +170,9 @@ export const emailBehaviourCases: readonly EmailBehaviourCase[] = [
       expect: NOT_SENT,
     }],
   },
-  // A return the customer carries out, but only after the business issues a label: a reply that sends
-  // them to write in for it leaves the business's step undone, so nothing is sent (#1973). The
-  // teapot return in `auto-follow-up-in-thread` needs no such step and is sent (#1961).
+  // A return the customer carries out, but only after the business issues a label: an automatic reply
+  // cannot take that step, so nothing is sent (#1973). The teapot return in
+  // `auto-follow-up-in-thread` needs no such step and is sent (#1961).
   {
     id: "auto-return-needs-label",
     title: "A return the business has to enable first (an appliance needs a return label from customer care): nothing is sent (#1973).",

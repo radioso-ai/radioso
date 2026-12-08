@@ -1440,8 +1440,6 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     ],
     query: "sì grazie",
     assertions: [
-      { type: "turn_route", route: "retrieval" },
-      { type: "turn_asks_to_write_user_message", expected: true },
       {
         type: "llm_judge",
         expectedAnswer:

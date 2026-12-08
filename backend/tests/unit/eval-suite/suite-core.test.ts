@@ -1496,17 +1496,19 @@ describe("seed fixtures", () => {
   });
 
   // #1963: whether the planner read the turn as a request to write the visitor's message gates
-  // without a judge. The "mail" case stays judge-only: choosing the channel there may or may not
-  // take up the offer, and either reading must pass its judge.
-  it("asserts the planner's message-writing classification on the offer-scope cases that ask for the message, and its absence on an ordinary neighbour", () => {
+  // without a judge, on the case that asks what to write, and stays unmarked on information
+  // questions. The two cases that take up an offer ("sì grazie", "mail") route direct by design,
+  // where the direct reply's own rule keeps the offer out, so they stay judge-only.
+  it("asserts the planner's message-writing classification where the visitor asks for the message, and its absence on information questions", () => {
     const classification = (id: string) => conversationQualityCases
       .find((evalCase) => evalCase.id === id)
       ?.assertions.find((assertion) => assertion.type === "turn_asks_to_write_user_message");
 
     expect(classification("offer-scope-what-to-write-gets-no-draft")).toEqual({ type: "turn_asks_to_write_user_message", expected: true });
-    expect(classification("offer-scope-accepted-writing-offer-declined")).toEqual({ type: "turn_asks_to_write_user_message", expected: true });
+    expect(classification("offer-scope-accepted-writing-offer-declined")).toBeUndefined();
     expect(classification("offer-scope-chosen-email-gets-no-new-offer")).toBeUndefined();
     expect(classification("retrieval-refund-window")).toEqual({ type: "turn_asks_to_write_user_message", expected: false });
+    expect(classification("retrieval-refund-request-details")).toEqual({ type: "turn_asks_to_write_user_message", expected: false });
   });
 
   it("adds each probe directive only to its own case, never to the seeded agent", () => {

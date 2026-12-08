@@ -13,7 +13,7 @@ import {
  * workspace's own for a runtime bound by hand (a connection left behind names a vendor agent the
  * runtime no longer reaches), and none with no runtime bound.
  */
-export const accountOfRuntime = (runtime: VoiceRuntimeBinding | null, connection: VoiceRuntimeConnection | null): VoiceVendorAccount | null => {
+const accountOfRuntime = (runtime: VoiceRuntimeBinding | null, connection: VoiceRuntimeConnection | null): VoiceVendorAccount | null => {
   if (runtime === null) return null;
   return connection !== null && isMaintainedRuntime(runtime, connection) ? connection.account : "workspace";
 };

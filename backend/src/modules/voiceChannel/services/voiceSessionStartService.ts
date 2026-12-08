@@ -59,6 +59,7 @@ type VoiceSessionFailedOutcome =
   | "credential_missing"
   | "credential_unreadable"
   | "credential_read_failed"
+  | "connection_read_failed"
   | "allowance_read_failed"
   | "registration_failed"
   | "vendor_failed";
@@ -208,6 +209,15 @@ export class VoiceSessionStartService implements VoiceSessionStartPort, VoiceSes
     const { vendor } = runtime;
     // Read before the key, since it names the account the key is for; it never rejects.
     const maintenance = await readSessionMaintenance(this.dependencies.connections, { workspaceId, agentId, runtime });
+    if (maintenance.kind === "unknown") {
+      // The connection names the account the call runs on; no call starts on a guess at it.
+      this.dependencies.logger.warn(
+        { workspaceId, agentId, vendor, account: "none", surface, outcome: "connection_read_failed", errorClass: maintenance.errorClass },
+        "Voice session start failed",
+      );
+      this.record({ vendor, account: "none" }, surface, "connection_read_failed");
+      return { kind: "failed" };
+    }
     const account = sessionAccountOf(maintenance);
     const failed = (outcome: VoiceSessionFailedOutcome, fields: Record<string, unknown> = {}): VoiceSessionStartResult => {
       this.dependencies.logger.warn({ workspaceId, agentId, vendor, account, surface, outcome, ...fields }, "Voice session start failed");

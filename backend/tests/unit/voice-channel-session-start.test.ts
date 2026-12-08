@@ -371,19 +371,18 @@ describe("voice session start: the call's first message", () => {
     );
   });
 
-  it("starts the call with no first message at all when the connection cannot be read", async () => {
-    const { service, greetingFor, metrics, logger } = serviceWith({ voice: noticed, connection: new Error("connection terminated") });
+  it("fails the start when the connection cannot be read, rather than start a call on an account it cannot name", async () => {
+    const { service, greetingFor, metrics, logger } = serviceWith({ voice: noticed, connection: new TypeError("connection terminated") });
 
     const result = await service.start({ workspaceId, agentId, visitor, locale: "en" });
 
-    expect(result).toMatchObject({ kind: "started", recordingNotice: "This call is recorded." });
-    expect(result).not.toHaveProperty("firstMessage");
+    expect(result).toEqual({ kind: "failed" });
     expect(greetingFor).not.toHaveBeenCalled();
-    expect(greetingOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome: "failed" }]);
     expect(logger.warn).toHaveBeenCalledWith(
-      { workspaceId, agentId, vendor: "elevenlabs", outcome: "failed", step: "connection", errorClass: "Error" },
-      "Voice session greeting could not be read; the call starts without it",
+      expect.objectContaining({ workspaceId, agentId, vendor: "elevenlabs", outcome: "connection_read_failed", errorClass: "TypeError" }),
+      "Voice session start failed",
     );
+    expect(startOutcomes(metrics)).toContainEqual(expect.objectContaining({ outcome: "connection_read_failed" }));
   });
 
   it("reads the greeting while the vendor opens the session", async () => {
@@ -506,17 +505,6 @@ describe("voice session start: the call's language", () => {
     ["the bound vendor agent is another than the one Radioso created", { ...maintainedConnection, vendorAgentId: "agent_7" }],
   ])("sets no language, and asks the vendor nothing, when %s", async (_case, connection) => {
     const { service, languageFor, metrics } = serviceWith({ connection, language: async () => ({ outcome: "set", language: "it" }) });
-
-    const result = await service.start({ workspaceId, agentId, visitor, locale: "it" });
-
-    expect(result).toMatchObject({ kind: "started" });
-    expect(result).not.toHaveProperty("vendorLanguage");
-    expect(languageFor).not.toHaveBeenCalled();
-    expect(languageOutcomes(metrics)).toEqual([]);
-  });
-
-  it("sets no language, and asks the vendor nothing, when the connection cannot be read", async () => {
-    const { service, languageFor, metrics } = serviceWith({ connection: new Error("connection terminated"), language: async () => ({ outcome: "set", language: "it" }) });
 
     const result = await service.start({ workspaceId, agentId, visitor, locale: "it" });
 

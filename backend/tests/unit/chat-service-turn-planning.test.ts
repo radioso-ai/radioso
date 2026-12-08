@@ -1133,7 +1133,7 @@ describe("chat service fused turn planning", () => {
 
       expect(errorReporter.report).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ phase: "resume", causeType: "Error", causeReason: "unknown" }),
+        expect.objectContaining({ phase: "resume", causeErrorClass: "Error", causeReason: "unknown" }),
         "Routine activation failed",
       );
     });

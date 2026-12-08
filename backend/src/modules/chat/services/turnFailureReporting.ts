@@ -2,7 +2,7 @@ import { isReportableFault } from "../../../shared/domain/errors.js";
 import { databaseFailureReport } from "../../../shared/errors/databaseFailureReport.js";
 import { errorReportMessage, errorSummaryOf } from "../../../shared/errors/errorReportShape.js";
 import type { ErrorReportMessage, ErrorSeverity } from "../../../shared/errors/errorTypes.js";
-import { describeFailureCause } from "../../../shared/infra/llm/failureCause.js";
+import { describeLlmFailureCause } from "../../../shared/infra/llm/failureCause.js";
 import { classifyLlmProviderFailure, type LlmProviderFailureClassification } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
 import { modelCallShedBehind } from "../../../shared/infra/llm/modelCallAdmission.js";
 import { turnExecutionCapabilities, type TurnExecutionMode } from "../../../shared/domain/turnExecutionMode.js";
@@ -187,13 +187,10 @@ export const turnFailureAuditEvent = (input: {
   return auditsWithoutContent(input.executionMode) ? reviewTurnFailureAuditEvent(event, input.error) : event;
 };
 
-/** A wrapped failure's typed cause for the audit event; its message names only the phase. */
-const failureCauseAuditMetadata = (error: unknown): { errorCauseReason?: string; errorCauseType?: string } => {
-  if (!(error instanceof Error) || error.cause === undefined) {
-    return {};
-  }
-  const cause = describeFailureCause(error);
-  return { errorCauseReason: cause.reason, errorCauseType: cause.errorType };
+/** The failure's typed cause for the audit event; a wrapper's own message names only its phase. */
+const failureCauseAuditMetadata = (error: unknown): { errorCauseReason: string; errorCauseClass: string } => {
+  const cause = describeLlmFailureCause(error);
+  return { errorCauseReason: cause.reason, errorCauseClass: cause.errorClass };
 };
 
 /**
@@ -214,13 +211,13 @@ export const routineActivationFailureFields = (error: unknown): Record<string, s
     return undefined;
   }
   const phase = "phase" in error && typeof error.phase === "string" ? error.phase : "unknown";
-  const cause = error.cause;
-  const causeFailure = classifyLlmProviderFailure(cause);
+  const cause = describeLlmFailureCause(error);
+  const causeFailure = classifyLlmProviderFailure(error.cause);
   return {
     event: "routine_activation_failed",
     phase,
-    causeReason: describeFailureCause(error).reason,
-    causeType: cause instanceof Error ? cause.name : typeof cause,
+    causeReason: cause.reason,
+    causeErrorClass: cause.errorClass,
     ...(causeFailure ? { causeFailureKind: causeFailure.kind } : {}),
   };
 };

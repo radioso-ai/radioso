@@ -1249,7 +1249,7 @@ imports from `services/`.
   `ModelCallShedError` and surfaces it, so a shed turn is `503 model_capacity_busy`
   and unreported whichever consumer first met the shed call. The wrapper's message
   names only the phase, so the `Routine activation failed` warn log and the turn-failure
-  audit event carry the typed cause from `describeFailureCause`
+  audit event carry the typed cause from `describeLlmFailureCause`
   (`shared/infra/llm/failureCause.ts`: `timeout | provider_error | invalid_response |
   unknown`, plus the innermost error class, never a message), and the conversation-quality
   report appends the same cause to an errored turn. Malformed output, a rejected request,

@@ -10,6 +10,7 @@ import {
 } from "../../agents/public.js";
 import type { WorkbenchReplayResult } from "../../chat/contracts/index.js";
 import { badRequest, notFound } from "../../../shared/domain/errors.js";
+import { describeErrorWithCause } from "../../../shared/infra/llm/failureCause.js";
 import { unstoredConversationUsage, type ModelCallUsageAttribution } from "../../../shared/domain/modelCallUsageContext.js";
 import { frozenTestValueInput, type ResolvedVariableInput } from "../../context-variables/public.js";
 import { combineVerdicts, evaluateAssertion, isLlmJudgeAssertion } from "../domain/outcomes.js";
@@ -487,7 +488,7 @@ export class EvalRunService {
       observed = {
         retrievedChunks: [],
         error: {
-          message: error instanceof Error ? error.message : "Unknown run error",
+          message: error instanceof Error ? describeErrorWithCause(error) : "Unknown run error",
         },
       };
     }
@@ -660,7 +661,7 @@ export class EvalRunService {
       observed = {
         retrievedChunks: [],
         error: {
-          message: error instanceof Error ? error.message : "Unknown run error",
+          message: error instanceof Error ? describeErrorWithCause(error) : "Unknown run error",
         },
       };
     }

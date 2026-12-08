@@ -24,6 +24,8 @@ const REVIEW_AUDIT_FIELDS: Allowlist = {
   groundingVerdict: "string",
   groundingProtocolVersion: "number",
   citationCount: "number",
+  errorCauseReason: "string",
+  errorCauseClass: "string",
 };
 
 const REVIEW_AUDIT_OBJECTS: Readonly<Record<string, Allowlist>> = {

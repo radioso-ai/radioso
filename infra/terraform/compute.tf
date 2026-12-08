@@ -652,6 +652,20 @@ resource "google_cloud_run_v2_service" "backend" {
           }
         }
       }
+      # Radioso's own ElevenLabs key: voice calls of workspaces whose plan includes them run on its
+      # account. The API connects and starts calls on it; the worker deletes their recordings.
+      dynamic "env" {
+        for_each = local.elevenlabs_api_key_configured ? [google_secret_manager_secret.secrets["elevenlabs-api-key"].secret_id] : []
+        content {
+          name = "ELEVENLABS_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = env.value
+              version = "latest"
+            }
+          }
+        }
+      }
       env {
         name = "RADIOSO_MCP_SIGNING_SECRET"
         value_source {
@@ -1539,6 +1553,20 @@ resource "google_cloud_run_v2_service" "document_worker" {
           secret_key_ref {
             secret  = google_secret_manager_secret.secrets["connector-encryption-key"].secret_id
             version = "latest"
+          }
+        }
+      }
+      # Radioso's own ElevenLabs key: voice calls of workspaces whose plan includes them run on its
+      # account. The API connects and starts calls on it; the worker deletes their recordings.
+      dynamic "env" {
+        for_each = local.elevenlabs_api_key_configured ? [google_secret_manager_secret.secrets["elevenlabs-api-key"].secret_id] : []
+        content {
+          name = "ELEVENLABS_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = env.value
+              version = "latest"
+            }
           }
         }
       }

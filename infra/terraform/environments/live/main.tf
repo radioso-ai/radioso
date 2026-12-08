@@ -86,6 +86,7 @@ module "radioso" {
   slack_oauth_client_secret                 = var.slack_oauth_client_secret
   slack_signing_secret                      = var.slack_signing_secret
   resend_mail_api_key                       = var.resend_mail_api_key
+  elevenlabs_api_key                        = var.elevenlabs_api_key
   lettermint_project_token                  = var.lettermint_project_token
   mail_driver                               = var.mail_driver
   mail_from_email                           = var.mail_from_email

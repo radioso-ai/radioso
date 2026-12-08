@@ -120,11 +120,11 @@ export function AgentSwitcher({
               <DropdownMenuSeparator />
             </>
           ) : null}
-          <DropdownMenuItem onSelect={onNewAgent}>
+          <DropdownMenuItem onSelectAfterClose={onNewAgent}>
             <Plus aria-hidden="true" />
             New agent
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={onImportBundle}>
+          <DropdownMenuItem onSelectAfterClose={onImportBundle}>
             <FileJson aria-hidden="true" />
             Import a bundle
           </DropdownMenuItem>

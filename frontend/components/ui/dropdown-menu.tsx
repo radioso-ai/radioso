@@ -100,7 +100,7 @@ function DropdownMenuItem({
       data-slot="dropdown-menu-item"
       onSelect={(event) => {
         onSelect?.(event)
-        if (onSelectAfterClose) afterCloseAction?.park(onSelectAfterClose)
+        if (onSelectAfterClose && !event.defaultPrevented) afterCloseAction?.park(onSelectAfterClose)
       }}
       data-inset={inset}
       data-variant={variant}

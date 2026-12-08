@@ -33,20 +33,20 @@ export function AddDocumentMenu({ websiteCrawlerEnabled, onSelect }: AddDocument
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {websiteCrawlerEnabled ? (
-          <DropdownMenuItem onClick={() => onSelect('crawl')}>
+          <DropdownMenuItem onSelectAfterClose={() => onSelect('crawl')}>
             <Globe className="mr-2 h-4 w-4" />
             Crawl website
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem onClick={() => onSelect('import')}>
+        <DropdownMenuItem onSelectAfterClose={() => onSelect('import')}>
           <FileUp className="mr-2 h-4 w-4" />
           Import file
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onSelect('create')}>
+        <DropdownMenuItem onSelectAfterClose={() => onSelect('create')}>
           <Pencil className="mr-2 h-4 w-4" />
           Write document
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onSelect('wordpress')}>
+        <DropdownMenuItem onSelectAfterClose={() => onSelect('wordpress')}>
           <Plug className="mr-2 h-4 w-4" />
           Connect WordPress
         </DropdownMenuItem>

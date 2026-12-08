@@ -21,6 +21,11 @@ export function useFocusReturn({ onOpenAutoFocus, onCloseAutoFocus }: FocusHandl
     },
     onCloseAutoFocus: (event: Event) => {
       onCloseAutoFocus?.(event)
+      // A caller that placed focus itself (and prevented the default) wins.
+      if (event.defaultPrevented) {
+        origin.current = null
+        return
+      }
       const element = origin.current
       origin.current = null
       if (element?.isConnected) element.focus({ preventScroll: true })

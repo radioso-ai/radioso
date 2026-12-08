@@ -899,7 +899,7 @@ function ChipMenu({ nodeKey, kind, refId, label }: { nodeKey: NodeKey; kind: Rou
             <DropdownMenuLabel>{isAi ? 'Decided by AI' : 'Decided in code'}</DropdownMenuLabel>
             <DropdownMenuSeparator />
             {isAi ? (
-              <DropdownMenuItem onClick={() => { suppressNextCloseFocus(); setIsConditionBuilderOpen(true) }}>Switch to decided in code</DropdownMenuItem>
+              <DropdownMenuItem onSelect={suppressNextCloseFocus} onSelectAfterClose={() => setIsConditionBuilderOpen(true)}>Switch to decided in code</DropdownMenuItem>
             ) : (
               <DropdownMenuItem onClick={demoteToAi}>Switch to decided by AI</DropdownMenuItem>
             )}
@@ -943,7 +943,7 @@ function ChipMenu({ nodeKey, kind, refId, label }: { nodeKey: NodeKey; kind: Rou
       <DropdownMenuContent align="start" className="w-44" onCloseAutoFocus={onMenuCloseAutoFocus}>
         {kind === 'end' ? (
           <>
-            <DropdownMenuItem onClick={() => { suppressNextCloseFocus(); setIsEndOpen(true) }}>Name &amp; message…</DropdownMenuItem>
+            <DropdownMenuItem onSelect={suppressNextCloseFocus} onSelectAfterClose={() => setIsEndOpen(true)}>Name &amp; message…</DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
         ) : null}

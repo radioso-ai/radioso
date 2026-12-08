@@ -27,7 +27,7 @@ const openRowMenu = (page: Page) => page.getByRole("button", { name: `Actions fo
 // The page must take pointer input again the moment the dialog is gone: a leftover
 // pointer-events lock on <body> makes every control unclickable.
 const expectPageClickable = async (page: Page, round: number) => {
-  const field = page.locator("#api-channel").getByLabel("Credential label");
+  const field = page.getByLabel("Credential label");
   await field.click({ timeout: 3_000 });
   await field.fill(`label ${round}`);
   await expect(field).toHaveValue(`label ${round}`);

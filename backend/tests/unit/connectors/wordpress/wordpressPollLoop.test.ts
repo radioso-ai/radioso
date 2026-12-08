@@ -82,11 +82,10 @@ describe("wordpress poll loop", () => {
     const { lines, logger } = captureLogger();
     let queries = 0;
     const connection = {
-      executeQuery: async () => {
+      executeQuery: async <R>(): Promise<{ rows: R[] }> => {
         queries += 1;
-        if (queries === 1) return { rows: [] };
-        if (queries === 2) return { rows: [{ workspace_id: "workspace-1" }] };
-        return { rows: [] };
+        const rows = queries === 2 ? [{ workspace_id: "workspace-1" }] : [];
+        return { rows: rows as R[] };
       },
       streamQuery: async function* () {},
     };

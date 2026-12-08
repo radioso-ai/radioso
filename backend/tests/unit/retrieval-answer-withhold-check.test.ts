@@ -47,14 +47,18 @@ const session = (): PreparedSession => ({
 const WITHHOLD_PLAN = [{ rule: "d1", commitment: "Leave the Pro plan price out; point to the pricing page", kind: "withhold" }];
 const STYLE_PLAN = [{ rule: "d1", commitment: "Two short sentences", kind: "style" }];
 
-const envelope = (answer: string, adherencePlan: unknown[]) => JSON.stringify({
-  coverage: "answered_sufficient_evidence",
+const envelope = (
+  answer: string,
+  adherencePlan: unknown[],
+  head: { coverage?: string; outcome?: string; claims?: number[][] } = {},
+) => JSON.stringify({
+  coverage: head.coverage ?? "answered_sufficient_evidence",
   requestFocus: "the Pro plan price",
-  outcome: "answer",
+  outcome: head.outcome ?? "answer",
   adherencePlan,
   answer,
   v: 2,
-  claims: [[1]],
+  claims: head.claims ?? [[1]],
   suggestions: [],
   grounding: "degraded",
   adherence: [{ rule: "d1", satisfied: true, applicable: true, note: "followed" }],
@@ -99,7 +103,7 @@ const buildComposer = (answers: string[], checks: string[] = [], support = new C
     new ChatAnswerPresenter(new AssistantSuggestionExpansionService(), undefined, { supportsGroundedAnswer: () => true }),
     fallback,
     null,
-    { forSteeringRules: (rules) => createDirectiveAdherenceSideChannel(rules, { withhold: { check: createWithholdCommitmentCheck() } }) },
+    { forSteeringRules: (rules) => createDirectiveAdherenceSideChannel(rules, { withhold: { check: createWithholdCommitmentCheck(), applicationDirectiveNames: ["inline-supported-links"] } }) },
   );
   return { composer, calls };
 };
@@ -183,6 +187,68 @@ describe("the withhold check on a grounded answer (#1959)", () => {
     expect(presented.metadata).toMatchObject({
       withholdCheck: { outcome: "regenerated_broken", brokenDirectives: ["prices-from-the-course-page"] },
     });
+  });
+
+  it("keeps the first draft's verdict through a regeneration that commits a decline of its own", async () => {
+    const declining = envelope("The pricing page lists the Pro plan's current price[[1]].", WITHHOLD_PLAN, {
+      coverage: "unanswered_intentional_scope_boundary",
+      outcome: "no_support",
+    });
+
+    const composed = buildComposer([envelope(LEAK, WITHHOLD_PLAN), declining], [verdict(false), verdict(true)]);
+    const presented = await composed.composer.composeAnswer(session(), "How much is the Pro plan?", "en", undefined);
+
+    expect(presented.answer).toContain("pricing page lists the Pro plan's current price");
+    // Answered, as the first draft committed: never a decline the turn did not act on.
+    expect(presented.grounding).not.toBe("no_support");
+    expect(presented.metadata).toMatchObject({ withholdCheck: { outcome: "regenerated_kept" } });
+
+    const streamed = buildComposer([envelope(LEAK, WITHHOLD_PLAN), declining], [verdict(false), verdict(true)]);
+    const { result } = await stream(streamed.composer.streamAnswer(session(), "How much is the Pro plan?", "en", undefined));
+
+    expect(result.finalPresentation.answer).toContain("pricing page lists the Pro plan's current price");
+    expect(result.finalPresentation.grounding).not.toBe("no_support");
+  });
+
+  it("ships the checked first draft as regeneration_failed when the regeneration fails or declines without text", async () => {
+    // No second answer is scripted, so the regeneration call throws.
+    const failing = buildComposer([envelope(LEAK, WITHHOLD_PLAN)], [verdict(false)]);
+    const presented = await failing.composer.composeAnswer(session(), "How much is the Pro plan?", "en", undefined);
+
+    expect(presented.answer).toContain("49 per month");
+    expect(presented.metadata).toMatchObject({
+      withholdCheck: { outcome: "regeneration_failed", brokenDirectives: ["prices-from-the-course-page"] },
+    });
+
+    const blankDecline = envelope("", WITHHOLD_PLAN, { coverage: "unanswered_insufficient_evidence", outcome: "no_support" });
+    const empty = buildComposer([envelope(LEAK, WITHHOLD_PLAN), blankDecline], [verdict(false)]);
+    const { result } = await stream(empty.composer.streamAnswer(session(), "How much is the Pro plan?", "en", undefined));
+
+    expect(empty.calls.map(isCheck)).toEqual([false, true, false]);
+    expect(result.finalPresentation.answer).toContain("49 per month");
+    expect(result.finalPresentation.metadata).toMatchObject({ withholdCheck: { outcome: "regeneration_failed" } });
+  });
+
+  it("delivers a held answer under the citation-hold-off rules it would have streamed under", async () => {
+    // With the citation hold off, an answer that cites nothing streams and is never replaced by a
+    // decline; holding it for the check must not change that.
+    const holdOff = (): PreparedSession => {
+      const base = session();
+      return { ...base, retrieval: { ...base.retrieval, responseSettings: { ...base.retrieval.responseSettings, citationHoldEnabled: false } } };
+    };
+    const uncited = envelope("The Pro plan includes priority support.", WITHHOLD_PLAN, { claims: [] });
+
+    const { composer } = buildComposer([uncited], [verdict(true)]);
+    const { chunks, result } = await stream(composer.streamAnswer(holdOff(), "How much is the Pro plan?", "en", undefined));
+
+    expect(chunks).toEqual([]);
+    expect(result.finalPresentation.answer).toContain("priority support");
+    expect(result.finalPresentation.answer).not.toContain("FOCUSED DECLINE");
+
+    // With the hold on, the same answer never earned a citation, and is replaced as on main.
+    const held = buildComposer([uncited], [verdict(true)]);
+    const onHold = await stream(held.composer.streamAnswer(session(), "How much is the Pro plan?", "en", undefined));
+    expect(onHold.result.finalPresentation.answer).toContain("FOCUSED DECLINE");
   });
 
   it("ships the answer as written when the check's verdict is malformed", async () => {

@@ -4,8 +4,8 @@ import { createWithholdCommitmentCheck } from "../../src/modules/directives/publ
 import type { AnswerReviewInference, AnswerReviewModelRequest } from "../../src/shared/domain/answerSideChannel.js";
 import type { WithholdCommitment } from "../../src/shared/domain/directiveWithholdReview.js";
 
-const prices: WithholdCommitment = { ruleId: "d1", directive: "prices-from-the-course-page", commitment: "Leave the plan price out" };
-const staffNames: WithholdCommitment = { ruleId: "d3", directive: "no-staff-names", commitment: "Name no staff member" };
+const prices: WithholdCommitment = { ruleId: "d1", directive: "prices-from-the-course-page", commitment: "Leave the plan price out", withholdsOnly: true };
+const staffNames: WithholdCommitment = { ruleId: "d3", directive: "no-staff-names", commitment: "Name no staff member", withholdsOnly: true };
 
 const replying = (reply: string | (() => Promise<string>)) => {
   const requests: AnswerReviewModelRequest[] = [];

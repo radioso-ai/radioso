@@ -7,11 +7,18 @@ import {
   type DirectiveWithholdCheck,
   type WithholdCheckFailure,
   type WithholdCommitment,
+  type WithholdReviewFailure,
   type WithholdVerdicts,
 } from "../../src/shared/domain/directiveWithholdReview.js";
 
-const prices: WithholdCommitment = { ruleId: "d1", directive: "prices-from-the-course-page", commitment: "Leave the price out" };
-const staffNames: WithholdCommitment = { ruleId: "d3", directive: "no-staff-names", commitment: "Name no staff member" };
+// Also asks for something: the course page and reception.
+const prices: WithholdCommitment = {
+  ruleId: "d1",
+  directive: "prices-from-the-course-page",
+  commitment: "Leave the price out; point to the course page",
+  withholdsOnly: false,
+};
+const staffNames: WithholdCommitment = { ruleId: "d3", directive: "no-staff-names", commitment: "Name no staff member", withholdsOnly: true };
 
 const inference: AnswerReviewInference = { complete: async () => "unused" };
 
@@ -41,7 +48,7 @@ const broke = (...ruleIds: string[]): WithholdVerdicts => ({ kind: "verdicts", b
 const failed = (failure: WithholdCheckFailure): WithholdVerdicts => ({ kind: "failed", failure });
 
 const reviewWith = (check: DirectiveWithholdCheck, commitments: WithholdCommitment[] = [prices, staffNames]) => {
-  const outcomes: Array<{ summary: DirectiveWithholdCheckSummary; failure?: WithholdCheckFailure }> = [];
+  const outcomes: Array<{ summary: DirectiveWithholdCheckSummary; failure?: WithholdReviewFailure }> = [];
   let clock = 1_000;
   const review = createWithholdReview({
     commitments,
@@ -57,7 +64,7 @@ const reviewWith = (check: DirectiveWithholdCheck, commitments: WithholdCommitme
 };
 
 describe("createWithholdReview", () => {
-  it("passes an answer that keeps every commitment and concludes kept", async () => {
+  it("passes an answer that keeps every commitment, and confirms only the directives that just withhold", async () => {
     const { check, answers } = scriptedCheck(kept);
     const { review, outcomes } = reviewWith(check);
 
@@ -67,6 +74,8 @@ describe("createWithholdReview", () => {
         outcome: "kept",
         checkedDirectives: ["prices-from-the-course-page", "no-staff-names"],
         brokenDirectives: [],
+        // The price rule also asks for the course page, which this check never reads.
+        keptDirectives: ["no-staff-names"],
         latencyMs: 40,
       },
     });
@@ -82,7 +91,7 @@ describe("createWithholdReview", () => {
     expect(revised).toEqual([[prices]]);
     await expect(review.check("See the pricing page for the Pro plan.")).resolves.toEqual({ kind: "pass" });
     expect(review.conclude()).toMatchObject({
-      withholdCheck: { outcome: "regenerated_kept", brokenDirectives: [] },
+      withholdCheck: { outcome: "regenerated_kept", brokenDirectives: [], keptDirectives: ["no-staff-names"] },
     });
   });
 
@@ -95,39 +104,53 @@ describe("createWithholdReview", () => {
     await expect(review.check("second draft")).resolves.toEqual({ kind: "pass" });
     expect(revised).toHaveLength(1);
     expect(review.conclude()).toMatchObject({
-      withholdCheck: { outcome: "regenerated_broken", brokenDirectives: ["no-staff-names"] },
+      withholdCheck: { outcome: "regenerated_broken", brokenDirectives: ["no-staff-names"], keptDirectives: [] },
     });
   });
 
-  it("concludes regenerated_broken with the first finding when the regeneration never came back", async () => {
+  it.each([
+    ["error", "regeneration_error"],
+    ["empty", "regeneration_empty"],
+  ] as const)("concludes regeneration_failed on the first answer's verdicts when the regeneration came back %s", async (reason, failure) => {
     const { check } = scriptedCheck(broke("d1"));
-    const { review } = reviewWith(check);
+    const { review, outcomes } = reviewWith(check);
 
     await review.check("first draft");
+    review.revisionFailed(reason);
+
     expect(review.conclude()).toMatchObject({
-      withholdCheck: { outcome: "regenerated_broken", brokenDirectives: ["prices-from-the-course-page"] },
+      withholdCheck: {
+        outcome: "regeneration_failed",
+        brokenDirectives: ["prices-from-the-course-page"],
+        keptDirectives: ["no-staff-names"],
+      },
     });
+    expect(outcomes).toEqual([{ summary: expect.objectContaining({ outcome: "regeneration_failed" }), failure }]);
   });
 
-  it("passes the answer on a failed check and concludes check_failed, reporting why to the observer only", async () => {
+  it("passes the answer on a failed first check and concludes check_failed, reporting why to the observer only", async () => {
     const { check } = scriptedCheck(failed("verdict_mismatch"));
     const { review, outcomes } = reviewWith(check);
 
     await expect(review.check("The Pro plan is 49 a month.")).resolves.toEqual({ kind: "pass" });
     const patch = review.conclude();
 
-    expect(patch).toMatchObject({ withholdCheck: { outcome: "check_failed", brokenDirectives: [] } });
+    expect(patch).toMatchObject({ withholdCheck: { outcome: "check_failed", brokenDirectives: [], keptDirectives: [] } });
     expect(JSON.stringify(patch)).not.toContain("verdict_mismatch");
     expect(outcomes).toEqual([{ summary: expect.objectContaining({ outcome: "check_failed" }), failure: "verdict_mismatch" }]);
   });
 
-  it("concludes check_failed when the regeneration's check fails", async () => {
+  it("concludes regenerated_check_failed, confirming nothing, when the regeneration's check fails", async () => {
     const { check } = scriptedCheck(broke("d1"), failed("provider_error"));
-    const { review } = reviewWith(check);
+    const { review, outcomes } = reviewWith(check);
 
     await review.check("first draft");
     await review.check("second draft");
-    expect(review.conclude()).toMatchObject({ withholdCheck: { outcome: "check_failed" } });
+
+    expect(review.conclude()).toMatchObject({
+      withholdCheck: { outcome: "regenerated_check_failed", brokenDirectives: [], keptDirectives: [] },
+    });
+    expect(outcomes[0]?.failure).toBe("provider_error");
   });
 
   it("reports once, carries no answer or commitment text, and concludes with nothing when it never checked", async () => {

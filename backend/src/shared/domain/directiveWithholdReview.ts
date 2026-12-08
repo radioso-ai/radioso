@@ -1,16 +1,26 @@
 import type { DirectiveWithholdCheckOutcome, DirectiveWithholdCheckSummary } from "@radioso/conversation-contract";
 
-import type { AnswerReview, AnswerReviewFinding, AnswerReviewInference } from "./answerSideChannel.js";
+import type {
+  AnswerReview,
+  AnswerReviewFinding,
+  AnswerReviewInference,
+  AnswerRevisionFailure,
+} from "./answerSideChannel.js";
 
 /** A commitment the answer wrote before itself to keep something out of it, by the rule that asked. */
 export interface WithholdCommitment {
   ruleId: string;
   directive: string;
   commitment: string;
+  /** The rule only keeps something out. A rule that also asks the answer to add or state something is false. */
+  withholdsOnly: boolean;
 }
 
 /** Why a check returned no usable verdict. */
 export type WithholdCheckFailure = "provider_error" | "invalid_output" | "verdict_mismatch";
+
+/** Why a review ended without a verdict on the shipped answer: a check failed, or the regeneration did. */
+export type WithholdReviewFailure = WithholdCheckFailure | "regeneration_error" | "regeneration_empty";
 
 /** What one check found: the rule ids whose commitment the answer broke, or no usable verdict. */
 export type WithholdVerdicts =
@@ -33,11 +43,21 @@ export interface DirectiveWithholdCheck {
   revisionInstruction(broken: readonly WithholdCommitment[]): string;
 }
 
+/**
+ * The withhold check as composition wires it (#1959): the check, and the names of the directives
+ * the application registers itself. Those shape how every answer reads, so no answer is held or
+ * checked for them; only an agent's own directives are.
+ */
+export interface DirectiveWithholdChecking {
+  check: DirectiveWithholdCheck;
+  applicationDirectiveNames: readonly string[];
+}
+
 /** The metadata key the summary rides on the shipped answer. */
 export const WITHHOLD_CHECK_METADATA_KEY = "withholdCheck";
 
-/** Told once per checked answer what the check found, with why a check failed (never in the trace). */
-export type WithholdCheckObserver = (summary: DirectiveWithholdCheckSummary, failure?: WithholdCheckFailure) => void;
+/** Told once per checked answer what the check found, with why it ended without a verdict (never in the trace). */
+export type WithholdCheckObserver = (summary: DirectiveWithholdCheckSummary, failure?: WithholdReviewFailure) => void;
 
 interface WithholdReviewInput {
   commitments: readonly WithholdCommitment[];
@@ -62,23 +82,41 @@ const brokenBy = (verdicts: WithholdVerdicts, commitments: readonly WithholdComm
     ? commitments.filter((commitment) => verdicts.brokenRuleIds.includes(commitment.ruleId))
     : [];
 
+/** What the review saw: each check's verdicts, and whether the regeneration it asked for failed. */
+interface ReviewRecord {
+  first: WithholdVerdicts;
+  second?: WithholdVerdicts;
+  revisionFailure?: AnswerRevisionFailure;
+}
+
+/** How the review ended, the verdicts on the answer that shipped (when a check gave any), and why it has none. */
+interface ReviewEnding {
+  outcome: DirectiveWithholdCheckOutcome;
+  shipped?: WithholdVerdicts;
+  failure?: WithholdReviewFailure;
+}
+
 /**
  * Code decides what a check means; the model only says which commitments the answer kept. The
  * first broken finding asks for one regeneration; the second check's finding is recorded, never
  * acted on. A check with no usable verdict passes the answer (fail open: holding or regenerating
  * a reply on no evidence of a break costs good answers).
  */
-const outcomeOf = (results: readonly WithholdVerdicts[]): DirectiveWithholdCheckOutcome => {
-  const last = results.at(-1);
-  if (!last || last.kind === "failed") {
-    return "check_failed";
+const endingOf = ({ first, second, revisionFailure }: ReviewRecord): ReviewEnding => {
+  if (first.kind === "failed") {
+    return { outcome: "check_failed", failure: first.failure };
   }
-  const brokeNow = last.brokenRuleIds.length > 0;
-  if (results.length === 1) {
-    // A first finding that asked for a regeneration which never came back still describes the shipped answer.
-    return brokeNow ? "regenerated_broken" : "kept";
+  if (first.brokenRuleIds.length === 0) {
+    return { outcome: "kept", shipped: first };
   }
-  return brokeNow ? "regenerated_broken" : "regenerated_kept";
+  if (!second) {
+    // The regeneration never reached its check, so the first answer, as checked, shipped.
+    return { outcome: "regeneration_failed", shipped: first, failure: revisionFailure === "empty" ? "regeneration_empty" : "regeneration_error" };
+  }
+  if (second.kind === "failed") {
+    return { outcome: "regenerated_check_failed", failure: second.failure };
+  }
+  return { outcome: second.brokenRuleIds.length > 0 ? "regenerated_broken" : "regenerated_kept", shipped: second };
 };
 
 /**
@@ -88,7 +126,7 @@ const outcomeOf = (results: readonly WithholdVerdicts[]): DirectiveWithholdCheck
  */
 export const createWithholdReview = (input: WithholdReviewInput): AnswerReview => {
   const now = input.now ?? (() => performance.now());
-  const results: WithholdVerdicts[] = [];
+  let record: ReviewRecord | undefined;
   let startedAt: number | undefined;
   let concluded: Record<string, unknown> | undefined;
 
@@ -101,29 +139,38 @@ export const createWithholdReview = (input: WithholdReviewInput): AnswerReview =
         inference: input.inference,
         ...(signal ? { signal } : {}),
       });
-      results.push(verdicts);
+      if (record) {
+        record.second ??= verdicts;
+        return PASS;
+      }
+      record = { first: verdicts };
       const broken = brokenBy(verdicts, input.commitments);
-      return results.length === 1 && broken.length > 0
-        ? { kind: "revise", instruction: input.check.revisionInstruction(broken) }
-        : PASS;
+      return broken.length > 0 ? { kind: "revise", instruction: input.check.revisionInstruction(broken) } : PASS;
+    },
+    revisionFailed(reason) {
+      if (record) {
+        record.revisionFailure ??= reason;
+      }
     },
     conclude() {
       if (concluded) {
         return concluded;
       }
-      if (startedAt === undefined) {
+      if (!record || startedAt === undefined) {
         concluded = {};
         return concluded;
       }
-      const last = results.at(-1);
-      const outcome = outcomeOf(results);
+      const ending = endingOf(record);
+      const broken = ending.shipped ? brokenBy(ending.shipped, input.commitments) : [];
+      const kept = ending.shipped ? input.commitments.filter((commitment) => !broken.includes(commitment)) : [];
       const summary: DirectiveWithholdCheckSummary = {
-        outcome,
+        outcome: ending.outcome,
         checkedDirectives: directivesOf(input.commitments),
-        brokenDirectives: outcome === "regenerated_broken" && last ? directivesOf(brokenBy(last, input.commitments)) : [],
+        brokenDirectives: directivesOf(broken),
+        keptDirectives: directivesOf(kept.filter((commitment) => commitment.withholdsOnly)),
         latencyMs: Math.max(0, Math.round(now() - startedAt)),
       };
-      input.onOutcome?.(summary, last?.kind === "failed" ? last.failure : undefined);
+      input.onOutcome?.(summary, ending.failure);
       concluded = { [WITHHOLD_CHECK_METADATA_KEY]: summary };
       return concluded;
     },

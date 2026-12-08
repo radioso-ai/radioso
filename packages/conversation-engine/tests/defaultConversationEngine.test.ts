@@ -785,6 +785,7 @@ describe("DefaultConversationEngine", () => {
       outcome: "regenerated_kept",
       checkedDirectives: ["prices-from-the-course-page"],
       brokenDirectives: [],
+      keptDirectives: ["prices-from-the-course-page"],
       latencyMs: 640,
     };
     const input = createInput({

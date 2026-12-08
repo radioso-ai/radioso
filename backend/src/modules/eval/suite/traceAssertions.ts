@@ -67,6 +67,12 @@ export type SuiteTraceAssertion =
    */
   | { type: "turn_directive_committed"; directive: string }
   /**
+   * Whether the withhold check read the answer before it shipped (#1959): the compose stage records
+   * the check's outcome when it ran. `expected: false` says no commitment withheld anything the
+   * answer would state, so the turn took its usual path with no extra call.
+   */
+  | { type: "turn_withhold_checked"; expected: boolean }
+  /**
    * No search the turn's retrieval ran names `term`, in any case: not its semantic or lexical
    * query, not a subquery, and not the subject retrieval anchored them to. A follow-up that
    * replaces part of the earlier question ("And the Pro plan?") must not search the part it replaced.
@@ -144,6 +150,7 @@ const TRACE_ASSERTION_TYPES = new Set<string>([
   "turn_persists_no_reply",
   "turn_reply_source",
   "turn_directive_committed",
+  "turn_withhold_checked",
   "turn_queries_exclude",
   "voice_bridge_emitted",
   "voice_turn_limit_reached",
@@ -276,6 +283,14 @@ const observedDirectiveAdherence = (
     graded: entry !== undefined,
     ungraded: Array.isArray(ungraded) && ungraded.includes(directive),
   };
+};
+
+/** The withhold check's outcome as the compose stage recorded it; no outcome when the check did not run. */
+const observedWithholdCheck = (output: EvalRunObservedOutput): { composed: boolean; outcome?: string } => {
+  const compose = stages(output).find((stage) => stage.kind === "compose");
+  const check = compose?.outputs?.withholdCheck;
+  const outcome = typeof check === "object" && check !== null ? (check as Record<string, unknown>).outcome : undefined;
+  return { composed: compose !== undefined, ...(typeof outcome === "string" ? { outcome } : {}) };
 };
 
 /** The fields of a retrieval leaf's interpretation stage this suite reads; the leaf is persisted JSON. */
@@ -689,6 +704,20 @@ export const evaluateTraceAssertion = (
           ? `The compose stage recorded nothing for "${assertion.directive}": it was not rendered into the answer prompt, or a decline replaced the graded answer.`
           : `The turn composed no answer (no compose stage); expected a commitment to "${assertion.directive}".`,
       );
+    }
+    case "turn_withhold_checked": {
+      if (!output.turnTrace) {
+        return missingTrace(assertion);
+      }
+      const observed = observedWithholdCheck(output);
+      if (!observed.composed) {
+        return fail(assertion, "The turn composed no answer (no compose stage), so no withhold check could run.");
+      }
+      const ran = observed.outcome !== undefined;
+      if (ran === assertion.expected) {
+        return pass(assertion, ran ? `The withhold check ran: ${observed.outcome}.` : "No withhold check ran on the answer.");
+      }
+      return fail(assertion, ran ? `The withhold check ran (${observed.outcome}); expected none.` : "No withhold check ran; expected one.");
     }
     case "reply_block": {
       const verdict = judgeReplyBlock(assertion, output.replyBlocks, output.retrievedChunks);

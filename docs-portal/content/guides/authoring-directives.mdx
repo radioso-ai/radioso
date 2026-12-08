@@ -130,23 +130,23 @@ list prices that change every season, and you'd rather the agent never quote
 one. An **Always** directive such as “Leave every price and fee out of the
 answer, even when the documents state them. Point the visitor to the course page
 and to reception for current prices.” keeps the figures out, while the agent
-still answers the rest of the question from your documents: the dates, what the
-course includes, how to book.
+still answers the rest from your documents: the dates, what the course
+includes, how to book.
 
-The built-in **Speak as the organization** rule (priority 40) has the agent
-speak in the organization's own voice, never crediting what it says to a page or
-document. It ranks below rules at the default priority (50), so yours decides
-what the answer leaves out and the built-in how the agent says the rest. A
-rule you rank below 40 still comes after it.
+The built-in **Speak as the organization** rule (priority 40) ranks below rules
+at the default 50, so yours decides what the answer leaves out and the built-in
+how the agent says the rest.
 A rule that asks for the detail you withhold, such as exact prices, competes
-with yours, and the higher priority wins. Rank your rule
-above it, or choose that rule in **Replaces** when the two should never apply
-together. Two rules at equal priority list in an order you can't set, so raise
-one of them or use **Replaces**.
+with yours; the higher priority wins, and equal priorities list in an order you
+can't set. Rank your rule above it, or choose that rule in **Replaces** when the
+two should never apply together.
 
-A second check reads each reply against your rule before it is sent; one that
-broke it is rewritten once, naming the rule, and the rewrite is sent. When a
-figure must never reach a visitor, take it out of the documents too.
+When an answer would state something your rule keeps out, a second check reads
+it before it is sent, and one that broke the rule is rewritten once. Such a
+reply arrives whole, not streamed, and a voice call pauses before the agent
+speaks. The check is best-effort: if it or the rewrite fails, the reply is sent
+as written. When a figure must never reach a visitor, take it out of the
+documents too.
 
 ## Check that a reply followed it
 
@@ -159,12 +159,13 @@ its grade, and the agent's note. A directive the answer was given but returned
 no grade for is listed under **Not graded**. The same record is in the
 `turn_trace` and `test_chat_turn_trace` tools on the operator MCP server.
 
-A reply that graded one of its directives as not followed, or whose rewrite
-still broke a rule that keeps something out, is listed under the
-**Unmet directives** chip in **Quality → Review**, so you can find it without
-opening every conversation. The chip is opt-in: those replies stay out of the
-default queue and the Inbox count until you choose it. The grade is the agent's
-own judgment: read the reply before you trust it either way.
+A reply that graded one of its directives as not followed, or that the second
+check found still breaks a rule, is listed under the **Unmet directives** chip
+in **Quality → Review**, so you can find it without opening every conversation.
+For a rule that only keeps something out, the check overrides the grade. The
+chip is opt-in: those replies stay out of the default queue and the Inbox count
+until you choose it. The grade is the agent's own judgment: read
+the reply before you trust it either way.
 
 ## Directives on a routine turn
 

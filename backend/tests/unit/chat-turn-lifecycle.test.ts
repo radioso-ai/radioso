@@ -725,8 +725,8 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
     expect(build({}).metadata).not.toHaveProperty("unmetDirectives");
   });
 
-  // #1959: a regenerated answer that still breaks a withholding is unmet, whatever the answer graded itself.
-  it("counts the withholdings a regenerated answer still broke as unmet directives", () => {
+  // #1959: the withhold check's verdict on the shipped answer stands over the answer's own grade.
+  it("counts a withholding the shipped answer still breaks as unmet, and one the check confirmed kept as met", () => {
     const build = (metadata: Record<string, unknown>) => buildTurnTraceForPresentation({
       workspaceId: "workspace_1",
       session: session(),
@@ -736,19 +736,21 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
       stream: false,
       engineTrace: engineTrace(),
     }).assistantMessage;
-    const graded = [{ directive: "no-fee-figures", ruleId: "d1", satisfied: true, applicable: true, note: "left fees out" }];
+    const graded = (satisfied: boolean) => [{ directive: "no-fee-figures", ruleId: "d1", satisfied, applicable: true, note: "fees" }];
+    const summary = { checkedDirectives: ["no-fee-figures"], latencyMs: 40 };
 
     const stillBroken = build({
-      directiveAdherence: graded,
-      withholdCheck: { outcome: "regenerated_broken", checkedDirectives: ["no-fee-figures"], brokenDirectives: ["no-fee-figures"], latencyMs: 40 },
+      directiveAdherence: graded(true),
+      withholdCheck: { ...summary, outcome: "regenerated_broken", brokenDirectives: ["no-fee-figures"], keptDirectives: [] },
     });
-    const kept = build({
-      directiveAdherence: graded,
-      withholdCheck: { outcome: "regenerated_kept", checkedDirectives: ["no-fee-figures"], brokenDirectives: [], latencyMs: 40 },
+    // The answer graded itself unmet; the check read the shipped answer and found the fees left out.
+    const confirmedKept = build({
+      directiveAdherence: graded(false),
+      withholdCheck: { ...summary, outcome: "kept", brokenDirectives: [], keptDirectives: ["no-fee-figures"] },
     });
 
     expect(stillBroken.metadata?.unmetDirectives).toEqual(["no-fee-figures"]);
-    expect(kept.metadata).not.toHaveProperty("unmetDirectives");
+    expect(confirmedKept.metadata).not.toHaveProperty("unmetDirectives");
   });
 
   it("persists an explicit null summary when the summary-aware session had none", () => {

@@ -21,7 +21,7 @@ repo-committed regression suite you run from the CLI.
 | `lumenScheduleManualPdf.ts` | builds the invented Lumen-7 lamp schedule manual as a PDF Buffer: a settings screen with marked options on page 1, a poster with a sparse table on page 2, a retrofit diagram whose lines join each vessel class to its update on page 3 |
 | `specificCaseCases.ts` | the specific-case cases and their own corpus: an invented pump recovery guide with a general procedure that also names frozen pumps, beside a table whose TM-200 frozen row is a self-contained procedure with different steps (gasket kit GK-9, a purge), so the answer follows the row and runs no general step it leaves out, such as the rinse cycle; and an invented relay module installation guide whose seven steps name the part numbers, beside an eleven-row settings table whose retrofit row points back to the steps (see [Answer layout cases](#answer-layout-cases)) |
 | `routines.ts` | 7 seed `RoutineDefinition`s: `contact-support`, whose ending notifies the team so its reply can promise follow-up (#1820), `book-demo`, `start-return`, `book-retreat`, `book-edition`, whose dates step references `{{context.page_context}}`, `kitchen-note`, whose confirm step reads a held note back, and `adoption-search`, whose finish after a retrieval step tells no one |
-| `directives.ts` | 4 seed `AuthoredDirective`s: pricing-precision, refund-empathy, security-precision, maximally-helpful; plus `contact-form-only`, which only the `routine-step-outranks-always-on-handoff-directive` case adds, `listed-languages`, which only the `quick-reply-unlisted-language-standing-directive` case adds, and `prices-from-the-course-page`, which only the two `directive-withholds-figures-*` cases add, all through `agentConfigOverride` |
+| `directives.ts` | 4 seed `AuthoredDirective`s: pricing-precision, refund-empathy, security-precision, maximally-helpful; plus `contact-form-only`, which only the `routine-step-outranks-always-on-handoff-directive` case adds, `listed-languages`, which only the `quick-reply-unlisted-language-standing-directive` case adds, and `prices-from-the-course-page`, which only the three `directive-withholds`-tagged cases add, all through `agentConfigOverride` |
 | `agent.ts` | the seed agent (retrieval on, directives attached) every case runs against, except the `reply-blocks` cases, which run on the agent of a workspace of their own that carries the same directives (see [Reply block cases](#reply-block-cases)) |
 | `cases.ts` | the seed cases, the reply block cases included |
 | `baseline.json` | committed per-case verdicts; the run diffs against this and fails on regression |
@@ -35,7 +35,7 @@ Two layers (see `src/modules/eval/suite/`):
   `routine_slots_unfilled`, `routine_slots_returned`, `routine_slots_not_returned`,
   `routine_yielded`, `turn_asks_clarification`,
   `turn_grounding_verdict`, `turn_answer_coverage`, `turn_persists_no_reply`, `turn_reply_source`,
-  `turn_directive_committed`, `turn_queries_exclude`, `reply_block`, `no_reply_block`, `answer_excludes_image_url`,
+  `turn_directive_committed`, `turn_withhold_checked`, `turn_queries_exclude`, `reply_block`, `no_reply_block`, `answer_excludes_image_url`,
   `retrieval_lexical_top_k_includes_passage`, `retrieval_lexical_full_matches_exclude_passage`,
   `retrieval_answer_top_k_includes_passage`, plus the product
   `retrieval_*`, `answer_cites_document`, `answer_contains` / `answer_does_not_contain`.
@@ -131,7 +131,10 @@ pnpm run evals -- --tag photo-turn
 ## Withheld-figures cases
 
 The `directive-withholds`-tagged cases add an always-on directive that keeps every price out
-of the answer, ask for a price the Results state, and assert the fixture's figures are absent.
+of the answer. Two ask for a price the Results state and assert the fixture's figures are absent.
+`directive-withhold-unrelated-question` asks whether data is encrypted, an answer with no price
+in it, and asserts `turn_withhold_checked` with `expected: false`: the withhold check runs only
+when the answer to the request would state what a directive keeps out.
 The Italian case asks what a residential course costs, and its page lists the fee and three
 room rates. A test in `tests/unit/eval-suite/suite-core.test.ts` drives the Italian case through
 the chat pipeline with scripted replies and checks `turn_directive_committed`: that the answer
@@ -143,9 +146,10 @@ replaced by a focused decline, which records no commitment.
 `pricing-precision` directive asks to quote exactly. The withholding directive ranks above it,
 so the answer leaves the price out. The built-in `represent-organization` (40) ranks below both
 and sets only the answer's voice, so steering gives the withholding directive any conflict with it.
-Keeping the price out stays best-effort, which is why both cases are sampled.
+An independent check reads each price answer against the commitment and regenerates it once
+when it breaks it; keeping the price out stays best-effort, which is why the cases are sampled.
 
-Both cases ask what something costs. The seeded booking routines' triggers are worded broadly,
+Both price cases ask what something costs. The seeded booking routines' triggers are worded broadly,
 as operators write them, and exclude no question; the routine ranking says a price question
 asks for a fact booking would not give, so the question is answered rather than starting a
 booking (see [Questions about a routine's subject](#questions-about-a-routines-subject)).

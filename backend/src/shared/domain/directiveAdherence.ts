@@ -3,7 +3,7 @@ import type { AnswerSchemaExtension, AnswerSideChannel } from "./answerSideChann
 import {
   createWithholdReview,
   WITHHOLD_CHECK_METADATA_KEY,
-  type DirectiveWithholdCheck,
+  type DirectiveWithholdChecking,
   type WithholdCheckObserver,
   type WithholdCommitment,
 } from "./directiveWithholdReview.js";
@@ -71,8 +71,8 @@ interface DirectiveAdherenceProbe {
     logger?: DirectiveAdherenceLogger,
   ): DirectiveAdherenceResolution | undefined;
   /**
-   * The commitments the plan typed `withhold` for a rendered rule, the first per rule, by
-   * directive name: what the post-answer check reads the answer against (#1959).
+   * The commitments the plan typed `withhold` or `withhold_and_include` for a rendered rule, the
+   * first per rule, by directive name: what the post-answer check reads the answer against (#1959).
    */
   withholdCommitments(fields: Record<string, unknown> | undefined): WithholdCommitment[];
 }
@@ -93,11 +93,14 @@ const PLAN_FIELD = "adherencePlan";
 const PLAN_MAX_ITEMS = 32;
 const COMMITMENT_MAX_LENGTH = 300;
 /**
- * What a commitment does to this answer, typed by the model that wrote it (#1959). Only
- * `withhold` sends the finished answer to the independent check; the rest ship as written.
+ * What a commitment does to this answer, typed by the model that wrote it (#1959). Only the two
+ * withhold kinds send the finished answer to the independent check; the rest ship as written.
+ * A rule whose kept-out subject the answer to this request would not state is `not_applicable`,
+ * so an unrelated question is never held.
  */
-const COMMITMENT_KINDS = ["include", "withhold", "style", "not_applicable"] as const;
+const COMMITMENT_KINDS = ["include", "withhold", "withhold_and_include", "style", "not_applicable"] as const;
 type CommitmentKind = (typeof COMMITMENT_KINDS)[number];
+const WITHHOLD_KINDS: ReadonlySet<CommitmentKind> = new Set(["withhold", "withhold_and_include"]);
 const isCommitmentKind = (value: unknown): value is CommitmentKind =>
   typeof value === "string" && (COMMITMENT_KINDS as readonly string[]).includes(value);
 
@@ -206,7 +209,7 @@ export const createDirectiveAdherenceProbe = (
                   },
                   kind: {
                     type: "string",
-                    description: "What the commitment does to this answer: withhold when it keeps out anything the request or the Results bring up, even if it also asks for something else; include when it only adds or states something; style when it shapes only how the answer reads; not_applicable when the rule's condition is not met this turn.",
+                    description: "What the commitment does to this answer. withhold: the answer to this request would state something the rule keeps out, and the rule asks for nothing else. withhold_and_include: the answer to this request would state something the rule keeps out, and the rule also asks the answer to add or state something. include: the rule only asks the answer to add or state something. style: the rule shapes only how the answer reads. not_applicable: the rule's condition is not met this turn, or nothing it keeps out belongs in the answer to this request.",
                     enum: COMMITMENT_KINDS,
                   },
                 },
@@ -251,8 +254,13 @@ export const createDirectiveAdherenceProbe = (
         }
         // The first commitment per rule counts, as it does for the trace.
         planned.add(commitment.rule);
-        if (commitment.kind === "withhold") {
-          withheld.set(commitment.rule, { ruleId: commitment.rule, directive, commitment: commitment.commitment });
+        if (commitment.kind && WITHHOLD_KINDS.has(commitment.kind)) {
+          withheld.set(commitment.rule, {
+            ruleId: commitment.rule,
+            directive,
+            commitment: commitment.commitment,
+            withholdsOnly: commitment.kind === "withhold",
+          });
         }
       }
       return [...withheld.values()];
@@ -325,18 +333,24 @@ const tallyOf = (resolution: DirectiveAdherenceResolution): DirectiveAdherenceTa
 
 /**
  * The directives an answer graded as applying to the turn and not satisfied, each
- * named once. A rule whose own condition did not hold is not unmet.
+ * named once. A rule whose own condition did not hold is not unmet. A withhold check's
+ * verdict on the shipped answer stands over that grade (#1959): a directive it found broken
+ * is unmet, and one that only withholds and that it found kept is not.
  */
 export const unmetDirectiveNames = (
   entries: readonly DirectiveAdherenceEntry[],
-  stillBroken: readonly string[] = [],
-): string[] => [
-  ...new Set([
-    ...entries.filter((entry) => entry.applicable && !entry.satisfied).map((entry) => entry.directive),
-    // Directives a withhold check found still broken after the regeneration (#1959).
-    ...stillBroken,
-  ]),
-];
+  withholdCheck?: Pick<DirectiveWithholdCheckSummary, "brokenDirectives" | "keptDirectives">,
+): string[] => {
+  const kept = new Set(withholdCheck?.keptDirectives ?? []);
+  return [
+    ...new Set([
+      ...entries
+        .filter((entry) => entry.applicable && !entry.satisfied && !kept.has(entry.directive))
+        .map((entry) => entry.directive),
+      ...(withholdCheck?.brokenDirectives ?? []),
+    ]),
+  ];
+};
 
 /** The adherence part of a turn's metadata, as the side channel's patch attached it. */
 interface DirectiveAdherenceMetadata {
@@ -375,9 +389,10 @@ interface DirectiveAdherenceObservers {
   onTally?(tally: DirectiveAdherenceTally): void;
   /**
    * The independent post-answer check (#1959). With it, an answer whose plan withholds
-   * something is reviewed before it ships; without it, nothing is.
+   * something for one of the agent's own directives is reviewed before it ships; without it,
+   * nothing is.
    */
-  withhold?: { check: DirectiveWithholdCheck; onOutcome?: WithholdCheckObserver };
+  withhold?: DirectiveWithholdChecking & { onOutcome?: WithholdCheckObserver };
 }
 
 /**
@@ -394,12 +409,15 @@ export const createDirectiveAdherenceSideChannel = (
 ): AnswerSideChannel => {
   const probe = createDirectiveAdherenceProbe(rules);
   const withhold = observers.withhold;
+  // Decided by the rule's identity, never its wording: an application directive is not the agent's own.
+  const applicationDirectives = new Set(withhold?.applicationDirectiveNames ?? []);
   return {
     schemaExtension: () => probe.responseSchemaFragment(),
     ...(withhold
       ? {
           reviewFor: (fields, inference) => {
-            const commitments = probe.withholdCommitments(fields);
+            const commitments = probe.withholdCommitments(fields)
+              .filter((commitment) => !applicationDirectives.has(commitment.directive));
             return commitments.length > 0
               ? createWithholdReview({ commitments, check: withhold.check, inference, onOutcome: withhold.onOutcome })
               : null;

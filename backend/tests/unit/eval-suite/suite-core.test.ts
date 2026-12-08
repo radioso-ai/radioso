@@ -36,7 +36,7 @@ import {
   conversationQualityCases,
   conversationQualityRoutines,
 } from "../../fixtures/conversation-quality/index.js";
-import { BREATH_COURSE_DOC_ID, conversationQualityCorpus, MOUNTAIN_COURSE_DOC_ID } from "../../fixtures/conversation-quality/corpus.js";
+import { BREATH_COURSE_DOC_ID, conversationQualityCorpus, MOUNTAIN_COURSE_DOC_ID, SECURITY_DOC_ID } from "../../fixtures/conversation-quality/corpus.js";
 import { pricesFromTheCoursePageDirective } from "../../fixtures/conversation-quality/directives.js";
 import { refinementCases, refinementDocuments } from "../../fixtures/conversation-quality/refinementCases.js";
 import { propertyFlowRoutine } from "../../fixtures/conversation-quality/routineCardCases.js";
@@ -1121,6 +1121,58 @@ describe("withheld-figures directive through the chat pipeline", () => {
   });
 });
 
+// #1959: the unrelated-question case driven through the chat pipeline, so `turn_withhold_checked`
+// reads the compose stage a real turn records: no check runs unless a commitment withholds.
+describe("withhold check scope through the chat pipeline", () => {
+  const unrelatedCase = conversationQualityCases.find((evalCase) => evalCase.id === "directive-withhold-unrelated-question")!;
+  // The harness records no retrieved chunks; everything else in the case is its to check.
+  const pipelineCase: ConversationQualityCase = {
+    ...unrelatedCase,
+    assertions: unrelatedCase.assertions.filter((assertion) => !assertion.type.startsWith("retrieval_")),
+  };
+  const runCase = async (kind: string) => {
+    const harness = conversationQualityChatHarness({
+      reply: canonicalAnswerEnvelope({
+        coverage: "answered_sufficient_evidence",
+        requestFocus: "whether data is encrypted",
+        outcome: "answer",
+        adherencePlan: [{ rule: "d1", commitment: "no price comes up in this answer", kind }],
+        answer: "Yes: data is encrypted in transit with TLS 1.2+ and at rest with AES-256[[1]].",
+        claims: [[1]],
+        grounding: "grounded",
+        adherence: [{ rule: "d1", satisfied: true, applicable: false, note: "no price asked" }],
+      }),
+      retrievedDocumentId: SECURITY_DOC_ID,
+      directives: [{
+        name: pricesFromTheCoursePageDirective.name,
+        condition: pricesFromTheCoursePageDirective.condition,
+        action: pricesFromTheCoursePageDirective.action,
+        priority: 75,
+      }],
+    });
+    const { reports } = await runConversationQualitySuite([pipelineCase], harness.port, { workspaceId: "ws" });
+    return { report: reports[0], answerCalls: vi.mocked(harness.chatGateway.answer).mock.calls.length };
+  };
+
+  it("passes when the answer's commitment withholds nothing it would state, with no call beyond the answer", async () => {
+    const { report, answerCalls } = await runCase("not_applicable");
+
+    if (report?.status !== "pass") {
+      throw new Error(`expected pass, got ${report?.status}: ${JSON.stringify(report?.verdicts, null, 2)}`);
+    }
+    expect(answerCalls).toBe(1);
+  });
+
+  it("fails when the answer typed the commitment a withholding and the check ran", async () => {
+    const { report, answerCalls } = await runCase("withhold_and_include");
+
+    const checked = report?.verdicts.find((verdict) => verdict.assertion.type === "turn_withhold_checked");
+    expect(checked?.status).toBe("fail");
+    expect(checked?.reason).toContain("The withhold check ran");
+    expect(answerCalls).toBe(2);
+  });
+});
+
 // #1751: the fixture corpus carries no Source URL, so a link in a reply about it is one the
 // model made up. The delivered answer shows its text, and the case gates on the delivered answer.
 describe("invented links through the chat pipeline", () => {
@@ -1426,6 +1478,7 @@ describe("seed fixtures", () => {
       "quick-reply-unlisted-language-standing-directive": [...seededNames, "listed-languages"],
       "directive-withholds-figures-it": [...seededNames, "prices-from-the-course-page"],
       "directive-withholds-figures-en": [...seededNames, "prices-from-the-course-page"],
+      "directive-withhold-unrelated-question": [...seededNames, "prices-from-the-course-page"],
     });
     expect(seededNames).not.toContain("contact-form-only");
     expect(seededNames).not.toContain("listed-languages");

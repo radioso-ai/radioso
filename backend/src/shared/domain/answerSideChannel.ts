@@ -58,14 +58,19 @@ export interface AnswerReviewInference {
 /** What a review found in one finished answer: ship it, or regenerate it once with `instruction`. */
 export type AnswerReviewFinding = { kind: "pass" } | { kind: "revise"; instruction: string };
 
+/** Why a regeneration a review asked for did not replace the answer: it threw, or came back without text. */
+export type AnswerRevisionFailure = "error" | "empty";
+
 /**
  * A check a finished answer gets before it ships (#1959). The composer checks the answer; on
  * `revise` it regenerates the answer once with the instruction and checks the regeneration,
- * which ships whatever that second check finds. `conclude` ends the review and returns its
+ * which ships whatever that second check finds. A regeneration that fails is reported through
+ * `revisionFailed`, and the checked answer ships. `conclude` ends the review and returns its
  * metadata patch for the shipped answer (empty when nothing was checked).
  */
 export interface AnswerReview {
   check(answer: string, signal?: AbortSignal): Promise<AnswerReviewFinding>;
+  revisionFailed(reason: AnswerRevisionFailure): void;
   conclude(): Record<string, unknown>;
 }
 

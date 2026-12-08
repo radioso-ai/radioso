@@ -115,18 +115,28 @@ directives as subordinate guidance, as the routine step renderer does (#1351).
   so it can outrank an authored "never link X" directive below 90.
   Keep any new built-in's action to how the answer reads.
 - `withholdCommitmentCheck.ts`: the withhold check (#1959). A grounded answer
-  types each `adherencePlan` commitment `include`, `withhold`, `style`, or
-  `not_applicable`. When the plan withholds something, this check sends the
-  finished answer and only the withhold commitments to the turn's chat model
-  (`backend/prompts/chat/answer-withhold-check.md`) and reads one typed `kept`
-  verdict per commitment. A broken commitment regenerates the answer once with
-  `answer-withhold-revision.md`, which names what it broke. The review state
-  machine and its outcomes (`kept`, `regenerated_kept`, `regenerated_broken`,
-  `check_failed`) live in `shared/domain/directiveWithholdReview.ts`. A verdict
-  that does not parse or does not name every commitment counts as kept and is
-  logged as `check_failed`, so the check never blocks an answer. A regeneration
-  that still breaks a commitment ships and lists that directive in the turn's
-  `unmetDirectives`.
+  types each `adherencePlan` commitment `include`, `withhold`,
+  `withhold_and_include`, `style`, or `not_applicable`. A withhold kind means
+  the answer to this request would state something the rule keeps out; a rule
+  whose kept-out subject is in neither the request nor the Results is
+  `not_applicable`. When one of the agent's own directives types a withhold
+  kind, this check sends the finished answer and only those commitments to the
+  turn's chat model (`backend/prompts/chat/answer-withhold-check.md`) and reads
+  one typed `kept` verdict per commitment. Application directives (the
+  built-ins registered in composition) never trigger it:
+  `defaultComposition.ts` hands the check their names as
+  `applicationDirectiveNames`. A broken commitment regenerates the answer once
+  with `answer-withhold-revision.md`, which names what it broke. The review
+  state machine and its outcomes (`kept`, `regenerated_kept`,
+  `regenerated_broken`, `regeneration_failed`, `check_failed`,
+  `regenerated_check_failed`) live in `shared/domain/directiveWithholdReview.ts`.
+  The check is best-effort: a verdict that does not parse or does not name
+  every commitment, or a regeneration that errors or comes back empty, lets the
+  answer it has through and logs the outcome, so the check never blocks an
+  answer. A shipped answer the check found breaking a commitment lists that
+  directive in the turn's `unmetDirectives`; for a `withhold` commitment (one
+  that asks for nothing else), a `kept` verdict removes the directive the
+  answer's own grade put there.
 - `../chat/services/routeScopedDirectiveSteering.ts`: host-side route enactment
   for composition-registered answer directives; it exposes the candidate catalog
   and matcher used by the conversation engine.

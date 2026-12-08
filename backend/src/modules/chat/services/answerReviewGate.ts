@@ -5,14 +5,13 @@ import type {
 } from "../../../shared/domain/answerSideChannel.js";
 import type { ChatGateway, ChatGatewayUsageContext } from "../contracts/chatGateway.js";
 import type { LlmCapabilityResolveInput } from "../../../shared/infra/llm/workspaceContext.js";
+import { withHeadOf, type EnvelopeHead } from "./groundedAnswerEnvelope.js";
 
 /** The usage operation a review's model calls are recorded under, apart from the answer's own. */
 const ANSWER_REVIEW_OPERATION = "answer_review";
 
-/** A draft the gate settles: the envelope fields it reads the review from, and its text. */
-interface ReviewableDraft {
-  extras?: Record<string, unknown>;
-}
+/** A draft the gate settles: the verdict head a regeneration keeps, and the envelope fields it reads the review from. */
+type ReviewableDraft = EnvelopeHead & { extras?: Record<string, unknown> };
 
 /**
  * Holds a grounded answer back for the review its side channel asks for, and settles it before
@@ -25,20 +24,33 @@ interface ReviewableDraft {
 export class AnswerReviewGate {
   private review: AnswerReview | null | undefined;
   private reviewMetadata: Record<string, unknown> = {};
+  private textOffered = false;
 
   constructor(
     private readonly sideChannel: AnswerSideChannel | undefined,
     private readonly inference: AnswerReviewInference,
   ) {}
 
+  /**
+   * Whether the stream offered any answer text for release, live or held for the review: what
+   * the answer's own delivery rules read as "already streamed", so a review's hold changes when
+   * the visitor sees the answer and never which rules apply to it.
+   */
+  get offeredText(): boolean {
+    return this.textOffered;
+  }
+
   /** The streamed chunk to release now: empty while the answer is held for its review. */
   release(chunk: string, fieldsBeforeAnswer: () => Record<string, unknown> | undefined): string {
+    this.textOffered ||= chunk.length > 0;
     return chunk && this.reviewFor(fieldsBeforeAnswer) ? "" : chunk;
   }
 
   /**
    * The draft to ship. A draft with no review, or no text, returns as it came. A regeneration
-   * that fails or comes back without text ships the checked draft; an aborted turn rethrows.
+   * that fails or comes back without text is reported to the review and ships the checked
+   * draft; an aborted turn rethrows. A regeneration ships under the draft's own head: the turn
+   * already reported and acted on that verdict, so a regeneration changes only what the answer says.
    */
   async settle<D extends ReviewableDraft>(
     draft: D,
@@ -81,14 +93,16 @@ export class AnswerReviewGate {
     }
     let regenerated: D;
     try {
-      regenerated = await regenerate(finding.instruction);
+      regenerated = withHeadOf(draft, await regenerate(finding.instruction));
     } catch (error) {
       if (signal?.aborted) {
         throw error;
       }
+      review.revisionFailed("error");
       return draft;
     }
     if (!textOf(regenerated).trim()) {
+      review.revisionFailed("empty");
       return draft;
     }
     await review.check(textOf(regenerated), signal);

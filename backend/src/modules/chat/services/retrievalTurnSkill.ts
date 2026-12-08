@@ -68,6 +68,7 @@ import {
   GroundingStreamGateBoundError,
   measuredTraceMetrics,
   unwrappedLinkCount,
+  type GroundedEnvelopeRequest,
 } from "./retrievalTurnStreamSupport.js";
 
 /** The outcome kind a grounded/retrieval turn produces (chat-side renderer tag). */
@@ -289,19 +290,9 @@ export class RetrievalAnswerComposer {
     recordDirectiveSurfaceRendered(session, GENERATION_SURFACE.SUGGESTED_QUESTIONS);
   }
 
-  private async generateGroundedAnswerEnvelope(
-    session: PreparedSession,
-    query: string,
-    prompt: string,
-    accountId: string | undefined,
-    attemptKey: string,
-    linkGuard: AnswerLinkGuard,
-    signal?: AbortSignal,
-    knownAssessment?: AnswerCoverageAssessment,
-    replyTurn?: ReplyBlockTurn | null,
-    revision?: string,
-  ): Promise<GroundedAnswerEnvelope> {
-    const groundedPrompt = this.promptWithConversationContext(prompt, session, knownAssessment, replyTurn);
+  private async generateGroundedAnswerEnvelope(request: GroundedEnvelopeRequest): Promise<GroundedAnswerEnvelope> {
+    const { session, query, accountId, attemptKey, linkGuard, signal, revision } = request;
+    const groundedPrompt = this.promptWithConversationContext(request.prompt, session, request.knownAssessment, request.replyTurn);
     const raw = await this.chatGateway.answer(linkGuard.sendsAnswer({
       query,
       history: session.history,
@@ -335,9 +326,8 @@ export class RetrievalAnswerComposer {
       return { kind: "no_page" };
     }
 
-    const generate = (attemptKey: string, revision?: string) => this.generateGroundedAnswerEnvelope(
-      session, query, prompt, accountId, attemptKey, linkGuard, signal, knownAssessment, undefined, revision,
-    );
+    const generate = (attemptKey: string, revision?: string) =>
+      this.generateGroundedAnswerEnvelope({ session, query, prompt, accountId, attemptKey, linkGuard, signal, knownAssessment, revision });
     const envelope = await review.settle(
       await generate("page_context"), (draft) => draft.answer, (revision) => generate("page_context_revision", revision), signal,
     );
@@ -401,9 +391,7 @@ export class RetrievalAnswerComposer {
       yield heldTail;
     }
     const finalized = await review.settle(reader.finalize(), (draft) => draft.fullAnswer, async (revision) => finalizedEnvelope(
-      await this.generateGroundedAnswerEnvelope(
-        session, query, prompt, accountId, `${attemptKey}_revision`, linkGuard, signal, knownAssessment, undefined, revision,
-      ),
+      await this.generateGroundedAnswerEnvelope({ session, query, prompt, accountId, attemptKey: `${attemptKey}_revision`, linkGuard, signal, knownAssessment, revision }),
     ), signal);
     const fullAnswer = finalized.fullAnswer.trim();
     if (!fullAnswer) {
@@ -436,17 +424,7 @@ export class RetrievalAnswerComposer {
       return { kind: "no_page" };
     }
 
-    return yield* this.streamGroundedAnswerEnvelope(
-      session,
-      query,
-      prompt,
-      accountId,
-      "stream_page_context",
-      linkGuard,
-      review,
-      signal,
-      knownAssessment,
-    );
+    return yield* this.streamGroundedAnswerEnvelope(session, query, prompt, accountId, "stream_page_context", linkGuard, review, signal, knownAssessment);
   }
 
   async composeAnswer(
@@ -512,9 +490,8 @@ export class RetrievalAnswerComposer {
     } else {
       const replyTurn = await this.replyBlocks?.forTurn(session);
       const groundedPrompt = this.support.buildPromptWithContext(session.retrieval.prompt, session);
-      const generate = (attemptKey: string, revision?: string) => this.generateGroundedAnswerEnvelope(
-        session, query, groundedPrompt, accountId, attemptKey, linkGuard, signal, undefined, replyTurn, revision,
-      );
+      const generate = (attemptKey: string, revision?: string) =>
+        this.generateGroundedAnswerEnvelope({ session, query, prompt: groundedPrompt, accountId, attemptKey, linkGuard, signal, replyTurn, revision });
       const generated = await generate("grounded");
       const envelopeAssessment = this.assessmentFromEnvelope(generated);
       const headVerdict = await coverageVerdict?.report({ assessment: envelopeAssessment });
@@ -879,9 +856,9 @@ export class RetrievalAnswerComposer {
       }
       // The head this turn acted on stands even when the tail after it did not parse, and through a regeneration.
       const finalized = await review.settle(headReader.completedWithHead(reader.finalize()), (draft) => draft.fullAnswer, async (revision) =>
-        finalizedEnvelope(await this.generateGroundedAnswerEnvelope(
-          session, query, groundedPrompt, accountId, "stream_grounded_revision", linkGuard, signal, undefined, replyTurn, revision,
-        )), signal);
+        finalizedEnvelope(await this.generateGroundedAnswerEnvelope({
+          session, query, prompt: groundedPrompt, accountId, attemptKey: "stream_grounded_revision", linkGuard, signal, replyTurn, revision,
+        })), signal);
       // The cap governs in-flight streaming only. On natural completion without
       // opening or bounding, the computed #860 verdict and draft suppression below
       // remain final authority, preserving pre-#859 delivery behavior.
@@ -917,7 +894,7 @@ export class RetrievalAnswerComposer {
         rawAnswer = decline.text;
         grounding = "no_support";
         plannedSuggestions = [];
-      } else if (!hasStreamedAnswer && shouldSuppressUnsupportedDraft(session, finalized, summary)) {
+      } else if (!review.offeredText && shouldSuppressUnsupportedDraft(session, finalized, summary)) {
         const decline = await this.composeFocusedDecline(
           session,
           query,

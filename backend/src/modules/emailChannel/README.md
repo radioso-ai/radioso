@@ -21,7 +21,9 @@ It does not own:
   `emailEngagementDisposition.ts`, `emailPublicationDecision.ts` — the two
   review model checks built on the shared `emailReviewChecks.ts` (which reads
   the conversation as the customer's and the business's messages),
-  `emailReplyTriage.ts` and `emailReplyCompleteness.ts` — and the worker's
+  `emailReplyTriage.ts` and `emailReplyCompleteness.ts`, whose per-ask
+  verdict the pure `emailCompletenessDecision.ts` turns into the
+  completeness enum — and the worker's
   two stages: `emailInboundProcessor.ts` (stage 1, which schedules a
   thread's coalesced review) and `emailReviewRunner.ts` (stage 2, which runs
   the reply triage before the turn, the review through the host's

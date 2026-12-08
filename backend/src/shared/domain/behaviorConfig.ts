@@ -523,12 +523,15 @@ export const VOICE_BEHAVIOR = {
   // other reads, which take tens of milliseconds, and the caller waits on it before the answer
   // starts, so a slow ledger costs the caller at most this.
   callMeterTimeoutMs: 1_000,
-  // The longest a call on Radioso's own vendor account runs before the vendor ends it. Radioso
-  // charges a call only at its caller turns, and once the account's allowance is out it refuses
-  // every turn, so a call nobody hangs up would otherwise keep running at the vendor, unpaid. Half
-  // an hour leaves a long support call room; the vendor agents on a workspace's own key keep
-  // whatever their account sets.
-  platformCallMaxSeconds: 1_800,
+  // The longest a call on Radioso's own vendor account runs before the vendor ends it: the vendor's
+  // own default. Radioso charges a call only at its caller turns, so the time after the last one,
+  // and a call nobody hangs up once its turns are refused, run unpaid; ten minutes bounds that
+  // tail. A workspace's own vendor agents keep whatever their account sets.
+  platformCallMaxSeconds: 600,
+  // How many calls one vendor agent on Radioso's account takes at once. Every call that reuses one
+  // signed session shares one meter, so this bounds what a leaked or replayed session can run
+  // together, and still lets a front desk take a few calls at a time.
+  platformAgentConcurrentCalls: 5,
   // How long a process waits to locate Radioso's own vendor account again after it could not: the
   // account's region is found once per process, and a vendor briefly unreachable at boot should not
   // turn platform voice off until the next deploy.

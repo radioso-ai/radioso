@@ -261,17 +261,27 @@ export class VoiceVendorRequestError extends Error {
 }
 
 /**
+ * What bounds the calls of a vendor agent on Radioso's own account, whose vendor bill Radioso pays:
+ * only sessions Radioso signed open on it, it takes `concurrentCalls` at once, and the vendor ends
+ * each call at `maxCallSeconds`.
+ */
+export interface VoiceRuntimeAgentLimits {
+  maxCallSeconds: number;
+  concurrentCalls: number;
+}
+
+/**
  * What Radioso keeps a vendor agent it maintains set up with: the name the vendor's dashboard shows,
  * the chat-completions base URL the vendor posts each turn to (it ends in `/v1`; the vendor appends
  * `/chat/completions`), the agent's default locale, the language calls start in (null: the agent
- * names none), and the longest a call may run before the vendor ends it (null: the vendor agent
- * keeps its own setting). How each maps onto the vendor's own configuration is the adapter's.
+ * names none), and the limits on its calls (null: a workspace's own vendor agent keeps its account
+ * holder's settings). How each maps onto the vendor's own configuration is the adapter's.
  */
 export interface VoiceRuntimeAgentSpec {
   displayName: string;
   completionsBaseUrl: string;
   primaryLocale: string | null;
-  maxCallSeconds: number | null;
+  limits: VoiceRuntimeAgentLimits | null;
 }
 
 /**

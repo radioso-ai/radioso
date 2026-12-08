@@ -204,7 +204,7 @@ describe("voice runtime connection: connect", () => {
     expect(provisioner.ensureAgent).toHaveBeenCalledWith(expect.objectContaining({
       region: "eu",
       credential: { apiKey },
-      spec: { displayName: "Front desk", completionsBaseUrl, primaryLocale: "it", maxCallSeconds: null },
+      spec: { displayName: "Front desk", completionsBaseUrl, primaryLocale: "it", limits: null },
     }));
     expect(connectionNow()).toEqual(managed({ vendorAgentId: "agent_new", channelCredential: { id: "cred-1", fingerprint: fingerprintOf("cred-1") } }));
     expect(status).toEqual({

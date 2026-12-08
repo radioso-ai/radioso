@@ -126,6 +126,9 @@ const failureOf = async (promise: Promise<unknown>): Promise<string> => {
   return (error as VoiceRuntimeConnectionError).reason;
 };
 
+/** What every vendor agent on Radioso's account is held to: the vendor's default call length, and a bounded number at once. */
+const PLATFORM_LIMITS = { maxCallSeconds: 600, concurrentCalls: VOICE_BEHAVIOR.platformAgentConcurrentCalls };
+
 describe("voice runtime connection: which vendor account Connect uses", () => {
   it("connects on the workspace's own account while it stores a key, without asking the platform policy", async () => {
     const { service, calls, platform, connectionNow, provisioner } = serviceWith({
@@ -140,7 +143,7 @@ describe("voice runtime connection: which vendor account Connect uses", () => {
     expect(platform.mayConnect).not.toHaveBeenCalled();
     expect(connectionNow()).toMatchObject({ account: "workspace", region: "eu" });
     expect(status).toMatchObject({ state: "connected", vendorAccount: "workspace", enabled: true });
-    expect(provisioner.ensureAgent.mock.calls[0]?.[0].spec.maxCallSeconds).toBeNull();
+    expect(provisioner.ensureAgent.mock.calls[0]?.[0].spec.limits).toBeNull();
   });
 
   it("connects on Radioso's account in its region when the workspace stores no key and may use it, with no key dialog", async () => {
@@ -151,7 +154,7 @@ describe("voice runtime connection: which vendor account Connect uses", () => {
     expect(calls).toEqual(["ensure:platform@us"]);
     expect(connectionNow()).toMatchObject({ account: "platform", region: "us", vendorAgentId: "agent_new" });
     expect(status).toMatchObject({ state: "connected", vendorAccount: "platform", region: "us", enabled: true, vendorKey: "missing" });
-    expect(provisioner.ensureAgent.mock.calls[0]?.[0].spec.maxCallSeconds).toBe(VOICE_BEHAVIOR.platformCallMaxSeconds);
+    expect(provisioner.ensureAgent.mock.calls[0]?.[0].spec.limits).toEqual(PLATFORM_LIMITS);
     expect(audit.connected).toHaveBeenCalledWith(expect.objectContaining({ vendorAccount: "platform", region: "us" }));
   });
 
@@ -278,7 +281,7 @@ describe("voice runtime connection: a connection keeps its account", () => {
     await service.syncPrimaryLanguage(agent);
 
     expect(calls).toEqual(["ensure:platform@us"]);
-    expect(provisioner.ensureAgent.mock.calls[0]?.[0].spec.maxCallSeconds).toBe(VOICE_BEHAVIOR.platformCallMaxSeconds);
+    expect(provisioner.ensureAgent.mock.calls[0]?.[0].spec.limits).toEqual(PLATFORM_LIMITS);
   });
 
   it("deletes the vendor agent of a deleted agent from the account it lives on", async () => {

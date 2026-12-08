@@ -11,6 +11,7 @@ import {
   type VoicePlatformAccounts,
   type VoiceRuntimeAgentEnsured,
   type VoiceRuntimeAgentProfileSource,
+  type VoiceRuntimeAgentLimits,
   type VoiceRuntimeAgentSpec,
   type VoiceRuntimeBinder,
   type VoiceRuntimeBinding,
@@ -113,9 +114,9 @@ const failureOf = (error: unknown, account: VoiceVendorAccount | null = null): V
 const keyFailureOf = (reading: Exclude<VoiceVendorCredentialReading, { kind: "present" }>, account: VoiceVendorAccount): VoiceRuntimeConnectionFailure =>
   onAccount(reading.kind === "missing" ? "vendor_key_missing" : "vendor_key_unreadable", account);
 
-/** Radioso bounds a call on its own account; the workspace's own vendor agents keep their account's setting. */
-const maxCallSecondsOn = (account: VoiceVendorAccount): number | null =>
-  account === "platform" ? VOICE_BEHAVIOR.platformCallMaxSeconds : null;
+/** Radioso bounds the calls of a vendor agent on its own account; the workspace's own vendor agents keep their account's settings. */
+const limitsOn = (account: VoiceVendorAccount): VoiceRuntimeAgentLimits | null =>
+  account === "platform" ? { maxCallSeconds: VOICE_BEHAVIOR.platformCallMaxSeconds, concurrentCalls: VOICE_BEHAVIOR.platformAgentConcurrentCalls } : null;
 
 const vendorErrorFields = (error: unknown) => ({
   errorClass: errorClassOf(error),
@@ -133,7 +134,9 @@ const vendorErrorFields = (error: unknown) => ({
  * of the connection (a repair, a sync, the switch's key check, Disconnect, the release when its
  * agent is deleted) uses the key of that account, whatever key the workspace stores now. Only
  * Disconnect, then turning voice on again, moves an agent to another account. A vendor agent on
- * Radioso's account ends a call that runs longer than `VOICE_BEHAVIOR.platformCallMaxSeconds`.
+ * Radioso's account opens only sessions Radioso signed, takes
+ * `VOICE_BEHAVIOR.platformAgentConcurrentCalls` at once, and ends each at
+ * `VOICE_BEHAVIOR.platformCallMaxSeconds`.
  *
  * Connecting finds the key's region, keeps the REST credential the vendor agent carries (reused
  * while the vendor's copy of its secret still works, else a new one), creates or repairs the vendor
@@ -252,7 +255,7 @@ export class VoiceRuntimeConnectionService implements VoiceRuntimeConnectionPort
       displayName: profile.name,
       completionsBaseUrl: completionsAddress({ agentId, vendor }),
       primaryLocale: profile.defaultLocale,
-      maxCallSeconds: maxCallSecondsOn(account),
+      limits: limitsOn(account),
     };
 
     const { ensured, minted } = await this.ensureAgent({ ...input, provisioner, region, credential, spec, kept, reusable });
@@ -450,7 +453,7 @@ export class VoiceRuntimeConnectionService implements VoiceRuntimeConnectionPort
         displayName: profile.name,
         completionsBaseUrl: completionsAddress({ agentId, vendor }),
         primaryLocale: profile.defaultLocale,
-        maxCallSeconds: maxCallSecondsOn(account),
+        limits: limitsOn(account),
       },
       vendorAgentId: connection.vendorAgentId,
       bearer: null,

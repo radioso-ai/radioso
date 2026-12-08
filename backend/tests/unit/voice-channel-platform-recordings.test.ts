@@ -22,7 +22,13 @@ const platformAccounts = (region: "us" | null = "us"): Pick<VoicePlatformAccount
   accountFor: vi.fn(async () => (region ? { credential: { apiKey: PLATFORM_KEY }, region } : null)),
 });
 
-const recordingsWith = (setup: { account: "workspace" | "platform"; workspaceKey?: VoiceVendorCredentialReading; platformRegion?: "us" | null }) => {
+const recordingsWith = (setup: {
+  account: "workspace" | "platform";
+  workspaceKey?: VoiceVendorCredentialReading;
+  platformRegion?: "us" | null;
+  /** The vendor agent the vendor says the reported conversation ran on. */
+  conversationAgentId?: string;
+}) => {
   const recording: VoiceRecordingRef = { conversationId, vendor: "elevenlabs", account: setup.account, region: "us", vendorConversationId };
   const store = {
     findReportableSession: vi.fn<VoiceRecordingStore["findReportableSession"]>(async () =>
@@ -32,8 +38,9 @@ const recordingsWith = (setup: { account: "workspace" | "platform"; workspaceKey
     lockRecordedVendors: vi.fn<VoiceRecordingStore["lockRecordedVendors"]>(async () => []),
   };
   const workspaceKey = setup.workspaceKey ?? { kind: "missing" };
+  const metrics = { incrementCounter: vi.fn() };
   const source = {
-    describeConversation: vi.fn<VoiceRecordingSource["describeConversation"]>(async () => ({ vendorAgentId: "agent_platform" })),
+    describeConversation: vi.fn<VoiceRecordingSource["describeConversation"]>(async () => ({ vendorAgentId: setup.conversationAgentId ?? "agent_platform" })),
     fetchRecording: vi.fn<VoiceRecordingSource["fetchRecording"]>(async () => ({
       status: 200,
       body: new ReadableStream({ start: (controller) => controller.close() }),
@@ -50,9 +57,10 @@ const recordingsWith = (setup: { account: "workspace" | "platform"; workspaceKey
     platform: platformAccounts(setup.platformRegion === undefined ? "us" : setup.platformRegion),
     sources: { elevenlabs: source },
     audit: { played: async () => undefined },
+    metrics,
     logger: { warn: vi.fn() },
   });
-  return { service, source };
+  return { service, source, store, metrics };
 };
 
 describe("voice recordings on Radioso's vendor account", () => {
@@ -62,6 +70,18 @@ describe("voice recordings on Radioso's vendor account", () => {
     await expect(service.report({ workspaceId, agentId, sessionKey: "session-1", publicSessionId: "public-1", vendorConversationId }))
       .resolves.toBe("recorded");
     expect(source.describeConversation).toHaveBeenCalledWith({ vendorConversationId, region: "us", credential: { apiKey: PLATFORM_KEY } });
+  });
+
+  it("refuses a report naming another tenant's conversation, which Radioso's shared key can read too", async () => {
+    const { service, source, store, metrics } = recordingsWith({ account: "platform", conversationAgentId: "agent_platform_other_tenant" });
+
+    await expect(service.report({ workspaceId, agentId, sessionKey: "session-1", publicSessionId: "public-1", vendorConversationId }))
+      .resolves.toBe("rejected");
+    expect(source.describeConversation).toHaveBeenCalledWith({ vendorConversationId, region: "us", credential: { apiKey: PLATFORM_KEY } });
+    expect(store.recordVendorConversation).not.toHaveBeenCalled();
+    expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_vendor_conversation_report_total", expect.objectContaining({
+      labels: { vendor: "elevenlabs", outcome: "vendor_agent_mismatch" },
+    }));
   });
 
   it("plays a recording on Radioso's account with Radioso's key, whatever key the workspace stores now", async () => {

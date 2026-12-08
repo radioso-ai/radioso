@@ -96,11 +96,11 @@ describeIntegration("deleting a workspace or an organization releases its vendor
 
   it("deletes the workspace's vendor agents on Radioso's account once the deletion committed, and leaves the rest", async () => {
     const { accountId, workspaceIds: [deleted, kept] } = await seedAccount(2);
-    const onPlatform = await connectAgent(deleted!, "platform");
-    await connectAgent(deleted!, "workspace");
-    await connectAgent(kept!, "platform");
+    const onPlatform = await connectAgent(deleted, "platform");
+    await connectAgent(deleted, "workspace");
+    await connectAgent(kept, "platform");
 
-    await expect(lifecycle.deleteWorkspace({ accountId, workspaceId: deleted!, auditEvent: deletedEvent(accountId, "workspace.delete") })).resolves.toBe(true);
+    await expect(lifecycle.deleteWorkspace({ accountId, workspaceId: deleted, auditEvent: deletedEvent(accountId, "workspace.delete") })).resolves.toBe(true);
 
     await vi.waitFor(() => expect(releaseAgent).toHaveBeenCalled());
     expect(releaseAgent.mock.calls.map(([input]) => input)).toEqual([
@@ -110,7 +110,7 @@ describeIntegration("deleting a workspace or an organization releases its vendor
 
   it("deletes every workspace's vendor agents on Radioso's account when the organization goes", async () => {
     const { accountId, workspaceIds } = await seedAccount(2);
-    const onPlatform = [await connectAgent(workspaceIds[0]!, "platform"), await connectAgent(workspaceIds[1]!, "platform")];
+    const onPlatform = [await connectAgent(workspaceIds[0], "platform"), await connectAgent(workspaceIds[1], "platform")];
 
     await expect(lifecycle.deleteAccount({ accountId, auditEvent: deletedEvent(accountId, "account.delete") })).resolves.toBe(true);
 
@@ -120,9 +120,9 @@ describeIntegration("deleting a workspace or an organization releases its vendor
 
   it("deletes nothing at the vendor when the deletion rolls back", async () => {
     const { accountId, workspaceIds: [workspaceId] } = await seedAccount(1);
-    await connectAgent(workspaceId!, "platform");
+    await connectAgent(workspaceId, "platform");
 
-    await expect(rollingBack.deleteWorkspace({ accountId, workspaceId: workspaceId!, auditEvent: deletedEvent(accountId, "workspace.delete") })).rejects.toThrow("deletion failed after the hand-off");
+    await expect(rollingBack.deleteWorkspace({ accountId, workspaceId: workspaceId, auditEvent: deletedEvent(accountId, "workspace.delete") })).rejects.toThrow("deletion failed after the hand-off");
 
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(releaseAgent).not.toHaveBeenCalled();

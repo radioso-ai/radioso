@@ -575,6 +575,8 @@ describe("review completion in the turn lifecycle", () => {
         stream: false,
         citationCount: 0,
         errorCode: "Error",
+        errorCauseReason: "unknown",
+        errorCauseClass: "Error",
       });
       expect(coded.metadata).toMatchObject({ errorCode: "service_unavailable" });
       expect(coded.metadata).not.toHaveProperty("errorMessage");

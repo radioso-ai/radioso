@@ -546,6 +546,21 @@
       "status": "pass",
       "passRate": 1,
       "samples": 3
+    },
+    "routine-departure-relative-to-held-course-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routine-departure-relative-to-held-course-en": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routine-vague-departure-relative-to-held-course-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
     }
   }
 }

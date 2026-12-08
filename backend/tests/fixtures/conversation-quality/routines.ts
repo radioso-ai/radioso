@@ -12,6 +12,7 @@ export const BOOK_RETREAT_ROUTINE_ID = "routine:cq-agent:book-retreat:v1";
 export const BOOK_EDITION_ROUTINE_ID = "routine:cq-agent:book-edition:v1";
 export const KITCHEN_NOTE_ROUTINE_ID = "routine:cq-agent:kitchen-note:v1";
 export const ADOPTION_SEARCH_ROUTINE_ID = "routine:cq-agent:adoption-search:v1";
+export const TRAVEL_DAYS_ROUTINE_ID = "routine:cq-agent:travel-days:v1";
 /** The tool name `startReturnRoutine` is exposed under; the same name in chat and on the agent-facing doors. */
 export const START_RETURN_TOOL_NAME = "start_return";
 /** The skill the return routine dispatches once it holds an order id and a reason. */
@@ -328,6 +329,47 @@ export const adoptionSearchRoutine: RoutineDefinition = {
   ],
 };
 
+/**
+ * A booked guest's travel days (#1931): the edition step holds the course's first and last day as
+ * dates, and the travel step asks when the guest arrives and leaves. A day given relative to the
+ * course ("when the course ends") comes back from the selector as the held date's key and a day
+ * offset, and code computes the date. Cases start it on the travel step with the course's dates
+ * held; its trigger names a booked guest's travel days, which no other case asks about.
+ */
+export const travelDaysRoutine: RoutineDefinition = {
+  id: TRAVEL_DAYS_ROUTINE_ID,
+  agentId: CQ_AGENT_ID,
+  lineageId: "lineage:travel-days",
+  version: 1,
+  enabled: true,
+  createdAt: FIXED_DATE,
+  updatedAt: FIXED_DATE,
+  name: "Note a booked guest's travel days",
+  activation: {
+    triggerDescription: "a guest who has already booked a course wants to tell the venue the days they travel — not a new booking, a question about a course, a demo, a return, a refund, or a request to reach support",
+    gateRef: null,
+    priority: 10,
+    reentryMode: "once_per_conversation",
+  },
+  slots: [
+    { stableSlotId: "slot_course_start", key: "course_start", type: "date", required: true, description: "The first day of the course edition the guest booked.", ordinal: 0 },
+    { stableSlotId: "slot_course_end", key: "course_end", type: "date", required: true, description: "The last day of the course edition the guest booked.", ordinal: 1 },
+    { stableSlotId: "slot_arrival", key: "arrival", type: "date", required: true, description: "The date the guest arrives.", ordinal: 2 },
+    { stableSlotId: "slot_departure", key: "departure", type: "date", required: true, description: "The date the guest leaves.", ordinal: 3 },
+  ],
+  steps: [
+    { stableStepId: "edition", kind: "chat", instruction: "Ask which edition of the course they booked, by its first and last day: {{slot.course_start}} to {{slot.course_end}}", toolRef: null, actionType: null, ordinal: 0, metadata: {} },
+    { stableStepId: "travel", kind: "chat", instruction: "Ask on which day they arrive and on which day they leave: {{slot.arrival}} and {{slot.departure}}", toolRef: null, actionType: null, ordinal: 1, metadata: {} },
+  ],
+  transitions: [
+    defaultTransition("edition", "travel", 0),
+    defaultTransition("travel", "done", 1),
+  ],
+  terminals: [
+    { stableStepId: "done", kind: "complete", instruction: "Tell them the venue has their travel days.", ordinal: 0 },
+  ],
+};
+
 export const conversationQualityRoutines: RoutineDefinition[] = [
   contactSupportRoutine,
   bookDemoRoutine,
@@ -336,4 +378,5 @@ export const conversationQualityRoutines: RoutineDefinition[] = [
   bookEditionRoutine,
   kitchenNoteRoutine,
   adoptionSearchRoutine,
+  travelDaysRoutine,
 ];

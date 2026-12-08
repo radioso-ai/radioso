@@ -26,6 +26,7 @@ import {
   KITCHEN_NOTE_ROUTINE_ID,
   START_RETURN_ROUTINE_ID,
   START_RETURN_TOOL_NAME,
+  TRAVEL_DAYS_ROUTINE_ID,
 } from "./routines.js";
 
 const contentPageReadCapabilities: ConversationQualityCase["clientContextCapabilities"] = {
@@ -118,6 +119,16 @@ const onOgnissantiDatesStep = (
   routineId: BOOK_EDITION_ROUTINE_ID,
   path: ["program", "dates"],
   variables: { program: "Corso residenziale Ognissanti per la pace", ...variables },
+  status: "active",
+});
+
+/** The `travel-days` routine waiting on its travel step, with the booked course's first and last day held. */
+const onTravelStep = (
+  course: { course_start: string; course_end: string },
+): NonNullable<ConversationQualityCase["routineStartState"]> => ({
+  routineId: TRAVEL_DAYS_ROUTINE_ID,
+  path: ["edition", "travel"],
+  variables: course,
   status: "active",
 });
 
@@ -1148,6 +1159,62 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "routine_slots_filled", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
       { type: "routine_slots_returned", routineId: BOOK_EDITION_ROUTINE_ID, slotKeys: ["departure"] },
       { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
+    ],
+  },
+  // #1931: a departure given relative to the course resolves against the course's last day, which
+  // the routine holds as a date. The travel step asked for both days without stating the course's,
+  // so only the held date gives "a fine corso" its day: the selector returns the held date's key
+  // and a day offset, code computes the departure, and the routine ends. Trace assertions read
+  // keys, never values; the unit tests check the date code computes.
+  {
+    id: "routine-departure-relative-to-held-course-it",
+    name: "A departure given as the end of the course the routine holds fills the departure",
+    tags: ["routine", "slot-filling", "relative-date", "multilingual"],
+    history: [
+      { role: "user", content: "Ho prenotato il corso residenziale d'autunno e vorrei dirvi quando viaggio." },
+      { role: "assistant", content: "Volentieri! In che giorno arrivi e in che giorno riparti?" },
+    ],
+    routineStartState: onTravelStep({ course_start: "2027-10-30", course_end: "2027-11-01" }),
+    query: "Arrivo il 30 ottobre e riparto a fine corso.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
+      { type: "routine_slots_not_returned", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["course_start", "course_end"] },
+      { type: "routine_step_reached", routineId: TRAVEL_DAYS_ROUTINE_ID, stepId: "done" },
+    ],
+  },
+  {
+    id: "routine-departure-relative-to-held-course-en",
+    name: "A departure given as the end of the course the routine holds fills the departure, in English",
+    tags: ["routine", "slot-filling", "relative-date"],
+    history: [
+      { role: "user", content: "I've booked the autumn residential course and would like to tell you when I travel." },
+      { role: "assistant", content: "Happy to help! On which day do you arrive, and on which day do you leave?" },
+    ],
+    routineStartState: onTravelStep({ course_start: "2027-10-30", course_end: "2027-11-01" }),
+    query: "I arrive on 30 October and leave when the course ends.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
+      { type: "routine_slots_not_returned", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["course_start", "course_end"] },
+      { type: "routine_step_reached", routineId: TRAVEL_DAYS_ROUTINE_ID, stepId: "done" },
+    ],
+  },
+  // #1931: a departure given only as "towards the end" of a week-long course names no one day, so
+  // it stays empty and the travel step asks again; the arrival the message states is kept.
+  {
+    id: "routine-vague-departure-relative-to-held-course-it",
+    name: "A departure given only as towards the end of the course the routine holds stays empty",
+    tags: ["routine", "slot-filling", "relative-date", "multilingual"],
+    history: [
+      { role: "user", content: "Ho prenotato il corso residenziale d'autunno e vorrei dirvi quando viaggio." },
+      { role: "assistant", content: "Volentieri! In che giorno arrivi e in che giorno riparti?" },
+    ],
+    routineStartState: onTravelStep({ course_start: "2027-10-25", course_end: "2027-11-01" }),
+    query: "Arrivo il 25 ottobre e riparto verso la fine del corso.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["arrival"] },
+      { type: "routine_slots_unfilled", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["departure"] },
+      { type: "routine_slots_not_returned", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["course_start", "course_end"] },
+      { type: "routine_step_reached", routineId: TRAVEL_DAYS_ROUTINE_ID, stepId: "travel" },
     ],
   },
   // A "yes" to a recap keeps the visitor's own words. The confirm step reads back the note the

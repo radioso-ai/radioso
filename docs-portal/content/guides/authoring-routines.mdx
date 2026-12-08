@@ -1,7 +1,7 @@
 ---
 title: "Author a routine"
 description: "Build a multi-step flow your agent runs across turns in the dashboard routine editor, then test it and ship it with the agent."
-last_updated: 2026-11-30
+last_updated: 2026-12-09
 ---
 
 # Author a routine
@@ -176,6 +176,16 @@ the step again. The turn trace lists the value under `rejectedSlots`, by name
 only. The same list can name a value the routine never defined — the model read
 more from the visitor's message than any step asked for; it is dropped before
 it reaches a step, a skill, or an action.
+
+A visitor can give a date as a number of days from a date the routine already
+holds. Store a period as two `date` values, such as `@course_start` and
+`@course_end`, on a step before the one that asks for `@arrival` and
+`@departure`. With `@course_end` holding 1 November, "I leave when the course
+ends" fills `@departure` with 1 November, and "the day after the course" with
+2 November. The routine computes the date from the held one, so it is always a
+real calendar day. A date the step itself asks for and a **Sensitive** date are
+never counted from, and "I leave towards the end of the course" names no one
+day, so `@departure` stays empty and the step asks again.
 
 The `@` menu also lists what the agent already knows about the visitor under
 **Visitor context**. Choose **Current page** to place it in a step, and the

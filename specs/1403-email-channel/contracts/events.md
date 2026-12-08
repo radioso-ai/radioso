@@ -95,7 +95,7 @@ Counters use `metricsRegistry.incrementCounter`, like `agentSkillTurnSkillProvid
 | `email.inbound.disposition` | inbound processor | `classification`, `disposition`, `reason` |
 | `email.review.turn` | review runner (wraps the chat turn span) | `radioso.conversation_id`, `radioso.workspace_id`, `execution_mode=review` |
 | `email.review.reply_triage` | reply triage (`ModelEmailReplyTriage`) | `radioso.workspace_id`, `radioso.conversation_id`, `verdict` |
-| `email.review.completeness` | completeness check (`ModelEmailReplyCompleteness`) | `radioso.workspace_id`, `radioso.conversation_id`, `verdict` |
+| `email.review.completeness` | completeness check (`ModelEmailReplyCompleteness`) | `radioso.workspace_id`, `radioso.conversation_id`, `verdict`, `asks`, `unmet_asks`, `asks_needing_business` |
 | `email.review.publication` | review runner | `decision`, `reason` |
 | `email.send.revalidate` | `EmailSendActionHandler` | `trigger`, `result` |
 | `email.send.provider` | `EmailSendActionHandler` | `provider`, `result`, `attempt` |
@@ -111,7 +111,7 @@ These are emitted only on failure, skip or degradation paths, never per successf
 - `email_review_turn_failed`
 - `email_reply_triaged` (info, ids and verdict only)
 - `email_reply_triage_failed` (warn, ids only)
-- `email_completeness_checked` (info, ids, verdict, unansweredAsks)
+- `email_completeness_checked` (info, ids, verdict, unansweredAsks, and `asks`: each ask's `kind`, `businessStepFirst`, `reply` and `unmet` as enums, null when no verdict was had)
 - `email_completeness_check_failed` (warn, ids only)
 - `email_send_halted` (halt reason)
 - `email_send_outcome_unknown`

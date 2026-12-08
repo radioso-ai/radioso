@@ -456,7 +456,8 @@ Public surfaces and key files:
   next — publish, hold with a reason, check completeness, or no draft);
   the two review model checks, `emailReplyTriage.ts` (FR-017a, prompt
   `backend/prompts/email-reply-needed.md`) and `emailReplyCompleteness.ts`
-  (prompt `backend/prompts/email-reply-completeness.md`), built on the
+  (prompt `backend/prompts/email-reply-completeness.md`, a per-ask verdict
+  the pure `emailCompletenessDecision.ts` decides on), built on the
   shared `emailReviewChecks.ts`, which also owns the transcript the checks
   read (the customer's and the business's messages over the host's message
   store, system rows left out); and the orchestration around them:

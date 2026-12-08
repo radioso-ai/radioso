@@ -176,6 +176,8 @@ export const askStructured = async <T>(input: {
   prompt: string;
   responseFormat: JsonSchemaResponseFormat;
   parse: (value: unknown) => T;
+  /** The call's room for hidden reasoning and the verdict; a one-enum verdict needs no more than the default. */
+  maxOutputTokens?: number;
 }): Promise<T> => {
   const { subject } = input;
   const modelCallContext: ModelCallUsageContext = {
@@ -190,7 +192,7 @@ export const askStructured = async <T>(input: {
   const completion = await inference.complete({
     prompt: input.prompt,
     responseFormat: input.responseFormat,
-    maxOutputTokens: MAX_OUTPUT_TOKENS,
+    maxOutputTokens: input.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
     reasoningEffort: "low",
     signal: AbortSignal.timeout(input.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     operation: modelCallContext,

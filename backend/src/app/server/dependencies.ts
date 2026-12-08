@@ -10,6 +10,7 @@ import {
   wireVoiceRuntimeConnections,
   wireVoiceTurns,
 } from "../composition/voiceChannel.js";
+import { wireVoiceVendors } from "../composition/voicePlatformAccounts.js";
 import { createPostgresDeliveryFailures } from "../composition/deliveryFailures.js";
 import { createEmailChannelComposition, createEmailHeldReplyChannelRegistration } from "../composition/emailChannel/index.js";
 import {
@@ -212,11 +213,11 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     logger,
     repositories,
   });
+  const voiceVendors = wireVoiceVendors({ elevenLabsApiKey: env.ELEVENLABS_API_KEY, policy: infrastructure.voicePlatformPolicy, logger });
   const { voiceSessions, voiceRecordingErasures, voiceRecordings } = wireVoiceRecordings({
     database: infrastructure.database,
     credentials: workspaceProviderCredentialsService,
-    // Called through its own receiver, never detached from globalThis.
-    fetch: (url, init) => globalThis.fetch(url, init),
+    ...voiceVendors,
     auditService: infrastructure.auditService,
     queue: backgroundJobs.queue,
     errorReporter: infrastructure.errorReportingService,
@@ -1211,8 +1212,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     agentService,
     accessGrants: access.accessGrantService,
     credentials: workspaceProviderCredentialsService,
-    // Called through its own receiver, never detached from globalThis.
-    fetch: (url, init) => globalThis.fetch(url, init),
+    ...voiceVendors,
     appBaseUrl: env.APP_BASE_URL,
     auditService: infrastructure.auditService,
     metricsRegistry: infrastructure.metricsRegistry,

@@ -16,6 +16,8 @@ import {
   keepVoiceRuntimesInStepWithAgents,
   refreshEmbedConfigsOnVoiceReadinessChange,
 } from "../../src/app/composition/voiceChannel.js";
+import { createVoicePlatformAccounts } from "../../src/app/composition/voicePlatformAccounts.js";
+import { NoopVoicePlatformPolicy } from "../../src/shared/domain/voicePlatformPolicy.js";
 import { createDefaultVisitorGeoResolver } from "../../src/app/composition/visitorGeoResolver.js";
 import { buildStarterPackDraftService } from "../../src/app/composition/agentStarterPackComposition.js";
 import { StarterPackApplyService } from "../../src/modules/agentStarterPack/public.js";
@@ -1022,7 +1024,14 @@ const createInMemoryVoiceSessions = (): VoiceSessionStore & VoiceSessionStartReg
   const keyOf = (session: { workspaceId: string; agentId: string; vendor: string; sessionKey: string }) =>
     JSON.stringify([session.workspaceId, session.agentId, session.vendor, session.sessionKey]);
   const recordings = (): Array<{
-    recording: { workspaceId: string; conversationId: string | null; vendor: "elevenlabs"; region: VoiceSessionVendorAgent["region"]; vendorConversationId: string };
+    recording: {
+      workspaceId: string;
+      conversationId: string | null;
+      vendor: "elevenlabs";
+      account: VoiceSessionVendorAgent["account"];
+      region: VoiceSessionVendorAgent["region"];
+      vendorConversationId: string;
+    };
     visitorKey: string | null;
   }> =>
     [...started.entries()].flatMap(([key, start]) => start.vendorConversationId
@@ -1031,6 +1040,7 @@ const createInMemoryVoiceSessions = (): VoiceSessionStore & VoiceSessionStartReg
           workspaceId: start.session.workspaceId,
           conversationId: bound.get(key) ?? null,
           vendor: "elevenlabs" as const,
+          account: start.vendorAgent.account,
           region: start.vendorAgent.region,
           vendorConversationId: start.vendorConversationId,
         },
@@ -1078,7 +1088,9 @@ const createInMemoryVoiceSessions = (): VoiceSessionStore & VoiceSessionStartReg
       const recording = recordings()
         .map((candidate) => candidate.recording)
         .find((candidate) => candidate.workspaceId === workspaceId && candidate.conversationId === conversationId);
-      return recording ? { conversationId, vendor: recording.vendor, region: recording.region, vendorConversationId: recording.vendorConversationId } : null;
+      return recording
+        ? { conversationId, vendor: recording.vendor, account: recording.account, region: recording.region, vendorConversationId: recording.vendorConversationId }
+        : null;
     },
     lockRecordedVendors: async (scope) => [...new Set(
       recordings()
@@ -1835,6 +1847,13 @@ export const createTestDependencies = (overrides: {
   const voiceVendorFetch: typeof globalThis.fetch = overrides.voiceVendorFetch ?? (async () => {
     throw new TypeError("Voice vendor calls are disabled in tests");
   });
+  // No deployment voice key, as in a self-hosted install: every call runs on the workspace's own.
+  const voicePlatformAccounts = createVoicePlatformAccounts({
+    apiKeys: {},
+    locators: createVoiceRuntimeProvisioners(voiceVendorFetch),
+    policy: new NoopVoicePlatformPolicy(),
+    logger,
+  });
   // The in-memory app has no transactions and runs no background jobs, so no deletion in it hands
   // recordings to the erasure backlog: the backlog and the job queue refuse to be used.
   const noErasureBacklog = async (): Promise<never> => {
@@ -1858,6 +1877,7 @@ export const createTestDependencies = (overrides: {
     erasures: erasureBacklog,
     erasuresIn: () => erasureBacklog,
     credentials: workspaceProviderCredentialsService,
+    platform: voicePlatformAccounts,
     fetch: voiceVendorFetch,
     auditService,
     queue: { enqueue: noErasureBacklog, enqueueInTransaction: noErasureBacklog, wake: async () => undefined },
@@ -3255,6 +3275,7 @@ export const createTestDependencies = (overrides: {
     greetings: chatBootstrapService,
     sessionLanguages: voiceRuntimeProvisioners,
     credentials: workspaceProviderCredentialsService,
+    platform: voicePlatformAccounts,
     fetch: voiceVendorFetch,
     metricsRegistry,
     logger,
@@ -3276,6 +3297,7 @@ export const createTestDependencies = (overrides: {
     agentService,
     accessGrants: accessGrantService,
     credentials: workspaceProviderCredentialsService,
+    platform: voicePlatformAccounts,
     provisioners: voiceRuntimeProvisioners,
     appBaseUrl: env.APP_BASE_URL,
     auditService,

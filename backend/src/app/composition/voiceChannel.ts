@@ -40,6 +40,7 @@ import {
   type VoiceRuntimeConnectionAudit,
   type VoiceRuntimeConnectionLock,
   type VoiceRuntimeConnectionStore,
+  type VoicePlatformAccounts,
   type VoiceRuntimeProvisioner,
   type VoiceSessionLanguageSource,
   type VoiceVendorCredentialReader,
@@ -352,7 +353,8 @@ const createVoiceRecordingAudit = (auditService: Pick<AuditPort, "record"> & Gon
 
 /**
  * Voice recordings, kept by the vendor: the ElevenLabs recording source over `fetch`, the
- * workspace's vendor key from the workspace credential store, `voice_sessions` for where each
+ * workspace's vendor key from the workspace credential store or Radioso's own account (`platform`,
+ * from `wireVoiceVendors`) by the account each call ran on, `voice_sessions` for where each
  * recording lives (`VoiceSessionRepository` in production, the same store the session start
  * records into), and the audit service for each play and each deletion. A deletion hands its
  * recordings, and the key sealed by the credential store's own encryption, to the erasure backlog
@@ -368,6 +370,7 @@ export const createVoiceRecordingComposition = (deps: {
   /** The same backlog over another handle: a deletion's transaction, or a dead letter's. */
   erasuresIn: (db: Db) => VoiceRecordingErasureBacklog;
   credentials: VoiceVendorCredentialStore & CredentialSealing;
+  platform: Pick<VoicePlatformAccounts, "accountFor">;
   fetch: typeof globalThis.fetch;
   auditService: Pick<AuditPort, "record"> & GoneSubjectAudit;
   queue: Pick<BackgroundJobQueue, "enqueue" | "enqueueInTransaction" | "wake">;
@@ -391,6 +394,7 @@ export const createVoiceRecordingComposition = (deps: {
     backlog: deps.erasures,
     backlogIn: deps.erasuresIn,
     sealer,
+    platform: deps.platform,
     sources,
     audit,
     queue: deps.queue,
@@ -402,6 +406,7 @@ export const createVoiceRecordingComposition = (deps: {
     recordings: new VoiceRecordingService({
       recordings: deps.recordings,
       credentials,
+      platform: deps.platform,
       sources,
       audit,
       metrics: deps.metricsRegistry,
@@ -441,12 +446,14 @@ const VOICE_RECORDING_ERASURE_RECOVERY_INTERVAL_MS = 15 * 60 * 1_000;
 /**
  * One store for voice sessions: the turn's bindings, the starts the turn and the session start
  * share, and where each call's recording lives. Recordings stay with the vendor; the Inbox plays
- * them through the backend with the workspace's key, Ray reads whether one exists, and a deletion
- * hands them, with the key sealed, to the erasure backlog the background-job worker drains.
+ * them through the backend with the key of the account the call ran on, Ray reads whether one
+ * exists, and a deletion hands them, with the workspace's key sealed, to the erasure backlog the
+ * background-job worker drains.
  */
 export const wireVoiceRecordings = (deps: {
   database: PinnableDatabase;
   credentials: VoiceVendorCredentialStore & CredentialSealing;
+  platform: Pick<VoicePlatformAccounts, "accountFor">;
   fetch: typeof globalThis.fetch;
   auditService: Pick<AuditPort, "record"> & GoneSubjectAudit;
   queue: Pick<BackgroundJobQueue, "enqueue" | "enqueueInTransaction" | "wake">;
@@ -462,6 +469,7 @@ export const wireVoiceRecordings = (deps: {
     erasures: voiceRecordingErasures,
     erasuresIn: (db) => new VoiceRecordingErasureRepository(db),
     credentials: deps.credentials,
+    platform: deps.platform,
     fetch: deps.fetch,
     auditService: deps.auditService,
     queue: deps.queue,
@@ -509,9 +517,10 @@ export const createVoiceRuntimeProvisioners = (fetch: typeof globalThis.fetch): 
 
 /**
  * Starts voice sessions on the vendor agent each Radioso agent is bound to: the ElevenLabs session
- * starter over `fetch`, the workspace's vendor key from the workspace credential store, and a
- * registry of started sessions (`VoiceSessionRepository` in production). A vendor key is always the workspace's own; there is no
- * deployment fallback, so a workspace without one gets no session. On a vendor agent Radioso
+ * starter over `fetch`, the vendor key of the account the agent's vendor agent lives on (the
+ * workspace's own from the workspace credential store, or Radioso's from `platform`, whose policy
+ * also says whether a call on it may start), and a registry of started sessions
+ * (`VoiceSessionRepository` in production). On a vendor agent Radioso
  * maintains (the runtime connections, `VoiceRuntimeConnectionRepository` in production) the start
  * also hands the page the call's first message, with the agent's greeting from chat's
  * `AgentGreetingReader` (`ChatBootstrapService`), and the call's language, which each vendor's
@@ -529,6 +538,7 @@ export const createVoiceSessionStartComposition = (deps: {
   greetings: AgentGreetingReader;
   sessionLanguages: Readonly<Record<VoiceVendor, VoiceSessionLanguageSource>>;
   credentials: VoiceVendorCredentialStore;
+  platform: Pick<VoicePlatformAccounts, "accountFor" | "mayStartCall">;
   fetch: typeof globalThis.fetch;
   metricsRegistry: MetricsRegistry | null;
   logger: AppLogger;
@@ -537,6 +547,7 @@ export const createVoiceSessionStartComposition = (deps: {
     agents: voiceProfileSource(deps.agentRepository),
     publication: deps.publication,
     credentials: voiceVendorCredentialReader(deps.credentials),
+    platform: deps.platform,
     starters: { elevenlabs: createElevenLabsSessionStarter({ fetch: deps.fetch }) },
     starts: deps.starts,
     connections: deps.connections,
@@ -609,7 +620,8 @@ type AgentRuntimeProfileRepository = {
 
 /**
  * Connects agents' voice channels to vendor agents Radioso creates and maintains: each vendor's
- * provisioner (from `createVoiceRuntimeProvisioners`), the workspace's vendor key from the credential store, the connection
+ * provisioner (from `createVoiceRuntimeProvisioners`), the workspace's vendor key from the credential store or Radioso's
+ * own account (`platform`) for a workspace that stores none and whose plan includes it, the connection
  * records and their per-agent lock, the access grants for the REST credential each vendor agent carries, and the agent
  * service as the binding's writer, so a binding is an agent write like any other.
  */
@@ -621,6 +633,7 @@ export const createVoiceRuntimeConnectionComposition = (deps: {
   agentService: Pick<AgentService, "get" | "update">;
   accessGrants: VoiceRuntimeGrants;
   credentials: VoiceVendorCredentialStore;
+  platform: Pick<VoicePlatformAccounts, "accountFor" | "mayConnect">;
   provisioners: Readonly<Record<VoiceVendor, VoiceRuntimeProvisioner>>;
   /** `APP_BASE_URL`; unset, or its host unreachable from the public internet, nothing can be connected. */
   appBaseUrl: string | undefined;
@@ -640,6 +653,7 @@ export const createVoiceRuntimeConnectionComposition = (deps: {
     },
     connections: deps.connections,
     credentials: voiceVendorCredentialReader(deps.credentials),
+    platform: deps.platform,
     provisioners: deps.provisioners,
     channelCredentials: voiceRuntimeChannelCredentials(deps.accessGrants),
     binder: {
@@ -685,7 +699,10 @@ export const wireVoiceRuntimeConnections = (deps: {
   agentService: AgentService;
   accessGrants: VoiceRuntimeGrants;
   credentials: VoiceVendorCredentialStore;
+  platform: VoicePlatformAccounts;
   fetch: typeof globalThis.fetch;
+  /** Each vendor's provisioner, from `createVoiceRuntimeProvisioners`, the one `platform` locates its accounts with. */
+  provisioners: Readonly<Record<VoiceVendor, VoiceRuntimeProvisioner & VoiceSessionLanguageSource>>;
   /** `APP_BASE_URL`; unset, or its host unreachable from the public internet, nothing can be connected. */
   appBaseUrl: string | undefined;
   auditService: Pick<AuditPort, "record">;
@@ -693,7 +710,7 @@ export const wireVoiceRuntimeConnections = (deps: {
   logger: AppLogger;
 }) => {
   const voiceRuntimeConnectionStore = new VoiceRuntimeConnectionRepository(deps.database.kysely);
-  const provisioners = createVoiceRuntimeProvisioners(deps.fetch);
+  const { provisioners } = deps;
   const voiceSessionStarts = createVoiceSessionStartComposition({
     agentRepository: deps.agentRepository,
     publication: deps.publication,
@@ -702,6 +719,7 @@ export const wireVoiceRuntimeConnections = (deps: {
     greetings: deps.greetings,
     sessionLanguages: provisioners,
     credentials: deps.credentials,
+    platform: deps.platform,
     fetch: deps.fetch,
     metricsRegistry: deps.metricsRegistry,
     logger: deps.logger,
@@ -713,6 +731,7 @@ export const wireVoiceRuntimeConnections = (deps: {
     agentService: deps.agentService,
     accessGrants: deps.accessGrants,
     credentials: deps.credentials,
+    platform: deps.platform,
     provisioners,
     appBaseUrl: deps.appBaseUrl,
     auditService: deps.auditService,

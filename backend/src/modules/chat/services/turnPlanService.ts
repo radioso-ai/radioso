@@ -486,9 +486,10 @@ const rawTurnPlanSchema = z.object({
   // optional (required in the provider schema), and a missing or unusable value of any type is
   // dropped without failing the plan on any channel.
   responseLanguageTag: z.unknown().optional(),
-  // Required in the provider schema; optional here for the schema-less fallback contract, where a
-  // plan without it leaves the turn unclassified and answered as usual (#1963).
-  asksToWriteUserMessage: z.boolean().optional(),
+  // Required in the provider schema; read on its own here, like `responseLanguageTag`: a missing
+  // or non-boolean value leaves the turn unclassified and answered as usual, and never fails the
+  // plan (#1963).
+  asksToWriteUserMessage: z.unknown().optional(),
   routineRankings: z.array(z.object({
     routineId: z.string().min(1),
     // Required in the provider schema; optional here for the schema-less fallback contract, where
@@ -670,7 +671,7 @@ export const parseTurnPlan = (
     route: parsed.route,
     isIdentityQuestion: parsed.isIdentityQuestion,
     intentTopic: parsed.intentTopic,
-    asksToWriteUserMessage: parsed.asksToWriteUserMessage,
+    asksToWriteUserMessage: typeof parsed.asksToWriteUserMessage === "boolean" ? parsed.asksToWriteUserMessage : undefined,
   });
   const rewriteProposal = routing.route === "retrieval" && parsed.rewrite
     ? parseStructuredRewrite(JSON.stringify(parsed.rewrite))

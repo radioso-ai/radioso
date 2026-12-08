@@ -138,12 +138,14 @@ The planner writes its plan in schema order with no hidden reasoning, so the sch
 puts `intentTopic` and `isIdentityQuestion` before `route`: the plan says what the turn
 is about, and whether that is the agent, before it commits the route. On an agent
 called Acme Assistant, "Can Acme take actions?" then routes to retrieval.
-The plan also says whether the latest message asks the agent to write or word a
-message the visitor will send, or takes up an earlier offer to
-(`asksToWriteUserMessage`). It never moves the route. A retrieval turn that carries it
-gets the message-writing variant of the grounded answer prompt: the reply declines,
-points to a contact path the conversation or the documents already give, and offers
-nothing in its place.
+The plan also says whether the latest message asks the agent to write or word the
+visitor's own message to the organization, or takes up an earlier offer to
+(`asksToWriteUserMessage`); asking what such a message must include is a question for
+the documents, and stays unmarked. It never moves the route. A retrieval turn that
+carries it gets the message-writing variant of the grounded answer prompt: the reply
+declines, points to a contact path the conversation or the documents already give, and
+offers nothing in its place. A routine step's reply, and the lead-back to a parked
+routine, follow the routine instead.
 The direct reply to an identity question reads what the agent can do through
 `PreparedSession.agentCapabilities` (`chat/services/agentCapabilities.ts`), a handle
 the turn assembly sets where it selects the turn's skills and that reads nothing

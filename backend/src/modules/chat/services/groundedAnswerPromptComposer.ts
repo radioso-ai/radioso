@@ -32,12 +32,22 @@ interface GroundedAnswerSystemPromptInput {
   /** The visitor's message carries photos, so the prompt says how to answer about one. */
   photosAttached?: boolean;
   /**
-   * The turn asks the agent to write the visitor's own message (#1963): the answer renders the
-   * message-writing decline in place of the coverage response guidance and the envelope's decline
-   * examples, and offers no follow-up questions or other senses of the request.
+   * The planner's verdict that the turn asks the agent to write the visitor's own message (#1963).
+   * Unless a routine shapes the reply, the answer renders the message-writing decline in place of
+   * the coverage response guidance and the envelope's decline examples, and offers no follow-up
+   * questions or other senses of the request.
    */
-  declinesMessageWriting?: boolean;
+  asksToWriteUserMessage?: boolean;
 }
+
+/**
+ * A routine shapes this reply: a step's instruction is among its steering, or the answer leads
+ * back to the step a parked routine waits on. The routine governs that reply, and a contact
+ * routine asks for the very message the visitor wants passed on, so the message-writing decline
+ * stays out of it (#1963).
+ */
+const routineShapesReply = (turn: GroundedAnswerSystemPromptInput): boolean =>
+  turn.pendingRoutineStep !== undefined || (turn.steering ?? []).some((rule) => rule.source === "routine");
 
 /**
  * Role-separated prompt parts for one grounded-answer generation. The composer
@@ -106,7 +116,7 @@ const standingBlocks = (declinesMessageWriting: boolean): string[] => declinesMe
 export const composeGroundedAnswerSystemPrompt = (
   turn: GroundedAnswerSystemPromptInput,
 ): GroundedAnswerPromptResult => {
-  const declinesMessageWriting = turn.declinesMessageWriting === true;
+  const declinesMessageWriting = turn.asksToWriteUserMessage === true && !routineShapesReply(turn);
   // A message-writing decline offers nothing in its place, so no other sense of the request either.
   const input = declinesMessageWriting ? { ...turn, retrievalSenseOfferAlternatives: undefined } : turn;
   const suggestionsExpected =

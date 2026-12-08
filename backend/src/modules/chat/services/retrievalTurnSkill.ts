@@ -211,7 +211,7 @@ export class RetrievalAnswerComposer {
       retrievalSenseOfferAlternatives: session.retrievalSenseOfferAlternatives,
       presentHeadOffered,
       photosAttached: turnCarriesPhotos(session.userMessage),
-      declinesMessageWriting: session.turnFraming?.asksToWriteUserMessage === true,
+      asksToWriteUserMessage: session.turnFraming?.asksToWriteUserMessage === true,
     });
     if (session.directiveSteering) {
       // Whether the follow-up question generator's block went into the prompt at all.

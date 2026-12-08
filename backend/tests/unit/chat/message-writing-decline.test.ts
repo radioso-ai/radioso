@@ -92,8 +92,13 @@ describe("the planner's classification of a request to write the user's own mess
     expect(plan?.framing).not.toHaveProperty("asksToWriteUserMessage");
   });
 
-  it("rejects a plan whose answer is not a boolean, so the turn falls back whole", () => {
-    expect(parseTurnPlan(planJson({ asksToWriteUserMessage: "yes" }), noCandidates)).toBeNull();
+  it("keeps the plan and leaves the framing unclassified when the answer is not a boolean", () => {
+    for (const unusable of ["yes", null, 1]) {
+      const plan = parseTurnPlan(planJson({ asksToWriteUserMessage: unusable }), noCandidates);
+
+      expect(plan?.route).toBe("retrieval");
+      expect(plan?.framing).not.toHaveProperty("asksToWriteUserMessage");
+    }
   });
 
   it("keeps the framing unclassified on a staged route that returns no answer", () => {
@@ -122,7 +127,7 @@ const declineExamples = () => loadPromptTemplate("chat/answer-envelope-decline-e
 
 describe("the grounded answer prompt for a request to write the visitor's message", () => {
   it("renders the message-writing decline in place of the coverage response guidance and the envelope's decline examples", () => {
-    const { systemPrompt } = composeGroundedAnswerSystemPrompt({ ...groundedInput, declinesMessageWriting: true });
+    const { systemPrompt } = composeGroundedAnswerSystemPrompt({ ...groundedInput, asksToWriteUserMessage: true });
 
     expect(systemPrompt).toContain(declineSection());
     expect(systemPrompt).not.toContain(responseGuidance());
@@ -133,7 +138,7 @@ describe("the grounded answer prompt for a request to write the visitor's messag
   });
 
   it("offers nothing in its place: no follow-up questions and no other sense of the request", () => {
-    const declined = composeGroundedAnswerSystemPrompt({ ...groundedInput, declinesMessageWriting: true });
+    const declined = composeGroundedAnswerSystemPrompt({ ...groundedInput, asksToWriteUserMessage: true });
 
     expect(declined.suggestionsExpected).toBe(false);
     expect(declined.systemPrompt).not.toContain(loadPromptTemplate("chat/retrieval-sense-offer.md"));
@@ -145,12 +150,18 @@ describe("the grounded answer prompt for a request to write the visitor's messag
     expect(declineSection()).toContain("`out_of_scope`");
     expect(declineSection()).toMatch(/contact path/i);
     expect(declineSection()).not.toMatch(/I can help with/i);
+    // An out-of-scope decline is presented without citation anchors, so the section asks for none.
+    expect(declineSection()).not.toMatch(/Citations/);
+  });
+
+  it("leaves a routine's own questions standing: it overrides only offers about the message", () => {
+    expect(declineSection()).not.toMatch(/ask the visitor a question/i);
   });
 
   it("renders the standing guidance and the decline examples on every other grounded turn", () => {
     const standard = composeGroundedAnswerSystemPrompt(groundedInput);
 
-    expect(composeGroundedAnswerSystemPrompt({ ...groundedInput, declinesMessageWriting: false })).toEqual(standard);
+    expect(composeGroundedAnswerSystemPrompt({ ...groundedInput, asksToWriteUserMessage: false })).toEqual(standard);
     expect(standard.systemPrompt).toContain(responseGuidance());
     expect(standard.systemPrompt).toContain(`\n\n${declineExamples()}`);
     expect(standard.systemPrompt).not.toContain(declineSection());
@@ -248,5 +259,35 @@ describe("RetrievalAnswerComposer on a request to write the visitor's message", 
     expect(prompts[0]).toBe(prompts[1]);
     expect(prompts[0]).toContain(responseGuidance());
     expect(prompts[0]).not.toContain(declineSection());
+  });
+
+  // A contact routine asks the visitor for the message it will pass on ("just tell them I want to
+  // move to Wednesday"); the routine's step, or the lead-back to a parked one, governs that reply.
+  it("follows the routine on a turn a routine shapes, whatever the planner said", async () => {
+    const prompts: string[] = [];
+    const composer = recordingComposer(prompts);
+    const asked = { isIdentityQuestion: false, asksToWriteUserMessage: true };
+    const stepAction = "Ask what message they want to pass on to the team.";
+    const routineStep: PreparedSession = {
+      ...session(asked),
+      directiveSteering: { rules: [{ action: stepAction, source: "routine", lifespan: "response" }], matches: [], omissions: [] },
+    };
+    const parkedRoutine: PreparedSession = {
+      ...session(asked),
+      routineYield: {
+        sessionId: "conversation-1",
+        routineId: "contact-team",
+        pendingStep: { stepId: "ask_message", instruction: stepAction, missingSlotKeys: ["message"] },
+      },
+    };
+
+    await composer.composeAnswer(routineStep, "just tell them I want to move to Wednesday", "en", undefined);
+    await composer.composeAnswer(parkedRoutine, "just tell them I want to move to Wednesday", "en", undefined);
+
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) {
+      expect(prompt).not.toContain(declineSection());
+      expect(prompt).toContain(responseGuidance());
+    }
   });
 });

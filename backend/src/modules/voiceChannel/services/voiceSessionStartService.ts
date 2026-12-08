@@ -6,6 +6,8 @@ import type { MetricsRegistry } from "../../../shared/observability/metrics/metr
 import type { AgentPublicationReader, AgentVoiceSettings } from "../../agents/public.js";
 import {
   VoiceVendorRequestError,
+  isMaintainedRuntime,
+  readAccountKey,
   type VoiceCallReadiness,
   type VoiceCallReadinessGap,
   type VoiceGreetingSource,
@@ -18,7 +20,9 @@ import {
   type VoiceSessionStartPort,
   type VoiceSessionStartRegistry,
   type VoiceSessionStartResult,
+  type VoicePlatformAccounts,
   type VoiceSessionSurface,
+  type VoiceVendorAccount,
   type VoiceVendorCredentialReader,
   type VoiceVendorCredentialReading,
   type VoiceVendorSession,
@@ -36,7 +40,7 @@ import {
   type SessionLanguagePreparation,
 } from "./sessionLanguage.js";
 import { testChatSessionKey } from "../testChatSessionDomain.js";
-import { readSessionMaintenance } from "./sessionPreparation.js";
+import { readSessionMaintenance, sessionAccountOf } from "./sessionPreparation.js";
 import { chooseRecordingNotice, resolveVoiceLanguage } from "./voiceLines.js";
 
 /** What a session start needs from the agent's settings. */
@@ -48,12 +52,14 @@ interface VoiceRuntimeProfileSource {
   } | null>;
 }
 
-type VoiceSessionUnavailableOutcome = "agent_not_found" | "not_published" | "voice_off" | "no_runtime";
+/** `allowance_out`: the call would run on Radioso's vendor account, and the account's allowance cannot pay for it now. */
+type VoiceSessionUnavailableOutcome = "agent_not_found" | "not_published" | "voice_off" | "no_runtime" | "allowance_out";
 
 type VoiceSessionFailedOutcome =
   | "credential_missing"
   | "credential_unreadable"
   | "credential_read_failed"
+  | "allowance_read_failed"
   | "registration_failed"
   | "vendor_failed";
 
@@ -63,10 +69,16 @@ interface VoiceSessionStartServiceDependencies {
   agents: VoiceRuntimeProfileSource;
   /** Whether the agent has a published release: every turn runs on it, so an agent with none takes no calls. */
   publication: AgentPublicationReader;
+  /** The workspace's own vendor keys. */
   credentials: VoiceVendorCredentialReader;
+  /** Radioso's own vendor accounts, and whether a call on one may start for the workspace now. */
+  platform: Pick<VoicePlatformAccounts, "accountFor" | "mayStartCall">;
   starters: Readonly<Record<VoiceVendor, VoiceSessionStarter>>;
   starts: VoiceSessionStartRegistry;
-  /** Whether Radioso maintains the bound vendor agent, which alone lets a session set its first message and language. */
+  /**
+   * Whether Radioso maintains the bound vendor agent, which alone lets a session set its first
+   * message and language, and the vendor account it lives on.
+   */
   connections: Pick<VoiceRuntimeConnectionStore, "find">;
   /** The agent's greeting, which a call on a maintained vendor agent says first. */
   greetings: VoiceGreetingSource;
@@ -121,12 +133,15 @@ const sessionRuntimeOf = <Runtime>(agent: { published: boolean; voice: { enabled
 };
 
 /**
- * Starts a voice session for an agent on the vendor agent it is bound to, with the workspace's
- * own vendor key. It mints the Radioso session key the page hands the vendor and records it with
- * the visitor who asked, before the vendor call, so the session's first turn joins that visitor
- * and a start that cannot be recorded spends nothing at the vendor. Every failure reads the same
- * to the caller; the outcome label and the warn log say which it was, with ids only: never the key
- * or the vendor's URL.
+ * Starts a voice session for an agent on the vendor agent it is bound to, with the key of the
+ * vendor account that agent lives on: the workspace's own, or, for a connection on Radioso's own
+ * account, the deployment's, once the platform policy says the call may start (a call it would
+ * refuse answers as unavailable, before any vendor call). It mints the Radioso session key the page
+ * hands the vendor and records it, with the visitor who asked and the account the call runs on,
+ * before the vendor call, so the session's first turn joins that visitor, the call's meter charges
+ * the right account, and a start that cannot be recorded spends nothing at the vendor. Every
+ * failure reads the same to the caller; the outcome label and the warn log say which it was, with
+ * ids only: never the key or the vendor's URL.
  *
  * On a vendor agent Radioso maintains, the start also hands the page the call's first message: the
  * recording notice, then the agent's greeting in the session's language, read while the vendor
@@ -137,9 +152,9 @@ const sessionRuntimeOf = <Runtime>(agent: { published: boolean; voice: { enabled
  * start in the vendor agent's own language.
  *
  * It also says whether a page should offer sessions at all, by the same gate a start passes plus
- * the key's presence. An agent that has never been published takes no sessions: its first turn
- * would be refused, so a start gives the page no URL for a call that could say nothing. A stored
- * key that cannot be decrypted still counts as present: the start then fails as
+ * the presence of the account's key. An agent that has never been published takes no sessions: its
+ * first turn would be refused, so a start gives the page no URL for a call that could say nothing.
+ * A stored key that cannot be decrypted still counts as present: the start then fails as
  * `credential_unreadable`, which the operator can see and fix.
  */
 export class VoiceSessionStartService implements VoiceSessionStartPort, VoiceSessionAvailabilityPort {
@@ -150,10 +165,17 @@ export class VoiceSessionStartService implements VoiceSessionStartPort, VoiceSes
   }
 
   async readiness(input: VoiceReadinessSubject): Promise<VoiceCallReadiness> {
-    const published = await this.dependencies.publication.isPublished({ workspaceId: input.workspaceId, agentId: input.agentId });
+    const { workspaceId, agentId } = input;
+    const published = await this.dependencies.publication.isPublished({ workspaceId, agentId });
     const binding = sessionRuntimeOf({ published, voice: input.voice });
     if (binding.kind === "unavailable") return { ready: false, missing: READINESS_GAP_OF_OUTCOME[binding.outcome] };
-    const presence = await this.dependencies.credentials.presence({ workspaceId: input.workspaceId, vendor: binding.runtime.vendor });
+    const { vendor } = binding.runtime;
+    const connection = await this.dependencies.connections.find({ workspaceId, agentId });
+    // On Radioso's account the key is the deployment's: the vendor key is there while the deployment reaches the account.
+    if (connection && isMaintainedRuntime(binding.runtime, connection) && connection.account === "platform") {
+      return (await this.dependencies.platform.accountFor(vendor)) ? { ready: true, missing: null } : { ready: false, missing: "vendor_key" };
+    }
+    const presence = await this.dependencies.credentials.presence({ workspaceId, vendor });
     return presence === "stored" ? { ready: true, missing: null } : { ready: false, missing: READINESS_GAP_OF_PRESENCE[presence] };
   }
 
@@ -184,15 +206,31 @@ export class VoiceSessionStartService implements VoiceSessionStartPort, VoiceSes
     if (binding.kind === "unavailable") return this.unavailable(surface, binding.outcome);
     const { runtime } = binding;
     const { vendor } = runtime;
+    // Read before the key, since it names the account the key is for; it never rejects.
+    const maintenance = await readSessionMaintenance(this.dependencies.connections, { workspaceId, agentId, runtime });
+    const account = sessionAccountOf(maintenance);
     const failed = (outcome: VoiceSessionFailedOutcome, fields: Record<string, unknown> = {}): VoiceSessionStartResult => {
-      this.dependencies.logger.warn({ workspaceId, agentId, vendor, surface, outcome, ...fields }, "Voice session start failed");
-      this.record(vendor, surface, outcome);
+      this.dependencies.logger.warn({ workspaceId, agentId, vendor, account, surface, outcome, ...fields }, "Voice session start failed");
+      this.record({ vendor, account }, surface, outcome);
       return { kind: "failed" };
     };
 
+    if (account === "platform") {
+      let allowed: boolean;
+      try {
+        allowed = await this.dependencies.platform.mayStartCall({ workspaceId });
+      } catch (error) {
+        return failed("allowance_read_failed", { errorClass: errorClassOf(error) });
+      }
+      if (!allowed) {
+        this.dependencies.logger.info({ workspaceId, agentId, vendor, account, surface, outcome: "allowance_out" }, "Voice session refused: the allowance cannot pay for a call");
+        return this.unavailable(surface, "allowance_out", { vendor, account });
+      }
+    }
+
     let reading: VoiceVendorCredentialReading;
     try {
-      reading = await this.dependencies.credentials.read({ workspaceId, vendor });
+      reading = await readAccountKey(this.dependencies, { workspaceId, vendor, account });
     } catch (error) {
       return failed("credential_read_failed", { errorClass: errorClassOf(error) });
     }
@@ -206,28 +244,27 @@ export class VoiceSessionStartService implements VoiceSessionStartPort, VoiceSes
         session: { workspaceId, agentId, vendor, sessionKey },
         ...startedFor(input),
         expiresAt: new Date(clock() + VOICE_BEHAVIOR.sessionStartTtlMs),
-        vendorAgent: { agentId: runtime.agentId, region: runtime.region },
+        vendorAgent: { agentId: runtime.agentId, region: runtime.region, account },
       });
     } catch (error) {
       return failed("registration_failed", { errorClass: errorClassOf(error) });
     }
 
     const locale = resolveVoiceLanguage({ session: input.locale, agentDefault: profile.defaultLocale }).tag;
-    // Read while the vendor opens the session, the connection once for both; none of it rejects.
-    // A start the vendor refuses stops the language read, which nothing will wait for.
+    // Read while the vendor opens the session, with the connection read once for both; none of it
+    // rejects. A start the vendor refuses stops the language read, which nothing will wait for.
     const preparation = new AbortController();
-    const maintenance = readSessionMaintenance(this.dependencies.connections, { workspaceId, agentId, runtime });
     // A test opens with its own greeting, already read, rather than the published one.
     const testGreeting = input.test?.greeting ?? null;
     const greetings: VoiceGreetingSource = input.test ? { greetingFor: async () => testGreeting } : this.dependencies.greetings;
-    const preparingFirstMessage = maintenance.then((known) => prepareSessionFirstMessage(
+    const preparingFirstMessage = prepareSessionFirstMessage(
       { greetings, waitMs: this.preparationWaitMs, now: clock },
-      { maintenance: known, workspaceId, agentId, locale: input.locale ?? null },
-    ));
-    const preparingLanguage = maintenance.then((known) => prepareSessionLanguage(
+      { maintenance, workspaceId, agentId, locale: input.locale ?? null },
+    );
+    const preparingLanguage = prepareSessionLanguage(
       { languages: this.dependencies.sessionLanguages[vendor], waitMs: this.preparationWaitMs, now: clock },
-      { maintenance: known, runtime, credential: reading.credential, locale, signal: preparation.signal },
-    ));
+      { maintenance, runtime, credential: reading.credential, locale, signal: preparation.signal },
+    );
     let session: VoiceVendorSession;
     try {
       session = await this.dependencies.starters[vendor].startSession({
@@ -239,7 +276,7 @@ export class VoiceSessionStartService implements VoiceSessionStartPort, VoiceSes
       preparation.abort();
       return failed("vendor_failed", vendorErrorFields(error));
     }
-    this.record(vendor, surface, "started");
+    this.record({ vendor, account }, surface, "started");
     const recordingNotice = chooseRecordingNotice(profile.voice, { session: input.locale, agentDefault: profile.defaultLocale });
     const [firstMessagePreparation, languagePreparation] = await Promise.all([preparingFirstMessage, preparingLanguage]);
     this.observeGreeting({ workspaceId, agentId, vendor }, surface, firstMessagePreparation, recordingNotice !== null);
@@ -356,16 +393,27 @@ export class VoiceSessionStartService implements VoiceSessionStartPort, VoiceSes
     });
   }
 
-  private unavailable(surface: VoiceSessionSurface, outcome: VoiceSessionUnavailableOutcome): VoiceSessionStartResult {
-    this.record("none", surface, outcome);
+  private unavailable(
+    surface: VoiceSessionSurface,
+    outcome: VoiceSessionUnavailableOutcome,
+    on: { vendor: VoiceVendor; account: VoiceVendorAccount } | null = null,
+  ): VoiceSessionStartResult {
+    this.record(on ?? { vendor: "none", account: "none" }, surface, outcome);
     return { kind: "unavailable" };
   }
 
-  /** Labels are closed enums: the bound vendor, or `none` before one is known; the surface; the outcome. */
-  private record(vendor: VoiceVendor | "none", surface: VoiceSessionSurface, outcome: VoiceSessionStartOutcome): void {
+  /**
+   * Labels are closed enums: the bound vendor and the account the call runs on, each `none` before
+   * it is known; the surface; the outcome.
+   */
+  private record(
+    on: { vendor: VoiceVendor | "none"; account: VoiceVendorAccount | "none" },
+    surface: VoiceSessionSurface,
+    outcome: VoiceSessionStartOutcome,
+  ): void {
     this.dependencies.metrics?.incrementCounter("voice_session_start_total", {
-      help: "Voice session starts, by the agent's bound vendor, where the start came from and how it ended",
-      labels: { vendor, surface, outcome },
+      help: "Voice session starts, by the agent's bound vendor, the vendor account the call runs on, where the start came from and how it ended",
+      labels: { vendor: on.vendor, surface, outcome, account: on.account },
     });
   }
 }

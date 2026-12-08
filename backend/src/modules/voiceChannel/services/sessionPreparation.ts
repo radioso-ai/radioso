@@ -1,16 +1,24 @@
 import { errorClassOf } from "../../../shared/observability/errorClass.js";
-import { isMaintainedRuntime, type VoiceRuntimeBinding, type VoiceRuntimeConnectionStore } from "../domain.js";
+import { isMaintainedRuntime, type VoiceRuntimeBinding, type VoiceRuntimeConnectionStore, type VoiceVendorAccount } from "../domain.js";
 
 /**
- * Whether a session may set what its vendor agent lets it: the first message and the language.
- * `unmaintained`: the bound vendor agent is not one Radioso keeps, so the session sets neither (the
- * vendor closes a session that sets an override its agent does not allow). `unknown`: the
- * connection could not be read, which leaves the same answer.
+ * Whether a session may set what its vendor agent lets it: the first message and the language, and
+ * the vendor account a maintained vendor agent lives on. `unmaintained`: the bound vendor agent is
+ * not one Radioso keeps, so the session sets neither (the vendor closes a session that sets an
+ * override its agent does not allow). `unknown`: the connection could not be read, which leaves the
+ * same answer.
  */
 export type SessionMaintenance =
-  | { kind: "maintained" }
+  | { kind: "maintained"; account: VoiceVendorAccount }
   | { kind: "unmaintained" }
   | { kind: "unknown"; errorClass: string };
+
+/**
+ * The account a session runs on: a maintained vendor agent's, else the workspace's own, where a
+ * vendor agent bound by hand lives.
+ */
+export const sessionAccountOf = (maintenance: SessionMaintenance): VoiceVendorAccount =>
+  maintenance.kind === "maintained" ? maintenance.account : "workspace";
 
 /** Reads once whether Radioso maintains the session's bound vendor agent. Never rejects. */
 export const readSessionMaintenance = async (
@@ -19,7 +27,7 @@ export const readSessionMaintenance = async (
 ): Promise<SessionMaintenance> => {
   try {
     const connection = await connections.find({ workspaceId: input.workspaceId, agentId: input.agentId });
-    return isMaintainedRuntime(input.runtime, connection) ? { kind: "maintained" } : { kind: "unmaintained" };
+    return connection && isMaintainedRuntime(input.runtime, connection) ? { kind: "maintained", account: connection.account } : { kind: "unmaintained" };
   } catch (error) {
     return { kind: "unknown", errorClass: errorClassOf(error) };
   }

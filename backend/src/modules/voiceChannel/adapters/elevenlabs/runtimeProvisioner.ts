@@ -279,6 +279,13 @@ const ownedAgentSection = (stored: JsonRecord, prompt: JsonRecord, input: { spec
   },
 });
 
+/**
+ * The `conversation` section with the longest call the spec names, the rest as stored, sent whole;
+ * nothing when the spec names none, so the vendor's default or the account holder's choice stays.
+ */
+const conversationSectionOf = (stored: JsonRecord, maxCallSeconds: number | null): { conversation?: JsonRecord } =>
+  maxCallSeconds === null ? {} : { conversation: { ...stored, max_duration_seconds: maxCallSeconds } };
+
 /** Each request's own limit, its answer body included. */
 const withTimeout = (timeoutMs: number) => AbortSignal.timeout(timeoutMs);
 
@@ -292,7 +299,8 @@ const withTimeout = (timeoutMs: number) => AbortSignal.timeout(timeoutMs);
  * custom LLM and its secret, the Detect language tool, no backup model), `language_presets` (every
  * language the vendor offers but the one calls start in, so a mid-call switch can reach any
  * language an answer is written in), `turn` (no speculative turns: each one would be a real
- * Radioso turn) and `platform_settings.overrides` (the custom LLM extra body that carries the
+ * Radioso turn), `conversation` when the spec names a longest call (the vendor's
+ * `max_duration_seconds`, which ends the call) and `platform_settings.overrides` (the custom LLM extra body that carries the
  * session key, and the first message and language a session sets). The REST credential's secret
  * lives in a workspace secret the agent references; a secret stays while an agent references it,
  * so a rotation points the agent at the new one first and a release deletes the agent first.
@@ -412,6 +420,7 @@ export const createElevenLabsRuntimeProvisioner = (dependencies: {
             agent: ownedAgentSection({}, {}, { spec: input.spec, secretId, language }),
             language_presets: languagePresetsWithout(language),
             turn: { speculative_turn: false },
+            ...conversationSectionOf({}, input.spec.maxCallSeconds),
           },
           platform_settings: { overrides: ownedOverrides({}) },
         },
@@ -442,6 +451,7 @@ export const createElevenLabsRuntimeProvisioner = (dependencies: {
         agent: ownedAgentSection(input.stored.agent, input.stored.prompt, { spec: input.spec, secretId: input.secretId, language: input.language }),
         language_presets: languagePresetsWithout(input.language),
         turn: { ...recordOr(input.stored.conversationConfig.turn), speculative_turn: false },
+        ...conversationSectionOf(recordOr(input.stored.conversationConfig.conversation), input.spec.maxCallSeconds),
       },
       platform_settings: { overrides: ownedOverrides(recordOr(input.stored.platformSettings.overrides)) },
     },

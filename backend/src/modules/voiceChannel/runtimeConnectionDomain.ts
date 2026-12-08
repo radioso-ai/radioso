@@ -1,4 +1,4 @@
-import type { VoiceVendor, VoiceVendorRegion } from "../../shared/domain/voiceVendor.js";
+import type { VoiceVendor, VoiceVendorCredential as VoiceVendorAccount, VoiceVendorRegion } from "../../shared/domain/voiceVendor.js";
 
 import type { AgentVoiceSettings } from "../agents/public.js";
 
@@ -32,15 +32,19 @@ export const VOICE_RUNTIME_CONNECTION_STATES = ["not_connected", "connected", "c
 export type VoiceRuntimeConnectionState = (typeof VOICE_RUNTIME_CONNECTION_STATES)[number];
 
 /**
- * An agent's voice runtime as the Voice card shows it. `region` is the bound vendor account's.
- * `vendorKey` is the presence of the workspace's key for `vendor`. `connectAvailable` is false
- * when the deployment has no public origin a vendor can reach. `runtime` and `enabled` are the
+ * An agent's voice runtime as the Voice card shows it. `vendorAccount` is the vendor account its
+ * calls run on: the maintained vendor agent's, the workspace's own for a vendor agent bound by
+ * hand, and with nothing bound, the one turning voice on would connect (the workspace's own while it
+ * stores a key, else Radioso's when the workspace may use it). `region` is the bound vendor
+ * account's. `vendorKey` is the presence of the workspace's key for `vendor`. `connectAvailable` is
+ * false when the deployment has no public origin a vendor can reach. `runtime` and `enabled` are the
  * agent's binding and voice channel switch as stored, so a dashboard form can carry them on its
  * next save.
  */
 export interface VoiceRuntimeConnectionStatus {
   vendor: VoiceVendor;
   state: VoiceRuntimeConnectionState;
+  vendorAccount: VoiceVendorAccount;
   region: VoiceVendorRegion | null;
   vendorKey: VoiceVendorCredentialPresence;
   connectAvailable: boolean;

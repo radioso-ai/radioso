@@ -6,6 +6,7 @@ const connection = (channelCredential: VoiceRuntimeConnection["channelCredential
   workspaceId: "workspace-1",
   agentId: "agent-1",
   vendor: "elevenlabs",
+  account: "workspace",
   region: "us",
   vendorAgentId: "vendor-agent-1",
   channelCredential,

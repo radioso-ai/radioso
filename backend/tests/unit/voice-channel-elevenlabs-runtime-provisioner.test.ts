@@ -15,6 +15,7 @@ const spec = {
   displayName: "Front desk",
   completionsBaseUrl: "https://api.example.com/api/v1/agents/7f0c2a8e-5b1d-4c47-9a1e-0d6b2f7c9e41/voice/elevenlabs/v1",
   primaryLocale: "it-IT",
+  maxCallSeconds: null,
 };
 const US = "https://api.elevenlabs.io";
 const EU = "https://api.eu.residency.elevenlabs.io";
@@ -46,6 +47,7 @@ const storedAgent = (overrides: { secretId?: string | null; tags?: string[] } = 
     },
     language_presets: { de: { overrides: { agent: { first_message: "Hallo" } } } },
     turn: { turn_timeout: 7, speculative_turn: true },
+    conversation: { max_duration_seconds: 600, client_events: ["audio", "interruption"] },
     tts: { model_id: "eleven_v4_turbo", voice_id: "voice_1" },
     asr: { keywords: ["Radioso"] },
   },
@@ -81,6 +83,44 @@ const rejectionOf = async (promise: Promise<unknown>): Promise<VoiceVendorReques
 
 const probeUrl = (origin: string) => `${origin}/v1/convai/agents?page_size=1`;
 const everyProbe = /\/v1\/convai\/agents\?page_size=1$/;
+
+describe("ElevenLabs runtime provisioner: the longest call", () => {
+  const capped = { ...spec, maxCallSeconds: 1_800 };
+
+  it("creates an agent whose calls end at the spec's longest call", async () => {
+    const { calls, provisioner } = fakeElevenLabs([
+      ["POST", `${US}/v1/convai/secrets`, () => json(200, { type: "stored", secret_id: "sec_new", name: "radioso" })],
+      ["POST", `${US}/v1/convai/agents/create`, () => json(200, { agent_id: "agent_new" })],
+    ]);
+
+    await provisioner.ensureAgent({ region: "us", credential, spec: capped, vendorAgentId: null, bearer: "rk" });
+
+    expect((calls[1].body as { conversation_config: Record<string, unknown> }).conversation_config.conversation).toEqual({ max_duration_seconds: 1_800 });
+  });
+
+  it("sets the longest call on an agent again, sending back the rest of its conversation settings whole", async () => {
+    const { calls, provisioner } = fakeElevenLabs([
+      ["GET", `${US}/v1/convai/agents/agent_42`, () => json(200, storedAgent())],
+      ["PATCH", `${US}/v1/convai/agents/agent_42`, () => json(200, { agent_id: "agent_42" })],
+    ]);
+
+    await provisioner.ensureAgent({ region: "us", credential, spec: capped, vendorAgentId: "agent_42", bearer: null });
+
+    expect((calls[1].body as { conversation_config: Record<string, unknown> }).conversation_config.conversation)
+      .toEqual({ max_duration_seconds: 1_800, client_events: ["audio", "interruption"] });
+  });
+
+  it("leaves the conversation settings to the vendor and the account holder when the spec names no longest call", async () => {
+    const { calls, provisioner } = fakeElevenLabs([
+      ["POST", `${US}/v1/convai/secrets`, () => json(200, { type: "stored", secret_id: "sec_new", name: "radioso" })],
+      ["POST", `${US}/v1/convai/agents/create`, () => json(200, { agent_id: "agent_new" })],
+    ]);
+
+    await provisioner.ensureAgent({ region: "us", credential, spec, vendorAgentId: null, bearer: "rk" });
+
+    expect(Object.hasOwn((calls[1].body as { conversation_config: Record<string, unknown> }).conversation_config, "conversation")).toBe(false);
+  });
+});
 
 describe("ElevenLabs runtime provisioner: the account's region", () => {
   it("asks every region's host at once with the key in xi-api-key, follows no redirect, and names the one that answers 200", async () => {

@@ -55,6 +55,7 @@ describeIntegration("VoiceRuntimeConnectionRepository (Postgres)", () => {
       workspaceId,
       agentId,
       vendor: "elevenlabs" as const,
+      account: "workspace" as const,
       region: "eu" as const,
       vendorAgentId: "agent_first",
       channelCredential: { id: firstGrant, fingerprint: "radioso_first000" },
@@ -62,10 +63,11 @@ describeIntegration("VoiceRuntimeConnectionRepository (Postgres)", () => {
 
     await expect(repository.find({ workspaceId, agentId })).resolves.toBeNull();
     await repository.save(connection);
-    await repository.save({ ...connection, region: "us", vendorAgentId: "agent_second", channelCredential: { id: secondGrant, fingerprint: "radioso_second00" } });
+    await repository.save({ ...connection, account: "platform", region: "us", vendorAgentId: "agent_second", channelCredential: { id: secondGrant, fingerprint: "radioso_second00" } });
 
     await expect(repository.find({ workspaceId, agentId })).resolves.toEqual({
       ...connection,
+      account: "platform",
       region: "us",
       vendorAgentId: "agent_second",
       channelCredential: { id: secondGrant, fingerprint: "radioso_second00" },
@@ -74,7 +76,7 @@ describeIntegration("VoiceRuntimeConnectionRepository (Postgres)", () => {
 
   it("reads a connection only in its own workspace, and removes it there", async () => {
     const agentId = await insertAgent();
-    await repository.save({ workspaceId, agentId, vendor: "elevenlabs", region: "us", vendorAgentId: "agent_42", channelCredential: null });
+    await repository.save({ workspaceId, agentId, vendor: "elevenlabs", account: "workspace", region: "us", vendorAgentId: "agent_42", channelCredential: null });
 
     await expect(repository.find({ workspaceId: otherWorkspaceId, agentId })).resolves.toBeNull();
     await repository.remove({ workspaceId: otherWorkspaceId, agentId });
@@ -86,7 +88,7 @@ describeIntegration("VoiceRuntimeConnectionRepository (Postgres)", () => {
   it("forgets the credential when its grant row is deleted, and goes with its agent", async () => {
     const agentId = await insertAgent();
     const grantId = await insertGrant(agentId);
-    await repository.save({ workspaceId, agentId, vendor: "elevenlabs", region: "sg", vendorAgentId: "agent_42", channelCredential: { id: grantId, fingerprint: "radioso_test0000" } });
+    await repository.save({ workspaceId, agentId, vendor: "elevenlabs", account: "workspace", region: "sg", vendorAgentId: "agent_42", channelCredential: { id: grantId, fingerprint: "radioso_test0000" } });
 
     await database.query("DELETE FROM agent_access_grants WHERE id = $1", [grantId]);
     await expect(repository.find({ workspaceId, agentId })).resolves.toMatchObject({ channelCredential: null });

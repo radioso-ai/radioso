@@ -1,3 +1,4 @@
+import { describeErrorWithCause } from "../../../shared/infra/llm/failureCause.js";
 import type { ConversationQualityCase } from "./caseSchema.js";
 import type { ConversationQualityObservedOutput } from "./observedOutput.js";
 
@@ -36,7 +37,7 @@ export const observeCase = async (
   } catch (err) {
     return {
       retrievedChunks: [],
-      error: { message: err instanceof Error ? err.message : "Runner threw a non-Error value." },
+      error: { message: err instanceof Error ? describeErrorWithCause(err) : "Runner threw a non-Error value." },
     };
   }
 };

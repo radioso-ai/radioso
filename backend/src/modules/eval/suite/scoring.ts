@@ -24,15 +24,20 @@ export interface SuiteAssertionVerdict {
   assertion: SuiteAssertion;
   status: AssertionVerdictStatus;
   reason: string | null;
+  /**
+   * `turn` when the turn itself errored before any assertion ran, so `reason` is the turn's
+   * failure repeated across every assertion rather than a finding about that assertion.
+   */
+  origin?: "turn";
 }
 
-export interface SuiteScore {
+interface SuiteScore {
   status: EvalRunStatus;
   reason: string | null;
   verdicts: SuiteAssertionVerdict[];
 }
 
-export interface SuiteScoreContext {
+interface SuiteScoreContext {
   workspaceId: string;
   question: string;
   runId: string;
@@ -81,6 +86,7 @@ export const scoreObservedOutput = async (
         assertion,
         status: "error" as const,
         reason: output.error!.message,
+        origin: "turn" as const,
       })),
     };
   }

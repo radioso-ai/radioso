@@ -1462,13 +1462,13 @@ export function AgentRevisionTestChat({
             Compare versions
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem onSelect={() => setEvalsOpen(true)}>
+        <DropdownMenuItem onSelectAfterClose={() => setEvalsOpen(true)}>
           Evals
         </DropdownMenuItem>
         {selectedVariables && (selectedVariables.length > 0 || excludedVariables.length > 0) ? (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => setContextOpen(true)}>
+            <DropdownMenuItem onSelectAfterClose={() => setContextOpen(true)}>
               Test context
             </DropdownMenuItem>
           </>

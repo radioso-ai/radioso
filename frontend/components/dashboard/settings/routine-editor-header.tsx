@@ -147,7 +147,7 @@ function RoutineEditorHeaderActions({
           <DropdownMenuContent align="end" className="w-48">
             {showActions && onOpenMap ? (
               <>
-                <DropdownMenuItem onSelect={onOpenMap}>
+                <DropdownMenuItem onSelectAfterClose={onOpenMap}>
                   <Waypoints className="mr-2 h-4 w-4" />
                   Map
                 </DropdownMenuItem>
@@ -155,7 +155,7 @@ function RoutineEditorHeaderActions({
               </>
             ) : null}
             {showActions ? (
-              <DropdownMenuItem disabled={isSaving || isDrafting} onSelect={onOpenDraftAssist}>
+              <DropdownMenuItem disabled={isSaving || isDrafting} onSelectAfterClose={onOpenDraftAssist}>
                 <WandSparkles className="mr-2 h-4 w-4" />
                 Draft from procedure
               </DropdownMenuItem>
@@ -165,7 +165,7 @@ function RoutineEditorHeaderActions({
                 {showActions ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuItem
                   disabled={isSaving}
-                  onSelect={onDelete}
+                  onSelectAfterClose={onDelete}
                   className="text-destructive focus:text-destructive"
                 >
                   <Trash2 className="mr-2 h-4 w-4" />

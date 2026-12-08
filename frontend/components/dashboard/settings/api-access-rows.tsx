@@ -114,7 +114,7 @@ function RowActions({
           <DropdownMenuItem
             key={entry.id}
             variant={entry.destructive ? 'destructive' : 'default'}
-            onSelect={entry.onSelect}
+            onSelectAfterClose={entry.onSelect}
           >
             <entry.icon className="mr-2 h-4 w-4" />
             {entry.label}

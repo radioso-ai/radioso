@@ -32,6 +32,8 @@ interface Setup {
   /** The workspace key's account region, as the vendor locates it. */
   workspaceRegion?: "us" | "eu";
   locateError?: Error;
+  /** The platform policy cannot be read. */
+  policyError?: Error;
 }
 
 const serviceWith = (setup: Setup = {}) => {
@@ -58,7 +60,10 @@ const serviceWith = (setup: Setup = {}) => {
   const platform = {
     accountFor: vi.fn<VoicePlatformAccounts["accountFor"]>(async () =>
       setup.platformRegion ? { credential: { apiKey: PLATFORM_KEY }, region: setup.platformRegion } : null),
-    mayConnect: vi.fn<VoicePlatformAccounts["mayConnect"]>(async () => setup.platformAllowed ?? false),
+    mayConnect: vi.fn<VoicePlatformAccounts["mayConnect"]>(async () => {
+      if (setup.policyError) throw setup.policyError;
+      return setup.platformAllowed ?? false;
+    }),
     mayStartCall: vi.fn<VoicePlatformAccounts["mayStartCall"]>(async () => true),
   };
   const workspaceKey = setup.workspaceKey ?? { kind: "missing" };
@@ -165,10 +170,13 @@ describe("voice runtime connection: which vendor account Connect uses", () => {
     expect(calls).toEqual([]);
   });
 
-  it("asks for the workspace's key when the deployment holds no account of Radioso's", async () => {
-    const { service } = serviceWith({ platformRegion: null, platformAllowed: true });
+  it("names the vendor's failure, not a key to store, when the workspace may use Radioso's account but the deployment cannot reach it", async () => {
+    const { service, metrics } = serviceWith({ platformRegion: null, platformAllowed: true });
 
-    expect(await failureOf(service.connect({ ...agent, actor }))).toBe("vendor_key_missing");
+    expect(await failureOf(service.connect({ ...agent, actor }))).toBe("vendor_failed");
+    expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_runtime_connection_total", expect.objectContaining({
+      labels: { vendor: "elevenlabs", operation: "connect", outcome: "vendor_failed", account: "platform" },
+    }));
   });
 
   it("asks for the key again when the stored one cannot be decrypted, rather than moving to Radioso's account", async () => {
@@ -209,6 +217,7 @@ describe("voice runtime connection: a connection keeps its account", () => {
     const { service, calls, connectionNow } = serviceWith({
       workspaceKey: { kind: "present", credential: { apiKey: WORKSPACE_KEY } },
       platformRegion: "us",
+      platformAllowed: true,
       connection,
       runtime: boundTo(connection),
     });
@@ -233,6 +242,7 @@ describe("voice runtime connection: a connection keeps its account", () => {
     const { service, calls } = serviceWith({
       workspaceKey: { kind: "present", credential: { apiKey: WORKSPACE_KEY } },
       platformRegion: "us",
+      platformAllowed: true,
       connection,
       runtime: boundTo(connection),
     });
@@ -245,9 +255,25 @@ describe("voice runtime connection: a connection keeps its account", () => {
 
   it("does not turn voice on for a connection on Radioso's account once the deployment no longer reaches it", async () => {
     const connection = platformConnection();
-    const { service } = serviceWith({ platformRegion: null, connection, runtime: boundTo(connection) });
+    const { service } = serviceWith({ platformRegion: null, platformAllowed: true, connection, runtime: boundTo(connection) });
 
     expect(await failureOf(service.switchChannel({ ...agent, actor, enabled: true }))).toBe("vendor_failed");
+  });
+
+  it("neither repairs nor turns on a connection on Radioso's account once the plan no longer includes voice on it", async () => {
+    const connection = platformConnection();
+    const { service, calls, connectionNow } = serviceWith({
+      workspaceKey: { kind: "present", credential: { apiKey: WORKSPACE_KEY } },
+      platformRegion: "us",
+      platformAllowed: false,
+      connection,
+      runtime: boundTo(connection),
+    });
+
+    expect(await failureOf(service.connect({ ...agent, actor }))).toBe("vendor_failed");
+    expect(await failureOf(service.switchChannel({ ...agent, actor, enabled: true }))).toBe("vendor_failed");
+    expect(calls).toEqual([]);
+    expect(connectionNow()).toEqual(connection);
   });
 
   it("moves to the workspace's own account when the operator disconnects and turns voice on again", async () => {
@@ -319,5 +345,31 @@ describe("voice runtime connection: the account the Voice card shows", () => {
     await expect(withKey.service.status(agent)).resolves.toMatchObject({ state: "not_connected", vendorAccount: "workspace" });
     await expect(withoutKey.service.status(agent)).resolves.toMatchObject({ state: "not_connected", vendorAccount: "platform" });
     await expect(notAllowed.service.status(agent)).resolves.toMatchObject({ state: "not_connected", vendorAccount: "workspace" });
+  });
+
+  it("names the workspace's account, with a warning, when the platform policy cannot be read", async () => {
+    const { service, logger } = serviceWith({ platformRegion: "us", policyError: new TypeError("policy store down") });
+
+    await expect(service.status(agent)).resolves.toMatchObject({ state: "not_connected", vendorAccount: "workspace" });
+    expect(logger.warn).toHaveBeenCalledWith(
+      { workspaceId, vendor: "elevenlabs", errorClass: "TypeError" },
+      "Voice account turning voice on would connect could not be read; showing the workspace's",
+    );
+  });
+
+  it("keeps a committed Disconnect and switch-off as they ended when the platform policy cannot be read afterwards", async () => {
+    const connection = platformConnection();
+    const disconnecting = serviceWith({ platformRegion: "us", policyError: new TypeError("policy store down"), connection, runtime: boundTo(connection), enabled: true });
+    const switching = serviceWith({ platformRegion: "us", policyError: new TypeError("policy store down"), runtime: null });
+
+    await expect(disconnecting.service.disconnect({ ...agent, actor })).resolves.toMatchObject({ vendorAgentLeft: false, vendorAccount: "workspace" });
+    await expect(switching.service.switchChannel({ ...agent, actor, enabled: false })).resolves.toMatchObject({ enabled: false });
+
+    expect(disconnecting.metrics.incrementCounter.mock.calls.map(([, counter]) => counter.labels)).toEqual([
+      { vendor: "elevenlabs", operation: "disconnect", outcome: "released", account: "platform" },
+    ]);
+    expect(switching.metrics.incrementCounter.mock.calls.map(([, counter]) => counter.labels)).toEqual([
+      { vendor: "elevenlabs", operation: "channel_off", outcome: "switched", account: "none" },
+    ]);
   });
 });

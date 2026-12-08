@@ -184,9 +184,8 @@ export class VoiceRuntimeConnectionService implements VoiceRuntimeConnectionPort
       const held = await this.dependencies.lock.run(input, () => this.switchHoldingLock(input, attempt));
       if (!held.ran) throw new VoiceRuntimeConnectionError("connection_busy");
       const { workspaceId, agentId } = input;
-      const account = held.value.vendorAccount;
-      this.dependencies.logger.info({ workspaceId, agentId, vendor: attempt.vendor, account, operation, outcome: "switched" }, "Voice channel switched");
-      this.record({ vendor: attempt.vendor, account }, operation, "switched");
+      this.dependencies.logger.info({ workspaceId, agentId, vendor: attempt.vendor, account: attempt.account ?? "none", operation, outcome: "switched" }, "Voice channel switched");
+      this.record(attempt, operation, "switched");
       return held.value;
     } catch (error) {
       throw this.failed(operation, input, attempt, error);
@@ -196,7 +195,9 @@ export class VoiceRuntimeConnectionService implements VoiceRuntimeConnectionPort
   /**
    * The switch's own work, run while the agent's lock is held: Connect's when voice goes on with
    * nothing bound. Voice goes on for a bound runtime only once the vendor accepts the key of the
-   * account the runtime lives on, so the switch never reads on while every call would fail on the key.
+   * account the runtime lives on, and on Radioso's account only while the plan includes voice on it,
+   * so the switch never reads on while every call would fail. `attempt.account` is the account the
+   * bound runtime lives on, `none` with nothing bound.
    */
   private async switchHoldingLock(
     input: AgentRef & { actor: VoiceRuntimeConnectionActor; enabled: boolean },
@@ -207,12 +208,14 @@ export class VoiceRuntimeConnectionService implements VoiceRuntimeConnectionPort
     const vendor = profile.runtime?.vendor ?? CONNECT_VENDOR;
     attempt.vendor = vendor;
     const { workspaceId, agentId, enabled } = input;
-    if (enabled && profile.runtime) {
+    if (profile.runtime) {
       const connection = await this.dependencies.connections.find(input);
       // A vendor agent bound by hand lives on the workspace's own account.
-      const account = isMaintainedRuntime(profile.runtime, connection) && connection ? connection.account : "workspace";
-      attempt.account = account;
-      const credential = await this.requireKey(workspaceId, vendor, account);
+      attempt.account = isMaintainedRuntime(profile.runtime, connection) && connection ? connection.account : "workspace";
+    }
+    if (enabled && attempt.account) {
+      if (attempt.account === "platform") await this.requirePlatformAllowed(workspaceId);
+      const credential = await this.requireKey(workspaceId, vendor, attempt.account);
       await this.dependencies.provisioners[vendor].locateAccount({ credential });
     }
     await this.dependencies.binder.bind({ workspaceId, agentId, runtime: profile.runtime, enabled });
@@ -300,32 +303,40 @@ export class VoiceRuntimeConnectionService implements VoiceRuntimeConnectionPort
 
   /**
    * The account Connect works on, its key and its region. A connection already recorded keeps its
-   * account. A new one goes on the workspace's own account while it stores a key (one it cannot
-   * decrypt included: the operator enters it again), else on Radioso's when the workspace may use
-   * it, else asks for the workspace's key. The workspace's key's region is the vendor's answer;
-   * Radioso's account's is known already.
+   * account, and one on Radioso's is repaired only while the workspace's plan includes voice on it.
+   * A new one goes on the workspace's own account while it stores a key (one it cannot decrypt
+   * included: the operator enters it again), else on Radioso's when the workspace may use it, else
+   * asks for the workspace's key. On Radioso's account the deployment must reach it: no key there is
+   * the operator's to store, so an account it cannot reach is the vendor's failure. The workspace's
+   * key's region is the vendor's answer; Radioso's account's is known already.
    */
   private async connectAccount(workspaceId: string, vendor: VoiceVendor, previous: VoiceRuntimeConnection | null, attempt: Attempt): Promise<ConnectAccount> {
     const located = async (account: VoiceVendorAccount, credential: VoiceVendorCredential): Promise<ConnectAccount> =>
       ({ account, credential, ...await this.dependencies.provisioners[vendor].locateAccount({ credential }) });
-    if (previous?.account === "platform") {
+    const onPlatform = async (): Promise<ConnectAccount> => {
       attempt.account = "platform";
       const platform = await this.dependencies.platform.accountFor(vendor);
       if (!platform) throw new VoiceRuntimeConnectionError("vendor_failed");
       return { account: "platform", ...platform };
+    };
+    if (previous?.account === "platform") {
+      attempt.account = "platform";
+      await this.requirePlatformAllowed(workspaceId);
+      return onPlatform();
     }
     attempt.account = "workspace";
     const reading = await this.dependencies.credentials.read({ workspaceId, vendor });
     if (reading.kind === "present") return located("workspace", reading.credential);
     if (reading.kind === "missing" && !previous) {
-      const platform = await this.platformToConnect(workspaceId, vendor);
-      if (platform) {
-        attempt.account = "platform";
-        return { account: "platform", ...platform };
-      }
+      if (await this.dependencies.platform.mayConnect({ workspaceId })) return onPlatform();
       attempt.account = null;
     }
     throw new VoiceRuntimeConnectionError(keyFailureOf(reading, "workspace"));
+  }
+
+  /** A connection on Radioso's account is set up or turned on only while the workspace's plan includes voice on it. */
+  private async requirePlatformAllowed(workspaceId: string): Promise<void> {
+    if (!await this.dependencies.platform.mayConnect({ workspaceId })) throw new VoiceRuntimeConnectionError("vendor_failed");
   }
 
   /** Radioso's account, when the deployment reaches it and the workspace may connect to it. */
@@ -695,6 +706,8 @@ export class VoiceRuntimeConnectionService implements VoiceRuntimeConnectionPort
    * The account the agent's calls run on, for the Voice card: the maintained connection's, the
    * workspace's own for a vendor agent bound by hand, and with nothing bound, the one Connect would
    * choose now. A connection recorded with its binding cleared keeps its account, as Connect does.
+   * The status follows Connect, Disconnect and the switch once their work is committed, so a policy
+   * or account that cannot be read names the workspace's account, with a warning, and fails nothing.
    */
   private async vendorAccountOf(input: {
     workspaceId: string;
@@ -707,7 +720,15 @@ export class VoiceRuntimeConnectionService implements VoiceRuntimeConnectionPort
     if (state === "connected_externally") return "workspace";
     if (connection?.vendor === input.vendor) return connection.account;
     if (input.vendorKey !== "missing") return "workspace";
-    return (await this.platformToConnect(input.workspaceId, input.vendor)) ? "platform" : "workspace";
+    try {
+      return (await this.platformToConnect(input.workspaceId, input.vendor)) ? "platform" : "workspace";
+    } catch (error) {
+      this.dependencies.logger.warn(
+        { workspaceId: input.workspaceId, vendor: input.vendor, errorClass: errorClassOf(error) },
+        "Voice account turning voice on would connect could not be read; showing the workspace's",
+      );
+      return "workspace";
+    }
   }
 
   /**

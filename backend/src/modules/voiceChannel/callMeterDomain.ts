@@ -1,5 +1,5 @@
 import type { AnswerUsageKind } from "../../shared/domain/usageLimitPolicy.js";
-import type { VoiceVendorCredential } from "../../shared/domain/voiceVendor.js";
+import type { VoiceVendorAccount } from "../../shared/domain/voiceVendor.js";
 
 import type { VoiceSessionRef } from "./domain.js";
 
@@ -18,7 +18,7 @@ import type { VoiceSessionRef } from "./domain.js";
  */
 export interface VoiceCallCharge {
   seconds: number;
-  vendorCredential: VoiceVendorCredential;
+  vendorCredential: VoiceVendorAccount;
   answerUsage?: Extract<AnswerUsageKind, "voice_call_turn">;
 }
 
@@ -45,5 +45,5 @@ export interface VoiceCallMeterStore {
     session: VoiceSessionRef;
     at: Date;
     maxChargeSeconds: number;
-  }): Promise<{ seconds: number; vendorCredential: VoiceVendorCredential }>;
+  }): Promise<{ seconds: number; vendorCredential: VoiceVendorAccount }>;
 }

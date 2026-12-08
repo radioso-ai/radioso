@@ -1,4 +1,4 @@
-import { isVoiceVendor, isVoiceVendorCredential, isVoiceVendorRegion } from "../../../shared/domain/voiceVendor.js";
+import { isVoiceVendor, isVoiceVendorAccount, isVoiceVendorRegion } from "../../../shared/domain/voiceVendor.js";
 import { currentTimestamp } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
 import type { VoiceRuntimeConnection, VoiceRuntimeConnectionStore } from "../domain.js";
@@ -18,7 +18,7 @@ export class VoiceRuntimeConnectionRepository implements VoiceRuntimeConnectionS
       .where("agent_id", "=", agent.agentId)
       .where("workspace_id", "=", agent.workspaceId)
       .executeTakeFirst();
-    if (!row || !isVoiceVendor(row.vendor) || !isVoiceVendorCredential(row.vendor_credential) || !isVoiceVendorRegion(row.region)) return null;
+    if (!row || !isVoiceVendor(row.vendor) || !isVoiceVendorAccount(row.vendor_credential) || !isVoiceVendorRegion(row.region)) return null;
     return {
       workspaceId: agent.workspaceId,
       agentId: agent.agentId,

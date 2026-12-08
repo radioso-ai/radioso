@@ -1,6 +1,6 @@
 import { VOICE_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { isUsageLimitExceededError, type UsageLimitPolicy } from "../../../shared/domain/usageLimitPolicy.js";
-import type { VoiceVendorCredential } from "../../../shared/domain/voiceVendor.js";
+import type { VoiceVendorAccount } from "../../../shared/domain/voiceVendor.js";
 import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { VoiceCallCharge, VoiceCallMeterPort, VoiceCallMeterStore, VoiceSessionRef } from "../domain.js";
@@ -36,7 +36,7 @@ interface VoiceCallMeterDependencies {
 
 /** One turn's charge as it goes: the call's credential, once its meter has named it. */
 interface ChargeAttempt {
-  vendorCredential: VoiceVendorCredential | "unknown";
+  vendorCredential: VoiceVendorAccount | "unknown";
 }
 
 /**
@@ -109,7 +109,7 @@ export class VoiceCallMeter implements VoiceCallMeterPort {
   private failed(
     session: VoiceSessionRef,
     stage: VoiceCallMeterFailureStage,
-    vendorCredential: VoiceVendorCredential | "unknown",
+    vendorCredential: VoiceVendorAccount | "unknown",
     error: unknown,
     extra: { meteredSeconds?: number } = {},
   ): void {

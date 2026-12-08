@@ -1,4 +1,4 @@
-import type { VoiceVendor, VoiceVendorCredential as VoiceVendorAccount, VoiceVendorRegion } from "../../shared/domain/voiceVendor.js";
+import type { VoiceVendor, VoiceVendorAccount, VoiceVendorRegion } from "../../shared/domain/voiceVendor.js";
 
 import type { AgentVoiceSettings } from "../agents/public.js";
 

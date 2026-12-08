@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 
-import { isVoiceVendor, isVoiceVendorRegion, type VoiceVendorCredential as VoiceVendorAccount } from "../../../shared/domain/voiceVendor.js";
+import { isVoiceVendor, isVoiceVendorRegion, type VoiceVendorAccount } from "../../../shared/domain/voiceVendor.js";
 import { decodeCursorWithKeys, encodeCursor } from "../../../shared/domain/cursorPagination.js";
 import { currentTimestamp } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";

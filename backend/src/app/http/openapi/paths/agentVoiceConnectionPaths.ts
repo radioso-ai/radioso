@@ -3,7 +3,7 @@ import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 
 import { agentVoiceSettingsSchema } from "../../../../modules/agents/public.js";
 import { VOICE_RUNTIME_CONNECTION_STATES } from "../../../../modules/voiceChannel/public.js";
-import { VOICE_VENDOR_CREDENTIALS, VOICE_VENDOR_REGIONS, VOICE_VENDORS } from "../../../../shared/domain/voiceVendor.js";
+import { VOICE_VENDOR_ACCOUNTS, VOICE_VENDOR_REGIONS, VOICE_VENDORS } from "../../../../shared/domain/voiceVendor.js";
 import type { OpenApiSchemas, OpenApiSecurity } from "../openApiRegistry.js";
 
 /**
@@ -21,7 +21,7 @@ export const registerAgentVoiceConnectionPaths = (
       description: "`not_connected`: no runtime is bound. `connected`: the runtime is a vendor agent Radioso created and maintains. "
         + "`connected_externally`: the runtime names a vendor agent set up outside Radioso.",
     }),
-    vendorAccount: z.enum(VOICE_VENDOR_CREDENTIALS).openapi({
+    vendorAccount: z.enum(VOICE_VENDOR_ACCOUNTS).openapi({
       description: "The vendor account calls run on: `workspace`, the workspace's own, reached with its stored key; `platform`, Radioso's own account, "
         + "for a workspace whose plan includes voice and that stores no key. A connected agent stays on the account it was connected on; "
         + "for an agent not connected, the account Connect would choose.",

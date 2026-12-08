@@ -1,4 +1,4 @@
-import type { VoiceVendorCredential } from "./voiceVendor.js";
+import type { VoiceVendorAccount } from "./voiceVendor.js";
 
 export interface UsageLimitReservation {
   commit(): Promise<void>;
@@ -64,7 +64,7 @@ export interface VoiceTimeRecordInput {
   workspaceId: string;
   /** Call time since the call was last charged, in whole seconds. */
   seconds: number;
-  vendorCredential: VoiceVendorCredential;
+  vendorCredential: VoiceVendorAccount;
 }
 
 export interface UsageLimitPolicy {

@@ -1,4 +1,4 @@
-import { isVoiceVendor, isVoiceVendorCredential, isVoiceVendorRegion, type VoiceVendor } from "../../../shared/domain/voiceVendor.js";
+import { isVoiceVendor, isVoiceVendorAccount, isVoiceVendorRegion, type VoiceVendor } from "../../../shared/domain/voiceVendor.js";
 import { currentTimestamp, isUniqueViolation } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
 import type {
@@ -27,7 +27,7 @@ interface RecordingRow {
 
 /** A row that names a recording a vendor adapter can reach on a known account; anything else names none. */
 const locationOf = (row: RecordingRow): VoiceRecordingLocation | null =>
-  row.vendor_conversation_id && isVoiceVendor(row.vendor) && isVoiceVendorCredential(row.vendor_credential)
+  row.vendor_conversation_id && isVoiceVendor(row.vendor) && isVoiceVendorAccount(row.vendor_credential)
   && row.vendor_region && isVoiceVendorRegion(row.vendor_region)
     ? { vendor: row.vendor, account: row.vendor_credential, region: row.vendor_region, vendorConversationId: row.vendor_conversation_id }
     : null;
@@ -157,7 +157,7 @@ export class VoiceSessionRepository implements VoiceSessionStartRegistry, VoiceS
       .where("vendor_conversation_id", "is", null)
       .executeTakeFirst();
     if (!row?.vendor_agent_id || !row.vendor_region || !isVoiceVendor(row.vendor) || !isVoiceVendorRegion(row.vendor_region)) return null;
-    if (!isVoiceVendorCredential(row.vendor_credential)) return null;
+    if (!isVoiceVendorAccount(row.vendor_credential)) return null;
     return { vendor: row.vendor, vendorAgent: { agentId: row.vendor_agent_id, region: row.vendor_region, account: row.vendor_credential } };
   }
 

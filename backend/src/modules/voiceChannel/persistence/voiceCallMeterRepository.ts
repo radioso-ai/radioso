@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 
 import { VOICE_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
-import { isVoiceVendorCredential } from "../../../shared/domain/voiceVendor.js";
+import { isVoiceVendorAccount } from "../../../shared/domain/voiceVendor.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
 import type { VoiceCallMeterStore } from "../callMeterDomain.js";
 
@@ -95,7 +95,7 @@ export class VoiceCallMeterRepository implements VoiceCallMeterStore {
       WHERE m.workspace_id = ${session.workspaceId}
       RETURNING last_charged_seconds, vendor_credential`.execute(this.db);
     const row = result.rows[0];
-    if (!row || !isVoiceVendorCredential(row.vendor_credential)) {
+    if (!row || !isVoiceVendorAccount(row.vendor_credential)) {
       throw new Error("Voice call meter row is missing after its advance");
     }
     return { seconds: row.last_charged_seconds, vendorCredential: row.vendor_credential };

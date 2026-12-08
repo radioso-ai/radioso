@@ -8,6 +8,7 @@ import {
 } from "../../agents/public.js";
 import { builtInAnswerDirectiveViews, type BuiltInDirectiveView } from "../../directives/public.js";
 import { exactContentItemSchema, type ExactContentItem } from "../../../shared/domain/exactContent.js";
+import type { VoiceVendorAccount } from "../../../shared/domain/voiceVendor.js";
 import type {
   CopilotMcpProposalRecoveryPort,
   CopilotToolDescriptor,
@@ -87,7 +88,7 @@ export interface CopilotAgentConfigurationPort extends CopilotAgentLookupPort {
 /** The vendor account an agent's calls run on, as its voice connection records it; read-only. */
 export interface CopilotVoiceAccountPort {
   /** Null when Radioso maintains no vendor agent for the agent. */
-  vendorAccountOf(agent: { workspaceId: string; agentId: string }): Promise<"workspace" | "platform" | null>;
+  vendorAccountOf(agent: { workspaceId: string; agentId: string }): Promise<VoiceVendorAccount | null>;
 }
 
 export interface AgentConfigurationCopilotToolDependencies {

@@ -9,12 +9,14 @@ import {
 import { builtInAnswerDirectiveViews, type BuiltInDirectiveView } from "../../directives/public.js";
 import { exactContentItemSchema, type ExactContentItem } from "../../../shared/domain/exactContent.js";
 import type { VoiceVendorAccount } from "../../../shared/domain/voiceVendor.js";
+import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type {
   CopilotMcpProposalRecoveryPort,
   CopilotToolDescriptor,
 } from "../contracts.js";
 import { requireCurrentCopilotPermissions } from "../authorization.js";
 import { boundPayload, type FullStringPaths } from "../payloadCompaction.js";
+import type { CopilotTriageLogPort } from "./escalationSources.js";
 import {
   describeNamedAgent,
   entity,
@@ -85,9 +87,9 @@ export interface CopilotAgentConfigurationPort extends CopilotAgentLookupPort {
   resolve(workspaceId: string, agentId: string): Promise<ConversationAgent>;
 }
 
-/** The vendor account an agent's calls run on, as its voice connection records it; read-only. */
+/** The vendor account an agent's calls run on, by its bound runtime; read-only. */
 export interface CopilotVoiceAccountPort {
-  /** Null when Radioso maintains no vendor agent for the agent. */
+  /** Null when no runtime is bound. */
   vendorAccountOf(agent: { workspaceId: string; agentId: string }): Promise<VoiceVendorAccount | null>;
 }
 
@@ -95,9 +97,22 @@ export interface AgentConfigurationCopilotToolDependencies {
   readonly agentService: CopilotAgentConfigurationPort;
   /** Absent where the deployment reads no voice connections: every agent then reads `voiceVendorAccount: null`. */
   readonly voiceAccounts?: CopilotVoiceAccountPort;
+  /** Where a vendor account that could not be read is noted; the detail then reads `voiceVendorAccount: null`. */
+  readonly logger?: CopilotTriageLogPort;
 }
 
-const AGENT_CONFIGURATION_DESCRIPTION = "List workspace agents or read one agent's redacted portable configuration plus its live voice settings and the vendor account its calls run on (voiceVendorAccount: workspace, the workspace's own; platform, Radioso's; null when Radioso maintains no vendor agent for it). Use mode list to override page context. A directive id returns that directive in full.";
+/** The agent's vendor account, or null when the deployment reads none or it cannot be read now. */
+const voiceVendorAccountOf = async (deps: AgentConfigurationCopilotToolDependencies, agent: { workspaceId: string; agentId: string }): Promise<VoiceVendorAccount | null> => {
+  if (!deps.voiceAccounts) return null;
+  try {
+    return await deps.voiceAccounts.vendorAccountOf(agent);
+  } catch (error) {
+    deps.logger?.warn({ tool: "agent_configuration", agentId: agent.agentId, errorClass: errorClassOf(error) }, "Ray could not read the vendor account of the agent's calls");
+    return null;
+  }
+};
+
+const AGENT_CONFIGURATION_DESCRIPTION = "List workspace agents or read one agent's redacted portable configuration plus its live voice settings and the vendor account its calls run on (voiceVendorAccount: workspace, the workspace's own; platform, Radioso's; null when no runtime is bound). Use mode list to override page context. A directive id returns that directive in full.";
 
 export const createAgentConfigurationCopilotTools = (deps: AgentConfigurationCopilotToolDependencies): ReadonlyArray<CopilotToolDescriptor> => [
   {
@@ -137,7 +152,7 @@ export const createAgentConfigurationCopilotTools = (deps: AgentConfigurationCop
         }
 
         const selectedAgent = await deps.agentService.resolve(context.workspaceId, resolvedAgentId);
-        const voiceVendorAccount = await deps.voiceAccounts?.vendorAccountOf({ workspaceId: context.workspaceId, agentId: selectedAgent.id }) ?? null;
+        const voiceVendorAccount = await voiceVendorAccountOf(deps, { workspaceId: context.workspaceId, agentId: selectedAgent.id });
         return {
           mode: "detail" as const,
           agentCount: null,

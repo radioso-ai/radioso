@@ -993,7 +993,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     },
     chatHistoryService: chat.chatHistoryService,
     voiceRecordings: voiceRecordings.recordings,
-    voiceAccounts: createVoiceAgentAccounts(infrastructure.database),
+    voiceAccounts: createVoiceAgentAccounts(infrastructure.database, repositories.agentRepository),
     agentTurnProbe: agentTurnProbeService,
     documentSearchService: retrieval.documentSearchService,
     documentInventory: {

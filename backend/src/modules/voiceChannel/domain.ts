@@ -20,9 +20,10 @@ export type {
 } from "./runtimeConnectionDomain.js";
 export type { VoiceSessionSurface, VoiceTestChatBinding, VoiceTestChatSubject, VoiceTestChatTurnEvent, VoiceTestChatTurns } from "./testChatSessionDomain.js";
 export type { VoiceCallCharge, VoiceCallMeterPort, VoiceCallMeterStore } from "./callMeterDomain.js";
-export { agentAccountReaderOver, readAccountKey } from "./vendorAccountDomain.js";
+export { readAccountKey } from "./vendorAccountDomain.js";
 export type {
   VoiceAgentAccountReader,
+  VoiceAgentRuntimeSource,
   VoicePlatformAccount,
   VoicePlatformAccounts,
   VoiceVendorAccount,

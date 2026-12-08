@@ -42,6 +42,7 @@ import {
   type VoiceRuntimeConnectionLock,
   type VoiceRuntimeConnectionStore,
   type VoiceAgentAccountReader,
+  type VoiceAgentRuntimeSource,
   type VoicePlatformAccounts,
   type VoiceRuntimeProvisioner,
   type VoiceSessionLanguageSource,
@@ -508,9 +509,14 @@ const voiceGreetingSource = (greetings: AgentGreetingReader): VoiceGreetingSourc
   greetingFor: ({ workspaceId, agentId, locale }) => greetings.readGreeting({ workspaceId, agentId, locale, surface: "voice" }),
 });
 
-/** The vendor account each agent's calls run on, read from its connection record, for Ray's `agent_configuration`. */
-export const createVoiceAgentAccounts = (database: PinnableDatabase): VoiceAgentAccountReader =>
-  agentAccountReaderOver(new VoiceRuntimeConnectionRepository(database.kysely));
+/** The runtime each agent is bound to, from its voice settings. */
+const voiceRuntimeSource = (agentRepository: AgentVoiceProfileRepository): VoiceAgentRuntimeSource => ({
+  findRuntime: async ({ workspaceId, agentId }) => (await agentRepository.findByIdAndWorkspaceId(agentId, workspaceId))?.voice.runtime ?? null,
+});
+
+/** The vendor account each agent's calls run on, by its bound runtime and connection record, for Ray's `agent_configuration`. */
+export const createVoiceAgentAccounts = (database: PinnableDatabase, agentRepository: AgentVoiceProfileRepository): VoiceAgentAccountReader =>
+  agentAccountReaderOver({ connections: new VoiceRuntimeConnectionRepository(database.kysely), runtimes: voiceRuntimeSource(agentRepository) });
 
 /**
  * Each vendor's adapter for the vendor agents Radioso maintains, built once: Connect sets them up

@@ -29,6 +29,21 @@ describe("copilot agent readers", () => {
     expect(result.agent.voiceVendorAccount).toBeNull();
   });
 
+  it("reads the agent's detail with no vendor account when the account cannot be read, logging only the error's class", async () => {
+    const warn = vi.fn();
+    const [tool] = createAgentConfigurationCopilotTools({
+      agentService: { listExisting: async () => [], resolve: async () => resolvedAgent([]) },
+      voiceAccounts: { vendorAccountOf: async () => { throw new TypeError("connection to db-host-17 refused"); } },
+      logger: { warn },
+    });
+
+    const result = await tool.createTool(context("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")).invoke({ mode: "detail" }, {} as never) as { agent: Record<string, unknown> };
+
+    expect(result.agent.voiceVendorAccount).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ errorClass: "TypeError" }), expect.any(String));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("db-host-17");
+  });
+
   it("lists bounded safe agent summaries without creating or resolving an agent", async () => {
     const ports = dependencies();
     const tool = ports.descriptors.find((descriptor) => descriptor.name === "agent_configuration")!;

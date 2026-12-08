@@ -1,5 +1,6 @@
 export type {
   VoiceAgentAccountReader,
+  VoiceAgentRuntimeSource,
   VoiceCallMeterStore,
   VoiceGreetingSource,
   VoicePlatformAccount,
@@ -56,7 +57,8 @@ export {
 } from "./services/voiceRecordingErasureJob.js";
 export { createElevenLabsRecordingSource } from "./adapters/elevenlabs/recordingSource.js";
 
-export { agentAccountReaderOver, runtimeCredentialCheckOver } from "./domain.js";
+export { runtimeCredentialCheckOver } from "./domain.js";
+export { agentAccountReaderOver } from "./agentVendorAccount.js";
 export {
   VOICE_CALL_READINESS_GAPS,
   VOICE_RECORDING_LEFT_REASONS,

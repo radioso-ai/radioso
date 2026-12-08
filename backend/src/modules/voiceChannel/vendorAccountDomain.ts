@@ -1,6 +1,6 @@
 import type { VoiceVendor, VoiceVendorAccount, VoiceVendorRegion } from "../../shared/domain/voiceVendor.js";
 
-import type { VoiceVendorCredentialPresence } from "./runtimeConnectionDomain.js";
+import type { VoiceRuntimeBinding, VoiceVendorCredentialPresence } from "./runtimeConnectionDomain.js";
 
 /**
  * The vendor accounts the voice channel works on, and the key it reaches each with. A connection,
@@ -68,15 +68,16 @@ export const readAccountKey = async (
   return platform ? { kind: "present", credential: platform.credential } : { kind: "missing" };
 };
 
-/** The vendor account each agent's calls run on, as its connection records it; read-only, for Ray. */
+/**
+ * The vendor account an agent's calls run on now, by its bound runtime: the account of the
+ * connection Radioso maintains for that runtime, the workspace's own for a runtime bound by hand,
+ * and none while no runtime is bound. Read-only; Ray and the call meter read it.
+ */
 export interface VoiceAgentAccountReader {
-  /** Null when Radioso maintains no vendor agent for the agent. */
   vendorAccountOf(agent: { workspaceId: string; agentId: string }): Promise<VoiceVendorAccount | null>;
 }
 
-/** The reader over the agents' connection records. */
-export const agentAccountReaderOver = (
-  connections: { find(agent: { workspaceId: string; agentId: string }): Promise<{ account: VoiceVendorAccount } | null> },
-): VoiceAgentAccountReader => ({
-  vendorAccountOf: async (agent) => (await connections.find(agent))?.account ?? null,
-});
+/** The runtime an agent is bound to, as its voice settings store it; null when none is bound or the agent is gone. */
+export interface VoiceAgentRuntimeSource {
+  findRuntime(agent: { workspaceId: string; agentId: string }): Promise<VoiceRuntimeBinding | null>;
+}

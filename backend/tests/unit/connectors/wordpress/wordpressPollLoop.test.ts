@@ -1,5 +1,6 @@
 import { Writable } from "node:stream";
 
+import { Kysely, PostgresAdapter, PostgresIntrospector, PostgresQueryCompiler } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -38,12 +39,84 @@ describe("wordpress poll loop", () => {
         throw connectionLost();
       },
     };
-    startPollingLoop({ logger, db } as unknown as WordpressSyncDeps);
+    const state = {
+      getConfig: async () => {
+        throw connectionLost();
+      },
+      setErrorStatus: async () => {},
+    };
+    startPollingLoop({ logger, db, state } as unknown as WordpressSyncDeps);
 
     await vi.advanceTimersByTimeAsync(30_000);
 
     const line = lines.find((entry) => entry["msg"] === "wordpress poll tick failed");
     expect(line).toMatchObject({ errorClass: "Error", reason: "connection_lost" });
     expect(JSON.stringify(line)).not.toContain("Connection terminated");
+  });
+
+  it("names a pool connect timeout by its wrapped cause, as pg-pool raises it", async () => {
+    const { lines, logger } = captureLogger();
+    const failure = new Error("Connection terminated due to connection timeout", {
+      cause: new Error("Connection terminated unexpectedly"),
+    });
+    const db = {
+      getExecutor: () => {
+        throw failure;
+      },
+    };
+    const state = {
+      getConfig: async () => {
+        throw connectionLost();
+      },
+      setErrorStatus: async () => {},
+    };
+    startPollingLoop({ logger, db, state } as unknown as WordpressSyncDeps);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    const line = lines.find((entry) => entry["msg"] === "wordpress poll tick failed");
+    expect(line).toMatchObject({ reason: "connect_timeout" });
+  });
+
+  it("names the failure on the workspace line when the connection drops mid-poll", async () => {
+    const { lines, logger } = captureLogger();
+    let queries = 0;
+    const connection = {
+      executeQuery: async () => {
+        queries += 1;
+        if (queries === 1) return { rows: [] };
+        if (queries === 2) return { rows: [{ workspace_id: "workspace-1" }] };
+        return { rows: [] };
+      },
+      streamQuery: async function* () {},
+    };
+    const db = new Kysely({
+      dialect: {
+        createAdapter: () => new PostgresAdapter(),
+        createDriver: () => ({
+          init: async () => {},
+          acquireConnection: async () => connection,
+          beginTransaction: async () => {},
+          commitTransaction: async () => {},
+          rollbackTransaction: async () => {},
+          releaseConnection: async () => {},
+          destroy: async () => {},
+        }),
+        createIntrospector: (kysely: Kysely<unknown>) => new PostgresIntrospector(kysely),
+        createQueryCompiler: () => new PostgresQueryCompiler(),
+      },
+    });
+    const state = {
+      getConfig: async () => {
+        throw connectionLost();
+      },
+      setErrorStatus: async () => {},
+    };
+    startPollingLoop({ logger, db, state } as unknown as WordpressSyncDeps);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    const line = lines.find((entry) => entry["msg"] === "wordpress poll workspace failed");
+    expect(line).toMatchObject({ workspaceId: "workspace-1", reason: "connection_lost" });
   });
 });

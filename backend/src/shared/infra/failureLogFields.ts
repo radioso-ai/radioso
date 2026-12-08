@@ -1,22 +1,33 @@
 import { failureFieldsOf } from "../observability/errorClass.js";
-import { classifyDatabaseConnectionFailure } from "./databaseConnectionFailure.js";
+import { isErrorCode } from "../observability/logging/logSafeValues.js";
+import { connectionFailureReasonOf } from "./databaseConnectionFailure.js";
 import { pgErrorMeta } from "./kysely/sqlHelpers.js";
 
-// A SQLSTATE ("57P01") or a socket errno ("ECONNRESET"); anything else could carry text and is dropped.
-const ERROR_CODE_SHAPE = /^[A-Z0-9_]{2,32}$/;
+interface FailureCauseOptions {
+  /**
+   * The line also carries the error as `err`, whose serializer already emits its `code`, so the
+   * SQLSTATE or errno is not repeated here.
+   */
+  alongsideErr?: boolean;
+}
 
 /**
  * What a failure was, for a log line: its class, the bounded connection-failure reason when the
  * database connection was the problem, and the SQLSTATE or errno it carries. Never the message.
  * The shared error serializer keeps only a class and a code, and pg's connection errors carry
- * neither, so a periodic loop that logs a caught error adds these fields to name the cause.
+ * neither, so a loop that logs a caught error adds these fields to name the cause. It runs inside
+ * `.catch` handlers, so it never throws: a failure to read the error yields no fields.
  */
-export const failureCauseOf = (error: unknown): Record<string, string | number> => {
-  const connection = classifyDatabaseConnectionFailure(error);
-  const code = pgErrorMeta(error).code;
-  return {
-    ...failureFieldsOf(error),
-    ...(connection ? { reason: connection.kind === "unavailable" ? connection.reason : "pool_exhausted" } : {}),
-    ...(code && ERROR_CODE_SHAPE.test(code) ? { sqlstate: code } : {}),
-  };
+export const failureCauseOf = (error: unknown, options: FailureCauseOptions = {}): Record<string, string | number> => {
+  try {
+    const reason = connectionFailureReasonOf(error);
+    const code = pgErrorMeta(error).code;
+    return {
+      ...failureFieldsOf(error),
+      ...(reason ? { reason } : {}),
+      ...(!options.alongsideErr && isErrorCode(code) ? { sqlState: code } : {}),
+    };
+  } catch {
+    return {};
+  }
 };

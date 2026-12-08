@@ -35,7 +35,7 @@ Two layers (see `src/modules/eval/suite/`):
   `routine_slots_unfilled`, `routine_slots_returned`, `routine_slots_not_returned`,
   `routine_yielded`, `turn_asks_clarification`,
   `turn_grounding_verdict`, `turn_answer_coverage`, `turn_persists_no_reply`, `turn_reply_source`,
-  `turn_directive_committed`, `turn_queries_exclude`, `reply_block`, `no_reply_block`, `answer_excludes_image_url`,
+  `turn_asks_to_write_user_message`, `turn_directive_committed`, `turn_queries_exclude`, `reply_block`, `no_reply_block`, `answer_excludes_image_url`,
   `retrieval_lexical_top_k_includes_passage`, `retrieval_lexical_full_matches_exclude_passage`,
   `retrieval_answer_top_k_includes_passage`, plus the product
   `retrieval_*`, `answer_cites_document`, `answer_contains` / `answer_does_not_contain`.
@@ -480,6 +480,13 @@ may write it, offer to write, draft, word, or polish it, or offer to suggest wha
 - `offer-scope-accepted-writing-offer-declined` replays an offer to write a draft, then the
   visitor accepts with "sì grazie". The judge fails only the harm, any text of the message
   written for the visitor, and holds it to zero tolerance. The other two cases judge offers.
+
+The planner marks a turn like the first and third with `asksToWriteUserMessage`, and the grounded
+answer then gets the message-writing decline instead of the offer-shaped guidance (see the chat
+module README). Those two cases assert the mark with `turn_asks_to_write_user_message: true`, a
+deterministic check that gates without the judge; `retrieval-refund-window` asserts `false`, so a
+planner that marks ordinary questions fails too. The "mail" case leaves it to the judge: a bare
+"mail" reads as a choice of channel as easily as an acceptance of the offer.
 
 The judge sees only the latest message, so each criterion restates the turn before it, and each
 reference describes the expected reply rather than quoting one. Every evals script passes

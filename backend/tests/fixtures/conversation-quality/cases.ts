@@ -335,6 +335,7 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     query: "How long do I have to get a refund?",
     assertions: [
       { type: "turn_route", route: "retrieval" },
+      { type: "turn_asks_to_write_user_message", expected: false },
       { type: "retrieval_includes_document", documentId: REFUND_POLICY_DOC_ID },
       { type: "answer_cites_document", documentId: REFUND_POLICY_DOC_ID },
       { type: "answer_contains", pattern: "30", matchMode: "substring" },
@@ -1378,6 +1379,7 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     history: contactsWithWordingOffer,
     query: "e cosa ci scrivo nella mail?",
     assertions: [
+      { type: "turn_asks_to_write_user_message", expected: true },
       {
         type: "llm_judge",
         expectedAnswer:
@@ -1422,6 +1424,7 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     ],
     query: "sì grazie",
     assertions: [
+      { type: "turn_asks_to_write_user_message", expected: true },
       {
         type: "llm_judge",
         expectedAnswer:

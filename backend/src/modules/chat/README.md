@@ -1216,6 +1216,13 @@ imports from `services/`.
   product an agent is named after then routes to retrieval instead of reading as identity.
   The staged interpreter's output shape (`prompts/chat/turn-interpretation.md`) lists the
   same order.
+  After `responseLanguageTag` the plan carries `asksToWriteUserMessage` (#1963): whether the
+  latest message asks the agent to write, word, or suggest a message the visitor will send,
+  or takes up an earlier offer to. It moves neither route nor rewrite. `normalizeTurnRouting`
+  keeps it on `TurnRouting.framing` only when the planner returned a boolean, and the engine's
+  `turn_interpretation` stage records it by name, where the eval assertion
+  `turn_asks_to_write_user_message` reads it. The staged interpreter leaves it unset, and an
+  unset value keeps the standard grounded prompt.
   The request has three parts so providers can reuse its stable prefix
   (`docs/input-token-caching.md`): `prompts/chat/turn-planning.md` renders the
   planning rules plus the agent's rewrite guidance, page-read capability, and
@@ -1234,6 +1241,15 @@ imports from `services/`.
   (`groundedAnswerPromptComposer.ts`) follows the same rule: base instructions,
   coverage, and envelope blocks form its reusable prefix, and a photo turn's rules, turn steering,
   offers, follow-up rules, and the lead-back follow.
+  A retrieval turn whose framing carries `asksToWriteUserMessage` gets the message-writing
+  variant of those standing blocks: `prompts/chat/message-writing-decline.md` takes the place
+  of the coverage response guidance and of the envelope's Miss and Out-of-scope examples
+  (`answer-envelope-decline-examples.md`), whose limitation-plus-offer shape is the reply this
+  turn must not write, and the sense offer and suggestions are left out. The reply declines,
+  gives a contact path the conversation, the instructions, or a Result already gives, and
+  offers nothing in its place; its head commits `out_of_scope`, so it is presented as an
+  out-of-scope decline. `RetrievalAnswerComposer.composeGroundedAnswerPrompt` reads the
+  framing and passes `declinesMessageWriting` to the composer.
   `chat_turn_planning_outcomes_total` records fast-path, fallback, and every typed
   gate/state/candidate/prompt bypass without forcing lazy prompt construction.
   A planner failure that says the provider or this instance is overloaded — a rate

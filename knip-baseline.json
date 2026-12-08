@@ -156,8 +156,6 @@
   "types|backend/src/modules/embeddingProfiles/services/embeddingTransitionCoordinator.ts|EmbeddingTransitionPromotionResult",
   "types|backend/src/modules/embeddingProfiles/services/embeddingTransitionCoordinator.ts|EmbeddingTransitionStartResult",
   "types|backend/src/modules/embeddingProfiles/services/embeddingVectorValidator.ts|EmbeddingValidationOptions",
-  "types|backend/src/modules/eval/suite/scoring.ts|SuiteScore",
-  "types|backend/src/modules/eval/suite/scoring.ts|SuiteScoreContext",
   "types|backend/src/modules/externalSkills/oauth/oauthClient.ts|BuildAuthorizationUrlInput",
   "types|backend/src/modules/externalSkills/oauth/oauthClient.ts|ExchangeCodeInput",
   "types|backend/src/modules/externalSkills/oauth/oauthClient.ts|OauthClientErrorCode",

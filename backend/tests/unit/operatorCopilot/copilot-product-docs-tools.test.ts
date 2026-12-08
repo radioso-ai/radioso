@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createProductDocsCopilotTools } from "../../../src/modules/operatorCopilot/tools/productDocs.js";
+import {
+  createProductDocsCopilotTools,
+  type CopilotProductDocsPort,
+} from "../../../src/modules/operatorCopilot/tools/productDocs.js";
+import type { ProductDoc } from "../../../src/modules/productDocs/public.js";
 import { ProductDocsService } from "../../../src/modules/productDocs/public.js";
 
 const context = {
@@ -14,6 +18,35 @@ const context = {
 
 const descriptors = createProductDocsCopilotTools({ productDocs: new ProductDocsService() });
 const [indexDescriptor, pageDescriptor] = descriptors;
+
+// The inline-versus-outline decision depends on page size, so those tests read fixture pages rather
+// than the real corpus, which grows whenever someone edits the docs.
+const fixturePage = (slug: string, bodyChars: number, sectionCount: number): ProductDoc => ({
+  slug,
+  url: `https://docs.example/${slug}`,
+  title: "Fixture page",
+  description: "A page built for the test.",
+  section: "guides",
+  lastUpdated: null,
+  headings: Array.from({ length: sectionCount }, (_, index) => `Part ${index + 1}`),
+  intro: "Intro text.",
+  sections: Array.from({ length: sectionCount }, (_, index) => ({
+    id: `part-${index + 1}`,
+    heading: `Part ${index + 1}`,
+    body: "x".repeat(bodyChars),
+  })),
+});
+
+const fixtureTools = (pages: readonly ProductDoc[]) => {
+  const port: CopilotProductDocsPort = {
+    list: () => pages,
+    read: (slug) => pages.find((page) => page.slug === slug) ?? null,
+    readSection: (slug, id) => pages.find((page) => page.slug === slug)?.sections.find((s) => s.id === id) ?? null,
+  };
+  const [, fixturePageDescriptor] = createProductDocsCopilotTools({ productDocs: port });
+  return (input: { slug: string; section?: string }) =>
+    fixturePageDescriptor.createTool(context).invoke(input, {} as never) as Promise<Record<string, any>>;
+};
 
 const invokeIndex = () => indexDescriptor.createTool(context).invoke({}, {} as never) as Promise<Record<string, any>>;
 const invokePage = (input: { slug: string; section?: string }) =>
@@ -46,22 +79,24 @@ describe("product documentation copilot tools", () => {
   });
 
   it("reads a whole short page in one call", async () => {
-    const result = await invokePage({ slug: "guides/authoring-directives" });
+    const read = fixtureTools([fixturePage("guides/short", 600, 3)]);
+    const result = await read({ slug: "guides/short" });
 
     expect(result.found).toBe(true);
-    expect(result.page.title).toBe("Author a directive");
-    expect(result.page.sections.length).toBeGreaterThan(0);
-    expect(result.page.sections.some((section: Record<string, string>) => section.body.length > 500)).toBe(true);
+    expect(result.page.sections).toHaveLength(3);
+    expect(result.page.sectionsOmitted).toBeUndefined();
+    expect(result.page.sections[0].body).toHaveLength(600);
   });
 
   it("returns a long page as an outline, then serves its sections individually", async () => {
-    const outline = await invokePage({ slug: "operators/copilot" });
+    const read = fixtureTools([fixturePage("guides/long", 4_000, 6)]);
+    const outline = await read({ slug: "guides/long" });
 
     expect(outline.found).toBe(true);
     expect(outline.page.sections).toEqual([]);
-    expect(outline.page.sectionsOmitted.length).toBeGreaterThan(0);
+    expect(outline.page.sectionsOmitted).toHaveLength(6);
 
-    const section = await invokePage({ slug: "operators/copilot", section: outline.page.sectionsOmitted[0].id });
+    const section = await read({ slug: "guides/long", section: outline.page.sectionsOmitted[0].id });
     expect(section.found).toBe(true);
     expect(section.page.sections).toHaveLength(1);
   });

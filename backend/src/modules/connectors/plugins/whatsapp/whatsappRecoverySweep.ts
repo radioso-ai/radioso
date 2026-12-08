@@ -1,28 +1,9 @@
 import type { ConnectorLogger } from "@radioso/connector-api";
 
-import { classifyDatabaseConnectionFailure } from "../../../../shared/infra/databaseConnectionFailure.js";
-import { pgErrorMeta } from "../../../../shared/infra/kysely/sqlHelpers.js";
-import { failureFieldsOf } from "../../../../shared/observability/errorClass.js";
+import { failureCauseOf } from "../../../../shared/infra/failureLogFields.js";
 import type { WhatsAppMessageHandler } from "./whatsappMessageHandler.js";
 import type { WhatsAppPersistencePort } from "./whatsappPersistence.js";
 import { findInboundMessageInPayload } from "./whatsappWebhook.js";
-
-// A SQLSTATE ("57P01") or a socket errno ("ECONNRESET"); anything else could carry text and is dropped.
-const ERROR_CODE_SHAPE = /^[A-Z0-9_]{2,32}$/;
-
-/**
- * What a failure was, for a log line: its class, the bounded connection-failure reason when the
- * database connection was the problem, and the SQLSTATE or errno it carries. Never the message.
- */
-export const failureCauseOf = (error: unknown): Record<string, string | number> => {
-  const connection = classifyDatabaseConnectionFailure(error);
-  const code = pgErrorMeta(error).code;
-  return {
-    ...failureFieldsOf(error),
-    ...(connection ? { reason: connection.kind === "unavailable" ? connection.reason : "pool_exhausted" } : {}),
-    ...(code && ERROR_CODE_SHAPE.test(code) ? { sqlstate: code } : {}),
-  };
-};
 
 /** A failure that repeats this many sweeps in a row stops reading as a blip and is logged as an error. */
 const ESCALATE_AFTER_CONSECUTIVE_FAILURES = 3;

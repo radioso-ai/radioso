@@ -103,3 +103,15 @@ export const classifyDatabaseConnectionFailure = (error: unknown): DatabaseConne
   }
   return null;
 };
+
+/**
+ * The bounded reason `error` is a database connection failure, or null when it is not: the
+ * `DatabaseUnavailableReason`, or `pool_exhausted` when this process held every pooled connection.
+ */
+export const connectionFailureReasonOf = (error: unknown): DatabaseUnavailableReason | "pool_exhausted" | null => {
+  const failure = classifyDatabaseConnectionFailure(error);
+  if (!failure) {
+    return null;
+  }
+  return failure.kind === "unavailable" ? failure.reason : "pool_exhausted";
+};

@@ -28,6 +28,7 @@ import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 const { describeIntegration, integrationDatabaseUrl } = await resolveIntegrationDatabase();
 
 const VENDOR_KEY = "xi-workspace-secret-0123456789";
+const PLATFORM_KEY = "xi-platform-secret-0123456789";
 const ERASURE_JOB = "voice.recording_erasure";
 
 type Erasers = NonNullable<Parameters<typeof createPostgresConversationErasureUnitOfWork>[0]["conversationErasers"]>;
@@ -67,6 +68,8 @@ describeIntegration("voice recording erasure backlog (Postgres)", () => {
     erasures: new VoiceRecordingErasureRepository(database.kysely),
     erasuresIn: (db) => new VoiceRecordingErasureRepository(db),
     credentials,
+    // Radioso's own account, which the deployment holds the key for, in the region the calls ran in.
+    platform: { accountFor: async () => ({ credential: { apiKey: PLATFORM_KEY }, region: "eu" as const }) },
     fetch: vendorFetch,
     auditService,
     queue,
@@ -153,12 +156,13 @@ describeIntegration("voice recording erasure backlog (Postgres)", () => {
    */
   const recordedCall = async (
     seeded: { workspaceId: string; agentId: string },
-    options: { visitor?: { visitorId: string; visitorKey: string }; bound?: boolean } = {},
+    options: { visitor?: { visitorId: string; visitorKey: string }; bound?: boolean; account?: "workspace" | "platform" } = {},
   ) => {
     const { workspaceId, agentId } = seeded;
     const session = { workspaceId, agentId, vendor: "elevenlabs", sessionKey: randomUUID() };
     const visitor = { publicSessionId: randomUUID(), visitorKey: options.visitor?.visitorKey ?? null };
-    await sessions.register({ session, visitor, expiresAt: new Date(Date.now() + 60_000), vendorAgent: { agentId: "agent_42", region: "eu" } });
+    const vendorAgent = { agentId: "agent_42", region: "eu" as const, account: options.account ?? "workspace" };
+    await sessions.register({ session, visitor, expiresAt: new Date(Date.now() + 60_000), vendorAgent });
     const vendorConversationId = `conv_${randomUUID().replaceAll("-", "")}`;
     await sessions.recordVendorConversation({ workspaceId, agentId, sessionKey: session.sessionKey, publicSessionId: visitor.publicSessionId, vendorConversationId });
     if (options.bound === false) return { conversationId: null, sessionKey: session.sessionKey, vendorConversationId };
@@ -176,6 +180,13 @@ describeIntegration("voice recording erasure backlog (Postgres)", () => {
   const vendorDeletes = () => vendorFetch.mock.calls
     .filter(([, init]) => init?.method === "DELETE")
     .map(([url]) => (typeof url === "string" ? url : url instanceof URL ? url.href : url.url));
+  /** The key each vendor delete was asked with, by the recording's URL. */
+  const vendorDeleteKeys = () => Object.fromEntries(vendorFetch.mock.calls
+    .filter(([, init]) => init?.method === "DELETE")
+    .map(([url, init]) => [
+      typeof url === "string" ? url : url instanceof URL ? url.href : url.url,
+      new Headers(init?.headers).get("xi-api-key"),
+    ]));
   const sessionRows = (sessionKey: string) => database.query("SELECT 1 FROM voice_sessions WHERE session_key = $1", [sessionKey]);
   const heldRecordings = (vendorConversationId: string) => database.query<{
     erasure_id: string;
@@ -560,6 +571,43 @@ describeIntegration("voice recording erasure backlog (Postgres)", () => {
       expect(vendorDeletes()).toEqual([]);
       await expect(heldRecordings(vendorConversationId)).resolves.toEqual([expect.objectContaining({ status: "failed", failure_reason: "credential_missing", sealed_api_key: null })]);
       expect((await recordingAudits({ conversationId })).map((row) => [row.event_status, row.metadata_json.reason])).toEqual([["failure", "credential_missing"]]);
+    });
+  });
+
+  describe("recordings of calls on Radioso's own vendor account", () => {
+    it("deletes them with the deployment's key when the workspace held none, and leaves the workspace's own at the vendor", async () => {
+      await reset();
+      const seeded = await seedWorkspace({ vendorKey: false });
+      const onPlatform = await recordedCall(seeded, { account: "platform" });
+      const onWorkspace = await recordedCall(seeded);
+      await lifecycle.deleteWorkspace({
+        accountId: seeded.accountId,
+        workspaceId: seeded.workspaceId,
+        auditEvent: { accountId: seeded.accountId, eventType: "workspace.deleted", eventStatus: "success", metadata: {} },
+      });
+
+      await worker.drain({ maxJobs: 10 });
+
+      expect(vendorDeleteKeys()).toEqual({ [recordingUrl(onPlatform.vendorConversationId)]: PLATFORM_KEY });
+      await expect(heldRecordings(onPlatform.vendorConversationId)).resolves.toEqual([]);
+      await expect(heldRecordings(onWorkspace.vendorConversationId)).resolves.toEqual([
+        expect.objectContaining({ status: "failed", failure_reason: "credential_missing", sealed_api_key: null }),
+      ]);
+      expect((await recordingAudits({ conversationId: onPlatform.conversationId })).map((row) => row.event_status)).toEqual(["success"]);
+    });
+
+    it("deletes a call on Radioso's account with the deployment's key, though the workspace holds a key of its own", async () => {
+      await reset();
+      const seeded = await seedWorkspace();
+      const { conversationId, vendorConversationId } = await recordedCall(seeded, { account: "platform" });
+
+      await erasure.eraseConversation({ workspaceId: seeded.workspaceId, conversationId: conversationId!, actor: { accountId: seeded.accountId, userId: null } });
+      const [held] = await heldRecordings(vendorConversationId);
+      await worker.drain({ maxJobs: 10 });
+
+      expect(vendorDeleteKeys()).toEqual({ [recordingUrl(vendorConversationId)]: PLATFORM_KEY });
+      await expect(heldRecordings(vendorConversationId)).resolves.toEqual([]);
+      await expect(erasureRows(held.erasure_id)).resolves.toEqual([]);
     });
   });
 

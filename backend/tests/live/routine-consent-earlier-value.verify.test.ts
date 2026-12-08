@@ -107,6 +107,7 @@ describe.skipIf(!apiKey)("LIVE: a covered value stated before the grant (#1544)"
         slotsPromptTemplate: loadPromptTemplate("chat/routine-next-step-slots.md"),
         filledSlotsPromptTemplate: loadPromptTemplate("chat/routine-next-step-filled-slots.md"),
         dateRulePromptTemplate: loadPromptTemplate("chat/routine-next-step-date-rule.md"),
+        relativeDatePromptTemplate: loadPromptTemplate("chat/routine-next-step-relative-date.md"),
         earlierSlotsPromptTemplate: loadPromptTemplate("chat/routine-next-step-earlier-slots.md"),
         slotFallbackPromptTemplate: loadPromptTemplate("chat/routine-next-step-slot-fallback.md"),
       }),

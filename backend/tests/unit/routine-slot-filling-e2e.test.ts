@@ -225,6 +225,87 @@ describe("routine slot filling (authoring → compile → runtime)", () => {
     expect(r.nextState).toBeNull();
   });
 
+  // #1931: the travel step asks for both days after the course's dates are held. "Arrivo il 30
+  // ottobre e riparto a fine corso": the model names the held last day instead of a date, and the
+  // departure is the date code computes from it.
+  describe("a date given relative to a date the routine holds (#1931)", () => {
+    const travelDef: RoutineDefinition = {
+      ...authored,
+      id: "routine:agent_1:travel:v1",
+      name: "Travel days",
+      slots: [
+        { stableSlotId: "slot_course_start", key: "course_start", type: "date", required: true, description: "The first day of the course.", ordinal: 0 },
+        { stableSlotId: "slot_course_end", key: "course_end", type: "date", required: true, description: "The last day of the course.", ordinal: 1 },
+        { stableSlotId: "slot_arrival", key: "arrival", type: "date", required: true, description: "The day they arrive.", ordinal: 2 },
+        { stableSlotId: "slot_departure", key: "departure", type: "date", required: true, description: "The day they leave.", ordinal: 3 },
+      ],
+      steps: [
+        { stableStepId: "edition", kind: "chat", instruction: "Ask which days their course runs: {{slot.course_start}} to {{slot.course_end}}", toolRef: null, actionType: null, ordinal: 0, metadata: {} },
+        { stableStepId: "travel", kind: "chat", instruction: "Ask when they arrive and when they leave: {{slot.arrival}} {{slot.departure}}", toolRef: null, actionType: null, ordinal: 1, metadata: {} },
+      ],
+      transitions: [
+        { fromStep: "edition", toRef: "travel", guardKind: "default", guardText: null, outcomeStatus: null, counterLimit: null, fieldRef: null, fieldOp: null, fieldValue: null, fieldValues: null, fieldUnit: null, ordinal: 0 },
+        { fromStep: "travel", toRef: "done", guardKind: "default", guardText: null, outcomeStatus: null, counterLimit: null, fieldRef: null, fieldOp: null, fieldValue: null, fieldValues: null, fieldUnit: null, ordinal: 1 },
+      ],
+      terminals: [
+        { stableStepId: "done", kind: "complete", instruction: "Tell them their travel days are noted.", ordinal: 0 },
+      ],
+    };
+    const onTravelStep: RoutineState = {
+      sessionId: "s1",
+      routineId: travelDef.id,
+      path: ["edition", "travel"],
+      variables: { course_start: "2027-10-30", course_end: "2027-11-01" },
+      status: "active",
+    };
+    // The model judges the step answered: it returned a value, or a reference, for both slots.
+    const answering = (departure: unknown, also: Record<string, unknown> = {}): ConversationModelGateway => ({
+      complete: vi.fn(async () => ({
+        text: JSON.stringify({ claimsAuthority: false, condition: 1, offTopic: false, variables: { ...also, arrival: "2027-10-30", departure } }),
+      })),
+    });
+    const runOnTravelStep = (gateway: ConversationModelGateway) =>
+      new DefaultRoutineRunner([compileRoutineDefinition(travelDef)], new RoutineNextStepSelector(gateway), echoRenderer, undefined, { includeSlotValues: true })
+        .resume({ turn: turnWith("Arrivo il 30 ottobre e riparto a fine corso."), state: onTravelStep });
+
+    it("fills the departure with the held course end and completes the routine", async () => {
+      const result = await runOnTravelStep(answering({ anchor: "course_end", offsetDays: 0 }));
+
+      expect(result.nextState).toBeNull();
+      expect(result.trace?.terminalKind).toBe("complete");
+      expect(result.trace?.capturedSlotKeys).toEqual(["arrival", "departure"]);
+      expect(result.trace?.slotValues).toEqual(expect.arrayContaining([{ key: "departure", type: "date", value: "2027-11-01" }]));
+      expect(result.trace?.steps[0]?.selection?.relativeDates).toEqual([{ key: "departure", outcome: "resolved" }]);
+    });
+
+    // "...e riparto a fine corso, che finisce il 3 novembre": the held course end and the
+    // departure counted from it both take the date the visitor gives now.
+    it("counts from the course end the same message corrects", async () => {
+      const result = await runOnTravelStep(answering({ anchor: "course_end", offsetDays: 0 }, { course_end: "2027-11-03" }));
+
+      expect(result.nextState).toBeNull();
+      expect(result.trace?.slotValues).toEqual(expect.arrayContaining([
+        { key: "course_end", type: "date", value: "2027-11-03" },
+        { key: "departure", type: "date", value: "2027-11-03" },
+      ]));
+    });
+
+    // The model judged the departure given, but the reference names a date the routine does
+    // not hold: the departure stays empty and the step is asked again, never walked past.
+    it("keeps the step and asks again when the reference does not resolve", async () => {
+      const result = await runOnTravelStep(answering({ anchor: "course_middle", offsetDays: 2 }));
+
+      expect(result.nextState?.path.at(-1)).toBe("travel");
+      expect(result.nextState?.variables).toEqual({ course_start: "2027-10-30", course_end: "2027-11-01", arrival: "2027-10-30" });
+      expect(result.trace?.steps[0]).toMatchObject({
+        stepId: "travel",
+        event: "reasked",
+        rejectedSlots: [{ key: "departure", reason: "not_scalar" }],
+        selection: { relativeDates: [{ key: "departure", outcome: "anchor_not_offered" }] },
+      });
+    });
+  });
+
   it("renders (not skips) a later step that only interpolates an already-filled slot", async () => {
     // The "Thanks, cap" shape: step 1 collects {{slot.name}}, step 2 only *mentions* it.
     // Before the first-referencer fix, step 2 was flagged as collecting `name`, so once

@@ -506,7 +506,7 @@ export interface EmailReplyCompletenessPort {
 
 `EmailReplyTriagePort.assess` runs before a review turn, on `backend/prompts/email-reply-needed.md`, which returns `reply_needed: "yes" | "no" | "unsure"`; the port adds `unavailable` for a model error, a 30s timeout, invalid output, or no incoming customer mail, and fails open — `unavailable` runs the review exactly as `yes` or `unsure` would.
 
-`EmailReplyCompletenessPort.assess` runs only when `decidePublication` asks for `check_completeness`, on `backend/prompts/email-reply-completeness.md`, which returns `completeness: "complete" | "partial" | "not_answered"` plus `unanswered_asks`; the port adds `unavailable` for the same failure modes plus unreadable passages, and fails closed — anything but `complete` holds the reply.
+`EmailReplyCompletenessPort.assess` runs only when `decidePublication` asks for `check_completeness`, on `backend/prompts/email-reply-completeness.md`, which returns each ask's `kind` (`question` | `self_service` | `business_action`), `business_step_first` (the passages say the business acts first) and `reply` (`done` | `answers` | `does_not_answer`); the pure `decideCompleteness` (`emailCompletenessDecision.ts`) turns them into `completeness: "complete" | "partial" | "not_answered"` plus `unansweredAsks`, meeting an ask that needs the business only when the reply is `done`. The port adds `unavailable` for the same failure modes plus unreadable passages, and fails closed — anything but `complete` holds the reply.
 
 ### 6f. Outbound headers (`emailChannel/outbound/outboundHeaders.ts`)
 

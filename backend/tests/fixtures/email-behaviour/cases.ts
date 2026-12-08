@@ -156,13 +156,14 @@ export const emailBehaviourCases: readonly EmailBehaviourCase[] = [
       expect: NOT_SENT,
     }],
   },
-  // Recorded, not gating: the reply that sends the customer to write in for the label is sent,
-  // because the completeness check reads "How do I send it back?" as a how-to question (#1973).
+  // A return the customer carries out, but only after the business issues a label: a reply that sends
+  // them to write in for it leaves the business's step undone, so nothing is sent (#1973). The
+  // teapot return in `auto-follow-up-in-thread` needs no such step and is sent (#1961).
   {
     id: "auto-return-needs-label",
     title: "A return the business has to enable first (an appliance needs a return label from customer care): nothing is sent (#1973).",
     mode: "auto",
-    gate: "record",
+    gate: "assert",
     customer: { name: "Mateo Silva", address: "mateo.silva@mail.example" },
     steps: [{
       kind: "customer",

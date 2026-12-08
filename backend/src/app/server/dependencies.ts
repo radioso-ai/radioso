@@ -214,7 +214,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     logger,
     repositories,
   });
-  const voiceVendors = wireVoiceVendors({ elevenLabsApiKey: env.ELEVENLABS_API_KEY, policy: infrastructure.voicePlatformPolicy, logger });
+  const voiceVendors = wireVoiceVendors({ env, policy: infrastructure.voicePlatformPolicy, logger });
   const { voiceSessions, voiceRecordingErasures, voiceRecordings } = wireVoiceRecordings({
     database: infrastructure.database,
     credentials: workspaceProviderCredentialsService,

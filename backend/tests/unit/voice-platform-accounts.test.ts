@@ -7,7 +7,12 @@ import type { VoicePlatformPolicy } from "../../src/shared/domain/voicePlatformP
 const workspaceId = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
 const PLATFORM_KEY = "xi-platform-key";
 
-const accountsWith = (setup: { apiKey?: string; locate?: () => Promise<{ region: "us" | "eu" }>; policy?: Partial<VoicePlatformPolicy> }) => {
+const accountsWith = (setup: {
+  apiKey?: string;
+  locate?: () => Promise<{ region: "us" | "eu" }>;
+  policy?: Partial<VoicePlatformPolicy>;
+  dataResidency?: "global" | "us" | "eu";
+}) => {
   let now = 1_000_000;
   const locateAccount = vi.fn(setup.locate ?? (async () => ({ region: "eu" as const })));
   const policy = {
@@ -19,6 +24,7 @@ const accountsWith = (setup: { apiKey?: string; locate?: () => Promise<{ region:
     apiKeys: setup.apiKey === undefined ? {} : { elevenlabs: setup.apiKey },
     locators: { elevenlabs: { locateAccount } },
     policy,
+    dataResidency: setup.dataResidency ?? "global",
     logger,
     now: () => now,
   });
@@ -69,6 +75,23 @@ describe("Radioso's voice vendor accounts", () => {
     advance(VOICE_BEHAVIOR.platformAccountRelocateAfterMs);
     await expect(accounts.accountFor("elevenlabs")).resolves.toEqual({ credential: { apiKey: PLATFORM_KEY }, region: "us" });
     expect(locateAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats an account outside the deployment's EU data residency as not located, with a warning naming both regions", async () => {
+    const outside = accountsWith({ apiKey: PLATFORM_KEY, dataResidency: "eu", locate: async () => ({ region: "us" }) });
+    const inside = accountsWith({ apiKey: PLATFORM_KEY, dataResidency: "eu", locate: async () => ({ region: "eu" }) });
+    const unbound = accountsWith({ apiKey: PLATFORM_KEY, dataResidency: "us", locate: async () => ({ region: "eu" }) });
+
+    await expect(outside.accounts.accountFor("elevenlabs")).resolves.toBeNull();
+    await expect(outside.accounts.accountFor("elevenlabs")).resolves.toBeNull();
+    expect(outside.locateAccount).toHaveBeenCalledTimes(1);
+    expect(outside.logger.warn).toHaveBeenCalledWith(
+      { vendor: "elevenlabs", configured: true, region: "us", requiredRegion: "eu" },
+      "Radioso's voice vendor account is outside the deployment's data residency region; voice on it is off",
+    );
+    expect(JSON.stringify(outside.logger.warn.mock.calls)).not.toContain(PLATFORM_KEY);
+    await expect(inside.accounts.accountFor("elevenlabs")).resolves.toEqual({ credential: { apiKey: PLATFORM_KEY }, region: "eu" });
+    await expect(unbound.accounts.accountFor("elevenlabs")).resolves.toEqual({ credential: { apiKey: PLATFORM_KEY }, region: "eu" });
   });
 
   it("asks the platform policy whether a workspace may connect, and whether its call may start", async () => {

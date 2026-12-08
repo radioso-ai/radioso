@@ -1852,6 +1852,7 @@ export const createTestDependencies = (overrides: {
     apiKeys: {},
     locators: createVoiceRuntimeProvisioners(voiceVendorFetch),
     policy: new NoopVoicePlatformPolicy(),
+    dataResidency: "global",
     logger,
   });
   // The in-memory app has no transactions and runs no background jobs, so no deletion in it hands

@@ -171,7 +171,7 @@ interface LogSafeMetadataKeys {
 export const isRequestCounter = (value: string): boolean => /^\d{1,20}$/u.test(value);
 
 // Keys whose values name a class, or a class and its code (`AppError [document_not_found]`).
-const CLASS_NAME_KEYS = new Set(["errorType", "errorName", "errorClass", "causeType"]);
+const CLASS_NAME_KEYS = new Set(["errorType", "errorName", "errorClass", "causeType", "causeErrorClass"]);
 
 // Keys whose values are an error code: an errno, a SQLSTATE, a lowercase code (`isErrorCode`).
 const ERROR_CODE_KEYS = new Set(["code", "sqlState"]);

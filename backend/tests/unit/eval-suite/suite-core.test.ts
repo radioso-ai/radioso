@@ -26,6 +26,7 @@ import {
   type ConversationQualityRunnerPort,
 } from "../../../src/modules/eval/suite/index.js";
 import type { EvalLlmJudgePort } from "../../../src/modules/eval/services/evalJudge.js";
+import { ProviderRequestTimeoutError } from "../../../src/shared/infra/llm/providerTimeouts.js";
 import type { Directive } from "../../../src/modules/directives/public.js";
 import {
   BOOK_DEMO_ROUTINE_ID,
@@ -581,6 +582,15 @@ describe("scoreObservedOutput", () => {
     expect(score.verdicts[0]?.reason).toBe("boom");
   });
 
+  it("marks the verdicts of a runner error as the turn's, not the assertions'", async () => {
+    const score = await scoreObservedOutput(
+      [{ type: "turn_route", route: "retrieval" }, { type: "llm_judge", expectedAnswer: "x" }],
+      observed({ error: { message: "boom" } }),
+      { workspaceId: "ws", question: "q", runId: "r" },
+    );
+    expect(score.verdicts.map((verdict) => verdict.origin)).toEqual(["turn", "turn"]);
+  });
+
   it("records a case with no assertions", async () => {
     const score = await scoreObservedOutput([], groundedRetrieval(), { workspaceId: "ws", question: "q", runId: "r" });
     expect(score.status).toBe("recorded");
@@ -875,6 +885,21 @@ describe("runConversationQualitySuite", () => {
     { id: "ok", name: "ok", query: "hi", assertions: [{ type: "turn_route", route: "direct" }] },
     { id: "boom", name: "boom", query: "hi", assertions: [{ type: "turn_route", route: "direct" }] },
   ];
+
+  it("keeps the cause of a turn that failed behind a wrapper in the errored case's reason", async () => {
+    const wrapped = new Error("Routine selection failed", {
+      cause: new ProviderRequestTimeoutError("turn_planning", 12_000),
+    });
+    const runner: ConversationQualityRunnerPort = {
+      async run() {
+        throw wrapped;
+      },
+    };
+    const { reports } = await runConversationQualitySuite([cases[1]], runner, { workspaceId: "ws" });
+    expect(reports[0]?.reason).toBe(
+      "Routine selection failed (cause: timeout, ProviderRequestTimeoutError: turn_planning timed out after 12000ms)",
+    );
+  });
 
   it("degrades a throwing runner to an error outcome without aborting the suite", async () => {
     const runner: ConversationQualityRunnerPort = {
@@ -1286,6 +1311,33 @@ describe("report", () => {
     const text = formatReport(reports, diff, summary);
     expect(text).toContain("REGRESSIONS");
     expect(text).toContain("turn_route");
+  });
+
+  it("reports an errored turn once, with its cause, instead of once per assertion", () => {
+    const reason = "Routine selection failed (cause: timeout, ProviderRequestTimeoutError: turn_planning timed out after 12000ms)";
+    const turnVerdict = (assertion: CaseReport["verdicts"][number]["assertion"]): CaseReport["verdicts"][number] => ({
+      assertion,
+      status: "error",
+      reason,
+      origin: "turn",
+    });
+    const reports: CaseReport[] = [
+      {
+        caseId: "a",
+        name: "A",
+        status: "error",
+        reason,
+        verdicts: [
+          turnVerdict({ type: "turn_route", route: "direct" }),
+          turnVerdict({ type: "llm_judge", expectedAnswer: "x" }),
+        ],
+      },
+    ];
+    const outcomes = reports.map(({ caseId, name, status }) => ({ caseId, name, status }));
+    const text = formatReport(reports, diffAgainstBaseline(outcomes, { cases: { a: "pass" } }), summarizeRun(outcomes));
+    expect(text).toContain(`· turn error: ${reason}`);
+    expect(text).not.toContain("llm_judge");
+    expect(text).not.toContain("error: turn_route");
   });
 
   it("reports unbaselined cases and sampled-rate regressions as gate failures", () => {

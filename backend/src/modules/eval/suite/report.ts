@@ -163,8 +163,12 @@ export const formatReport = (
     const latencyTag = report.firstSpeechMs === undefined ? "" : ` [first speech ${report.firstSpeechMs}ms]`;
     lines.push(`  [${STATUS_GLYPH[report.status]}] ${report.caseId}${sampleTag}${latencyTag} — ${report.name}`);
     if (report.status !== "pass") {
+      const turnError = report.verdicts.find((verdict) => verdict.origin === "turn");
+      if (turnError) {
+        lines.push(`        · turn error: ${turnError.reason ?? ""}`);
+      }
       for (const verdict of report.verdicts) {
-        if (verdict.status !== "pass") {
+        if (verdict.status !== "pass" && verdict.origin !== "turn") {
           lines.push(`        · ${verdict.status}: ${describeAssertion(verdict)} — ${verdict.reason ?? ""}`);
         }
       }

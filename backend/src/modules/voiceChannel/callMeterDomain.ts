@@ -1,4 +1,4 @@
-import type { AnswerUsageKind } from "../../shared/domain/usageLimitPolicy.js";
+import { USAGE_LIMIT_EXCEEDED_CODE, type AnswerUsageKind } from "../../shared/domain/usageLimitPolicy.js";
 import type { VoiceVendorAccount } from "../../shared/domain/voiceVendor.js";
 
 import type { VoiceSessionRef } from "./domain.js";
@@ -37,13 +37,32 @@ export interface VoiceCallMeterPort {
  * (the vendor bills from connect, and the greeting plays before the caller speaks), the first of any
  * other call starts it there. One gap never charges more than `maxChargeSeconds`, a turn timed
  * before the meter charges nothing, and two turns racing for the same span charge it once. The
- * credential is the account the session was started on (the workspace's for a call Radioso did not
- * start), fixed at the call's first advance.
+ * credential is the account the session was started on, or for a call Radioso did not start,
+ * `unstartedAccount`, fixed at the call's first advance. A call Radioso did not start never runs on
+ * Radioso's account: its advance charges nothing and answers `not_started`.
  */
 export interface VoiceCallMeterStore {
   advance(input: {
     session: VoiceSessionRef;
     at: Date;
     maxChargeSeconds: number;
-  }): Promise<{ seconds: number; vendorCredential: VoiceVendorAccount }>;
+    /** The account the agent's calls run on now (`VoiceAgentAccountReader`), the workspace's with no runtime bound. */
+    unstartedAccount: VoiceVendorAccount;
+  }): Promise<{ seconds: number; vendorCredential: VoiceVendorAccount } | "not_started">;
+}
+
+/**
+ * A turn on Radioso's vendor account whose session Radioso never started: a page that chose its own
+ * session key, or a call opened some other way. Nothing pays for it, so it is refused the way the
+ * account refuses a turn it cannot pay for, and the caller hears the fallback line.
+ */
+export class VoiceCallNotStartedRefusal extends Error {
+  readonly code = USAGE_LIMIT_EXCEEDED_CODE;
+  readonly statusCode = 429;
+  readonly details = { resource: "monthly_voice_minutes" } as const;
+
+  constructor() {
+    super("A call on Radioso's voice account runs only on a session Radioso started");
+    this.name = new.target.name;
+  }
 }

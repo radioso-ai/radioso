@@ -81,6 +81,11 @@ type AgentVoiceProfileRepository = {
   findByIdAndWorkspaceId(agentId: string, workspaceId: string): Promise<Pick<AgentRecord, "voice" | "assistantDefaultLocale"> | null>;
 };
 
+/** The runtime each agent is bound to, from its voice settings. */
+const voiceRuntimeSource = (agentRepository: AgentVoiceProfileRepository): VoiceAgentRuntimeSource => ({
+  findRuntime: async ({ workspaceId, agentId }) => (await agentRepository.findByIdAndWorkspaceId(agentId, workspaceId))?.voice.runtime ?? null,
+});
+
 /** The agent's voice block and default language, which both the turn and the session start read. */
 const voiceProfileSource = (agentRepository: AgentVoiceProfileRepository) => ({
   findVoiceProfile: async ({ workspaceId, agentId }: { workspaceId: string; agentId: string }) => {
@@ -228,12 +233,15 @@ export const createVoiceChannelComposition = (deps: {
   logger: AppLogger;
   /** Where each call's meter is kept (`VoiceCallMeterRepository`, which `wireVoiceTurns` builds). */
   callMeters: VoiceCallMeterStore;
+  /** Each agent's connection, which names the account a call Radioso did not start is metered on. */
+  connections: Pick<VoiceRuntimeConnectionStore, "find">;
   usageLimitPolicy: Pick<UsageLimitPolicy, "recordVoiceTime">;
   /** Overrides `VOICE_BEHAVIOR`'s turn timing; tests only. */
   timing?: ConstructorParameters<typeof VoiceTurnService>[0]["timing"];
 }): VoiceTurnPort => {
   const meter = new VoiceCallMeter({
     store: deps.callMeters,
+    accounts: agentAccountReaderOver({ connections: deps.connections, runtimes: voiceRuntimeSource(deps.agentRepository) }),
     usage: deps.usageLimitPolicy,
     metrics: deps.metricsRegistry,
     logger: deps.logger,
@@ -262,8 +270,8 @@ export const createVoiceChannelComposition = (deps: {
 };
 
 /** The voice turn port with each call's meter kept in Postgres. */
-export const wireVoiceTurns = ({ database, ...deps }: Omit<Parameters<typeof createVoiceChannelComposition>[0], "callMeters"> & { database: PinnableDatabase }): VoiceTurnPort =>
-  createVoiceChannelComposition({ ...deps, callMeters: new VoiceCallMeterRepository(database.kysely) });
+export const wireVoiceTurns = ({ database, ...deps }: Omit<Parameters<typeof createVoiceChannelComposition>[0], "callMeters" | "connections"> & { database: PinnableDatabase }): VoiceTurnPort =>
+  createVoiceChannelComposition({ ...deps, callMeters: new VoiceCallMeterRepository(database.kysely), connections: new VoiceRuntimeConnectionRepository(database.kysely) });
 
 /** A stored key the store cannot decrypt, as opposed to a store that cannot be read at all. */
 const isUnreadableCredential = (error: unknown): boolean =>
@@ -507,11 +515,6 @@ export const refreshEmbedConfigsOnVoiceReadinessChange = (deps: {
  */
 const voiceGreetingSource = (greetings: AgentGreetingReader): VoiceGreetingSource => ({
   greetingFor: ({ workspaceId, agentId, locale }) => greetings.readGreeting({ workspaceId, agentId, locale, surface: "voice" }),
-});
-
-/** The runtime each agent is bound to, from its voice settings. */
-const voiceRuntimeSource = (agentRepository: AgentVoiceProfileRepository): VoiceAgentRuntimeSource => ({
-  findRuntime: async ({ workspaceId, agentId }) => (await agentRepository.findByIdAndWorkspaceId(agentId, workspaceId))?.voice.runtime ?? null,
 });
 
 /** The vendor account each agent's calls run on, by its bound runtime and connection record, for Ray's `agent_configuration`. */

@@ -62,18 +62,28 @@ export class VoiceSessionRepository implements VoiceSessionStartRegistry, VoiceS
 
   /**
    * The first binding wins: a concurrent first turn of the same session reads it back. A started
-   * session's row has no conversation yet, and the first turn fills it in.
+   * session's row has no conversation yet, and the first turn fills it in, keeping the account its
+   * start recorded. A session no start minted is recorded on the account the agent's connection
+   * records, the workspace's without one.
    */
   async bind(session: VoiceSessionRef, conversationId: string): Promise<string> {
     await this.db
       .insertInto("voice_sessions")
-      .values({
+      .values((eb) => ({
         workspace_id: session.workspaceId,
         agent_id: session.agentId,
         vendor: session.vendor,
         session_key: session.sessionKey,
         conversation_id: conversationId,
-      })
+        vendor_credential: eb.fn.coalesce(
+          eb.selectFrom("agent_voice_runtime_connections")
+            .select("vendor_credential")
+            .where("workspace_id", "=", session.workspaceId)
+            .where("agent_id", "=", session.agentId)
+            .where("vendor", "=", session.vendor),
+          eb.val("workspace"),
+        ),
+      }))
       .onConflict((oc) =>
         oc.columns(["agent_id", "vendor", "session_key"])
           .doUpdateSet((eb) => ({ conversation_id: eb.ref("excluded.conversation_id") }))

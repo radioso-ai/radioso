@@ -111,7 +111,8 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   (`workspace` or `platform`). A `platform` call whose seconds were recorded
   also names how chat prices the answer (`voice_call_turn`), so the call's
   minutes pay for it once. The account's refusal rejects, so the turn speaks
-  the fallback line; a meter or ledger that fails, or a charge slower than
+  the fallback line, and so does a turn on Radioso's account whose session
+  Radioso did not start (`VoiceCallNotStartedRefusal`); a meter or ledger that fails, or a charge slower than
   `VOICE_BEHAVIOR.callMeterTimeoutMs`, lets the turn run unmetered, with a
   `voice.call_meter_failed` warning and `voice_call_meter_failed_total`. A
   replay and a switch's follow-up charge nothing: the meter is time-based, so
@@ -534,13 +535,7 @@ helpers and the shared chat message limit from `app/http`
   `PUT /api/v1/settings/credentials/elevenlabs`); composition adapts the
   store's `getApiKey`. Radioso's own key (`ELEVENLABS_API_KEY`) is never a
   fallback for a missing workspace key: it serves only connections, sessions
-  and recordings recorded on `platform`.
-- **The account is sticky.** Connect decides a connection's account once;
-  sync, session start, release, recordings and erasure use the account
-  recorded on the connection, session or erasure item (`vendor_credential`,
-  migration 290), never whatever key is stored now. Saving or removing a
-  workspace key moves no connection; Disconnect, then Connect, does. The
-  meter charges a call on the account its session opened on. A start needs a
+  and recordings recorded on `platform`. A start needs a
   website embed public session, a published agent, `voice.enabled` and a bound
   `voice.runtime`; otherwise it is a 404. Every other failure (no key, an unreadable key, a
   store or registry that cannot be reached, a vendor that refuses or does not
@@ -551,6 +546,28 @@ helpers and the shared chat message limit from `app/http`
   vendor call: per visitor session (signed public session id plus request
   source), per request source alone (so re-minting public sessions does not
   refill it), and per workspace, `PUBLIC_VOICE_SESSION_START_*` in `env.ts`.
+- **The account is sticky.** Connect decides a connection's account once;
+  sync, session start, release, recordings and erasure use the account
+  recorded on the connection, session or erasure item (`vendor_credential`,
+  migration 290), never whatever key is stored now. Saving or removing a
+  workspace key moves no connection; Disconnect, then Connect, does.
+- **Only a session Radioso started runs on Radioso's account.** Radioso pays
+  the vendor for those calls, so each one must be metered. A vendor agent on
+  Radioso's account opens only sessions from a signed URL Radioso minted
+  (`enable_auth`), and the meter charges a session a start minted on the
+  account the start recorded. Any other session (a key the page chose in the
+  extra body, a row a first turn bound) runs on the account the agent's calls
+  run on now (`VoiceAgentAccountReader`), and on Radioso's it is refused like
+  a usage refusal (`VoiceCallNotStartedRefusal`), so the caller hears the
+  fallback line and nothing is charged.
+- **A session key several vendor conversations reuse is one meter.** The
+  custom-LLM request carries what the page put in the extra body
+  (`session_key`, `locale`) and nothing the vendor attests about which of its
+  conversations a turn belongs to, so Radioso cannot refuse a second vendor
+  conversation on a session already bound to another. On Radioso's account
+  that reuse is bounded by the vendor agent's concurrency limit
+  (`VOICE_BEHAVIOR.platformAgentConcurrentCalls`) and longest call
+  (`platformCallMaxSeconds`), both set when the agent is connected.
 - **The signed URL is a bearer credential.** An ElevenLabs signed URL is valid
   for 15 minutes and opens sessions for whoever holds it until then, so it
   goes only to the page that asked, with `Cache-Control: no-store`, and never

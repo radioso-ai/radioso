@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ChatStreamEvent } from "../../src/modules/chat/contracts/index.js";
 import { defaultAgentVoiceSettings, type AgentVoiceSettings } from "../../src/modules/agents/public.js";
+import { VoiceCallNotStartedRefusal } from "../../src/modules/voiceChannel/callMeterDomain.js";
 import type { VoiceCallCharge, VoiceTurnEvent, VoiceTurnInput } from "../../src/modules/voiceChannel/domain.js";
 import { VoiceTurnService, type VoiceChatTurnRequest } from "../../src/modules/voiceChannel/services/voiceTurnService.js";
 
@@ -197,6 +198,15 @@ describe("VoiceTurnService call metering", () => {
       expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_turn_usage_refused_total", expect.objectContaining({
         labels: { resource: "monthly_voice_minutes" },
       }));
+    });
+
+    it("speaks the fallback line for a turn on Radioso's account whose session Radioso did not start, and runs no chat turn", async () => {
+      const chat = chatOf(answered);
+
+      const events = await run(service({ chat, meter: meterOf(new VoiceCallNotStartedRefusal()) }));
+
+      expect(events).toContainEqual({ type: "speech", text: fallbackLine, last: true });
+      expect(chat.requests).toHaveLength(0);
     });
 
     it("speaks the fallback line when chat's own reservation refuses the answer", async () => {

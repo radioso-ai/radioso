@@ -64,6 +64,26 @@ describeIntegration("VoiceSessionRepository (Postgres)", () => {
     expect(rows).toEqual([{ conversation_id: bound[0] }]);
   });
 
+  it("records a session a first turn binds, which no Radioso start minted, on the account the agent's connection records", async () => {
+    await database.query(
+      "INSERT INTO agent_voice_runtime_connections (workspace_id, agent_id, vendor, region, vendor_agent_id, vendor_credential) VALUES ($1, $2, 'elevenlabs', 'us', 'agent_platform', 'platform')",
+      [workspaceId, otherAgentId],
+    );
+    const onPlatform = { workspaceId, agentId: otherAgentId, vendor: "elevenlabs", sessionKey: `conv_${randomUUID()}` };
+    const withoutConnection = { workspaceId, agentId, vendor: "elevenlabs", sessionKey: `conv_${randomUUID()}` };
+
+    await repository.bind(onPlatform, await insertConversation(otherAgentId));
+    await repository.bind(withoutConnection, await insertConversation());
+
+    const accountOf = async (session: typeof onPlatform) => (await database.query<{ vendor_credential: string }>(
+      "SELECT vendor_credential FROM voice_sessions WHERE agent_id = $1 AND session_key = $2",
+      [session.agentId, session.sessionKey],
+    ))[0]?.vendor_credential;
+    await expect(accountOf(onPlatform)).resolves.toBe("platform");
+    await expect(accountOf(withoutConnection)).resolves.toBe("workspace");
+    await database.query("DELETE FROM agent_voice_runtime_connections WHERE agent_id = $1", [otherAgentId]);
+  });
+
   it("scopes a session key to its agent, vendor and workspace", async () => {
     const sessionKey = `shared_${randomUUID()}`;
     const elevenlabs = { workspaceId, agentId, vendor: "elevenlabs", sessionKey };

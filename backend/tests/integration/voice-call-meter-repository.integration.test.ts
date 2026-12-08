@@ -18,7 +18,8 @@ describeIntegration("VoiceCallMeterRepository (Postgres)", () => {
   const maxChargeSeconds = 600;
 
   const call = () => ({ workspaceId, agentId, vendor: "elevenlabs", sessionKey: `conv_${randomUUID()}` });
-  const advance = (session: ReturnType<typeof call>, at: Date) => meters.advance({ session, at, maxChargeSeconds });
+  const advance = (session: ReturnType<typeof call>, at: Date, unstartedAccount: "workspace" | "platform" = "workspace") =>
+    meters.advance({ session, at, maxChargeSeconds, unstartedAccount });
   const later = (from: Date, ms: number): Date => new Date(from.getTime() + ms);
 
   beforeAll(async () => {
@@ -32,6 +33,13 @@ describeIntegration("VoiceCallMeterRepository (Postgres)", () => {
     );
     await database.query("INSERT INTO agents (id, workspace_id, name) VALUES ($1, $2, $3)", [agentId, workspaceId, "Voice Agent"]);
   });
+
+  /** A conversation for a first turn to bind its session to. */
+  const conversation = async (): Promise<string> => {
+    const id = randomUUID();
+    await database.query("INSERT INTO conversations (id, workspace_id, agent_id) VALUES ($1, $2, $3)", [id, workspaceId, agentId]);
+    return id;
+  };
 
   afterAll(async () => {
     await database.query("DELETE FROM accounts WHERE id = $1", [accountId]).catch(() => undefined);
@@ -79,7 +87,7 @@ describeIntegration("VoiceCallMeterRepository (Postgres)", () => {
 
     const charged = await Promise.all([advance(session, later(at, 20_000)), advance(session, later(at, 20_000))]);
 
-    expect(charged.map((charge) => charge?.seconds).sort()).toEqual([0, 20]);
+    expect(charged.map((charge) => (charge === "not_started" ? null : charge.seconds)).sort()).toEqual([0, 20]);
   });
 
   it("charges at most the cap for one gap, so a session key used again later is not billed its idle time", async () => {
@@ -113,11 +121,34 @@ describeIntegration("VoiceCallMeterRepository (Postgres)", () => {
     await expect(advance(session, later(at, 5_000))).resolves.toEqual({ seconds: 5, vendorCredential: "platform" });
   });
 
-  it("meters a call Radioso did not start, which no session row names, on the workspace's account", async () => {
+  it("meters a call Radioso did not start on the account the agent's calls run on, when that is the workspace's", async () => {
     const session = call();
     const at = new Date();
 
-    await expect(advance(session, at)).resolves.toMatchObject({ vendorCredential: "workspace" });
+    await expect(advance(session, at, "workspace")).resolves.toMatchObject({ vendorCredential: "workspace" });
+  });
+
+  it("charges nothing for a call on Radioso's account that Radioso did not start, though a first turn already bound its session", async () => {
+    const session = call();
+    await sessions.bind(session, await conversation());
+    const at = new Date();
+
+    await expect(advance(session, at, "platform")).resolves.toBe("not_started");
+    await expect(advance(session, later(at, 30_000), "platform")).resolves.toBe("not_started");
+    const meters = await database.query("SELECT 1 FROM voice_call_meters WHERE agent_id = $1 AND session_key = $2", [agentId, session.sessionKey]);
+    expect(meters).toHaveLength(0);
+  });
+
+  it("meters a session Radioso started on the account it started on, whatever account the agent is on now", async () => {
+    const session = call();
+    await sessions.register({
+      session,
+      visitor: { publicSessionId: randomUUID(), visitorKey: null },
+      expiresAt: new Date(Date.now() + 60_000),
+      vendorAgent: { agentId: "vendor-agent", region: "us", account: "workspace" },
+    });
+
+    await expect(advance(session, new Date(), "platform")).resolves.toMatchObject({ vendorCredential: "workspace" });
   });
 
   describe("retention and erasure", () => {

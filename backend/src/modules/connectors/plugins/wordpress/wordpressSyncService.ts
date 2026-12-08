@@ -19,6 +19,7 @@ import type {
 import { sql } from "kysely";
 import { randomUUID } from "node:crypto";
 
+import { failureCauseOf } from "../../../../shared/infra/failureLogFields.js";
 import { currentTimestamp } from "../../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../../shared/infra/kysely/types.js";
 
@@ -539,7 +540,7 @@ export const startPollingLoop = (deps: WordpressSyncDeps): void => {
   tickHandle = setInterval(() => {
     void tick(deps).catch((error) =>
       deps.logger.error(
-        { err: error },
+        { ...failureCauseOf(error), err: error },
         "wordpress poll tick failed",
       ),
     );

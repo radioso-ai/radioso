@@ -1,7 +1,7 @@
 ---
 title: "Conversational Directives"
 description: "Rules that shape how the assistant behaves per turn by matching conditions, injecting steering instructions, and optionally routing to a skill."
-last_updated: 2026-12-03
+last_updated: 2026-12-09
 ---
 
 # Conversational Directives
@@ -190,7 +190,8 @@ sources.
 
 ## Priority and precedence
 
-A directive resolves against the others two ways, one soft and one hard.
+A directive resolves against the others two ways, one soft and one hard, and a
+directive that keeps something out of the answer is checked as well.
 
 - **Priority (soft).** An author may set a priority (0–100); leaving it unset
   defaults to 50. The matched rules are rendered in priority order, and the
@@ -207,8 +208,17 @@ A directive resolves against the others two ways, one soft and one hard.
   authored directive at the default priority or above lists ahead of it, and
   steering gives that directive any conflict between them. One ranked below 40
   still lists after it.
-  Whether the answer keeps a withholding is still the model's best-effort
-  judgment.
+- **Withhold check (verified).** The answer types each commitment in its
+  `adherencePlan` as `include`, `withhold`, `style`, or `not_applicable`. When
+  one withholds, a second call on the turn's chat model reads the finished
+  answer against only the withhold commitments and returns a `kept` verdict for
+  each (`backend/src/modules/directives/withholdCommitmentCheck.ts`). A broken
+  commitment regenerates the answer once with that commitment named, and the
+  regeneration ships. One that still breaks it counts against the directive in
+  Quality's unmet directives. A verdict that does not parse lets the answer
+  through and is logged as `check_failed`. Only answers whose plan withholds
+  something pay for the check, and they are delivered whole once checked
+  instead of streaming.
 - **Replaces (hard).** `excludes` deterministically removes the named directives
   from the matched set before rendering. In the agent editor this is surfaced as
   **Replaces** — "when this directive applies, cancel these and run instead" —

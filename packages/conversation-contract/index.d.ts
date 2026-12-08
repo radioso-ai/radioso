@@ -614,7 +614,7 @@ export interface ConversationCitation {
   metadata?: Record<string, unknown>;
 }
 
-export type { DirectiveAdherenceEntry, ItemListBlock, ReplyAction, ReplyBlock, ReplyBlockLayout, ReplyButtonLabels, ReplyFact, ReplyImage, ReplyItem, PendingRenderableTurn, RenderableTurn } from "./renderableTurn.js";
+export type { DirectiveAdherenceEntry, DirectiveWithholdCheckOutcome, DirectiveWithholdCheckSummary, ItemListBlock, ReplyAction, ReplyBlock, ReplyBlockLayout, ReplyButtonLabels, ReplyFact, ReplyImage, ReplyItem, PendingRenderableTurn, RenderableTurn } from "./renderableTurn.js";
 
 export interface TurnStreamDelta {
   type: "delta";

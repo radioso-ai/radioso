@@ -487,9 +487,24 @@ imports from `services/`.
   `chatTurnLifecycle.ts` writes the directives graded applicable and unsatisfied
   to the assistant message's `unmetDirectives` metadata, which Quality's
   `unmet_directives` signal reads.
+  A side channel may also ask for a review of the finished answer
+  (`reviewFor` on `shared/domain/answerSideChannel.ts`). Directive adherence asks
+  for one when a commitment's typed `kind` is `withhold` (#1959).
+  `answerReviewGate.ts` decides once per answer from the fields before `answer`:
+  with no review, the answer streams and ships with no further model call; with
+  one, nothing streams, the finished answer is checked under the `answer_review`
+  usage operation, and a broken commitment regenerates it once with the same
+  prompt plus the review's instruction. The regeneration is checked and ships;
+  the answer is delivered whole. The outcome rides the assistant metadata and
+  compose trace output as `withholdCheck`, the
+  `chat_directive_withhold_checks_total` counter and
+  `chat_directive_withhold_check_duration_ms` histogram by outcome, and the
+  `directive.withhold_check.outcome` span attribute; a still-broken withholding
+  joins `unmetDirectives`.
   `groundingAssertions.ts` structurally computes
   `grounded | degraded | no_support`, and `retrievalTurnSkill.ts` performs one
-  semantic answer generation on compliant paths. The body's assertions earn
+  semantic answer generation on compliant paths, plus the check and at most one
+  regeneration when the answer's plan withholds something. The body's assertions earn
   `grounded`; `no_support` is the decline the head committed
   (`committedDeclineOutcome`, the head reading `blankDeclineCommitment` and the
   coverage report share), whatever the body adds after it. A decline is presented as

@@ -1,7 +1,7 @@
 import type { ChatSuggestionKind } from "../types/chatResponses.js";
 import type { JsonSchemaResponseFormat } from "../../../shared/infra/llm/providerTypes.js";
 import type { AnswerSchemaExtension } from "../../../shared/domain/answerSideChannel.js";
-import { StructuredAnswerFieldReader } from "./structuredAnswerFieldReader.js";
+import { parseFieldsBeforeTopLevelField, StructuredAnswerFieldReader } from "./structuredAnswerFieldReader.js";
 import {
   classificationValues,
   REQUEST_FOCUS_MAX_LENGTH,
@@ -348,6 +348,13 @@ interface ReaderFinalizeResult extends Omit<GroundedAnswerEnvelope, "answer"> {
   fullAnswer: string;
 }
 
+/** A whole envelope in the shape a finished stream read has, none of its text yet released. */
+export const finalizedEnvelope = ({ answer, ...envelope }: GroundedAnswerEnvelope): ReaderFinalizeResult => ({
+  ...envelope,
+  trailingAnswer: answer,
+  fullAnswer: answer,
+});
+
 export class GroundedAnswerEnvelopeReader {
   private mode: "undecided" | "structured" | "legacy" = "undecided";
   private undecidedBuffer = "";
@@ -409,6 +416,15 @@ export class GroundedAnswerEnvelopeReader {
     this.buffer = this.buffer.slice(releaseLength);
     this.emittedAnswer += safeText;
     return safeText;
+  }
+
+  /**
+   * The top-level fields the model wrote before `answer` — the head and any extension's
+   * `beforeAnswer` fields — once `answer` has opened; `undefined` before that, and on the
+   * legacy free-text transport, which carries none.
+   */
+  fieldsBeforeAnswer(): Record<string, unknown> | undefined {
+    return this.mode === "structured" ? parseFieldsBeforeTopLevelField(this.structuredReader.raw, "answer") : undefined;
   }
 
   finalize(): ReaderFinalizeResult {

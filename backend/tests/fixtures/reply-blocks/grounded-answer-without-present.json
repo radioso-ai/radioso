@@ -59,7 +59,8 @@
               "additionalProperties": false,
               "required": [
                 "rule",
-                "commitment"
+                "commitment",
+                "kind"
               ],
               "properties": {
                 "rule": {
@@ -70,6 +71,16 @@
                   "type": "string",
                   "description": "One short clause: what this rule makes the answer include, leave out, or do on this turn, or that its condition is not met.",
                   "maxLength": 300
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "What the commitment does to this answer: withhold when it keeps out anything the request or the Results bring up, even if it also asks for something else; include when it only adds or states something; style when it shapes only how the answer reads; not_applicable when the rule's condition is not met this turn.",
+                  "enum": [
+                    "include",
+                    "withhold",
+                    "style",
+                    "not_applicable"
+                  ]
                 }
               }
             }
@@ -222,7 +233,8 @@
               "additionalProperties": false,
               "required": [
                 "rule",
-                "commitment"
+                "commitment",
+                "kind"
               ],
               "properties": {
                 "rule": {
@@ -233,6 +245,16 @@
                   "type": "string",
                   "description": "One short clause: what this rule makes the answer include, leave out, or do on this turn, or that its condition is not met.",
                   "maxLength": 300
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "What the commitment does to this answer: withhold when it keeps out anything the request or the Results bring up, even if it also asks for something else; include when it only adds or states something; style when it shapes only how the answer reads; not_applicable when the rule's condition is not met this turn.",
+                  "enum": [
+                    "include",
+                    "withhold",
+                    "style",
+                    "not_applicable"
+                  ]
                 }
               }
             }

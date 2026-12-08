@@ -725,6 +725,32 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
     expect(build({}).metadata).not.toHaveProperty("unmetDirectives");
   });
 
+  // #1959: a regenerated answer that still breaks a withholding is unmet, whatever the answer graded itself.
+  it("counts the withholdings a regenerated answer still broke as unmet directives", () => {
+    const build = (metadata: Record<string, unknown>) => buildTurnTraceForPresentation({
+      workspaceId: "workspace_1",
+      session: session(),
+      presentation: { ...presentation(), metadata },
+      requestReceivedAt: Date.now(),
+      answerStartedAt: Date.now(),
+      stream: false,
+      engineTrace: engineTrace(),
+    }).assistantMessage;
+    const graded = [{ directive: "no-fee-figures", ruleId: "d1", satisfied: true, applicable: true, note: "left fees out" }];
+
+    const stillBroken = build({
+      directiveAdherence: graded,
+      withholdCheck: { outcome: "regenerated_broken", checkedDirectives: ["no-fee-figures"], brokenDirectives: ["no-fee-figures"], latencyMs: 40 },
+    });
+    const kept = build({
+      directiveAdherence: graded,
+      withholdCheck: { outcome: "regenerated_kept", checkedDirectives: ["no-fee-figures"], brokenDirectives: [], latencyMs: 40 },
+    });
+
+    expect(stillBroken.metadata?.unmetDirectives).toEqual(["no-fee-figures"]);
+    expect(kept.metadata).not.toHaveProperty("unmetDirectives");
+  });
+
   it("persists an explicit null summary when the summary-aware session had none", () => {
     const { assistantMessage } = buildTurnTraceForPresentation({
       workspaceId: "workspace_1",

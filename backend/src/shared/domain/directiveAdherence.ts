@@ -1,5 +1,12 @@
-import type { DirectiveAdherenceEntry, SteeringRule } from "@radioso/conversation-contract";
+import type { DirectiveAdherenceEntry, DirectiveWithholdCheckSummary, SteeringRule } from "@radioso/conversation-contract";
 import type { AnswerSchemaExtension, AnswerSideChannel } from "./answerSideChannel.js";
+import {
+  createWithholdReview,
+  WITHHOLD_CHECK_METADATA_KEY,
+  type DirectiveWithholdCheck,
+  type WithholdCheckObserver,
+  type WithholdCommitment,
+} from "./directiveWithholdReview.js";
 
 /**
  * Whether the rule's own criteria applied this turn (#1260): a conditional
@@ -63,6 +70,11 @@ interface DirectiveAdherenceProbe {
     sideChannel: Record<string, unknown> | undefined,
     logger?: DirectiveAdherenceLogger,
   ): DirectiveAdherenceResolution | undefined;
+  /**
+   * The commitments the plan typed `withhold` for a rendered rule, the first per rule, by
+   * directive name: what the post-answer check reads the answer against (#1959).
+   */
+  withholdCommitments(fields: Record<string, unknown> | undefined): WithholdCommitment[];
 }
 
 interface DirectiveAdherenceLogger {
@@ -80,6 +92,14 @@ const PLAN_FIELD = "adherencePlan";
  */
 const PLAN_MAX_ITEMS = 32;
 const COMMITMENT_MAX_LENGTH = 300;
+/**
+ * What a commitment does to this answer, typed by the model that wrote it (#1959). Only
+ * `withhold` sends the finished answer to the independent check; the rest ship as written.
+ */
+const COMMITMENT_KINDS = ["include", "withhold", "style", "not_applicable"] as const;
+type CommitmentKind = (typeof COMMITMENT_KINDS)[number];
+const isCommitmentKind = (value: unknown): value is CommitmentKind =>
+  typeof value === "string" && (COMMITMENT_KINDS as readonly string[]).includes(value);
 
 /**
  * The assistant-message metadata key naming the directives an answer graded
@@ -91,7 +111,7 @@ export const UNMET_DIRECTIVES_METADATA_KEY = "unmetDirectives";
 const normalizeWhitespace = (value: string): string => value.replace(/\s+/g, " ").trim();
 
 // The steering block renders each id as `[d1]`; a model may copy the brackets.
-const unbracketRuleId = (value: string): string => {
+export const unbracketRuleId = (value: string): string => {
   const trimmed = value.trim();
   return trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1).trim() : trimmed;
 };
@@ -106,6 +126,8 @@ interface RawAttestation {
 interface RawCommitment {
   rule: string;
   commitment: string;
+  /** Absent when the model returned no valid kind; such a commitment withholds nothing. */
+  kind?: CommitmentKind;
 }
 
 const readCommitment = (entry: unknown): RawCommitment | null => {
@@ -117,7 +139,10 @@ const readCommitment = (entry: unknown): RawCommitment | null => {
   const commitment = typeof record.commitment === "string"
     ? normalizeWhitespace(record.commitment).slice(0, COMMITMENT_MAX_LENGTH)
     : "";
-  return rule && commitment ? { rule, commitment } : null;
+  if (!rule || !commitment) {
+    return null;
+  }
+  return isCommitmentKind(record.kind) ? { rule, commitment, kind: record.kind } : { rule, commitment };
 };
 
 const readAttestation = (entry: unknown): RawAttestation | null => {
@@ -168,7 +193,7 @@ export const createDirectiveAdherenceProbe = (
               items: {
                 type: "object",
                 additionalProperties: false,
-                required: ["rule", "commitment"],
+                required: ["rule", "commitment", "kind"],
                 properties: {
                   rule: {
                     type: "string",
@@ -178,6 +203,11 @@ export const createDirectiveAdherenceProbe = (
                     type: "string",
                     description: "One short clause: what this rule makes the answer include, leave out, or do on this turn, or that its condition is not met.",
                     maxLength: COMMITMENT_MAX_LENGTH,
+                  },
+                  kind: {
+                    type: "string",
+                    description: "What the commitment does to this answer: withhold when it keeps out anything the request or the Results bring up, even if it also asks for something else; include when it only adds or states something; style when it shapes only how the answer reads; not_applicable when the rule's condition is not met this turn.",
+                    enum: COMMITMENT_KINDS,
                   },
                 },
               },
@@ -209,6 +239,23 @@ export const createDirectiveAdherenceProbe = (
         },
         required: [ADHERENCE_FIELD],
       };
+    },
+    withholdCommitments(fields) {
+      const withheld = new Map<string, WithholdCommitment>();
+      const planned = new Set<string>();
+      for (const entry of arrayField(fields, PLAN_FIELD)) {
+        const commitment = readCommitment(entry);
+        const directive = commitment ? directiveByRuleId.get(commitment.rule) : undefined;
+        if (!commitment || !directive || planned.has(commitment.rule)) {
+          continue;
+        }
+        // The first commitment per rule counts, as it does for the trace.
+        planned.add(commitment.rule);
+        if (commitment.kind === "withhold") {
+          withheld.set(commitment.rule, { ruleId: commitment.rule, directive, commitment: commitment.commitment });
+        }
+      }
+      return [...withheld.values()];
     },
     resolve(sideChannel, logger) {
       if (directiveByRuleId.size === 0) {
@@ -280,14 +327,22 @@ const tallyOf = (resolution: DirectiveAdherenceResolution): DirectiveAdherenceTa
  * The directives an answer graded as applying to the turn and not satisfied, each
  * named once. A rule whose own condition did not hold is not unmet.
  */
-export const unmetDirectiveNames = (entries: readonly DirectiveAdherenceEntry[]): string[] => [
-  ...new Set(entries.filter((entry) => entry.applicable && !entry.satisfied).map((entry) => entry.directive)),
+export const unmetDirectiveNames = (
+  entries: readonly DirectiveAdherenceEntry[],
+  stillBroken: readonly string[] = [],
+): string[] => [
+  ...new Set([
+    ...entries.filter((entry) => entry.applicable && !entry.satisfied).map((entry) => entry.directive),
+    // Directives a withhold check found still broken after the regeneration (#1959).
+    ...stillBroken,
+  ]),
 ];
 
 /** The adherence part of a turn's metadata, as the side channel's patch attached it. */
 interface DirectiveAdherenceMetadata {
   directiveAdherence?: DirectiveAdherenceEntry[];
   ungradedDirectives?: string[];
+  withholdCheck?: DirectiveWithholdCheckSummary;
 }
 
 /**
@@ -304,13 +359,25 @@ export const directiveAdherenceMetadataOf = (
   ...(Array.isArray(metadata?.ungradedDirectives)
     ? { ungradedDirectives: metadata.ungradedDirectives as string[] }
     : {}),
+  ...(isWithholdCheckSummary(metadata?.[WITHHOLD_CHECK_METADATA_KEY])
+    ? { withholdCheck: metadata[WITHHOLD_CHECK_METADATA_KEY] }
+    : {}),
 });
+
+// The review's own patch: an object under its key is the summary it concluded with.
+const isWithholdCheckSummary = (value: unknown): value is DirectiveWithholdCheckSummary =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** What a resolved answer reports outward: a debug log for dropped entries, and its verdict tally. */
 interface DirectiveAdherenceObservers {
   logger?: DirectiveAdherenceLogger;
   /** Called once per resolved answer that rendered at least one attestable rule. */
   onTally?(tally: DirectiveAdherenceTally): void;
+  /**
+   * The independent post-answer check (#1959). With it, an answer whose plan withholds
+   * something is reviewed before it ships; without it, nothing is.
+   */
+  withhold?: { check: DirectiveWithholdCheck; onOutcome?: WithholdCheckObserver };
 }
 
 /**
@@ -326,8 +393,19 @@ export const createDirectiveAdherenceSideChannel = (
   observers: DirectiveAdherenceObservers = {},
 ): AnswerSideChannel => {
   const probe = createDirectiveAdherenceProbe(rules);
+  const withhold = observers.withhold;
   return {
     schemaExtension: () => probe.responseSchemaFragment(),
+    ...(withhold
+      ? {
+          reviewFor: (fields, inference) => {
+            const commitments = probe.withholdCommitments(fields);
+            return commitments.length > 0
+              ? createWithholdReview({ commitments, check: withhold.check, inference, onOutcome: withhold.onOutcome })
+              : null;
+          },
+        }
+      : {}),
     resolve: (extras) => {
       const resolution = probe.resolve(extras, observers.logger);
       if (!resolution) {

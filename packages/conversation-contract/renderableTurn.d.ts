@@ -18,6 +18,8 @@ export interface RenderableTurn {
      * returned no adherence grade for (#1575).
      */
     ungradedDirectives?: string[];
+    /** How the independent check of the answer's withhold commitments came out (#1959). */
+    withholdCheck?: DirectiveWithholdCheckSummary;
   };
   /**
    * Set when a coverage verdict sink yielded this turn before any answer text
@@ -57,4 +59,24 @@ export interface DirectiveAdherenceEntry {
   applicable: boolean;
   /** Short operator-facing rationale; never source-document content. */
   note: string;
+}
+
+/**
+ * How the independent post-answer check of a grounded answer's withhold commitments came out
+ * (#1959): `kept` the answer kept them; `regenerated_kept` it broke one and its one regeneration
+ * kept them all; `regenerated_broken` the shipped regeneration (or, when the regeneration failed,
+ * the first answer) still breaks one; `check_failed` the check returned no usable verdict and the
+ * answer shipped as written.
+ */
+export type DirectiveWithholdCheckOutcome = "kept" | "regenerated_kept" | "regenerated_broken" | "check_failed";
+
+/** What the withhold check of one shipped answer found; directive names and counts only. */
+export interface DirectiveWithholdCheckSummary {
+  outcome: DirectiveWithholdCheckOutcome;
+  /** The directives whose withhold commitment was checked, each named once. */
+  checkedDirectives: string[];
+  /** The directives whose withhold commitment the shipped answer still breaks; empty unless `regenerated_broken`. */
+  brokenDirectives: string[];
+  /** Time spent on the check calls and any regeneration, in milliseconds. */
+  latencyMs: number;
 }

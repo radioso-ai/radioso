@@ -779,12 +779,31 @@ describe("DefaultConversationEngine", () => {
     expect(result.trace.links).toContainEqual({ from: "directives", to: "compose", kind: "adherence" });
   });
 
+  it("records how the withhold check came out on the compose stage (#1959)", async () => {
+    const withholdCheck = {
+      outcome: "regenerated_kept",
+      checkedDirectives: ["prices-from-the-course-page"],
+      brokenDirectives: [],
+      latencyMs: 640,
+    };
+    const input = createInput({
+      composer: {
+        compose: vi.fn(async () => ({ answer: "See the pricing page.", metadata: { withholdCheck } })),
+      },
+    });
+
+    const result = await new DefaultConversationEngine().processTurn(input);
+
+    expect(result.trace.stages.find((stage) => stage.kind === "compose")?.outputs).toMatchObject({ withholdCheck });
+  });
+
   it("omits compose adherence and its link when the renderer did not report it", async () => {
     const result = await new DefaultConversationEngine().processTurn(createInput());
     const outputs = result.trace.stages.find((stage) => stage.kind === "compose")?.outputs ?? {};
 
     expect(outputs).not.toHaveProperty("adherence");
     expect(outputs).not.toHaveProperty("ungradedDirectives");
+    expect(outputs).not.toHaveProperty("withholdCheck");
     expect(result.trace.links).toBeUndefined();
   });
 

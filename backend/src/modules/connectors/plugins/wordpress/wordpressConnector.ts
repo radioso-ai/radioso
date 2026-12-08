@@ -18,6 +18,7 @@ import type {
   ConnectorValidationIssue,
 } from "@radioso/connector-api";
 
+import { failureCauseOf } from "../../../../shared/infra/failureLogFields.js";
 import { connectorKyselyDb } from "../../services/connectorKyselyDb.js";
 import { createWordpressWebhookRouter } from "./wordpressWebhookRouter.js";
 import {
@@ -246,6 +247,7 @@ export class WordpressConnector implements ConnectorPlugin {
       this.syncDeps.logger.error(
         {
           workspaceId,
+          ...failureCauseOf(error, { alongsideErr: true }),
           err: error,
         },
         "wordpress connector failed to register source on enable",
@@ -258,6 +260,7 @@ export class WordpressConnector implements ConnectorPlugin {
       deps.logger.warn(
         {
           workspaceId,
+          ...failureCauseOf(error, { alongsideErr: true }),
           err: error,
         },
         "wordpress backfill on enable failed",

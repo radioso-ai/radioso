@@ -13,9 +13,10 @@ import type { MetricsRegistry } from "../../../../shared/observability/metrics/m
 import { WhatsAppClient } from "./whatsappClient.js";
 import { WhatsAppMessageHandler } from "./whatsappMessageHandler.js";
 import { WhatsAppNumberChanges } from "./whatsappNumberChanges.js";
+import { failureCauseOf } from "../../../../shared/infra/failureLogFields.js";
 import { connectorKyselyDb } from "../../services/connectorKyselyDb.js";
 import { PostgresWhatsAppPersistence } from "./whatsappPersistence.js";
-import { failureCauseOf, recoverPendingInboundMessages, startRecoverySweeps } from "./whatsappRecoverySweep.js";
+import { recoverPendingInboundMessages, startRecoverySweeps } from "./whatsappRecoverySweep.js";
 import { createWhatsAppWebhookRouter } from "./whatsappWebhook.js";
 
 const WHATSAPP_CONFIG_KEYS = {

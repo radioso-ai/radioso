@@ -19,6 +19,7 @@ import type {
 import { sql } from "kysely";
 import { randomUUID } from "node:crypto";
 
+import { failureCauseOf } from "../../../../shared/infra/failureLogFields.js";
 import { currentTimestamp } from "../../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../../shared/infra/kysely/types.js";
 
@@ -199,6 +200,7 @@ export const runBackfill = async (
                 workspaceId,
                 type,
                 postId: post.id,
+                ...failureCauseOf(error, { alongsideErr: true }),
                 err: error,
               },
               "wordpress backfill ingest failed",
@@ -489,6 +491,7 @@ const runPoll = async (
               workspaceId,
               type,
               postId: post.id,
+              ...failureCauseOf(error, { alongsideErr: true }),
               err: error,
             },
             "wordpress poll ingest failed",
@@ -539,7 +542,7 @@ export const startPollingLoop = (deps: WordpressSyncDeps): void => {
   tickHandle = setInterval(() => {
     void tick(deps).catch((error) =>
       deps.logger.error(
-        { err: error },
+        { ...failureCauseOf(error, { alongsideErr: true }), err: error },
         "wordpress poll tick failed",
       ),
     );
@@ -581,6 +584,7 @@ const tick = async (deps: WordpressSyncDeps): Promise<void> => {
       deps.logger.error(
         {
           workspaceId: row.workspace_id,
+          ...failureCauseOf(error, { alongsideErr: true }),
           err: error,
         },
         "wordpress requested backfill failed",
@@ -611,6 +615,7 @@ const tick = async (deps: WordpressSyncDeps): Promise<void> => {
       deps.logger.error(
         {
           workspaceId: row.workspace_id,
+          ...failureCauseOf(error, { alongsideErr: true }),
           err: error,
         },
         "wordpress poll workspace failed",

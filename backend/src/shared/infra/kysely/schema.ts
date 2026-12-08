@@ -358,6 +358,7 @@ export interface AgentVoiceRuntimeConnections {
   updated_at: Generated<Timestamp>;
   vendor: string;
   vendor_agent_id: string;
+  vendor_credential: Generated<string>;
   workspace_id: string;
 }
 
@@ -2248,6 +2249,7 @@ export interface VoiceRecordingErasureItems {
   status: Generated<string>;
   updated_at: Generated<Timestamp>;
   vendor_conversation_id: string;
+  vendor_credential: Generated<string>;
   vendor_region: string;
 }
 
@@ -2274,6 +2276,7 @@ export interface VoiceSessions {
   vendor: string;
   vendor_agent_id: string | null;
   vendor_conversation_id: string | null;
+  vendor_credential: Generated<string>;
   vendor_region: string | null;
   workspace_id: string;
 }

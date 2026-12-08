@@ -1056,11 +1056,13 @@ CREATE TABLE public.agent_voice_runtime_connections (
     channel_credential_fingerprint text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    vendor_credential text DEFAULT 'workspace'::text NOT NULL,
     CONSTRAINT agent_voice_runtime_connections_credential_fingerprint_check CHECK (((channel_credential_id IS NULL) OR (channel_credential_fingerprint IS NOT NULL))),
     CONSTRAINT agent_voice_runtime_connections_fingerprint_length_check CHECK (((length(channel_credential_fingerprint) >= 1) AND (length(channel_credential_fingerprint) <= 64))),
     CONSTRAINT agent_voice_runtime_connections_region_check CHECK (((length(region) >= 1) AND (length(region) <= 16))),
     CONSTRAINT agent_voice_runtime_connections_vendor_agent_id_check CHECK (((length(vendor_agent_id) >= 1) AND (length(vendor_agent_id) <= 128))),
-    CONSTRAINT agent_voice_runtime_connections_vendor_check CHECK (((length(vendor) >= 1) AND (length(vendor) <= 32)))
+    CONSTRAINT agent_voice_runtime_connections_vendor_check CHECK (((length(vendor) >= 1) AND (length(vendor) <= 32))),
+    CONSTRAINT agent_voice_runtime_connections_vendor_credential_check CHECK ((vendor_credential = ANY (ARRAY['workspace'::text, 'platform'::text])))
 );
 
 
@@ -4663,12 +4665,14 @@ CREATE TABLE public.voice_recording_erasure_items (
     failed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    vendor_credential text DEFAULT 'workspace'::text NOT NULL,
     CONSTRAINT voice_recording_erasure_items_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT voice_recording_erasure_items_failed_has_reason CHECK (((status = 'pending'::text) OR (failure_reason IS NOT NULL))),
     CONSTRAINT voice_recording_erasure_items_failed_has_time CHECK (((status = 'failed'::text) = (failed_at IS NOT NULL))),
     CONSTRAINT voice_recording_erasure_items_failure_reason_check CHECK (((failure_reason IS NULL) OR ((length(failure_reason) >= 1) AND (length(failure_reason) <= 64)))),
     CONSTRAINT voice_recording_erasure_items_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'failed'::text]))),
     CONSTRAINT voice_recording_erasure_items_vendor_conversation_id_check CHECK (((length(vendor_conversation_id) >= 1) AND (length(vendor_conversation_id) <= 128))),
+    CONSTRAINT voice_recording_erasure_items_vendor_credential_check CHECK ((vendor_credential = ANY (ARRAY['workspace'::text, 'platform'::text]))),
     CONSTRAINT voice_recording_erasure_items_vendor_region_check CHECK (((length(vendor_region) >= 1) AND (length(vendor_region) <= 16)))
 );
 
@@ -4708,6 +4712,7 @@ CREATE TABLE public.voice_sessions (
     vendor_conversation_id text,
     test_execution_id uuid,
     started_account_id uuid,
+    vendor_credential text DEFAULT 'workspace'::text NOT NULL,
     CONSTRAINT voice_sessions_session_key_check CHECK (((length(session_key) >= 1) AND (length(session_key) <= 256))),
     CONSTRAINT voice_sessions_started_account_is_test_chat CHECK (((started_account_id IS NULL) OR (test_execution_id IS NOT NULL))),
     CONSTRAINT voice_sessions_started_public_session_id_check CHECK (((started_public_session_id IS NULL) OR ((length(started_public_session_id) >= 1) AND (length(started_public_session_id) <= 256)))),
@@ -4717,6 +4722,7 @@ CREATE TABLE public.voice_sessions (
     CONSTRAINT voice_sessions_vendor_check CHECK (((length(vendor) >= 1) AND (length(vendor) <= 64))),
     CONSTRAINT voice_sessions_vendor_conversation_has_origin CHECK (((vendor_conversation_id IS NULL) OR ((vendor_region IS NOT NULL) AND (vendor_agent_id IS NOT NULL)))),
     CONSTRAINT voice_sessions_vendor_conversation_id_check CHECK (((vendor_conversation_id IS NULL) OR ((length(vendor_conversation_id) >= 1) AND (length(vendor_conversation_id) <= 128)))),
+    CONSTRAINT voice_sessions_vendor_credential_check CHECK ((vendor_credential = ANY (ARRAY['workspace'::text, 'platform'::text]))),
     CONSTRAINT voice_sessions_vendor_region_check CHECK (((vendor_region IS NULL) OR ((length(vendor_region) >= 1) AND (length(vendor_region) <= 16))))
 );
 

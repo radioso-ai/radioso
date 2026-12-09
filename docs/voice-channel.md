@@ -105,7 +105,8 @@ Radioso's ElevenLabs account.**
   EU deployment), and each second of a call spends the account's prepaid
   voice minutes (see
   [Voice minutes on Radioso's account](#voice-minutes-on-radiosos-account)).
-  A call starts only while the balance holds at least a minute. Radioso sets
+  A call starts only while the account is on a paid plan and the balance holds
+  at least a minute. Radioso sets
   three things on that ElevenLabs agent: it opens only sessions Radioso
   signed (ElevenLabs authentication is on), it takes at most 5 calls at once,
   and ElevenLabs ends each call at 10 minutes. You can't open that ElevenLabs
@@ -117,7 +118,7 @@ key, Radioso's on a paid plan, and otherwise the switch asks for your key.
 The agent stays on that account. Saving or removing the workspace's key later
 leaves it where it is, and so does **Reconnect**. An agent on Radioso's
 account reconnects, and its switch turns on again, only while the account is
-on a paid plan. To
+on a paid plan; otherwise the card points to **Plan & usage**. To
 move an agent, select **Disconnect**, save or remove the workspace's key, and
 turn **Voice channel** on again. Disconnect before you remove the key, so
 Radioso can still delete the ElevenLabs agent in your account. Recordings of
@@ -213,9 +214,10 @@ ElevenLabs agent linked:
 | `409` | `voice_vendor_key_missing` | No ElevenLabs key is stored under **Voice runtime keys**: for an agent on your own account, or for a first connect on a plan that sells no voice minutes, or when this deployment holds no ElevenLabs key of its own. |
 | `409` | `voice_connection_busy` | Another change to the agent's connection (a Connect, a Disconnect, or the **Voice channel** switch) is running, from another tab or teammate. This one changed nothing; try again when it finishes. |
 | `409` | `voice_vendor_key_unreadable` | A key is stored but no configured key decrypts it; see [Rotate the credential encryption key](../docs-portal/content/operators/self-hosting-operations.mdx#rotate-the-credential-encryption-key), or enter the key again. |
+| `409` | `voice_platform_unavailable` | The agent's calls run on Radioso's account and the plan no longer sells voice minutes. The Voice card points to **Plan & usage**. |
 | `422` | `voice_vendor_key_rejected` | No ElevenLabs region accepts the key. |
 | `422` | `voice_vendor_key_lacks_agents_permission` | ElevenLabs accepts the key, but it may not read and write agents. |
-| `502` | `voice_vendor_failed` | ElevenLabs refused to create or update the agent, or, for an agent on Radioso's account, this deployment can't reach that account now or the plan no longer sells voice minutes. |
+| `502` | `voice_vendor_failed` | ElevenLabs refused to create or update the agent, or, for an agent on Radioso's account, this deployment can't reach that account now. |
 | `503` | `voice_vendor_unreachable` | ElevenLabs did not answer, within 5 seconds for the region check and 10 seconds for each change. |
 | `503` | `voice_connection_unavailable` | This deployment's `APP_BASE_URL` is unset or not reachable from the public internet, so ElevenLabs could not reach it. |
 
@@ -1647,21 +1649,23 @@ ElevenLabs bills:
   is a session key used again later, not a conversation.
 
 Calls from Test Chat count too, since ElevenLabs bills them like any other
-call. Each answer on a call spends your conversations the way a chat answer
-does. What the minutes themselves cost depends on
+call. What a call costs depends on
 [whose account the call runs on](#whose-account-the-calls-run-on):
 
 - On your own ElevenLabs account, ElevenLabs bills you for the minutes and
-  Radioso only counts them; the minutes never stop a call.
+  Radioso only counts them; the minutes never stop a call. Each answer on the
+  call spends your conversations the way a chat answer does.
 - On Radioso's account, Radioso pays ElevenLabs, so the call spends the
-  account's prepaid voice minutes, as below.
+  account's prepaid voice minutes, as below, and its answers spend no
+  conversations.
 
 ### Voice minutes on Radioso's account
 
 Calls on Radioso's account run on voice minutes you buy ahead, in packs of
 250 minutes for €50 (€0.20 a minute), on a paid plan. They are a balance of
-their own, kept to the second: a call's minutes never spend the plan's
-conversations, and the minutes stay on the balance until calls spend them.
+their own, kept to the second, and they stay on the balance until calls spend
+them. An account that moves to the free plan keeps its balance, but its calls
+on Radioso's account stop until it moves back to a paid plan.
 
 The **Voice minutes** card on **Plan & usage** shows the balance in whole
 minutes, the month's call minutes with how many of them ran on Radioso's
@@ -1671,16 +1675,17 @@ pack. The minutes land on the balance once Stripe confirms the payment. Ray's
 `monthlyVoiceMinutes.balanceMinutes` and `monthlyVoiceMinutes.platformUsed`.
 
 Each caller turn spends the seconds it measured from the balance. A call
-starts only while the balance holds at least a minute, and a turn the balance
-can no longer cover hears the fallback line, as below, and spends nothing.
+starts only while the balance holds at least a minute. A turn the balance can
+no longer cover spends what is left and hears the fallback line, as below, and
+so does every later turn of the call.
 When the balance runs out and voice auto top-up doesn't refill it, Radioso
 emails the account's owners and admins once.
 
 **Voice auto top-up**, on the same card, buys a pack when the balance drops
 under ten minutes, up to the number of packs a month you choose. Ten minutes
 covers the calls that start while a charge settles. Radioso checks about once
-a minute, and again when a call starts on a low balance, and never has more
-than one voice pack in flight. Voice auto top-up has its own switch and its
+a minute, and right after a call's turn leaves the balance under ten minutes,
+and never has more than one voice pack in flight. Voice auto top-up has its own switch and its
 own monthly limit, apart from conversation auto top-up. When a charge fails,
 Radioso turns voice auto top-up off and emails the owners and admins to
 update the payment method.

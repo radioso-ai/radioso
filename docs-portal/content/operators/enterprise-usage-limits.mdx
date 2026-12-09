@@ -113,7 +113,7 @@ Every kind of work that reserves against the account counts toward the conversat
 | A PDF page a vision model reads while a document is processed | 0.3 |
 | The widget greeting on open | 0 |
 
-A voice call's answers count like any conversation's replies. Its minutes stay off this meter: the vendor bills a call on the workspace's own key to the workspace, and a call on Radioso's account spends [prepaid voice minutes](#voice-minutes). Either way the minutes show in `monthlyVoice`.
+A voice call on the workspace's own key counts its answers like any conversation's replies, and its minutes stay off this meter, since the vendor bills them to the workspace. A call on Radioso's account spends [prepaid voice minutes](#voice-minutes) instead, its answers included, so it spends no conversations. Either way the minutes show in `monthlyVoice`.
 
 The account usage response breaks this down under `monthlyConversations`:
 
@@ -242,7 +242,7 @@ If the charge itself fails — a declined card, or a rejected request such as a 
 
 Calls on Radioso's own voice vendor account (see [Radioso's own ElevenLabs account](/operators/deployment#radiosos-own-elevenlabs-account)) run on prepaid voice minutes: a balance per account, kept in seconds, apart from the conversation meter. The plan catalog owns the pack under `voiceMinutes` in `plans.json`: 250 minutes (`packMinutes`) for €50 (`packPriceCents`), €0.20 a minute, sold under the Stripe lookup key `voice_minutes_250`. A plan sells it when it carries `voiceMinutes: true`. In the shipped catalog that is Satellite and Planet; a Comet workspace runs voice on its own ElevenLabs key. `GET /api/v1/plans` returns the pack and each plan's flag.
 
-On a deployment that holds Radioso's own ElevenLabs key, a workspace on a plan that sells voice minutes, and that stores no ElevenLabs key of its own, connects its agents' voice on Radioso's account. A call there starts only while the balance holds at least 60 seconds. A start the balance can't cover answers the caller's page `404` and logs `outcome: "allowance_out"`, and while it can't, the agent's voice readiness reads `platform_account`, which the dashboard shows as a pointer to **Plan & usage**. Each caller turn then debits the seconds it measured in the same transaction that records them, and a turn the balance can't cover records nothing and hears the fallback line (see [Enforcement](#enforcement)). A call on the workspace's own key records its seconds and leaves the balance alone.
+On a deployment that holds Radioso's own ElevenLabs key, a workspace on a plan that sells voice minutes, and that stores no ElevenLabs key of its own, connects its agents' voice on Radioso's account. A call there starts only while the account's plan still sells voice minutes and the balance holds at least 60 seconds. An account that moves to a plan without them keeps its balance, and its calls on Radioso's account start again once it moves back to a plan that sells them; meanwhile **Reconnect** and the **Voice channel** switch answer `409 voice_platform_unavailable`. A start the balance can't cover answers the caller's page `404` and logs `outcome: "allowance_out"`, and while it can't, the agent's voice readiness reads `platform_account`, which the dashboard shows as a pointer to **Plan & usage**. Each caller turn then debits the seconds it measured in the same transaction that records them. A turn the balance can't cover spends and records what was left, then hears the fallback line (see [Enforcement](#enforcement)), and so does every later turn of the call. A call on the workspace's own key records its seconds and leaves the balance alone.
 
 ### Buying voice minutes
 
@@ -271,7 +271,7 @@ The **Voice minutes** card on **Plan & usage** shows the balance in whole minute
 
 ### Voice auto top-up
 
-The card's **Voice auto top-up** switch buys a pack when the balance drops under 600 seconds, at most `maxPacksPerMonth` packs a billing period. Ten minutes covers the calls that start while a charge settles. It runs on the same sweep, Stripe invoice flow, and in-flight rules as conversation auto top-up, with its own setting, cap, and failure state; a call that starts on a low balance also asks for a pack straight away, and decides on the balance it has then. Set it with the same endpoint and a `pack`:
+The card's **Voice auto top-up** switch buys a pack when the balance drops under 600 seconds, at most `maxPacksPerMonth` packs a billing period. Ten minutes covers the calls that start while a charge settles. It runs on the same sweep, Stripe invoice flow, and in-flight rules as conversation auto top-up, with its own setting, cap, and failure state. A call's turn that leaves the balance under 600 seconds also asks for a pack straight away, without waiting on it. Set it with the same endpoint and a `pack`:
 
 ```bash
 curl -X PUT https://radioso.example.com/api/v1/ee/billing/auto-top-up \

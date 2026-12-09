@@ -165,6 +165,11 @@ const lazyIdentity = (resolve: () => Promise<RecipientIdentity>): (() => Promise
 export class NotificationRecipientPolicyService implements NotificationRecipientPolicyPort {
   constructor(private readonly options: {
     enabled: boolean;
+    /**
+     * Confirms an address that is awaiting confirmation as soon as it is seen, with no email: for a
+     * development stack whose mail never leaves the machine, where no recipient could confirm.
+     */
+    confirmRecipientsWithoutEmail?: boolean;
     states: NotificationRecipientStateStore;
     sendConfirmation: ConfirmationEmailSender;
     revocationUrl?: (recipientId: string) => string;
@@ -194,6 +199,9 @@ export class NotificationRecipientPolicyService implements NotificationRecipient
     const skippedRecipients: SkippedRecipient[] = [];
 
     for (const recipient of recipients) {
+      if (this.confirmsWithoutEmail && awaitingConfirmation(recipient.state) && await this.confirmAutomatically(input.workspaceId, recipient.email)) {
+        recipient.state = "confirmed";
+      }
       if (deliverable(recipient.state)) {
         eligibleRecipients.push({
           email: recipient.email,
@@ -207,7 +215,7 @@ export class NotificationRecipientPolicyService implements NotificationRecipient
         skippedRecipients.push({ email: recipient.email, reason: "unconfirmed" });
       }
 
-      if (this.options.enabled && awaitingConfirmation(recipient.state) && !recipient.alreadyAsked) {
+      if (this.options.enabled && !this.confirmsWithoutEmail && awaitingConfirmation(recipient.state) && !recipient.alreadyAsked) {
         await this.requestConfirmation(input, recipient.email, false, identity);
       }
     }
@@ -238,14 +246,18 @@ export class NotificationRecipientPolicyService implements NotificationRecipient
     }
     const identity = lazyIdentity(() => this.identityFor(input));
     for (const recipient of recipients) {
-      if (awaitingConfirmation(recipient.state) && !recipient.alreadyAsked) {
-        await this.requestConfirmation(input, recipient.email, false, identity);
-      }
+      if (!awaitingConfirmation(recipient.state)) continue;
+      if (this.confirmsWithoutEmail) await this.confirmAutomatically(input.workspaceId, recipient.email);
+      else if (!recipient.alreadyAsked) await this.requestConfirmation(input, recipient.email, false, identity);
     }
   }
 
   async resendConfirmation(input: ConfirmationRequestContext & { email: string }): Promise<boolean> {
     if (!this.options.enabled) return false;
+    if (this.confirmsWithoutEmail) {
+      await this.confirmAutomatically(input.workspaceId, input.email);
+      return false;
+    }
     return this.sendConfirmationWhenReserved(input, input.email, true, lazyIdentity(() => this.identityFor(input)));
   }
 
@@ -269,6 +281,23 @@ export class NotificationRecipientPolicyService implements NotificationRecipient
 
   async unsubscribeUrl(workspaceId: string, email: string): Promise<string> {
     return this.revocationLink(workspaceId, normalizeRecipientEmail(email), null);
+  }
+
+  private get confirmsWithoutEmail(): boolean {
+    return this.options.enabled && this.options.confirmRecipientsWithoutEmail === true;
+  }
+
+  /** Confirms without mail; a failure leaves the address waiting, as an unsent confirmation would. */
+  private async confirmAutomatically(workspaceId: string, email: string): Promise<boolean> {
+    try {
+      const { recipientId, generation } = await this.options.states.ensure(workspaceId, normalizeRecipientEmail(email));
+      const confirmed = await this.options.states.confirm(recipientId, generation, this.now());
+      if (confirmed) this.recordLifecycle("auto_confirmed");
+      return confirmed;
+    } catch {
+      this.recordConfirmationFailure(workspaceId);
+      return false;
+    }
   }
 
   private now(): Date {
@@ -398,7 +427,7 @@ export class NotificationRecipientPolicyService implements NotificationRecipient
     }, "Notification recipient confirmation send failed");
   }
 
-  private recordLifecycle(event: "confirmed" | "revoked" | "resumed"): void {
+  private recordLifecycle(event: "confirmed" | "auto_confirmed" | "revoked" | "resumed"): void {
     this.options.metrics?.incrementCounter("notification_recipient_confirmation_events_total", {
       help: "Notification recipient confirmation lifecycle events.",
       labels: { event },

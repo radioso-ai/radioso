@@ -74,7 +74,7 @@ Then, five minutes and three steps:
 
 1. **Register.** Open `/signup` to create the first organization and default workspace. The development stack verifies the account and signs you in; `/login` is the returning-user entry point.
 2. **Answer.** Upload a document and ask about it. The reply comes back cited to the document it came from.
-3. **Act and hand off.** On the agent's Skills tab, add a Notify Human skill named `contact_human` with a recipient email, then ask to speak to a person. The built-in contact routine takes over: it collects an email and a message, sends them to that recipient, and confirms. That flow is itself just routine data — [authoring routines](https://docs.radioso.ai/guides/authoring-routines) shows how to build your own.
+3. **Act and hand off.** On the agent's Skills tab, add a Notify Human skill named `contact_human` with a recipient email, then publish the agent. Under **Channels → Web chat**, turn on **Public link**, open it, and ask to speak to a person. The built-in contact routine takes over: it collects an email and a message, sends them to that recipient, and confirms. Test chat stops short of the send. On the local stack, recipients are confirmed automatically and mail stays off, so the hand-off appears under **Recent notifications** on the Skills tab as not sent. That flow is itself just routine data — [authoring routines](https://docs.radioso.ai/guides/authoring-routines) shows how to build your own.
 
 That's the whole product in miniature. Everything else is tuning.
 

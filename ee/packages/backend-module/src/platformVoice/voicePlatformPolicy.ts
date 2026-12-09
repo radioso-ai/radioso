@@ -10,7 +10,7 @@ export interface PlatformVoiceAccounts {
 }
 
 /** Buys a voice-minute pack for an account whose voice auto top-up is on; a no-op otherwise. */
-export interface VoiceMinuteTopUps {
+interface VoiceMinuteTopUps {
   topUpVoiceMinutes(accountId: string): Promise<void>;
 }
 

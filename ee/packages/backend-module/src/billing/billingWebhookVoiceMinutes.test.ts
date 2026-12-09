@@ -62,17 +62,16 @@ const voicePackCheckout = (eventId: string): StripeWebhookEvent => ({
   },
 });
 
-const voiceAutoTopUpInvoice = (type: "invoice.paid" | "invoice.payment_failed", eventId: string): StripeWebhookEvent =>
-  ({
-    id: eventId,
-    type,
-    invoice: {
-      id: "in_voice",
-      customerId: "cus_1",
-      metadata: { radioso_kind: "auto_top_up", radioso_pack: "voice_minutes", account_id: accountId, auto_top_up_id: "atu_voice" },
-      hostedInvoiceUrl: null,
-    },
-  }) as StripeWebhookEvent;
+const voiceAutoTopUpInvoice = (type: "invoice.paid" | "invoice.payment_failed", eventId: string): StripeWebhookEvent => ({
+  id: eventId,
+  type,
+  invoice: {
+    id: "in_voice",
+    customerId: "cus_1",
+    metadata: { radioso_kind: "auto_top_up", radioso_pack: "voice_minutes", account_id: accountId, auto_top_up_id: "atu_voice" },
+    hostedInvoiceUrl: null,
+  },
+});
 
 describe("voice minutes bought through Stripe", () => {
   it("grants a bought voice pack as seconds on the balance, once per event, and spends no conversation credits", async () => {

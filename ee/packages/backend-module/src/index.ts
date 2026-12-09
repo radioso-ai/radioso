@@ -18,12 +18,14 @@ export { createGoogleLoginApplicationModule } from "./googleLogin/applicationMod
 export { createStaffConsoleApplicationModule } from "./staffConsole/applicationModule.js";
 
 export const createEnterpriseBackendModule = (): ApplicationModule => {
+  const billing = createBillingApplicationModule();
   const featureModules = [
     createEnterpriseObservabilityApplicationModule(),
-    createUsageLimitsApplicationModule(),
+    // The usage-limit policy records a call's seconds; billing's voice auto top-up hears when that leaves a balance low.
+    createUsageLimitsApplicationModule({ voiceBalanceLow: (context) => billing.voiceMinuteTopUps(context) }),
     createStaffConsoleApplicationModule(),
     createGoogleLoginApplicationModule(),
-    createBillingApplicationModule(),
+    billing,
   ];
 
   return {

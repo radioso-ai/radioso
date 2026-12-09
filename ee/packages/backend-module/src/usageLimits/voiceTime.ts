@@ -2,7 +2,7 @@ import { sql } from "kysely";
 
 import type { EeDb } from "../db/eeSchema.js";
 import type { VoiceTimeRecordInput } from "../radiosoModuleTypes.js";
-import { debitVoiceSeconds } from "./voiceBalance.js";
+import { debitVoiceSeconds, type VoiceDebit } from "./voiceBalance.js";
 
 type VoiceVendorCredential = VoiceTimeRecordInput["vendorCredential"];
 
@@ -59,15 +59,15 @@ export const recordOwnKeyVoiceSeconds = async (db: EeDb, input: Omit<VoiceSecond
 
 /**
  * A call's seconds on Radioso's vendor account: debited from the account's prepaid voice balance
- * in the write that records them. A turn the balance can't cover is debited and recorded not at
- * all; the caller refuses it.
+ * in the write that records them. A turn the balance can't cover spends and records what was left;
+ * the caller refuses it.
  */
 export const recordPlatformVoiceSeconds = async (
   db: EeDb,
   input: Omit<VoiceSeconds, "vendorCredential">,
-): Promise<{ debited: boolean; balanceSeconds: number }> =>
+): Promise<VoiceDebit> =>
   db.transaction().execute(async (trx) => {
     const debit = await debitVoiceSeconds(trx, input.accountId, input.seconds);
-    if (debit.debited) await recordVoiceSeconds(trx, { ...input, vendorCredential: "platform" });
+    if (debit.debitedSeconds > 0) await recordVoiceSeconds(trx, { ...input, seconds: debit.debitedSeconds, vendorCredential: "platform" });
     return debit;
   });

@@ -53,7 +53,7 @@ const errorCode = (error: unknown): string => {
   return "unknown_error";
 };
 
-interface AutoTopUpDispatcherInput {
+export interface AutoTopUpDispatcherInput {
   database: UsageLimitDatabasePort;
   /** The pack this dispatcher buys; each pack's settings, claims, and charges are its own. */
   pack: TopUpPackKind;
@@ -159,7 +159,7 @@ export class AutoTopUpDispatcher {
           continue;
         }
         this.input.logger.warn(
-          { accountId: row.accountId, autoTopUpId: row.id },
+          { accountId: row.accountId, autoTopUpId: row.id, pack: this.input.pack },
           "Auto top-up re-drive window expired; giving up",
         );
         await this.input.audit.record({
@@ -167,7 +167,7 @@ export class AutoTopUpDispatcher {
           workspaceId: null,
           eventType: "billing.auto_top_up_invoice_error",
           eventStatus: "failure",
-          metadata: { autoTopUpId: row.id, errorCode: "redrive_window_expired", definitive: true },
+          metadata: { autoTopUpId: row.id, pack: this.input.pack, errorCode: "redrive_window_expired", definitive: true },
         });
       }
       if (expired.length < REDRIVE_BATCH_SIZE) {
@@ -334,7 +334,7 @@ export class AutoTopUpDispatcher {
       // to retry later with the same idempotency keys.
       const code = errorCode(error);
       this.input.logger.warn(
-        { accountId: input.accountId, autoTopUpId: input.id, errorCode: code },
+        { accountId: input.accountId, autoTopUpId: input.id, pack: this.input.pack, errorCode: code },
         "Auto top-up charge attempt failed ambiguously; will re-drive",
       );
       await this.input.audit.record({
@@ -342,7 +342,7 @@ export class AutoTopUpDispatcher {
         workspaceId: null,
         eventType: "billing.auto_top_up_invoice_error",
         eventStatus: "failure",
-        metadata: { autoTopUpId: input.id, errorCode: code, definitive: false },
+        metadata: { autoTopUpId: input.id, pack: this.input.pack, errorCode: code, definitive: false },
       });
     }
   }
@@ -406,7 +406,7 @@ export class AutoTopUpDispatcher {
     }
     await this.autoTopUps.disable({ accountId: input.accountId, reason: "payment_failed" });
     this.input.logger.warn(
-      { accountId: input.accountId, autoTopUpId: input.id, errorCode: input.error.code },
+      { accountId: input.accountId, autoTopUpId: input.id, pack: this.input.pack, errorCode: input.error.code },
       "Auto top-up charge declined",
     );
     await this.input.audit.record({
@@ -414,7 +414,7 @@ export class AutoTopUpDispatcher {
       workspaceId: null,
       eventType: "billing.auto_top_up_invoice_error",
       eventStatus: "failure",
-      metadata: { autoTopUpId: input.id, errorCode: input.error.code, definitive: true },
+      metadata: { autoTopUpId: input.id, pack: this.input.pack, errorCode: input.error.code, definitive: true },
     });
   }
 }

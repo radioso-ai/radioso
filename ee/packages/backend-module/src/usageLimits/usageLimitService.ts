@@ -27,7 +27,13 @@ import { mapProfile, type UsageLimitProfile } from "./usageLimitProfile.js";
 import type { AccountUsageSummary } from "./accountUsageSummary.js";
 import { countPersistedAssistantAnswers, countStoredDocuments, readMonthlyIndexedBytes, sumStoredIndexedBytes } from "./accountUsageReads.js";
 import { readVoiceSeconds, recordOwnKeyVoiceSeconds, recordPlatformVoiceSeconds } from "./voiceTime.js";
-import { grantVoiceSeconds, readVoiceBalance, type VoiceGrantInput } from "./voiceBalance.js";
+import {
+  grantVoiceSeconds,
+  readVoiceBalance,
+  VOICE_AUTO_TOP_UP_BELOW_SECONDS,
+  type VoiceBalanceLowListener,
+  type VoiceGrantInput,
+} from "./voiceBalance.js";
 
 // Re-exported for existing importers (e.g. staffConsole/organizationDirectoryService.ts):
 // conversationUsageLevel.ts is the one owner of this unit now that reserveTenths' grace
@@ -42,14 +48,24 @@ type UnitAccount = { accountId: string; profile: UsageLimitProfile | null; perio
 const DOCUMENT_RESERVATION_TTL_MS = 10 * 60 * 1000;
 const STORAGE_RESERVATION_TTL_MS = 10 * 60 * 1000;
 
+interface UsageLimitServiceOptions {
+  now?: () => Date;
+  /** Told when a call's debit leaves an account's prepaid voice balance low; voice auto top-up in production. */
+  voiceBalanceLow?: VoiceBalanceLowListener;
+}
+
 export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCapacityReadPort {
   private readonly db: EeDb;
+  private readonly now: () => Date;
+  private readonly voiceBalanceLow: VoiceBalanceLowListener | undefined;
 
   constructor(
     private readonly database: UsageLimitDatabasePort,
-    private readonly now: () => Date = () => new Date(),
+    options: UsageLimitServiceOptions = {},
   ) {
     this.db = createEeKysely(this.database.pool);
+    this.now = options.now ?? (() => new Date());
+    this.voiceBalanceLow = options.voiceBalanceLow;
   }
 
   async getNotificationEmailDailyLimit(input: PlanLimitLookup): Promise<number | null> {
@@ -363,27 +379,33 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
   /**
    * A call's time since it was last charged. Seconds on the workspace's own vendor key are recorded
    * and never refused, without reading the plan or the balance; seconds Radioso paid the vendor for
-   * are debited from the account's prepaid voice balance in the write that records them, and a turn
-   * the balance can't cover is refused, recording nothing. Voice never spends conversation units.
+   * are debited from the account's prepaid voice balance in the write that records them. A turn the
+   * balance can't cover spends what was left and is refused. A debit that leaves the balance under
+   * the auto top-up threshold tells `voiceBalanceLow`, without waiting on it. Voice minutes never
+   * spend conversation units.
    */
   async recordVoiceTime(input: VoiceTimeRecordInput): Promise<void> {
     const accountId = await this.resolveAccountId(input);
     if (!accountId || input.seconds <= 0) return;
     const seconds = { accountId, periodStart: currentPeriodStart(this.now()), seconds: input.seconds };
     if (input.vendorCredential === "workspace") return recordOwnKeyVoiceSeconds(this.db, seconds);
-    const charged = await recordPlatformVoiceSeconds(this.db, seconds);
-    if (charged.debited) return;
+    const debit = await recordPlatformVoiceSeconds(this.db, seconds);
+    if (debit.debitedSeconds > 0 && debit.balanceSeconds < VOICE_AUTO_TOP_UP_BELOW_SECONDS) {
+      this.voiceBalanceLow?.voiceBalanceLow(accountId);
+    }
+    if (debit.covered) return;
     throw new UsageLimitExceededError({
       profileKey: (await this.findProfileForAccount(accountId))?.key ?? null,
       resource: "voice_minutes",
-      limit: charged.balanceSeconds,
+      limit: debit.debitedSeconds,
       used: input.seconds,
     });
   }
 
   /**
    * Prepaid voice minutes on Radioso's vendor account, in seconds. Called by the Stripe webhook,
-   * voice auto top-up, and the operator console. Idempotent on `(accountId, reference)`.
+   * voice auto top-up, and the usage-limit admin API (`EE_USAGE_ADMIN_TOKEN`). Idempotent on
+   * `(accountId, reference)`.
    */
   addVoiceSeconds(input: VoiceGrantInput): Promise<{ balanceSeconds: number; applied: boolean }> {
     return grantVoiceSeconds(this.db, input);

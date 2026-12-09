@@ -87,34 +87,47 @@ export const grantVoiceSeconds = async (
 };
 
 /**
- * Debits `seconds` from the account's prepaid voice balance inside the caller's transaction, or
- * debits nothing when the balance can't cover them. A balance that can no longer start a call, or
- * could not pay for a turn, is marked run out, once per run-out; an account that never bought any
- * has no balance to run out.
+ * Told when a call's debit leaves an account's prepaid voice balance under
+ * {@link VOICE_AUTO_TOP_UP_BELOW_SECONDS}. Returns at once and never throws: what it sets off runs in
+ * the background, so a call's turn never waits on it.
  */
-export const debitVoiceSeconds = async (
-  trx: EeDb,
-  accountId: string,
-  seconds: number,
-): Promise<{ debited: boolean; balanceSeconds: number }> => {
+export interface VoiceBalanceLowListener {
+  voiceBalanceLow(accountId: string): void;
+}
+
+/** What one debit spent: the seconds it took, whether they covered the turn, and the balance after. */
+export interface VoiceDebit {
+  debitedSeconds: number;
+  covered: boolean;
+  balanceSeconds: number;
+}
+
+/**
+ * Debits `seconds` from the account's prepaid voice balance inside the caller's transaction. A
+ * balance short of them is spent to zero and the turn is not `covered`, so a call that outran its
+ * balance pays for what it used and every later turn finds nothing to spend. A balance left under
+ * a minute, which can start no call, is marked run out, once per run-out; an account that never
+ * bought any has no balance to run out.
+ */
+export const debitVoiceSeconds = async (trx: EeDb, accountId: string, seconds: number): Promise<VoiceDebit> => {
   const row = await trx
     .selectFrom("ee_usage_limit_voice_balances")
     .select("balance_seconds")
     .where("account_id", "=", accountId)
     .forUpdate()
     .executeTakeFirst();
-  if (!row) return { debited: false, balanceSeconds: 0 };
+  if (!row) return { debitedSeconds: 0, covered: false, balanceSeconds: 0 };
 
-  const debited = row.balance_seconds >= seconds;
-  const after = debited ? row.balance_seconds - seconds : row.balance_seconds;
+  const debitedSeconds = Math.min(row.balance_seconds, seconds);
+  const after = row.balance_seconds - debitedSeconds;
   await trx
     .updateTable("ee_usage_limit_voice_balances")
     .set({
       balance_seconds: after,
-      ...(!debited || after < PLATFORM_CALL_MIN_SECONDS ? { ran_out_at: sql<Date>`COALESCE(ran_out_at, now())` } : {}),
+      ...(after < PLATFORM_CALL_MIN_SECONDS ? { ran_out_at: sql<Date>`COALESCE(ran_out_at, now())` } : {}),
       updated_at: sql<Date>`now()`,
     })
     .where("account_id", "=", accountId)
     .execute();
-  return { debited, balanceSeconds: after };
+  return { debitedSeconds, covered: debitedSeconds === seconds, balanceSeconds: after };
 };

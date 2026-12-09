@@ -505,8 +505,11 @@ export type ApplicationUsageLimitPolicyRegistration =
   | ((context: {
       database: UsageLimitDatabasePort;
       logger: {
+        warn(entry: unknown, message?: string): void;
         error(entry: unknown, message?: string): void;
       };
+      /** For what the policy sets off itself, such as the voice-minute top-up a call's debit asks for. */
+      audit: PeriodicTaskContext["audit"];
     }) => UsageLimitPolicy);
 
 export type ApplicationDocumentCapacityReaderRegistration =
@@ -560,10 +563,8 @@ export type ApplicationVoicePlatformPolicyRegistration =
   | ((context: {
       database: UsageLimitDatabasePort;
       logger: {
-        warn(entry: unknown, message?: string): void;
         error(entry: unknown, message?: string): void;
       };
-      audit: PeriodicTaskContext["audit"];
     }) => VoicePlatformPolicy);
 
 export type ApplicationOrganizationCreationGuardRegistration =

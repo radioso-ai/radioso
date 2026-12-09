@@ -10,7 +10,8 @@ export interface VoicePlatformPolicy {
   mayUsePlatformVoice(input: { workspaceId: string }): Promise<boolean>;
   /**
    * Whether a call on Radioso's vendor account may start for the workspace now: false when the
-   * call's first minute would be refused.
+   * workspace may no longer use that account, or the call's first minute would be refused. A read:
+   * the session start and the voice readiness both ask it, so it sets nothing off.
    */
   mayStartPlatformCall(input: { workspaceId: string }): Promise<boolean>;
 }

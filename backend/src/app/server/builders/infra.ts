@@ -159,7 +159,7 @@ export const buildInfrastructure = (input: {
   const usageLimitPolicy = !composition.usageLimitPolicyRegistration
     ? new NoopUsageLimitPolicy()
     : typeof composition.usageLimitPolicyRegistration === "function"
-      ? composition.usageLimitPolicyRegistration({ database, logger })
+      ? composition.usageLimitPolicyRegistration({ database, logger, audit: auditService })
       : composition.usageLimitPolicyRegistration;
   const documentCapacityReader = !composition.documentCapacityReaderRegistration
     ? new NoopDocumentCapacityReadPort()
@@ -174,7 +174,7 @@ export const buildInfrastructure = (input: {
   const voicePlatformPolicy = !composition.voicePlatformPolicyRegistration
     ? new NoopVoicePlatformPolicy()
     : typeof composition.voicePlatformPolicyRegistration === "function"
-      ? composition.voicePlatformPolicyRegistration({ database, logger, audit: auditService })
+      ? composition.voicePlatformPolicyRegistration({ database, logger })
       : composition.voicePlatformPolicyRegistration;
   // OSS default: durable usage accounting out of the box (FR-027). A module may
   // still override the recorder by registering its own.

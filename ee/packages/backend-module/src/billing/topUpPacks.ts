@@ -1,5 +1,7 @@
 import { PLAN_CATALOG, findPlan } from "@radioso/plan-catalog";
 
+import type { VoiceGrantSource } from "../usageLimits/voiceBalance.js";
+
 /**
  * What a prepaid pack buys: conversations on the plan's meter, or voice minutes on Radioso's
  * vendor account. Each pack has its own Stripe price, its own plan flag, and its own auto top-up.
@@ -8,6 +10,9 @@ export type TopUpPackKind = "conversations" | "voice_minutes";
 
 export const TOP_UP_PACK_KINDS: readonly TopUpPackKind[] = ["conversations", "voice_minutes"];
 
+/** How a pack reaches an account: a checkout the account paid, or an auto top-up charge. */
+type TopUpPackGrantSource = Extract<VoiceGrantSource, "purchase" | "auto_top_up">;
+
 /** The usage writes a granted pack lands in (`EnterpriseUsageLimitService` in production). */
 export interface TopUpPackGrants {
   addCredits(input: { accountId: string; conversations: number; reference: string }): Promise<{ applied: boolean }>;
@@ -15,7 +20,7 @@ export interface TopUpPackGrants {
     accountId: string;
     seconds: number;
     reference: string;
-    source: "purchase" | "auto_top_up";
+    source: TopUpPackGrantSource;
   }): Promise<{ applied: boolean }>;
 }
 
@@ -44,7 +49,7 @@ export const topUpPackOf = (metadataValue: string | undefined): TopUpPackKind =>
 export const grantTopUpPack = async (
   usage: TopUpPackGrants,
   pack: TopUpPackKind,
-  input: { accountId: string; reference: string; source: "purchase" | "auto_top_up" },
+  input: { accountId: string; reference: string; source: TopUpPackGrantSource },
 ): Promise<{ applied: boolean }> => {
   const result =
     pack === "voice_minutes"

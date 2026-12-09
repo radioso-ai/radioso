@@ -97,6 +97,8 @@ type ApplicationUsageLimitPolicyRegistration =
   | ((context: {
       database: ApplicationDatabasePort;
       logger: AppLogger;
+      /** For what the policy sets off itself, such as a voice-minute top-up a call's charge asks for. */
+      audit: Pick<AuditService, "record">;
     }) => UsageLimitPolicy);
 
 type ApplicationDocumentCapacityReaderRegistration =
@@ -118,8 +120,6 @@ type ApplicationVoicePlatformPolicyRegistration =
   | ((context: {
       database: ApplicationDatabasePort;
       logger: AppLogger;
-      /** For what the policy sets off itself, such as a voice-minute top-up a call start asks for. */
-      audit: Pick<AuditService, "record">;
     }) => VoicePlatformPolicy);
 
 type ApplicationOrganizationCreationGuardRegistration =

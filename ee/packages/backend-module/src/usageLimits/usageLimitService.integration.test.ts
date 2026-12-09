@@ -31,7 +31,7 @@ const mutableClock = (initial: string): { now: () => Date; set: (next: string) =
 const createServiceWithClock = (
   database: UsageLimitDatabasePort,
   now: () => Date,
-): EnterpriseUsageLimitService => new EnterpriseUsageLimitService(database, now);
+): EnterpriseUsageLimitService => new EnterpriseUsageLimitService(database, { now });
 
 // `reserveTenths` is private: the public surface always resolves its own period from the
 // system clock, so the only way to exercise two period starts in the same test -- the

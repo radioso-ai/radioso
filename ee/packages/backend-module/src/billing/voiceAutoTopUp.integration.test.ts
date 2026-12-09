@@ -14,7 +14,9 @@ import { billingMigrator } from "./billingMigrator.js";
 import { PostgresBillingCustomerRepository } from "./billingCustomerRepository.js";
 import { PostgresAutoTopUpRepository } from "./autoTopUpRepository.js";
 import { AutoTopUpDispatcher } from "./autoTopUpDispatcher.js";
-import type { StripeGateway } from "./stripeGateway.js";
+import { StripeDefinitiveChargeError, type StripeGateway } from "./stripeGateway.js";
+import { EnterpriseVoicePlatformPolicy } from "../platformVoice/voicePlatformPolicy.js";
+import { voiceMinuteTopUpsOnLowBalance } from "./voiceMinuteTopUps.js";
 
 const integrationDatabaseUrl = process.env.INTEGRATION_DATABASE_URL;
 
@@ -134,8 +136,15 @@ describeIfDatabase("voice-minute auto top-up", () => {
 
   const dispatcherWith = (gateway: ReturnType<typeof fakeGateway>) => {
     const audit = { record: vi.fn(async () => undefined) };
-    const dispatcher = new AutoTopUpDispatcher({ database, pack: "voice_minutes", gateway, audit, logger: { warn: vi.fn() } });
-    return { dispatcher, audit };
+    const logger = { warn: vi.fn() };
+    const dispatcher = new AutoTopUpDispatcher({ database, pack: "voice_minutes", gateway, audit, logger });
+    return { dispatcher, audit, logger };
+  };
+
+  const workspaceOf = async (accountId: string): Promise<string> => {
+    const workspaceId = randomUUID();
+    await database.query(`INSERT INTO workspaces (id, account_id) VALUES ($1, $2)`, [workspaceId, accountId]);
+    return workspaceId;
   };
 
   const balanceOf = async (accountId: string): Promise<number> =>
@@ -195,7 +204,48 @@ describeIfDatabase("voice-minute auto top-up", () => {
     expect(gateway.createTopUpInvoiceDraft).not.toHaveBeenCalled();
   });
 
-  it("buys once when a call start asks for a top-up while the sweep runs", async () => {
+  it("buys nothing on a readiness or call-start read of a low balance, and one pack once a call's debit leaves it low", async () => {
+    const accountId = await seedAccount({ planId: "satellite", balanceSeconds: 90 });
+    const workspaceId = await workspaceOf(accountId);
+    const gateway = fakeGateway();
+    const audit = { record: vi.fn(async () => undefined) };
+    const logger = { warn: vi.fn() };
+    const usage = new EnterpriseUsageLimitService(database, {
+      voiceBalanceLow: voiceMinuteTopUpsOnLowBalance({ database, gateway, audit, logger }),
+    });
+    const policy = new EnterpriseVoicePlatformPolicy(usage);
+
+    await expect(policy.mayUsePlatformVoice({ workspaceId })).resolves.toBe(true);
+    await expect(policy.mayStartPlatformCall({ workspaceId })).resolves.toBe(true);
+    await expect(usage.findVoiceBalance(workspaceId)).resolves.toMatchObject({ balanceSeconds: 90 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(gateway.createTopUpInvoiceDraft).not.toHaveBeenCalled();
+
+    await usage.recordVoiceTime({ workspaceId, seconds: 20, vendorCredential: "platform" });
+
+    await vi.waitFor(async () => expect(await balanceOf(accountId)).toBe(70 + PACK_SECONDS));
+    expect(gateway.createTopUpInvoiceDraft).toHaveBeenCalledOnce();
+  });
+
+  it("names the voice pack on what it audits and logs when a voice charge is declined", async () => {
+    const accountId = await seedAccount({ planId: "satellite", balanceSeconds: 0 });
+    const gateway = fakeGateway();
+    gateway.chargeTopUpInvoice = vi.fn(async () => {
+      throw new StripeDefinitiveChargeError("Your card was declined.", "card_declined");
+    });
+    const { dispatcher, audit, logger } = dispatcherWith(gateway);
+
+    await dispatcher.topUpAccount(accountId);
+
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      accountId,
+      eventType: "billing.auto_top_up_invoice_error",
+      metadata: expect.objectContaining({ pack: "voice_minutes", errorCode: "card_declined", definitive: true }),
+    }));
+    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ accountId, pack: "voice_minutes" }), expect.any(String));
+  });
+
+  it("buys once when a call's debit asks for a top-up while the sweep runs", async () => {
     const accountId = await seedAccount({ planId: "satellite", balanceSeconds: 30 });
     const gateway = fakeGateway();
     const { dispatcher } = dispatcherWith(gateway);

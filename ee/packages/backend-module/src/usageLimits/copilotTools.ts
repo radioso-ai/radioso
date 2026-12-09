@@ -111,8 +111,9 @@ const usageToolDescription =
   + "monthlyAnswers is non-null. Use it before advising on ingestion or before proposing "
   + "configuration whose cost depends on volume. monthlyVoiceMinutes counts voice call minutes "
   + "(platformUsed: minutes on Radioso's voice account) and balanceMinutes, the prepaid voice "
-  + "minutes left for calls on Radioso's voice account. Call minutes never spend conversations; "
-  + "the answers on a call do, like chat answers.";
+  + "minutes left for calls on Radioso's voice account. A call on Radioso's voice account spends "
+  + "voice minutes and no conversations, its answers included; on the workspace's own key, the "
+  + "call's answers spend conversations like chat answers and its minutes spend nothing.";
 
 const usageDescriptor = (deps: { usage: CopilotAccountUsagePort }): CopilotToolDescriptor => ({
   name: "workspace_usage_limits",

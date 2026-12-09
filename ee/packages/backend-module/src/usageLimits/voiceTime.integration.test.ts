@@ -8,6 +8,7 @@ import { EnterpriseUsageLimitService } from "./usageLimitService.js";
 import { UsageLimitExceededError } from "./errors.js";
 import { usageLimitMigrator } from "./usageLimitMigrator.js";
 import { currentPeriodStart } from "./period.js";
+import { VOICE_AUTO_TOP_UP_BELOW_SECONDS } from "./voiceBalance.js";
 
 const integrationDatabaseUrl = process.env.INTEGRATION_DATABASE_URL;
 
@@ -159,7 +160,7 @@ describeIfDatabase("EE voice time metering integration", () => {
     });
   });
 
-  it("refuses a platform turn the balance can't cover and records none of its seconds", async () => {
+  it("spends what is left on a platform turn the balance can't cover, records those seconds, and refuses the turn", async () => {
     const { accountId, workspaceId } = await seedAccount();
     const service = new EnterpriseUsageLimitService(database);
     await grant(service, accountId, 60);
@@ -168,7 +169,25 @@ describeIfDatabase("EE voice time metering integration", () => {
     await expect(refused).rejects.toBeInstanceOf(UsageLimitExceededError);
     await expect(refused).rejects.toMatchObject({ details: { resource: "voice_minutes", limit: 60, used: 61, profileKey: "satellite" } });
 
-    expect((await service.getAccountUsage(accountId)).monthlyVoice).toMatchObject({ seconds: 0, platformSeconds: 0, balanceSeconds: 60 });
+    expect((await service.getAccountUsage(accountId)).monthlyVoice).toMatchObject({ seconds: 60, platformSeconds: 60, balanceSeconds: 0 });
+    expect(await ranOutAt(accountId)).toBeInstanceOf(Date);
+  });
+
+  it("refuses every later turn of a call once its balance is spent, and no new call can start on it", async () => {
+    const { accountId, workspaceId } = await seedAccount();
+    const service = new EnterpriseUsageLimitService(database);
+    await grant(service, accountId, 100);
+
+    await service.recordVoiceTime({ workspaceId, seconds: 30, vendorCredential: "platform" });
+    await expect(service.recordVoiceTime({ workspaceId, seconds: 120, vendorCredential: "platform" })).rejects.toBeInstanceOf(UsageLimitExceededError);
+    for (const seconds of [10, 5, 1]) {
+      await expect(service.recordVoiceTime({ workspaceId, seconds, vendorCredential: "platform" })).rejects.toMatchObject({
+        details: { resource: "voice_minutes", limit: 0, used: seconds },
+      });
+    }
+
+    expect((await service.getAccountUsage(accountId)).monthlyVoice).toMatchObject({ seconds: 100, platformSeconds: 100, balanceSeconds: 0 });
+    await expect(service.findVoiceBalance(workspaceId)).resolves.toEqual({ accountId, balanceSeconds: 0 });
   });
 
   it("refuses a platform turn on an account that never bought voice minutes", async () => {
@@ -213,13 +232,32 @@ describeIfDatabase("EE voice time metering integration", () => {
     await service.recordVoiceTime({ workspaceId, seconds: 20, vendorCredential: "platform" });
     const first = await ranOutAt(accountId);
     expect(first).toBeInstanceOf(Date);
-    // Later turns on the same run-out leave the first mark in place.
+    // Later turns on the same run-out, the one that spends the rest included, leave the first mark in place.
     await service.recordVoiceTime({ workspaceId, seconds: 10, vendorCredential: "platform" });
     await expect(service.recordVoiceTime({ workspaceId, seconds: 45, vendorCredential: "platform" })).rejects.toBeInstanceOf(UsageLimitExceededError);
     expect(await ranOutAt(accountId)).toEqual(first);
 
     await grant(service, accountId, 15_000);
     expect(await ranOutAt(accountId)).toBeNull();
+  });
+
+  it("tells the balance-low listener when a platform debit leaves the balance under the auto top-up threshold, and only then", async () => {
+    const { accountId, workspaceId } = await seedAccount();
+    const voiceBalanceLow = vi.fn();
+    const service = new EnterpriseUsageLimitService(database, { voiceBalanceLow: { voiceBalanceLow } });
+    await grant(service, accountId, VOICE_AUTO_TOP_UP_BELOW_SECONDS + 100);
+
+    await service.recordVoiceTime({ workspaceId, seconds: 100, vendorCredential: "platform" });
+    await service.recordVoiceTime({ workspaceId, seconds: 600, vendorCredential: "workspace" });
+    expect(voiceBalanceLow).not.toHaveBeenCalled();
+
+    await service.recordVoiceTime({ workspaceId, seconds: 1, vendorCredential: "platform" });
+    expect(voiceBalanceLow).toHaveBeenCalledExactlyOnceWith(accountId);
+
+    // The debit that spends the rest is a debit too; a refused turn with nothing left to spend asks nothing.
+    await expect(service.recordVoiceTime({ workspaceId, seconds: VOICE_AUTO_TOP_UP_BELOW_SECONDS, vendorCredential: "platform" })).rejects.toBeInstanceOf(UsageLimitExceededError);
+    await expect(service.recordVoiceTime({ workspaceId, seconds: 5, vendorCredential: "platform" })).rejects.toBeInstanceOf(UsageLimitExceededError);
+    expect(voiceBalanceLow).toHaveBeenCalledTimes(2);
   });
 
   it("finds the prepaid balance a workspace's calls spend from", async () => {

@@ -1,6 +1,7 @@
 import { STRIPE_PLAN_METADATA_KEY } from "@radioso/plan-catalog";
 
-import type { ApplicationModule } from "../radiosoModuleTypes.js";
+import type { ApplicationModule, PeriodicTaskContext, UsageLimitDatabasePort } from "../radiosoModuleTypes.js";
+import type { VoiceBalanceLowListener } from "../usageLimits/voiceBalance.js";
 
 import { createPlansRoutes } from "./plansRoutes.js";
 import { EnterpriseManagedModelPolicy } from "../managedModels/managedModelPolicy.js";
@@ -12,6 +13,7 @@ import { AutoTopUpDispatcher } from "./autoTopUpDispatcher.js";
 import { StripeSdkGateway } from "./stripeSdkGateway.js";
 import { TOP_UP_PACK_KINDS } from "./topUpPacks.js";
 import { VoiceRunOutNotifier } from "./voiceRunOutNotifier.js";
+import { voiceMinuteTopUpsOnLowBalance } from "./voiceMinuteTopUps.js";
 
 // 60s: the same sweep-latency ceiling the usage-alert dispatcher uses -- auto top-up reacts to
 // a usage level that the alert sweep already reports on the same cadence, so there is no reason
@@ -31,7 +33,23 @@ export const resolveBillingConfig = (processEnv: NodeJS.ProcessEnv = process.env
   return { configured: Boolean(secretKey && webhookSecret), secretKey, webhookSecret, metadataKey };
 };
 
-export const createBillingApplicationModule = (): ApplicationModule => {
+/** What voice auto top-up needs from the runtime that records a call's seconds. */
+interface VoiceMinuteTopUpContext {
+  database: UsageLimitDatabasePort;
+  audit: PeriodicTaskContext["audit"];
+  logger: { warn(entry: unknown, message?: string): void };
+}
+
+/**
+ * The billing module, plus the voice auto top-up a call's debit asks for: the usage-limit policy
+ * records the seconds, so the backend module hands it this listener rather than billing reaching
+ * into the policy.
+ */
+interface BillingApplicationModule extends ApplicationModule {
+  voiceMinuteTopUps(context: VoiceMinuteTopUpContext): VoiceBalanceLowListener;
+}
+
+export const createBillingApplicationModule = (): BillingApplicationModule => {
   const config = resolveBillingConfig();
   // Shared between the route mount and the auto-top-up sweep below -- one Stripe client per
   // process, not one per consumer. `undefined` when billing is unconfigured (self-hosted
@@ -44,6 +62,7 @@ export const createBillingApplicationModule = (): ApplicationModule => {
   return {
     id: "radioso-enterprise-billing",
     name: "Radioso Enterprise Billing",
+    voiceMinuteTopUps: (context) => voiceMinuteTopUpsOnLowBalance({ ...context, gateway }),
     register(context) {
       context.registerRouteMount({
         path: "/api/v1/plans",
@@ -54,15 +73,9 @@ export const createBillingApplicationModule = (): ApplicationModule => {
       context.registerManagedModelPolicy?.(({ database }) =>
         new EnterpriseManagedModelPolicy(new EnterpriseUsageLimitService(database)));
       // Voice calls on Radioso's own vendor account follow the plan and the prepaid voice balance,
-      // read the same way. A call start on a low balance asks voice auto top-up for a pack.
-      context.registerVoicePlatformPolicy?.(({ database, logger, audit }) => {
-        const voiceTopUps = new AutoTopUpDispatcher({ database, pack: "voice_minutes", gateway, audit, logger });
-        return new EnterpriseVoicePlatformPolicy(
-          new EnterpriseUsageLimitService(database),
-          { topUpVoiceMinutes: (accountId) => voiceTopUps.topUpAccount(accountId) },
-          logger,
-        );
-      });
+      // read the same way.
+      context.registerVoicePlatformPolicy?.(({ database }) =>
+        new EnterpriseVoicePlatformPolicy(new EnterpriseUsageLimitService(database)));
 
       context.registerDatabaseMigrator(billingMigrator);
       context.registerRouteMount({

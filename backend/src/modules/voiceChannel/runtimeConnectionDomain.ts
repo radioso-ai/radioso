@@ -58,6 +58,7 @@ export type VoiceRuntimeDisconnection = VoiceRuntimeConnectionStatus & { vendorA
 /**
  * Why a Connect or Disconnect did not finish, as closed codes the HTTP layer maps to its answers.
  * `connection_busy`: another change of the agent's connection was running, so this one ran nothing.
+ * `platform_unavailable`: the connection is on Radioso's account and the workspace may no longer use it.
  */
 export const VOICE_RUNTIME_CONNECTION_FAILURES = [
   "agent_not_found",
@@ -69,6 +70,7 @@ export const VOICE_RUNTIME_CONNECTION_FAILURES = [
   "vendor_key_lacks_agents_permission",
   "vendor_unreachable",
   "vendor_failed",
+  "platform_unavailable",
 ] as const;
 
 export type VoiceRuntimeConnectionFailure = (typeof VOICE_RUNTIME_CONNECTION_FAILURES)[number];

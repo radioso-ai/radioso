@@ -50,6 +50,11 @@ const FAILURE_ANSWERS: Readonly<Record<VoiceRuntimeConnectionFailure, { status: 
   },
   vendor_unreachable: { status: 503, code: "voice_vendor_unreachable", message: "The voice vendor did not answer; try again" },
   vendor_failed: { status: 502, code: "voice_vendor_failed", message: "The voice vendor would not set up the agent" },
+  platform_unavailable: {
+    status: 409,
+    code: "voice_platform_unavailable",
+    message: "This workspace's plan no longer includes voice on Radioso's account; check Plan & usage",
+  },
 };
 
 const answerFor = (error: unknown): unknown => {

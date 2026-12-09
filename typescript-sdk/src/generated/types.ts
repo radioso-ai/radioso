@@ -21896,7 +21896,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `voice_vendor_key_missing`: no vendor key is stored; `voice_vendor_key_unreadable`: the stored key cannot be decrypted; `voice_connection_busy`: another Connect or Disconnect of this agent is running, and this one changed nothing */
+            /** @description `voice_vendor_key_missing`: no vendor key is stored; `voice_vendor_key_unreadable`: the stored key cannot be decrypted; `voice_connection_busy`: another Connect or Disconnect of this agent is running, and this one changed nothing; `voice_platform_unavailable`: the agent's calls run on Radioso's account and the workspace's plan no longer includes voice on it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22061,7 +22061,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `voice_vendor_key_missing`, `voice_vendor_key_unreadable`: turning voice on needs a readable stored key; `voice_connection_busy`: another change of this agent's connection is running, and this one changed nothing */
+            /** @description `voice_vendor_key_missing`, `voice_vendor_key_unreadable`: turning voice on needs a readable stored key; `voice_connection_busy`: another change of this agent's connection is running, and this one changed nothing; `voice_platform_unavailable`: the agent's calls run on Radioso's account and the workspace's plan no longer includes voice on it */
             409: {
                 headers: {
                     [name: string]: unknown;

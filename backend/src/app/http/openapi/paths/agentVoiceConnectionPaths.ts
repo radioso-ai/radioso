@@ -93,7 +93,7 @@ export const registerAgentVoiceConnectionPaths = (
     responses: {
       200: { description: "Connected", content: { "application/json": { schema: ConnectionSchema } } },
       ...common,
-      409: errorResponse("`voice_vendor_key_missing`: no vendor key is stored; `voice_vendor_key_unreadable`: the stored key cannot be decrypted; `voice_connection_busy`: another Connect or Disconnect of this agent is running, and this one changed nothing"),
+      409: errorResponse("`voice_vendor_key_missing`: no vendor key is stored; `voice_vendor_key_unreadable`: the stored key cannot be decrypted; `voice_connection_busy`: another Connect or Disconnect of this agent is running, and this one changed nothing; `voice_platform_unavailable`: the agent's calls run on Radioso's account and the workspace's plan no longer includes voice on it"),
       422: errorResponse("`voice_vendor_key_rejected`: the vendor does not accept the key; `voice_vendor_key_lacks_agents_permission`: the key may not read and write the vendor's agents"),
       502: errorResponse("`voice_vendor_failed`: the vendor refused to set up the agent"),
       503: errorResponse("`voice_vendor_unreachable`: the vendor did not answer; `voice_connection_unavailable`: this deployment's `APP_BASE_URL` is unset or not reachable from the public internet"),
@@ -130,7 +130,7 @@ export const registerAgentVoiceConnectionPaths = (
       200: { description: "The voice channel as switched", content: { "application/json": { schema: ConnectionSchema } } },
       400: errorResponse("The body is not `{ \"enabled\": boolean }`"),
       ...common,
-      409: errorResponse("`voice_vendor_key_missing`, `voice_vendor_key_unreadable`: turning voice on needs a readable stored key; `voice_connection_busy`: another change of this agent's connection is running, and this one changed nothing"),
+      409: errorResponse("`voice_vendor_key_missing`, `voice_vendor_key_unreadable`: turning voice on needs a readable stored key; `voice_connection_busy`: another change of this agent's connection is running, and this one changed nothing; `voice_platform_unavailable`: the agent's calls run on Radioso's account and the workspace's plan no longer includes voice on it"),
       422: errorResponse("`voice_vendor_key_rejected`, `voice_vendor_key_lacks_agents_permission`: turning voice on and the vendor refused the stored key"),
       502: errorResponse("`voice_vendor_failed`: turning voice on needed a Connect and the vendor refused to set up the agent"),
       503: errorResponse("`voice_vendor_unreachable`, `voice_connection_unavailable`: turning voice on needed a Connect and the vendor, or this deployment, could not be reached"),

@@ -380,7 +380,7 @@ export class VoiceRuntimeConnectionService implements VoiceRuntimeConnectionPort
 
   /** A connection on Radioso's account is set up or turned on only while the workspace's plan includes voice on it. */
   private async requirePlatformAllowed(workspaceId: string): Promise<void> {
-    if (!await this.dependencies.platform.mayConnect({ workspaceId })) throw new VoiceRuntimeConnectionError("vendor_failed");
+    if (!await this.dependencies.platform.mayConnect({ workspaceId })) throw new VoiceRuntimeConnectionError("platform_unavailable");
   }
 
   /** Radioso's account, when the deployment reaches it and the workspace may connect to it. */

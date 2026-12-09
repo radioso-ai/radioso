@@ -263,7 +263,7 @@ describe("voice runtime connection: a connection keeps its account", () => {
     expect(await failureOf(service.switchChannel({ ...agent, actor, enabled: true }))).toBe("vendor_failed");
   });
 
-  it("neither repairs nor turns on a connection on Radioso's account once the plan no longer includes voice on it", async () => {
+  it("neither repairs nor turns on a connection on Radioso's account once the plan no longer includes voice on it, and says the plan is why", async () => {
     const connection = platformConnection();
     const { service, calls, connectionNow } = serviceWith({
       workspaceKey: { kind: "present", credential: { apiKey: WORKSPACE_KEY } },
@@ -273,8 +273,8 @@ describe("voice runtime connection: a connection keeps its account", () => {
       runtime: boundTo(connection),
     });
 
-    expect(await failureOf(service.connect({ ...agent, actor }))).toBe("vendor_failed");
-    expect(await failureOf(service.switchChannel({ ...agent, actor, enabled: true }))).toBe("vendor_failed");
+    expect(await failureOf(service.connect({ ...agent, actor }))).toBe("platform_unavailable");
+    expect(await failureOf(service.switchChannel({ ...agent, actor, enabled: true }))).toBe("platform_unavailable");
     expect(calls).toEqual([]);
     expect(connectionNow()).toEqual(connection);
   });

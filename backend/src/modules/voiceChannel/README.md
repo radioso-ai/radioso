@@ -110,7 +110,8 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   turn's other reads and before chat runs: it advances the call's meter
   (`VoiceCallMeterStore`) to now and has the usage policy `recordVoiceTime`
   the seconds in one write, on the vendor credential the call runs on
-  (`workspace` or `platform`). A `platform` call whose seconds were recorded
+  (`workspace` or `platform`); a `platform` refusal may still have recorded
+  the seconds the account had left. A `platform` call whose seconds were recorded
   also names how chat prices the answer (`voice_call_turn`), so the call's
   minutes pay for it once. The account's refusal rejects, so the turn speaks
   the fallback line, and so does a turn on Radioso's account whose session
@@ -192,7 +193,8 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   holding the agent's `VoiceRuntimeConnectionLock`, which never waits: while
   another holds it, Connect, Disconnect and the channel switch fail as
   `connection_busy` having changed nothing, and a sync is skipped and logged. `connect` decides the account (`connectAccount`: a recorded connection keeps
-  its own, and one on Radioso's is repaired only while `mayConnect`; a new
+  its own, and one on Radioso's is repaired only while `mayConnect`, else
+  fails as `platform_unavailable`; a new
   one goes on the workspace's while it stores a key, else on Radioso's when
   `mayConnect`, else asks for the key; on Radioso's account an `accountFor`
   of null is `vendor_failed`, never a key to store), reads that account's
@@ -500,7 +502,7 @@ helpers and the shared chat message limit from `app/http`
   sessions, `workspace.agents.manage`, `X-Radioso-CSRF` on writes,
   `sessionOnly` in `apiPrincipalRoutePolicy.ts`) and maps each
   `VoiceRuntimeConnectionFailure` to its answer (`409`
-  `voice_connection_busy`, `voice_vendor_key_missing`/`_unreadable`, `422` `voice_vendor_key_rejected`/
+  `voice_connection_busy`, `voice_vendor_key_missing`/`_unreadable`, `voice_platform_unavailable`, `422` `voice_vendor_key_rejected`/
   `voice_vendor_key_lacks_agents_permission`, `502` `voice_vendor_failed`,
   `503` `voice_vendor_unreachable`/`voice_connection_unavailable`); permanent
   copilot coverage exclusions (`getAgentVoiceConnection`, `connectAgentVoice`,

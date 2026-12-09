@@ -37,7 +37,7 @@ The run first decides whether it may start. It explains on the issue and stops w
 
 A skipped run removes `agent:fix`, so adding the label again starts a fresh attempt.
 
-When it may start, the run labels the issue `in progress` and gives Claude Code the issue number. The agent reads `CLAUDE.md`, works on the branch `agent/issue-<number>`, writes a failing test, fixes the cause, runs the affected tests, typecheck and `pnpm run lint`, and opens a **draft** pull request ending in `Fixes #<number>`. CI runs on that pull request as it does on any other.
+When it may start, the run labels the issue `in progress` and gives Claude Code the issue number. The agent reads `CLAUDE.md`, works on the branch `agent/issue-<number>`, writes a failing test, fixes the cause, runs the affected tests and typecheck, lints the files it changed, and opens a **draft** pull request ending in `Fixes #<number>`. CI runs on that pull request as it does on any other.
 
 The agent stops with a comment instead of a pull request when the failure is infrastructure (credentials, quota, an outage), when the fix needs a design decision, a database migration, or changes under `infra/` or `.github/`, or when it cannot reproduce the problem in a test. If the run ends without a pull request, the workflow removes `in progress` and `agent:fix`, and links the run log when the run failed.
 

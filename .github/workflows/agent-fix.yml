@@ -108,6 +108,12 @@ jobs:
         if: steps.gate.outputs.start == 'true'
         run: pnpm install --frozen-lockfile
 
+      - name: Build workspace packages
+        # Backend, frontend and EE import these packages' built types; without them every
+        # typecheck the agent runs reports errors that have nothing to do with its change.
+        if: steps.gate.outputs.start == 'true'
+        run: pnpm --filter "./packages/*" --filter "./ee/packages/*" run build
+
       - name: Prepare disposable integration database
         if: steps.gate.outputs.start == 'true'
         working-directory: backend
@@ -179,8 +185,10 @@ jobs:
             2. Write a test that fails because of the bug, then fix the cause. Keep the change to
                the bug; do not refactor around it.
             3. Run the tests you added or touched, the typecheck of each package you changed, and
-               `pnpm run lint` from the repo root, and fix what they report. Integration tests
-               reach Postgres through INTEGRATION_DATABASE_URL, which is already set.
+               `pnpm exec eslint <the files you changed>` from the repo root, and fix what they
+               report. The full `pnpm run lint` outlasts your command timeout; CI runs it on the
+               pull request. Workspace packages are already built, so typecheck errors are real.
+               Integration tests reach Postgres through INTEGRATION_DATABASE_URL, which is set.
             4. Commit with a Conventional Commit message, push the branch, and open a draft pull
                request with `gh pr create --draft --base main --head ${{ steps.gate.outputs.branch }}`.
                Give it a Conventional Commit title. In the body, say what was wrong, why the fix

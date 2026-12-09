@@ -42,28 +42,52 @@ const failedJob = {
 
 // Stands in for the Octokit client actions/github-script passes in. Each method records its
 // call and answers with `data`; paginate unwraps it the way Octokit unwraps list endpoints.
-const fakeGitHub = ({ openIssues = [], comments = {}, jobs = [], runAfterRetry } = {}) => {
+const fakeGitHub = ({
+  openIssues = [],
+  comments = {},
+  jobs = [],
+  runAfterRetry,
+  latestSuccess,
+  retryRefused = false,
+  createdConcurrently = [],
+} = {}) => {
   const calls = []
   let nextIssueNumber = 500
+  const created = []
   const method = (name, answer) => async (params) => {
     calls.push({ name, params })
+    if (answer instanceof Error) throw answer
     return { data: typeof answer === 'function' ? answer(params) : answer }
   }
+  const refused = Object.assign(new Error('Unable to re-run this workflow run'), { status: 403 })
   return {
     calls,
     paginate: async (list, params) => (await list(params)).data,
     rest: {
       actions: {
-        reRunWorkflowFailedJobs: method('reRunWorkflowFailedJobs', {}),
+        reRunWorkflowFailedJobs: method('reRunWorkflowFailedJobs', retryRefused ? refused : {}),
         getWorkflowRun: method('getWorkflowRun', () => runAfterRetry),
+        listWorkflowRuns: method('listWorkflowRuns', () => ({
+          workflow_runs: latestSuccess ? [latestSuccess] : [],
+        })),
         listJobsForWorkflowRunAttempt: method('listJobsForWorkflowRunAttempt', jobs),
         createWorkflowDispatch: method('createWorkflowDispatch', {}),
       },
       issues: {
-        listForRepo: method('listForRepo', openIssues),
+        // Another reporter's issue appears only once this one has opened its own: the race.
+        listForRepo: method('listForRepo', () => [
+          ...openIssues,
+          ...created,
+          ...(created.length > 0 ? createdConcurrently : []),
+        ]),
         listComments: method('listComments', (params) => comments[params.issue_number] ?? []),
-        create: method('create', () => ({ number: nextIssueNumber++ })),
+        create: method('create', (params) => {
+          const issue = { number: nextIssueNumber++, title: params.title, body: params.body }
+          created.push(issue)
+          return issue
+        }),
         createComment: method('createComment', {}),
+        update: method('update', {}),
       },
     },
   }
@@ -71,7 +95,7 @@ const fakeGitHub = ({ openIssues = [], comments = {}, jobs = [], runAfterRetry }
 
 const silentCore = { info() {}, notice() {}, warning() {} }
 
-const report = (github, run) =>
+const report = (github, run, { manual = false } = {}) =>
   reportWorkflowFailure({
     github,
     core: silentCore,
@@ -79,6 +103,7 @@ const report = (github, run) =>
     repo: 'repo',
     run,
     defaultBranch: 'main',
+    manual,
     sleep: async () => {},
   })
 
@@ -104,6 +129,11 @@ test('reports only failed main-branch runs of a watched workflow, from its own t
       `${run.name} ${run.event} on ${run.head_branch}, ${run.conclusion}, attempt ${run.run_attempt}`,
     )
   }
+})
+
+test('a run reported by hand is filed as it stands, without rerunning an old commit', () => {
+  assert.equal(decideFailureAction(failedRun(), 'main', { manual: true }), 'report')
+  assert.equal(decideFailureAction(failedRun({ event: 'pull_request' }), 'main', { manual: true }), 'ignore')
 })
 
 test('a CI failure that passes when its failed jobs are retried files nothing', async () => {
@@ -213,6 +243,57 @@ test('a retry that never finishes reports the failure it already has', async () 
   assert.equal(result.outcome, 'opened')
   assert.match(callsTo(github, 'create')[0].params.body, /<!-- failure-run:101:1 -->/)
   assert.match(callsTo(github, 'create')[0].params.body, /retry of its failed jobs did not finish within 90 minutes/)
+})
+
+test('a failure that main has already moved past files nothing', async () => {
+  const github = fakeGitHub({
+    runAfterRetry: failedRun({ run_attempt: 2 }),
+    latestSuccess: failedRun({ id: 150, run_number: 78, conclusion: 'success' }),
+    jobs: [failedJob],
+  })
+
+  const result = await report(github, failedRun())
+
+  assert.equal(result.outcome, 'superseded')
+  assert.equal(callsTo(github, 'create').length, 0)
+  assert.equal(callsTo(github, 'createWorkflowDispatch').length, 0)
+})
+
+test('an older green run does not hide a new failure', async () => {
+  const github = fakeGitHub({
+    latestSuccess: failedRun({ id: 90, run_number: 76, conclusion: 'success' }),
+    jobs: [failedJob],
+  })
+
+  assert.equal((await report(github, failedRun({ run_attempt: 2 }))).outcome, 'opened')
+})
+
+test('a retry GitHub refuses still files the failure it has', async () => {
+  const github = fakeGitHub({ retryRefused: true, jobs: [failedJob] })
+
+  const result = await report(github, failedRun())
+
+  assert.equal(result.outcome, 'opened')
+  const body = callsTo(github, 'create')[0].params.body
+  assert.match(body, /<!-- failure-run:101:1 -->/)
+  assert.match(body, /could not be retried/)
+})
+
+test('when two reporters open the same issue at once, the later one folds into the earlier', async () => {
+  const github = fakeGitHub({
+    createdConcurrently: [{ number: 499, title: 'Failing on main: CI', body: '<!-- failure-run:88:2 -->' }],
+    jobs: [failedJob],
+  })
+
+  const result = await report(github, failedRun({ run_attempt: 2 }))
+
+  assert.deepEqual(result, { outcome: 'commented', issue: 499 })
+  const [closed] = callsTo(github, 'update')
+  assert.equal(closed.params.issue_number, 500)
+  assert.equal(closed.params.state, 'closed')
+  assert.equal(closed.params.state_reason, 'duplicate')
+  assert.ok(callsTo(github, 'createComment').some((call) => call.params.issue_number === 499))
+  assert.equal(callsTo(github, 'createWorkflowDispatch').length, 0)
 })
 
 test('every watched workflow names a real workflow and the Failure Issues trigger', () => {

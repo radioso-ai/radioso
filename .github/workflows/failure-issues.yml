@@ -24,9 +24,9 @@ permissions:
   contents: read
 
 concurrency:
-  # One reporter per workflow at a time, so the completion of CI's retry cannot file a second
-  # issue while the reporter that started the retry is still waiting on it.
-  group: failure-issues-${{ github.event.workflow_run.name || inputs.run_id }}
+  # One reporter per run: the completion of CI's retry waits for the reporter that started it.
+  # Reporters for different runs work in parallel; the script folds duplicate issues together.
+  group: failure-issues-${{ github.event.workflow_run.id || inputs.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -72,5 +72,6 @@ jobs:
               repo,
               run,
               defaultBranch: context.payload.repository.default_branch,
+              manual: context.eventName === 'workflow_dispatch',
             })
             core.info(`Outcome: ${JSON.stringify(result)}`)

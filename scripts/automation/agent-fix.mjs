@@ -30,8 +30,18 @@ export function openLinkedPullRequests(timeline) {
   return [...numbers]
 }
 
-export function decideAgentStart({ issue, linkedPullRequests, otherActiveRuns, credentialConfigured }) {
+/**
+ * `starterCanWrite` is whether the person who added the label has write access, or undefined for a
+ * dispatched run, which GitHub only lets write access start.
+ */
+export function decideAgentStart({ issue, linkedPullRequests, otherActiveRuns, credentialConfigured, starterCanWrite }) {
   const retry = `Add the \`${AGENT_LABEL}\` label again to retry.`
+  if (starterCanWrite === false) {
+    return skipped(
+      'no-write-access',
+      `Agent Fix did not start: the \`${AGENT_LABEL}\` label was added by an account without write access to the repository, and only accounts with write access can start the agent.`,
+    )
+  }
   if (issue.pull_request) {
     return skipped('not-an-issue', `Agent Fix did not start: #${issue.number} is a pull request, and Agent Fix works from issues.`)
   }
@@ -74,11 +84,23 @@ async function removeLabelIfPresent(github, { owner, repo, issueNumber, name }) 
   }
 }
 
+// GitHub reports maintain as write and triage as read in this field.
+const WRITE_PERMISSIONS = new Set(['admin', 'write'])
+
+async function hasWriteAccess(github, { owner, repo, username }) {
+  const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username })
+  return WRITE_PERMISSIONS.has(data.permission)
+}
+
 /**
  * Claims the issue for this run when it may start, and otherwise explains on the issue why not.
- * Sets the step outputs `start` ("true"/"false") and `branch`.
+ * `labeler` is the login that added the label, or undefined for a dispatched run. Sets the step
+ * outputs `start` ("true"/"false") and `branch`.
  */
-export async function claimIssueForAgent({ github, core, owner, repo, issueNumber, runId, credentialConfigured }) {
+export async function claimIssueForAgent({ github, core, owner, repo, issueNumber, runId, credentialConfigured, labeler }) {
+  // Triage access is enough to add a label, but claude-code-action only runs for write access.
+  // Checking here explains the refusal on the issue instead of failing inside the action.
+  const starterCanWrite = labeler ? await hasWriteAccess(github, { owner, repo, username: labeler }) : undefined
   const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: issueNumber })
   const timeline = await github.paginate(github.rest.issues.listEventsForTimeline, {
     owner,
@@ -99,6 +121,7 @@ export async function claimIssueForAgent({ github, core, owner, repo, issueNumbe
     linkedPullRequests: openLinkedPullRequests(timeline),
     otherActiveRuns: activeRuns.filter((run) => run.id !== runId).length,
     credentialConfigured,
+    starterCanWrite,
   })
 
   core.setOutput('start', String(decision.start))

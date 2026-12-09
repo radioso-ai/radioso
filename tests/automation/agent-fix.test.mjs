@@ -20,7 +20,13 @@ const crossReference = (number, { state = 'open', pullRequest = true } = {}) => 
   source: { issue: { number, state, ...(pullRequest ? { pull_request: {} } : {}) } },
 })
 
-const fakeGitHub = ({ issue = openIssue(), timeline = [], activeRuns = [], pulls = [] } = {}) => {
+const fakeGitHub = ({
+  issue = openIssue(),
+  timeline = [],
+  activeRuns = [],
+  pulls = [],
+  permissions = { 'maintainer-example': 'admin', 'triager-example': 'read' },
+} = {}) => {
   const calls = []
   const method = (name, answer) => async (params) => {
     calls.push({ name, params })
@@ -45,6 +51,12 @@ const fakeGitHub = ({ issue = openIssue(), timeline = [], activeRuns = [], pulls
         createComment: method('createComment', {}),
       },
       actions: { listWorkflowRuns: method('listWorkflowRuns', activeRuns) },
+      repos: {
+        getCollaboratorPermissionLevel: async (params) => {
+          calls.push({ name: 'getCollaboratorPermissionLevel', params })
+          return { data: { permission: permissions[params.username] ?? 'none' } }
+        },
+      },
       pulls: { list: method('list', pulls) },
     },
   }
@@ -80,6 +92,8 @@ test('the agent starts only on an open, unclaimed issue with no open pull reques
     [{ ...ready, linkedPullRequests: [12] }, false, 'linked-pr'],
     [{ ...ready, otherActiveRuns: MAX_CONCURRENT_AGENT_RUNS }, false, 'queue-full'],
     [{ ...ready, otherActiveRuns: MAX_CONCURRENT_AGENT_RUNS - 1 }, true, undefined],
+    [{ ...ready, starterCanWrite: false }, false, 'no-write-access'],
+    [{ ...ready, starterCanWrite: true }, true, undefined],
   ]
   for (const [input, start, reason] of cases) {
     const decision = decideAgentStart(input)
@@ -153,6 +167,28 @@ test('a dispatched run on an issue without the label still skips cleanly', async
 
   assert.equal(decision.reason, 'closed')
   assert.equal(core.outputs.start, 'false')
+})
+
+test('a label from someone without write access is refused before the issue is claimed', async () => {
+  const github = fakeGitHub()
+  const core = recordingCore()
+
+  const decision = await claim(github, core, { labeler: 'triager-example' })
+
+  assert.equal(decision.reason, 'no-write-access')
+  assert.equal(core.outputs.start, 'false')
+  assert.equal(callsTo(github, 'addLabels').length, 0)
+  assert.match(callsTo(github, 'createComment')[0].params.body, /write access/)
+})
+
+test('a label from a maintainer starts the agent', async () => {
+  const github = fakeGitHub()
+  const core = recordingCore()
+
+  const decision = await claim(github, core, { labeler: 'maintainer-example' })
+
+  assert.equal(decision.start, true)
+  assert.equal(callsTo(github, 'getCollaboratorPermissionLevel')[0].params.username, 'maintainer-example')
 })
 
 test('a run that opened a pull request keeps the issue claimed', async () => {

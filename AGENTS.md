@@ -171,6 +171,12 @@ node scripts/release/cut-release.mjs --dry-run   # preview the next version and 
 node --test tests/release/*.test.mjs             # the generator's tests
 ```
 
+Agent Fix (failures on `main` become issues; the `agent:fix` label turns an issue into a draft PR). See `docs/agent-fix.md`:
+
+```bash
+node --test tests/automation/*.test.mjs          # the failure-issue and agent-fix rules
+```
+
 Use Conventional Commits for commit messages, such as `feat: add retrieval setting` or `fix: handle empty uploads`. CI checks the pull request title against the same grammar, because `main` is squash-merged and the title becomes the changelog line. A release names a commit, not a deploy: cut the tag from `main` with the **Cut Release** workflow, then deploy that release. See `docs/releases.md`.
 
 ## Design Discipline

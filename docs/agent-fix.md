@@ -18,9 +18,9 @@ Failure Issues watches three workflows and files only the failures that matter o
 | Conversation Quality Evals | The nightly scheduled run | Files at once. Each case is already sampled several times against the committed baseline, and a rerun spends model tokens. |
 | Email Behaviour Evals | The nightly scheduled run | Files at once, for the same reason. |
 
-Each workflow gets one open issue, titled `Failing on main: <workflow>`, labeled `bug`, `ci-failure` and `agent:fix`. The body links the run, the commit and each failed job with its failed step. A later failure of the same workflow adds a comment to that issue rather than opening another, and it does not start a second agent run. Close the issue when the fix merges (a `Fixes #N` line in the pull request does it), and the next failure opens a fresh one.
+Each workflow gets one open issue, titled `Failing on main: <workflow>`, labeled `bug`, `ci-failure` and `agent:fix`. The body links the run, the commit and each failed job with its failed step. A later failure of the same workflow adds a comment to that issue rather than opening another, and it does not start a second agent run. If a later run of the same workflow on `main` has already passed by the time a failure is ready to file, the failure is dropped: someone fixed it while the retry ran. Close the issue when the fix merges (a `Fixes #N` line in the pull request does it), and the next failure opens a fresh one.
 
-To report a run by hand, for example one that failed before these workflows existed, run **Failure Issues** from the Actions tab with the run's id. It applies the same rules, so a pull request run or a manual eval run is ignored.
+To report a run by hand, for example one that failed before these workflows existed, run **Failure Issues** from the Actions tab with the run's id. It files the run as it stands, without a retry, since rerunning an old commit tells you nothing about `main` today. The other rules still apply, so a pull request run or a manual eval run is ignored.
 
 ## How the agent works an issue
 
@@ -28,6 +28,7 @@ Add the `agent:fix` label to an issue, or run **Agent Fix** from the Actions tab
 
 The run first decides whether it may start. It explains on the issue and stops when:
 
+- the label was added by someone without write access to the repository;
 - the issue is closed, or is a pull request;
 - the issue is labeled `in progress`, which means someone already has it;
 - an open pull request already references the issue;
@@ -54,7 +55,7 @@ The agent runs `claude-sonnet-5-5`. To use another model, change `--model` in `.
 
 ## What keeps it safe
 
-- **A person starts every run on a person's issue.** Adding a label takes triage access and dispatching a workflow takes write access, so an outsider cannot start the agent. The one bot the agent accepts is `github-actions`, the account Failure Issues dispatches as. Read an outsider's issue before you label it: the agent treats issue text as a bug report, but the text still reaches the model.
+- **A person starts every run on a person's issue.** The agent starts only for a label added by someone with write access, and dispatching a workflow takes write access too, so an outsider cannot start it. A triager's label gets a comment saying so. The one bot the agent accepts is `github-actions`, the account Failure Issues dispatches as. Read an outsider's issue before you label it: the agent treats issue text as a bug report, but the text still reaches the model.
 - **The run holds no deployment credentials.** The job reads no environment secrets and no `OPENAI_API_KEY`, and the web tools are switched off, so there is little to leak and no easy channel to leak it through.
 - **`main` takes no direct pushes.** The repository ruleset requires a pull request and a passing **CI Gate**, so the agent's only way in is the draft it opens.
 - **Security reports stay private.** A public issue or pull request discloses a vulnerability before the fix ships. Report and fix those as `SECURITY.md` describes, never through `agent:fix`.

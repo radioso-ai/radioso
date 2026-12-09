@@ -67,6 +67,11 @@
       "passRate": 1,
       "samples": 5
     },
+    "retrieval-refund-request-details": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
     "retrieval-security-soc2": {
       "status": "pass",
       "passRate": 1,
@@ -558,6 +563,11 @@
       "samples": 3
     },
     "routine-vague-departure-relative-to-held-course-it": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "directive-withhold-unrelated-question": {
       "status": "pass",
       "passRate": 1,
       "samples": 3

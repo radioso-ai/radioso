@@ -88,6 +88,13 @@ const keyOrder = [
   "PUBLIC_CHAT_BASE_URL",
 ];
 
+// `.env.example` once shipped this literal as the OpenAI key, and bootstrap
+// copied it into `.env`, where the backend used it as a real key. Stacks
+// bootstrapped then still carry it; bootstrap treats it as unset.
+export const retiredPlaceholderValues = { OPENAI_API_KEY: "<your-openai-api-key>" };
+
+export const isRetiredPlaceholder = (key, value) => retiredPlaceholderValues[key] === value;
+
 export const getEnvContract = () => ({
   examplePath,
   keyOrder,
@@ -104,7 +111,7 @@ export const getEnvContract = () => ({
 
 // Keys offered during bootstrap for the chosen provider. The provider API key
 // is optional here — it can be added later in the app under Settings →
-// Credentials — so these are prompted but not enforced.
+// Providers — so these are prompted but not enforced.
 export const getProviderCredentialKeys = (provider) => {
   switch (provider) {
     case "openai-compatible":

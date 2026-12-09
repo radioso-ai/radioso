@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { PassThrough, Writable } from "node:stream";
 
 import { askHidden, planQuestions, collectAnswers } from "../../scripts/bootstrap/prompt-flow.mjs";
+import { retiredPlaceholderValues } from "../../scripts/bootstrap/support/env-contract.mjs";
 
 test("askHidden hides TTY input through Node readline without platform commands", async () => {
   const visibleWrites = [];
@@ -233,4 +234,21 @@ test("collectAnswers requests local path after switching reconfigure from gcs to
   assert.equal(answers.DOCUMENT_STORAGE_DRIVER, "local");
   assert.equal(answers.DOCUMENT_STORAGE_LOCAL_PATH, "../.context/alt-storage");
   assert.equal(answers.DOCUMENT_STORAGE_BUCKET, "");
+});
+
+test("skipping the optional provider key keeps it unset under the real contract defaults", async () => {
+  const questions = planQuestions({}, undefined, { reconfigure: true });
+  const answers = await collectAnswers(questions, false, {
+    ask: async (question) => (question.key === "OPENAI_API_KEY" ? "" : question.defaultValue || ""),
+  });
+
+  assert.equal(answers.OPENAI_API_KEY, "");
+});
+
+test("an existing placeholder provider key is asked again and offered no default", () => {
+  const questions = planQuestions({ LLM_PROVIDER: "openai", OPENAI_API_KEY: retiredPlaceholderValues.OPENAI_API_KEY });
+  const question = questions.find((entry) => entry.key === "OPENAI_API_KEY");
+
+  assert.ok(question);
+  assert.equal(question.defaultValue, "");
 });

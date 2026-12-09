@@ -16,6 +16,12 @@ export interface TurnRouting {
     inScopeRequest?: string;
     outsideScopeRequest?: string;
     isIdentityQuestion: boolean;
+    /**
+     * The planner's verdict that the turn asks the assistant to write, word, or suggest the
+     * content of a message the user will send, or takes up an offer to (#1963). Absent when
+     * nothing classified it, which every reader treats as no.
+     */
+    asksToWriteUserMessage?: boolean;
   };
 }
 
@@ -45,6 +51,7 @@ export interface TurnRouterGatewayResult {
   intentTopic?: string | null;
   inScopeRequest?: string | null;
   outsideScopeRequest?: string | null;
+  asksToWriteUserMessage?: boolean;
 }
 
 export interface TurnRouterGateway {
@@ -141,6 +148,7 @@ export const normalizeTurnRouting = (result: TurnRouterGatewayResult): TurnRouti
   framing: {
     intentTopic: normalizeOptionalClassifierLabel(result.intentTopic),
     isIdentityQuestion: Boolean(result.isIdentityQuestion),
+    ...(typeof result.asksToWriteUserMessage === "boolean" ? { asksToWriteUserMessage: result.asksToWriteUserMessage } : {}),
   },
 });
 

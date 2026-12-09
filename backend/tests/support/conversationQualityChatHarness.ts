@@ -18,6 +18,7 @@ import type { InMemoryDocumentImages } from "./inMemoryDocumentImages.js";
 import { createRouteScopedDirectiveSteering } from "../../src/modules/chat/services/routeScopedDirectiveSteering.js";
 import { MissingFallbackReplyComposer } from "../../src/modules/chat/services/fallbackReplyComposer.js";
 import type { RetrievalTurnPort } from "../../src/modules/chat/services/retrievalTurnDispatch.js";
+import type { TurnRouting } from "../../src/modules/chat/services/turnRouter.js";
 import { publishedDraftReply } from "../../src/modules/chat/services/reviewDraft.js";
 import {
   conversationQualityCaseTurnText,
@@ -25,7 +26,7 @@ import {
   type ConversationQualityObservedOutput,
   type ConversationQualityRunnerPort,
 } from "../../src/modules/eval/suite/index.js";
-import type { Directive } from "../../src/modules/directives/public.js";
+import { createWithholdCommitmentCheck, type Directive } from "../../src/modules/directives/public.js";
 import type { RetrievalPipelineRequest, RetrievalPipelineResult } from "../../src/modules/retrieval/public.js";
 import { DefaultAllowCapabilityPolicy } from "../../src/shared/domain/capabilityPolicy.js";
 import { MetricsRegistry } from "../../src/shared/observability/metrics/metricsRegistry.js";
@@ -216,6 +217,8 @@ export interface ConversationQualityChatHarnessOptions {
   documentImages?: InMemoryDocumentImages;
   /** Directives registered for every turn, as composition registers the built-ins; none when absent. */
   directives?: Directive[];
+  /** How the router frames every turn; not an identity question, and nothing more, when absent. */
+  turnFraming?: TurnRouting["framing"];
 }
 
 /**
@@ -264,6 +267,8 @@ export const conversationQualityChatHarness = (options: ConversationQualityChatH
       fallbackReplyComposer: new MissingFallbackReplyComposer(),
       skillOutcomeCapabilities: { supportsGroundedAnswer: () => true },
       metrics,
+      // The harness's directives stand in for the agent's own, so none is exempt from the check.
+      withholdCheck: { check: createWithholdCommitmentCheck(), applicationDirectiveNames: [] },
       ...(options.documentImages
         ? { replyBlocks: withReplyCards(new ReplyBlockTurnFactory({
             evidenceImages: new EvidenceImageAttacher(options.documentImages),
@@ -273,7 +278,7 @@ export const conversationQualityChatHarness = (options: ConversationQualityChatH
         : {}),
     }),
     agentRevisionRuntimeResolver: publishedRevisionResolverFixture(),
-    turnRouter: { classify: async () => ({ route: "retrieval", framing: { isIdentityQuestion: false } }) },
+    turnRouter: { classify: async () => ({ route: "retrieval", framing: options.turnFraming ?? { isIdentityQuestion: false } }) },
     conversationEngine: createConversationEngine(),
     coverageHeadRecorder: new AnswerCoverageHeadRecorder(inMemoryCoverageRepository()),
     routineStore,
@@ -343,8 +348,8 @@ export const conversationQualityChatHarness = (options: ConversationQualityChatH
 export const canonicalAnswerEnvelope = (input: {
   coverage: string;
   requestFocus: string;
-  outcome: "answer" | "no_support";
-  adherencePlan?: Array<{ rule: string; commitment: string }>;
+  outcome: "answer" | "no_support" | "out_of_scope";
+  adherencePlan?: Array<{ rule: string; commitment: string; kind?: string }>;
   answer: string;
   claims: number[][];
   grounding: "grounded" | "degraded";

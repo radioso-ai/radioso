@@ -57,7 +57,8 @@ import {
   NoopFacetExtractionDrainDispatcher,
   type FacetExtractionDrainDispatcher,
 } from "../../modules/facets/composition.js";
-import type { DirectiveMatcherPort } from "../../modules/directives/public.js";
+import { createWithholdCommitmentCheck, type DirectiveMatcherPort } from "../../modules/directives/public.js";
+import type { DirectiveWithholdChecking } from "../../shared/domain/directiveWithholdReview.js";
 import type { DirectiveMatchGatewayFactory } from "../../shared/infra/llm/contextualGateways.js";
 import {
   ApplicationModuleCoordinator,
@@ -137,6 +138,11 @@ export interface ApplicationComposition {
   selectionStrategy: TurnSelectionStrategy;
   directiveMatcher?: DirectiveMatcherPort;
   directiveMatchGatewayFactory?: DirectiveMatchGatewayFactory;
+  /**
+   * Checks a grounded answer against what its plan withholds before it ships (#1959), for the
+   * agent's own directives only: the directives registered here shape how every answer reads.
+   */
+  directiveWithholdCheck: DirectiveWithholdChecking;
   skillCatalogRegistry: SkillCatalogRegistry<SkillCatalogEntryDefinition>;
   skillExecutorRegistry: SkillExecutorRegistry;
   chatActionSuggestionProviders: ReturnType<typeof createApplicationExtensionRegistry>["chatActionSuggestionProviders"];
@@ -233,6 +239,10 @@ export const createDefaultApplicationComposition = (options: {
     selectionStrategy: registry.selectionStrategy ?? new DefaultTurnSelectionStrategy(),
     directiveMatcher: registry.directiveMatcher,
     directiveMatchGatewayFactory: registry.directiveMatchGatewayFactory,
+    directiveWithholdCheck: {
+      check: createWithholdCommitmentCheck(),
+      applicationDirectiveNames: registry.directiveRegistrations.map(({ directive }) => directive.name),
+    },
     skillCatalogRegistry: createDefaultSkillCatalogRegistry([
       ...registry.skillCatalogEntries,
       ...registry.skillDefinitions,

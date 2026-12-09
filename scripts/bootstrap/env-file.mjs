@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { getEnvContract, listRequiredKeys } from "./support/env-contract.mjs";
+import { getEnvContract, isRetiredPlaceholder, listRequiredKeys, retiredPlaceholderValues } from "./support/env-contract.mjs";
 
 const retiredEnvKeys = ["INTEGRATION_DATABASE_URL"];
 
@@ -64,6 +64,11 @@ export const buildEnvValues = (existingValues, updates, contract = getEnvContrac
   for (const key of retiredEnvKeys) {
     delete merged[key];
   }
+  for (const key of Object.keys(retiredPlaceholderValues)) {
+    if (isRetiredPlaceholder(key, merged[key])) {
+      merged[key] = "";
+    }
+  }
 
   if (!merged.LLM_PROVIDER) {
     merged.LLM_PROVIDER = contract.defaults.LLM_PROVIDER || "openai";
@@ -72,12 +77,19 @@ export const buildEnvValues = (existingValues, updates, contract = getEnvContrac
   return merged;
 };
 
-export const hasRetiredEnvKeys = (values) => retiredEnvKeys.some((key) => key in (values ?? {}));
+export const hasRetiredEnvKeys = (values) =>
+  retiredEnvKeys.some((key) => key in (values ?? {}))
+  || Object.keys(retiredPlaceholderValues).some((key) => isRetiredPlaceholder(key, values?.[key]));
 
 export const removeRetiredEnvAssignments = (source) => {
   let cleaned = source;
   for (const key of retiredEnvKeys) {
     const assignment = new RegExp(`^[\\t ]*(?:export[\\t ]+)?${key}[\\t ]*=.*(?:\\r?\\n|$)`, "gm");
+    cleaned = cleaned.replace(assignment, "");
+  }
+  for (const [key, value] of Object.entries(retiredPlaceholderValues)) {
+    const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const assignment = new RegExp(`^[\\t ]*(?:export[\\t ]+)?${key}[\\t ]*=[\\t ]*${escaped}[\\t ]*(?:\\r?\\n|$)`, "gm");
     cleaned = cleaned.replace(assignment, "");
   }
   return cleaned;

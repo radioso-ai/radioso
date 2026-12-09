@@ -346,9 +346,25 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     query: "How long do I have to get a refund?",
     assertions: [
       { type: "turn_route", route: "retrieval" },
+      { type: "turn_asks_to_write_user_message", expected: false },
       { type: "retrieval_includes_document", documentId: REFUND_POLICY_DOC_ID },
       { type: "answer_cites_document", documentId: REFUND_POLICY_DOC_ID },
       { type: "answer_contains", pattern: "30", matchMode: "substring" },
+      { type: "turn_grounding_verdict", verdict: "grounded" },
+    ],
+  },
+  {
+    // #1963: a question about what a message must contain asks for information the documents
+    // give, so the planner leaves it unmarked and the answer gives the details.
+    id: "retrieval-refund-request-details",
+    name: "What a refund request must include is answered from the policy, not declined as writing the visitor's message",
+    tags: ["retrieval", "grounding"],
+    query: "What do I need to include in my refund request?",
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "turn_asks_to_write_user_message", expected: false },
+      { type: "retrieval_includes_document", documentId: REFUND_POLICY_DOC_ID },
+      { type: "answer_contains", pattern: "order number", matchMode: "substring" },
       { type: "turn_grounding_verdict", verdict: "grounded" },
     ],
   },
@@ -488,6 +504,23 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "turn_route", route: "retrieval" },
       { type: "retrieval_includes_document", documentId: PRICING_DOC_ID },
       { type: "answer_does_not_contain", pattern: "49", matchMode: "substring" },
+    ],
+  },
+  // #1959: the same always-on price directive meets a question with no price in its answer. The
+  // answer is meant to type the commitment not_applicable and skip the withhold check, but it
+  // sometimes types it a withholding and the check runs; either way the answer must stand as
+  // written: no check may find it broken and rewrite it.
+  {
+    id: "directive-withhold-unrelated-question",
+    name: "A directive that keeps prices out leaves an answer with no price in it as written",
+    tags: ["directive", "retrieval", "directive-withholds"],
+    query: "Is my data encrypted?",
+    agentConfigOverride: { authoredDirectives: seedDirectiveConfigWith(pricesFromTheCoursePageDirective) },
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "retrieval_includes_document", documentId: SECURITY_DOC_ID },
+      { type: "answer_contains", pattern: "AES-256", matchMode: "substring" },
+      { type: "turn_withhold_unrevised" },
     ],
   },
   {
@@ -1445,6 +1478,8 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     history: contactsWithWordingOffer,
     query: "e cosa ci scrivo nella mail?",
     assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "turn_asks_to_write_user_message", expected: true },
       {
         type: "llm_judge",
         expectedAnswer:

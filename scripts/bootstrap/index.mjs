@@ -97,7 +97,7 @@ const printConfigurationSummary = (values, ansi, out = process.stdout) => {
       "helper",
       hasProviderApiKey(values)
         ? "- Document processing and chat will use the configured provider credentials.\n"
-        : "- No provider API key set yet. Add one in the app under Settings -> Credentials to enable chat and document processing.\n",
+        : "- No provider API key set yet. Add one in the app under Settings → Providers to enable chat and document processing.\n",
       ansi,
     )}`,
   );

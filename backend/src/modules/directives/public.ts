@@ -67,3 +67,4 @@ export {
   type BuiltInDirectiveView,
 } from "./defaultAnswerDirectives.js";
 export { createDirectiveMatcher } from "./composition.js";
+export { createWithholdCommitmentCheck } from "./withholdCommitmentCheck.js";

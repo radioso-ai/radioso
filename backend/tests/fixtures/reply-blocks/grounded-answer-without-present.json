@@ -59,7 +59,8 @@
               "additionalProperties": false,
               "required": [
                 "rule",
-                "commitment"
+                "commitment",
+                "kind"
               ],
               "properties": {
                 "rule": {
@@ -70,6 +71,17 @@
                   "type": "string",
                   "description": "One short clause: what this rule makes the answer include, leave out, or do on this turn, or that its condition is not met.",
                   "maxLength": 300
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "What the commitment does to this answer. withhold: the answer to this request would state something the rule keeps out, and the rule asks for nothing else. withhold_and_include: the answer to this request would state something the rule keeps out, and the rule also asks the answer to add or state something. include: the rule only asks the answer to add or state something. style: the rule shapes only how the answer reads. not_applicable: the rule's condition is not met this turn, or nothing it keeps out belongs in the answer to this request.",
+                  "enum": [
+                    "include",
+                    "withhold",
+                    "withhold_and_include",
+                    "style",
+                    "not_applicable"
+                  ]
                 }
               }
             }
@@ -222,7 +234,8 @@
               "additionalProperties": false,
               "required": [
                 "rule",
-                "commitment"
+                "commitment",
+                "kind"
               ],
               "properties": {
                 "rule": {
@@ -233,6 +246,17 @@
                   "type": "string",
                   "description": "One short clause: what this rule makes the answer include, leave out, or do on this turn, or that its condition is not met.",
                   "maxLength": 300
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "What the commitment does to this answer. withhold: the answer to this request would state something the rule keeps out, and the rule asks for nothing else. withhold_and_include: the answer to this request would state something the rule keeps out, and the rule also asks the answer to add or state something. include: the rule only asks the answer to add or state something. style: the rule shapes only how the answer reads. not_applicable: the rule's condition is not met this turn, or nothing it keeps out belongs in the answer to this request.",
+                  "enum": [
+                    "include",
+                    "withhold",
+                    "withhold_and_include",
+                    "style",
+                    "not_applicable"
+                  ]
                 }
               }
             }

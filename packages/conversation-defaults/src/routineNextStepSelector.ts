@@ -26,12 +26,14 @@ import {
   DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_PROMPT,
+  DEFAULT_ROUTINE_NEXT_STEP_RELATIVE_DATE_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_SLOT_FALLBACK_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_SLOTS_PROMPT,
 } from "./generated/defaultPrompts.js";
 import { extractJsonObject } from "./extractJsonObject.js";
 import { localIsoDate, turnTimeZone, type LocalDate } from "./localDate.js";
 import { renderPromptTemplate } from "./promptTemplate.js";
+import { relativeDateOffer, replyAnchors, resolveRelativeDate, type RelativeDateOffer, type RelativeDateTrace } from "./relativeDateReference.js";
 
 export { DEFAULT_ROUTINE_NEXT_STEP_PROMPT } from "./generated/defaultPrompts.js";
 export type { RoutineUnreadableReason } from "@radioso/conversation-contract";
@@ -103,6 +105,8 @@ interface SlotRuleTemplates {
   slots: string;
   filledSlots: string;
   dateRule: string;
+  /** The held dates a date slot of the current step may be given relative to (#1931). */
+  relativeDate: string;
   /** How an `item` slot is read from text (#1763): only an item the assistant listed by name. */
   itemRule: string;
   earlierSlots: string;
@@ -117,6 +121,16 @@ const dateRule = (today: LocalDate, template: string): string =>
   renderPromptTemplate("chat/routine-next-step-date-rule.md", template, {
     today: today.isoDate,
     time_zone: today.timeZone,
+  });
+
+// The held dates, and the typed reference a date slot of the current step may take instead of
+// a date (#1931). Rendered only when the step collects a date slot and another slot holds a
+// date, so every other step's prompt is unchanged. Each held value is a checked calendar date,
+// shown with its key and type as data; a sensitive one is never among them.
+const relativeDateRule = (offer: RelativeDateOffer, template: string): string =>
+  renderPromptTemplate("chat/routine-next-step-relative-date.md", template, {
+    held_dates: [...offer.anchors].map(([key, date]) => `- ${key} (date): ${date}`).join("\n"),
+    slot_keys: [...offer.targets].join(", "),
   });
 
 // Keys only: whether a slot already holds a value is what a condition such as "the user
@@ -150,6 +164,8 @@ const slotSchemaBlock = (
   earlierMessageSlotKeys: readonly string[],
   /** The items the current step showed, numbered, when it binds an item slot (#1763). */
   shownItems: string,
+  /** The held dates the current step's date slots may be given relative to (#1931). */
+  relativeDates: RelativeDateOffer | null,
 ): string => {
   if (!routine.slots || routine.slots.length === 0) {
     return "";
@@ -162,7 +178,9 @@ const slotSchemaBlock = (
         slot_keys: filled.join(", "),
       })}`
       : "",
-    date_rule: routine.slots.some((slot) => slot.type === "date") ? `\n${dateRule(today, templates.dateRule)}` : "",
+    date_rule: routine.slots.some((slot) => slot.type === "date")
+      ? `\n${dateRule(today, templates.dateRule)}${relativeDates ? `\n${relativeDateRule(relativeDates, templates.relativeDate)}` : ""}`
+      : "",
     item_rule: shownItems ? `\n${renderPromptTemplate("chat/routine-next-step-item-rule.md", templates.itemRule, { items: shownItems })}` : "",
     earlier_slots: earlierMessageSlotKeys.length > 0
       ? `\n${renderPromptTemplate("chat/routine-next-step-earlier-slots.md", templates.earlierSlots, {
@@ -339,13 +357,21 @@ const PLACEHOLDER_KEY_PATTERN = /^<.*>$/;
  * capture to declared slot keys so a bundled off-topic request cannot smuggle arbitrary
  * keys (or free-form turn text) into the action payload. Schema-less routines keep their
  * legacy free-form capture, minus placeholder echoes.
+ *
+ * An object returned for a date slot the relative-date offer covers is a reference to a held
+ * date, or to one the same reply gives (#1931): it is swapped for the date it resolves to. One that does not resolve passes on as
+ * the model wrote it, so the runner rejects it like any value that does not fit its slot and holds
+ * the step — a condition the model judged on it cannot carry the run past an empty slot.
  */
 const sanitizeVariables = (
   variables: Record<string, unknown>,
   routine: Routine,
-): { captured: Record<string, unknown>; undeclaredKeyCount: number } => {
+  relativeDates: RelativeDateOffer | null,
+): { captured: Record<string, unknown>; undeclaredKeyCount: number; relativeDates: RelativeDateTrace[] } => {
   const slotTypes = new Map((routine.slots ?? []).map((slot) => [slot.key, slot.type]));
   const captured: Record<string, unknown> = {};
+  const relativeDateTraces: RelativeDateTrace[] = [];
+  const anchors = relativeDates ? replyAnchors(relativeDates, variables) : null;
   let undeclaredKeyCount = 0;
   for (const [key, value] of Object.entries(variables)) {
     if (PLACEHOLDER_KEY_PATTERN.test(key) || (slotTypes.size > 0 && !slotTypes.has(key))) {
@@ -356,9 +382,15 @@ const sanitizeVariables = (
     if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) {
       continue;
     }
+    if (anchors && relativeDates?.targets.has(key) && typeof value === "object") {
+      const resolution = resolveRelativeDate(value, anchors);
+      relativeDateTraces.push({ key, outcome: resolution.outcome });
+      captured[key] = resolution.outcome === "resolved" ? resolution.date : value;
+      continue;
+    }
     captured[key] = coerceToSlotType(value, slotTypes.get(key));
   }
-  return { captured, undeclaredKeyCount };
+  return { captured, undeclaredKeyCount, relativeDates: relativeDateTraces };
 };
 
 const selectionOutcome = (decision: ParsedDecision, conditionMatched: boolean): RoutineSelectionTrace["outcome"] => {
@@ -377,7 +409,7 @@ const selectionOutcome = (decision: ParsedDecision, conditionMatched: boolean): 
 const selectionTrace = (
   decision: ParsedDecision,
   conditionMatched: boolean,
-  { captured, undeclaredKeyCount }: ReturnType<typeof sanitizeVariables>,
+  { captured, undeclaredKeyCount, relativeDates }: ReturnType<typeof sanitizeVariables>,
   /** Whether the selector retried after its first completion came back unreadable. */
   retried: boolean,
   slotFallback: RoutineSelectionTrace["slotFallback"],
@@ -390,6 +422,7 @@ const selectionTrace = (
     ...(decision.unreadableReason ? { unreadableReason: decision.unreadableReason } : {}),
     ...(retried ? { retried: true as const } : {}),
     ...(slotFallback ? { slotFallback } : {}),
+    ...(relativeDates.length > 0 ? { relativeDates } : {}),
   };
 };
 
@@ -434,6 +467,8 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       filledSlotsPromptTemplate?: string;
       /** How a date slot's value is read and recorded (`{{today}}`, `{{time_zone}}`). */
       dateRulePromptTemplate?: string;
+      /** The held dates a step's date slot may be given relative to (`{{held_dates}}`, `{{slot_keys}}`, #1931). */
+      relativeDatePromptTemplate?: string;
       /** How an item slot is read from text (#1763). */
       itemRulePromptTemplate?: string;
       /** The slots that may take their value from the user's earlier messages (`{{slot_keys}}`). */
@@ -448,6 +483,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       slots: options.slotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_SLOTS_PROMPT,
       filledSlots: options.filledSlotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT,
       dateRule: options.dateRulePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_DATE_RULE_PROMPT,
+      relativeDate: options.relativeDatePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_RELATIVE_DATE_PROMPT,
       itemRule: options.itemRulePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT,
       earlierSlots: options.earlierSlotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT,
     };
@@ -473,14 +509,18 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     const conditions = input.transitions
       .map((transition, index) => `${index + 1}. ${transition.condition}`)
       .join("\n");
+    // A structured call states no values, so no earlier message is read for one, and no date is
+    // given relative to a held one either.
+    const statesValues = input.messageStatesSlotValues !== false;
+    const relativeDates = statesValues ? relativeDateOffer(input.routine, input.currentStep, input.state.variables) : null;
     const slotSchema = slotSchemaBlock(
       input.routine,
       input.state.variables,
       localIsoDate(this.clock(), turnTimeZone(input.turn)),
       this.slotRuleTemplates,
-      // A structured call states no values, so no earlier message is read for one either.
-      input.messageStatesSlotValues === false ? [] : input.earlierMessageSlotKeys ?? [],
+      statesValues ? input.earlierMessageSlotKeys ?? [] : [],
       shownItemLines(input.routine, input.currentStep, input.turn),
+      relativeDates,
     );
     const systemPrompt = renderPromptTemplate("chat/routine-next-step.md", this.promptTemplate, {
       currentStep: currentStepBlock(input.currentStep, input.skillResult),
@@ -532,7 +572,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     // blank twice for the same message, which an identical retry cannot change, and the visitor's
     // name and email were lost. It chooses no exit. A structured call's values are never kept,
     // so there it is not made.
-    const readsSlots = input.messageStatesSlotValues !== false && collectedSlotsForStep(input.currentStep).length > 0;
+    const readsSlots = statesValues && collectedSlotsForStep(input.currentStep).length > 0;
     const slotReading = decision.unreadableReason && slotSchema && readsSlots
       ? await unlessCallFails(() => read("slot_fallback", {
         messages: request.messages,
@@ -543,7 +583,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
 
     const conditionMatched =
       decision.condition !== null && decision.condition >= 1 && decision.condition <= input.transitions.length;
-    const sanitized = sanitizeVariables(slotReading?.variables ?? decision.variables, input.routine);
+    const sanitized = sanitizeVariables(slotReading?.variables ?? decision.variables, input.routine, relativeDates);
     const variables = sanitized.captured;
     const selection = selectionTrace(decision, conditionMatched, sanitized, retried, slotReading && slotFallbackOutcome(slotReading));
 

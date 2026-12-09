@@ -108,6 +108,10 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_DATE_RULE_PROMPT",
   },
   {
+    source: "routine-next-step-relative-date.md",
+    exportName: "DEFAULT_ROUTINE_NEXT_STEP_RELATIVE_DATE_PROMPT",
+  },
+  {
     source: "routine-next-step-item-rule.md",
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT",
   },

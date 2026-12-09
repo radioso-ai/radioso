@@ -1,7 +1,7 @@
 ---
 title: "Email Channel"
 description: "Connect a support mailbox to a Radioso agent by forwarding, review and send the agent's drafted replies or let grounded ones send themselves, bound what runs without a person, verify sending on your own domain, reply with delivery tracked through to the customer, and work the mailbox event log and raw mail from operator settings."
-last_updated: 2026-10-29
+last_updated: 2026-12-09
 ---
 
 # Email Channel
@@ -348,15 +348,28 @@ reply, with that check's reason:
 | The mailbox runs `auto`, both when the email was accepted and now (see [Policy at acceptance](#policy-at-acceptance)) | `draft_mode` |
 | The thread's [send budget](#budgets) has room | `send_budget` |
 | The turn is grounded, fully answered, asked for no person, and needed no suppressed skill effect | `outcome_not_publishable` |
-| A model check reading the customer's email and the candidate reply finds the reply covers everything asked | `incomplete_answer` |
+| A model check reading the customer's email, the candidate reply and the passages it drew on finds the reply meets every ask | `incomplete_answer` |
 
 Only a reply that passes all six is sent. Replies are sent automatically
 only when they answer everything asked: that last check runs once every
-other one has passed, reading the customer's unanswered email alongside the
-candidate reply, and a reply that leaves any part of the question
-unanswered waits for an operator instead, labelled Partly answered or Not
-answered in the Inbox so a teammate can see at a glance what's missing; one
-the check itself couldn't judge is labelled Coverage unavailable. A partial
+other one has passed, reading the customer's unanswered email, the
+candidate reply, and the passages the turn drew on. The model judges each
+ask in the email on three separate points: what the customer wants (to
+know something, to do something themselves, or something only the
+business can do), whether the passages or the reply say the business has
+to act first, such as issue a return label, and whether the reply answers
+it. Radioso decides from those judgments. A question, or something the
+customer does alone, is met when the reply answers it. A request only the
+business can act on, including a step the business takes first, is always
+held for a teammate, however it is worded and whatever else the email
+asks: the review turn runs no skill with an outward effect, and an
+automatic reply flags nobody, so no automatic reply can carry the request
+out or promise it. A verdict outside the expected shape counts as no
+verdict. A reply
+that leaves any ask open waits for an operator instead, labelled Partly
+answered or Not answered in the Inbox so a teammate can see at a glance
+what's missing; one the check itself couldn't judge is labelled Coverage
+unavailable. A partial
 answer, no matching documents, an out-of-scope question, a hand-off
 request, or an answer that depended on a suppressed skill effect each
 becomes a held reply with its outcome labelled and an `approval` flag in

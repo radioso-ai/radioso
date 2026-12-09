@@ -10,7 +10,7 @@ Radioso's open-source edition is licensed under Apache 2.0. The files under [`ee
 
 - **Node.js 24** and **pnpm** (this is a pnpm workspace; run `pnpm` from the repo root, never `npm install` inside a package).
 - **Docker** with Compose, for the local stack and for the containerized checks. On Windows, use Docker Desktop with Linux containers.
-- A provider API key (for example OpenAI) if you want chat and document processing to run end to end. You add it in the app under **Settings → Credentials** after the stack is up.
+- A provider API key (for example OpenAI) if you want chat and document processing to run end to end. You add it in the app under **Settings → Providers** after the stack is up.
 
 ## Run the stack locally
 

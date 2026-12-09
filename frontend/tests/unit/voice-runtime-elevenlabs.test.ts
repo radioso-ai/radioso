@@ -28,12 +28,28 @@ const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0))
 /** Stands in for the browser's WebSocket so the adapter's handshake watch can be observed. */
 class FakeWebSocket {
   static created: FakeWebSocket[] = []
+  // When set, the socket's open event is already queued as the constructor returns, as it is on a
+  // fast connection.
+  static openOnNextTask = false
   closed = 0
+  private readonly listeners = new Map<string, Array<() => void>>()
   constructor(readonly url: string | URL) {
     FakeWebSocket.created.push(this)
+    if (FakeWebSocket.openOnNextTask) {
+      setTimeout(() => {
+        if (this.closed === 0) this.dispatch('open')
+      }, 0)
+    }
+  }
+  addEventListener(type: string, listener: () => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
   }
   close() {
     this.closed += 1
+    this.dispatch('close')
+  }
+  private dispatch(type: string) {
+    for (const listener of this.listeners.get(type) ?? []) listener()
   }
 }
 
@@ -43,6 +59,7 @@ describe('ElevenLabs voice runtime', () => {
     startSession.mockReset()
     startSession.mockResolvedValue({ endSession })
     FakeWebSocket.created = []
+    FakeWebSocket.openOnNextTask = false
     vi.stubGlobal('window', { WebSocket: FakeWebSocket })
   })
   afterEach(() => {
@@ -201,22 +218,23 @@ describe('ElevenLabs voice runtime', () => {
     expect(otherSocket.closed).toBe(0)
   })
 
-  it("closes the socket of a call already ended before the event loop can deliver the socket's open event", async () => {
+  it("closes an ended call's socket before its already-queued open event, so the vendor never hears a session start", async () => {
+    FakeWebSocket.openOnNextTask = true
     const abandon = new AbortController()
     abandon.abort()
-    let socket!: FakeWebSocket
+    const heard: string[] = []
     startSession.mockImplementation(async () => {
-      socket = new window.WebSocket('wss://vendor.test/v1/convai/conversation?sig=1') as unknown as FakeWebSocket
-      // The client attaches its listeners synchronously after constructing the socket; a task
-      // queued by the browser (the socket's open event) can run before a timer does.
-      await Promise.resolve()
+      // Like the vendor client: construct the socket and attach its listeners in one synchronous
+      // run, and answer an open socket with the session start.
+      const socket = new window.WebSocket('wss://vendor.test/v1/convai/conversation?sig=1') as unknown as FakeWebSocket
+      socket.addEventListener('open', () => heard.push('session start sent'))
+      socket.addEventListener('close', () => heard.push('close'))
       return new Promise(() => undefined)
     })
     void elevenLabsVoiceRuntime.open({ signedUrl: 'wss://vendor.test/v1/convai/conversation?sig=1', sessionKey: 'k', locale: 'en' }, callbacks(), abandon.signal)
-    await Promise.resolve()
-    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(socket.closed).toBe(1)
+    expect(heard).toEqual(['close'])
   })
 
   it('leaves an open session to its own end: aborting after it opened closes nothing', async () => {

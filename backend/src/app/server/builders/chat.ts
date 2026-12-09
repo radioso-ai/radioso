@@ -499,14 +499,13 @@ export const buildChatServices = (input: {
     chatGateway,
     fallbackReplyComposer,
     chatActionSuggestionService,
-    skillOutcomeCapabilities: createSkillOutcomeCapabilityProvider(
-      input.composition.skillCatalogRegistry,
-    ),
+    skillOutcomeCapabilities: createSkillOutcomeCapabilityProvider(input.composition.skillCatalogRegistry),
     metrics: input.metricsRegistry,
     logger: input.logger,
     quickReplyLaneEnabled,
     replyBlocks: replyBlocks.turnFactory,
     skillResultReplyBlocks: replyBlocks.skillResults,
+    withholdCheck: input.composition.directiveWithholdCheck,
   });
   // Behavioral steering comes from application composition. Chat and direct
   // retrieval answer surfaces share this port so extracted answer directives

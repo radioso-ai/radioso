@@ -1,7 +1,7 @@
 import type { ChatSuggestionKind } from "../types/chatResponses.js";
 import type { JsonSchemaResponseFormat } from "../../../shared/infra/llm/providerTypes.js";
 import type { AnswerSchemaExtension } from "../../../shared/domain/answerSideChannel.js";
-import { StructuredAnswerFieldReader } from "./structuredAnswerFieldReader.js";
+import { parseFieldsBeforeTopLevelField, StructuredAnswerFieldReader } from "./structuredAnswerFieldReader.js";
 import {
   classificationValues,
   REQUEST_FOCUS_MAX_LENGTH,
@@ -348,6 +348,29 @@ interface ReaderFinalizeResult extends Omit<GroundedAnswerEnvelope, "answer"> {
   fullAnswer: string;
 }
 
+/** The verdict an envelope commits before `answer`, with the protocol that carries it. */
+export type EnvelopeHead = Pick<GroundedAnswerEnvelope, "protocolVersion" | "coverage" | "requestFocus" | "outcome">;
+
+/**
+ * A regenerated envelope under the head its first draft committed (#1959). The turn already
+ * reported that verdict and acted on it, so a regeneration rewrites only what the answer says:
+ * one that commits a decline of its own cannot turn an answered turn into a decline.
+ */
+export const withHeadOf = <T extends EnvelopeHead>(first: EnvelopeHead, regenerated: T): T => ({
+  ...regenerated,
+  protocolVersion: first.protocolVersion,
+  coverage: first.coverage,
+  requestFocus: first.requestFocus,
+  outcome: first.outcome,
+});
+
+/** A whole envelope in the shape a finished stream read has, none of its text yet released. */
+export const finalizedEnvelope = ({ answer, ...envelope }: GroundedAnswerEnvelope): ReaderFinalizeResult => ({
+  ...envelope,
+  trailingAnswer: answer,
+  fullAnswer: answer,
+});
+
 export class GroundedAnswerEnvelopeReader {
   private mode: "undecided" | "structured" | "legacy" = "undecided";
   private undecidedBuffer = "";
@@ -409,6 +432,15 @@ export class GroundedAnswerEnvelopeReader {
     this.buffer = this.buffer.slice(releaseLength);
     this.emittedAnswer += safeText;
     return safeText;
+  }
+
+  /**
+   * The top-level fields the model wrote before `answer` — the head and any extension's
+   * `beforeAnswer` fields — once `answer` has opened; `undefined` before that, and on the
+   * legacy free-text transport, which carries none.
+   */
+  fieldsBeforeAnswer(): Record<string, unknown> | undefined {
+    return this.mode === "structured" ? parseFieldsBeforeTopLevelField(this.structuredReader.raw, "answer") : undefined;
   }
 
   finalize(): ReaderFinalizeResult {

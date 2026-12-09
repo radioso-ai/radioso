@@ -26,7 +26,7 @@ import {
   type ConversationQualityObservedOutput,
   type ConversationQualityRunnerPort,
 } from "../../src/modules/eval/suite/index.js";
-import type { Directive } from "../../src/modules/directives/public.js";
+import { createWithholdCommitmentCheck, type Directive } from "../../src/modules/directives/public.js";
 import type { RetrievalPipelineRequest, RetrievalPipelineResult } from "../../src/modules/retrieval/public.js";
 import { DefaultAllowCapabilityPolicy } from "../../src/shared/domain/capabilityPolicy.js";
 import { MetricsRegistry } from "../../src/shared/observability/metrics/metricsRegistry.js";
@@ -267,6 +267,8 @@ export const conversationQualityChatHarness = (options: ConversationQualityChatH
       fallbackReplyComposer: new MissingFallbackReplyComposer(),
       skillOutcomeCapabilities: { supportsGroundedAnswer: () => true },
       metrics,
+      // The harness's directives stand in for the agent's own, so none is exempt from the check.
+      withholdCheck: { check: createWithholdCommitmentCheck(), applicationDirectiveNames: [] },
       ...(options.documentImages
         ? { replyBlocks: withReplyCards(new ReplyBlockTurnFactory({
             evidenceImages: new EvidenceImageAttacher(options.documentImages),
@@ -347,7 +349,7 @@ export const canonicalAnswerEnvelope = (input: {
   coverage: string;
   requestFocus: string;
   outcome: "answer" | "no_support" | "out_of_scope";
-  adherencePlan?: Array<{ rule: string; commitment: string }>;
+  adherencePlan?: Array<{ rule: string; commitment: string; kind?: string }>;
   answer: string;
   claims: number[][];
   grounding: "grounded" | "degraded";

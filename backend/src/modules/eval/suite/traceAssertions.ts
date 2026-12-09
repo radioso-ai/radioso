@@ -1,4 +1,4 @@
-import type { RoutineRunTrace } from "@radioso/conversation-contract";
+import type { DirectiveWithholdCheckOutcome, RoutineRunTrace } from "@radioso/conversation-contract";
 
 import type { AssertionVerdictStatus, EvalRunObservedOutput } from "../domain/types.js";
 import {
@@ -72,6 +72,12 @@ export type SuiteTraceAssertion =
    * an assertion on the answer itself.
    */
   | { type: "turn_directive_committed"; directive: string }
+  /**
+   * The withhold check asked for no rewrite of the answer (#1959): the compose stage records no
+   * check, or a check that found the first draft kept (`kept`) or could not read it
+   * (`check_failed`). A check that found the draft broken and regenerated it, or tried to, fails.
+   */
+  | { type: "turn_withhold_unrevised" }
   /**
    * No search the turn's retrieval ran names `term`, in any case: not its semantic or lexical
    * query, not a subquery, and not the subject retrieval anchored them to. A follow-up that
@@ -151,6 +157,7 @@ const TRACE_ASSERTION_TYPES = new Set<string>([
   "turn_reply_source",
   "turn_asks_to_write_user_message",
   "turn_directive_committed",
+  "turn_withhold_unrevised",
   "turn_queries_exclude",
   "voice_bridge_emitted",
   "voice_turn_limit_reached",
@@ -296,6 +303,17 @@ const observedDirectiveAdherence = (
     ungraded: Array.isArray(ungraded) && ungraded.includes(directive),
   };
 };
+
+/** The withhold check's outcome as the compose stage recorded it; no outcome when the check did not run. */
+const observedWithholdCheck = (output: EvalRunObservedOutput): { composed: boolean; outcome?: string } => {
+  const compose = stages(output).find((stage) => stage.kind === "compose");
+  const check = compose?.outputs?.withholdCheck;
+  const outcome = typeof check === "object" && check !== null ? (check as Record<string, unknown>).outcome : undefined;
+  return { composed: compose !== undefined, ...(typeof outcome === "string" ? { outcome } : {}) };
+};
+
+/** Outcomes in which the check asked for no rewrite: the first draft shipped as written. */
+const UNREVISED_WITHHOLD_OUTCOMES: ReadonlySet<string> = new Set<DirectiveWithholdCheckOutcome>(["kept", "check_failed"]);
 
 /** The fields of a retrieval leaf's interpretation stage this suite reads; the leaf is persisted JSON. */
 interface RetrievalInterpretationOutputs {
@@ -723,6 +741,21 @@ export const evaluateTraceAssertion = (
           ? `The compose stage recorded nothing for "${assertion.directive}": it was not rendered into the answer prompt, or a decline replaced the graded answer.`
           : `The turn composed no answer (no compose stage); expected a commitment to "${assertion.directive}".`,
       );
+    }
+    case "turn_withhold_unrevised": {
+      if (!output.turnTrace) {
+        return missingTrace(assertion);
+      }
+      const observed = observedWithholdCheck(output);
+      if (!observed.composed) {
+        return fail(assertion, "The turn composed no answer (no compose stage), so its withhold check cannot be read.");
+      }
+      if (observed.outcome === undefined) {
+        return pass(assertion, "No withhold check ran on the answer.");
+      }
+      return UNREVISED_WITHHOLD_OUTCOMES.has(observed.outcome)
+        ? pass(assertion, `The withhold check ran (${observed.outcome}) and asked for no rewrite.`)
+        : fail(assertion, `The withhold check found the first draft broken (${observed.outcome}); expected no rewrite.`);
     }
     case "reply_block": {
       const verdict = judgeReplyBlock(assertion, output.replyBlocks, output.retrievedChunks);

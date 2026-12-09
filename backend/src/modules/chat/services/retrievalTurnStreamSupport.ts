@@ -1,3 +1,25 @@
+import type { AnswerCoverageAssessment } from "../contracts/answerCoverage.js";
+import type { AnswerLinkGuard } from "./answerLinkGuard.js";
+import type { PreparedSession } from "./chatSessionPreparer.js";
+import type { ReplyBlockTurn } from "./replyBlocks/replyBlockTurn.js";
+
+/** One grounded envelope call: what it answers from, how it is attributed, and what it may be told. */
+export interface GroundedEnvelopeRequest {
+  session: PreparedSession;
+  query: string;
+  /** The Results (or page) prompt the answer is written from. */
+  prompt: string;
+  accountId: string | undefined;
+  attemptKey: string;
+  linkGuard: AnswerLinkGuard;
+  signal?: AbortSignal;
+  /** The coverage verdict already reported for this turn, when the call is not asked for its own. */
+  knownAssessment?: AnswerCoverageAssessment;
+  replyTurn?: ReplyBlockTurn | null;
+  /** A review's instruction for a regeneration, read after everything the first draft read (#1959). */
+  revision?: string;
+}
+
 export class GroundingStreamGateBoundError extends Error {
   constructor() {
     super("grounding_stream_gate_bound");

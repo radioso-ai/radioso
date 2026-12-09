@@ -67,6 +67,26 @@ export const findTopLevelStringFieldStart = (raw: string, field: string): number
   return null;
 };
 
+/**
+ * The complete top-level fields written ahead of `field`, parsed, once `field`'s string value has
+ * opened in a (possibly incomplete) JSON object; `undefined` until then. Everything before a key
+ * is whole JSON by then, so closing the object there parses it.
+ */
+export const parseFieldsBeforeTopLevelField = (raw: string, field: string): Record<string, unknown> | undefined => {
+  const valueStart = findTopLevelStringFieldStart(raw, field);
+  if (valueStart === null) {
+    return undefined;
+  }
+  const keyStart = raw.lastIndexOf(JSON.stringify(field), valueStart);
+  const head = raw.slice(0, keyStart).trimEnd().replace(/,$/, "");
+  try {
+    const parsed: unknown = JSON.parse(`${head}}`);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 /** Decodes as much of a JSON string's escaped content as is unambiguous so far. */
 export const decodeJsonStringPrefix = (raw: string, start: number): string => {
   let value = "";

@@ -344,11 +344,10 @@ export const buildTurnTraceForPresentation = (
       })
     : undefined;
   const directiveFirings = input.session.directiveStateStore?.capturedFiringNames() ?? [];
-  // The answer's own "this directive applied and I broke it" grades, by directive name:
-  // Quality's unmet-directives signal reads this key (#1575).
-  const unmetDirectives = unmetDirectiveNames(
-    directiveAdherenceMetadataOf(input.presentation.metadata).directiveAdherence ?? [],
-  );
+  // By directive name, the answer's own "applied and I broke it" grades (#1575), as the withhold check's verdict
+  // on the shipped answer corrects them (#1959): Quality's unmet-directives signal reads this key.
+  const adherence = directiveAdherenceMetadataOf(input.presentation.metadata);
+  const unmetDirectives = unmetDirectiveNames(adherence.directiveAdherence ?? [], adherence.withholdCheck);
   // The conversation spine is the root span; retrieval rides as a typed leaf on
   // its dispatch stage, while redacted host variables and the content-free page
   // diagnostic ride on gather. Engine always runs the assistant turn, so

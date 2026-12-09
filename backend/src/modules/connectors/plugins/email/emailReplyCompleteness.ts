@@ -4,6 +4,13 @@ import { z } from "zod";
 import type { JsonSchemaResponseFormat } from "../../../../shared/infra/llm/providerTypes.js";
 import { traceOperation } from "../../../../shared/observability/tracing/operations.js";
 import {
+  ASK_KINDS,
+  ASK_REPLIES,
+  decideCompleteness,
+  type CompletenessDecision,
+  type JudgedAsk,
+} from "./emailCompletenessDecision.js";
+import {
   askStructured,
   boundText,
   errorName,
@@ -14,13 +21,12 @@ import {
   type EmailReviewSubject,
 } from "./emailReviewChecks.js";
 
-const COMPLETENESS = ["complete", "partial", "not_answered"] as const;
-
 /**
- * Whether a reply answers everything the customer asked: what `email-reply-completeness.md` returns,
- * or `unavailable` when no verdict could be had. Only `complete` lets a reply publish.
+ * Whether a reply answers everything the customer asked: what code decides on the per-ask verdict
+ * `email-reply-completeness.md` returns, or `unavailable` when no verdict could be had. Only
+ * `complete` lets a reply publish.
  */
-export type ReplyCompleteness = typeof COMPLETENESS[number] | "unavailable";
+export type ReplyCompleteness = CompletenessDecision["completeness"] | "unavailable";
 
 export interface ReplyCompletenessResult {
   completeness: ReplyCompleteness;
@@ -51,8 +57,13 @@ const MAX_PASSAGES = 12;
  * read whole beside the mail it answers gets no verdict, rather than one about part of what it says.
  */
 const INPUT_CHARS_BUDGET = 64_000;
-/** A schema bound on the count, not a product limit. */
-const MAX_UNANSWERED_ASKS = 50;
+/**
+ * A schema bound on the asks one verdict lists, not a product limit. A list that fills it may have
+ * left asks out, so it is no verdict.
+ */
+const MAX_ASKS = 20;
+/** Room for the low hidden reasoning and a list of asks, past the one-enum default of the other check. */
+const MAX_OUTPUT_TOKENS = 2_048;
 
 const RESPONSE_FORMAT: JsonSchemaResponseFormat = {
   type: "json_schema",
@@ -61,23 +72,52 @@ const RESPONSE_FORMAT: JsonSchemaResponseFormat = {
   schema: {
     type: "object",
     additionalProperties: false,
-    required: ["completeness", "unanswered_asks"],
+    required: ["asks"],
     properties: {
-      completeness: { type: "string", enum: [...COMPLETENESS] },
-      unanswered_asks: { type: "integer", minimum: 0, maximum: MAX_UNANSWERED_ASKS },
+      asks: {
+        type: "array",
+        maxItems: MAX_ASKS,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["ask", "kind", "business_step_first", "reply"],
+          properties: {
+            ask: { type: "string" },
+            kind: { type: "string", enum: [...ASK_KINDS] },
+            business_step_first: { type: "boolean" },
+            reply: { type: "string", enum: [...ASK_REPLIES] },
+          },
+        },
+      },
     },
   },
 };
 
-/** A verdict that contradicts its own count is no verdict: `complete` with an ask unanswered, or incomplete with none. */
+/** The model's per-ask verdict. `ask` names the ask for the model's own reference; it is dropped here and never logged. */
 const verdictSchema = z.object({
-  completeness: z.enum(COMPLETENESS),
-  unanswered_asks: z.number().int().min(0).max(MAX_UNANSWERED_ASKS),
-}).strict().refine((verdict) => (verdict.completeness === "complete") === (verdict.unanswered_asks === 0), {
-  message: "email_completeness_verdict_inconsistent",
-});
+  asks: z.array(z.object({
+    ask: z.string(),
+    kind: z.enum(ASK_KINDS),
+    business_step_first: z.boolean(),
+    reply: z.enum(ASK_REPLIES),
+  }).strict()),
+}).strict();
 
-const UNAVAILABLE: ReplyCompletenessResult = { completeness: "unavailable", unansweredAsks: null };
+/** A verdict that lists as many asks as the schema allows: it may have left some out, so it is no verdict. */
+class EmailCompletenessAsksAtBound extends Error {
+  override name = "EmailCompletenessAsksAtBound";
+}
+
+const judgedAsksOf = (value: unknown): JudgedAsk[] => {
+  const { asks } = verdictSchema.parse(value);
+  if (asks.length >= MAX_ASKS) throw new EmailCompletenessAsksAtBound();
+  return asks.map((ask) => ({ kind: ask.kind, businessStepFirst: ask.business_step_first, reply: ask.reply }));
+};
+
+/** The check's result with the per-ask decision behind it, for the trace; null asks when no verdict was had. */
+type CheckedCompleteness = ReplyCompletenessResult & { asks: CompletenessDecision["asks"] | null };
+
+const UNAVAILABLE: CheckedCompleteness = { completeness: "unavailable", unansweredAsks: null, asks: null };
 
 /** The coverage a held reply shows for an incomplete verdict, so a teammate reads why it waits. */
 const COVERAGE_OF_INCOMPLETE: Record<Exclude<ReplyCompleteness, "complete">, ConnectorTurnFacts["coverage"]> = {
@@ -111,35 +151,43 @@ const contextWithin = (passages: readonly { title: string; text: string }[], roo
 /**
  * The completeness check (FR-020): before an automatic send, one structured call reads the
  * customer's unanswered mail and the whole candidate reply, with the passages its turn drew on as
- * the budget allows, and says whether the reply answers every ask. It fails closed: anything but
- * `complete` holds the reply.
+ * the budget allows, and judges each ask the mail makes. Code decides on those judgments
+ * (`decideCompleteness`). It fails closed: anything but `complete`, and any verdict outside the
+ * schema, holds the reply.
  */
 export class ModelEmailReplyCompleteness implements EmailReplyCompletenessPort {
   constructor(private readonly deps: EmailReviewCheckDependencies & { grounding: EmailReviewGroundingReader }) {}
 
   async assess(input: EmailReviewSubject & { draft: ConnectorReplyDraft }): Promise<ReplyCompletenessResult> {
     const { draft, ...subject } = input;
-    let result: ReplyCompletenessResult;
+    let checked: CheckedCompleteness;
     try {
-      result = await traceOperation({
+      checked = await traceOperation({
         name: "email.review.completeness",
         attributes: { "radioso.workspace_id": subject.workspaceId, "radioso.conversation_id": subject.conversationId },
         run: () => this.ask(subject, draft),
-        resultAttributes: (checked) => ({ verdict: checked.completeness }),
+        resultAttributes: (result) => ({
+          verdict: result.completeness,
+          asks: result.asks?.length ?? 0,
+          unmet_asks: result.unansweredAsks ?? 0,
+          asks_needing_business: result.asks?.filter((ask) => ask.unmet === "needs_business").length ?? 0,
+        }),
       });
     } catch (error) {
-      result = UNAVAILABLE;
+      checked = UNAVAILABLE;
       this.deps.logger.warn({ ...subjectIds(subject), errorName: errorName(error) }, "email_completeness_check_failed");
     }
+    const { completeness, unansweredAsks, asks } = checked;
     this.deps.metrics?.incrementCounter("email_completeness_checks_total", {
       help: "Completeness checks on automatic email replies, by verdict.",
-      labels: { verdict: result.completeness },
+      labels: { verdict: completeness },
     });
-    this.deps.logger.info({ ...subjectIds(subject), verdict: result.completeness, unansweredAsks: result.unansweredAsks }, "email_completeness_checked");
-    return result;
+    // Each ask as enums only: its kind, whether a business step comes first, whether the reply answers it, and why it holds.
+    this.deps.logger.info({ ...subjectIds(subject), verdict: completeness, unansweredAsks, asks }, "email_completeness_checked");
+    return { completeness, unansweredAsks };
   }
 
-  private async ask(subject: EmailReviewSubject, draft: ConnectorReplyDraft): Promise<ReplyCompletenessResult> {
+  private async ask(subject: EmailReviewSubject, draft: ConnectorReplyDraft): Promise<CheckedCompleteness> {
     const [{ incoming, omitted }, passages] = await Promise.all([
       readRevision(this.deps, subject),
       this.deps.grounding.passagesFor({ workspaceId: subject.workspaceId, draft }),
@@ -161,10 +209,8 @@ export class ModelEmailReplyCompleteness implements EmailReplyCompletenessPort {
         context: contextWithin(passages, room),
       }),
       responseFormat: RESPONSE_FORMAT,
-      parse: (value) => {
-        const verdict = verdictSchema.parse(value);
-        return { completeness: verdict.completeness, unansweredAsks: verdict.unanswered_asks };
-      },
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      parse: (value) => decideCompleteness(judgedAsksOf(value)),
     });
   }
 }

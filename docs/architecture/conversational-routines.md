@@ -1,7 +1,7 @@
 ---
 title: "Conversational Routines"
 description: "The engine-level design of multi-turn flows with slots, steps, guards, terminals, activation ranking, and runtime slot extraction mechanics."
-last_updated: 2026-11-30
+last_updated: 2026-12-09
 ---
 
 # Conversational Routines
@@ -108,7 +108,36 @@ else the workspace's, else UTC: `TurnContext.referenceTimeZone`; a routine resum
 approval click reads the zone of the visitor's last message before the workspace's), and a date given
 without a year resolves to its next occurrence, so "11 novembre" is stored as
 `2026-11-11`. An
-approximate time such as "mid-November" leaves the slot empty. A `number` or
+approximate time such as "mid-November" leaves the slot empty.
+
+A date can also be given relative to one the routine holds (#1931). When the
+current step collects a `date` slot and another `date` slot already holds a day,
+the selector sees those held days, each by key and type, as data, and may return
+a reference in place of a date: `{"anchor": "course_end", "offsetDays": 1}`.
+Code computes the day (`packages/conversation-defaults/src/relativeDateReference.ts`)
+and the slot stores it like any date the model wrote: with `course_end` holding
+`2027-11-01`, "riparto a fine corso" stores `2027-11-01` and "the day after the
+course" `2027-11-02`. A period is two `date` slots, its first and last day, and
+the anchor's key says which end a reference counts from. A held date the current
+step collects is never shown as an anchor, since the visitor may be answering or
+correcting it on this turn, and a sensitive date is never shown or counted from.
+A calendar date the same reply gives for a date slot that is not sensitive is the
+one counted from, the current step's own slots included: with `course_end`
+returned as `2027-11-03` beside `{"anchor": "course_end", "offsetDays": 0}`, both
+slots store `2027-11-03`, and an arrival of `2027-10-30` with `{"anchor":
+"arrival", "offsetDays": 2}` stores a departure of `2027-11-01`. A value the reply
+gives for the anchor that is not a calendar date, a reference included, leaves
+nothing to count from, so references do not chain and the held date it replaced
+is not used either. A reference that names any other slot, is not a whole number
+of days, or gives no calendar day reaches the runner as the object the model
+wrote: it fills nothing, is
+listed under `rejectedSlots` as `not_scalar`, and holds the step, which is asked
+again even when the model chose its exit. The prompt section
+(`routine-next-step-relative-date.md`) is rendered only on a step that collects
+a date slot while another date is held, so every other step's prompt stays as
+it is.
+
+A `number` or
 `boolean` value the model writes as text is stored as its declared type, so `"2"`
 becomes `2`, and a null or blank value is ignored rather than counted as filled.
 A value that does not fit its slot's type is not stored at all; see
@@ -858,7 +887,12 @@ keys it returned that the routine does not declare. On an `unreadable` outcome,
 `slotFallback` says whether the slot-only reading described under "Changing the
 routine prompts" was read (`read`, and its values are the `returnedSlotKeys`),
 found text posing as a system notice (`authority_claim`, nothing kept), or came
-back unreadable too (`unreadable`). The two signals answer
+back unreadable too (`unreadable`). `relativeDates` lists each date slot the
+model gave relative to a held date, by key, with its `outcome`: `resolved` (the
+slot takes the computed day), `malformed`, `anchor_not_offered`,
+`anchor_not_a_date` (the same reply gave the anchor a value that is not a
+date), or `invalid_date` (each of which also shows the key under `rejectedSlots` as
+`not_scalar`). The two signals answer
 different questions: `undeclaredKeyCount` is what the next-step selector
 already filtered out of its own response before returning it, while an
 `undeclared` entry in `rejectedSlots` is what the runner itself dropped from
@@ -1211,7 +1245,8 @@ tool step resolves to `failed`.
 The next-step selector
 (`packages/conversation-defaults/src/routineNextStepSelector.ts` with
 `backend/prompts/chat/routine-next-step.md`, and `routine-next-step-slots.md`,
-`routine-next-step-filled-slots.md`, and `routine-next-step-date-rule.md` for
+`routine-next-step-filled-slots.md`, and `routine-next-step-date-rule.md` with
+`routine-next-step-relative-date.md` for
 the declared slots and the rules for filling them) extracts slot values and
 picks an exit, retrying its own model call once when a completion comes back
 unreadable; `routine-next-step-slot-fallback.md` is its slot-only reading when
@@ -1240,6 +1275,7 @@ produced a measured failure on gpt-5.4-mini:
 | The selector quotes the step's instruction in a `<current_step>` block, as the instruction the assistant follows when it writes to the user, and is told it never writes to the user itself. | Spliced in as plain text, a step instruction that scripts a greeting and a question was carried out on the routine's opening turn, where no assistant message precedes the visitor's: the selector answered the visitor in a short prose reply instead of a decision on 9 of 10 opening turns, and 4 of 10 stayed unreadable after the retry, so the opening message filled no slot. Quoted, 0 of 10. |
 | The selector is told only not to write the message the step's instruction describes; the instruction itself stays in force for reading the reply. | Told "do not carry it out", and in its last rule to return the JSON "whatever the step's instruction asks for", the selector took a "Sì, confermo" to dates the step had offered through the exit but returned neither date in 5 of 8 runs (0 of 8 without those words): the instruction's `{{slot.arrival}}` and `{{slot.departure}}` are what tie the offered dates to their slots. |
 | Slots reach the selector one per line (`- key (type): description`), never as a JSON dump. | With the JSON dump the model returned no values whenever the current step's own question went unanswered: stated dates were kept in 0 of 20 runs. |
+| A date given relative to a held one comes back as a typed reference (`anchor`, `offsetDays`) that code resolves, and its section names only held dates outside the current step, rendered only on a step that collects a date slot; the shared slot, date, and re-ask templates stay as they are. | With held slots listed by key only, "Arrivo il 30 ottobre e riparto a fine corso" left the departure empty in 3 of 3 runs. Rewording the shared templates instead, with the held values of every slot shown, a "yes" to offered dates kept a wrong held departure in 2 of 3, a re-asked dates step regressed to 1 of 3, and "riparto verso la fine del corso" filled the last day in 2 of 3; with only other steps' values shown, the Italian reference was asked back for confirmation in 2 of 3 and the re-ask still passed 1 of 3. |
 | An output format is never part of a slot's type label; the date rule says how to *record* a value. | Labelled `date, YYYY-MM-DD`, the model treated the format as what the visitor must type: it re-asked dates it had captured, asked visitors for "the format YYYY-MM-DD", and read "11-14 Nov" as month 11, day 14. |
 | `variables` comes before `condition` in the selector's JSON shape. | With `condition` first the model decided "stay" before extracting, and kept a complete answer on the same step. Listing values first raises blank completions from about 0.2% to 2%; `RoutineChatModelGateway` retries a blank once. |
 | Slot descriptions go to the selector only; the reply gets missing slot keys. | Given the description, the reply repeated extractor guidance to visitors ("a general stay isn't enough") in 81 of 280 re-asks. |

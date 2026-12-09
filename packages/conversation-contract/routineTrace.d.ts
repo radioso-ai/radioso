@@ -46,6 +46,12 @@ export interface RoutineSelectionTrace {
    */
   slotFallback?: "read" | "authority_claim" | "unreadable";
   /**
+   * Set on a read of the message that started the routine: whether the model found that it
+   * already gives what the current step asks for. With `false` the step took no exit the model
+   * chose, whatever `outcome` says.
+   */
+  answersStep?: boolean;
+  /**
    * Set when the model gave a date slot's value relative to a date the routine holds (#1931):
    * one record per such slot. Absent when it gave none.
    */

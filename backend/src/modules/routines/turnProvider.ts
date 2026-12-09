@@ -530,6 +530,7 @@ export const createRoutineTurnProvider = (
         itemRulePromptTemplate: loadPromptTemplate("chat/routine-next-step-item-rule.md"),
         earlierSlotsPromptTemplate: loadPromptTemplate("chat/routine-next-step-earlier-slots.md"),
         slotFallbackPromptTemplate: loadPromptTemplate("chat/routine-next-step-slot-fallback.md"),
+        openingMessagePromptTemplate: loadPromptTemplate("chat/routine-next-step-opening-message.md"),
         onCompletion: selectorCompletionTelemetry({
           logger: dependencies.logger,
           metricsRegistry: dependencies.metricsRegistry ?? null,

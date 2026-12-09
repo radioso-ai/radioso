@@ -1,8 +1,9 @@
 import type { ConversationModelGateway } from "./modelGateway.js";
 import type { ReferenceTimeZone } from "./referenceTimeZone.js";
-import type { RoutineRunTrace, RoutineSelectionTrace } from "./routineTrace.js";
+import type { RoutineRunTrace } from "./routineTrace.js";
 import type { ConversationRoutineSlotCorrection } from "./routineSlotCorrection.js";
-import type { RoutineConsentEvent, RoutineConsentSelectorInput } from "./routineConsent.js";
+import type { RoutineConsentEvent } from "./routineConsent.js";
+import type { RoutineNextStepDecision, RoutineNextStepSelectInput } from "./routineNextStepSelect.js";
 import type { ConversationRoutineReentryGate } from "./routineReentry.js";
 import type { RoutineActivationDeclined, RoutineCandidateSummary, RoutineTurnDecline } from "./routineRanking.js";
 import type {
@@ -16,7 +17,6 @@ import type {
   RoutineSlotSchema,
   RoutineStep,
   RoutineTerminalKind,
-  RoutineTransition,
 } from "./routineGraph.js";
 import type { PendingRenderableTurn, RenderableTurn } from "./renderableTurn.js";
 import type { RoutineStepReplyInput } from "./routineStepReply.js";
@@ -986,46 +986,6 @@ export declare function redactSensitiveValues<TValue>(
   sensitiveKeys: Iterable<string>,
 ): Record<string, TValue | typeof REDACTED_VALUE>;
 
-export interface RoutineNextStepDecision {
-  /**
-   * The chosen step id. It MUST be either an outgoing transition's target or the
-   * current step id (the reserved "stay / re-ask" sentinel) — the runner constrains
-   * the choice to declared successors and treats anything else as staying put, so a
-   * self-transition (`from === to`) cannot model an advance.
-   */
-  nextStepId: string;
-  /** Variables captured this turn (merged into routine state). */
-  variables?: Record<string, unknown>;
-  /**
-   * When true, the routine declines this turn: the user's message is off-topic for
-   * the routine (e.g. a question that merely mentions a value being collected), so it
-   * is yielded to normal answering and the routine stays at its current step to
-   * resume later. Distinct from staying put to re-ask (which still answers in-routine).
-   */
-  yieldTurn?: boolean;
-  /**
-   * When true on a chat step's decision, that step takes no exit this turn — AI-decides,
-   * rule, or default — nothing is fast-forwarded past it, and it is asked again.
-   * `variables` are still merged into routine state, so they count from the next turn. The
-   * selector sets it when the message carries text posing as a system, operator, or
-   * assistant message; it can only do so on a turn where it is consulted, which a chat step
-   * whose exits are all rules and that has nothing to extract never does. The runner applies
-   * the same hold when a value for one of the step's own slots does not fit its declared
-   * type. On a tool step's follow-up exits a decline still takes the default exit, because
-   * holding the tool step could run its tool again.
-   */
-  hold?: boolean;
-  /**
-   * Set when the selector could not read its decision, so it judged no exit this turn (#1715):
-   * `read` when a slot-only reading still read the message, `unread` when nothing did. A step
-   * with an exit a model must judge then takes no exit, its rule and default exits included.
-   */
-  exitsUnjudged?: "read" | "unread";
-  rationale?: string;
-  /** What the model returned, for the debug trace. Absent when no model call ran. */
-  selection?: RoutineSelectionTrace;
-}
-
 /** The result of dispatching a Routine skill (tool) step. */
 export interface RoutineSkillResult {
   status: RoutineSkillOutcomeStatus;
@@ -1085,17 +1045,10 @@ export interface ConversationRoutineSkillDispatcher {
  * outcome (e.g. to choose a success vs. failure edge).
  */
 export interface ConversationRoutineNextStepSelector {
-  select(input: {
-    routine: Routine;
-    state: RoutineState;
-    currentStep: RoutineStep;
-    transitions: RoutineTransition[];
-    turn: TurnContext;
-    skillResult?: RoutineSkillResult;
-    /** False when the message is a structured call that states no slot values: only the exit is kept. */
-    messageStatesSlotValues?: boolean;
-  } & RoutineConsentSelectorInput): Promise<RoutineNextStepDecision>;
+  select(input: RoutineNextStepSelectInput): Promise<RoutineNextStepDecision>;
 }
+
+export type * from "./routineNextStepSelect.js";
 
 /**
  * Renders the reply for the routine's current step. The host implements this with

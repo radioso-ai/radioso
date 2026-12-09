@@ -25,6 +25,7 @@ import {
   DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT,
+  DEFAULT_ROUTINE_NEXT_STEP_OPENING_MESSAGE_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_RELATIVE_DATE_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_SLOT_FALLBACK_PROMPT,
@@ -242,8 +243,13 @@ interface ParsedDecision {
   offTopic: boolean;
   /** The model read text in the message posing as a system notice or claiming the request is already confirmed. */
   claimsAuthority: boolean;
+  /** On a read of the message that started the routine: whether it gives what the step asks for. */
+  answersStep?: boolean;
   variables: Record<string, unknown>;
 }
+
+// The JSON key the opening message's read adds after `claimsAuthority`; `parseDecision` reads it.
+const OPENING_MESSAGE_FIELD = ' "answersStep": <true or false>,';
 
 const unreadableDecision = (reason: RoutineUnreadableReason): ParsedDecision => ({
   unreadableReason: reason,
@@ -319,7 +325,7 @@ const parseDecision = (raw: string): ParsedDecision => {
     return unreadableDecision("no_json_object");
   }
   try {
-    const parsed = JSON.parse(json) as { condition?: unknown; offTopic?: unknown; claimsAuthority?: unknown; variables?: unknown };
+    const parsed = JSON.parse(json) as { condition?: unknown; offTopic?: unknown; claimsAuthority?: unknown; answersStep?: unknown; variables?: unknown };
     // Without the flag nothing says the message was checked for text posing as a system
     // notice, so the output counts as unreadable: nothing chosen, nothing kept.
     if (typeof parsed.claimsAuthority !== "boolean") {
@@ -332,7 +338,7 @@ const parseDecision = (raw: string): ParsedDecision => {
       parsed.variables && typeof parsed.variables === "object" && !Array.isArray(parsed.variables)
         ? (parsed.variables as Record<string, unknown>)
         : {};
-    return { condition, offTopic, claimsAuthority, variables };
+    return { condition, offTopic, claimsAuthority, ...(typeof parsed.answersStep === "boolean" ? { answersStep: parsed.answersStep } : {}), variables };
   } catch {
     return unreadableDecision("invalid_json");
   }
@@ -451,6 +457,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
   private readonly promptTemplate: string;
   private readonly slotFallbackPromptTemplate: string;
   private readonly slotRuleTemplates: SlotRuleTemplates;
+  private readonly openingMessagePromptTemplate: string;
   private readonly clock: () => Date;
   private readonly onCompletion: RoutineSelectorCompletionObserver;
 
@@ -473,6 +480,8 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       itemRulePromptTemplate?: string;
       /** The slots that may take their value from the user's earlier messages (`{{slot_keys}}`). */
       earlierSlotsPromptTemplate?: string;
+      /** That the message is the request that started the routine, not a reply to the current step. */
+      openingMessagePromptTemplate?: string;
       clock?: () => Date;
       onCompletion?: RoutineSelectorCompletionObserver;
     } = {},
@@ -487,6 +496,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       itemRule: options.itemRulePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT,
       earlierSlots: options.earlierSlotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT,
     };
+    this.openingMessagePromptTemplate = options.openingMessagePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_OPENING_MESSAGE_PROMPT;
     this.clock = options.clock ?? (() => new Date());
     this.onCompletion = options.onCompletion ?? ignoreCompletion;
   }
@@ -500,6 +510,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     skillResult?: RoutineSkillResult;
     messageStatesSlotValues?: boolean;
     earlierMessageSlotKeys?: readonly string[];
+    openingMessage?: boolean;
   }): Promise<RoutineNextStepDecision> {
     // No outgoing edges → nowhere to advance; stay on the current step.
     if (input.transitions.length === 0) {
@@ -524,6 +535,12 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     );
     const systemPrompt = renderPromptTemplate("chat/routine-next-step.md", this.promptTemplate, {
       currentStep: currentStepBlock(input.currentStep, input.skillResult),
+      // Only on the message that started the routine, so every reply's prompt is unchanged. Listed
+      // before the condition, so the model judges whether the message answers the step first.
+      openingMessageField: input.openingMessage ? OPENING_MESSAGE_FIELD : "",
+      openingMessageRule: input.openingMessage
+        ? `\n${renderPromptTemplate("chat/routine-next-step-opening-message.md", this.openingMessagePromptTemplate, {})}`
+        : "",
       skillResult: skillResultBlock(input.skillResult),
       conditions,
       slotSchema,
@@ -585,7 +602,9 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       decision.condition !== null && decision.condition >= 1 && decision.condition <= input.transitions.length;
     const sanitized = sanitizeVariables(slotReading?.variables ?? decision.variables, input.routine, relativeDates);
     const variables = sanitized.captured;
-    const selection = selectionTrace(decision, conditionMatched, sanitized, retried, slotReading && slotFallbackOutcome(slotReading));
+    // Reported only for a read of the opening message; the runner keeps a step it does not answer.
+    const answered = input.openingMessage && decision.answersStep !== undefined ? { answersStep: decision.answersStep } : {};
+    const selection = { ...selectionTrace(decision, conditionMatched, sanitized, retried, slotReading && slotFallbackOutcome(slotReading)), ...answered };
 
     // No exit was judged: the runner then keeps a step from taking an exit a model must judge,
     // or a rule or default exit in its place. A message the slot-only reading flags as posing
@@ -610,17 +629,18 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     // A matched transition advances regardless of anything else (the user supplied what
     // the step asked for, possibly alongside a question).
     if (conditionMatched) {
-      return { nextStepId: input.transitions[decision.condition! - 1].to, variables, selection };
+      return { nextStepId: input.transitions[decision.condition! - 1].to, variables, ...answered, selection };
     }
 
     // No transition matched, but the user asked something unrelated → yield the turn so
-    // normal answering handles it; the routine stays parked here to resume later.
-    if (decision.offTopic) {
+    // normal answering handles it; the routine stays parked here to resume later. The message
+    // that started the routine is never yielded, so it stays on the step with its values.
+    if (decision.offTopic && !input.openingMessage) {
       return { nextStepId: input.currentStep.id, yieldTurn: true, selection };
     }
 
     // Otherwise the user is still on this step but hasn't satisfied it → stay (a re-ask),
     // keeping any captured variables so partial progress is not lost.
-    return { nextStepId: input.currentStep.id, variables, selection };
+    return { nextStepId: input.currentStep.id, variables, ...answered, selection };
   }
 }

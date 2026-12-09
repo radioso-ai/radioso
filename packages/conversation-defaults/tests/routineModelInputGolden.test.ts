@@ -249,8 +249,10 @@ const selectorCases: Array<{
   routine: Routine;
   variables: Record<string, unknown>;
   skillResult?: RoutineSkillResult;
+  openingMessage?: boolean;
 }> = [
   { name: "date slots, one already held", routine: datesRoutine, variables: { arrival: "2026-10-30" } },
+  { name: "the message that started the routine", routine: datesRoutine, variables: {}, openingMessage: true },
   { name: "date slots, with another step's dates held", routine: travelRoutine, variables: { course_start: "2026-10-30", course_end: "2026-11-01" } },
   { name: "slots without a date slot, none held", routine: contactRoutine, variables: {} },
   { name: "a skill step without slots", routine: lookupRoutine, variables: {}, skillResult },
@@ -267,7 +269,7 @@ describe("routine model input", () => {
     expect(requests[0]).toMatchSnapshot();
   });
 
-  it.each(selectorCases)("selects with $name", async ({ routine, variables, skillResult: result }) => {
+  it.each(selectorCases)("selects with $name", async ({ routine, variables, skillResult: result, openingMessage }) => {
     const { gateway, requests } = recordingGateway('{"variables": {}, "claimsAuthority": false, "condition": null, "offTopic": false}');
     const selector = new RoutineNextStepSelector(gateway, { clock: () => new Date("2026-10-29T08:00:00Z") });
     const currentStep = routine.steps[0];
@@ -279,6 +281,7 @@ describe("routine model input", () => {
       transitions: routine.transitions.filter((transition) => transition.from === currentStep.id),
       turn,
       ...(result ? { skillResult: result } : {}),
+      ...(openingMessage ? { openingMessage } : {}),
     });
 
     expect(requests).toHaveLength(1);

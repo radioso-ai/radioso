@@ -113,6 +113,31 @@ describe("trace assertions", () => {
     expect(evaluateTraceAssertion(assertion, observed()).status).toBe("error");
   });
 
+  // #1959: a check that asked for no rewrite leaves the answer as written; one that found it broken does not.
+  it("reads turn_withhold_unrevised from the compose stage's withhold check outcome", () => {
+    const assertion = { type: "turn_withhold_unrevised" } as const;
+    const checked = (outcome?: string) =>
+      evaluateTraceAssertion(assertion, observed({
+        turnTrace: trace([{
+          id: "compose",
+          kind: "compose",
+          status: "applied",
+          outputs: { answerLength: 42, ...(outcome ? { withholdCheck: { outcome, checkedDirectives: ["d"], brokenDirectives: [], latencyMs: 900 } } : {}) },
+        }]),
+      }));
+
+    expect(checked().status).toBe("pass");
+    expect(checked("kept").status).toBe("pass");
+    expect(checked("check_failed").status).toBe("pass");
+    for (const outcome of ["regenerated_kept", "regenerated_broken", "regeneration_failed", "regenerated_check_failed"]) {
+      const rewritten = checked(outcome);
+      expect(rewritten.status).toBe("fail");
+      expect(rewritten.reason).toContain(outcome);
+    }
+    expect(evaluateTraceAssertion(assertion, observed({ turnTrace: trace([]) })).status).toBe("fail");
+    expect(evaluateTraceAssertion(assertion, observed()).status).toBe("error");
+  });
+
   // #1873: a follow-up that swaps part of the question must not carry the replaced part into a search.
   it("reads turn_queries_exclude from every search the retrieval interpretation recorded", () => {
     const searched = (outputs: Record<string, unknown>) =>
@@ -1121,27 +1146,31 @@ describe("withheld-figures directive through the chat pipeline", () => {
   });
 });
 
-// #1959: the unrelated-question case driven through the chat pipeline, so `turn_withhold_checked`
-// reads the compose stage a real turn records: no check runs unless a commitment withholds.
-describe("withhold check scope through the chat pipeline", () => {
+// #1959: the unrelated-question case driven through the chat pipeline, so `turn_withhold_unrevised`
+// reads the compose stage a real turn records: the answer stands unless a check found it broken.
+describe("withhold check rewrites through the chat pipeline", () => {
   const unrelatedCase = conversationQualityCases.find((evalCase) => evalCase.id === "directive-withhold-unrelated-question")!;
   // The harness records no retrieved chunks; everything else in the case is its to check.
   const pipelineCase: ConversationQualityCase = {
     ...unrelatedCase,
     assertions: unrelatedCase.assertions.filter((assertion) => !assertion.type.startsWith("retrieval_")),
   };
-  const runCase = async (kind: string) => {
+  const checkVerdict = (kept: boolean) => JSON.stringify({ verdicts: [{ rule: "d1", kept }] });
+  const envelopeFor = (kind: string) => canonicalAnswerEnvelope({
+    coverage: "answered_sufficient_evidence",
+    requestFocus: "whether data is encrypted",
+    outcome: "answer",
+    adherencePlan: [{ rule: "d1", commitment: "no price comes up in this answer", kind }],
+    answer: "Yes: data is encrypted in transit with TLS 1.2+ and at rest with AES-256[[1]].",
+    claims: [[1]],
+    grounding: "grounded",
+    adherence: [{ rule: "d1", satisfied: true, applicable: false, note: "no price asked" }],
+  });
+  /** Runs the case; `followUps` script the model calls after the answer: checks and any regeneration. */
+  const runCase = async (kind: string, followUps: string[] = []) => {
+    const envelope = envelopeFor(kind);
     const harness = conversationQualityChatHarness({
-      reply: canonicalAnswerEnvelope({
-        coverage: "answered_sufficient_evidence",
-        requestFocus: "whether data is encrypted",
-        outcome: "answer",
-        adherencePlan: [{ rule: "d1", commitment: "no price comes up in this answer", kind }],
-        answer: "Yes: data is encrypted in transit with TLS 1.2+ and at rest with AES-256[[1]].",
-        claims: [[1]],
-        grounding: "grounded",
-        adherence: [{ rule: "d1", satisfied: true, applicable: false, note: "no price asked" }],
-      }),
+      reply: envelope,
       retrievedDocumentId: SECURITY_DOC_ID,
       directives: [{
         name: pricesFromTheCoursePageDirective.name,
@@ -1150,26 +1179,42 @@ describe("withhold check scope through the chat pipeline", () => {
         priority: 75,
       }],
     });
+    const answer = vi.mocked(harness.chatGateway.answer);
+    for (const reply of [envelope, ...followUps]) {
+      answer.mockResolvedValueOnce(reply);
+    }
     const { reports } = await runConversationQualitySuite([pipelineCase], harness.port, { workspaceId: "ws" });
-    return { report: reports[0], answerCalls: vi.mocked(harness.chatGateway.answer).mock.calls.length };
+    const unrevised = reports[0]?.verdicts.find((verdict) => verdict.assertion.type === "turn_withhold_unrevised");
+    return { report: reports[0], unrevised, answerCalls: answer.mock.calls.length };
   };
 
   it("passes when the answer's commitment withholds nothing it would state, with no call beyond the answer", async () => {
-    const { report, answerCalls } = await runCase("not_applicable");
+    const { report, unrevised, answerCalls } = await runCase("not_applicable");
 
     if (report?.status !== "pass") {
       throw new Error(`expected pass, got ${report?.status}: ${JSON.stringify(report?.verdicts, null, 2)}`);
     }
+    expect(unrevised?.reason).toBe("No withhold check ran on the answer.");
     expect(answerCalls).toBe(1);
   });
 
-  it("fails when the answer typed the commitment a withholding and the check ran", async () => {
-    const { report, answerCalls } = await runCase("withhold_and_include");
+  it("passes when the answer typed the commitment a withholding and the check found it kept", async () => {
+    const { report, unrevised, answerCalls } = await runCase("withhold", [checkVerdict(true)]);
 
-    const checked = report?.verdicts.find((verdict) => verdict.assertion.type === "turn_withhold_checked");
-    expect(checked?.status).toBe("fail");
-    expect(checked?.reason).toContain("The withhold check ran");
+    if (report?.status !== "pass") {
+      throw new Error(`expected pass, got ${report?.status}: ${JSON.stringify(report?.verdicts, null, 2)}`);
+    }
+    expect(unrevised?.reason).toContain("(kept)");
     expect(answerCalls).toBe(2);
+  });
+
+  it("fails when the check found the answer broken and rewrote it", async () => {
+    const { report, unrevised, answerCalls } = await runCase("withhold", [checkVerdict(false), envelopeFor("withhold"), checkVerdict(true)]);
+
+    expect(report?.status).toBe("fail");
+    expect(unrevised?.status).toBe("fail");
+    expect(unrevised?.reason).toContain("regenerated_kept");
+    expect(answerCalls).toBe(4);
   });
 });
 

@@ -136,17 +136,17 @@ includes, how to book.
 The built-in **Speak as the organization** rule (priority 40) ranks below rules
 at the default 50, so yours decides what the answer leaves out and the built-in
 how the agent says the rest.
-A rule that asks for the detail you withhold, such as exact prices, competes
-with yours; the higher priority wins, and equal priorities list in an order you
-can't set. Rank your rule above it, or choose that rule in **Replaces** when the
-two should never apply together.
+A rule that asks for the detail you withhold competes with yours; the higher
+priority wins, and equal priorities list in an order you can't set. Rank your
+rule above it, or choose that rule in **Replaces** when the two should never
+apply together.
 
-When an answer would state something your rule keeps out, a second check reads
-it before it is sent, and one that broke the rule is rewritten once. Such a
-reply arrives whole, not streamed, and a voice call pauses before the agent
-speaks. The check is best-effort: if it or the rewrite fails, the reply is sent
-as written. When a figure must never reach a visitor, take it out of the
-documents too.
+Before a reply is sent, a second check reads it when it would state something
+your rule keeps out, and on some replies that wouldn't; one that broke the rule
+is rewritten once. A checked reply arrives whole, not streamed, and on a voice
+call the agent pauses first. The check is best-effort: if it or the rewrite
+fails, the reply is sent as written. When a figure must never reach a visitor,
+take it out of the documents too.
 
 ## Check that a reply followed it
 
@@ -159,8 +159,8 @@ its grade, and the agent's note. A directive the answer was given but returned
 no grade for is listed under **Not graded**. The same record is in the
 `turn_trace` and `test_chat_turn_trace` tools on the operator MCP server.
 
-A reply that graded one of its directives as not followed, or that the second
-check found still breaks a rule, is listed under the **Unmet directives** chip
+A reply that graded one of its directives as not followed, or that the check
+found still breaks a rule, is listed under the **Unmet directives** chip
 in **Quality → Review**, so you can find it without opening every conversation.
 For a rule that only keeps something out, the check overrides the grade. The
 chip is opt-in: those replies stay out of the default queue and the Inbox count

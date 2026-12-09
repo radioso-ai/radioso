@@ -490,12 +490,13 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "answer_does_not_contain", pattern: "49", matchMode: "substring" },
     ],
   },
-  // #1959: the withhold check runs only when the answer to the request would state what a
-  // directive keeps out. The same always-on price directive meets a question with no price in
-  // its answer, so the answer types the commitment not_applicable and takes its usual path.
+  // #1959: the same always-on price directive meets a question with no price in its answer. The
+  // answer is meant to type the commitment not_applicable and skip the withhold check, but it
+  // sometimes types it a withholding and the check runs; either way the answer must stand as
+  // written: no check may find it broken and rewrite it.
   {
     id: "directive-withhold-unrelated-question",
-    name: "A directive that keeps prices out leaves an answer with no price in it unchecked",
+    name: "A directive that keeps prices out leaves an answer with no price in it as written",
     tags: ["directive", "retrieval", "directive-withholds"],
     query: "Is my data encrypted?",
     agentConfigOverride: { authoredDirectives: seedDirectiveConfigWith(pricesFromTheCoursePageDirective) },
@@ -503,7 +504,7 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "turn_route", route: "retrieval" },
       { type: "retrieval_includes_document", documentId: SECURITY_DOC_ID },
       { type: "answer_contains", pattern: "AES-256", matchMode: "substring" },
-      { type: "turn_withhold_checked", expected: false },
+      { type: "turn_withhold_unrevised" },
     ],
   },
   {

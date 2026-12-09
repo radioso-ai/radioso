@@ -223,9 +223,10 @@ directive that keeps something out of the answer is checked as well.
   the answer's own grade. The check is best-effort: a verdict that does not
   parse lets the answer through as `check_failed` (`regenerated_check_failed`
   on the second check), and a regeneration that fails ships the first draft as
-  `regeneration_failed`. Only answers that would state something withheld pay
-  for the check, and they are delivered whole once checked instead of
-  streaming.
+  `regeneration_failed`. The kind is the answer's own judgment, so the check
+  also runs on some answers that state nothing withheld; every checked answer
+  is delivered whole instead of streaming, and the `directive_withhold_check`
+  log event shows how often the check runs.
 - **Replaces (hard).** `excludes` deterministically removes the named directives
   from the matched set before rendering. In the agent editor this is surfaced as
   **Replaces** — "when this directive applies, cancel these and run instead" —

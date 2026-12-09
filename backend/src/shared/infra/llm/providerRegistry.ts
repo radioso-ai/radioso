@@ -524,12 +524,12 @@ export class LlmProviderRegistry {
     const apiKey = this.config.providerApiKeys?.[config.provider];
     if (!apiKey) {
       throw new ProviderConfigurationError(
-        `No API key configured for provider "${config.provider}". Add a workspace credential at Settings → Credentials, or set the matching environment variable and restart Radioso.`,
+        `No API key configured for provider "${config.provider}". Add a workspace credential at Settings → Providers, or set the matching environment variable and restart Radioso.`,
         {
           kind: "missing_api_key",
           provider: config.provider,
           capability: config.capability,
-          remediation: "Add a workspace credential at Settings → Credentials, or set the matching environment variable and restart Radioso.",
+          remediation: "Add a workspace credential at Settings → Providers, or set the matching environment variable and restart Radioso.",
         },
       );
     }

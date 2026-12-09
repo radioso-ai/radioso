@@ -223,7 +223,7 @@ export class WorkspaceProviderCredentialsService {
           kind: "credential_unreadable",
           provider,
           setting: KEY_NAME,
-          remediation: `Set ${KEY_NAME} on the backend and restart Radioso, or remove the workspace credential at Settings → Credentials and re-enter it.`,
+          remediation: `Set ${KEY_NAME} on the backend and restart Radioso, or remove the workspace credential at Settings → Providers and re-enter it.`,
         },
       );
     }
@@ -237,7 +237,7 @@ export class WorkspaceProviderCredentialsService {
           kind: "credential_unreadable",
           provider,
           setting: KEY_NAME,
-          remediation: `Re-enter the API key at Settings → Credentials, or add the key ${KEY_NAME} replaced to ${PREVIOUS_KEYS_NAME}.`,
+          remediation: `Re-enter the API key at Settings → Providers, or add the key ${KEY_NAME} replaced to ${PREVIOUS_KEYS_NAME}.`,
         },
       );
     }

@@ -35,7 +35,7 @@ const forDeploymentChatModel = (error: ProviderConfigurationError): ProviderConf
       kind,
       provider,
       ...(capability ? { capability } : {}),
-      remediation: `Add a workspace credential for "${provider}" at Settings → Credentials, or set the deployment's key for "${provider}" and restart Radioso.`,
+      remediation: `Add a workspace credential for "${provider}" at Settings → Providers, or set the deployment's key for "${provider}" and restart Radioso.`,
     },
   );
 };

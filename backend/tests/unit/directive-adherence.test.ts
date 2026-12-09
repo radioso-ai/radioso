@@ -7,6 +7,8 @@ import {
   unmetDirectiveNames,
   type DirectiveAdherenceTally,
 } from "../../src/shared/domain/directiveAdherence.js";
+import type { DirectiveWithholdCheck, WithholdCommitment } from "../../src/shared/domain/directiveWithholdReview.js";
+import type { AnswerReviewInference } from "../../src/shared/domain/answerSideChannel.js";
 import { buildGroundedAnswerResponseFormat } from "../../src/modules/chat/services/groundedAnswerEnvelope.js";
 import type { SteeringRule } from "@radioso/conversation-contract";
 
@@ -47,8 +49,13 @@ describe("createDirectiveAdherenceProbe", () => {
         type: "array",
         items: {
           additionalProperties: false,
-          required: ["rule", "commitment"],
-          properties: { rule: { type: "string" }, commitment: { type: "string" } },
+          required: ["rule", "commitment", "kind"],
+          properties: {
+            rule: { type: "string" },
+            commitment: { type: "string" },
+            // The typed kind the post-answer withhold check keys on (#1959).
+            kind: { type: "string", enum: ["include", "withhold", "withhold_and_include", "style", "not_applicable"] },
+          },
         },
       },
     });
@@ -295,6 +302,89 @@ describe("createDirectiveAdherenceSideChannel", () => {
   });
 });
 
+describe("the side channel's withhold review (#1959)", () => {
+  const inference: AnswerReviewInference = { complete: async () => "unused" };
+  const recordingCheck = () => {
+    const asked: WithholdCommitment[][] = [];
+    const check: DirectiveWithholdCheck = {
+      async verdicts(input) {
+        asked.push([...input.commitments]);
+        return { kind: "verdicts", brokenRuleIds: [] };
+      },
+      revisionInstruction: () => "revise",
+    };
+    return { check, asked };
+  };
+  const rules = [
+    rule("d1", "prices-from-the-course-page"),
+    rule("d2", "concise-readable-formatting"),
+    rule("d3", "inline-supported-links"),
+    rule("d4", "no-staff-names"),
+  ];
+  // As composition wires it: the application's own directives are never checked.
+  const withholdFor = (check: DirectiveWithholdCheck) => ({
+    withhold: { check, applicationDirectiveNames: ["concise-readable-formatting", "inline-supported-links"] },
+  });
+
+  it("offers no review without a withhold check wired in", () => {
+    expect(createDirectiveAdherenceSideChannel(rules).reviewFor).toBeUndefined();
+  });
+
+  it("asks for no review when no rendered rule's commitment withholds anything", () => {
+    const { check, asked } = recordingCheck();
+    const channel = createDirectiveAdherenceSideChannel(rules, withholdFor(check));
+
+    expect(channel.reviewFor?.({
+      adherencePlan: [
+        { rule: "d1", commitment: "the question asks for no figure", kind: "not_applicable" },
+        { rule: "d2", commitment: "two short paragraphs", kind: "style" },
+      ],
+    }, inference)).toBeNull();
+    // A withhold commitment for a rule that was never rendered, or one with no kind, is not a plan the answer made.
+    expect(channel.reviewFor?.({
+      adherencePlan: [
+        { rule: "d9", commitment: "leave the price out", kind: "withhold" },
+        { rule: "d1", commitment: "leave the price out" },
+      ],
+    }, inference)).toBeNull();
+    expect(channel.reviewFor?.(undefined, inference)).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
+  it("never reviews for an application directive, whatever kind the answer gave its commitment", () => {
+    const { check, asked } = recordingCheck();
+    const channel = createDirectiveAdherenceSideChannel(rules, withholdFor(check));
+
+    expect(channel.reviewFor?.({
+      adherencePlan: [
+        { rule: "d2", commitment: "no tables", kind: "withhold" },
+        { rule: "d3", commitment: "no bare URL, no trailing link list", kind: "withhold_and_include" },
+      ],
+    }, inference)).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
+  it("reviews against exactly the agent's own withhold commitments, by directive name and kind", async () => {
+    const { check, asked } = recordingCheck();
+    const channel = createDirectiveAdherenceSideChannel(rules, withholdFor(check));
+
+    const review = channel.reviewFor?.({
+      adherencePlan: [
+        { rule: "[d1]", commitment: "Leave the price out; point to the course page", kind: "withhold_and_include" },
+        { rule: "d2", commitment: "two short paragraphs", kind: "style" },
+        { rule: "d3", commitment: "no bare URL", kind: "withhold" },
+        { rule: "d4", commitment: "Name no staff member", kind: "withhold" },
+      ],
+    }, inference);
+    await review?.check("See the course page for current prices.");
+
+    expect(asked).toEqual([[
+      { ruleId: "d1", directive: "prices-from-the-course-page", commitment: "Leave the price out; point to the course page", withholdsOnly: false },
+      { ruleId: "d4", directive: "no-staff-names", commitment: "Name no staff member", withholdsOnly: true },
+    ]]);
+  });
+});
+
 describe("unmetDirectiveNames", () => {
   it("names each directive graded applicable and unsatisfied once, never a not-applicable one", () => {
     expect(unmetDirectiveNames([
@@ -304,6 +394,24 @@ describe("unmetDirectiveNames", () => {
       { directive: "prices-from-the-course-page", ruleId: "d4", satisfied: false, applicable: true, note: "again" },
     ])).toEqual(["prices-from-the-course-page"]);
     expect(unmetDirectiveNames([])).toEqual([]);
+  });
+
+  it("adds the directives a withhold check found the shipped answer breaks, each once", () => {
+    expect(unmetDirectiveNames(
+      [{ directive: "be-brief", ruleId: "d3", satisfied: false, applicable: true, note: "long" }],
+      { brokenDirectives: ["prices-from-the-course-page", "be-brief"], keptDirectives: [] },
+    )).toEqual(["be-brief", "prices-from-the-course-page"]);
+  });
+
+  it("lets the check's kept verdict on a directive that only withholds stand over the answer's own grade", () => {
+    const graded = [
+      { directive: "no-staff-names", ruleId: "d1", satisfied: false, applicable: true, note: "unsure" },
+      { directive: "prices-from-the-course-page", ruleId: "d2", satisfied: false, applicable: true, note: "no reception" },
+    ];
+
+    // The price rule also asks for something the check never reads, so its own grade stands.
+    expect(unmetDirectiveNames(graded, { brokenDirectives: [], keptDirectives: ["no-staff-names"] }))
+      .toEqual(["prices-from-the-course-page"]);
   });
 });
 
@@ -319,5 +427,17 @@ describe("directiveAdherenceMetadataOf", () => {
     expect(directiveAdherenceMetadataOf({ directiveAdherence })).toEqual({ directiveAdherence });
     expect(directiveAdherenceMetadataOf({ skillName: "retrieval.answer" })).toEqual({});
     expect(directiveAdherenceMetadataOf(undefined)).toEqual({});
+  });
+
+  it("carries the withhold check's summary beside the grades", () => {
+    const withholdCheck = {
+      outcome: "regenerated_broken",
+      checkedDirectives: ["prices-from-the-course-page"],
+      brokenDirectives: ["prices-from-the-course-page"],
+      keptDirectives: [],
+      latencyMs: 812,
+    };
+
+    expect(directiveAdherenceMetadataOf({ withholdCheck, skillName: "retrieval.answer" })).toEqual({ withholdCheck });
   });
 });

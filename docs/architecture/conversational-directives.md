@@ -1,7 +1,7 @@
 ---
 title: "Conversational Directives"
 description: "Rules that shape how the assistant behaves per turn by matching conditions, injecting steering instructions, and optionally routing to a skill."
-last_updated: 2026-12-03
+last_updated: 2026-12-09
 ---
 
 # Conversational Directives
@@ -190,7 +190,8 @@ sources.
 
 ## Priority and precedence
 
-A directive resolves against the others two ways, one soft and one hard.
+A directive resolves against the others two ways, one soft and one hard, and a
+directive that keeps something out of the answer is checked as well.
 
 - **Priority (soft).** An author may set a priority (0–100); leaving it unset
   defaults to 50. The matched rules are rendered in priority order, and the
@@ -207,8 +208,25 @@ A directive resolves against the others two ways, one soft and one hard.
   authored directive at the default priority or above lists ahead of it, and
   steering gives that directive any conflict between them. One ranked below 40
   still lists after it.
-  Whether the answer keeps a withholding is still the model's best-effort
-  judgment.
+- **Withhold check (verified).** The answer types each commitment in its
+  `adherencePlan` as `include`, `withhold`, `withhold_and_include`, `style`, or
+  `not_applicable`. A withhold kind means the answer to this request would state
+  something the rule keeps out. When one of the agent's own directives types
+  one, a second call on the turn's chat model reads the finished answer against
+  only those commitments and returns a `kept` verdict for each
+  (`backend/src/modules/directives/withholdCommitmentCheck.ts`). Application
+  directives never trigger the check. A broken commitment regenerates the
+  answer once with that commitment named; the regeneration keeps the first
+  draft's coverage and outcome, and ships. A shipped answer the check found
+  breaking a commitment counts against the directive in Quality's unmet
+  directives, and a `kept` verdict on a pure `withhold` commitment stands over
+  the answer's own grade. The check is best-effort: a verdict that does not
+  parse lets the answer through as `check_failed` (`regenerated_check_failed`
+  on the second check), and a regeneration that fails ships the first draft as
+  `regeneration_failed`. The kind is the answer's own judgment, so the check
+  also runs on some answers that state nothing withheld; every checked answer
+  is delivered whole instead of streaming, and the `directive_withhold_check`
+  log event shows how often the check runs.
 - **Replaces (hard).** `excludes` deterministically removes the named directives
   from the matched set before rendering. In the agent editor this is surfaced as
   **Replaces** — "when this directive applies, cancel these and run instead" —

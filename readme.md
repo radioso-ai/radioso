@@ -48,7 +48,7 @@ Every surface hands its turn to the same engine, and every turn records which di
 
 **Fastest path.** Create a workspace at [app.radioso.ai](https://app.radioso.ai). Radioso Cloud is this platform hosted in the EU, with every product feature you see below and your own model keys.
 
-**Run it yourself.** You need Node.js 24+ and Docker Desktop. On Windows, configure Docker Desktop to use Linux containers. A provider API key (OpenAI, Gemini, or Anthropic) can wait — enter it when the bootstrap prompts, or add it later in the app under **Settings → Credentials**.
+**Run it yourself.** You need Node.js 24+ and Docker Desktop. On Windows, configure Docker Desktop to use Linux containers. A provider API key (OpenAI, Gemini, or Anthropic) can wait — enter it when the bootstrap prompts, or add it later in the app under **Settings → Providers**.
 
 macOS or Linux:
 
@@ -68,7 +68,7 @@ The bootstrap generates secrets and starts the full stack. OpenAI, OpenAI-compat
 |---|---|
 | App | http://localhost:3000 |
 | API | http://localhost:8080 |
-| Embed test harness | http://127.0.0.1:4321 |
+| Embed test harness | http://127.0.0.1:4321 (start it with `node scripts/serve-embed-test-site.mjs`) |
 
 Then, five minutes and three steps:
 

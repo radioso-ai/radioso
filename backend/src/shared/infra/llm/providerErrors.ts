@@ -197,7 +197,7 @@ export const isProviderCredentialError = (error: unknown): error is ProviderErro
 };
 
 const getProviderCredentialErrorMessage = () =>
-  "The AI provider rejected the credentials. Replace the workspace API key at Settings → Credentials, or update the matching environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, or OPENAI_COMPATIBLE_API_KEY) and restart Radioso.";
+  "The AI provider rejected the credentials. Replace the workspace API key at Settings → Providers, or update the matching environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, or OPENAI_COMPATIBLE_API_KEY) and restart Radioso.";
 
 export const normalizeProviderCredentialError = (error: unknown) => {
   if (!isProviderCredentialError(error)) {

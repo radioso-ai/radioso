@@ -18,6 +18,8 @@ export interface RenderableTurn {
      * returned no adherence grade for (#1575).
      */
     ungradedDirectives?: string[];
+    /** How the independent check of the answer's withhold commitments came out (#1959). */
+    withholdCheck?: DirectiveWithholdCheckSummary;
   };
   /**
    * Set when a coverage verdict sink yielded this turn before any answer text
@@ -57,4 +59,41 @@ export interface DirectiveAdherenceEntry {
   applicable: boolean;
   /** Short operator-facing rationale; never source-document content. */
   note: string;
+}
+
+/**
+ * How the independent post-answer check of a grounded answer's withhold commitments came out
+ * (#1959):
+ * - `kept`: the answer kept them;
+ * - `regenerated_kept`: it broke one, and its one regeneration kept them all;
+ * - `regenerated_broken`: the shipped regeneration still breaks one;
+ * - `regeneration_failed`: it broke one, the regeneration failed or came back empty, and the
+ *   first answer shipped;
+ * - `check_failed`: the first check returned no usable verdict, and the answer shipped as written;
+ * - `regenerated_check_failed`: the check of the regeneration returned no usable verdict, and
+ *   the regeneration shipped.
+ */
+export type DirectiveWithholdCheckOutcome =
+  | "kept"
+  | "regenerated_kept"
+  | "regenerated_broken"
+  | "regeneration_failed"
+  | "check_failed"
+  | "regenerated_check_failed";
+
+/** What the withhold check of one shipped answer found; directive names and counts only. */
+export interface DirectiveWithholdCheckSummary {
+  outcome: DirectiveWithholdCheckOutcome;
+  /** The directives whose withhold commitment was checked, each named once. */
+  checkedDirectives: string[];
+  /** The directives whose withhold commitment a check found the shipped answer breaks. */
+  brokenDirectives: string[];
+  /**
+   * The directives that only withhold, whose commitment a check found the shipped answer keeps.
+   * That verdict stands over the answer's own grade of them; a directive that also asks for
+   * something is never listed.
+   */
+  keptDirectives: string[];
+  /** Time spent on the check calls and any regeneration, in milliseconds. */
+  latencyMs: number;
 }

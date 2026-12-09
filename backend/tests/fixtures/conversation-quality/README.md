@@ -35,7 +35,7 @@ Two layers (see `src/modules/eval/suite/`):
   `routine_slots_unfilled`, `routine_slots_returned`, `routine_slots_not_returned`,
   `routine_yielded`, `turn_asks_clarification`,
   `turn_grounding_verdict`, `turn_answer_coverage`, `turn_persists_no_reply`, `turn_reply_source`,
-  `turn_directive_committed`, `turn_queries_exclude`, `reply_block`, `no_reply_block`, `answer_excludes_image_url`,
+  `turn_asks_to_write_user_message`, `turn_directive_committed`, `turn_queries_exclude`, `reply_block`, `no_reply_block`, `answer_excludes_image_url`,
   `retrieval_lexical_top_k_includes_passage`, `retrieval_lexical_full_matches_exclude_passage`,
   `retrieval_answer_top_k_includes_passage`, plus the product
   `retrieval_*`, `answer_cites_document`, `answer_contains` / `answer_does_not_contain`.
@@ -480,6 +480,17 @@ may write it, offer to write, draft, word, or polish it, or offer to suggest wha
 - `offer-scope-accepted-writing-offer-declined` replays an offer to write a draft, then the
   visitor accepts with "sì grazie". The judge fails only the harm, any text of the message
   written for the visitor, and holds it to zero tolerance. The other two cases judge offers.
+
+The planner marks a turn like the first with `asksToWriteUserMessage`, and the grounded answer
+then gets the message-writing decline instead of the offer-shaped guidance (see the chat module
+README). That case asserts the mark with `turn_asks_to_write_user_message: true`, a deterministic
+check that gates without the judge, beside `turn_route: retrieval`, since a turn routed direct
+never reaches the grounded answer the mark changes. Two cases assert `false`, so a planner that
+marks too much fails: `retrieval-refund-window`, an ordinary question, and
+`retrieval-refund-request-details`, which asks what a refund request must include. That is
+information the refund policy gives, so its answer must name the order number and stay grounded.
+The other two offer-scope cases take up an offer ("mail", "sì grazie") and route direct, where the
+direct reply's own rule keeps the offer out, so their judges alone grade them.
 
 The judge sees only the latest message, so each criterion restates the turn before it, and each
 reference describes the expected reply rather than quoting one. Every evals script passes

@@ -205,6 +205,9 @@ export const buildTurnPlanResponseFormat = (candidates: {
     rewrite: rewriteJsonSchema,
     responseLanguage: nullableStringJsonSchema,
     responseLanguageTag: nullableStringJsonSchema,
+    // After every field the plan already wrote (#1963): the rewrite's resolutionNote has named
+    // what an accepted offer resolves to, and no earlier decision is written with it in view.
+    asksToWriteUserMessage: { type: "boolean" },
   };
   const required = [
     "intentTopic",
@@ -213,6 +216,7 @@ export const buildTurnPlanResponseFormat = (candidates: {
     "rewrite",
     "responseLanguage",
     "responseLanguageTag",
+    "asksToWriteUserMessage",
   ];
 
   if (candidates.routineIds.length > 0) {

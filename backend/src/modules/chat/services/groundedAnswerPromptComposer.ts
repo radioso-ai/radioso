@@ -31,7 +31,23 @@ interface GroundedAnswerSystemPromptInput {
   presentHeadOffered?: boolean;
   /** The visitor's message carries photos, so the prompt says how to answer about one. */
   photosAttached?: boolean;
+  /**
+   * The planner's verdict that the turn asks the agent to write the visitor's own message (#1963).
+   * Unless a routine shapes the reply, the answer renders the message-writing decline in place of
+   * the coverage response guidance and the envelope's decline examples, and offers no follow-up
+   * questions or other senses of the request.
+   */
+  asksToWriteUserMessage?: boolean;
 }
+
+/**
+ * A routine shapes this reply: a step's instruction is among its steering, or the answer leads
+ * back to the step a parked routine waits on. The routine governs that reply, and a contact
+ * routine asks for the very message the visitor wants passed on, so the message-writing decline
+ * stays out of it (#1963).
+ */
+const routineShapesReply = (turn: GroundedAnswerSystemPromptInput): boolean =>
+  turn.pendingRoutineStep !== undefined || (turn.steering ?? []).some((rule) => rule.source === "routine");
 
 /**
  * Role-separated prompt parts for one grounded-answer generation. The composer
@@ -76,24 +92,43 @@ const formatOfferAlternatives = (
 export const attestableSteering = (steering: SteeringRule[] = []): SteeringRule[] =>
   steeringForSurface(steering, GENERATION_SURFACE.ANSWER);
 
+/**
+ * The blocks after the base prompt that read the same on every grounded turn of an agent. The
+ * model commits its own coverage verdict as the envelope's head rather than receiving one
+ * (#1260), so the head renders on every grounded call. A turn that asks the agent to write the
+ * visitor's own message (#1963) swaps the offer-shaped blocks for the message-writing decline:
+ * no response guidance that explains a limitation, no decline examples that bridge to other help.
+ */
+const standingBlocks = (declinesMessageWriting: boolean): string[] => declinesMessageWriting
+  ? [
+      renderPromptTemplate("chat/answer-coverage-head.md", {}),
+      renderPromptTemplate("chat/answer-envelope.md", { decline_examples: "" }),
+      renderPromptTemplate("chat/message-writing-decline.md", {}),
+    ]
+  : [
+      renderPromptTemplate("chat/answer-coverage-head.md", {}),
+      renderPromptTemplate("chat/answer-coverage-response-guidance.md", {}),
+      renderPromptTemplate("chat/answer-envelope.md", {
+        decline_examples: `\n\n${renderPromptTemplate("chat/answer-envelope-decline-examples.md", {})}`,
+      }),
+    ];
+
 export const composeGroundedAnswerSystemPrompt = (
-  input: GroundedAnswerSystemPromptInput,
+  turn: GroundedAnswerSystemPromptInput,
 ): GroundedAnswerPromptResult => {
+  const declinesMessageWriting = turn.asksToWriteUserMessage === true && !routineShapesReply(turn);
+  // A message-writing decline offers nothing in its place, so no other sense of the request either.
+  const input = declinesMessageWriting ? { ...turn, retrievalSenseOfferAlternatives: undefined } : turn;
   const suggestionsExpected =
+    !declinesMessageWriting &&
     input.suggestedQuestionsEnabled &&
     input.suggestedQuestionsCount > 0 &&
     input.hasRetrievedContexts;
 
   const base = input.baseSystemPrompt ?? "";
   // Standing blocks first: they read the same on every turn of this agent, so they
-  // form the reusable prefix. The model commits its own coverage verdict as the
-  // envelope's head rather than receiving one (#1260), so both coverage blocks
-  // render on every grounded call.
-  const standing = [
-    renderPromptTemplate("chat/answer-coverage-head.md", {}),
-    renderPromptTemplate("chat/answer-coverage-response-guidance.md", {}),
-    renderPromptTemplate("chat/answer-envelope.md", {}),
-  ].reduce(joinBlocks, base);
+  // form the reusable prefix.
+  const standing = standingBlocks(declinesMessageWriting).reduce(joinBlocks, base);
 
   // Turn-specific blocks follow. A photo turn's rules come first, nearest the standing
   // blocks they extend and outside the reusable prefix, so every other turn's prompt is

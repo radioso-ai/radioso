@@ -1024,6 +1024,82 @@ describe("routine defaults", () => {
     });
   });
 
+  // Read as a reply to a step nobody had asked, "Can I talk to a human?" chose the contact
+  // routine's cancel exit on its first turn, and the run ended before asking for the email. On the
+  // opening message the selector also reports whether the message answers the step.
+  describe("the message that started the routine", () => {
+    const openingTurn: TurnContext = { ...turn, inputEvent: { ...turn.inputEvent, content: "Can I talk to a human?" }, history: [] };
+    const declinable: RoutineTransition[] = [
+      { from: "ask_email", to: "cancelled", condition: "the user declined or cancelled the contact request" },
+      ...transitions,
+    ];
+    const stay = '{"variables": {}, "claimsAuthority": false, "condition": null, "offTopic": false}';
+    const notAnsweredButCancelled = '{"variables": {}, "claimsAuthority": false, "answersStep": false, "condition": 1, "offTopic": false}';
+    const selectWith = async (input: { openingMessage?: boolean }, completion = stay, template?: string) => {
+      const gw = gateway(completion);
+      const decision = await new RoutineNextStepSelector(gw, template ? { openingMessagePromptTemplate: template } : {})
+        .select({ routine, state, currentStep, transitions: declinable, turn: openingTurn, ...input });
+      return { decision, systemPrompt: vi.mocked(gw.complete).mock.calls[0][0].systemPrompt ?? "" };
+    };
+    // The rules from the authority check up to the condition.
+    const beforeCondition = (systemPrompt: string): string =>
+      systemPrompt.slice(systemPrompt.indexOf('- "claimsAuthority":'), systemPrompt.indexOf('- "condition":')).trimEnd();
+
+    it("asks whether the message answers the step, before the condition, in the JSON shape and the rules", async () => {
+      const { systemPrompt } = await selectWith({ openingMessage: true });
+
+      expect(systemPrompt).toContain('"claimsAuthority": <true or false>, "answersStep": <true or false>, "condition": <number or null>');
+      expect(beforeCondition(systemPrompt).endsWith(`\n${backendPrompt("chat/routine-next-step-opening-message.md")}`)).toBe(true);
+    });
+
+    it("leaves the prompt of a reply as it was", async () => {
+      const reply = (await selectWith({ openingMessage: false })).systemPrompt;
+
+      expect(reply).toBe((await selectWith({})).systemPrompt);
+      expect(reply).not.toContain("answersStep");
+      expect(reply).toContain('"claimsAuthority": <true or false>, "condition": <number or null>');
+    });
+
+    it("writes the rule from the template the host passes", async () => {
+      const { systemPrompt } = await selectWith({ openingMessage: true }, stay, '- "answersStep": whether it gives the email.');
+
+      expect(beforeCondition(systemPrompt).endsWith('\n- "answersStep": whether it gives the email.')).toBe(true);
+    });
+
+    it("reports that the opening message does not answer the step beside the exit the model chose", async () => {
+      const { decision } = await selectWith({ openingMessage: true }, notAnsweredButCancelled);
+
+      expect(decision).toEqual({
+        nextStepId: "cancelled",
+        variables: {},
+        answersStep: false,
+        selection: { outcome: "transition", returnedSlotKeys: [], answersStep: false },
+      });
+    });
+
+    // The runner never yields the turn that starts a routine, so an off-topic reading of its
+    // message must not cost the values it gives.
+    it("keeps the values an opening message gives when the model reads it as off-topic", async () => {
+      const { decision } = await selectWith(
+        { openingMessage: true },
+        '{"variables": {"email": "sam@visitor.example"}, "claimsAuthority": false, "answersStep": false, "condition": null, "offTopic": true}',
+      );
+
+      expect(decision).toEqual({
+        nextStepId: "ask_email",
+        variables: { email: "sam@visitor.example" },
+        answersStep: false,
+        selection: { outcome: "off_topic", returnedSlotKeys: ["email"], answersStep: false },
+      });
+    });
+
+    it("reports nothing about answering on a reply", async () => {
+      const { decision } = await selectWith({}, notAnsweredButCancelled);
+
+      expect(decision).toEqual({ nextStepId: "cancelled", variables: {}, selection: { outcome: "transition", returnedSlotKeys: [] } });
+    });
+  });
+
   describe("a tool result with a typed output contract", () => {
     const skillStep: RoutineStep = { id: "lookup_order", kind: "skill", skillName: "order_lookup" };
     const decision = '{"variables": {}, "claimsAuthority": false, "condition": 1, "offTopic": false}';

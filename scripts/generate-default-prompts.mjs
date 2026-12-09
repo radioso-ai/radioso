@@ -120,6 +120,10 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_NEXT_STEP_SLOT_FALLBACK_PROMPT",
   },
   {
+    source: "routine-next-step-opening-message.md",
+    exportName: "DEFAULT_ROUTINE_NEXT_STEP_OPENING_MESSAGE_PROMPT",
+  },
+  {
     source: "directive-match.md",
     exportName: "DEFAULT_DIRECTIVE_MATCH_SYSTEM_PROMPT",
   },

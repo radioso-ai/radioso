@@ -216,7 +216,8 @@ describe("grounded answer prompt contract", () => {
       "OPERATOR INSTRUCTIONS",
       loadPromptTemplate("chat/answer-coverage-head.md"),
       loadPromptTemplate("chat/answer-coverage-response-guidance.md"),
-      loadPromptTemplate("chat/answer-envelope.md"),
+      loadPromptTemplate("chat/answer-envelope.md").replace("{{decline_examples}}", ""),
+      loadPromptTemplate("chat/answer-envelope-decline-examples.md"),
     ].join("\n\n");
     expect(result.reusableInputBoundary).toEqual({
       stableSystemPrefix,

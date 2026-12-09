@@ -86,10 +86,12 @@ const summarizeFraming = (
   if (!framing) {
     return undefined;
   }
+  // A host's boolean classification carries no conversation text, so each one is kept by name.
+  const classifications = Object.fromEntries(
+    Object.entries(framing).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"),
+  );
   return {
-    ...(typeof framing.isIdentityQuestion === "boolean"
-      ? { isIdentityQuestion: framing.isIdentityQuestion }
-      : {}),
+    ...classifications,
     ...(typeof framing.intentTopic === "string" ? { hasIntentTopic: framing.intentTopic.length > 0 } : {}),
     ...(typeof framing.inScopeRequest === "string" ? { hasInScopeRequest: framing.inScopeRequest.length > 0 } : {}),
     ...(typeof framing.outsideScopeRequest === "string"

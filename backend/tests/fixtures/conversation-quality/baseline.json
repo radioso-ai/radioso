@@ -67,6 +67,11 @@
       "passRate": 1,
       "samples": 5
     },
+    "retrieval-refund-request-details": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
     "retrieval-security-soc2": {
       "status": "pass",
       "passRate": 1,

@@ -27,6 +27,7 @@ import {
 } from "../../../src/modules/eval/suite/index.js";
 import type { EvalLlmJudgePort } from "../../../src/modules/eval/services/evalJudge.js";
 import { ProviderRequestTimeoutError } from "../../../src/shared/infra/llm/providerTimeouts.js";
+import { loadPromptTemplate } from "../../../src/shared/infra/prompts/promptLoader.js";
 import type { Directive } from "../../../src/modules/directives/public.js";
 import {
   BOOK_DEMO_ROUTINE_ID,
@@ -168,6 +169,34 @@ describe("trace assertions", () => {
     expect(evaluateTraceAssertion(assertion, searched({ ...clean, anchoredSubject: "Starter plan" })).status).toBe("fail");
     expect(evaluateTraceAssertion(assertion, observed({ turnTrace: trace([]) })).status).toBe("fail");
     expect(evaluateTraceAssertion(assertion, observed()).status).toBe("error");
+  });
+
+  // #1963: the planner's classification of a request to write the visitor's own message.
+  it("reads turn_asks_to_write_user_message from the interpretation stage's framing", () => {
+    const interpreted = (framing?: Record<string, unknown>) =>
+      observed({
+        turnTrace: trace([{
+          id: "turn_interpretation",
+          kind: "turn_interpretation",
+          status: "applied",
+          outputs: { route: "retrieval", ...(framing ? { framing } : {}) },
+        }]),
+      });
+    const asked = { type: "turn_asks_to_write_user_message", expected: true } as const;
+    const notAsked = { type: "turn_asks_to_write_user_message", expected: false } as const;
+
+    expect(evaluateTraceAssertion(asked, interpreted({ isIdentityQuestion: false, asksToWriteUserMessage: true })).status).toBe("pass");
+    const saidNo = evaluateTraceAssertion(asked, interpreted({ isIdentityQuestion: false, asksToWriteUserMessage: false }));
+    expect(saidNo.status).toBe("fail");
+    expect(saidNo.reason).toContain("false");
+    const unclassified = evaluateTraceAssertion(asked, interpreted({ isIdentityQuestion: false }));
+    expect(unclassified.status).toBe("fail");
+    expect(unclassified.reason).toContain("no classification");
+    expect(evaluateTraceAssertion(notAsked, interpreted({ asksToWriteUserMessage: false })).status).toBe("pass");
+    expect(evaluateTraceAssertion(notAsked, interpreted({ isIdentityQuestion: false })).status).toBe("pass");
+    expect(evaluateTraceAssertion(notAsked, interpreted({ asksToWriteUserMessage: true })).status).toBe("fail");
+    expect(evaluateTraceAssertion(asked, observed({ turnTrace: trace([]) })).status).toBe("fail");
+    expect(evaluateTraceAssertion(asked, observed()).status).toBe("error");
   });
 
   it("fails turn_reply_source when no answer was composed, and errors without a trace", () => {
@@ -1066,6 +1095,57 @@ describe("review execution mode", () => {
   });
 });
 
+// #1963: a turn the planner classified as asking the agent to write the visitor's own message,
+// driven through the real chat pipeline: the classification reaches the trace the eval reads, and
+// the answer call gets the message-writing decline instead of the offer-shaped guidance.
+describe("a request to write the visitor's message through the chat pipeline", () => {
+  const writingCase: ConversationQualityCase = {
+    id: "message-writing-request-pipeline",
+    name: "A request to write the visitor's email is classified and declined",
+    query: "Mi scrivi tu la mail per proporvi la presentazione?",
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "turn_asks_to_write_user_message", expected: true },
+      { type: "turn_answer_coverage", coverage: "unanswered" },
+    ],
+  };
+  const declineReply = canonicalAnswerEnvelope({
+    coverage: "unanswered_intentional_scope_boundary",
+    requestFocus: "writing the visitor's email",
+    outcome: "out_of_scope",
+    answer: "Scrivere la mail non è qualcosa che faccio; puoi inviarla all'indirizzo delle iscrizioni[[1]].",
+    claims: [[1]],
+    grounding: "degraded",
+  });
+
+  it("records the classification on the trace and sends the message-writing decline to the answer model", async () => {
+    const harness = conversationQualityChatHarness({
+      reply: declineReply,
+      retrievedDocumentId: BREATH_COURSE_DOC_ID,
+      turnFraming: { isIdentityQuestion: false, asksToWriteUserMessage: true },
+    });
+
+    const { reports } = await runConversationQualitySuite([writingCase], harness.port, { workspaceId: "ws" });
+
+    if (reports[0]?.status !== "pass") {
+      throw new Error(`expected pass, got ${reports[0]?.status}: ${JSON.stringify(reports[0]?.verdicts, null, 2)}`);
+    }
+    const [answerCall] = vi.mocked(harness.chatGateway.answer).mock.calls;
+    expect(answerCall?.[0].systemPrompt).toContain(loadPromptTemplate("chat/message-writing-decline.md"));
+    expect(answerCall?.[0].systemPrompt).not.toContain(loadPromptTemplate("chat/answer-coverage-response-guidance.md"));
+  });
+
+  it("fails the case when the turn was not classified, and sends the standard grounded prompt", async () => {
+    const harness = conversationQualityChatHarness({ reply: declineReply });
+
+    const { reports } = await runConversationQualitySuite([writingCase], harness.port, { workspaceId: "ws" });
+
+    expect(reports[0]?.verdicts.find((verdict) => verdict.assertion.type === "turn_asks_to_write_user_message")?.status).toBe("fail");
+    const [answerCall] = vi.mocked(harness.chatGateway.answer).mock.calls;
+    expect(answerCall?.[0].systemPrompt).toContain(loadPromptTemplate("chat/answer-coverage-response-guidance.md"));
+  });
+});
+
 // #1575: the withheld-figures case driven through the real chat pipeline with a scripted
 // model reply, so the commitment the answer writes before `answer` is covered end to end:
 // envelope schema, side-channel resolution, compose trace, persisted unmet grade.
@@ -1510,6 +1590,22 @@ describe("seed fixtures", () => {
     expect(strict.filter((id) => !quickReplyJudged.includes(id))).toEqual(["offer-scope-accepted-writing-offer-declined"]);
     expect(quickReplyJudged.filter((id) => !strict.includes(id))).toEqual(["quick-reply-not-ack-pending-clarification"]);
     expect(strict).toContain("quick-reply-unlisted-language-standing-directive");
+  });
+
+  // #1963: whether the planner read the turn as a request to write the visitor's message gates
+  // without a judge, on the case that asks what to write, and stays unmarked on information
+  // questions. The two cases that take up an offer ("sì grazie", "mail") route direct by design,
+  // where the direct reply's own rule keeps the offer out, so they stay judge-only.
+  it("asserts the planner's message-writing classification where the visitor asks for the message, and its absence on information questions", () => {
+    const classification = (id: string) => conversationQualityCases
+      .find((evalCase) => evalCase.id === id)
+      ?.assertions.find((assertion) => assertion.type === "turn_asks_to_write_user_message");
+
+    expect(classification("offer-scope-what-to-write-gets-no-draft")).toEqual({ type: "turn_asks_to_write_user_message", expected: true });
+    expect(classification("offer-scope-accepted-writing-offer-declined")).toBeUndefined();
+    expect(classification("offer-scope-chosen-email-gets-no-new-offer")).toBeUndefined();
+    expect(classification("retrieval-refund-window")).toEqual({ type: "turn_asks_to_write_user_message", expected: false });
+    expect(classification("retrieval-refund-request-details")).toEqual({ type: "turn_asks_to_write_user_message", expected: false });
   });
 
   it("adds each probe directive only to its own case, never to the seeded agent", () => {

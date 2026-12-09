@@ -1239,6 +1239,18 @@ imports from `services/`.
   product an agent is named after then routes to retrieval instead of reading as identity.
   The staged interpreter's output shape (`prompts/chat/turn-interpretation.md`) lists the
   same order.
+  After `responseLanguageTag` the plan carries `asksToWriteUserMessage` (#1963): whether the
+  latest message asks the agent to write, word, draft, or compose the visitor's own message to
+  the organization or its contacts, or to say what to put in it, or takes up an earlier offer
+  to. A question about what such a message must include is information, and a summary,
+  translation, or reformat of an answer is not the visitor's message, so both stay unmarked.
+  It moves neither route nor rewrite. `parseTurnPlan` reads it on its own, like
+  `responseLanguageTag`, so a missing or non-boolean value leaves the turn unclassified without
+  failing the plan; `normalizeTurnRouting` keeps it on `TurnRouting.framing` only as a boolean.
+  The engine's `turn_interpretation` stage records it by name, where the eval assertion
+  `turn_asks_to_write_user_message` reads it and the `chat.answer` audit event's `turnTrace`
+  keeps it per turn. The staged interpreter leaves it unset, and an unset value keeps the
+  standard grounded prompt.
   The request has three parts so providers can reuse its stable prefix
   (`docs/input-token-caching.md`): `prompts/chat/turn-planning.md` renders the
   planning rules plus the agent's rewrite guidance, page-read capability, and
@@ -1257,6 +1269,18 @@ imports from `services/`.
   (`groundedAnswerPromptComposer.ts`) follows the same rule: base instructions,
   coverage, and envelope blocks form its reusable prefix, and a photo turn's rules, turn steering,
   offers, follow-up rules, and the lead-back follow.
+  A retrieval turn whose framing carries `asksToWriteUserMessage` gets the message-writing
+  variant of those standing blocks: `prompts/chat/message-writing-decline.md` takes the place
+  of the coverage response guidance and of the envelope's Miss and Out-of-scope examples
+  (`answer-envelope-decline-examples.md`), whose limitation-plus-offer shape is the reply this
+  turn must not write, and the sense offer and suggestions are left out. The reply declines,
+  gives a contact path the conversation, the instructions, or a Result already gives, and
+  offers nothing in its place; its head commits `out_of_scope`, so it is presented as an
+  out-of-scope decline. `RetrievalAnswerComposer.composeGroundedAnswerPrompt` passes the
+  framing's verdict to the composer, which keeps the standard blocks whenever a routine shapes
+  the reply: a step's instruction among its steering (`source: "routine"`), or a lead-back to a
+  parked routine's pending step. A routine step's reply inherits the turn's session, and a
+  contact routine asks for the very message the visitor wants passed on.
   `chat_turn_planning_outcomes_total` records fast-path, fallback, and every typed
   gate/state/candidate/prompt bypass without forcing lazy prompt construction.
   A planner failure that says the provider or this instance is overloaded — a rate

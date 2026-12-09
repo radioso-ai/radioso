@@ -1534,7 +1534,7 @@ describe("quick reply", () => {
         expect(format.schema.properties ?? {}).not.toHaveProperty(field);
         expect(format.schema.required).not.toContain(field);
       }
-      expect(Object.keys(format.schema.properties ?? {}).at(-1)).toBe("responseLanguageTag");
+      expect(Object.keys(format.schema.properties ?? {}).at(-1)).toBe("asksToWriteUserMessage");
     });
 
     it("requires requestPresent, openQuestion, then a strict quickReply object as the last fields, after every derivation field", () => {
@@ -1581,7 +1581,7 @@ describe("quick reply", () => {
       expect(prompt.systemPrompt.split("\n")[0]).toBe(
         "Plan the assistant's next turn in a single pass. Produce independent decisions about how to route it, how to rewrite it for retrieval, and which language to answer in.",
       );
-      expect(prompt.systemPrompt).toMatch(/"responseLanguage":"string\|null","responseLanguageTag":"string\|null","directiveClassifications":\[\{"name":"string","matched":false,"confidence":0\.0\}\]\}/);
+      expect(prompt.systemPrompt).toMatch(/"responseLanguage":"string\|null","responseLanguageTag":"string\|null","asksToWriteUserMessage":false,"directiveClassifications":\[\{"name":"string","matched":false,"confidence":0\.0\}\]\}/);
       expect(prompt.systemPrompt).not.toMatch(/\n\n\n/);
     });
 

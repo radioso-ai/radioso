@@ -60,6 +60,12 @@ export type SuiteTraceAssertion =
    */
   | { type: "turn_reply_source"; source: "turn_planning" | "composer" }
   /**
+   * Whether the planner read the turn as asking the assistant to write the user's own message,
+   * from the interpretation stage's framing (#1963). `true` holds only on that verdict; `false`
+   * holds on a `false` verdict and on a turn nothing classified, since neither gets the decline.
+   */
+  | { type: "turn_asks_to_write_user_message"; expected: boolean }
+  /**
    * The answer committed to what `directive` requires before it wrote the answer, and
    * graded itself against it after: the compose stage's adherence entry for it carries a
    * commitment. It says the directive was weighed, not that it was followed; pair it with
@@ -149,6 +155,7 @@ const TRACE_ASSERTION_TYPES = new Set<string>([
   "turn_answer_coverage",
   "turn_persists_no_reply",
   "turn_reply_source",
+  "turn_asks_to_write_user_message",
   "turn_directive_committed",
   "turn_withhold_unrevised",
   "turn_queries_exclude",
@@ -263,6 +270,18 @@ const observedReplySource = (output: EvalRunObservedOutput): "turn_planning" | "
     return undefined;
   }
   return readString(compose.outputs, "source") === "turn_planning" ? "turn_planning" : "composer";
+};
+
+/**
+ * The planner's verdict on whether the turn asks to write the user's own message, from the
+ * interpretation stage's framing: `undefined` when no stage recorded one.
+ */
+const observedMessageWritingVerdict = (output: EvalRunObservedOutput): boolean | undefined => {
+  const framing = stages(output).find((stage) => stage.kind === "turn_interpretation")?.outputs?.framing;
+  const verdict = typeof framing === "object" && framing !== null
+    ? (framing as Record<string, unknown>).asksToWriteUserMessage
+    : undefined;
+  return typeof verdict === "boolean" ? verdict : undefined;
 };
 
 /** The compose stage's record of one directive: its graded entry, or whether it was left ungraded. */
@@ -686,6 +705,21 @@ export const evaluateTraceAssertion = (
         return pass(assertion, `The answer came from "${source}".`);
       }
       return fail(assertion, `The answer came from "${source}"; expected "${assertion.source}".`);
+    }
+    case "turn_asks_to_write_user_message": {
+      if (!output.turnTrace) {
+        return missingTrace(assertion);
+      }
+      const verdict = observedMessageWritingVerdict(output);
+      if ((verdict === true) === assertion.expected) {
+        return pass(assertion, `The planner's verdict on writing the user's message was ${verdict ?? "absent"}.`);
+      }
+      return fail(
+        assertion,
+        verdict === undefined
+          ? "The turn recorded no classification of a request to write the user's message; expected true."
+          : `The planner's verdict on writing the user's message was ${verdict}; expected ${assertion.expected}.`,
+      );
     }
     case "turn_directive_committed": {
       if (!output.turnTrace) {

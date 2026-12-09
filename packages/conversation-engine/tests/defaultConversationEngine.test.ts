@@ -981,6 +981,26 @@ describe("DefaultConversationEngine", () => {
     });
   });
 
+  it("keeps every boolean framing classification by name, since a flag carries no conversation text", async () => {
+    const input = createInput({
+      turnInterpreter: {
+        interpret: vi.fn(async () => ({
+          route: "retrieval" as const,
+          framing: { isIdentityQuestion: false, asksToWriteUserMessage: true, intentTopic: "the email" },
+        })),
+      },
+    });
+
+    const result = await new DefaultConversationEngine().processTurn(input);
+
+    const interpretationStage = result.trace.stages.find((traceStage) => traceStage.kind === "turn_interpretation");
+    expect(interpretationStage?.outputs?.framing).toEqual({
+      isIdentityQuestion: false,
+      asksToWriteUserMessage: true,
+      hasIntentTopic: true,
+    });
+  });
+
   it("does not invoke retrieval work for direct interpretations", async () => {
     const input = createInput({
       turnInterpreter: {

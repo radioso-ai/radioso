@@ -13,7 +13,7 @@ import { enterpriseUsageApi, workspaceApi, type AccountUsageSummary } from '@/li
 import { getApiErrorMessage } from '@/lib/api-error'
 import { editionController } from '@/lib/edition-controller'
 import { formatBytes } from '@/lib/format-bytes'
-import { voiceMinutesUsed } from '@/lib/plan-card-usage'
+import { VoiceMinutesCard } from '@/components/dashboard/voice-minutes-card'
 
 const numberFormatter = new Intl.NumberFormat()
 
@@ -131,8 +131,6 @@ export function UsageView({ accountId }: { accountId: string }) {
     }
   }, [usageLimitsEnabled])
 
-  const voiceMinutes = voiceMinutesUsed(usage?.monthlyVoice)
-
   return (
     <DashboardPage
       title={usageLimitsEnabled ? 'Plan & usage' : 'Usage'}
@@ -197,16 +195,7 @@ export function UsageView({ accountId }: { accountId: string }) {
                   limit={usage.storedDocuments.limit}
                   caption="Document count guardrail."
                 />
-                {voiceMinutes ? (
-                  <UsageMeter
-                    label="Voice minutes"
-                    used={voiceMinutes.minutes}
-                    limit={null}
-                    caption={voiceMinutes.platformMinutes > 0
-                      ? `Call minutes this month, ${formatCount(voiceMinutes.platformMinutes)} on Radioso's voice account.`
-                      : 'Call minutes this month.'}
-                  />
-                ) : null}
+                {usage.monthlyVoice ? <VoiceMinutesCard monthlyVoice={usage.monthlyVoice} /> : null}
               </div>
 
               {usage?.profile ? (

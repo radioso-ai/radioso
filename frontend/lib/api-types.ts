@@ -846,17 +846,19 @@ export interface AccountUsageSummary {
     /** How far a customer conversation may still push the account-wide balance negative. */
     grace: { limit: number; borrowed: number }
     level: PlanUsageLevel
-    byKind: Record<'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read' | 'voice_minute', number>
+    byKind: Record<'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read', number>
   } | null
   /**
-   * Voice call seconds this month; `platformSeconds` ran on Radioso's voice account and also spend
-   * conversations. Absent from a backend from before voice was metered.
+   * Voice calls, in seconds: this month's call time (`platformSeconds` ran on Radioso's voice
+   * account) and the prepaid balance calls on Radioso's voice account spend from. Voice never
+   * spends conversations. Absent from a backend from before voice was metered.
    */
   monthlyVoice?: {
     periodStart: string
     resetAt: string
     seconds: number
     platformSeconds: number
+    balanceSeconds: number
   }
 }
 
@@ -878,6 +880,9 @@ export interface EnterpriseBillingSummary {
    *  the frontend never re-derives this from plan id, since it has no catalog of its own to check it against. */
   topUpAvailable: boolean
   autoTopUp: EnterpriseAutoTopUpSummary
+  /** Voice minutes on Radioso's voice account: whether the plan sells them (paid plans), and their
+   *  own auto top-up. Server-computed, like `topUpAvailable`. */
+  voiceMinutes: { available: boolean; autoTopUp: EnterpriseAutoTopUpSummary }
 }
 
 /** Opt-in auto top-up, read inside `EnterpriseBillingSummary` and returned again by
@@ -898,7 +903,7 @@ export interface EnterpriseAutoTopUpSummary {
 
 export type BillingCheckoutRequest =
   | { plan: string; interval: BillingInterval; returnPath: string }
-  | { pack: true; returnPath: string }
+  | { pack: true | 'voice_minutes'; returnPath: string }
 
 export interface BillingPortalRequest {
   returnPath: string
@@ -909,6 +914,8 @@ export interface BillingCheckoutResponse {
 }
 
 export interface BillingAutoTopUpRequest {
+  /** Which auto top-up to set; conversations when absent. */
+  pack?: 'conversations' | 'voice_minutes'
   enabled: boolean
   maxPacksPerMonth: number
 }
@@ -937,6 +944,8 @@ export interface PlanCatalogEntry {
   support: 'community' | 'email' | 'priority'
   /** Null on the free plan: nothing to buy. */
   stripe: PlanCatalogStripePricing | null
+  /** Whether the plan sells voice minutes on Radioso's voice account. */
+  voiceMinutes: boolean
 }
 
 export interface PlanCatalogTopUp {
@@ -951,4 +960,5 @@ export interface PlanCatalogResponse {
   defaultPlanId: string
   selfServeCeilingPlanId: string
   topUp: PlanCatalogTopUp
+  voiceMinutes: { packMinutes: number; packPriceCents: number; stripeLookupKey: string }
 }

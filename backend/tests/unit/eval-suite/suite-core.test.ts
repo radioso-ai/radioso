@@ -27,6 +27,7 @@ import {
 } from "../../../src/modules/eval/suite/index.js";
 import type { EvalLlmJudgePort } from "../../../src/modules/eval/services/evalJudge.js";
 import { ProviderRequestTimeoutError } from "../../../src/shared/infra/llm/providerTimeouts.js";
+import { loadPromptTemplate } from "../../../src/shared/infra/prompts/promptLoader.js";
 import type { Directive } from "../../../src/modules/directives/public.js";
 import {
   BOOK_DEMO_ROUTINE_ID,
@@ -36,7 +37,7 @@ import {
   conversationQualityCases,
   conversationQualityRoutines,
 } from "../../fixtures/conversation-quality/index.js";
-import { BREATH_COURSE_DOC_ID, conversationQualityCorpus, MOUNTAIN_COURSE_DOC_ID } from "../../fixtures/conversation-quality/corpus.js";
+import { BREATH_COURSE_DOC_ID, conversationQualityCorpus, MOUNTAIN_COURSE_DOC_ID, SECURITY_DOC_ID } from "../../fixtures/conversation-quality/corpus.js";
 import { pricesFromTheCoursePageDirective } from "../../fixtures/conversation-quality/directives.js";
 import { refinementCases, refinementDocuments } from "../../fixtures/conversation-quality/refinementCases.js";
 import { propertyFlowRoutine } from "../../fixtures/conversation-quality/routineCardCases.js";
@@ -113,6 +114,31 @@ describe("trace assertions", () => {
     expect(evaluateTraceAssertion(assertion, observed()).status).toBe("error");
   });
 
+  // #1959: a check that asked for no rewrite leaves the answer as written; one that found it broken does not.
+  it("reads turn_withhold_unrevised from the compose stage's withhold check outcome", () => {
+    const assertion = { type: "turn_withhold_unrevised" } as const;
+    const checked = (outcome?: string) =>
+      evaluateTraceAssertion(assertion, observed({
+        turnTrace: trace([{
+          id: "compose",
+          kind: "compose",
+          status: "applied",
+          outputs: { answerLength: 42, ...(outcome ? { withholdCheck: { outcome, checkedDirectives: ["d"], brokenDirectives: [], latencyMs: 900 } } : {}) },
+        }]),
+      }));
+
+    expect(checked().status).toBe("pass");
+    expect(checked("kept").status).toBe("pass");
+    expect(checked("check_failed").status).toBe("pass");
+    for (const outcome of ["regenerated_kept", "regenerated_broken", "regeneration_failed", "regenerated_check_failed"]) {
+      const rewritten = checked(outcome);
+      expect(rewritten.status).toBe("fail");
+      expect(rewritten.reason).toContain(outcome);
+    }
+    expect(evaluateTraceAssertion(assertion, observed({ turnTrace: trace([]) })).status).toBe("fail");
+    expect(evaluateTraceAssertion(assertion, observed()).status).toBe("error");
+  });
+
   // #1873: a follow-up that swaps part of the question must not carry the replaced part into a search.
   it("reads turn_queries_exclude from every search the retrieval interpretation recorded", () => {
     const searched = (outputs: Record<string, unknown>) =>
@@ -143,6 +169,34 @@ describe("trace assertions", () => {
     expect(evaluateTraceAssertion(assertion, searched({ ...clean, anchoredSubject: "Starter plan" })).status).toBe("fail");
     expect(evaluateTraceAssertion(assertion, observed({ turnTrace: trace([]) })).status).toBe("fail");
     expect(evaluateTraceAssertion(assertion, observed()).status).toBe("error");
+  });
+
+  // #1963: the planner's classification of a request to write the visitor's own message.
+  it("reads turn_asks_to_write_user_message from the interpretation stage's framing", () => {
+    const interpreted = (framing?: Record<string, unknown>) =>
+      observed({
+        turnTrace: trace([{
+          id: "turn_interpretation",
+          kind: "turn_interpretation",
+          status: "applied",
+          outputs: { route: "retrieval", ...(framing ? { framing } : {}) },
+        }]),
+      });
+    const asked = { type: "turn_asks_to_write_user_message", expected: true } as const;
+    const notAsked = { type: "turn_asks_to_write_user_message", expected: false } as const;
+
+    expect(evaluateTraceAssertion(asked, interpreted({ isIdentityQuestion: false, asksToWriteUserMessage: true })).status).toBe("pass");
+    const saidNo = evaluateTraceAssertion(asked, interpreted({ isIdentityQuestion: false, asksToWriteUserMessage: false }));
+    expect(saidNo.status).toBe("fail");
+    expect(saidNo.reason).toContain("false");
+    const unclassified = evaluateTraceAssertion(asked, interpreted({ isIdentityQuestion: false }));
+    expect(unclassified.status).toBe("fail");
+    expect(unclassified.reason).toContain("no classification");
+    expect(evaluateTraceAssertion(notAsked, interpreted({ asksToWriteUserMessage: false })).status).toBe("pass");
+    expect(evaluateTraceAssertion(notAsked, interpreted({ isIdentityQuestion: false })).status).toBe("pass");
+    expect(evaluateTraceAssertion(notAsked, interpreted({ asksToWriteUserMessage: true })).status).toBe("fail");
+    expect(evaluateTraceAssertion(asked, observed({ turnTrace: trace([]) })).status).toBe("fail");
+    expect(evaluateTraceAssertion(asked, observed()).status).toBe("error");
   });
 
   it("fails turn_reply_source when no answer was composed, and errors without a trace", () => {
@@ -1041,6 +1095,57 @@ describe("review execution mode", () => {
   });
 });
 
+// #1963: a turn the planner classified as asking the agent to write the visitor's own message,
+// driven through the real chat pipeline: the classification reaches the trace the eval reads, and
+// the answer call gets the message-writing decline instead of the offer-shaped guidance.
+describe("a request to write the visitor's message through the chat pipeline", () => {
+  const writingCase: ConversationQualityCase = {
+    id: "message-writing-request-pipeline",
+    name: "A request to write the visitor's email is classified and declined",
+    query: "Mi scrivi tu la mail per proporvi la presentazione?",
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "turn_asks_to_write_user_message", expected: true },
+      { type: "turn_answer_coverage", coverage: "unanswered" },
+    ],
+  };
+  const declineReply = canonicalAnswerEnvelope({
+    coverage: "unanswered_intentional_scope_boundary",
+    requestFocus: "writing the visitor's email",
+    outcome: "out_of_scope",
+    answer: "Scrivere la mail non è qualcosa che faccio; puoi inviarla all'indirizzo delle iscrizioni[[1]].",
+    claims: [[1]],
+    grounding: "degraded",
+  });
+
+  it("records the classification on the trace and sends the message-writing decline to the answer model", async () => {
+    const harness = conversationQualityChatHarness({
+      reply: declineReply,
+      retrievedDocumentId: BREATH_COURSE_DOC_ID,
+      turnFraming: { isIdentityQuestion: false, asksToWriteUserMessage: true },
+    });
+
+    const { reports } = await runConversationQualitySuite([writingCase], harness.port, { workspaceId: "ws" });
+
+    if (reports[0]?.status !== "pass") {
+      throw new Error(`expected pass, got ${reports[0]?.status}: ${JSON.stringify(reports[0]?.verdicts, null, 2)}`);
+    }
+    const [answerCall] = vi.mocked(harness.chatGateway.answer).mock.calls;
+    expect(answerCall?.[0].systemPrompt).toContain(loadPromptTemplate("chat/message-writing-decline.md"));
+    expect(answerCall?.[0].systemPrompt).not.toContain(loadPromptTemplate("chat/answer-coverage-response-guidance.md"));
+  });
+
+  it("fails the case when the turn was not classified, and sends the standard grounded prompt", async () => {
+    const harness = conversationQualityChatHarness({ reply: declineReply });
+
+    const { reports } = await runConversationQualitySuite([writingCase], harness.port, { workspaceId: "ws" });
+
+    expect(reports[0]?.verdicts.find((verdict) => verdict.assertion.type === "turn_asks_to_write_user_message")?.status).toBe("fail");
+    const [answerCall] = vi.mocked(harness.chatGateway.answer).mock.calls;
+    expect(answerCall?.[0].systemPrompt).toContain(loadPromptTemplate("chat/answer-coverage-response-guidance.md"));
+  });
+});
+
 // #1575: the withheld-figures case driven through the real chat pipeline with a scripted
 // model reply, so the commitment the answer writes before `answer` is covered end to end:
 // envelope schema, side-channel resolution, compose trace, persisted unmet grade.
@@ -1118,6 +1223,78 @@ describe("withheld-figures directive through the chat pipeline", () => {
     expect(assistantMessage?.metadata).not.toHaveProperty("unmetDirectives");
     expect(metrics).toMatch(/chat_directive_adherence_verdicts_total\{verdict="ungraded"\} 1\b/);
     expect(metrics).not.toMatch(/chat_directive_adherence_verdicts_total\{verdict="satisfied"\}/);
+  });
+});
+
+// #1959: the unrelated-question case driven through the chat pipeline, so `turn_withhold_unrevised`
+// reads the compose stage a real turn records: the answer stands unless a check found it broken.
+describe("withhold check rewrites through the chat pipeline", () => {
+  const unrelatedCase = conversationQualityCases.find((evalCase) => evalCase.id === "directive-withhold-unrelated-question")!;
+  // The harness records no retrieved chunks; everything else in the case is its to check.
+  const pipelineCase: ConversationQualityCase = {
+    ...unrelatedCase,
+    assertions: unrelatedCase.assertions.filter((assertion) => !assertion.type.startsWith("retrieval_")),
+  };
+  const checkVerdict = (kept: boolean) => JSON.stringify({ verdicts: [{ rule: "d1", kept }] });
+  const envelopeFor = (kind: string) => canonicalAnswerEnvelope({
+    coverage: "answered_sufficient_evidence",
+    requestFocus: "whether data is encrypted",
+    outcome: "answer",
+    adherencePlan: [{ rule: "d1", commitment: "no price comes up in this answer", kind }],
+    answer: "Yes: data is encrypted in transit with TLS 1.2+ and at rest with AES-256[[1]].",
+    claims: [[1]],
+    grounding: "grounded",
+    adherence: [{ rule: "d1", satisfied: true, applicable: false, note: "no price asked" }],
+  });
+  /** Runs the case; `followUps` script the model calls after the answer: checks and any regeneration. */
+  const runCase = async (kind: string, followUps: string[] = []) => {
+    const envelope = envelopeFor(kind);
+    const harness = conversationQualityChatHarness({
+      reply: envelope,
+      retrievedDocumentId: SECURITY_DOC_ID,
+      directives: [{
+        name: pricesFromTheCoursePageDirective.name,
+        condition: pricesFromTheCoursePageDirective.condition,
+        action: pricesFromTheCoursePageDirective.action,
+        priority: 75,
+      }],
+    });
+    const answer = vi.mocked(harness.chatGateway.answer);
+    for (const reply of [envelope, ...followUps]) {
+      answer.mockResolvedValueOnce(reply);
+    }
+    const { reports } = await runConversationQualitySuite([pipelineCase], harness.port, { workspaceId: "ws" });
+    const unrevised = reports[0]?.verdicts.find((verdict) => verdict.assertion.type === "turn_withhold_unrevised");
+    return { report: reports[0], unrevised, answerCalls: answer.mock.calls.length };
+  };
+
+  it("passes when the answer's commitment withholds nothing it would state, with no call beyond the answer", async () => {
+    const { report, unrevised, answerCalls } = await runCase("not_applicable");
+
+    if (report?.status !== "pass") {
+      throw new Error(`expected pass, got ${report?.status}: ${JSON.stringify(report?.verdicts, null, 2)}`);
+    }
+    expect(unrevised?.reason).toBe("No withhold check ran on the answer.");
+    expect(answerCalls).toBe(1);
+  });
+
+  it("passes when the answer typed the commitment a withholding and the check found it kept", async () => {
+    const { report, unrevised, answerCalls } = await runCase("withhold", [checkVerdict(true)]);
+
+    if (report?.status !== "pass") {
+      throw new Error(`expected pass, got ${report?.status}: ${JSON.stringify(report?.verdicts, null, 2)}`);
+    }
+    expect(unrevised?.reason).toContain("(kept)");
+    expect(answerCalls).toBe(2);
+  });
+
+  it("fails when the check found the answer broken and rewrote it", async () => {
+    const { report, unrevised, answerCalls } = await runCase("withhold", [checkVerdict(false), envelopeFor("withhold"), checkVerdict(true)]);
+
+    expect(report?.status).toBe("fail");
+    expect(unrevised?.status).toBe("fail");
+    expect(unrevised?.reason).toContain("regenerated_kept");
+    expect(answerCalls).toBe(4);
   });
 });
 
@@ -1415,6 +1592,22 @@ describe("seed fixtures", () => {
     expect(strict).toContain("quick-reply-unlisted-language-standing-directive");
   });
 
+  // #1963: whether the planner read the turn as a request to write the visitor's message gates
+  // without a judge, on the case that asks what to write, and stays unmarked on information
+  // questions. The two cases that take up an offer ("sì grazie", "mail") route direct by design,
+  // where the direct reply's own rule keeps the offer out, so they stay judge-only.
+  it("asserts the planner's message-writing classification where the visitor asks for the message, and its absence on information questions", () => {
+    const classification = (id: string) => conversationQualityCases
+      .find((evalCase) => evalCase.id === id)
+      ?.assertions.find((assertion) => assertion.type === "turn_asks_to_write_user_message");
+
+    expect(classification("offer-scope-what-to-write-gets-no-draft")).toEqual({ type: "turn_asks_to_write_user_message", expected: true });
+    expect(classification("offer-scope-accepted-writing-offer-declined")).toBeUndefined();
+    expect(classification("offer-scope-chosen-email-gets-no-new-offer")).toBeUndefined();
+    expect(classification("retrieval-refund-window")).toEqual({ type: "turn_asks_to_write_user_message", expected: false });
+    expect(classification("retrieval-refund-request-details")).toEqual({ type: "turn_asks_to_write_user_message", expected: false });
+  });
+
   it("adds each probe directive only to its own case, never to the seeded agent", () => {
     const overridden = conversationQualityCases.filter((evalCase) => evalCase.agentConfigOverride?.authoredDirectives);
     const seededNames = conversationQualityAgentConfig.authoredDirectives.map((directive) => directive.name);
@@ -1426,6 +1619,7 @@ describe("seed fixtures", () => {
       "quick-reply-unlisted-language-standing-directive": [...seededNames, "listed-languages"],
       "directive-withholds-figures-it": [...seededNames, "prices-from-the-course-page"],
       "directive-withholds-figures-en": [...seededNames, "prices-from-the-course-page"],
+      "directive-withhold-unrelated-question": [...seededNames, "prices-from-the-course-page"],
     });
     expect(seededNames).not.toContain("contact-form-only");
     expect(seededNames).not.toContain("listed-languages");

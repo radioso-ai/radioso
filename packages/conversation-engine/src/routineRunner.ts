@@ -34,6 +34,7 @@ import {
   terminalResult,
 } from "./routineEnding.js";
 import { RoutineConsentGate } from "./routineConsentGate.js";
+import { openingRead, unansweredStepStays } from "./routineOpeningRead.js";
 import { evaluateFieldGuard } from "./routineFieldGuard.js";
 import { filledCollectedSlot, pendingStepFor, reaskFor, rejectedCollectedKeys } from "./routineReask.js";
 import {
@@ -85,12 +86,8 @@ const isSatisfiedSlotCollectionStep = (
   step: RoutineStep,
   variables: Record<string, unknown>,
   waived: ReadonlySet<string>,
-): boolean => {
-  if (step.kind !== "chat" || !hasTypedSlotSchema(routine)) {
-    return false;
-  }
-  return isSlotCollectionStepSatisfied(routine, step, variables, waived);
-};
+): boolean =>
+  step.kind === "chat" && hasTypedSlotSchema(routine) && isSlotCollectionStepSatisfied(routine, step, variables, waived);
 
 /**
  * Walks a registered Routine graph for the current turn: it asks the injected
@@ -256,12 +253,13 @@ export class DefaultRoutineRunner implements ConversationRoutineRunner {
     // and whether that call held it because no AI-decides exit could be judged (#1715).
     let lastSelectorHold = false;
     let lastUnjudgedHold = false;
-    // Every selector call goes through here, so no selector implementation can store a value
-    // that does not fit its slot's declared type.
+    // Every selector call goes through here, so no selector implementation can store a value that
+    // does not fit its slot's declared type, or carry an opening message past a step it does not answer.
     const selectChecked = async (
       selectInput: Parameters<ConversationRoutineNextStepSelector["select"]>[0],
     ): Promise<RoutineNextStepDecision> => {
-      const decision = await this.selector.select(messageStatesSlotValues ? consentGate.withEarlierMessageSlots(selectInput) : { ...selectInput, messageStatesSlotValues });
+      const read = openingRead(selectInput, input.activationTurn);
+      const decision = unansweredStepStays(read, await this.selector.select(messageStatesSlotValues ? consentGate.withEarlierMessageSlots(read) : { ...read, messageStatesSlotValues }));
       lastSelection = decision.selection;
       // A message that states no values is a structured call, not a visitor's reply: any value
       // the selector returns is one it read into the call, and an authority claim is the call's

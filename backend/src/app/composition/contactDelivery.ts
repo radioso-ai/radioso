@@ -94,6 +94,9 @@ export const buildNotificationRecipientPolicy = (input: {
   });
   return new NotificationRecipientPolicyService({
     enabled: input.env.NOTIFICATION_RECIPIENT_CONFIRMATION_ENABLED,
+    // Development-only: the stack's mail never leaves it, so no recipient could confirm. Mirrors how
+    // the same switch verifies new accounts.
+    confirmRecipientsWithoutEmail: input.env.AUTH_AUTO_VERIFY_EMAIL,
     states,
     sendConfirmation: async (request) => {
       if (!request.recipientId) throw new Error("Confirmation recipient state was not reserved");

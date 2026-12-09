@@ -177,6 +177,11 @@ describe("ModelEmailReplyCompleteness", () => {
   ];
   const PASSAGES = [{ title: "Visiting us", text: "The tasting room in Vienna is open Saturday 10:00 to 18:00." }];
 
+  /** The model's per-ask verdict: each ask's kind, whether the passages put a business step first, and what the reply does with it. */
+  const verdictOf = (...asks: { kind: string; reply: string; business_step_first?: boolean; ask?: string }[]) =>
+    JSON.stringify({ asks: asks.map((judged) => ({ ask: "the tasting room on Saturdays", business_step_first: false, ...judged })) });
+  const ANSWERED = verdictOf({ kind: "question", reply: "answers" });
+
   const completeness = (
     model: ReturnType<typeof stubModel>,
     options: { messages?: readonly EmailTranscriptMessage[]; passages?: () => Promise<{ title: string; text: string }[]>; timeoutMs?: number } = {},
@@ -194,25 +199,35 @@ describe("ModelEmailReplyCompleteness", () => {
   };
 
   it.each([
-    ["complete", 0],
-    ["partial", 1],
-    ["not_answered", 2],
-  ] as const)("returns the model's %s with the count of unanswered asks, counted and logged with ids only", async (verdict, count) => {
-    const model = stubModel(JSON.stringify({ completeness: verdict, unanswered_asks: count }));
+    ["a return the customer carries out, answered", verdictOf({ kind: "self_service", reply: "answers" }), "complete", 0, [
+      { kind: "self_service", businessStepFirst: false, reply: "answers", unmet: null },
+    ]],
+    ["a return the business enables first, answered with where to write", verdictOf({ kind: "self_service", reply: "answers", business_step_first: true }), "not_answered", 1, [
+      { kind: "self_service", businessStepFirst: true, reply: "answers", unmet: "needs_business" },
+    ]],
+    ["a question answered beside a request only the business can act on", verdictOf({ kind: "question", reply: "answers" }, { kind: "business_action", reply: "answers" }), "partial", 1, [
+      { kind: "question", businessStepFirst: false, reply: "answers", unmet: null },
+      { kind: "business_action", businessStepFirst: false, reply: "answers", unmet: "needs_business" },
+    ]],
+  ] as const)("decides in code on the model's per-ask verdict (%s), counted and logged with enums only", async (_label, verdict, expected, count, asks) => {
+    const model = stubModel(verdict);
     const { check, metrics, logger } = completeness(model);
 
-    expect(await check.assess({ ...subject, draft })).toEqual({ completeness: verdict, unansweredAsks: count });
+    expect(await check.assess({ ...subject, draft })).toEqual({ completeness: expected, unansweredAsks: count });
 
-    expect(metrics.incrementCounter).toHaveBeenCalledExactlyOnceWith("email_completeness_checks_total", expect.objectContaining({ labels: { verdict } }));
+    expect(metrics.incrementCounter).toHaveBeenCalledExactlyOnceWith(
+      "email_completeness_checks_total",
+      expect.objectContaining({ labels: { verdict: expected } }),
+    );
     expect(logger.info).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ conversationId: subject.conversationId, verdict, unansweredAsks: count }),
+      expect.objectContaining({ conversationId: subject.conversationId, verdict: expected, unansweredAsks: count, asks }),
       "email_completeness_checked",
     );
     expect(JSON.stringify(logger.info.mock.calls)).not.toContain("tasting room");
   });
 
   it("reads the customer's unanswered mail, the candidate reply and the passages its turn drew on", async () => {
-    const model = stubModel(JSON.stringify({ completeness: "partial", unanswered_asks: 1 }));
+    const model = stubModel(ANSWERED);
     const { check, grounding } = completeness(model);
 
     await check.assess({ ...subject, draft });
@@ -221,28 +236,41 @@ describe("ModelEmailReplyCompleteness", () => {
     const [request] = model.requests;
     expect(request?.operation).toMatchObject({ surface: "email_channel", operation: "email_reply_completeness", attemptKey: "email_review:3:1" });
     expect(request?.responseFormat).toMatchObject({ name: "email_reply_completeness", strict: true });
+    expect(request?.maxOutputTokens).toBe(2_048);
     const input = JSON.parse(request.prompt.split("<email-reply-completeness-input>\n")[1].split("\n</email-reply-completeness-input>")[0]);
     expect(input).toEqual({ customer_messages: [QUESTION[0].text], reply: draft.text, context: PASSAGES });
   });
 
-  it("reads a request for something to be done as answered only by a reply that says it is or will be done", async () => {
-    // A reply that explains the policy, or sends the customer to write to someone, leaves the
-    // request undone, so an automatic send would tell the customer nothing has happened. The
-    // rule rides in the prompt the model is sent, and the model judges it by meaning.
-    const model = stubModel(JSON.stringify({ completeness: "not_answered", unanswered_asks: 1 }));
-    const { check } = completeness(model, {
-      messages: [{ author: "customer", text: "Please cancel my order #48213, I ordered the wrong tea." }],
-    });
+  it("asks the model for each ask's kind, whether a business step comes first and whether the reply answers it, never for a verdict", async () => {
+    const model = stubModel(ANSWERED);
+    const { check } = completeness(model);
 
-    await check.assess({
-      ...subject,
-      draft: { text: "We can cancel it free of charge until it leaves the warehouse. Please write to customer care with your order number.", presentation: {} },
-    });
+    await check.assess({ ...subject, draft });
 
-    const prompt = (model.requests[0]?.prompt ?? "").replace(/\s+/gu, " ");
-    expect(prompt).toContain("An ask for something to be done");
-    expect(prompt).toContain("answered only when the reply says it has been done or that the agent will do it");
-    expect(prompt).toContain("sends the customer elsewhere to get it done");
+    const [request] = model.requests;
+    const schema = request?.responseFormat?.type === "json_schema" ? request.responseFormat.schema : null;
+    expect(schema).toMatchObject({
+      required: ["asks"],
+      properties: {
+        asks: {
+          type: "array",
+          items: {
+            required: ["ask", "kind", "business_step_first", "reply"],
+            properties: {
+              kind: { enum: ["question", "self_service", "business_action"] },
+              business_step_first: { type: "boolean" },
+              reply: { enum: ["answers", "does_not_answer"] },
+            },
+          },
+        },
+      },
+    });
+    expect(JSON.stringify(schema)).not.toContain("completeness");
+    const prompt = (request?.prompt ?? "").replace(/\s+/gu, " ");
+    // A business step the passages left out still counts when the reply itself names it.
+    expect(prompt).toContain("`context` or the drafted reply says the business has to do something");
+    // A wish only the business can act on is never folded into a question about it.
+    expect(prompt).toContain("A wish only the business can act on");
   });
 
   /** The input the completeness check sent the model, parsed from its envelope. */
@@ -254,7 +282,7 @@ describe("ModelEmailReplyCompleteness", () => {
     };
 
   it("reads the candidate reply whole: an answer beyond character 4,000 reaches the check", async () => {
-    const model = stubModel(JSON.stringify({ completeness: "complete", unanswered_asks: 0 }));
+    const model = stubModel(ANSWERED);
     const { check } = completeness(model);
     const longReply: ConnectorReplyDraft = {
       text: `${"Our tasting room is open on Saturdays from 10:00 to 18:00, and here is what a visit includes. ".repeat(45)}Students get 10% off with a valid card.`,
@@ -268,7 +296,7 @@ describe("ModelEmailReplyCompleteness", () => {
   });
 
   it("is unavailable, without a model call, when the customer's mail and the whole reply do not fit the check's budget", async () => {
-    const model = stubModel(JSON.stringify({ completeness: "complete", unanswered_asks: 0 }));
+    const model = stubModel(ANSWERED);
     const { check, logger, metrics } = completeness(model);
     const oversized: ConnectorReplyDraft = { text: "Our tasting room is open on Saturdays. ".repeat(2_000), presentation: {} };
 
@@ -283,7 +311,7 @@ describe("ModelEmailReplyCompleteness", () => {
   });
 
   it("gives the passages only what the budget leaves after the mail and the whole reply, most relevant first", async () => {
-    const model = stubModel(JSON.stringify({ completeness: "complete", unanswered_asks: 0 }));
+    const model = stubModel(ANSWERED);
     // Each bounded to 4,000 characters; the reply leaves room for two of them within the 64,000 budget.
     const passages = ["first", "second", "third"].map((title) => ({ title, text: `${title} `.repeat(1_500) }));
     const { check } = completeness(model, { passages: async () => passages });
@@ -299,13 +327,13 @@ describe("ModelEmailReplyCompleteness", () => {
 
   it.each([
     ["the model fails", stubModel(async () => { throw new Error("provider down"); }), {}],
-    ["the model answers outside the schema", stubModel(JSON.stringify({ completeness: "mostly", unanswered_asks: 0 })), {}],
-    ["the passages cannot be read", stubModel(JSON.stringify({ completeness: "complete", unanswered_asks: 0 })), {
+    ["the model answers outside the schema", stubModel(verdictOf({ kind: "complaint", reply: "answers" })), {}],
+    ["the passages cannot be read", stubModel(ANSWERED), {
       passages: async () => {
         throw new Error("database down");
       },
     }],
-    ["no customer mail waits for the reply", stubModel(JSON.stringify({ completeness: "complete", unanswered_asks: 0 })), {
+    ["no customer mail waits for the reply", stubModel(ANSWERED), {
       messages: [{ author: "business", text: "Hello" }] as EmailTranscriptMessage[],
     }],
   ] as const)("is unavailable, which holds the reply, when %s", async (_label, model, options) => {
@@ -320,7 +348,7 @@ describe("ModelEmailReplyCompleteness", () => {
     ["an ask comes after the input budget", [ASK_AFTER_PREAMBLE], "input_budget"],
     ["the unanswered mail reaches past the transcript window", BEYOND_WINDOW, "transcript_window"],
   ] as const)("is unavailable, which holds the reply, without a model call, when %s", async (_label, messages, omitted) => {
-    const model = stubModel(JSON.stringify({ completeness: "complete", unanswered_asks: 0 }));
+    const model = stubModel(ANSWERED);
     const { check, logger } = completeness(model, { messages });
 
     expect(await check.assess({ ...subject, draft })).toEqual({ completeness: "unavailable", unansweredAsks: null });
@@ -329,14 +357,33 @@ describe("ModelEmailReplyCompleteness", () => {
   });
 
   it.each([
-    ["complete", 1],
-    ["partial", 0],
-    ["not_answered", 0],
-  ] as const)("is unavailable, which holds the reply, when the model says %s with %i unanswered asks", async (verdict, count) => {
-    const { check, logger } = completeness(stubModel(JSON.stringify({ completeness: verdict, unanswered_asks: count })));
+    ["an overall verdict instead of the asks", JSON.stringify({ completeness: "complete", unanswered_asks: 0 })],
+    ["no asks list", JSON.stringify({})],
+    ["an ask without what the reply does with it", JSON.stringify({ asks: [{ ask: "hours", kind: "question", business_step_first: false }] })],
+    ["a reply judgment outside the enum", verdictOf({ kind: "question", reply: "mostly" })],
+    ["a business step that is not a boolean", verdictOf({ kind: "self_service", reply: "answers", business_step_first: "no" as never })],
+    ["a reply judgment the schema no longer offers", verdictOf({ kind: "business_action", reply: "done" })],
+    ["a field the schema does not name", JSON.stringify({ asks: [{ ask: "hours", kind: "question", business_step_first: false, reply: "answers", answered: true }] })],
+  ] as const)("is unavailable, which holds the reply, when the verdict has %s", async (_label, verdict) => {
+    const { check, logger } = completeness(stubModel(verdict));
 
     expect(await check.assess({ ...subject, draft })).toEqual({ completeness: "unavailable", unansweredAsks: null });
-    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ conversationId: subject.conversationId }), "email_completeness_check_failed");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: subject.conversationId, errorName: "ZodError" }),
+      "email_completeness_check_failed",
+    );
+    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ verdict: "unavailable", asks: null }), "email_completeness_checked");
+  });
+
+  it("is unavailable, under its own error name, when the verdict lists as many asks as the schema allows, which may have left some out", async () => {
+    const atBound = verdictOf(...Array.from({ length: 20 }, () => ({ kind: "question", reply: "answers" })));
+    const { check, logger } = completeness(stubModel(atBound));
+
+    expect(await check.assess({ ...subject, draft })).toEqual({ completeness: "unavailable", unansweredAsks: null });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: subject.conversationId, errorName: "EmailCompletenessAsksAtBound" }),
+      "email_completeness_check_failed",
+    );
   });
 
   it("is unavailable when the model does not answer in time", async () => {

@@ -249,6 +249,59 @@ describe("createRoutineGroundedAnswerRenderer", () => {
     expect(systemPrompt).not.toContain("govern the visible answer");
   });
 
+  // #1963: the planner marks a turn that asks the agent to write the visitor's message. A contact
+  // routine's step that asks for the message to pass on inherits the turn's session, and its reply
+  // follows the step, never the message-writing decline.
+  it("composes a routine step's grounded prompt from the step on a turn the planner marked as asking to write a message", async () => {
+    const systemPrompts: string[] = [];
+    const gateway: ChatGateway = {
+      async answer(input) {
+        systemPrompts.push(input.systemPrompt ?? "");
+        return JSON.stringify({
+          coverage: "answered_sufficient_evidence",
+          requestFocus: "the message to pass on",
+          outcome: "answer",
+          answer: "Got it, the team hears from you in the first module[[1]]. What name should I give them?",
+          v: 2,
+          claims: [[1]],
+          suggestions: [],
+          grounding: "grounded",
+        });
+      },
+      async *streamAnswer() {
+        throw new Error("routine grounded rendering uses the non-streaming path");
+      },
+    };
+    const composer = new RetrievalAnswerComposer(
+      new ChatAnswerSupport(),
+      gateway,
+      chatAnswerPresenter(),
+      { async composeNoContext() { throw new Error("the staged retrieval has context"); } },
+    );
+    const stepAction = "Take the message they want to pass on to the team, then ask for their name.";
+    const renderer = createRoutineGroundedAnswerRenderer({
+      session: {
+        ...session(),
+        userMessage: { id: "msg_1", content: "just tell them I want to move to Wednesday" },
+        turnFraming: { isIdentityQuestion: false, asksToWriteUserMessage: true },
+        directiveSteering: { rules: [], matches: [], omissions: [] },
+      } as unknown as PreparedSession,
+      turnSkills: [createRetrievalTurnSkill(composer)],
+      chatAnswerPresenter: chatAnswerPresenter(),
+    });
+
+    await renderer.render({
+      step: { ...step, id: "ask_message", action: stepAction },
+      steering: [{ action: stepAction, source: "routine", lifespan: "response" }],
+      turn: turnWithRetrieval(retrievalResult()),
+    });
+
+    expect(systemPrompts).toHaveLength(1);
+    expect(systemPrompts[0]).not.toContain(loadPromptTemplate("chat/message-writing-decline.md"));
+    expect(systemPrompts[0]).toContain(loadPromptTemplate("chat/answer-coverage-response-guidance.md"));
+    expect(systemPrompts[0]).toContain(stepAction);
+  });
+
   // The search found listings, then the booking tool failed: grounded on the listings alone, an
   // ending said the viewing was booked. The grounded answer hears what the run did (#1820).
   it("composes a grounded ending's prompt with what the run did among the step instructions", async () => {

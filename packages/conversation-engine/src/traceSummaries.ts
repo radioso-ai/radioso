@@ -47,6 +47,7 @@ export const composeOutputsFor = (
 ): Record<string, unknown> => {
   const adherence = response.metadata?.directiveAdherence;
   const ungradedDirectives = response.metadata?.ungradedDirectives;
+  const withholdCheck = response.metadata?.withholdCheck;
   return {
     answerLength: response.answer.length,
     citationCount: Array.isArray(response.citations) ? response.citations.length : 0,
@@ -58,6 +59,8 @@ export const composeOutputsFor = (
     // Rules rendered into the answer prompt that the answer left ungraded (#1575),
     // by directive name: authored config, like the matched directives themselves.
     ...(ungradedDirectives?.length ? { ungradedDirectives } : {}),
+    // How the check of what the answer committed to withhold came out (#1959): enum, names, time.
+    ...(withholdCheck ? { withholdCheck } : {}),
     // A coverage verdict sink yielded this turn before any answer text was
     // released (#1260): the compose stage still ran, but produced nothing —
     // the post-evidence routine result is what the turn actually returns.
@@ -83,10 +86,12 @@ const summarizeFraming = (
   if (!framing) {
     return undefined;
   }
+  // A host's boolean classification carries no conversation text, so each one is kept by name.
+  const classifications = Object.fromEntries(
+    Object.entries(framing).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"),
+  );
   return {
-    ...(typeof framing.isIdentityQuestion === "boolean"
-      ? { isIdentityQuestion: framing.isIdentityQuestion }
-      : {}),
+    ...classifications,
     ...(typeof framing.intentTopic === "string" ? { hasIntentTopic: framing.intentTopic.length > 0 } : {}),
     ...(typeof framing.inScopeRequest === "string" ? { hasInScopeRequest: framing.inScopeRequest.length > 0 } : {}),
     ...(typeof framing.outsideScopeRequest === "string"

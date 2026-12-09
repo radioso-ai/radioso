@@ -196,6 +196,26 @@ const datesRoutine: Routine = {
   ],
 };
 
+// A travel step after the course's dates are held (#1931): its date slots may be given relative
+// to them.
+const travelRoutine: Routine = {
+  id: "travel",
+  rootStepId: "ask_travel",
+  slots: [
+    { id: "slot_course_start", key: "course_start", type: "date", required: true, description: "The first day of the course." },
+    { id: "slot_course_end", key: "course_end", type: "date", required: true, description: "The last day of the course." },
+    { id: "slot_arrival", key: "arrival", type: "date", required: true, description: "The day the visitor arrives." },
+    { id: "slot_departure", key: "departure", type: "date", required: true, description: "The day they leave." },
+  ],
+  steps: [
+    { id: "ask_travel", kind: "chat", action: "Ask for {{slot.arrival}} and {{slot.departure}}.", metadata: { collectsSlots: ["arrival", "departure"] } },
+    { id: "done", kind: "terminal", action: "Confirm." },
+  ],
+  transitions: [
+    { from: "ask_travel", to: "done", condition: "The user provided {{slot.arrival}} and {{slot.departure}}." },
+  ],
+};
+
 const contactRoutine: Routine = {
   id: "contact",
   rootStepId: "ask_contact",
@@ -229,8 +249,11 @@ const selectorCases: Array<{
   routine: Routine;
   variables: Record<string, unknown>;
   skillResult?: RoutineSkillResult;
+  openingMessage?: boolean;
 }> = [
   { name: "date slots, one already held", routine: datesRoutine, variables: { arrival: "2026-10-30" } },
+  { name: "the message that started the routine", routine: datesRoutine, variables: {}, openingMessage: true },
+  { name: "date slots, with another step's dates held", routine: travelRoutine, variables: { course_start: "2026-10-30", course_end: "2026-11-01" } },
   { name: "slots without a date slot, none held", routine: contactRoutine, variables: {} },
   { name: "a skill step without slots", routine: lookupRoutine, variables: {}, skillResult },
 ];
@@ -246,7 +269,7 @@ describe("routine model input", () => {
     expect(requests[0]).toMatchSnapshot();
   });
 
-  it.each(selectorCases)("selects with $name", async ({ routine, variables, skillResult: result }) => {
+  it.each(selectorCases)("selects with $name", async ({ routine, variables, skillResult: result, openingMessage }) => {
     const { gateway, requests } = recordingGateway('{"variables": {}, "claimsAuthority": false, "condition": null, "offTopic": false}');
     const selector = new RoutineNextStepSelector(gateway, { clock: () => new Date("2026-10-29T08:00:00Z") });
     const currentStep = routine.steps[0];
@@ -258,6 +281,7 @@ describe("routine model input", () => {
       transitions: routine.transitions.filter((transition) => transition.from === currentStep.id),
       turn,
       ...(result ? { skillResult: result } : {}),
+      ...(openingMessage ? { openingMessage } : {}),
     });
 
     expect(requests).toHaveLength(1);

@@ -292,7 +292,7 @@ const turnPlanOutputShapeBlock = (input: {
       ? "requestPresent, openQuestion, and quickReply are always present and always last, in that order; quickReply is kind none with an empty text unless the Quick Reply Rules allow a reply.\n"
       : "") +
     "Shape:\n" +
-    `{"intentTopic":"string|null","isIdentityQuestion":false,"route":"retrieval|direct","rewrite":{"subjectMentions":["string"],"resolutionNote":"string|null","turnKind":"${TURN_KIND_VALUES.join("|")}","proposedActiveSubject":"string|null","relatedEntities":["string"],"rewrittenQuery":"string","semanticQuery":"string","lexicalQuery":"string","queryShape":"definition_lookup|event_date_lookup|policy_answer|exploratory_summary|follow_up_grounding|default_hybrid|general_grounding","temporalQueryMode":"none|listing|topic_refinement","requestedDateRange":{"dateFrom":"YYYY-MM-DD","dateTo":"YYYY-MM-DD"}|null,"retrievalSubqueries":[{"label":"string","semanticQuery":"string","lexicalQuery":"string","reason":"string|null"}],"unresolved":false,"confidence":0.95},"responseLanguage":"string|null","responseLanguageTag":"string|null"${optionalFields.length > 0 ? `,${optionalFields.join(",")}` : ""}}`;
+    `{"intentTopic":"string|null","isIdentityQuestion":false,"route":"retrieval|direct","rewrite":{"subjectMentions":["string"],"resolutionNote":"string|null","turnKind":"${TURN_KIND_VALUES.join("|")}","proposedActiveSubject":"string|null","relatedEntities":["string"],"rewrittenQuery":"string","semanticQuery":"string","lexicalQuery":"string","queryShape":"definition_lookup|event_date_lookup|policy_answer|exploratory_summary|follow_up_grounding|default_hybrid|general_grounding","temporalQueryMode":"none|listing|topic_refinement","requestedDateRange":{"dateFrom":"YYYY-MM-DD","dateTo":"YYYY-MM-DD"}|null,"retrievalSubqueries":[{"label":"string","semanticQuery":"string","lexicalQuery":"string","reason":"string|null"}],"unresolved":false,"confidence":0.95},"responseLanguage":"string|null","responseLanguageTag":"string|null","asksToWriteUserMessage":false${optionalFields.length > 0 ? `,${optionalFields.join(",")}` : ""}}`;
 };
 
 /**
@@ -486,6 +486,10 @@ const rawTurnPlanSchema = z.object({
   // optional (required in the provider schema), and a missing or unusable value of any type is
   // dropped without failing the plan on any channel.
   responseLanguageTag: z.unknown().optional(),
+  // Required in the provider schema; read on its own here, like `responseLanguageTag`: a missing
+  // or non-boolean value leaves the turn unclassified and answered as usual, and never fails the
+  // plan (#1963).
+  asksToWriteUserMessage: z.unknown().optional(),
   routineRankings: z.array(z.object({
     routineId: z.string().min(1),
     // Required in the provider schema; optional here for the schema-less fallback contract, where
@@ -667,6 +671,7 @@ export const parseTurnPlan = (
     route: parsed.route,
     isIdentityQuestion: parsed.isIdentityQuestion,
     intentTopic: parsed.intentTopic,
+    asksToWriteUserMessage: typeof parsed.asksToWriteUserMessage === "boolean" ? parsed.asksToWriteUserMessage : undefined,
   });
   const rewriteProposal = routing.route === "retrieval" && parsed.rewrite
     ? parseStructuredRewrite(JSON.stringify(parsed.rewrite))

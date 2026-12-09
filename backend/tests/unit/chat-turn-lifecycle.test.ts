@@ -725,6 +725,34 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
     expect(build({}).metadata).not.toHaveProperty("unmetDirectives");
   });
 
+  // #1959: the withhold check's verdict on the shipped answer stands over the answer's own grade.
+  it("counts a withholding the shipped answer still breaks as unmet, and one the check confirmed kept as met", () => {
+    const build = (metadata: Record<string, unknown>) => buildTurnTraceForPresentation({
+      workspaceId: "workspace_1",
+      session: session(),
+      presentation: { ...presentation(), metadata },
+      requestReceivedAt: Date.now(),
+      answerStartedAt: Date.now(),
+      stream: false,
+      engineTrace: engineTrace(),
+    }).assistantMessage;
+    const graded = (satisfied: boolean) => [{ directive: "no-fee-figures", ruleId: "d1", satisfied, applicable: true, note: "fees" }];
+    const summary = { checkedDirectives: ["no-fee-figures"], latencyMs: 40 };
+
+    const stillBroken = build({
+      directiveAdherence: graded(true),
+      withholdCheck: { ...summary, outcome: "regenerated_broken", brokenDirectives: ["no-fee-figures"], keptDirectives: [] },
+    });
+    // The answer graded itself unmet; the check read the shipped answer and found the fees left out.
+    const confirmedKept = build({
+      directiveAdherence: graded(false),
+      withholdCheck: { ...summary, outcome: "kept", brokenDirectives: [], keptDirectives: ["no-fee-figures"] },
+    });
+
+    expect(stillBroken.metadata?.unmetDirectives).toEqual(["no-fee-figures"]);
+    expect(confirmedKept.metadata).not.toHaveProperty("unmetDirectives");
+  });
+
   it("persists an explicit null summary when the summary-aware session had none", () => {
     const { assistantMessage } = buildTurnTraceForPresentation({
       workspaceId: "workspace_1",

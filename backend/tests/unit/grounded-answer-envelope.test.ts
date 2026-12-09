@@ -203,6 +203,38 @@ describe("parseGroundedAnswerEnvelope", () => {
 });
 
 describe("GroundedAnswerEnvelopeReader", () => {
+  it("reads the fields written before `answer` once `answer` opens, at every chunk boundary (#1959)", () => {
+    const adherencePlan = [{ rule: "d1", commitment: "Leave the \"Pro\" price out, {always}", kind: "withhold" }];
+    const raw = JSON.stringify({
+      coverage: "answered_sufficient_evidence",
+      requestFocus: "the Pro plan",
+      outcome: "answer",
+      adherencePlan,
+      answer: "See the pricing page[[1]].",
+      v: 2,
+      claims: [[1]],
+      suggestions: [],
+      grounding: "degraded",
+    });
+    const answerOpensAt = raw.indexOf("\"answer\":\"") + "\"answer\":\"".length;
+
+    for (let split = 1; split < raw.length; split += 1) {
+      const reader = new GroundedAnswerEnvelopeReader();
+      reader.push(raw.slice(0, split));
+      expect(reader.fieldsBeforeAnswer(), `split at ${split}`).toEqual(
+        split >= answerOpensAt
+          ? { coverage: "answered_sufficient_evidence", requestFocus: "the Pro plan", outcome: "answer", adherencePlan }
+          : undefined,
+      );
+      reader.push(raw.slice(split));
+      expect(reader.fieldsBeforeAnswer()).toMatchObject({ adherencePlan });
+    }
+    // Free text carries no fields at all.
+    const legacy = new GroundedAnswerEnvelopeReader();
+    legacy.push("The Pro plan is listed on the pricing page.");
+    expect(legacy.fieldsBeforeAnswer()).toBeUndefined();
+  });
+
   it("streams only the decoded answer field from structured JSON at every chunk boundary", () => {
     const answer = "Line one.\nA quoted \"detail\" and snowman ☃[[1]].";
     const raw = JSON.stringify({

@@ -48,7 +48,7 @@ Every surface hands its turn to the same engine, and every turn records which di
 
 **Fastest path.** Create a workspace at [app.radioso.ai](https://app.radioso.ai). Radioso Cloud is this platform hosted in the EU, with every product feature you see below and your own model keys.
 
-**Run it yourself.** You need Node.js 24+ and Docker Desktop. On Windows, configure Docker Desktop to use Linux containers. A provider API key (OpenAI, Gemini, or Anthropic) can wait — enter it when the bootstrap prompts, or add it later in the app under **Settings → Credentials**.
+**Run it yourself.** You need Node.js 24+ and Docker Desktop. On Windows, configure Docker Desktop to use Linux containers. A provider API key (OpenAI, Gemini, or Anthropic) can wait — enter it when the bootstrap prompts, or add it later in the app under **Settings → Providers**.
 
 macOS or Linux:
 
@@ -68,13 +68,13 @@ The bootstrap generates secrets and starts the full stack. OpenAI, OpenAI-compat
 |---|---|
 | App | http://localhost:3000 |
 | API | http://localhost:8080 |
-| Embed test harness | http://127.0.0.1:4321 |
+| Embed test harness | http://127.0.0.1:4321 (start it with `node scripts/serve-embed-test-site.mjs`) |
 
 Then, five minutes and three steps:
 
 1. **Register.** Open `/signup` to create the first organization and default workspace. The development stack verifies the account and signs you in; `/login` is the returning-user entry point.
 2. **Answer.** Upload a document and ask about it. The reply comes back cited to the document it came from.
-3. **Act and hand off.** On the agent's Skills tab, add a Notify Human skill named `contact_human` with a recipient email, then ask to speak to a person. The built-in contact routine takes over: it collects an email and a message, sends them to that recipient, and confirms. That flow is itself just routine data — [authoring routines](https://docs.radioso.ai/guides/authoring-routines) shows how to build your own.
+3. **Act and hand off.** On the agent's Skills tab, add a Notify Human skill named `contact_human` with a recipient email, then publish the agent. Under **Channels → Web chat**, turn on **Public link**, open it, and ask to speak to a person. The built-in contact routine takes over: it collects an email and a message, sends them to that recipient, and confirms. Test chat stops short of the send. On the local stack, recipients are confirmed automatically and mail stays off, so the hand-off appears under **Recent notifications** on the Skills tab as not sent. That flow is itself just routine data — [authoring routines](https://docs.radioso.ai/guides/authoring-routines) shows how to build your own.
 
 That's the whole product in miniature. Everything else is tuning.
 

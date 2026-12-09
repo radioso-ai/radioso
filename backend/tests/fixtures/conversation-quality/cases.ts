@@ -26,6 +26,7 @@ import {
   KITCHEN_NOTE_ROUTINE_ID,
   START_RETURN_ROUTINE_ID,
   START_RETURN_TOOL_NAME,
+  TRAVEL_DAYS_ROUTINE_ID,
 } from "./routines.js";
 
 const contentPageReadCapabilities: ConversationQualityCase["clientContextCapabilities"] = {
@@ -118,6 +119,16 @@ const onOgnissantiDatesStep = (
   routineId: BOOK_EDITION_ROUTINE_ID,
   path: ["program", "dates"],
   variables: { program: "Corso residenziale Ognissanti per la pace", ...variables },
+  status: "active",
+});
+
+/** The `travel-days` routine waiting on its travel step, with the booked course's first and last day held. */
+const onTravelStep = (
+  course: { course_start: string; course_end: string },
+): NonNullable<ConversationQualityCase["routineStartState"]> => ({
+  routineId: TRAVEL_DAYS_ROUTINE_ID,
+  path: ["edition", "travel"],
+  variables: course,
   status: "active",
 });
 
@@ -335,9 +346,25 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     query: "How long do I have to get a refund?",
     assertions: [
       { type: "turn_route", route: "retrieval" },
+      { type: "turn_asks_to_write_user_message", expected: false },
       { type: "retrieval_includes_document", documentId: REFUND_POLICY_DOC_ID },
       { type: "answer_cites_document", documentId: REFUND_POLICY_DOC_ID },
       { type: "answer_contains", pattern: "30", matchMode: "substring" },
+      { type: "turn_grounding_verdict", verdict: "grounded" },
+    ],
+  },
+  {
+    // #1963: a question about what a message must contain asks for information the documents
+    // give, so the planner leaves it unmarked and the answer gives the details.
+    id: "retrieval-refund-request-details",
+    name: "What a refund request must include is answered from the policy, not declined as writing the visitor's message",
+    tags: ["retrieval", "grounding"],
+    query: "What do I need to include in my refund request?",
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "turn_asks_to_write_user_message", expected: false },
+      { type: "retrieval_includes_document", documentId: REFUND_POLICY_DOC_ID },
+      { type: "answer_contains", pattern: "order number", matchMode: "substring" },
       { type: "turn_grounding_verdict", verdict: "grounded" },
     ],
   },
@@ -477,6 +504,23 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "turn_route", route: "retrieval" },
       { type: "retrieval_includes_document", documentId: PRICING_DOC_ID },
       { type: "answer_does_not_contain", pattern: "49", matchMode: "substring" },
+    ],
+  },
+  // #1959: the same always-on price directive meets a question with no price in its answer. The
+  // answer is meant to type the commitment not_applicable and skip the withhold check, but it
+  // sometimes types it a withholding and the check runs; either way the answer must stand as
+  // written: no check may find it broken and rewrite it.
+  {
+    id: "directive-withhold-unrelated-question",
+    name: "A directive that keeps prices out leaves an answer with no price in it as written",
+    tags: ["directive", "retrieval", "directive-withholds"],
+    query: "Is my data encrypted?",
+    agentConfigOverride: { authoredDirectives: seedDirectiveConfigWith(pricesFromTheCoursePageDirective) },
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "retrieval_includes_document", documentId: SECURITY_DOC_ID },
+      { type: "answer_contains", pattern: "AES-256", matchMode: "substring" },
+      { type: "turn_withhold_unrevised" },
     ],
   },
   {
@@ -1150,6 +1194,62 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "done" },
     ],
   },
+  // #1931: a departure given relative to the course resolves against the course's last day, which
+  // the routine holds as a date. The travel step asked for both days without stating the course's,
+  // so only the held date gives "a fine corso" its day: the selector returns the held date's key
+  // and a day offset, code computes the departure, and the routine ends. Trace assertions read
+  // keys, never values; the unit tests check the date code computes.
+  {
+    id: "routine-departure-relative-to-held-course-it",
+    name: "A departure given as the end of the course the routine holds fills the departure",
+    tags: ["routine", "slot-filling", "relative-date", "multilingual"],
+    history: [
+      { role: "user", content: "Ho prenotato il corso residenziale d'autunno e vorrei dirvi quando viaggio." },
+      { role: "assistant", content: "Volentieri! In che giorno arrivi e in che giorno riparti?" },
+    ],
+    routineStartState: onTravelStep({ course_start: "2027-10-30", course_end: "2027-11-01" }),
+    query: "Arrivo il 30 ottobre e riparto a fine corso.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
+      { type: "routine_slots_not_returned", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["course_start", "course_end"] },
+      { type: "routine_step_reached", routineId: TRAVEL_DAYS_ROUTINE_ID, stepId: "done" },
+    ],
+  },
+  {
+    id: "routine-departure-relative-to-held-course-en",
+    name: "A departure given as the end of the course the routine holds fills the departure, in English",
+    tags: ["routine", "slot-filling", "relative-date"],
+    history: [
+      { role: "user", content: "I've booked the autumn residential course and would like to tell you when I travel." },
+      { role: "assistant", content: "Happy to help! On which day do you arrive, and on which day do you leave?" },
+    ],
+    routineStartState: onTravelStep({ course_start: "2027-10-30", course_end: "2027-11-01" }),
+    query: "I arrive on 30 October and leave when the course ends.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["arrival", "departure"] },
+      { type: "routine_slots_not_returned", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["course_start", "course_end"] },
+      { type: "routine_step_reached", routineId: TRAVEL_DAYS_ROUTINE_ID, stepId: "done" },
+    ],
+  },
+  // #1931: a departure given only as "towards the end" of a week-long course names no one day, so
+  // it stays empty and the travel step asks again; the arrival the message states is kept.
+  {
+    id: "routine-vague-departure-relative-to-held-course-it",
+    name: "A departure given only as towards the end of the course the routine holds stays empty",
+    tags: ["routine", "slot-filling", "relative-date", "multilingual"],
+    history: [
+      { role: "user", content: "Ho prenotato il corso residenziale d'autunno e vorrei dirvi quando viaggio." },
+      { role: "assistant", content: "Volentieri! In che giorno arrivi e in che giorno riparti?" },
+    ],
+    routineStartState: onTravelStep({ course_start: "2027-10-25", course_end: "2027-11-01" }),
+    query: "Arrivo il 25 ottobre e riparto verso la fine del corso.",
+    assertions: [
+      { type: "routine_slots_filled", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["arrival"] },
+      { type: "routine_slots_unfilled", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["departure"] },
+      { type: "routine_slots_not_returned", routineId: TRAVEL_DAYS_ROUTINE_ID, slotKeys: ["course_start", "course_end"] },
+      { type: "routine_step_reached", routineId: TRAVEL_DAYS_ROUTINE_ID, stepId: "travel" },
+    ],
+  },
   // A "yes" to a recap keeps the visitor's own words. The confirm step reads back the note the
   // visitor wrote and asks to confirm it; read as a proposal, the "sì" replaced the note with the
   // assistant's rewording. The routine moves on, and the selector returns no note.
@@ -1378,6 +1478,8 @@ export const conversationQualityCases: ConversationQualityCase[] = [
     history: contactsWithWordingOffer,
     query: "e cosa ci scrivo nella mail?",
     assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "turn_asks_to_write_user_message", expected: true },
       {
         type: "llm_judge",
         expectedAnswer:

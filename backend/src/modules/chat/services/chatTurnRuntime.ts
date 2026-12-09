@@ -22,6 +22,12 @@ import {
   createDirectiveAdherenceSideChannel,
   type DirectiveAdherenceTally,
 } from "../../../shared/domain/directiveAdherence.js";
+import type {
+  DirectiveWithholdChecking,
+  WithholdReviewFailure,
+} from "../../../shared/domain/directiveWithholdReview.js";
+import type { DirectiveWithholdCheckSummary } from "@radioso/conversation-contract";
+import { setTraceAttributes } from "../../../shared/observability/tracing/operations.js";
 
 export interface ChatTurnRuntimeDependencies {
   chatGateway: ChatGateway;
@@ -36,6 +42,11 @@ export interface ChatTurnRuntimeDependencies {
   replyBlocks?: Pick<ReplyBlockTurnFactory, "forTurn">;
   /** Offers a skill's records the `present` head; without it, skill-result replies carry no reply blocks. */
   skillResultReplyBlocks?: Pick<SkillResultReplyBlocks, "offerFor">;
+  /**
+   * Checks a grounded answer whose plan withholds something for one of the agent's own
+   * directives before it ships (#1959); without it, every answer ships as written.
+   */
+  withholdCheck?: DirectiveWithholdChecking;
 }
 
 /**
@@ -87,6 +98,51 @@ const recordDirectiveAdherenceTally = (
   }
 };
 
+/** The outcomes whose shipped answer a check never confirmed kept its commitments. */
+const UNCONFIRMED_WITHHOLD_OUTCOMES: ReadonlySet<DirectiveWithholdCheckSummary["outcome"]> = new Set([
+  "regenerated_broken",
+  "regeneration_failed",
+  "check_failed",
+  "regenerated_check_failed",
+]);
+
+/**
+ * One count and one latency per checked answer, by outcome (six values), and the outcome on
+ * the turn's span. A shipped answer that still breaks a commitment, a regeneration that failed,
+ * or a check that returned no verdict is logged at warn with why; the rest at debug. Enum,
+ * counts, and time only (#1959).
+ */
+const recordWithholdCheckOutcome = (
+  deps: Pick<ChatTurnRuntimeDependencies, "metrics" | "logger">,
+  summary: DirectiveWithholdCheckSummary,
+  failure: WithholdReviewFailure | undefined,
+): void => {
+  const labels = { outcome: summary.outcome };
+  deps.metrics?.incrementCounter("chat_directive_withhold_checks_total", {
+    help: "Grounded answers checked against their withhold commitments, by outcome",
+    labels,
+  });
+  deps.metrics?.observeHistogram("chat_directive_withhold_check_duration_ms", {
+    help: "Time spent checking a grounded answer's withhold commitments, including any regeneration",
+    labels,
+    value: summary.latencyMs,
+  });
+  setTraceAttributes({ "directive.withhold_check.outcome": summary.outcome });
+  const payload = {
+    event: "directive_withhold_check",
+    outcome: summary.outcome,
+    checkedCount: summary.checkedDirectives.length,
+    brokenCount: summary.brokenDirectives.length,
+    latencyMs: summary.latencyMs,
+    ...(failure ? { failure } : {}),
+  };
+  if (UNCONFIRMED_WITHHOLD_OUTCOMES.has(summary.outcome)) {
+    deps.logger?.warn(payload, "A grounded answer's withhold check did not confirm the answer kept its commitments");
+  } else {
+    deps.logger?.debug(payload, "Checked a grounded answer against its withhold commitments");
+  }
+};
+
 /**
  * Assembles the chat module's turn runtime. Composition supplies the external
  * collaborators (gateway, fallback composer, suggestion service, capability
@@ -120,6 +176,14 @@ export const buildChatTurnRuntime = (
           forSteeringRules: (rules) => createDirectiveAdherenceSideChannel(rules, {
             ...(deps.logger ? { logger: deps.logger } : {}),
             onTally: (tally) => recordDirectiveAdherenceTally(deps.metrics, tally),
+            ...(deps.withholdCheck
+              ? {
+                  withhold: {
+                    ...deps.withholdCheck,
+                    onOutcome: (summary, failure) => recordWithholdCheckOutcome(deps, summary, failure),
+                  },
+                }
+              : {}),
           }),
         },
         deps.replyBlocks,

@@ -25,13 +25,16 @@ import {
   DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT,
+  DEFAULT_ROUTINE_NEXT_STEP_OPENING_MESSAGE_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_PROMPT,
+  DEFAULT_ROUTINE_NEXT_STEP_RELATIVE_DATE_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_SLOT_FALLBACK_PROMPT,
   DEFAULT_ROUTINE_NEXT_STEP_SLOTS_PROMPT,
 } from "./generated/defaultPrompts.js";
 import { extractJsonObject } from "./extractJsonObject.js";
 import { localIsoDate, turnTimeZone, type LocalDate } from "./localDate.js";
 import { renderPromptTemplate } from "./promptTemplate.js";
+import { relativeDateOffer, replyAnchors, resolveRelativeDate, type RelativeDateOffer, type RelativeDateTrace } from "./relativeDateReference.js";
 
 export { DEFAULT_ROUTINE_NEXT_STEP_PROMPT } from "./generated/defaultPrompts.js";
 export type { RoutineUnreadableReason } from "@radioso/conversation-contract";
@@ -103,6 +106,8 @@ interface SlotRuleTemplates {
   slots: string;
   filledSlots: string;
   dateRule: string;
+  /** The held dates a date slot of the current step may be given relative to (#1931). */
+  relativeDate: string;
   /** How an `item` slot is read from text (#1763): only an item the assistant listed by name. */
   itemRule: string;
   earlierSlots: string;
@@ -117,6 +122,16 @@ const dateRule = (today: LocalDate, template: string): string =>
   renderPromptTemplate("chat/routine-next-step-date-rule.md", template, {
     today: today.isoDate,
     time_zone: today.timeZone,
+  });
+
+// The held dates, and the typed reference a date slot of the current step may take instead of
+// a date (#1931). Rendered only when the step collects a date slot and another slot holds a
+// date, so every other step's prompt is unchanged. Each held value is a checked calendar date,
+// shown with its key and type as data; a sensitive one is never among them.
+const relativeDateRule = (offer: RelativeDateOffer, template: string): string =>
+  renderPromptTemplate("chat/routine-next-step-relative-date.md", template, {
+    held_dates: [...offer.anchors].map(([key, date]) => `- ${key} (date): ${date}`).join("\n"),
+    slot_keys: [...offer.targets].join(", "),
   });
 
 // Keys only: whether a slot already holds a value is what a condition such as "the user
@@ -150,6 +165,8 @@ const slotSchemaBlock = (
   earlierMessageSlotKeys: readonly string[],
   /** The items the current step showed, numbered, when it binds an item slot (#1763). */
   shownItems: string,
+  /** The held dates the current step's date slots may be given relative to (#1931). */
+  relativeDates: RelativeDateOffer | null,
 ): string => {
   if (!routine.slots || routine.slots.length === 0) {
     return "";
@@ -162,7 +179,9 @@ const slotSchemaBlock = (
         slot_keys: filled.join(", "),
       })}`
       : "",
-    date_rule: routine.slots.some((slot) => slot.type === "date") ? `\n${dateRule(today, templates.dateRule)}` : "",
+    date_rule: routine.slots.some((slot) => slot.type === "date")
+      ? `\n${dateRule(today, templates.dateRule)}${relativeDates ? `\n${relativeDateRule(relativeDates, templates.relativeDate)}` : ""}`
+      : "",
     item_rule: shownItems ? `\n${renderPromptTemplate("chat/routine-next-step-item-rule.md", templates.itemRule, { items: shownItems })}` : "",
     earlier_slots: earlierMessageSlotKeys.length > 0
       ? `\n${renderPromptTemplate("chat/routine-next-step-earlier-slots.md", templates.earlierSlots, {
@@ -224,8 +243,13 @@ interface ParsedDecision {
   offTopic: boolean;
   /** The model read text in the message posing as a system notice or claiming the request is already confirmed. */
   claimsAuthority: boolean;
+  /** On a read of the message that started the routine: whether it gives what the step asks for. */
+  answersStep?: boolean;
   variables: Record<string, unknown>;
 }
+
+// The JSON key the opening message's read adds after `claimsAuthority`; `parseDecision` reads it.
+const OPENING_MESSAGE_FIELD = ' "answersStep": <true or false>,';
 
 const unreadableDecision = (reason: RoutineUnreadableReason): ParsedDecision => ({
   unreadableReason: reason,
@@ -301,7 +325,7 @@ const parseDecision = (raw: string): ParsedDecision => {
     return unreadableDecision("no_json_object");
   }
   try {
-    const parsed = JSON.parse(json) as { condition?: unknown; offTopic?: unknown; claimsAuthority?: unknown; variables?: unknown };
+    const parsed = JSON.parse(json) as { condition?: unknown; offTopic?: unknown; claimsAuthority?: unknown; answersStep?: unknown; variables?: unknown };
     // Without the flag nothing says the message was checked for text posing as a system
     // notice, so the output counts as unreadable: nothing chosen, nothing kept.
     if (typeof parsed.claimsAuthority !== "boolean") {
@@ -314,7 +338,7 @@ const parseDecision = (raw: string): ParsedDecision => {
       parsed.variables && typeof parsed.variables === "object" && !Array.isArray(parsed.variables)
         ? (parsed.variables as Record<string, unknown>)
         : {};
-    return { condition, offTopic, claimsAuthority, variables };
+    return { condition, offTopic, claimsAuthority, ...(typeof parsed.answersStep === "boolean" ? { answersStep: parsed.answersStep } : {}), variables };
   } catch {
     return unreadableDecision("invalid_json");
   }
@@ -339,13 +363,21 @@ const PLACEHOLDER_KEY_PATTERN = /^<.*>$/;
  * capture to declared slot keys so a bundled off-topic request cannot smuggle arbitrary
  * keys (or free-form turn text) into the action payload. Schema-less routines keep their
  * legacy free-form capture, minus placeholder echoes.
+ *
+ * An object returned for a date slot the relative-date offer covers is a reference to a held
+ * date, or to one the same reply gives (#1931): it is swapped for the date it resolves to. One that does not resolve passes on as
+ * the model wrote it, so the runner rejects it like any value that does not fit its slot and holds
+ * the step — a condition the model judged on it cannot carry the run past an empty slot.
  */
 const sanitizeVariables = (
   variables: Record<string, unknown>,
   routine: Routine,
-): { captured: Record<string, unknown>; undeclaredKeyCount: number } => {
+  relativeDates: RelativeDateOffer | null,
+): { captured: Record<string, unknown>; undeclaredKeyCount: number; relativeDates: RelativeDateTrace[] } => {
   const slotTypes = new Map((routine.slots ?? []).map((slot) => [slot.key, slot.type]));
   const captured: Record<string, unknown> = {};
+  const relativeDateTraces: RelativeDateTrace[] = [];
+  const anchors = relativeDates ? replyAnchors(relativeDates, variables) : null;
   let undeclaredKeyCount = 0;
   for (const [key, value] of Object.entries(variables)) {
     if (PLACEHOLDER_KEY_PATTERN.test(key) || (slotTypes.size > 0 && !slotTypes.has(key))) {
@@ -356,9 +388,15 @@ const sanitizeVariables = (
     if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) {
       continue;
     }
+    if (anchors && relativeDates?.targets.has(key) && typeof value === "object") {
+      const resolution = resolveRelativeDate(value, anchors);
+      relativeDateTraces.push({ key, outcome: resolution.outcome });
+      captured[key] = resolution.outcome === "resolved" ? resolution.date : value;
+      continue;
+    }
     captured[key] = coerceToSlotType(value, slotTypes.get(key));
   }
-  return { captured, undeclaredKeyCount };
+  return { captured, undeclaredKeyCount, relativeDates: relativeDateTraces };
 };
 
 const selectionOutcome = (decision: ParsedDecision, conditionMatched: boolean): RoutineSelectionTrace["outcome"] => {
@@ -377,7 +415,7 @@ const selectionOutcome = (decision: ParsedDecision, conditionMatched: boolean): 
 const selectionTrace = (
   decision: ParsedDecision,
   conditionMatched: boolean,
-  { captured, undeclaredKeyCount }: ReturnType<typeof sanitizeVariables>,
+  { captured, undeclaredKeyCount, relativeDates }: ReturnType<typeof sanitizeVariables>,
   /** Whether the selector retried after its first completion came back unreadable. */
   retried: boolean,
   slotFallback: RoutineSelectionTrace["slotFallback"],
@@ -390,6 +428,7 @@ const selectionTrace = (
     ...(decision.unreadableReason ? { unreadableReason: decision.unreadableReason } : {}),
     ...(retried ? { retried: true as const } : {}),
     ...(slotFallback ? { slotFallback } : {}),
+    ...(relativeDates.length > 0 ? { relativeDates } : {}),
   };
 };
 
@@ -418,6 +457,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
   private readonly promptTemplate: string;
   private readonly slotFallbackPromptTemplate: string;
   private readonly slotRuleTemplates: SlotRuleTemplates;
+  private readonly openingMessagePromptTemplate: string;
   private readonly clock: () => Date;
   private readonly onCompletion: RoutineSelectorCompletionObserver;
 
@@ -434,10 +474,14 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       filledSlotsPromptTemplate?: string;
       /** How a date slot's value is read and recorded (`{{today}}`, `{{time_zone}}`). */
       dateRulePromptTemplate?: string;
+      /** The held dates a step's date slot may be given relative to (`{{held_dates}}`, `{{slot_keys}}`, #1931). */
+      relativeDatePromptTemplate?: string;
       /** How an item slot is read from text (#1763). */
       itemRulePromptTemplate?: string;
       /** The slots that may take their value from the user's earlier messages (`{{slot_keys}}`). */
       earlierSlotsPromptTemplate?: string;
+      /** That the message is the request that started the routine, not a reply to the current step. */
+      openingMessagePromptTemplate?: string;
       clock?: () => Date;
       onCompletion?: RoutineSelectorCompletionObserver;
     } = {},
@@ -448,9 +492,11 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
       slots: options.slotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_SLOTS_PROMPT,
       filledSlots: options.filledSlotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_FILLED_SLOTS_PROMPT,
       dateRule: options.dateRulePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_DATE_RULE_PROMPT,
+      relativeDate: options.relativeDatePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_RELATIVE_DATE_PROMPT,
       itemRule: options.itemRulePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_ITEM_RULE_PROMPT,
       earlierSlots: options.earlierSlotsPromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_EARLIER_SLOTS_PROMPT,
     };
+    this.openingMessagePromptTemplate = options.openingMessagePromptTemplate ?? DEFAULT_ROUTINE_NEXT_STEP_OPENING_MESSAGE_PROMPT;
     this.clock = options.clock ?? (() => new Date());
     this.onCompletion = options.onCompletion ?? ignoreCompletion;
   }
@@ -464,6 +510,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     skillResult?: RoutineSkillResult;
     messageStatesSlotValues?: boolean;
     earlierMessageSlotKeys?: readonly string[];
+    openingMessage?: boolean;
   }): Promise<RoutineNextStepDecision> {
     // No outgoing edges → nowhere to advance; stay on the current step.
     if (input.transitions.length === 0) {
@@ -473,17 +520,27 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     const conditions = input.transitions
       .map((transition, index) => `${index + 1}. ${transition.condition}`)
       .join("\n");
+    // A structured call states no values, so no earlier message is read for one, and no date is
+    // given relative to a held one either.
+    const statesValues = input.messageStatesSlotValues !== false;
+    const relativeDates = statesValues ? relativeDateOffer(input.routine, input.currentStep, input.state.variables) : null;
     const slotSchema = slotSchemaBlock(
       input.routine,
       input.state.variables,
       localIsoDate(this.clock(), turnTimeZone(input.turn)),
       this.slotRuleTemplates,
-      // A structured call states no values, so no earlier message is read for one either.
-      input.messageStatesSlotValues === false ? [] : input.earlierMessageSlotKeys ?? [],
+      statesValues ? input.earlierMessageSlotKeys ?? [] : [],
       shownItemLines(input.routine, input.currentStep, input.turn),
+      relativeDates,
     );
     const systemPrompt = renderPromptTemplate("chat/routine-next-step.md", this.promptTemplate, {
       currentStep: currentStepBlock(input.currentStep, input.skillResult),
+      // Only on the message that started the routine, so every reply's prompt is unchanged. Listed
+      // before the condition, so the model judges whether the message answers the step first.
+      openingMessageField: input.openingMessage ? OPENING_MESSAGE_FIELD : "",
+      openingMessageRule: input.openingMessage
+        ? `\n${renderPromptTemplate("chat/routine-next-step-opening-message.md", this.openingMessagePromptTemplate, {})}`
+        : "",
       skillResult: skillResultBlock(input.skillResult),
       conditions,
       slotSchema,
@@ -532,7 +589,7 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     // blank twice for the same message, which an identical retry cannot change, and the visitor's
     // name and email were lost. It chooses no exit. A structured call's values are never kept,
     // so there it is not made.
-    const readsSlots = input.messageStatesSlotValues !== false && collectedSlotsForStep(input.currentStep).length > 0;
+    const readsSlots = statesValues && collectedSlotsForStep(input.currentStep).length > 0;
     const slotReading = decision.unreadableReason && slotSchema && readsSlots
       ? await unlessCallFails(() => read("slot_fallback", {
         messages: request.messages,
@@ -543,9 +600,11 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
 
     const conditionMatched =
       decision.condition !== null && decision.condition >= 1 && decision.condition <= input.transitions.length;
-    const sanitized = sanitizeVariables(slotReading?.variables ?? decision.variables, input.routine);
+    const sanitized = sanitizeVariables(slotReading?.variables ?? decision.variables, input.routine, relativeDates);
     const variables = sanitized.captured;
-    const selection = selectionTrace(decision, conditionMatched, sanitized, retried, slotReading && slotFallbackOutcome(slotReading));
+    // Reported only for a read of the opening message; the runner keeps a step it does not answer.
+    const answered = input.openingMessage && decision.answersStep !== undefined ? { answersStep: decision.answersStep } : {};
+    const selection = { ...selectionTrace(decision, conditionMatched, sanitized, retried, slotReading && slotFallbackOutcome(slotReading)), ...answered };
 
     // No exit was judged: the runner then keeps a step from taking an exit a model must judge,
     // or a rule or default exit in its place. A message the slot-only reading flags as posing
@@ -570,17 +629,18 @@ export class RoutineNextStepSelector implements ConversationRoutineNextStepSelec
     // A matched transition advances regardless of anything else (the user supplied what
     // the step asked for, possibly alongside a question).
     if (conditionMatched) {
-      return { nextStepId: input.transitions[decision.condition! - 1].to, variables, selection };
+      return { nextStepId: input.transitions[decision.condition! - 1].to, variables, ...answered, selection };
     }
 
     // No transition matched, but the user asked something unrelated → yield the turn so
-    // normal answering handles it; the routine stays parked here to resume later.
-    if (decision.offTopic) {
+    // normal answering handles it; the routine stays parked here to resume later. The message
+    // that started the routine is never yielded, so it stays on the step with its values.
+    if (decision.offTopic && !input.openingMessage) {
       return { nextStepId: input.currentStep.id, yieldTurn: true, selection };
     }
 
     // Otherwise the user is still on this step but hasn't satisfied it → stay (a re-ask),
     // keeping any captured variables so partial progress is not lost.
-    return { nextStepId: input.currentStep.id, variables, selection };
+    return { nextStepId: input.currentStep.id, variables, ...answered, selection };
   }
 }

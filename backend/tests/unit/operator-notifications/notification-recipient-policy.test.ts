@@ -244,6 +244,91 @@ describe("NotificationRecipientPolicyService", () => {
     expect(sendConfirmation).not.toHaveBeenCalled();
   });
 
+  describe("when recipients are confirmed on add", () => {
+    const build = (states: StateStore, info = vi.fn()) => {
+      const sendConfirmation = vi.fn(async (_input: { email: string }) => ({ dispatched: true }));
+      const metrics = { incrementCounter: vi.fn() };
+      const service = new NotificationRecipientPolicyService({
+        enabled: true,
+        confirmRecipientsWithoutEmail: true,
+        states,
+        sendConfirmation,
+        now: () => NOW,
+        logger: { info },
+        metrics,
+      });
+      return { service, sendConfirmation, metrics, info };
+    };
+
+    it("confirms added addresses without sending a confirmation, leaving stopped ones alone", async () => {
+      const states = store({ "stopped@example.com": "revoked" });
+      vi.mocked(states.confirm).mockResolvedValue(true);
+      const { service, sendConfirmation, metrics, info } = build(states);
+
+      await service.requestConfirmations({
+        workspaceId: "workspace-id",
+        agentId: "agent-id",
+        emails: ["New@example.com", "stopped@example.com"],
+        idempotencyKey: "change-id",
+      });
+
+      expect(sendConfirmation).not.toHaveBeenCalled();
+      expect(states.reserveConfirmationSend).not.toHaveBeenCalled();
+      expect(states.confirm).toHaveBeenCalledTimes(1);
+      expect(states.confirm).toHaveBeenCalledWith("recipient:new@example.com", 0, NOW);
+      expect(metrics.incrementCounter).toHaveBeenCalledWith(
+        "notification_recipient_confirmation_events_total",
+        expect.objectContaining({ labels: { event: "auto_confirmed" } }),
+      );
+      expect(JSON.stringify(info.mock.calls)).not.toContain("example.com");
+    });
+
+    it("delivers to a recipient that was waiting before the setting applied", async () => {
+      const states = store({});
+      vi.mocked(states.confirm).mockResolvedValue(true);
+      const { service, sendConfirmation } = build(states);
+
+      const prepared = await service.prepareDelivery({
+        workspaceId: "workspace-id",
+        workspaceName: "Acme",
+        agentName: "Concierge",
+        emails: ["waiting@example.com"],
+        idempotencyKey: "request-id",
+      });
+
+      expect(prepared.eligibleEmails).toEqual(["waiting@example.com"]);
+      expect(prepared.skippedRecipients).toEqual([]);
+      expect(sendConfirmation).not.toHaveBeenCalled();
+    });
+
+    it("skips a recipient it could not confirm", async () => {
+      const states = store({});
+      vi.mocked(states.confirm).mockResolvedValue(false);
+      const { service } = build(states);
+
+      const prepared = await service.prepareDelivery({
+        workspaceId: "workspace-id",
+        workspaceName: "Acme",
+        agentName: "Concierge",
+        emails: ["waiting@example.com"],
+        idempotencyKey: "request-id",
+      });
+
+      expect(prepared.skippedRecipients).toEqual([{ email: "waiting@example.com", reason: "unconfirmed" }]);
+    });
+
+    it("confirms instead of re-sending when an operator asks to resend", async () => {
+      const states = store({});
+      vi.mocked(states.confirm).mockResolvedValue(true);
+      const { service, sendConfirmation } = build(states);
+
+      await service.resendConfirmation({ workspaceId: "workspace-id", idempotencyKey: "k", email: "waiting@example.com" });
+
+      expect(sendConfirmation).not.toHaveBeenCalled();
+      expect(states.confirm).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("resumes a stopped recipient by recipient identity", async () => {
     const states = store({});
     const service = new NotificationRecipientPolicyService({ enabled: true, states, sendConfirmation: vi.fn(async () => ({ dispatched: true })), now: () => NOW });

@@ -171,7 +171,7 @@ describe("turn planning prompt budget", () => {
 
     const outcome = await new TurnPlanCoordinator(service).plan(evalAgentTurn({ query: "Can I schedule a demo?" }));
 
-    expect(everyRoutineOffered.candidates).toHaveLength(7);
+    expect(everyRoutineOffered.candidates).toHaveLength(8);
     expect(outcome.status).toBe("planned");
     expect(service.plan).toHaveBeenCalledTimes(1);
   });

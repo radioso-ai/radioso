@@ -201,6 +201,24 @@ describe('ElevenLabs voice runtime', () => {
     expect(otherSocket.closed).toBe(0)
   })
 
+  it("closes the socket of a call already ended before the event loop can deliver the socket's open event", async () => {
+    const abandon = new AbortController()
+    abandon.abort()
+    let socket!: FakeWebSocket
+    startSession.mockImplementation(async () => {
+      socket = new window.WebSocket('wss://vendor.test/v1/convai/conversation?sig=1') as unknown as FakeWebSocket
+      // The client attaches its listeners synchronously after constructing the socket; a task
+      // queued by the browser (the socket's open event) can run before a timer does.
+      await Promise.resolve()
+      return new Promise(() => undefined)
+    })
+    void elevenLabsVoiceRuntime.open({ signedUrl: 'wss://vendor.test/v1/convai/conversation?sig=1', sessionKey: 'k', locale: 'en' }, callbacks(), abandon.signal)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(socket.closed).toBe(1)
+  })
+
   it('leaves an open session to its own end: aborting after it opened closes nothing', async () => {
     const abandon = new AbortController()
     let vendorSocket: FakeWebSocket | null = null

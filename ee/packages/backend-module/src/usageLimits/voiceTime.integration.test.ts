@@ -1,29 +1,13 @@
 import { randomUUID } from "node:crypto";
 
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { UsageLimitDatabasePort } from "../radiosoModuleTypes.js";
-
-// The catalog leaves a voice minute unpriced until it has a price; these cases price it, and the
-// unpriced case puts it back, through this one switch.
-const voicePrice = vi.hoisted((): { conversationsPerMinute: number | null } => ({ conversationsPerMinute: 0.5 }));
-
-vi.mock("@radioso/plan-catalog", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@radioso/plan-catalog")>();
-  const countsAs = {
-    ...actual.PLAN_CATALOG.countsAs,
-    get voice_minute() {
-      return voicePrice.conversationsPerMinute;
-    },
-  };
-  return { ...actual, PLAN_CATALOG: { ...actual.PLAN_CATALOG, countsAs } };
-});
-
-const { EnterpriseUsageLimitService } = await import("./usageLimitService.js");
-const { UsageLimitExceededError } = await import("./errors.js");
-const { usageLimitMigrator } = await import("./usageLimitMigrator.js");
-const { currentPeriodStart } = await import("./period.js");
+import { EnterpriseUsageLimitService } from "./usageLimitService.js";
+import { UsageLimitExceededError } from "./errors.js";
+import { usageLimitMigrator } from "./usageLimitMigrator.js";
+import { currentPeriodStart } from "./period.js";
 
 const integrationDatabaseUrl = process.env.INTEGRATION_DATABASE_URL;
 
@@ -132,12 +116,8 @@ describeIfDatabase("EE voice time metering integration", () => {
     }
   });
 
-  beforeEach(() => {
-    voicePrice.conversationsPerMinute = 0.5;
-  });
-
-  /** An account and workspace; with a plan of `monthlyConversationLimit` unless it is null, or `withPlan` names an unlimited one. */
-  const seedAccount = async (monthlyConversationLimit: number | null, options: { withPlan?: boolean } = {}): Promise<{ accountId: string; workspaceId: string }> => {
+  /** An account and workspace, on the catalog plan `planKey` unless it is null. */
+  const seedAccount = async (planKey: string | null = "satellite"): Promise<{ accountId: string; workspaceId: string }> => {
     const accountId = randomUUID();
     const workspaceId = randomUUID();
     await database.query(`INSERT INTO accounts (id, email) VALUES ($1, $2)`, [accountId, `voice-${accountId}@example.com`]);
@@ -145,142 +125,110 @@ describeIfDatabase("EE voice time metering integration", () => {
       `INSERT INTO workspaces (id, account_id, public_route_key) VALUES ($1, $2, $3)`,
       [workspaceId, accountId, `voice-route-${workspaceId}`],
     );
-    if (monthlyConversationLimit !== null || options.withPlan) {
-      const service = new EnterpriseUsageLimitService(database);
-      const key = `it_voice_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
-      await service.upsertProfile({
-        key,
-        displayName: "Voice Integration Profile",
-        monthlyAnswerLimit: null,
-        storedDocumentLimit: null,
-        monthlyConversationLimit,
-      });
-      await service.assignProfile(accountId, key);
-    }
+    if (planKey) await new EnterpriseUsageLimitService(database).assignProfile(accountId, planKey);
     return { accountId, workspaceId };
   };
 
-  const claimedLevels = async (accountId: string): Promise<string[]> => {
-    const rows = await database.query<{ level: string }>(
-      `SELECT level FROM ee_usage_limit_alerts WHERE account_id = $1 AND period_start = $2::date ORDER BY level`,
-      [accountId, currentPeriodStart()],
+  const grant = (service: InstanceType<typeof EnterpriseUsageLimitService>, accountId: string, seconds: number) =>
+    service.addVoiceSeconds({ accountId, seconds, reference: `grant-${randomUUID()}`, source: "purchase" });
+
+  const ranOutAt = async (accountId: string): Promise<Date | null | undefined> => {
+    const rows = await database.query<{ ran_out_at: Date | null }>(
+      `SELECT ran_out_at FROM ee_usage_limit_voice_balances WHERE account_id = $1`,
+      [accountId],
     );
-    return rows.map((row) => row.level);
+    return rows[0]?.ran_out_at;
   };
 
-  it("charges a platform call's seconds as conversation units at the voice minute's weight, rounding the running total up", async () => {
-    const { accountId, workspaceId } = await seedAccount(10);
+  it("debits a platform call's seconds from the prepaid balance as it records them, spending no conversation units", async () => {
+    const { accountId, workspaceId } = await seedAccount();
     const service = new EnterpriseUsageLimitService(database);
+    await grant(service, accountId, 600);
 
     await service.recordVoiceTime({ workspaceId, seconds: 60, vendorCredential: "platform" });
     await service.recordVoiceTime({ workspaceId, seconds: 30, vendorCredential: "platform" });
 
     const usage = await service.getAccountUsage(accountId);
-    // Half a conversation a minute: 60 s is five tenths, 90 s rounds 7.5 tenths up to eight.
-    expect(usage.monthlyConversations?.used).toBeCloseTo(0.8);
-    expect(usage.monthlyConversations?.byKind.voice_minute).toBeCloseTo(0.8);
+    expect(usage.monthlyConversations?.used).toBe(0);
     expect(usage.monthlyVoice).toEqual({
       periodStart: currentPeriodStart(),
       resetAt: expect.any(String),
       seconds: 90,
       platformSeconds: 90,
+      balanceSeconds: 510,
     });
   });
 
-  it("refuses a platform call's seconds once the allowance is spent, never borrowing like a customer conversation, and records none of them", async () => {
-    const { accountId, workspaceId } = await seedAccount(1);
+  it("refuses a platform turn the balance can't cover and records none of its seconds", async () => {
+    const { accountId, workspaceId } = await seedAccount();
     const service = new EnterpriseUsageLimitService(database);
+    await grant(service, accountId, 60);
 
-    await service.recordVoiceTime({ workspaceId, seconds: 120, vendorCredential: "platform" });
-    // A customer conversation could borrow a tenth past the allowance; a call's minutes cannot.
-    const refused = service.recordVoiceTime({ workspaceId, seconds: 12, vendorCredential: "platform" });
+    const refused = service.recordVoiceTime({ workspaceId, seconds: 61, vendorCredential: "platform" });
     await expect(refused).rejects.toBeInstanceOf(UsageLimitExceededError);
-    await expect(refused).rejects.toMatchObject({ details: { resource: "monthly_conversations" } });
+    await expect(refused).rejects.toMatchObject({ details: { resource: "voice_minutes", limit: 60, used: 61, profileKey: "satellite" } });
 
-    const usage = await service.getAccountUsage(accountId);
-    expect(usage.monthlyConversations?.used).toBe(1);
-    // The seconds and their charge are one write: a refused charge leaves no seconds recorded and unbilled.
-    expect(usage.monthlyVoice.platformSeconds).toBe(120);
-    // The allowance alerts claim their levels as for every other kind.
-    expect(await claimedLevels(accountId)).toEqual(expect.arrayContaining(["limit_reached", "nearing_limit"]));
+    expect((await service.getAccountUsage(accountId)).monthlyVoice).toMatchObject({ seconds: 0, platformSeconds: 0, balanceSeconds: 60 });
   });
 
-  it("records a workspace-key call's seconds without reading the plan, and never refuses them, even with the allowance spent", async () => {
-    const { accountId, workspaceId } = await seedAccount(1);
+  it("refuses a platform turn on an account that never bought voice minutes", async () => {
+    const { accountId, workspaceId } = await seedAccount("comet");
     const service = new EnterpriseUsageLimitService(database);
-    await service.reserveAnswer({ workspaceId, surface: "website_embed", usage: "conversation_reply", conversationId: randomUUID() });
+
+    await expect(service.recordVoiceTime({ workspaceId, seconds: 5, vendorCredential: "platform" })).rejects.toMatchObject({
+      details: { resource: "voice_minutes", limit: 0 },
+    });
+    expect((await service.getAccountUsage(accountId)).monthlyVoice).toMatchObject({ platformSeconds: 0, balanceSeconds: 0 });
+  });
+
+  it("records a workspace-key call's seconds without reading the plan or the balance, and never refuses them", async () => {
+    const { accountId, workspaceId } = await seedAccount("comet");
+    const service = new EnterpriseUsageLimitService(database);
     const profileReads = vi.spyOn(service as unknown as { findProfileForAccount: () => Promise<unknown> }, "findProfileForAccount");
 
     await expect(service.recordVoiceTime({ workspaceId, seconds: 600, vendorCredential: "workspace" })).resolves.toBeUndefined();
     expect(profileReads).not.toHaveBeenCalled();
 
-    const usage = await service.getAccountUsage(accountId);
-    expect(usage.monthlyConversations?.used).toBe(1);
-    expect(usage.monthlyConversations?.byKind.voice_minute).toBe(0);
-    expect(usage.monthlyVoice).toMatchObject({ seconds: 600, platformSeconds: 0 });
+    expect((await service.getAccountUsage(accountId)).monthlyVoice).toMatchObject({ seconds: 600, platformSeconds: 0, balanceSeconds: 0 });
   });
 
-  it("refuses a platform call while a voice minute has no price, and records none of its seconds", async () => {
-    voicePrice.conversationsPerMinute = null;
-    const { accountId, workspaceId } = await seedAccount(null);
+  it("grants seconds once per reference, so a replayed purchase adds nothing", async () => {
+    const { accountId } = await seedAccount();
+    const service = new EnterpriseUsageLimitService(database);
+    const reference = `evt_${randomUUID()}`;
+
+    await expect(service.addVoiceSeconds({ accountId, seconds: 15_000, reference, source: "purchase" })).resolves.toEqual({ balanceSeconds: 15_000, applied: true });
+    await expect(service.addVoiceSeconds({ accountId, seconds: 15_000, reference, source: "purchase" })).resolves.toEqual({ balanceSeconds: 15_000, applied: false });
+    await expect(service.addVoiceSeconds({ accountId: randomUUID(), seconds: 60, reference, source: "staff" })).rejects.toThrow();
+    await expect(service.addVoiceSeconds({ accountId, seconds: 0, reference: "zero", source: "staff" })).rejects.toThrow();
+  });
+
+  it("marks the balance run out once it can no longer start a call, and a grant re-arms it", async () => {
+    const { accountId, workspaceId } = await seedAccount();
+    const service = new EnterpriseUsageLimitService(database);
+    await grant(service, accountId, 120);
+
+    await service.recordVoiceTime({ workspaceId, seconds: 50, vendorCredential: "platform" });
+    expect(await ranOutAt(accountId)).toBeNull();
+    await service.recordVoiceTime({ workspaceId, seconds: 20, vendorCredential: "platform" });
+    const first = await ranOutAt(accountId);
+    expect(first).toBeInstanceOf(Date);
+    // Later turns on the same run-out leave the first mark in place.
+    await service.recordVoiceTime({ workspaceId, seconds: 10, vendorCredential: "platform" });
+    await expect(service.recordVoiceTime({ workspaceId, seconds: 45, vendorCredential: "platform" })).rejects.toBeInstanceOf(UsageLimitExceededError);
+    expect(await ranOutAt(accountId)).toEqual(first);
+
+    await grant(service, accountId, 15_000);
+    expect(await ranOutAt(accountId)).toBeNull();
+  });
+
+  it("finds the prepaid balance a workspace's calls spend from", async () => {
+    const { accountId, workspaceId } = await seedAccount();
     const service = new EnterpriseUsageLimitService(database);
 
-    const refused = service.recordVoiceTime({ workspaceId, seconds: 45, vendorCredential: "platform" });
-    await expect(refused).rejects.toBeInstanceOf(UsageLimitExceededError);
-    await expect(refused).rejects.toMatchObject({ details: { resource: "monthly_voice_minutes" } });
-    expect((await service.getAccountUsage(accountId)).monthlyVoice).toMatchObject({ seconds: 0, platformSeconds: 0 });
-  });
-
-  it("records a platform call on an account no conversation limit governs, with its price counted by kind", async () => {
-    const { accountId, workspaceId } = await seedAccount(null);
-    const service = new EnterpriseUsageLimitService(database);
-
-    await service.recordVoiceTime({ workspaceId, seconds: 60, vendorCredential: "platform" });
-
-    const kinds = await database.query<{ used_tenths: number }>(
-      `SELECT used_tenths FROM ee_usage_limit_unit_kind_counters WHERE account_id = $1 AND kind = 'voice_minute'`,
-      [accountId],
-    );
-    expect(kinds[0]?.used_tenths).toBe(5);
-    expect((await service.getAccountUsage(accountId)).monthlyVoice).toMatchObject({ seconds: 60, platformSeconds: 60 });
-  });
-
-  it("reports no voice time for an account whose calls charged nothing this period", async () => {
-    const { accountId, workspaceId } = await seedAccount(5);
-    const service = new EnterpriseUsageLimitService(database);
-    await service.recordVoiceTime({ workspaceId, seconds: 0, vendorCredential: "platform" });
-
-    expect((await service.getAccountUsage(accountId)).monthlyVoice).toMatchObject({ seconds: 0, platformSeconds: 0 });
-  });
-
-  describe("the allowance a call on Radioso's account may spend", () => {
-    it("is what the plan's allowance has left plus the prepaid credits, in tenths of a conversation", async () => {
-      const { accountId, workspaceId } = await seedAccount(2);
-      const service = new EnterpriseUsageLimitService(database);
-
-      await expect(service.findVoiceAllowance(workspaceId)).resolves.toEqual({ spendableTenths: 20 });
-      await service.recordVoiceTime({ workspaceId, seconds: 120, vendorCredential: "platform" });
-      await expect(service.findVoiceAllowance(workspaceId)).resolves.toEqual({ spendableTenths: 10 });
-      await service.addCredits({ accountId, conversations: 3, reference: `voice-allowance-${randomUUID()}` });
-      await expect(service.findVoiceAllowance(workspaceId)).resolves.toEqual({ spendableTenths: 40 });
-    });
-
-    it("is none once the allowance is spent", async () => {
-      const { workspaceId } = await seedAccount(1);
-      const service = new EnterpriseUsageLimitService(database);
-      await service.recordVoiceTime({ workspaceId, seconds: 120, vendorCredential: "platform" });
-
-      await expect(service.findVoiceAllowance(workspaceId)).resolves.toEqual({ spendableTenths: 0 });
-    });
-
-    it("is unlimited on a plan no conversation limit governs, and absent for an account with no plan", async () => {
-      const unlimited = await seedAccount(null, { withPlan: true });
-      const noPlan = await seedAccount(null);
-      const service = new EnterpriseUsageLimitService(database);
-
-      await expect(service.findVoiceAllowance(unlimited.workspaceId)).resolves.toEqual({ spendableTenths: null });
-      await expect(service.findVoiceAllowance(noPlan.workspaceId)).resolves.toBeNull();
-      await expect(service.findVoiceAllowance(randomUUID())).resolves.toBeNull();
-    });
+    await expect(service.findVoiceBalance(workspaceId)).resolves.toEqual({ accountId, balanceSeconds: 0 });
+    await grant(service, accountId, 90);
+    await expect(service.findVoiceBalance(workspaceId)).resolves.toEqual({ accountId, balanceSeconds: 90 });
+    await expect(service.findVoiceBalance(randomUUID())).resolves.toBeNull();
   });
 });

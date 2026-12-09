@@ -228,6 +228,7 @@ const createApp = (
     gateway?: StripeGateway;
     repository?: BillingCustomerRepository;
     autoTopUpRepository?: AutoTopUpRepository;
+    voiceAutoTopUpRepository?: AutoTopUpRepository;
     dependencyOptions?: Parameters<typeof createDependencies>[1];
     /** The account's assigned usage-limit profile key. `null` (the default) mirrors an
      *  unassigned account, which `getAccountUsage` reports with `profile: null`, and the
@@ -261,7 +262,10 @@ const createApp = (
     createBillingRoutes(dependencies, config, {
       gateway: overrides.gateway,
       repository: overrides.repository ?? new FakeBillingCustomerRepository(),
-      autoTopUpRepository: overrides.autoTopUpRepository ?? new FakeAutoTopUpRepository(),
+      autoTopUpRepositories: {
+        conversations: overrides.autoTopUpRepository ?? new FakeAutoTopUpRepository(),
+        voice_minutes: overrides.voiceAutoTopUpRepository ?? new FakeAutoTopUpRepository(),
+      },
       usageService: {
         async getAccountUsage() {
           return {
@@ -274,6 +278,9 @@ const createApp = (
         },
         async addCredits() {
           return { credits: 0, applied: true };
+        },
+        async addVoiceSeconds() {
+          return { balanceSeconds: 0, applied: true };
         },
       },
     }),
@@ -503,7 +510,7 @@ describe("PUT /api/v1/ee/billing/auto-top-up", () => {
         accountId: sessionAccountId,
         eventType: "billing.auto_top_up_updated",
         eventStatus: "success",
-        metadata: { enabled: true, maxPacksPerMonth: 4 },
+        metadata: { pack: "conversations", enabled: true, maxPacksPerMonth: 4 },
       }),
     );
   });
@@ -629,6 +636,95 @@ describe("POST /api/v1/ee/billing/checkout", () => {
     expect(response.body.error.code).toBe("top_up_unavailable");
     expect(gateway.findPriceByLookupKey).not.toHaveBeenCalled();
     expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("voice minutes on Radioso's voice account", () => {
+  const activeRepository = (): FakeBillingCustomerRepository => {
+    const repository = new FakeBillingCustomerRepository();
+    repository.rows.set(sessionAccountId, {
+      accountId: sessionAccountId,
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+      priceId: null,
+      interval: null,
+      status: "active",
+      billingEmail: null,
+      currentPeriodEnd: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    return repository;
+  };
+
+  it("reports whether the plan sells voice minutes and the voice auto top-up apart from the conversation one", async () => {
+    const voiceAutoTopUpRepository = new FakeAutoTopUpRepository();
+    await voiceAutoTopUpRepository.upsertSettings({ accountId: sessionAccountId, enabled: true, maxPacksPerMonth: 2 });
+
+    const paid = await withSessionCookie(
+      request(createApp(configuredConfig, { repository: activeRepository(), voiceAutoTopUpRepository, profileKey: "satellite" })).get("/api/v1/ee/billing/me"),
+    ).expect(200);
+    const free = await withSessionCookie(request(createApp(configuredConfig, { repository: activeRepository() })).get("/api/v1/ee/billing/me")).expect(200);
+
+    expect(paid.body.voiceMinutes).toEqual({
+      available: true,
+      autoTopUp: expect.objectContaining({ available: true, enabled: true, maxPacksPerMonth: 2 }),
+    });
+    expect(paid.body.autoTopUp).toEqual(expect.objectContaining({ enabled: false }));
+    expect(free.body.voiceMinutes).toEqual({ available: false, autoTopUp: expect.objectContaining({ available: false, enabled: false }) });
+  });
+
+  it("turns voice auto top-up on without touching the conversation setting, and refuses it on the free plan", async () => {
+    const autoTopUpRepository = new FakeAutoTopUpRepository();
+    const voiceAutoTopUpRepository = new FakeAutoTopUpRepository();
+    const auditRecord = vi.fn(async () => undefined);
+
+    const response = await withSessionCookie(
+      request(createApp(configuredConfig, { repository: activeRepository(), autoTopUpRepository, voiceAutoTopUpRepository, profileKey: "planet", dependencyOptions: { auditRecord } }))
+        .put("/api/v1/ee/billing/auto-top-up")
+        .send({ pack: "voice_minutes", enabled: true, maxPacksPerMonth: 2 }),
+    ).expect(200);
+    const refused = await withSessionCookie(
+      request(createApp(configuredConfig, { repository: activeRepository() }))
+        .put("/api/v1/ee/billing/auto-top-up")
+        .send({ pack: "voice_minutes", enabled: true, maxPacksPerMonth: 2 }),
+    ).expect(409);
+
+    expect(response.body.autoTopUp).toEqual(expect.objectContaining({ enabled: true, maxPacksPerMonth: 2 }));
+    expect(await voiceAutoTopUpRepository.getSettings(sessionAccountId)).toEqual(expect.objectContaining({ enabled: true }));
+    expect(await autoTopUpRepository.getSettings(sessionAccountId)).toBeNull();
+    expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: "billing.auto_top_up_updated",
+      metadata: { pack: "voice_minutes", enabled: true, maxPacksPerMonth: 2 },
+    }));
+    expect(refused.body.error.code).toBe("auto_top_up_unavailable");
+  });
+
+  it("opens a one-time checkout for a voice pack on a paid plan", async () => {
+    const gateway = createFakeGateway();
+    const response = await withSessionCookie(
+      request(createApp(configuredConfig, { gateway, profileKey: "satellite" }))
+        .post("/api/v1/ee/billing/checkout")
+        .send({ pack: "voice_minutes", returnPath: "/usage" }),
+    ).expect(200);
+
+    expect(response.body).toEqual({ url: "https://checkout.stripe.com/session/123" });
+    expect(gateway.findPriceByLookupKey).toHaveBeenCalledWith(PLAN_CATALOG.voiceMinutes.stripeLookupKey);
+    expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: "payment", paymentMetadata: { accountId: sessionAccountId, kind: "voice_minutes" } }),
+    );
+  });
+
+  it("sells no voice pack on the free plan, without touching Stripe", async () => {
+    const gateway = createFakeGateway();
+    const response = await withSessionCookie(
+      request(createApp(configuredConfig, { gateway }))
+        .post("/api/v1/ee/billing/checkout")
+        .send({ pack: "voice_minutes", returnPath: "/usage" }),
+    ).expect(409);
+
+    expect(response.body.error.code).toBe("voice_minutes_unavailable");
+    expect(gateway.findPriceByLookupKey).not.toHaveBeenCalled();
   });
 });
 

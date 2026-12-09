@@ -1,0 +1,65 @@
+import { PLAN_CATALOG, findPlan } from "@radioso/plan-catalog";
+
+/**
+ * What a prepaid pack buys: conversations on the plan's meter, or voice minutes on Radioso's
+ * vendor account. Each pack has its own Stripe price, its own plan flag, and its own auto top-up.
+ */
+export type TopUpPackKind = "conversations" | "voice_minutes";
+
+export const TOP_UP_PACK_KINDS: readonly TopUpPackKind[] = ["conversations", "voice_minutes"];
+
+/** The usage writes a granted pack lands in (`EnterpriseUsageLimitService` in production). */
+export interface TopUpPackGrants {
+  addCredits(input: { accountId: string; conversations: number; reference: string }): Promise<{ applied: boolean }>;
+  addVoiceSeconds(input: {
+    accountId: string;
+    seconds: number;
+    reference: string;
+    source: "purchase" | "auto_top_up";
+  }): Promise<{ applied: boolean }>;
+}
+
+export const topUpPackLookupKey = (pack: TopUpPackKind): string =>
+  pack === "voice_minutes" ? PLAN_CATALOG.voiceMinutes.stripeLookupKey : PLAN_CATALOG.topUp.stripeLookupKey;
+
+/** The pack a Stripe price sells, by its lookup key; null for any other price. */
+export const topUpPackForLookupKey = (lookupKey: string | null): TopUpPackKind | null =>
+  TOP_UP_PACK_KINDS.find((pack) => topUpPackLookupKey(pack) === lookupKey) ?? null;
+
+/**
+ * Whether the catalog sells this pack on the plan: `topUps` for conversations, `voiceMinutes` for
+ * voice minutes. A plan id the catalog does not list (a legacy plan or a hand-assigned profile)
+ * buys neither.
+ */
+export const planSellsTopUpPack = (planId: string, pack: TopUpPackKind): boolean => {
+  const plan = findPlan(planId);
+  return (pack === "voice_minutes" ? plan?.voiceMinutes : plan?.topUps) ?? false;
+};
+
+/** An auto top-up invoice's pack, from its `radioso_pack` metadata; invoices that name none buy conversations. */
+export const topUpPackOf = (metadataValue: string | undefined): TopUpPackKind =>
+  metadataValue === "voice_minutes" ? "voice_minutes" : "conversations";
+
+/** Grants one pack under `reference`, once: a replayed reference applies nothing. */
+export const grantTopUpPack = async (
+  usage: TopUpPackGrants,
+  pack: TopUpPackKind,
+  input: { accountId: string; reference: string; source: "purchase" | "auto_top_up" },
+): Promise<{ applied: boolean }> => {
+  const result =
+    pack === "voice_minutes"
+      ? await usage.addVoiceSeconds({
+          accountId: input.accountId,
+          seconds: PLAN_CATALOG.voiceMinutes.packMinutes * 60,
+          reference: input.reference,
+          source: input.source,
+        })
+      : await usage.addCredits({ accountId: input.accountId, conversations: PLAN_CATALOG.topUp.conversations, reference: input.reference });
+  return { applied: result.applied };
+};
+
+/** What one pack holds, for the audit event that records its grant. */
+export const topUpPackGrantFacts = (pack: TopUpPackKind): Record<string, number> =>
+  pack === "voice_minutes"
+    ? { voiceMinutes: PLAN_CATALOG.voiceMinutes.packMinutes }
+    : { conversations: PLAN_CATALOG.topUp.conversations };

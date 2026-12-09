@@ -174,7 +174,7 @@ export const buildInfrastructure = (input: {
   const voicePlatformPolicy = !composition.voicePlatformPolicyRegistration
     ? new NoopVoicePlatformPolicy()
     : typeof composition.voicePlatformPolicyRegistration === "function"
-      ? composition.voicePlatformPolicyRegistration({ database, logger })
+      ? composition.voicePlatformPolicyRegistration({ database, logger, audit: auditService })
       : composition.voicePlatformPolicyRegistration;
   // OSS default: durable usage accounting out of the box (FR-027). A module may
   // still override the recorder by registering its own.

@@ -159,7 +159,7 @@ const USAGE_LIMIT_RESOURCES = [
   "stored_documents",
   "stored_indexed_bytes",
   "monthly_indexed_bytes",
-  "monthly_voice_minutes",
+  "voice_minutes",
 ] as const;
 
 export type UsageLimitResource = (typeof USAGE_LIMIT_RESOURCES)[number];

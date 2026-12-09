@@ -41,6 +41,7 @@ describe("GET /api/v1/plans", () => {
       "selfServeCeilingPlanId",
       "taxBehavior",
       "topUp",
+      "voiceMinutes",
     ]);
     for (const plan of response.body.plans as Record<string, unknown>[]) {
       expect(Object.keys(plan).sort()).toEqual([
@@ -59,8 +60,17 @@ describe("GET /api/v1/plans", () => {
         "stripe",
         "support",
         "topUps",
+        "voiceMinutes",
       ]);
     }
+  });
+
+  it("publishes the voice-minute pack and which plans sell it", async () => {
+    const response = await request(createApp()).get("/api/v1/plans").expect(200);
+
+    expect(response.body.voiceMinutes).toEqual({ packMinutes: 250, packPriceCents: 5000, stripeLookupKey: "voice_minutes_250" });
+    expect(Object.fromEntries((response.body.plans as Array<{ id: string; voiceMinutes: boolean }>).map((plan) => [plan.id, plan.voiceMinutes])))
+      .toEqual({ comet: false, satellite: true, planet: true });
   });
 
   it("sets a short public cache header", async () => {

@@ -50,6 +50,12 @@ export interface Plan {
    * profile) is likewise ineligible — see `isTopUpEligible` in the backend module's billing code.
    */
   readonly topUps: boolean;
+  /**
+   * Whether the plan sells the prepaid voice-minute pack ({@link PlanVoiceMinutes}), which pays for
+   * calls on Radioso's own voice vendor account. Paid plans only (owner-approved 2026-12-09); a
+   * workspace on any plan may still bring its own vendor key.
+   */
+  readonly voiceMinutes: boolean;
   /** Null on the free plan: nothing to buy. */
   readonly stripe: PlanStripePricing | null;
 }
@@ -63,12 +69,24 @@ export interface PlanTopUp {
 /**
  * Opt-in auto top-up's per-account pack cap. `defaultMaxPacksPerMonth` is the cap a newly
  * enabled account starts with; `maxPacksPerMonthLimit` is the upper bound an account may raise
- * it to. The pack itself is the existing {@link PlanTopUp}; only a plan with `topUps: true` may
- * enable auto top-up at all.
+ * it to. The same cap holds for each pack on its own: the conversation pack ({@link PlanTopUp},
+ * on a plan with `topUps: true`) and the voice-minute pack ({@link PlanVoiceMinutes}, on a plan
+ * with `voiceMinutes: true`).
  */
 export interface PlanAutoTopUp {
   readonly defaultMaxPacksPerMonth: number;
   readonly maxPacksPerMonthLimit: number;
+}
+
+/**
+ * The prepaid voice-minute pack: call time on Radioso's own voice vendor account, sold apart from
+ * the plan's conversations and kept as a balance of seconds. A minute costs
+ * `packPriceCents / packMinutes` ({@link voiceMinutePriceCents}); only the pack is stored.
+ */
+export interface PlanVoiceMinutes {
+  readonly packMinutes: number;
+  readonly packPriceCents: number;
+  readonly stripeLookupKey: string;
 }
 
 /** The provider names the backend's capability resolver accepts. */
@@ -90,14 +108,10 @@ export interface PlanManagedModels {
   readonly default: ManagedModelSelection;
 }
 
-export type UsageCountKind = "conversation" | "copilot" | "test_run" | "pulse_report" | "page_read" | "voice_minute" | "other";
+export type UsageCountKind = "conversation" | "copilot" | "test_run" | "pulse_report" | "page_read" | "other";
 
-/**
- * Conversations each kind counts as. Every kind costs a fixed weight per use, except a minute of a
- * voice call Radioso pays the vendor for, priced per minute: `null` until it has a price, and a call
- * on Radioso's vendor account is refused while it has none.
- */
-export type PlanUsageWeights = Readonly<Record<Exclude<UsageCountKind, "voice_minute">, number> & { voice_minute: number | null }>;
+/** Conversations each kind counts as, a fixed weight per use. */
+export type PlanUsageWeights = Readonly<Record<UsageCountKind, number>>;
 
 /**
  * Whether catalog prices include VAT. Every Stripe price the catalog defines carries this as its
@@ -122,6 +136,7 @@ export interface PlanCatalog {
   readonly countsAs: PlanUsageWeights;
   readonly topUp: PlanTopUp;
   readonly autoTopUp: PlanAutoTopUp;
+  readonly voiceMinutes: PlanVoiceMinutes;
   readonly managedModels: PlanManagedModels;
 }
 
@@ -136,6 +151,9 @@ export const PLAN_CATALOG: PlanCatalog = plansJson as PlanCatalog;
 
 export const findPlan = (id: string): Plan | undefined =>
   PLAN_CATALOG.plans.find((plan) => plan.id === id);
+
+/** What a minute of the voice-minute pack costs, in cents. */
+export const voiceMinutePriceCents = (): number => PLAN_CATALOG.voiceMinutes.packPriceCents / PLAN_CATALOG.voiceMinutes.packMinutes;
 
 export const formatPrice = (cents: number, currency: string = PLAN_CATALOG.currency): string => {
   const isWhole = cents % 100 === 0;

@@ -1,5 +1,7 @@
 import { PLAN_CATALOG, STRIPE_PLAN_METADATA_KEY, type PlanId } from "@radioso/plan-catalog";
 
+import { planSellsTopUpPack, type TopUpPackKind } from "./topUpPacks.js";
+
 /**
  * Pure Stripe price/plan mapping helpers. Knows the catalog; must never know Stripe HTTP or the
  * database. Every caller (webhook handler, routes) reaches Stripe only through the narrow
@@ -13,11 +15,6 @@ export type BillingSubscriptionStatus = "active" | "past_due" | "canceled" | "no
 /** The subset of a Stripe product this module reads: its plan-id metadata. */
 interface StripeProductMetadataSource {
   metadata: Record<string, string> | null | undefined;
-}
-
-/** The subset of a Stripe price this module reads: its lookup key. */
-interface StripePriceLookupKeySource {
-  lookup_key: string | null | undefined;
 }
 
 /** Looks up the Stripe price lookup key for a self-serve plan + billing interval. `null` when the
@@ -44,11 +41,6 @@ export const planIdForProduct = (
   return plan ? plan.id : null;
 };
 
-/** True when a price is the conversation top-up pack, identified by lookup key alone (never by
- *  Stripe price id). */
-export const isTopUpPrice = (price: StripePriceLookupKeySource): boolean =>
-  price.lookup_key === PLAN_CATALOG.topUp.stripeLookupKey;
-
 /**
  * Whether an account on this plan id may buy the prepaid top-up pack (CFO-approved 2026-09-15):
  * sold on paid plans only, never on the free plan, so a free account plus a few packs can't
@@ -56,20 +48,21 @@ export const isTopUpPrice = (price: StripePriceLookupKeySource): boolean =>
  * (`starter_100`, `starter_250`) or a hand-assigned profile — is ineligible too, since the
  * catalog carries no `topUps` fact for it.
  */
-export const isTopUpEligible = (planId: string): boolean =>
-  PLAN_CATALOG.plans.find((plan) => plan.id === planId)?.topUps ?? false;
+export const isTopUpEligible = (planId: string): boolean => planSellsTopUpPack(planId, "conversations");
 
 /**
- * Whether an account may turn on auto top-up: the same `topUps` plan eligibility as a one-off
- * pack purchase, plus an active (not past_due / canceled / absent) subscription to charge. Shared
- * by `GET /me`, `PUT /auto-top-up`, and the sweep's own eligibility check so the three never
+ * Whether an account may turn on auto top-up for a pack: the same plan eligibility as a one-off
+ * purchase of that pack, plus an active (not past_due / canceled / absent) subscription to charge.
+ * Shared by `GET /me`, `PUT /auto-top-up`, and the sweep's own eligibility check so the three never
  * drift on what "available" means.
  */
 export const isAutoTopUpAvailable = (input: {
   planId: string;
   subscriptionStatus: BillingSubscriptionStatus;
   hasSubscription: boolean;
-}): boolean => isTopUpEligible(input.planId) && input.hasSubscription && input.subscriptionStatus === "active";
+  pack: TopUpPackKind;
+}): boolean =>
+  planSellsTopUpPack(input.planId, input.pack) && input.hasSubscription && input.subscriptionStatus === "active";
 
 /** The next self-serve plan above `planId`, in catalog order. `null` at the self-serve ceiling
  *  plan or for a plan id the catalog does not recognize. */

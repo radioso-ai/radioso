@@ -61,7 +61,7 @@ export type UsageLimitResource =
   | "stored_documents"
   | "stored_indexed_bytes"
   | "monthly_indexed_bytes"
-  | "monthly_voice_minutes";
+  | "voice_minutes";
 
 /**
  * Mirrors OSS's `DocumentCapacityUsage` (in `backend/src/shared/domain/usageLimitPolicy.ts`).

@@ -2,9 +2,7 @@ import { sql } from "kysely";
 
 import type { EeDb } from "../db/eeSchema.js";
 import type { VoiceTimeRecordInput } from "../radiosoModuleTypes.js";
-import { UsageLimitExceededError } from "./errors.js";
-import { nextPeriodStart } from "./period.js";
-import { voiceMinuteTenths } from "./usageWeight.js";
+import { debitVoiceSeconds } from "./voiceBalance.js";
 
 type VoiceVendorCredential = VoiceTimeRecordInput["vendorCredential"];
 
@@ -14,19 +12,6 @@ interface VoiceSeconds {
   vendorCredential: VoiceVendorCredential;
   seconds: number;
 }
-
-/** Tenths `seconds` of call time cost at `tenthsPerMinute`, rounded up. */
-const tenthsAt = (seconds: number, tenthsPerMinute: number): number =>
-  // The epsilon keeps a product that lands a float's width past a whole tenth from rounding up.
-  Math.ceil((seconds * tenthsPerMinute) / 60 - 1e-9);
-
-/**
- * Tenths a call's seconds cost as the period's running total grows from `beforeSeconds` to
- * `afterSeconds`. Rounding the running total up, rather than each turn's share, charges the period
- * exactly what its whole time costs, however its turns split it.
- */
-export const voiceTenthsBetween = (beforeSeconds: number, afterSeconds: number, tenthsPerMinute: number): number =>
-  tenthsAt(afterSeconds, tenthsPerMinute) - tenthsAt(beforeSeconds, tenthsPerMinute);
 
 /** Adds the seconds to the period's total for their credential; returns the total after. */
 const recordVoiceSeconds = async (db: EeDb, input: VoiceSeconds): Promise<number> => {
@@ -73,30 +58,16 @@ export const recordOwnKeyVoiceSeconds = async (db: EeDb, input: Omit<VoiceSecond
 };
 
 /**
- * A call's seconds on Radioso's vendor account, and their price: conversation units at the voice
- * minute's price, spent through `charge` in the same transaction. A refused or failed charge rolls
- * the seconds back with it, so no seconds stay recorded and unbilled. Refused while a voice minute
- * has no price.
+ * A call's seconds on Radioso's vendor account: debited from the account's prepaid voice balance
+ * in the write that records them. A turn the balance can't cover is debited and recorded not at
+ * all; the caller refuses it.
  */
 export const recordPlatformVoiceSeconds = async (
   db: EeDb,
-  input: Omit<VoiceSeconds, "vendorCredential"> & { profileKey: string | null },
-  charge: (trx: EeDb, tenths: number) => Promise<unknown>,
-): Promise<void> => {
-  const tenthsPerMinute = voiceMinuteTenths();
-  await db.transaction().execute(async (trx) => {
-    const totalAfter = await recordVoiceSeconds(trx, { ...input, vendorCredential: "platform" });
-    if (tenthsPerMinute === null) {
-      throw new UsageLimitExceededError({
-        profileKey: input.profileKey,
-        resource: "monthly_voice_minutes",
-        limit: 0,
-        used: Math.ceil(totalAfter / 60),
-        periodStart: input.periodStart,
-        resetAt: nextPeriodStart(input.periodStart),
-      });
-    }
-    const tenths = voiceTenthsBetween(totalAfter - input.seconds, totalAfter, tenthsPerMinute);
-    if (tenths > 0) await charge(trx, tenths);
+  input: Omit<VoiceSeconds, "vendorCredential">,
+): Promise<{ debited: boolean; balanceSeconds: number }> =>
+  db.transaction().execute(async (trx) => {
+    const debit = await debitVoiceSeconds(trx, input.accountId, input.seconds);
+    if (debit.debited) await recordVoiceSeconds(trx, { ...input, vendorCredential: "platform" });
+    return debit;
   });
-};

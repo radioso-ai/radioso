@@ -560,8 +560,10 @@ export type ApplicationVoicePlatformPolicyRegistration =
   | ((context: {
       database: UsageLimitDatabasePort;
       logger: {
+        warn(entry: unknown, message?: string): void;
         error(entry: unknown, message?: string): void;
       };
+      audit: PeriodicTaskContext["audit"];
     }) => VoicePlatformPolicy);
 
 export type ApplicationOrganizationCreationGuardRegistration =

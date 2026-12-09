@@ -184,7 +184,7 @@ describe("VoiceTurnService call metering", () => {
       const logger = fakeLogger();
       const metrics = metricsSink();
 
-      const events = await run(service({ chat, meter: meterOf(usageRefusal("monthly_voice_minutes")), logger, metrics }));
+      const events = await run(service({ chat, meter: meterOf(usageRefusal("voice_minutes")), logger, metrics }));
 
       expect(events).toEqual([
         { type: "conversation", conversationId },
@@ -196,7 +196,7 @@ describe("VoiceTurnService call metering", () => {
       expect(fields).toMatchObject({ result: "refused", usageRefused: true, fallbackSpoken: true });
       expect(message).toContain("usage");
       expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_turn_usage_refused_total", expect.objectContaining({
-        labels: { resource: "monthly_voice_minutes" },
+        labels: { resource: "voice_minutes" },
       }));
     });
 
@@ -243,7 +243,7 @@ describe("VoiceTurnService call metering", () => {
     });
 
     it("fails as before for an agent with voice turned off", async () => {
-      const refusal = usageRefusal("monthly_voice_minutes");
+      const refusal = usageRefusal("voice_minutes");
       const logger = fakeLogger();
 
       await expect(run(service({ chat: chatOf(answered), meter: meterOf(refusal), voice: defaultAgentVoiceSettings(), logger })))

@@ -54,10 +54,15 @@ const outputSchema = z.object({
   monthlyIndexedBytes: usageWindowSchema,
   /** Null when the plan meters answers rather than conversations. */
   monthlyConversations: fractionalUsageWindowSchema.nullable(),
-  /** Voice call minutes this period, each started minute counted whole; `platformUsed` ran on Radioso's voice account. */
+  /**
+   * Voice call minutes this period, each started minute counted whole; `platformUsed` ran on
+   * Radioso's voice account. `balanceMinutes`: the prepaid minutes left for calls on Radioso's
+   * voice account, whole minutes only.
+   */
   monthlyVoiceMinutes: z.object({
     used: z.number().int().nonnegative(),
     platformUsed: z.number().int().nonnegative(),
+    balanceMinutes: z.number().int().nonnegative(),
     resetAt: resetAtSchema,
   }),
 });
@@ -105,7 +110,9 @@ const usageToolDescription =
   + "unlimited, because that cap is dormant — read whichever of monthlyConversations or "
   + "monthlyAnswers is non-null. Use it before advising on ingestion or before proposing "
   + "configuration whose cost depends on volume. monthlyVoiceMinutes counts voice call minutes "
-  + "(platformUsed: minutes on Radioso's voice account, which also spend conversations).";
+  + "(platformUsed: minutes on Radioso's voice account) and balanceMinutes, the prepaid voice "
+  + "minutes left for calls on Radioso's voice account. Call minutes never spend conversations; "
+  + "the answers on a call do, like chat answers.";
 
 const usageDescriptor = (deps: { usage: CopilotAccountUsagePort }): CopilotToolDescriptor => ({
   name: "workspace_usage_limits",
@@ -152,6 +159,7 @@ const usageDescriptor = (deps: { usage: CopilotAccountUsagePort }): CopilotToolD
         monthlyVoiceMinutes: {
           used: Math.ceil(usage.monthlyVoice.seconds / 60),
           platformUsed: Math.ceil(usage.monthlyVoice.platformSeconds / 60),
+          balanceMinutes: Math.floor(usage.monthlyVoice.balanceSeconds / 60),
           resetAt: formatResetAt(usage.monthlyVoice.resetAt),
         },
       };

@@ -120,29 +120,3 @@ export const readConversationUsage = async (
     };
   });
 };
-
-/**
- * What a charge of a kind that never borrows (every kind but a customer conversation) may still
- * spend this period, in tenths: the allowance left plus the positive part of the clamped credit
- * balance, as `reserveTenths` would let it. Read without locks or writes, so a charge racing it may
- * spend the room first; that charge refuses itself then.
- */
-export const readSpendableTenths = async (
-  db: EeDb,
-  input: { accountId: string; limitTenths: number; periodStart: string; now: Date },
-): Promise<number> => {
-  const { accountId, periodStart, now } = input;
-  const counter = await db
-    .selectFrom("ee_usage_limit_unit_counters")
-    .select("used_tenths")
-    .where("account_id", "=", accountId)
-    .where("period_start", "=", sql<string>`${periodStart}::date`)
-    .executeTakeFirst();
-  const credits = await db
-    .selectFrom("ee_usage_limit_credits")
-    .select("balance_tenths")
-    .where("account_id", "=", accountId)
-    .executeTakeFirst();
-  const balanceTenths = Math.min(credits?.balance_tenths ?? 0, await validGrantTenths(db, accountId, now));
-  return Math.max(input.limitTenths - (counter?.used_tenths ?? 0), 0) + Math.max(balanceTenths, 0);
-};

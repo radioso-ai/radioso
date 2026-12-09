@@ -1255,7 +1255,7 @@ the same values as `languageSource`) once per turn that runs with the lines
 it chose: not for a turn a person owns, which speaks neither line, nor for one
 a newer request overtook while it set up. It records `voice_call_seconds_total`
 (`vendor_credential`: the seconds each charge metered) and
-`voice_turn_usage_refused_total` (`resource`: `monthly_voice_minutes`,
+`voice_turn_usage_refused_total` (`resource`: `voice_minutes`,
 `monthly_conversations`, `monthly_answers` or `other`). It records `voice_turn_superseded_total` (`stage`:
 `before_speech`, `after_speech`), `voice_turn_abandoned_total` (no labels;
 the turns whose line says `streamAbandoned: true`),

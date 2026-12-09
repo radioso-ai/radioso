@@ -10,6 +10,8 @@ import { billingMigrator } from "./billingMigrator.js";
 import { createBillingRoutes, type BillingConfig } from "./billingRoutes.js";
 import { AutoTopUpDispatcher } from "./autoTopUpDispatcher.js";
 import { StripeSdkGateway } from "./stripeSdkGateway.js";
+import { TOP_UP_PACK_KINDS } from "./topUpPacks.js";
+import { VoiceRunOutNotifier } from "./voiceRunOutNotifier.js";
 
 // 60s: the same sweep-latency ceiling the usage-alert dispatcher uses -- auto top-up reacts to
 // a usage level that the alert sweep already reports on the same cadence, so there is no reason
@@ -51,9 +53,16 @@ export const createBillingApplicationModule = (): ApplicationModule => {
       // knows which plan an account is on, so the policy reads through it rather than re-deriving.
       context.registerManagedModelPolicy?.(({ database }) =>
         new EnterpriseManagedModelPolicy(new EnterpriseUsageLimitService(database)));
-      // Voice calls on Radioso's own vendor account follow the plan and its allowance, read the same way.
-      context.registerVoicePlatformPolicy?.(({ database }) =>
-        new EnterpriseVoicePlatformPolicy(new EnterpriseUsageLimitService(database)));
+      // Voice calls on Radioso's own vendor account follow the plan and the prepaid voice balance,
+      // read the same way. A call start on a low balance asks voice auto top-up for a pack.
+      context.registerVoicePlatformPolicy?.(({ database, logger, audit }) => {
+        const voiceTopUps = new AutoTopUpDispatcher({ database, pack: "voice_minutes", gateway, audit, logger });
+        return new EnterpriseVoicePlatformPolicy(
+          new EnterpriseUsageLimitService(database),
+          { topUpVoiceMinutes: (accountId) => voiceTopUps.topUpAccount(accountId) },
+          logger,
+        );
+      });
 
       context.registerDatabaseMigrator(billingMigrator);
       context.registerRouteMount({
@@ -61,19 +70,30 @@ export const createBillingApplicationModule = (): ApplicationModule => {
         createRouter: (dependencies) => createBillingRoutes(dependencies, config, { gateway }),
       });
 
-      // Opt-in auto top-up's sweep, 60s tick: runs only where `registerPeriodicTask` is wired --
-      // the worker runtime's poll loop locally, and the Cloud Scheduler-driven worker task route
-      // in production -- never the API or migrator. No-ops immediately when `gateway` is undefined.
+      // Opt-in auto top-up's sweep, 60s tick, one pack after the other, then the voice-minutes
+      // ran-out notice: runs only where `registerPeriodicTask` is wired -- the worker runtime's
+      // poll loop locally, and the Cloud Scheduler-driven worker task route in production -- never
+      // the API or migrator. The sweeps no-op when `gateway` is undefined; the notice still runs.
       context.registerPeriodicTask?.({
         id: "ee-billing-auto-top-up",
         intervalMs: AUTO_TOP_UP_SWEEP_INTERVAL_MS,
-        create: (taskContext) =>
-          new AutoTopUpDispatcher({
+        create: (taskContext) => {
+          const dispatchers = TOP_UP_PACK_KINDS.map((pack) => new AutoTopUpDispatcher({
             database: taskContext.database,
+            pack,
             gateway,
             audit: taskContext.audit,
             logger: taskContext.logger,
-          }),
+          }));
+          // After the voice sweep, so a balance it refilled is never reported as run out.
+          const voiceRunOuts = new VoiceRunOutNotifier(taskContext);
+          return {
+            async run() {
+              for (const dispatcher of dispatchers) await dispatcher.run();
+              await voiceRunOuts.run();
+            },
+          };
+        },
       });
     },
   };

@@ -152,7 +152,7 @@ export const usageLimitMigrator: ApplicationDatabaseMigrator = {
     `);
 
     // The month's voice call time per account, by whose vendor account the calls ran on. Kept for
-    // every account; only seconds on Radioso's account (`platform`) also spend conversation units.
+    // every account; seconds on Radioso's account (`platform`) also debit the prepaid voice balance.
     await database.query(`
       CREATE TABLE IF NOT EXISTS ee_usage_limit_voice_seconds (
         account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -161,6 +161,34 @@ export const usageLimitMigrator: ApplicationDatabaseMigrator = {
         seconds INTEGER NOT NULL DEFAULT 0 CHECK (seconds >= 0),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (account_id, period_start, vendor_credential)
+      )
+    `);
+
+    // Prepaid voice minutes on Radioso's vendor account, in seconds. A product of its own: calls
+    // on Radioso's account debit this balance and never spend conversation units. It never goes
+    // negative (a turn the balance can't cover is refused) and its grants never expire.
+    // `ran_out_at` marks the run-out the voice-balance notice reports, once; a grant that lifts
+    // the balance back over a minute clears it, and `ran_out_notified_at` with it.
+    await database.query(`
+      CREATE TABLE IF NOT EXISTS ee_usage_limit_voice_balances (
+        account_id UUID PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        balance_seconds INTEGER NOT NULL DEFAULT 0 CHECK (balance_seconds >= 0),
+        ran_out_at TIMESTAMPTZ,
+        ran_out_notified_at TIMESTAMPTZ,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+
+    // Voice-minute grants, one row per idempotency reference (a Stripe event or invoice id, or a
+    // staff-supplied string), so a replayed purchase grants nothing.
+    await database.query(`
+      CREATE TABLE IF NOT EXISTS ee_usage_limit_voice_grants (
+        account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        reference TEXT NOT NULL,
+        seconds INTEGER NOT NULL CHECK (seconds > 0),
+        source TEXT NOT NULL CHECK (source IN ('purchase', 'auto_top_up', 'staff', 'refund')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (account_id, reference)
       )
     `);
 

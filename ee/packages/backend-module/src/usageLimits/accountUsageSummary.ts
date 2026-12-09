@@ -46,14 +46,16 @@ export interface AccountUsageSummary {
     byKind: Record<UsageKind, number>;
   } | null;
   /**
-   * The period's voice call time, in seconds, as Radioso measures it at each caller turn: every
-   * call's, and the part on Radioso's vendor account (`platformSeconds`), which also spends
-   * conversation units (`monthlyConversations.byKind.voice_minute`).
+   * Voice calls, in seconds. `seconds` and `platformSeconds` are the period's call time as Radioso
+   * measures it at each caller turn: every call's, and the part on Radioso's vendor account.
+   * `balanceSeconds` is the prepaid voice-minute balance calls on Radioso's account spend from; it
+   * carries over month to month. Voice never spends conversation units.
    */
   monthlyVoice: {
     periodStart: string;
     resetAt: string;
     seconds: number;
     platformSeconds: number;
+    balanceSeconds: number;
   };
 }

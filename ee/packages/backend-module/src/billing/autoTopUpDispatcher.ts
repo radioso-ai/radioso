@@ -2,12 +2,14 @@ import { PLAN_CATALOG } from "@radioso/plan-catalog";
 
 import { createEeKysely } from "../db/eeSchema.js";
 import type { UsageLimitDatabasePort } from "../radiosoModuleTypes.js";
-import { EnterpriseUsageLimitService } from "../usageLimits/usageLimitService.js";
+import { EnterpriseUsageLimitService, type AccountUsageSummary } from "../usageLimits/usageLimitService.js";
 import { currentPeriodStart } from "../usageLimits/period.js";
+import { VOICE_AUTO_TOP_UP_BELOW_SECONDS } from "../usageLimits/voiceBalance.js";
 import { PostgresAutoTopUpRepository, type AutoTopUpRepository } from "./autoTopUpRepository.js";
 import { PostgresBillingCustomerRepository, type BillingCustomerRepository } from "./billingCustomerRepository.js";
 import { isAutoTopUpAvailable } from "./planPricing.js";
 import { StripeDefinitiveChargeError, type StripeGateway } from "./stripeGateway.js";
+import { grantTopUpPack, topUpPackGrantFacts, topUpPackLookupKey, type TopUpPackKind } from "./topUpPacks.js";
 
 /** Accounts fetched per keyset page while paging the enabled set. One `run()` call pages through
  *  every enabled account (see `sweepEnabledAccounts`), so this bounds query size, not how many
@@ -28,6 +30,16 @@ const PENDING_LEASE_MS = 5 * 60_000;
  *  it, re-driving is no longer safe; `expireOverduePending` gives up on the row instead. */
 const REDRIVE_WINDOW_MS = 20 * 60 * 60_000;
 
+/**
+ * Whether the account has run low on what the pack buys: a conversation allowance at its limit or
+ * past it, or a prepaid voice balance under `VOICE_AUTO_TOP_UP_BELOW_SECONDS`.
+ */
+const runsLowOn = (pack: TopUpPackKind, usage: AccountUsageSummary): boolean => {
+  if (pack === "voice_minutes") return usage.monthlyVoice.balanceSeconds < VOICE_AUTO_TOP_UP_BELOW_SECONDS;
+  const level = usage.monthlyConversations?.level;
+  return level === "limit_reached" || level === "grace_exhausted";
+};
+
 const errorCode = (error: unknown): string => {
   if (error && typeof error === "object") {
     const candidate = error as { code?: unknown; name?: unknown };
@@ -43,6 +55,8 @@ const errorCode = (error: unknown): string => {
 
 interface AutoTopUpDispatcherInput {
   database: UsageLimitDatabasePort;
+  /** The pack this dispatcher buys; each pack's settings, claims, and charges are its own. */
+  pack: TopUpPackKind;
   /** `undefined` when billing is unconfigured (self-hosted without Stripe) -- `run()` no-ops
    *  immediately rather than evaluating any account. */
   gateway:
@@ -64,7 +78,7 @@ interface AutoTopUpDispatcherInput {
 }
 
 /**
- * The periodic sweep behind opt-in auto top-up. Each run does two things:
+ * The periodic sweep behind opt-in auto top-up, for one pack. Each run does two things:
  *
  * 1. Re-drives every `pending` row whose `updated_at` lease has expired -- a charge this process
  *    (or an earlier one) started but never resolved, because of a crash or an ambiguous Stripe
@@ -72,7 +86,7 @@ interface AutoTopUpDispatcherInput {
  *    replays the exact same idempotent Stripe call sequence (same keys, derived from the row id),
  *    so a charge Stripe already completed is recognized rather than repeated.
  * 2. Pages through every enabled account (not just the same oldest batch every tick) and, for one
- *    whose conversation usage has reached `limit_reached` or `grace_exhausted`, claims one pack
+ *    that runs low on what the pack buys (`runsLowOn`), claims one pack
  *    this period (subject to the paid-pack revision, pending guard, monthly cap, and failure
  *    cooldown -- all enforced by `AutoTopUpRepository.claimPending`) and starts charging it.
  *
@@ -89,7 +103,7 @@ export class AutoTopUpDispatcher {
 
   constructor(private readonly input: AutoTopUpDispatcherInput) {
     this.usage = new EnterpriseUsageLimitService(input.database);
-    this.autoTopUps = new PostgresAutoTopUpRepository(createEeKysely(input.database.pool));
+    this.autoTopUps = new PostgresAutoTopUpRepository(createEeKysely(input.database.pool), input.pack);
     this.billingCustomers = new PostgresBillingCustomerRepository(createEeKysely(input.database.pool));
   }
 
@@ -101,6 +115,14 @@ export class AutoTopUpDispatcher {
     await this.expireOverduePending();
     await this.redriveStalePending();
     await this.sweepEnabledAccounts();
+  }
+
+  /** Buys a pack for one account now, when its auto top-up is on and it runs low; the same guards as the sweep. */
+  async topUpAccount(accountId: string): Promise<void> {
+    if (!this.input.gateway) {
+      return;
+    }
+    await this.processAccount(accountId);
   }
 
   /**
@@ -211,8 +233,7 @@ export class AutoTopUpDispatcher {
 
     const paidPackRevision = await this.autoTopUps.getPaidPackRevision(accountId);
     const usage = await this.usage.getAccountUsage(accountId);
-    const level = usage.monthlyConversations?.level;
-    if (level !== "limit_reached" && level !== "grace_exhausted") {
+    if (!runsLowOn(this.input.pack, usage)) {
       return;
     }
 
@@ -222,6 +243,7 @@ export class AutoTopUpDispatcher {
       planId,
       subscriptionStatus: billingRow?.status ?? "none",
       hasSubscription: Boolean(billingRow?.stripeSubscriptionId),
+      pack: this.input.pack,
     });
     if (!available || !billingRow?.stripeSubscriptionId) {
       return;
@@ -270,7 +292,12 @@ export class AutoTopUpDispatcher {
         const draft = await gateway.createTopUpInvoiceDraft({
           customerId: input.customerId,
           subscriptionId: input.subscriptionId,
-          metadata: { radioso_kind: "auto_top_up", account_id: input.accountId, auto_top_up_id: input.id },
+          metadata: {
+            radioso_kind: "auto_top_up",
+            radioso_pack: this.input.pack,
+            account_id: input.accountId,
+            auto_top_up_id: input.id,
+          },
           idempotencyKey: `${input.id}:create`,
         });
         invoiceId = draft.invoiceId;
@@ -282,7 +309,7 @@ export class AutoTopUpDispatcher {
         return;
       }
 
-      const priceRef = await gateway.findPriceByLookupKey(PLAN_CATALOG.topUp.stripeLookupKey);
+      const priceRef = await gateway.findPriceByLookupKey(topUpPackLookupKey(this.input.pack));
       if (!priceRef) {
         throw new Error("top_up_price_not_configured");
       }
@@ -321,23 +348,23 @@ export class AutoTopUpDispatcher {
   }
 
   /**
-   * Grants the pack's credits and marks the row paid, the moment THIS process learns -- from its
+   * Grants the pack and marks the row paid, the moment THIS process learns -- from its
    * own charge call, a re-drive's status check, or an expiring row's status check -- that Stripe
    * has paid the invoice. Uses the exact reference the `invoice.paid` webhook also uses
    * (`auto_top_up:<invoiceId>`), so whichever of the two gets here first grants the credits and
-   * the other is a safe no-op: `addCredits` dedupes on that reference, and `markPaid` on an
+   * the other is a safe no-op: the grant dedupes on that reference, and `markPaid` on an
    * already-`paid` row does nothing. Audits only when this call is the one that actually granted
-   * the credits, so a redundant settlement (this process after the webhook, or vice versa) never
+   * the pack, so a redundant settlement (this process after the webhook, or vice versa) never
    * reports a second grant that did not happen.
    */
   private async settlePaid(input: { id: string; accountId: string; invoiceId: string }): Promise<void> {
-    const creditResult = await this.usage.addCredits({
+    const grant = await grantTopUpPack(this.usage, this.input.pack, {
       accountId: input.accountId,
-      conversations: PLAN_CATALOG.topUp.conversations,
       reference: `auto_top_up:${input.invoiceId}`,
+      source: "auto_top_up",
     });
     await this.autoTopUps.markPaid(input.id);
-    if (!creditResult.applied) {
+    if (!grant.applied) {
       return;
     }
     await this.input.audit.record({
@@ -345,7 +372,7 @@ export class AutoTopUpDispatcher {
       workspaceId: null,
       eventType: "billing.auto_top_up_paid",
       eventStatus: "success",
-      metadata: { autoTopUpId: input.id, conversations: PLAN_CATALOG.topUp.conversations },
+      metadata: { autoTopUpId: input.id, pack: this.input.pack, ...topUpPackGrantFacts(this.input.pack) },
     });
   }
 

@@ -17,7 +17,7 @@ import type {
   VoiceTimeRecordInput,
 } from "../radiosoModuleTypes.js";
 import { conversationUsageLevel, graceLimitTenths, TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
-import { clampCreditBalance, readConversationUsage, readSpendableTenths } from "./conversationUsageRead.js";
+import { clampCreditBalance, readConversationUsage } from "./conversationUsageRead.js";
 import { UsageLimitAccountNotFoundError, UsageLimitExceededError } from "./errors.js";
 import { currentPeriodStart, nextPeriodStart } from "./period.js";
 import { claimGraceExhaustedSafely, claimLevelsCrossed, clearAlertClaims } from "./alerts/alertClaims.js";
@@ -27,6 +27,7 @@ import { mapProfile, type UsageLimitProfile } from "./usageLimitProfile.js";
 import type { AccountUsageSummary } from "./accountUsageSummary.js";
 import { countPersistedAssistantAnswers, countStoredDocuments, readMonthlyIndexedBytes, sumStoredIndexedBytes } from "./accountUsageReads.js";
 import { readVoiceSeconds, recordOwnKeyVoiceSeconds, recordPlatformVoiceSeconds } from "./voiceTime.js";
+import { grantVoiceSeconds, readVoiceBalance, type VoiceGrantInput } from "./voiceBalance.js";
 
 // Re-exported for existing importers (e.g. staffConsole/organizationDirectoryService.ts):
 // conversationUsageLevel.ts is the one owner of this unit now that reserveTenths' grace
@@ -214,7 +215,12 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         limit: profile?.monthlyIndexedByteLimit ?? null,
       },
       monthlyConversations: profile ? await readConversationUsage(this.db, { accountId, profile, periodStart, now: this.now() }) : null,
-      monthlyVoice: { periodStart, resetAt: nextPeriodStart(periodStart), ...await readVoiceSeconds(this.db, accountId, periodStart) },
+      monthlyVoice: {
+        periodStart,
+        resetAt: nextPeriodStart(periodStart),
+        ...await readVoiceSeconds(this.db, accountId, periodStart),
+        balanceSeconds: await readVoiceBalance(this.db, accountId),
+      },
     };
   }
 
@@ -356,36 +362,47 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
 
   /**
    * A call's time since it was last charged. Seconds on the workspace's own vendor key are recorded
-   * and never refused, without reading the plan; seconds Radioso paid the vendor for spend
-   * conversation units at `countsAs.voice_minute` a minute, with no grace borrowing, in the write that
-   * records them, and are refused, recording nothing, while the allowance is out or a minute has no price.
+   * and never refused, without reading the plan or the balance; seconds Radioso paid the vendor for
+   * are debited from the account's prepaid voice balance in the write that records them, and a turn
+   * the balance can't cover is refused, recording nothing. Voice never spends conversation units.
    */
   async recordVoiceTime(input: VoiceTimeRecordInput): Promise<void> {
     const accountId = await this.resolveAccountId(input);
     if (!accountId || input.seconds <= 0) return;
-    const now = this.now();
-    const seconds = { accountId, periodStart: currentPeriodStart(now), seconds: input.seconds };
+    const seconds = { accountId, periodStart: currentPeriodStart(this.now()), seconds: input.seconds };
     if (input.vendorCredential === "workspace") return recordOwnKeyVoiceSeconds(this.db, seconds);
-    const profile = await this.findProfileForAccount(accountId);
-    const account = { accountId, profile, periodStart: seconds.periodStart, now };
-    await recordPlatformVoiceSeconds(this.db, { ...seconds, profileKey: profile?.key ?? null }, (trx, tenths) => this.chargeUnits(account, "voice_minute", tenths, trx));
+    const charged = await recordPlatformVoiceSeconds(this.db, seconds);
+    if (charged.debited) return;
+    throw new UsageLimitExceededError({
+      profileKey: (await this.findProfileForAccount(accountId))?.key ?? null,
+      resource: "voice_minutes",
+      limit: charged.balanceSeconds,
+      used: input.seconds,
+    });
   }
 
-  /** Spends `tenths` of `kind` against a conversation limit, or records them where none governs the account; inside `within` when given. */
-  private chargeUnits(account: UnitAccount, kind: UsageKind, tenths: number, within?: EeDb): Promise<UsageLimitReservation> {
+  /**
+   * Prepaid voice minutes on Radioso's vendor account, in seconds. Called by the Stripe webhook,
+   * voice auto top-up, and the operator console. Idempotent on `(accountId, reference)`.
+   */
+  addVoiceSeconds(input: VoiceGrantInput): Promise<{ balanceSeconds: number; applied: boolean }> {
+    return grantVoiceSeconds(this.db, input);
+  }
+
+  /** Spends `tenths` of `kind` against a conversation limit, or records them where none governs the account. */
+  private chargeUnits(account: UnitAccount, kind: UsageKind, tenths: number): Promise<UsageLimitReservation> {
     const { accountId, profile, periodStart, now } = account;
     const limit = profile?.monthlyConversationLimit;
     return profile && typeof limit === "number"
-      ? this.reserveTenths(accountId, profile, periodStart, kind, tenths, limit * TENTHS_PER_CONVERSATION, now, within)
-      : recordUncappedTenths(within ?? this.db, { accountId, periodStart, kind, tenths });
+      ? this.reserveTenths(accountId, profile, periodStart, kind, tenths, limit * TENTHS_PER_CONVERSATION, now)
+      : recordUncappedTenths(this.db, { accountId, periodStart, kind, tenths });
   }
 
   /**
    * Charge `tenths` against the period's allowance plus prepaid credits, in one
    * transaction serialised on the account's counter row. Credits are consumed
    * only for the part of a charge that runs past the plan limit, so the plan
-   * allowance is always spent first and credits carry over month to month. Inside `within`, the
-   * caller's transaction, when given, so the charge commits or rolls back with the caller's write.
+   * allowance is always spent first and credits carry over month to month.
    */
   private async reserveTenths(
     accountId: string,
@@ -395,10 +412,9 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     tenths: number,
     limitTenths: number,
     now = this.now(),
-    within?: EeDb,
   ): Promise<UsageLimitReservation> {
     try {
-      const spend = async (trx: EeDb): Promise<void> => {
+      await this.db.transaction().execute(async (trx) => {
         await trx
           .insertInto("ee_usage_limit_unit_counters")
           .values({ account_id: accountId, period_start: sql<string>`${periodStart}::date`, used_tenths: 0 })
@@ -435,7 +451,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         // larger than the current grace (carried across a downgrade to a smaller plan, say)
         // must not eat into a fresh period's allowance — it only shrinks the borrowing room
         // left, down to zero, never below. The two formulas agree whenever borrowed <= grace.
-        // Every other kind (copilot, test_run, pulse_report, page_read, voice_minute) never borrows: its ceiling is the
+        // Every other kind (copilot, test_run, pulse_report, page_read) never borrows: its ceiling is the
         // positive part of the balance alone, so carried debt caps it at the allowance rather
         // than refusing it any earlier than that.
         const borrowedTenths = Math.max(-balanceTenths, 0);
@@ -490,8 +506,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
             .execute();
         }
         await addKindTenths(trx, { accountId, periodStart, kind, tenths });
-      };
-      await (within ? spend(within) : this.db.transaction().execute(spend));
+      });
     } catch (error) {
       // The refusing transaction above rolled back without committing anything, so the
       // grace_exhausted claim for a refused customer conversation is a separate statement
@@ -819,21 +834,10 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     return profile?.key ?? null;
   }
 
-  /**
-   * What a workspace's account may still spend on calls on Radioso's own vendor account, in tenths
-   * of a conversation: null where the account has no plan, and an unlimited allowance
-   * (`spendableTenths: null`) where no conversation limit governs the plan. Read-only; the voice
-   * platform policy is the consumer.
-   */
-  async findVoiceAllowance(workspaceId: string): Promise<{ spendableTenths: number | null } | null> {
+  /** The prepaid voice balance a workspace's calls on Radioso's vendor account spend from; null without an account. Read-only. */
+  async findVoiceBalance(workspaceId: string): Promise<{ accountId: string; balanceSeconds: number } | null> {
     const accountId = await this.resolveAccountId({ workspaceId });
-    const profile = accountId ? await this.findProfileForAccount(accountId) : null;
-    if (!accountId || !profile) return null;
-    const limit = profile.monthlyConversationLimit;
-    if (typeof limit !== "number") return { spendableTenths: null };
-    const now = this.now();
-    const limitTenths = limit * TENTHS_PER_CONVERSATION;
-    return { spendableTenths: await readSpendableTenths(this.db, { accountId, limitTenths, periodStart: currentPeriodStart(now), now }) };
+    return accountId ? { accountId, balanceSeconds: await readVoiceBalance(this.db, accountId) } : null;
   }
 
   private async lockAccountUsage(db: EeDb, accountId: string): Promise<void> {

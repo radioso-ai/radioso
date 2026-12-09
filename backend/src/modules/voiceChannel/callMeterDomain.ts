@@ -59,7 +59,7 @@ export interface VoiceCallMeterStore {
 export class VoiceCallNotStartedRefusal extends Error {
   readonly code = USAGE_LIMIT_EXCEEDED_CODE;
   readonly statusCode = 429;
-  readonly details = { resource: "monthly_voice_minutes" } as const;
+  readonly details = { resource: "voice_minutes" } as const;
 
   constructor() {
     super("A call on Radioso's voice account runs only on a session Radioso started");

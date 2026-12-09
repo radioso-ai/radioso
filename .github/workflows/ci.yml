@@ -279,6 +279,9 @@ jobs:
       - name: Test the changelog generator
         run: node --test tests/release/*.test.mjs
 
+      - name: Test the failure-issue and agent-fix scripts
+        run: node --test tests/automation/*.test.mjs
+
       - name: Check the pull request title
         # main is squash-merged and GitHub seeds the squash subject from this title, so the
         # title is the changelog line the release that ships it will carry.

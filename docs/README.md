@@ -17,6 +17,7 @@ Before creating or revising documentation in this repo, read the [Docs Style Gui
 - [Agent Context Workflow](./agent-context-workflow.md) - lightweight workflow and `.context/` template for low-context feature starts
 - [Lint And Dead-Code Gates](./code-quality-gates.md) - what the workspace lint run and the dead-code ratchet check, and what to do when one fails
 - [Cutting A Release](./releases.md) - how a version names a commit, how the changelog is generated, and why the pull request title is checked
+- [Agent Fix](./agent-fix.md) - how a failing `main` or nightly eval becomes an issue, and how the `agent:fix` label turns an issue into a draft pull request
 - [OSS And SaaS Observability](./oss-saas-observability.md) - runtime flags, `/metrics`, and optional PostHog or Sentry adapters
 - [Monitoring And Alerts](./monitoring-alerts.md) - which signals a deployment exposes, and example Prometheus alert rules
 - [Monitoring On Google Cloud](./monitoring-google-cloud.md) - Terraform alert policies, uptime check, and Cloud Run health probes

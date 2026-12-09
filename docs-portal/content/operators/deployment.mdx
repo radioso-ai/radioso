@@ -1,7 +1,7 @@
 ---
 title: "Deployment"
 description: "Production deployment expectations for Radioso and the standalone docs portal."
-last_updated: 2026-12-08
+last_updated: 2026-12-09
 ---
 
 import { Callout } from 'nextra/components'
@@ -183,9 +183,9 @@ Turning on **Voice channel** on an agent's **Voice** card, when the agent has no
 
 ## Radioso's own ElevenLabs account
 
-An Enterprise Edition deployment can run voice calls on an ElevenLabs account of its own. When a workspace's plan includes voice minutes, it turns on **Voice channel** without an ElevenLabs key. Set `ELEVENLABS_API_KEY` on the backend and the document worker to a key of that account with the **Agents** permission (`convai_read` and `convai_write`). The backend connects agents and starts their calls on it, and the worker deletes their recordings with it. A workspace's own key always comes first: a workspace that stores one connects on its own account.
+An Enterprise Edition deployment can run voice calls on an ElevenLabs account of its own. A workspace on a plan that sells voice minutes turns on **Voice channel** without an ElevenLabs key. Set `ELEVENLABS_API_KEY` on the backend and the document worker to a key of that account with the **Agents** permission (`convai_read` and `convai_write`). The backend connects agents and starts their calls on it, and the worker deletes their recordings with it. A workspace's own key always comes first: a workspace that stores one connects on its own account.
 
-The key takes effect once the plan catalog prices a voice minute (`countsAs.voice_minute`; see [Enterprise usage limits](/operators/enterprise-usage-limits#conversation-metering)). Then a workspace whose account has a plan connects on Radioso's account, each minute of its calls spends the plan's conversations, and a call starts only while the plan, with any prepaid conversations, can pay for a minute of it. On each ElevenLabs agent it creates on this account, Radioso turns on ElevenLabs authentication, so the agent opens only sessions Radioso signed, allows at most 5 calls at once, and has ElevenLabs end each call at 10 minutes. A turn from a session Radioso didn't start is refused like one the plan can't pay for.
+The plan catalog decides which plans sell voice minutes (`voiceMinutes: true` on a plan; Satellite and Planet in the shipped catalog; see [Voice minutes](/operators/enterprise-usage-limits#voice-minutes)). A workspace on such a plan connects on Radioso's account, each second of its calls spends the account's prepaid voice minutes, and a call starts only while that balance holds at least a minute. On each ElevenLabs agent it creates on this account, Radioso turns on ElevenLabs authentication, so the agent opens only sessions Radioso signed, allows at most 5 calls at once, and has ElevenLabs end each call at 10 minutes. A turn from a session Radioso didn't start is refused like one the balance can't pay for.
 
 Deleting a workspace, or an organization with its workspaces, deletes their ElevenLabs agents on this account once the deletion commits. One ElevenLabs doesn't delete is logged as `Voice vendor agent on Radioso's account left at the vendor after its workspace was deleted` with its `vendorAgentId`, and counted in `voice_runtime_connection_total` as `operation: "workspace_deleted"`, `outcome: "vendor_agent_left"`; delete it in ElevenLabs.
 

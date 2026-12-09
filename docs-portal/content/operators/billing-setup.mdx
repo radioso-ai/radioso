@@ -1,14 +1,16 @@
 ---
 title: "Billing setup"
 description: "Connect Stripe to Radioso Enterprise: sync the plan catalog into Stripe products, prices, customer portal, tax defaults, and webhook, then set the environment variables that turn billing on."
-last_updated: 2026-10-18
+last_updated: 2026-12-09
 ---
 
 # Billing setup
 
-Radioso Enterprise's plan card lets an account subscribe to a paid plan, buy a conversation top-up, and open the Stripe customer portal without an operator touching the console. All of it runs through Stripe Checkout and the Stripe customer portal; Radioso never stores a card number.
+Radioso Enterprise's plan card lets an account subscribe to a paid plan, buy a conversation top-up or voice minutes, and open the Stripe customer portal without an operator touching the console. All of it runs through Stripe Checkout and the Stripe customer portal; Radioso never stores a card number.
 
 The top-up pack is sold on Satellite and Planet, never on Comet: a free account plus a few packs would undercut Satellite. Each pack's conversations expire 12 months after purchase, with the oldest conversations spent first. `POST /api/v1/ee/billing/checkout` checks plan eligibility against the catalog before it creates a Stripe session, so a Comet account (or an account on a plan the catalog doesn't list) gets `409 top_up_unavailable` rather than a checkout URL.
+
+Voice minutes, for calls on Radioso's own ElevenLabs account, are a pack of their own: 250 minutes for €50, sold on each plan with `voiceMinutes: true` in the catalog (Satellite and Planet). They add to a separate voice balance, apart from the conversations, and the checkout answers `409 voice_minutes_unavailable` on any other plan. See [Voice minutes](/operators/enterprise-usage-limits#voice-minutes).
 
 Getting there takes three steps: run `stripe:sync` so your Stripe account matches the plan catalog, give Stripe Tax a head office address, and set the environment variables below. The same steps work for a Stripe sandbox and for live mode, so both accounts end up configured identically.
 
@@ -24,7 +26,7 @@ A self-hosted install that never sets `STRIPE_SECRET_KEY` runs with billing off 
 
 ## Sync the catalog into Stripe
 
-`@radioso/plan-catalog` (`ee/packages/plan-catalog/src/plans.json`) holds every number Radioso sells: plan prices, the conversation top-up, and the managed service. The `stripe:sync` command reads it and makes the Stripe account behind `STRIPE_SECRET_KEY` match it. It creates or corrects the products, the lookup-keyed prices, the account's tax defaults, the customer portal configuration, and, when you pass a URL, the webhook endpoint. Run it as often as you like: once the account matches, it plans nothing.
+`@radioso/plan-catalog` (`ee/packages/plan-catalog/src/plans.json`) holds every number Radioso sells: plan prices, the conversation top-up, the voice-minute pack, and the managed service. The `stripe:sync` command reads it and makes the Stripe account behind `STRIPE_SECRET_KEY` match it. It creates or corrects the products, the lookup-keyed prices, the account's tax defaults, the customer portal configuration, and, when you pass a URL, the webhook endpoint. Run it as often as you like: once the account matches, it plans nothing.
 
 Start with a dry run. It prints the mode, the account, and every change it would make, and changes nothing:
 
@@ -110,6 +112,7 @@ Radioso looks up every Stripe price by its **lookup key**, never by price ID. Th
 | `radioso_plan_satellite` | Radioso Satellite | `plan = satellite` |
 | `radioso_plan_planet` | Radioso Planet | `plan = planet` |
 | `radioso_topup` | Radioso conversation top-up (300 conversations) | none |
+| `radioso_voice_minutes` | Radioso voice minutes (250 minutes) | none |
 | `radioso_managed_service` | Radioso managed service | none |
 
 The sync owns the products at these ids: it creates them where they're missing and keeps their name, tax code, and plan metadata matching the catalog. On an account where one of the lookup keys below already sits on a different, hand-created product, the dry run lists that key moving to the sync's product, naming the price it replaces — review that line before you `--apply`.
@@ -121,13 +124,14 @@ The sync owns the products at these ids: it creates them where they're missing a
 | `planet_month` | `radioso_plan_planet` | Monthly |
 | `planet_year` | `radioso_plan_planet` | Annual |
 | `topup_300` | `radioso_topup` | One-time |
+| `voice_minutes_250` | `radioso_voice_minutes` | One-time |
 | `managed_month` | `radioso_managed_service` | Monthly |
 
 The amount behind each key comes from the catalog, in EUR and excluding VAT, so what a customer pays lines up with what Radioso grants.
 
 ## Product metadata
 
-Radioso resolves a Stripe price back to a plan through the price's **product**, not the price itself — every price on a product, current or grandfathered, maps to the same plan. The sync sets `plan = satellite` on `radioso_plan_satellite` and `plan = planet` on `radioso_plan_planet`, and puts the value back if it drifts. The top-up and managed-service products carry no `plan` key, because buying them changes no plan. The free plan has no Stripe product, since nothing is purchased to get it.
+Radioso resolves a Stripe price back to a plan through the price's **product**, not the price itself — every price on a product, current or grandfathered, maps to the same plan. The sync sets `plan = satellite` on `radioso_plan_satellite` and `plan = planet` on `radioso_plan_planet`, and puts the value back if it drifts. The top-up, voice-minute, and managed-service products carry no `plan` key, because buying them changes no plan. The free plan has no Stripe product, since nothing is purchased to get it.
 
 The sync manages only the `plan` key (or your `STRIPE_PLAN_METADATA_KEY`); any other metadata you add to these products stays as you set it.
 
@@ -174,7 +178,7 @@ If you run more than one region (for example a separate EU stack) on one Stripe 
 
 Auto top-up charges a subscription customer for a conversation top-up pack the moment the account's usage reaches `limit_reached` or `grace_exhausted`, instead of waiting for someone to buy one by hand. It rides the webhook endpoint registered above: the charge resolves through `invoice.paid` and `invoice.payment_failed`, the same two events the sync already subscribes the endpoint to for the subscription itself, so turning auto top-up on needs no change to the webhook registration or another `stripe:sync` run.
 
-Radioso tells an auto-topped-up invoice apart from the subscription's own renewal invoice by its metadata (`radioso_kind: auto_top_up`), checked before any account state changes. A declined charge voids the invoice, turns auto top-up off for that account, and leaves the subscription itself untouched — it never sets the account past due.
+Voice auto top-up charges for a voice-minute pack the same way when an account's voice balance drops under ten minutes. Radioso tells an auto-topped-up invoice apart from the subscription's own renewal invoice by its metadata (`radioso_kind: auto_top_up`), and which pack it bought by `radioso_pack` (`conversations` or `voice_minutes`), checked before any account state changes. A declined charge voids the invoice, turns that pack's auto top-up off for the account, and leaves the subscription itself untouched — it never sets the account past due.
 
 The charge itself is idempotent end to end, keyed on the pack's own row id: creating the invoice, attaching the pack's price, finalizing, and paying each carry their own Stripe idempotency key derived from that id. A network error, timeout, or other ambiguous failure during that sequence leaves the attempt in place rather than marking it failed, since Stripe may already have charged the card; a sweep a few minutes later replays the exact same sequence, so Stripe either confirms the existing result or completes it, never both and never a second charge. The price-attachment step also checks the draft invoice's own line items before adding one, so it recognizes a line a prior attempt already created rather than relying on the idempotency key alone. Stripe keeps an idempotency key for 24 hours, so re-driving stops at 20 hours: past that, Radioso voids the draft and marks the pack failed without turning auto top-up off, since giving up is Radioso's own call, not Stripe's.
 
@@ -182,7 +186,7 @@ Turn on Stripe's own payment receipt emails too (Dashboard → Settings → Cust
 
 ## Billing notices
 
-Radioso emails an account's active owners and admins on four events: a plan change (from checkout or a subscription update), a subscription ending (back to the catalog's default plan), a failed subscription payment, and a failed auto top-up charge. Owners and admins only, by design — never the Stripe customer's billing email, which can outlive its owner's membership on the account. Each notice carries a link back to the account's usage page and goes out once the triggering webhook event has committed, as a best-effort send that never blocks or fails the webhook response.
+Radioso emails an account's active owners and admins on four events: a plan change (from checkout or a subscription update), a subscription ending (back to the catalog's default plan), a failed subscription payment, and a failed auto top-up charge, for conversations or voice minutes. Owners and admins only, by design — never the Stripe customer's billing email, which can outlive its owner's membership on the account. Each notice carries a link back to the account's usage page and goes out once the triggering webhook event has committed, as a best-effort send that never blocks or fails the webhook response. One more notice, "Voice minutes ran out", comes from the auto top-up sweep, once per run-out, after voice auto top-up has had its chance to refill the balance.
 
 Stripe's own receipt and payment-failure emails, configured in the customer-emails setting above, cover the payment side; Radioso's notices cover what changed on the account.
 

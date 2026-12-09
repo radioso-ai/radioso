@@ -1,7 +1,7 @@
 ---
 title: "Voice Channel"
-description: "Let a voice runtime such as ElevenLabs Agents speak for a Radioso agent through an OpenAI-compatible chat-completions endpoint, with sessions Radioso starts on your ElevenLabs account or, on Radioso Cloud, its own, one conversation per voice session, authored lines that cover the wait in the language of each turn, a call that switches language with its caller, a teammate's Inbox replies spoken to the caller, the call's recording in the Inbox, the period's call numbers on the Quality page, the month's call minutes on Plan & usage, and calls from Test Chat that run on the draft under test."
-last_updated: 2026-12-08
+description: "Let a voice runtime such as ElevenLabs Agents speak for a Radioso agent through an OpenAI-compatible chat-completions endpoint, with sessions Radioso starts on your ElevenLabs account or, on Radioso Cloud, its own, one conversation per voice session, authored lines that cover the wait in the language of each turn, a call that switches language with its caller, a teammate's Inbox replies spoken to the caller, the call's recording in the Inbox, the period's call numbers on the Quality page, the month's call minutes and prepaid voice minutes on Plan & usage, and calls from Test Chat that run on the draft under test."
+last_updated: 2026-12-09
 ---
 
 # Voice Channel
@@ -58,9 +58,9 @@ and a session key. With ElevenLabs, Radioso sets up both ends: you turn on
 the agent's **Voice channel** and give it your ElevenLabs key when it asks, and
 Radioso creates the ElevenLabs agent in your account, gives it a credential,
 keeps it set up, and opens each session for the page, so the key never leaves
-the workspace. When your Radioso Cloud plan includes voice minutes, you can
-skip the key: the agent's calls run on Radioso's own ElevenLabs account (see
-[Whose account the calls run on](#whose-account-the-calls-run-on)).
+the workspace. On a paid Radioso Cloud plan you can skip the key: the agent's
+calls run on Radioso's own ElevenLabs account and spend prepaid voice minutes
+(see [Whose account the calls run on](#whose-account-the-calls-run-on)).
 
 A call runs on the agent's published release, like every chat, so publish the
 agent before you offer calls. Until it is published, the Voice card and the
@@ -98,13 +98,14 @@ Radioso's ElevenLabs account.**
   ElevenLabs agent, its calls and their recordings live in your account, and
   ElevenLabs bills you for the calls. Radioso counts their minutes and never
   stops a call over them.
-- **Radioso's account.** When your Radioso Cloud plan includes voice minutes
-  and the workspace stores no ElevenLabs key, **Voice channel** turns on
+- **Radioso's account.** On a paid Radioso Cloud plan (Satellite or Planet),
+  when the workspace stores no ElevenLabs key, **Voice channel** turns on
   without one. Radioso creates the ElevenLabs agent in its own account,
   which keeps its data in the deployment's region (the European Union on the
-  EU deployment), and each minute of a call spends the plan's conversations
-  (see [Call minutes](#call-minutes)). A call starts only while the plan,
-  with any prepaid conversations, can pay for a minute of it. Radioso sets
+  EU deployment), and each second of a call spends the account's prepaid
+  voice minutes (see
+  [Voice minutes on Radioso's account](#voice-minutes-on-radiosos-account)).
+  A call starts only while the balance holds at least a minute. Radioso sets
   three things on that ElevenLabs agent: it opens only sessions Radioso
   signed (ElevenLabs authentication is on), it takes at most 5 calls at once,
   and ElevenLabs ends each call at 10 minutes. You can't open that ElevenLabs
@@ -112,11 +113,11 @@ Radioso's ElevenLabs account.**
   them.
 
 Connecting decides the account once: the workspace's own when it stores a
-key, Radioso's when the plan includes voice minutes, and otherwise the switch
-asks for your key. The agent stays on that account. Saving or removing the
-workspace's key later leaves it where it is, and so does **Reconnect**. An
-agent on Radioso's account reconnects, and its switch turns on again, only
-while the plan includes voice minutes. To
+key, Radioso's on a paid plan, and otherwise the switch asks for your key.
+The agent stays on that account. Saving or removing the workspace's key later
+leaves it where it is, and so does **Reconnect**. An agent on Radioso's
+account reconnects, and its switch turns on again, only while the account is
+on a paid plan. To
 move an agent, select **Disconnect**, save or remove the workspace's key, and
 turn **Voice channel** on again. Disconnect before you remove the key, so
 Radioso can still delete the ElevenLabs agent in your account. Recordings of
@@ -209,12 +210,12 @@ ElevenLabs agent linked:
 
 | Status | `error.code` | What it means |
 |---|---|---|
-| `409` | `voice_vendor_key_missing` | No ElevenLabs key is stored under **Voice runtime keys**: for an agent on your own account, or for a first connect when the plan has no voice minutes or this deployment holds no ElevenLabs key of its own. |
+| `409` | `voice_vendor_key_missing` | No ElevenLabs key is stored under **Voice runtime keys**: for an agent on your own account, or for a first connect on a plan that sells no voice minutes, or when this deployment holds no ElevenLabs key of its own. |
 | `409` | `voice_connection_busy` | Another change to the agent's connection (a Connect, a Disconnect, or the **Voice channel** switch) is running, from another tab or teammate. This one changed nothing; try again when it finishes. |
 | `409` | `voice_vendor_key_unreadable` | A key is stored but no configured key decrypts it; see [Rotate the credential encryption key](../docs-portal/content/operators/self-hosting-operations.mdx#rotate-the-credential-encryption-key), or enter the key again. |
 | `422` | `voice_vendor_key_rejected` | No ElevenLabs region accepts the key. |
 | `422` | `voice_vendor_key_lacks_agents_permission` | ElevenLabs accepts the key, but it may not read and write agents. |
-| `502` | `voice_vendor_failed` | ElevenLabs refused to create or update the agent, or, for an agent on Radioso's account, this deployment can't reach that account now or the plan no longer includes voice minutes. |
+| `502` | `voice_vendor_failed` | ElevenLabs refused to create or update the agent, or, for an agent on Radioso's account, this deployment can't reach that account now or the plan no longer sells voice minutes. |
 | `503` | `voice_vendor_unreachable` | ElevenLabs did not answer, within 5 seconds for the region check and 10 seconds for each change. |
 | `503` | `voice_connection_unavailable` | This deployment's `APP_BASE_URL` is unset or not reachable from the public internet, so ElevenLabs could not reach it. |
 
@@ -578,8 +579,9 @@ answers no chats or calls; it comes first for that reason), `voice_channel`,
 `runtime`, `vendor_key`, `encryption` (a key is stored but
 `CONNECTOR_ENCRYPTION_KEY` is not set), or `platform_account` (the agent's
 calls run on Radioso's account, which can't take them now: this deployment
-can't reach the account, the plan no longer includes voice minutes, or the
-plan can't pay for a minute of a call; **Plan & usage** shows the plan).
+can't reach the account, the plan no longer sells voice minutes, or the
+account's prepaid voice minutes hold less than a minute; **Plan & usage**
+shows the balance).
 
 When a visitor presses **Talk**:
 
@@ -1618,9 +1620,9 @@ other deployments, the Prometheus rules in
 
 ## Call minutes
 
-Radioso counts how long your calls run, so **Plan & usage** shows the month's
-**Voice minutes** beside your conversations, and Ray answers "how many voice
-minutes did we use this month?" from the same number
+Radioso counts how long your calls run, so the **Voice minutes** card on
+**Plan & usage** shows the month's call minutes, and Ray answers "how many
+voice minutes did we use this month?" from the same number
 (`workspace_usage_limits`, `monthlyVoiceMinutes`).
 
 Radioso hears a call only when the caller speaks, so it measures the call at
@@ -1630,7 +1632,7 @@ says anything; every later turn counts the time since the turn before it. On
 your own account, a session your own page started counts from its first turn.
 On Radioso's account, only a session Radioso started gets answers: every turn
 of another session is refused the way a turn is
-[when the plan's conversations run out](#when-the-plans-conversations-run-out),
+[when the account can't pay for a turn](#when-the-account-cant-pay-for-a-turn),
 and logs `Voice turn refused: a call on Radioso's account runs only on a
 session Radioso started`. The page rounds the
 month's total up to a whole minute, not each call: two 61-second calls read 3
@@ -1651,22 +1653,47 @@ does. What the minutes themselves cost depends on
 
 - On your own ElevenLabs account, ElevenLabs bills you for the minutes and
   Radioso only counts them; the minutes never stop a call.
-- On Radioso's account, Radioso pays ElevenLabs, so each minute also spends
-  the plan's conversations at the plan's voice-minute price, counted as the
-  call runs. **Plan & usage** shows them as voice calls on Radioso's account,
-  and Ray's `workspace_usage_limits` reports them as
-  `monthlyVoiceMinutes.platformUsed`. A call starts only while the plan, with
-  any prepaid conversations, can pay for its first minute; a call whose
-  minutes outrun the plan midway hears the fallback line, as below.
+- On Radioso's account, Radioso pays ElevenLabs, so the call spends the
+  account's prepaid voice minutes, as below.
 
-### When the plan's conversations run out
+### Voice minutes on Radioso's account
 
-When the account has no conversations left, a caller's turn gets no answer.
+Calls on Radioso's account run on voice minutes you buy ahead, in packs of
+250 minutes for €50 (€0.20 a minute), on a paid plan. They are a balance of
+their own, kept to the second: a call's minutes never spend the plan's
+conversations, and the minutes stay on the balance until calls spend them.
+
+The **Voice minutes** card on **Plan & usage** shows the balance in whole
+minutes, the month's call minutes with how many of them ran on Radioso's
+account, and **Buy voice minutes**, which opens a Stripe checkout for one
+pack. The minutes land on the balance once Stripe confirms the payment. Ray's
+`workspace_usage_limits` reports the same numbers as
+`monthlyVoiceMinutes.balanceMinutes` and `monthlyVoiceMinutes.platformUsed`.
+
+Each caller turn spends the seconds it measured from the balance. A call
+starts only while the balance holds at least a minute, and a turn the balance
+can no longer cover hears the fallback line, as below, and spends nothing.
+When the balance runs out and voice auto top-up doesn't refill it, Radioso
+emails the account's owners and admins once.
+
+**Voice auto top-up**, on the same card, buys a pack when the balance drops
+under ten minutes, up to the number of packs a month you choose. Ten minutes
+covers the calls that start while a charge settles. Radioso checks about once
+a minute, and again when a call starts on a low balance, and never has more
+than one voice pack in flight. Voice auto top-up has its own switch and its
+own monthly limit, apart from conversation auto top-up. When a charge fails,
+Radioso turns voice auto top-up off and emails the owners and admins to
+update the payment method.
+
+### When the account can't pay for a turn
+
+When the account has no conversations left, or a call on Radioso's account
+has no voice minutes left for the turn, the caller's turn gets no answer.
 The caller hears the agent's [fallback line](#bridge-lines-and-the-turn-limit)
 for the turn's language instead, and the call stays open, so the caller's next
-turn is tried again; once the month resets or you add conversations, the next
-turn gets its answer. Write a fallback line for every language your agent
-speaks. These turns fail with `429` (`usage_limit_exceeded`) instead, and
+turn is tried again; once the month resets or you add conversations or voice
+minutes, the next turn gets its answer. Write a fallback line for every
+language your agent speaks. These turns fail with `429` (`usage_limit_exceeded`) instead, and
 ElevenLabs treats them like any failed turn:
 
 - a turn with no fallback line for its language;
@@ -1677,7 +1704,8 @@ A Test Chat call speaks no lines, so its refused turn fails with `429` too.
 
 Each such turn logs `Voice turn refused by the account's usage limit` with
 `result: "refused"` and counts in `voice_turn_usage_refused_total`
-(`resource`). Every `voice.turn` line carries `workspaceId`, `usageRefused`,
+(`resource`: `voice_minutes` for a call on Radioso's account,
+`monthly_conversations` or `monthly_answers`). Every `voice.turn` line carries `workspaceId`, `usageRefused`,
 and, when the turn charged its call, `meteredSeconds` and `vendorCredential`;
 `voice_call_seconds_total` counts the seconds the account recorded. A turn
 whose charge fails, or takes longer than a second, runs anyway and goes

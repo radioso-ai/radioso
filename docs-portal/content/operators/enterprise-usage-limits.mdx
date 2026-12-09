@@ -1,7 +1,7 @@
 ---
 title: "Enterprise usage limits"
-description: "How Enterprise Edition meters and caps indexed storage, monthly indexed content, and monthly answers or conversations per account, counts voice call minutes, and enforces the caps before work begins."
-last_updated: 2026-12-08
+description: "How Enterprise Edition meters and caps indexed storage, monthly indexed content, and monthly answers or conversations per account, counts voice call minutes, sells prepaid voice minutes for calls on Radioso's account, and enforces the caps before work begins."
+last_updated: 2026-12-09
 ---
 
 # Enterprise usage limits
@@ -90,11 +90,11 @@ The account usage endpoint returns current usage and limits for each meter:
   "monthlyIndexedBytes": { "used": 8388608, "limit": 1073741824, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" },
   "monthlyAnswers": { "used": 42, "limit": 2000, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" },
   "storedDocuments": { "used": 17, "limit": null },
-  "monthlyVoice": { "seconds": 754, "platformSeconds": 0, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" }
+  "monthlyVoice": { "seconds": 754, "platformSeconds": 312, "balanceSeconds": 14688, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" }
 }
 ```
 
-When a meter has no configured limit, `limit` is `null`. The `used` value is always reported. `monthlyVoice` counts the seconds of the account's voice calls this month, measured at each caller turn from the start of the call, and has no limit. `platformSeconds` is the part of it that ran on Radioso's own voice vendor account; a call on the workspace's own key leaves it alone. On an account whose profile meters conversations, the response also carries a `monthlyConversations` object — see [Conversation metering](#conversation-metering).
+When a meter has no configured limit, `limit` is `null`. The `used` value is always reported. `monthlyVoice` counts the seconds of the account's voice calls this month, measured at each caller turn from the start of the call, and has no limit. `platformSeconds` is the part of it that ran on Radioso's own voice vendor account; a call on the workspace's own key leaves it alone. `balanceSeconds` is the account's prepaid voice minutes, in seconds, which calls on Radioso's account spend — see [Voice minutes](#voice-minutes). On an account whose profile meters conversations, the response also carries a `monthlyConversations` object — see [Conversation metering](#conversation-metering).
 
 ## Conversation metering
 
@@ -112,11 +112,8 @@ Every kind of work that reserves against the account counts toward the conversat
 | An Audience Pulse report | 10 |
 | A PDF page a vision model reads while a document is processed | 0.3 |
 | The widget greeting on open | 0 |
-| A minute of a voice call on the workspace's own vendor key | 0 |
 
-A voice call's answers count like any conversation's replies, and the vendor bills a call on the workspace's own key to the workspace, so its minutes read no weight at all: they show in `monthlyVoice` and spend nothing. `countsAs.voice_minute` prices a minute of a call on Radioso's own voice vendor account; `null` means a voice minute has no price, so Radioso refuses the turns of such a call.
-
-The price is also what opens Radioso's account to a workspace. On a deployment that holds Radioso's own ElevenLabs key (see [Radioso's own ElevenLabs account](/operators/deployment#radiosos-own-elevenlabs-account)), once a voice minute has a price, a workspace whose account has a profile and that stores no ElevenLabs key of its own connects its agents' voice on Radioso's account. Each call there starts only while the account can pay for one minute of it: the conversations left in the month plus any prepaid credits must cover `countsAs.voice_minute` conversations. A start the account can't pay for answers the caller's page `404` and logs `outcome: "allowance_out"`, and while it can't, the agent's voice readiness reads `platform_account`, which the dashboard shows as a pointer to **Plan & usage**. A profile with no `monthlyConversationLimit` starts every call. After the start, each minute spends conversation units as the call runs, with no grace borrowing, and a turn the allowance can no longer pay for hears the fallback line (see [Enforcement](#enforcement)).
+A voice call's answers count like any conversation's replies. Its minutes stay off this meter: the vendor bills a call on the workspace's own key to the workspace, and a call on Radioso's account spends [prepaid voice minutes](#voice-minutes). Either way the minutes show in `monthlyVoice`.
 
 The account usage response breaks this down under `monthlyConversations`:
 
@@ -134,7 +131,7 @@ The account usage response breaks this down under `monthlyConversations`:
     "level": "ok",
     "periodStart": "2026-05-01",
     "resetAt": "2026-06-01T00:00:00.000Z",
-    "byKind": { "conversation": 40, "copilot": 2, "test_run": 0.5, "pulse_report": 0, "page_read": 0, "voice_minute": 0 }
+    "byKind": { "conversation": 40, "copilot": 2, "test_run": 0.5, "pulse_report": 0, "page_read": 0 }
   }
 }
 ```
@@ -188,7 +185,7 @@ An `accountId` that does not exist returns `404`.
 
 ## Plan card
 
-On a conversation-metered account, the dashboard's **Plan & usage** page (account menu → Plan & usage) shows a plan card above the meters. It reads `GET /api/v1/ee/billing/me` and `GET /api/v1/plans` alongside the account usage response above, and renders the plan name and price, a bar for `used / capacity`, and the `byKind` breakdown split into customer conversations, Ray, test runs, Pulse, and PDF pages read, plus voice calls on Radioso's account once those spend conversations. A **Voice minutes** card below it shows the month's call minutes, the month's total rounded up to a whole minute, in a month with calls.
+On a conversation-metered account, the dashboard's **Plan & usage** page (account menu → Plan & usage) shows a plan card above the meters. It reads `GET /api/v1/ee/billing/me` and `GET /api/v1/plans` alongside the account usage response above, and renders the plan name and price, a bar for `used / capacity`, and the `byKind` breakdown split into customer conversations, Ray, test runs, Pulse, and PDF pages read. A **Voice minutes** card below it shows the account's prepaid voice minutes and the month's call minutes, the month's total rounded up to a whole minute; see [Voice minutes](#voice-minutes).
 
 The banner follows `level`:
 
@@ -241,6 +238,65 @@ A charge interrupted by a network error or timeout stays in flight rather than b
 
 If the charge itself fails — a declined card, or a rejected request such as a deleted subscription — Radioso turns auto top-up off, records why (`disabledReason: "payment_failed"`, `disabledAt`), and emails the account's owners and admins to update the payment method and turn it back on — see [Billing notices](/operators/billing-setup#billing-notices). A successful charge adds the pack's conversations the same way a one-time top-up purchase does, repaying any grace debt first; Stripe's own receipt email covers the payment itself.
 
+## Voice minutes
+
+Calls on Radioso's own voice vendor account (see [Radioso's own ElevenLabs account](/operators/deployment#radiosos-own-elevenlabs-account)) run on prepaid voice minutes: a balance per account, kept in seconds, apart from the conversation meter. The plan catalog owns the pack under `voiceMinutes` in `plans.json`: 250 minutes (`packMinutes`) for €50 (`packPriceCents`), €0.20 a minute, sold under the Stripe lookup key `voice_minutes_250`. A plan sells it when it carries `voiceMinutes: true`. In the shipped catalog that is Satellite and Planet; a Comet workspace runs voice on its own ElevenLabs key. `GET /api/v1/plans` returns the pack and each plan's flag.
+
+On a deployment that holds Radioso's own ElevenLabs key, a workspace on a plan that sells voice minutes, and that stores no ElevenLabs key of its own, connects its agents' voice on Radioso's account. A call there starts only while the balance holds at least 60 seconds. A start the balance can't cover answers the caller's page `404` and logs `outcome: "allowance_out"`, and while it can't, the agent's voice readiness reads `platform_account`, which the dashboard shows as a pointer to **Plan & usage**. Each caller turn then debits the seconds it measured in the same transaction that records them, and a turn the balance can't cover records nothing and hears the fallback line (see [Enforcement](#enforcement)). A call on the workspace's own key records its seconds and leaves the balance alone.
+
+### Buying voice minutes
+
+The **Voice minutes** card on **Plan & usage** shows the balance in whole minutes, rounded down, and the month's call minutes. On a plan that sells voice minutes, **Buy voice minutes** starts a one-time checkout, `POST /api/v1/ee/billing/checkout` with `{"pack": "voice_minutes"}`; any other account gets `409 voice_minutes_unavailable` before the request reaches Stripe. Once Stripe confirms the payment, the webhook grants `packMinutes × 60` seconds, once per event, and audits `billing.voice_minutes_granted`. The minutes stay on the balance until calls spend them.
+
+`GET /api/v1/ee/billing/me` reports the voice side under `voiceMinutes`:
+
+```json
+{
+  "voiceMinutes": {
+    "available": true,
+    "autoTopUp": {
+      "available": true,
+      "enabled": true,
+      "maxPacksPerMonth": 2,
+      "maxPacksPerMonthLimit": 10,
+      "packsThisPeriod": 0,
+      "disabledReason": null,
+      "disabledAt": null
+    }
+  }
+}
+```
+
+`available` says whether the account's plan sells voice minutes. `autoTopUp` reads like the conversation [auto top-up](#auto-top-up) setting, for the voice pack.
+
+### Voice auto top-up
+
+The card's **Voice auto top-up** switch buys a pack when the balance drops under 600 seconds, at most `maxPacksPerMonth` packs a billing period. Ten minutes covers the calls that start while a charge settles. It runs on the same sweep, Stripe invoice flow, and in-flight rules as conversation auto top-up, with its own setting, cap, and failure state; a call that starts on a low balance also asks for a pack straight away, and decides on the balance it has then. Set it with the same endpoint and a `pack`:
+
+```bash
+curl -X PUT https://radioso.example.com/api/v1/ee/billing/auto-top-up \
+  -H "Cookie: radioso_session=..." \
+  -H "Content-Type: application/json" \
+  -d '{"pack": "voice_minutes", "enabled": true, "maxPacksPerMonth": 2}'
+```
+
+A failed voice charge turns voice auto top-up off and emails the account's owners and admins ("Voice auto top-up is off"); conversation auto top-up keeps running.
+
+When the balance drops under a minute, or a turn finds it short, and the sweep doesn't refill it, Radioso emails the owners and admins once ("Voice minutes ran out") and audits `billing.voice_minutes_ran_out_notice`. A grant that brings the balance back to a minute or more arms the notice again.
+
+### Granting voice minutes by hand
+
+The usage-limit admin API grants seconds directly, for a refund or a goodwill grant:
+
+```bash
+curl -X POST https://radioso.example.com/api/v1/ee/usage-limits/accounts/7c9e6679-7425-40de-944b-e07fc1f90ae7/voice-seconds \
+  -H "Authorization: Bearer $EE_USAGE_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"seconds": 3000, "reference": "refund-2026-05-14", "source": "refund"}'
+```
+
+`source` is `staff` or `refund`. `reference` makes the call safe to retry, as with [prepaid credits](#prepaid-credits): the first call adds the seconds and returns `"applied": true` with the new `balanceSeconds`, and a later call with the same `reference` adds nothing and returns `"applied": false` with the current balance. The response also carries the account's usage, and each call writes a `usage_limits.voice_seconds_added` audit event. An `accountId` that does not exist returns `404`.
+
 ## Usage alerts
 
 Radioso emails an account's owners and admins when conversation usage crosses `nearing_limit`, `limit_reached`, or `grace_exhausted` — the same levels [Grace allowance](#grace-allowance) reports. Every active owner and admin on the account gets the email; other roles do not.
@@ -265,7 +321,7 @@ Limits are enforced before expensive work begins, so customers cannot race past 
 
 Requests that exceed a cap receive a `429` response with `code: "usage_limit_exceeded"` and a `details.resource` of `stored_indexed_bytes`, `monthly_indexed_bytes`, `stored_documents`, `monthly_answers`, or `monthly_conversations`. On a conversation-metered account, a `monthly_conversations` refusal only happens once the [grace allowance](#grace-allowance) is also exhausted — Ray, Test Chat, Workbench replays, eval runs, Pulse reports, and PDF page reads reach this `429` as soon as the allowance and any positive credits run out, since they never borrow.
 
-On a voice call, a turn the account cannot pay for answers the caller with the agent's fallback line for the call's language instead of a `429`, and the call stays open, so the next turn tries again. These turns still get the `429`: a turn on a conversation a teammate owns, a turn of an agent whose voice channel is off, and a turn with no fallback line for its language.
+On a voice call, a turn the account cannot pay for, because its conversations ran out or, on Radioso's account, its voice minutes can't cover the turn (`details.resource: "voice_minutes"`), answers the caller with the agent's fallback line for the call's language instead of a `429`, and the call stays open, so the next turn tries again. These turns still get the `429`: a turn on a conversation a teammate owns, a turn of an agent whose voice channel is off, and a turn with no fallback line for its language.
 
 In the dashboard, this response becomes a short notice naming the exhausted resource, with a **Review plan and usage** link to Plan & usage, where the operator can top up or upgrade.
 

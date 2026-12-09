@@ -259,6 +259,18 @@ test('a failure that main has already moved past files nothing', async () => {
   assert.equal(callsTo(github, 'createWorkflowDispatch').length, 0)
 })
 
+test('a run reported by hand is filed even after main has gone green', async () => {
+  const github = fakeGitHub({
+    latestSuccess: failedRun({ id: 150, run_number: 78, conclusion: 'success' }),
+    jobs: [failedJob],
+  })
+
+  const result = await report(github, failedRun(), { manual: true })
+
+  assert.equal(result.outcome, 'opened')
+  assert.equal(callsTo(github, 'reRunWorkflowFailedJobs').length, 0)
+})
+
 test('an older green run does not hide a new failure', async () => {
   const github = fakeGitHub({
     latestSuccess: failedRun({ id: 90, run_number: 76, conclusion: 'success' }),

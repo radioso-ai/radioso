@@ -20,7 +20,7 @@ Failure Issues watches three workflows and files only the failures that matter o
 
 Each workflow gets one open issue, titled `Failing on main: <workflow>`, labeled `bug`, `ci-failure` and `agent:fix`. The body links the run, the commit and each failed job with its failed step. A later failure of the same workflow adds a comment to that issue rather than opening another, and it does not start a second agent run. If a later run of the same workflow on `main` has already passed by the time a failure is ready to file, the failure is dropped: someone fixed it while the retry ran. Close the issue when the fix merges (a `Fixes #N` line in the pull request does it), and the next failure opens a fresh one.
 
-To report a run by hand, for example one that failed before these workflows existed, run **Failure Issues** from the Actions tab with the run's id. It files the run as it stands, without a retry, since rerunning an old commit tells you nothing about `main` today. The other rules still apply, so a pull request run or a manual eval run is ignored.
+To report a run by hand, for example one that failed before these workflows existed, run **Failure Issues** from the Actions tab with the run's id. It files the run as it stands, without a retry and even if `main` has passed since, because you asked for it. The other rules still apply, so a pull request run or a manual eval run is ignored.
 
 ## How the agent works an issue
 

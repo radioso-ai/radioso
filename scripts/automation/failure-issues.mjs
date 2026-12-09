@@ -181,8 +181,9 @@ export async function reportWorkflowFailure({
     }
   }
 
-  // A retry can take most of an hour, and a fix can merge meanwhile.
-  if (await supersededByGreenRun({ github, owner, repo, run, defaultBranch })) {
+  // A retry can take most of an hour, and a fix can merge meanwhile. A maintainer who reports a
+  // run by hand has already decided it is worth an issue.
+  if (!manual && (await supersededByGreenRun({ github, owner, repo, run, defaultBranch }))) {
     core.notice(`A later ${run.name} run on ${defaultBranch} has passed, so run ${run.id} was not filed.`)
     return { outcome: 'superseded' }
   }

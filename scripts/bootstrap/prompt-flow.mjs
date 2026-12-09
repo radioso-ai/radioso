@@ -3,7 +3,7 @@ import { stdin as input, stdout as output } from "node:process";
 import { Writable } from "node:stream";
 
 import { formatMessage } from "./terminal-theme.mjs";
-import { getEnvContract, getProviderCredentialKeys, getProviderRequiredKeys } from "./support/env-contract.mjs";
+import { getEnvContract, getProviderCredentialKeys, isRetiredPlaceholder, getProviderRequiredKeys } from "./support/env-contract.mjs";
 
 export const planQuestions = (existingValues = {}, contract = getEnvContract(), options = {}) => {
   const reconfigure = Boolean(options.reconfigure);
@@ -26,17 +26,18 @@ export const planQuestions = (existingValues = {}, contract = getEnvContract(), 
   const appendProviderQuestions = (selectedProvider, dependencies = []) => {
     const providerRequiredKeys = getProviderRequiredKeys(selectedProvider);
     for (const key of getProviderCredentialKeys(selectedProvider)) {
-      if (reconfigure || !existingValues[key]) {
+      const existing = isRetiredPlaceholder(key, existingValues[key]) ? "" : existingValues[key];
+      if (reconfigure || !existing) {
         const required = providerRequiredKeys.includes(key);
         const prompt = key === "OPENAI_COMPATIBLE_BASE_URL"
           ? "OpenAI-compatible base URL"
           : required
             ? `Enter ${key}`
-            : `Enter ${key} (optional — add later in the app under Settings → Credentials)`;
+            : `Enter ${key} (optional — add later in the app under Settings → Providers)`;
         questions.push({
           key,
           prompt,
-          defaultValue: existingValues[key] || contract.defaults[key] || "",
+          defaultValue: existing || contract.defaults[key] || "",
           secret: key.includes("KEY"),
           required,
           dependsOnAll: dependencies,

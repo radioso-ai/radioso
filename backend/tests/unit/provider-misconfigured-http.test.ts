@@ -16,7 +16,7 @@ describe("ProviderConfigurationError over HTTP", () => {
             kind: "missing_api_key",
             provider: "claude",
             capability: "chat",
-            remediation: "Add a workspace credential at Settings → Credentials, or set ANTHROPIC_API_KEY.",
+            remediation: "Add a workspace credential at Settings → Providers, or set ANTHROPIC_API_KEY.",
           },
         ),
       );
@@ -35,7 +35,7 @@ describe("ProviderConfigurationError over HTTP", () => {
           kind: "missing_api_key",
           provider: "claude",
           capability: "chat",
-          remediation: expect.stringContaining("Settings → Credentials"),
+          remediation: expect.stringContaining("Settings → Providers"),
         },
       },
     });

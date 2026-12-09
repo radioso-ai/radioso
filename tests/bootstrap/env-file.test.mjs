@@ -7,11 +7,13 @@ import path from "node:path";
 import {
   buildEnvValues,
   enforceEnvFilePermissions,
+  hasRetiredEnvKeys,
   parseEnvFile,
+  removeRetiredEnvAssignments,
   renderEnvFile,
   writeEnvFileAtomic,
 } from "../../scripts/bootstrap/env-file.mjs";
-import { listRequiredKeys } from "../../scripts/bootstrap/support/env-contract.mjs";
+import { listRequiredKeys, retiredPlaceholderValues } from "../../scripts/bootstrap/support/env-contract.mjs";
 
 test("parseEnvFile ignores comments and reads values", () => {
   const values = parseEnvFile("# comment\nOPENAI_API_KEY=test\nLLM_PROVIDER=openai\n");
@@ -254,4 +256,31 @@ test("listRequiredKeys requires Cloud Tasks settings only when Cloud Tasks dispa
   assert.ok(cloudTasksRequired.includes("WORKER_TASKS_CRAWL_SERVICE_URL"));
   assert.ok(cloudTasksRequired.includes("WORKER_TASKS_INVOKER_SERVICE_ACCOUNT"));
   assert.ok(cloudTasksRequired.includes("DOCUMENT_PROCESSING_JOB_LEASE_MS"));
+});
+
+test("buildEnvValues leaves the provider key unset when nothing supplies one", () => {
+  const values = buildEnvValues({}, {});
+
+  assert.equal(values.OPENAI_API_KEY, "");
+  assert.doesNotMatch(renderEnvFile(values), /OPENAI_API_KEY/);
+});
+
+test("buildEnvValues treats the retired placeholder key as unset", () => {
+  const values = buildEnvValues({ OPENAI_API_KEY: retiredPlaceholderValues.OPENAI_API_KEY }, {});
+
+  assert.equal(values.OPENAI_API_KEY, "");
+});
+
+test("a retired placeholder key is detected and its line removed, keeping real keys", () => {
+  const placeholder = retiredPlaceholderValues.OPENAI_API_KEY;
+  assert.equal(hasRetiredEnvKeys({ OPENAI_API_KEY: placeholder }), true);
+  assert.equal(hasRetiredEnvKeys({ OPENAI_API_KEY: "sk-real" }), false);
+  assert.equal(
+    removeRetiredEnvAssignments(`PORT=8080\nOPENAI_API_KEY=${placeholder}\nGEMINI_API_KEY=x\n`),
+    "PORT=8080\nGEMINI_API_KEY=x\n",
+  );
+  assert.equal(
+    removeRetiredEnvAssignments("OPENAI_API_KEY=sk-real\n"),
+    "OPENAI_API_KEY=sk-real\n",
+  );
 });

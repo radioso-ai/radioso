@@ -36,7 +36,7 @@ This is the bootstrap path, and it does the fiddly parts for you. It:
 
 - checks local prerequisites
 - creates or reuses `.env`
-- offers to store AI provider credentials; Claude setup also asks which supported provider should create document embeddings, and every key can be added later under Settings → Credentials
+- offers to store AI provider credentials; Claude setup also asks which supported provider should create document embeddings, and every key can be added later under Settings → Providers
 - generates missing secrets such as `SESSION_COOKIE_SECRET`, `WORKSPACE_TOKEN_SECRET`, `PUBLIC_CHAT_SESSION_SECRET`, and `WORKER_TASK_AUTH_TOKEN`
 - configures uploaded document storage to use the local filesystem by default
 - builds and starts Postgres, the backend API, the background worker, and the frontend with Docker Compose

@@ -7,11 +7,21 @@ import { authApi } from '@/lib/api'
 import { normalizeSameOriginReturnPath } from '@/lib/auth-return-url'
 import { AuthShell } from './auth-shell'
 import { LoginForm } from './login-form'
+import { RegionSwitcher } from './region-switcher'
 import { RegisterForm } from './register-form'
 
 export type AuthMode = 'login' | 'register'
 
-export function AuthPage({ returnTo, mode = 'login' }: { returnTo?: string; mode?: AuthMode }) {
+export function AuthPage({
+  returnTo,
+  mode = 'login',
+  offerRegionChoice = false,
+}: {
+  returnTo?: string
+  mode?: AuthMode
+  /** Set by the plain sign-in entry points; a page reached through a link into this region keeps it. */
+  offerRegionChoice?: boolean
+}) {
   const searchParams = useSearchParams()
   const normalizedReturnTo = normalizeSameOriginReturnPath(returnTo)
   const authHref = (path: '/login' | '/signup') => normalizedReturnTo
@@ -91,6 +101,11 @@ export function AuthPage({ returnTo, mode = 'login' }: { returnTo?: string; mode
 
   return (
     <AuthShell title={heading.title} subtitle={heading.subtitle} footer={footer}>
+      {/* A return path belongs to a flow this region started, such as an MCP
+          consent, so the region is already decided. */}
+      {!offerRegionChoice || normalizedReturnTo || verificationPending ? null : (
+        <RegionSwitcher path={mode === 'login' ? '/login' : '/signup'} />
+      )}
       {/* A failed Google sign-in lands back here with the error in the
           query string and no other trace of what happened. */}
       {searchParams?.get('error') === 'google_login_failed' ? (

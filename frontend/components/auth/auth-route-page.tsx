@@ -27,5 +27,5 @@ export function AuthRoutePage({ mode, returnTo }: { mode: AuthMode; returnTo?: s
     )
   }
 
-  return <AuthPage mode={mode} returnTo={returnTo} />
+  return <AuthPage mode={mode} returnTo={returnTo} offerRegionChoice />
 }

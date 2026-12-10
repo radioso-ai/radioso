@@ -7,10 +7,14 @@ afterEach(() => {
 })
 
 describe('runtime configuration route', () => {
-  it('exposes the standalone MCP URL and canonical API origin at request time', async () => {
+  it('exposes the MCP URLs, canonical API origin, and sign-in regions at request time', async () => {
     vi.stubEnv('RADIOSO_MCP_PUBLIC_URL', 'https://radioso-mcp.example.com/mcp')
     vi.stubEnv('RADIOSO_OPERATOR_MCP_PUBLIC_URL', 'https://radioso-mcp.example.com/operator/mcp')
     vi.stubEnv('RADIOSO_PUBLIC_API_URL', 'https://api.example.com')
+    vi.stubEnv('RADIOSO_CLOUD_REGIONS', JSON.stringify([
+      { label: 'EU', appUrl: 'https://app.example.com' },
+      { label: 'US', appUrl: 'https://app-us.example.com' },
+    ]))
 
     const response = GET()
 
@@ -19,6 +23,10 @@ describe('runtime configuration route', () => {
       mcpUrl: 'https://radioso-mcp.example.com/mcp',
       operatorMcpUrl: 'https://radioso-mcp.example.com/operator/mcp',
       publicApiUrl: 'https://api.example.com',
+      regions: [
+        { label: 'EU', appUrl: 'https://app.example.com' },
+        { label: 'US', appUrl: 'https://app-us.example.com' },
+      ],
     })
   })
 
@@ -26,9 +34,10 @@ describe('runtime configuration route', () => {
     vi.stubEnv('RADIOSO_MCP_PUBLIC_URL', '')
     vi.stubEnv('RADIOSO_OPERATOR_MCP_PUBLIC_URL', '')
     vi.stubEnv('RADIOSO_PUBLIC_API_URL', '')
+    vi.stubEnv('RADIOSO_CLOUD_REGIONS', '')
 
     const response = GET()
 
-    await expect(response.json()).resolves.toEqual({ mcpUrl: '', operatorMcpUrl: '', publicApiUrl: '' })
+    await expect(response.json()).resolves.toEqual({ mcpUrl: '', operatorMcpUrl: '', publicApiUrl: '', regions: [] })
   })
 })

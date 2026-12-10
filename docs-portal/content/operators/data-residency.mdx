@@ -1,12 +1,16 @@
 ---
 title: "Data Residency"
 description: "Where each outside service Radioso calls processes data, where each stack stores its logs, and which setting controls the region."
-last_updated: 2026-11-16
+last_updated: 2026-12-10
 ---
 
 # Data Residency
 
 Radioso's own backend, database, and documents run wherever you deploy them. A handful of outside services sit behind that: a model provider for chat and embeddings, a voice vendor for calls, an email provider for outbound and inbound mail, product analytics, Slack, and Stripe. Each one decides where it processes the data you send it, and that's a separate question from where Radioso itself runs. This page lists each one, what it handles, and the setting — if there is one — that controls its region, then where each stack's own logs are stored.
+
+## Radioso Cloud regions
+
+Radioso Cloud runs two regions as separate stacks, each with its own database: the EU region at `app.radioso.ai` and `api.radioso.ai`, and the US region at `app-us.radioso.ai` and `api-us.radioso.ai`. An account, its workspaces, their documents, and their conversations live in the region where the account was created, and nothing is copied between regions. Pick the region on the sign-in or signup page with the **Data region** switch, which opens that region's own page. Credentials work only against the region that issued them, so point the API, SDK, and MCP clients at the same region you signed up in.
 
 ## OpenAI
 

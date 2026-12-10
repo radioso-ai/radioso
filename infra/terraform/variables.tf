@@ -911,6 +911,23 @@ variable "app_base_url_override" {
   }
 }
 
+variable "cloud_regions" {
+  description = "Regions the sign-in and signup pages offer, each a separate Radioso deployment with its own accounts and data: a short label and that deployment's dashboard URL. Give every region's stack the same list; the page marks the one it is served from. Empty (default) offers no region."
+  type = list(object({
+    label   = string
+    app_url = string
+  }))
+  default = []
+
+  validation {
+    condition = alltrue([
+      for region in var.cloud_regions :
+      length(trimspace(region.label)) > 0 && can(regex("^https?://[^/]+/?$", region.app_url))
+    ])
+    error_message = "Each cloud region needs a label and an app_url that is an http(s) origin, such as https://app.example.com."
+  }
+}
+
 variable "public_chat_base_url_override" {
   description = "Optional override for the public chat base URL. Defaults to app_base_url_override + /chat when that override is set."
   type        = string

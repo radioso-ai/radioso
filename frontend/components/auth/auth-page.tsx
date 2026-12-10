@@ -3,6 +3,8 @@
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useEffect, useState } from 'react'
+import { LogoSpinner } from '@/components/ui/spinner'
+import { useRuntimeConfig } from '@/hooks/use-runtime-config'
 import { authApi } from '@/lib/api'
 import { normalizeSameOriginReturnPath } from '@/lib/auth-return-url'
 import { AuthShell } from './auth-shell'
@@ -32,6 +34,10 @@ export function AuthPage({
   const [registrationAvailable, setRegistrationAvailable] = useState<boolean | null>(null)
   const [registrationAvailabilityFailed, setRegistrationAvailabilityFailed] = useState(false)
   const [registrationRetryKey, setRegistrationRetryKey] = useState(0)
+  // A return path belongs to a flow this region started, such as an MCP
+  // consent, so the region is already decided.
+  const regionChoiceOffered = offerRegionChoice && !normalizedReturnTo
+  const runtimeConfig = useRuntimeConfig()
 
   useEffect(() => {
     let active = true
@@ -67,6 +73,10 @@ export function AuthPage({
     }
   }, [registrationRetryKey])
 
+  // The switch leads the card; arriving late it would push the form down under
+  // the visitor's pointer, so the card waits for the regions instead.
+  if (regionChoiceOffered && runtimeConfig.status === 'loading') return <AuthPageLoading />
+
   const heading = mode === 'login'
     ? { title: 'Back in the light', subtitle: 'Sign in to pick up where you left off.' }
     : verificationPending
@@ -101,11 +111,9 @@ export function AuthPage({
 
   return (
     <AuthShell title={heading.title} subtitle={heading.subtitle} footer={footer}>
-      {/* A return path belongs to a flow this region started, such as an MCP
-          consent, so the region is already decided. */}
-      {!offerRegionChoice || normalizedReturnTo || verificationPending ? null : (
-        <RegionSwitcher path={mode === 'login' ? '/login' : '/signup'} />
-      )}
+      {regionChoiceOffered && !verificationPending ? (
+        <RegionSwitcher regions={runtimeConfig.regions} path={mode === 'login' ? '/login' : '/signup'} />
+      ) : null}
       {/* A failed Google sign-in lands back here with the error in the
           query string and no other trace of what happened. */}
       {searchParams?.get('error') === 'google_login_failed' ? (
@@ -121,5 +129,13 @@ export function AuthPage({
         />
       )}
     </AuthShell>
+  )
+}
+
+export function AuthPageLoading() {
+  return (
+    <div className="flex min-h-screen items-center justify-center">
+      <LogoSpinner imageClassName="h-7 w-7" />
+    </div>
   )
 }

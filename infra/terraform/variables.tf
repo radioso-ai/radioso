@@ -924,7 +924,7 @@ variable "cloud_regions" {
     condition = alltrue([
       for region in var.cloud_regions :
       length(trimspace(region.label)) > 0 &&
-      can(regex("^https?://[^/]+/?$", region.app_url)) &&
+      can(regex("^https?://[^/?#@\\s]+/?$", region.app_url)) &&
       (region.flag == null || can(regex("^[a-z]{2}$", region.flag)))
     ])
     error_message = "Each cloud region needs a label, an app_url that is an http(s) origin such as https://app.example.com, and a flag that is unset or a lower-case two-letter code such as eu."

@@ -4,10 +4,21 @@ import { expect, test, type Page } from '@playwright/test'
 // never reaches it here, the route below answers in its place.
 const OTHER_REGION_ORIGIN = 'https://app-us.example.test'
 
-const installSignedOutMocks = async (page: Page, regions: Array<{ label: string; appUrl: string; flag?: string }>) => {
-  await page.route('**/runtime-config', (route) =>
-    route.fulfill({ json: { mcpUrl: '', operatorMcpUrl: '', publicApiUrl: '', regions } }),
-  )
+type Region = { label: string; appUrl: string; flag?: string }
+
+const installSignedOutMocks = async (
+  page: Page,
+  regions: Region[],
+  runtimeConfig: { delayMs?: number; status?: number } = {},
+) => {
+  await page.route('**/runtime-config', async (route) => {
+    if (runtimeConfig.delayMs) await new Promise((resolve) => setTimeout(resolve, runtimeConfig.delayMs))
+    await route.fulfill(
+      runtimeConfig.status
+        ? { status: runtimeConfig.status, body: '' }
+        : { json: { mcpUrl: '', operatorMcpUrl: '', publicApiUrl: '', regions } },
+    )
+  })
   await page.route('**/backend/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname.replace(/^\/backend\/api\/v1/, '')
     if (path === '/auth/session') {
@@ -77,6 +88,25 @@ test.describe('sign-in region switcher', () => {
   test('offers no region on a signed-out link into one of this region’s workspaces', async ({ page, baseURL }) => {
     await installSignedOutMocks(page, twoRegions(new URL(baseURL!).origin))
     await page.goto('/w/workspace-key/agents')
+
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+    await expect(page.getByRole('group', { name: 'Data region' })).toHaveCount(0)
+  })
+
+  // The switch leads the card, so a late one would push the form down under
+  // the visitor's pointer. The card waits for the regions instead.
+  test('shows the form only once the region switch is in place', async ({ page, baseURL }) => {
+    await installSignedOutMocks(page, twoRegions(new URL(baseURL!).origin), { delayMs: 800 })
+    await page.goto('/login')
+
+    await expect(page.getByLabel('Email')).toBeVisible()
+    // Read once, without retrying: the switch has to be there as the form appears.
+    expect(await page.getByRole('group', { name: 'Data region' }).count()).toBe(1)
+  })
+
+  test('shows the form without a switch when the regions cannot be read', async ({ page }) => {
+    await installSignedOutMocks(page, [], { status: 500 })
+    await page.goto('/login')
 
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
     await expect(page.getByRole('group', { name: 'Data region' })).toHaveCount(0)

@@ -1,15 +1,14 @@
 'use client'
 
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { useDashboardOrigin, useRuntimeConfig } from '@/hooks/use-runtime-config'
-import { regionSignInUrl, resolveRegionChoice, type RegionSignInPath } from '@/lib/cloud-regions'
+import { useDashboardOrigin } from '@/hooks/use-runtime-config'
+import { regionSignInUrl, resolveRegionChoice, type CloudRegion, type RegionSignInPath } from '@/lib/cloud-regions'
 import { RegionFlag } from './region-flag'
 
 // Accounts live in one region, so picking another opens that region's own page
 // rather than changing anything on this one. It leads the card because a wrong
 // region is the first thing to fix: no credentials work until it is right.
-export function RegionSwitcher({ path }: { path: RegionSignInPath }) {
-  const { regions } = useRuntimeConfig()
+export function RegionSwitcher({ regions, path }: { regions: CloudRegion[]; path: RegionSignInPath }) {
   const choice = resolveRegionChoice(regions, useDashboardOrigin())
   if (!choice) return null
 

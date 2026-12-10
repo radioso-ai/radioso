@@ -912,19 +912,22 @@ variable "app_base_url_override" {
 }
 
 variable "cloud_regions" {
-  description = "Regions the sign-in and signup pages offer, each a separate Radioso deployment with its own accounts and data: a short label and that deployment's dashboard URL. Give every region's stack the same list; the page marks the one it is served from. Empty (default) offers no region."
+  description = "Regions the sign-in and signup pages offer, each a separate Radioso deployment with its own accounts and data: a label, that deployment's dashboard URL, and an optional two-letter flag code (eu and us have artwork). Give every region's stack the same list; the page marks the one it is served from. Empty (default) offers no region."
   type = list(object({
     label   = string
     app_url = string
+    flag    = optional(string)
   }))
   default = []
 
   validation {
     condition = alltrue([
       for region in var.cloud_regions :
-      length(trimspace(region.label)) > 0 && can(regex("^https?://[^/]+/?$", region.app_url))
+      length(trimspace(region.label)) > 0 &&
+      can(regex("^https?://[^/]+/?$", region.app_url)) &&
+      (region.flag == null || can(regex("^[a-z]{2}$", region.flag)))
     ])
-    error_message = "Each cloud region needs a label and an app_url that is an http(s) origin, such as https://app.example.com."
+    error_message = "Each cloud region needs a label, an app_url that is an http(s) origin such as https://app.example.com, and a flag that is unset or a lower-case two-letter code such as eu."
   }
 }
 

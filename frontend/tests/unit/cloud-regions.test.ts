@@ -27,6 +27,18 @@ describe('parseCloudRegions', () => {
     ])).toEqual([eu, us])
   })
 
+  it('keeps a two-letter flag code, lower-cased, and drops any other flag without dropping the region', () => {
+    expect(parseCloudRegions([
+      { ...eu, flag: 'EU' },
+      { ...us, flag: 'usa' },
+      { label: 'Canada', appUrl: 'https://app-ca.example.com', flag: null },
+    ])).toEqual([
+      { ...eu, flag: 'eu' },
+      us,
+      { label: 'Canada', appUrl: 'https://app-ca.example.com' },
+    ])
+  })
+
   it('reads anything that is not a list as no regions', () => {
     expect(parseCloudRegions(undefined)).toEqual([])
     expect(parseCloudRegions({ label: 'EU', appUrl: 'https://app.example.com' })).toEqual([])

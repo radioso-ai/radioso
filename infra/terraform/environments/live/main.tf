@@ -158,8 +158,8 @@ module "radioso" {
   # Radioso Cloud runs one stack per region with its own accounts and data. Both
   # stacks offer the same list on the sign-in and signup pages.
   cloud_regions = [
-    { label = "EU", app_url = "https://app.radioso.ai" },
-    { label = "US", app_url = "https://app-us.radioso.ai" },
+    { label = "Europe", flag = "eu", app_url = "https://app.radioso.ai" },
+    { label = "United States", flag = "us", app_url = "https://app-us.radioso.ai" },
   ]
 }
 

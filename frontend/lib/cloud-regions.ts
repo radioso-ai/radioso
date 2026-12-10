@@ -9,6 +9,8 @@ export interface CloudRegion {
   label: string
   /** Origin of the region's dashboard, such as `https://app.example.com`. */
   appUrl: string
+  /** Lower-case two-letter code of the flag shown beside the label, such as `eu` or `us`. */
+  flag?: string
 }
 
 interface RegionChoice {
@@ -22,7 +24,17 @@ export type RegionSignInPath = '/login' | '/signup'
 const cloudRegionSchema = z.object({
   label: z.string().trim().min(1),
   appUrl: z.string(),
+  flag: z.unknown().optional(),
 })
+
+const FLAG_CODE = /^[a-z]{2}$/
+
+// A flag only decorates the label, so an unusable one is dropped and the region kept.
+const toFlagCode = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined
+  const code = value.trim().toLowerCase()
+  return FLAG_CODE.test(code) ? code : undefined
+}
 
 // A region is a whole deployment, so its dashboard URL is an origin. A path
 // would be dropped on the way to `/login`, so an entry with one is refused.
@@ -45,12 +57,13 @@ export const parseCloudRegions = (value: unknown): CloudRegion[] => {
     if (!parsed.success) continue
     const appUrl = toHttpOrigin(parsed.data.appUrl)
     if (!appUrl || regions.some((region) => region.appUrl === appUrl)) continue
-    regions.push({ label: parsed.data.label, appUrl })
+    const flag = toFlagCode(parsed.data.flag)
+    regions.push(flag ? { label: parsed.data.label, appUrl, flag } : { label: parsed.data.label, appUrl })
   }
   return regions
 }
 
-/** The deployment's `RADIOSO_CLOUD_REGIONS` value: a JSON list of `{ label, appUrl }`. */
+/** The deployment's `RADIOSO_CLOUD_REGIONS` value: a JSON list of `{ label, appUrl, flag? }`. */
 export const parseCloudRegionsEnv = (raw: string | undefined): CloudRegion[] => {
   if (!raw?.trim()) return []
   try {

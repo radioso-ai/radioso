@@ -1005,7 +1005,7 @@ resource "google_cloud_run_v2_service" "frontend" {
         }
       }
       dynamic "env" {
-        for_each = length(var.cloud_regions) > 0 ? [jsonencode([for region in var.cloud_regions : { label = region.label, appUrl = region.app_url }])] : []
+        for_each = length(var.cloud_regions) > 0 ? [jsonencode([for region in var.cloud_regions : { label = region.label, appUrl = region.app_url, flag = region.flag }])] : []
         content {
           name  = "RADIOSO_CLOUD_REGIONS"
           value = env.value

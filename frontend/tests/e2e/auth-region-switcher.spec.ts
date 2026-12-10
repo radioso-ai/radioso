@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test'
 // never reaches it here, the route below answers in its place.
 const OTHER_REGION_ORIGIN = 'https://app-us.example.test'
 
-const installSignedOutMocks = async (page: Page, regions: Array<{ label: string; appUrl: string }>) => {
+const installSignedOutMocks = async (page: Page, regions: Array<{ label: string; appUrl: string; flag?: string }>) => {
   await page.route('**/runtime-config', (route) =>
     route.fulfill({ json: { mcpUrl: '', operatorMcpUrl: '', publicApiUrl: '', regions } }),
   )
@@ -30,8 +30,8 @@ const installSignedOutMocks = async (page: Page, regions: Array<{ label: string;
 }
 
 const twoRegions = (thisOrigin: string) => [
-  { label: 'EU', appUrl: thisOrigin },
-  { label: 'US', appUrl: OTHER_REGION_ORIGIN },
+  { label: 'EU', flag: 'eu', appUrl: thisOrigin },
+  { label: 'US', flag: 'us', appUrl: OTHER_REGION_ORIGIN },
 ]
 
 test.describe('sign-in region switcher', () => {

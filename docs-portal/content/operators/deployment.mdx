@@ -75,18 +75,18 @@ The dashboard exposes `operator:read`, `operator:probe`, `operator:propose`, `op
 
 When you run one stack per region, each with its own database, an account exists only in the region where it was created. A visitor who lands on the wrong region's sign-in page is told "Invalid email or password" for an account that works fine in its own region. Listing the regions gives the sign-in and signup pages a **Data region** switch, so the visitor can open the right region's page before typing anything.
 
-Set the same list on every region's frontend. Each entry is a short label and that region's dashboard origin:
+Set the same list on every region's frontend. Each entry is a label, that region's dashboard origin, and an optional two-letter `flag` code drawn beside the label (`eu` and `us` have artwork; any other code shows the label alone):
 
 ```dotenv
-RADIOSO_CLOUD_REGIONS=[{"label":"EU","appUrl":"https://app.example.com"},{"label":"US","appUrl":"https://app-us.example.com"}]
+RADIOSO_CLOUD_REGIONS=[{"label":"Europe","flag":"eu","appUrl":"https://app.example.com"},{"label":"United States","flag":"us","appUrl":"https://app-us.example.com"}]
 ```
 
 On the bundled Terraform, set `cloud_regions` in each environment root instead; it writes this value for you:
 
 ```hcl
 cloud_regions = [
-  { label = "EU", app_url = "https://app.example.com" },
-  { label = "US", app_url = "https://app-us.example.com" },
+  { label = "Europe", flag = "eu", app_url = "https://app.example.com" },
+  { label = "United States", flag = "us", app_url = "https://app-us.example.com" },
 ]
 ```
 

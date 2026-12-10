@@ -9,6 +9,61 @@ Cut a release with the **Cut Release** workflow. It reads the commits since the 
 tag, writes the entry above this line, tags the commit, and publishes a GitHub Release. A
 deploy then ships a release that already exists; it never mints one.
 
+## [1.41.0] - 2026-12-10
+
+### Added
+
+- **auth:** let visitors pick their data region on the sign-in and signup pages ([#2019](https://github.com/radioso-ai/radioso/pull/2019))
+- **ee:** sign operator console staff in with Google Workspace ([#1699](https://github.com/radioso-ai/radioso/pull/1699))
+- **voice:** meter call minutes and give calls their own turn budget ([#1991](https://github.com/radioso-ai/radioso/pull/1991))
+- **documents:** show a document's original and what the agent reads ([#1971](https://github.com/radioso-ai/radioso/pull/1971))
+
+### Fixed
+
+- **voice:** close an ended call's vendor socket before its open event can be delivered ([#2014](https://github.com/radioso-ai/radioso/pull/2014))
+- **routines:** keep the first step when the message that started the routine does not answer it ([#2012](https://github.com/radioso-ai/radioso/pull/2012))
+- **notifications:** confirm Notify Human recipients on the development stack ([#2010](https://github.com/radioso-ai/radioso/pull/2010))
+- **directives:** check a withholding answer before it ships and regenerate it once when broken ([#2008](https://github.com/radioso-ai/radioso/pull/2008))
+- **bootstrap:** keep a skipped provider key unset and point to Settings → Providers ([#2009](https://github.com/radioso-ai/radioso/pull/2009))
+- **chat:** decline writing the visitor's own message without offering to help with it ([#2007](https://github.com/radioso-ai/radioso/pull/2007))
+- **routines:** fill a date given relative to a date the routine holds ([#2006](https://github.com/radioso-ai/radioso/pull/2006))
+- **email-channel:** judge completeness per ask so business steps hold and own returns send ([#2005](https://github.com/radioso-ai/radioso/pull/2005))
+- **frontend:** open dialogs from menu items after the menu has closed ([#2001](https://github.com/radioso-ai/radioso/pull/2001))
+- **chat:** keep the cause of a failed turn in logs, audit events and the eval report ([#1997](https://github.com/radioso-ai/radioso/pull/1997))
+- **eval:** fail turn_grounding_verdict when a completed turn recorded no grounding ([#1996](https://github.com/radioso-ai/radioso/pull/1996))
+- **wordpress:** name the cause when a poll tick fails ([#1995](https://github.com/radioso-ai/radioso/pull/1995))
+- **ee:** tighten operator console sign-in and move owner bootstrap to a command ([#1698](https://github.com/radioso-ai/radioso/pull/1698))
+- **whatsapp:** isolate recovery sweep failures per message and log a diagnosable cause ([#1986](https://github.com/radioso-ai/radioso/pull/1986))
+- **usage:** rename ee_ ledger constraints so the stale-link fallback matches on every database ([#1982](https://github.com/radioso-ai/radioso/pull/1982))
+- **chat:** end the visitor event stream before the platform deadline ([#1988](https://github.com/radioso-ai/radioso/pull/1988))
+- **skills:** check workspace capabilities before a context variable runs a skill ([#1980](https://github.com/radioso-ai/radioso/pull/1980))
+- **directives:** rank the built-in organization voice below an operator's directives ([#1966](https://github.com/radioso-ai/radioso/pull/1966))
+- **infra:** give the EU document worker 1 GiB of memory ([#1972](https://github.com/radioso-ai/radioso/pull/1972))
+
+### Internal
+
+- **agent-fix:** build workspace packages and lint only the changed files ([#2016](https://github.com/radioso-ai/radioso/pull/2016))
+- file failures on main as issues and hand them to a Claude Code agent ([#2011](https://github.com/radioso-ai/radioso/pull/2011))
+- **copilot:** read fixture pages for the product-docs inline/outline tests ([#1999](https://github.com/radioso-ai/radioso/pull/1999))
+- **deps:** bump cross-spawn ([#1934](https://github.com/radioso-ai/radioso/pull/1934))
+- **frontend:** match the web page's content heading exactly in document-views ([#1989](https://github.com/radioso-ai/radioso/pull/1989))
+- **frontend:** wait for the @ menu to open before dismissing it with Escape ([#1984](https://github.com/radioso-ai/radioso/pull/1984))
+- wait for the logs a WhatsApp turn writes and bind the acceptance entry to a free port ([#1979](https://github.com/radioso-ai/radioso/pull/1979))
+- **backend:** gate module cycles through src/db and move contracts out of the db adapter ([#1977](https://github.com/radioso-ai/radioso/pull/1977))
+- **skills:** move agent skill turn policy out of composition ([#1976](https://github.com/radioso-ai/radioso/pull/1976))
+- run workspace package test suites ([#1974](https://github.com/radioso-ai/radioso/pull/1974))
+- **email:** guard that replies needing the business to act are held ([#1975](https://github.com/radioso-ai/radioso/pull/1975))
+
+### Database migrations
+
+This release adds 3 migrations. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `287_document_image_page_number.sql`
+- `288_usage_ledger_constraint_names.sql`
+- `289_voice_call_meters.sql`
+
+[1.41.0]: https://github.com/radioso-ai/radioso/compare/v1.40.0...v1.41.0
+
 ## [1.40.0] - 2026-12-04
 
 ### Added

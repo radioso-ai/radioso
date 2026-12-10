@@ -1,11 +1,15 @@
+import { parseCloudRegions, type CloudRegion } from './cloud-regions'
+
 export interface RuntimeConfig {
   mcpUrl: string
   /** Canonical delegated operator MCP resource, distinct from authored-agent MCP. */
   operatorMcpUrl: string
   publicApiUrl: string
+  /** Regions the sign-in and signup pages offer; empty on a single-region deployment. */
+  regions: CloudRegion[]
 }
 
-export const EMPTY_RUNTIME_CONFIG: RuntimeConfig = { mcpUrl: '', operatorMcpUrl: '', publicApiUrl: '' }
+export const EMPTY_RUNTIME_CONFIG: RuntimeConfig = { mcpUrl: '', operatorMcpUrl: '', publicApiUrl: '', regions: [] }
 
 const readString = (body: Record<string, unknown>, key: string): string => {
   const value = body[key]
@@ -19,6 +23,7 @@ export const parseRuntimeConfig = (body: unknown): RuntimeConfig => {
     mcpUrl: readString(record, 'mcpUrl'),
     operatorMcpUrl: readString(record, 'operatorMcpUrl'),
     publicApiUrl: readString(record, 'publicApiUrl'),
+    regions: parseCloudRegions(record.regions),
   }
 }
 

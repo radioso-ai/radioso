@@ -3,15 +3,27 @@
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useEffect, useState } from 'react'
+import { LogoSpinner } from '@/components/ui/spinner'
+import { useRuntimeConfig } from '@/hooks/use-runtime-config'
 import { authApi } from '@/lib/api'
 import { normalizeSameOriginReturnPath } from '@/lib/auth-return-url'
 import { AuthShell } from './auth-shell'
 import { LoginForm } from './login-form'
+import { RegionSwitcher } from './region-switcher'
 import { RegisterForm } from './register-form'
 
 export type AuthMode = 'login' | 'register'
 
-export function AuthPage({ returnTo, mode = 'login' }: { returnTo?: string; mode?: AuthMode }) {
+export function AuthPage({
+  returnTo,
+  mode = 'login',
+  offerRegionChoice = false,
+}: {
+  returnTo?: string
+  mode?: AuthMode
+  /** Set by the plain sign-in entry points; a page reached through a link into this region keeps it. */
+  offerRegionChoice?: boolean
+}) {
   const searchParams = useSearchParams()
   const normalizedReturnTo = normalizeSameOriginReturnPath(returnTo)
   const authHref = (path: '/login' | '/signup') => normalizedReturnTo
@@ -22,6 +34,10 @@ export function AuthPage({ returnTo, mode = 'login' }: { returnTo?: string; mode
   const [registrationAvailable, setRegistrationAvailable] = useState<boolean | null>(null)
   const [registrationAvailabilityFailed, setRegistrationAvailabilityFailed] = useState(false)
   const [registrationRetryKey, setRegistrationRetryKey] = useState(0)
+  // A return path belongs to a flow this region started, such as an MCP
+  // consent, so the region is already decided.
+  const regionChoiceOffered = offerRegionChoice && !normalizedReturnTo
+  const runtimeConfig = useRuntimeConfig()
 
   useEffect(() => {
     let active = true
@@ -57,6 +73,10 @@ export function AuthPage({ returnTo, mode = 'login' }: { returnTo?: string; mode
     }
   }, [registrationRetryKey])
 
+  // The switch leads the card; arriving late it would push the form down under
+  // the visitor's pointer, so the card waits for the regions instead.
+  if (regionChoiceOffered && runtimeConfig.status === 'loading') return <AuthPageLoading />
+
   const heading = mode === 'login'
     ? { title: 'Back in the light', subtitle: 'Sign in to pick up where you left off.' }
     : verificationPending
@@ -91,6 +111,9 @@ export function AuthPage({ returnTo, mode = 'login' }: { returnTo?: string; mode
 
   return (
     <AuthShell title={heading.title} subtitle={heading.subtitle} footer={footer}>
+      {regionChoiceOffered && !verificationPending ? (
+        <RegionSwitcher regions={runtimeConfig.regions} path={mode === 'login' ? '/login' : '/signup'} />
+      ) : null}
       {/* A failed Google sign-in lands back here with the error in the
           query string and no other trace of what happened. */}
       {searchParams?.get('error') === 'google_login_failed' ? (
@@ -106,5 +129,13 @@ export function AuthPage({ returnTo, mode = 'login' }: { returnTo?: string; mode
         />
       )}
     </AuthShell>
+  )
+}
+
+export function AuthPageLoading() {
+  return (
+    <div className="flex min-h-screen items-center justify-center">
+      <LogoSpinner imageClassName="h-7 w-7" />
+    </div>
   )
 }

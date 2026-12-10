@@ -154,6 +154,13 @@ module "radioso" {
   email_channel_task_max_concurrent_dispatches = var.email_channel_task_max_concurrent_dispatches
   email_channel_sweep_schedule                 = var.email_channel_sweep_schedule
   email_channel_sweep_max_jobs                 = var.email_channel_sweep_max_jobs
+
+  # Radioso Cloud runs one stack per region with its own accounts and data. Both
+  # stacks offer the same list on the sign-in and signup pages.
+  cloud_regions = [
+    { label = "Europe", flag = "eu", app_url = "https://app.radioso.ai" },
+    { label = "United States", flag = "us", app_url = "https://app-us.radioso.ai" },
+  ]
 }
 
 output "frontend_url" {

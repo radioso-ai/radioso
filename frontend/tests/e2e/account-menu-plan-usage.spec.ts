@@ -29,7 +29,7 @@ test('account menu shows Plan & usage with a meter and opens the usage tab', asy
         capacity: 500,
         grace: { limit: 100, borrowed: 0 },
         level: 'nearing_limit' as const,
-        byKind: { conversation: 400, copilot: 10, test_run: 2, pulse_report: 0, page_read: 0, voice_minute: 0 },
+        byKind: { conversation: 400, copilot: 10, test_run: 2, pulse_report: 0, page_read: 0 },
       },
     },
   })
@@ -70,7 +70,7 @@ test('retries the meter fetch on the next open after a failure', async ({ page }
         capacity: 500,
         grace: { limit: 100, borrowed: 0 },
         level: 'nearing_limit' as const,
-        byKind: { conversation: 400, copilot: 10, test_run: 2, pulse_report: 0, page_read: 0, voice_minute: 0 },
+        byKind: { conversation: 400, copilot: 10, test_run: 2, pulse_report: 0, page_read: 0 },
       },
     },
   })

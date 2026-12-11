@@ -10,17 +10,21 @@ import {
   buildSubscriptionEndedEmail,
   resolveBillingNoticeRecipients,
 } from "./billingEmailContent.js";
-import { isTopUpPrice, planIdForProduct, statusFromStripe } from "./planPricing.js";
+import { planIdForProduct, statusFromStripe } from "./planPricing.js";
 import type { StripeGateway, StripeWebhookEvent } from "./stripeGateway.js";
+import {
+  grantTopUpPack,
+  topUpPackForLookupKey,
+  topUpPackGrantFacts,
+  topUpPackOf,
+  type TopUpPackGrants,
+  type TopUpPackKind,
+} from "./topUpPacks.js";
 
 /** The subset of `EnterpriseUsageLimitService` this handler needs -- narrow enough that a fake
  *  satisfies it in tests without depending on the real service. */
-export interface BillingUsageLimitPort {
+export interface BillingUsageLimitPort extends TopUpPackGrants {
   assignProfile(accountId: string, profileKey: string): Promise<unknown>;
-  addCredits(input: { accountId: string; conversations: number; reference: string }): Promise<{
-    credits: number;
-    applied: boolean;
-  }>;
 }
 
 export interface BillingAuditPort {
@@ -42,7 +46,8 @@ export interface BillingWebhookHandlerDeps {
   repository: BillingCustomerRepository;
   usage: BillingUsageLimitPort;
   gateway: Pick<StripeGateway, "getProduct" | "voidInvoice">;
-  autoTopUps: Pick<AutoTopUpRepository, "findById" | "markPaid" | "markFailed" | "disable">;
+  /** Each pack's auto top-up rows and settings; an invoice's `radioso_pack` picks one. */
+  autoTopUps: Record<TopUpPackKind, Pick<AutoTopUpRepository, "findById" | "markPaid" | "markFailed" | "disable">>;
   noticeMail: NoticeMailPort;
   accountAdministrators: AccountAdministratorDirectoryPort;
   audit: BillingAuditPort;
@@ -176,18 +181,16 @@ const handleCheckoutCompleted = async (
   const accountId = session.clientReferenceId;
 
   if (session.mode === "payment") {
-    if (!isTopUpPrice({ lookup_key: session.priceLookupKey })) {
+    const pack = topUpPackForLookupKey(session.priceLookupKey);
+    if (!pack) {
       return { outcome: "unmapped_price", accountId };
     }
+    const outcome = pack === "voice_minutes" ? "voice_minutes_granted" : "credits_granted";
     const result = await applyIdempotently(
       deps.repository,
-      { eventId: event.id, eventType: event.type, accountId, outcome: "credits_granted" },
+      { eventId: event.id, eventType: event.type, accountId, outcome },
       async () => {
-        await deps.usage.addCredits({
-          accountId,
-          conversations: PLAN_CATALOG.topUp.conversations,
-          reference: event.id,
-        });
+        await grantTopUpPack(deps.usage, pack, { accountId, reference: event.id, source: "purchase" });
       },
     );
     if (result === "duplicate") {
@@ -196,11 +199,11 @@ const handleCheckoutCompleted = async (
     await deps.audit.record({
       accountId,
       workspaceId: null,
-      eventType: "billing.credits_granted",
+      eventType: `billing.${outcome}`,
       eventStatus: "success",
-      metadata: { eventId: event.id, eventType: event.type, conversations: PLAN_CATALOG.topUp.conversations },
+      metadata: { eventId: event.id, eventType: event.type, ...topUpPackGrantFacts(pack) },
     });
-    return { outcome: "credits_granted", accountId };
+    return { outcome, accountId };
   }
 
   // mode === "subscription" (or "setup", which we never sell -- treated the same as an
@@ -373,14 +376,14 @@ const handleInvoicePaid = async (
 
 /**
  * `invoice.paid` for a pack created by the auto-top-up sweep (`radioso_kind: auto_top_up` in the
- * invoice's own metadata, read before any customer lookup). Always attempts to grant the
- * catalog's top-up credits -- `addCredits` dedupes on `reference` and repays any grace debt
- * first, same as a one-off top-up purchase -- and resolves the row to `paid` from either
+ * invoice's own metadata, read before any customer lookup; `radioso_pack` names the pack). Always
+ * attempts to grant the pack -- the grant dedupes on `reference`, and a conversation pack repays
+ * any grace debt first, same as a one-off top-up purchase -- and resolves the row to `paid` from either
  * `pending` or `failed`: an out-of-order `invoice.payment_failed` for the same charge may have
  * already marked it failed before this event arrived (a retried attempt that ultimately
  * succeeded, or plain out-of-order delivery), and this still counts it toward the monthly cap
  * once resolved. The dispatcher may already have settled this same pack synchronously from its
- * own charge call -- `addCredits.applied` is `false` when that already happened, under the exact
+ * own charge call -- the grant's `applied` is `false` when that already happened, under the exact
  * same reference this uses, and this webhook is then a pure backup: it still confirms the grant
  * and the row, but audits nothing, since nothing new happened here. Leaves the subscription's
  * status row untouched: this invoice is out of band from the subscription's own billing cycle.
@@ -395,19 +398,20 @@ const handleAutoTopUpInvoicePaid = async (
   if (!accountId || !autoTopUpId) {
     return { outcome: "unmapped_price", accountId: accountId ?? null };
   }
+  const pack = topUpPackOf(invoice.metadata.radioso_pack);
 
   let granted = false;
   const result = await applyIdempotently(
     deps.repository,
     { eventId: event.id, eventType: event.type, accountId, outcome: "auto_top_up_paid" },
     async () => {
-      const creditResult = await deps.usage.addCredits({
+      const grant = await grantTopUpPack(deps.usage, pack, {
         accountId,
-        conversations: PLAN_CATALOG.topUp.conversations,
         reference: `auto_top_up:${invoice.id}`,
+        source: "auto_top_up",
       });
-      granted = creditResult.applied;
-      await deps.autoTopUps.markPaid(autoTopUpId);
+      granted = grant.applied;
+      await deps.autoTopUps[pack].markPaid(autoTopUpId);
     },
   );
   if (result === "duplicate") {
@@ -415,7 +419,7 @@ const handleAutoTopUpInvoicePaid = async (
   }
   if (!granted) {
     // Already settled -- most likely the dispatcher's own charge call saw "paid" and granted
-    // the credits synchronously, before this webhook ever arrived. Confirmed, not reported.
+    // the pack synchronously, before this webhook ever arrived. Confirmed, not reported.
     return { outcome: "already_settled", accountId };
   }
   await deps.audit.record({
@@ -423,7 +427,7 @@ const handleAutoTopUpInvoicePaid = async (
     workspaceId: null,
     eventType: "billing.auto_top_up_paid",
     eventStatus: "success",
-    metadata: { eventId: event.id, autoTopUpId, conversations: PLAN_CATALOG.topUp.conversations },
+    metadata: { eventId: event.id, autoTopUpId, pack, ...topUpPackGrantFacts(pack) },
   });
   return { outcome: "auto_top_up_paid", accountId };
 };
@@ -493,8 +497,10 @@ const handleAutoTopUpInvoicePaymentFailed = async (
   if (!accountId || !autoTopUpId) {
     return { outcome: "unmapped_price", accountId: accountId ?? null };
   }
+  const pack = topUpPackOf(invoice.metadata.radioso_pack);
+  const autoTopUps = deps.autoTopUps[pack];
 
-  const existing = await deps.autoTopUps.findById(autoTopUpId);
+  const existing = await autoTopUps.findById(autoTopUpId);
   if (existing?.status === "paid") {
     return { outcome: "superseded", accountId };
   }
@@ -504,9 +510,9 @@ const handleAutoTopUpInvoicePaymentFailed = async (
     deps.repository,
     { eventId: event.id, eventType: event.type, accountId, outcome: "auto_top_up_failed" },
     async () => {
-      changed = await deps.autoTopUps.markFailed({ id: autoTopUpId, failureCode: "payment_failed" });
+      changed = await autoTopUps.markFailed({ id: autoTopUpId, failureCode: "payment_failed" });
       if (changed) {
-        await deps.autoTopUps.disable({ accountId, reason: "payment_failed" });
+        await autoTopUps.disable({ accountId, reason: "payment_failed" });
       }
     },
   );
@@ -529,12 +535,12 @@ const handleAutoTopUpInvoicePaymentFailed = async (
     workspaceId: null,
     eventType: "billing.auto_top_up_failed",
     eventStatus: "success",
-    metadata: { eventId: event.id, autoTopUpId },
+    metadata: { eventId: event.id, autoTopUpId, pack },
   });
   await sendBillingNotice(deps, {
     accountId,
     eventId: event.id,
-    build: () => buildAutoTopUpFailedEmail({ accountId, appBaseUrl: deps.appBaseUrl }),
+    build: () => buildAutoTopUpFailedEmail({ accountId, appBaseUrl: deps.appBaseUrl, pack }),
   });
   return { outcome: "auto_top_up_failed", accountId };
 };

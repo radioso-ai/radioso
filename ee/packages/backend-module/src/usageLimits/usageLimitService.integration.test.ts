@@ -31,7 +31,7 @@ const mutableClock = (initial: string): { now: () => Date; set: (next: string) =
 const createServiceWithClock = (
   database: UsageLimitDatabasePort,
   now: () => Date,
-): EnterpriseUsageLimitService => new EnterpriseUsageLimitService(database, now);
+): EnterpriseUsageLimitService => new EnterpriseUsageLimitService(database, { now });
 
 // `reserveTenths` is private: the public surface always resolves its own period from the
 // system clock, so the only way to exercise two period starts in the same test -- the
@@ -621,7 +621,7 @@ describeIfDatabase("EE usage limit service integration", () => {
 
     const usage = await service.getAccountUsage(accountId);
     expect(usage.monthlyConversations?.used).toBe(12);
-    expect(usage.monthlyConversations?.byKind).toEqual({ conversation: 0, copilot: 1, test_run: 1, pulse_report: 10, page_read: 0, voice_minute: 0 });
+    expect(usage.monthlyConversations?.byKind).toEqual({ conversation: 0, copilot: 1, test_run: 1, pulse_report: 10, page_read: 0 });
     await expect(service.reserveAnswer({ accountId, workspaceId, surface: "workbench_replay", usage: "test_run" }))
       .rejects.toBeInstanceOf(UsageLimitExceededError);
   });

@@ -1,5 +1,5 @@
 import { usageLimitResourceOf, type UsageLimitResource } from "../../../shared/domain/usageLimitPolicy.js";
-import type { VoiceVendorCredential } from "../../../shared/domain/voiceVendor.js";
+import type { VoiceVendorAccount } from "../../../shared/domain/voiceVendor.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { VoiceBridgeStyle } from "../../agents/public.js";
 import type { ChatTurnHandoffReason } from "../../chat/contracts/index.js";
@@ -136,7 +136,7 @@ export const recordVoiceTurnOutcome = (
 export const recordVoiceCallSeconds = (
   metrics: VoiceTurnMetricsSink | null | undefined,
   seconds: number,
-  vendorCredential: VoiceVendorCredential,
+  vendorCredential: VoiceVendorAccount,
 ): void => {
   metrics?.incrementCounter("voice_call_seconds_total", {
     help: "Seconds of voice calls the account recorded at their caller turns, by vendor credential: the workspace's own key or Radioso's account",
@@ -151,7 +151,7 @@ export type VoiceCallMeterFailureStage = "advance" | "record" | "timeout";
 export const recordVoiceCallMeterFailed = (
   metrics: VoiceTurnMetricsSink | null | undefined,
   stage: VoiceCallMeterFailureStage,
-  vendorCredential: VoiceVendorCredential | "unknown",
+  vendorCredential: VoiceVendorAccount | "unknown",
 ): void => {
   metrics?.incrementCounter("voice_call_meter_failed_total", {
     help: "Caller turns that ran without their call time recorded, by the stage that failed and the call's vendor credential (unknown before the meter was read)",

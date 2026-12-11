@@ -46,17 +46,15 @@ describe("catalog invariants", () => {
     }
     expect(["exclusive", "inclusive"]).toContain(PLAN_CATALOG.taxBehavior);
     expect(Object.keys(PLAN_CATALOG.countsAs).sort()).toEqual(
-      ["conversation", "copilot", "other", "page_read", "pulse_report", "test_run", "voice_minute"],
+      ["conversation", "copilot", "other", "page_read", "pulse_report", "test_run"],
     );
   });
 
-  it("prices every usage kind as a number of conversations, and leaves only a voice minute unpriced until it has a price", () => {
-    const { voice_minute: voiceMinute, ...pricedPerCall } = PLAN_CATALOG.countsAs;
-    for (const weight of Object.values(pricedPerCall)) {
+  it("prices every usage kind as a number of conversations", () => {
+    for (const weight of Object.values(PLAN_CATALOG.countsAs)) {
       expect(typeof weight).toBe("number");
       expect(weight).toBeGreaterThanOrEqual(0);
     }
-    expect(voiceMinute === null || voiceMinute > 0).toBe(true);
   });
 
   it("prices every Stripe price excluding VAT, so Stripe Tax adds VAT on top of the catalog number", () => {
@@ -119,6 +117,7 @@ describe("catalog invariants", () => {
     const lookupKeys = [
       ...PLAN_CATALOG.plans.flatMap((plan) => (plan.stripe ? [plan.stripe.monthLookupKey, plan.stripe.yearLookupKey] : [])),
       PLAN_CATALOG.topUp.stripeLookupKey,
+      PLAN_CATALOG.voiceMinutes.stripeLookupKey,
     ];
     expect(new Set(lookupKeys).size).toBe(lookupKeys.length);
   });
@@ -155,6 +154,21 @@ describe("catalog invariants", () => {
       if (plan.priceCents > 0) {
         expect(plan.topUps).toBe(true);
       }
+    }
+  });
+
+  it("sells voice minutes on Radioso's account as a 250-minute pack for €50, €0.20 a minute (owner-approved 2026-12-09)", () => {
+    expect(PLAN_CATALOG.voiceMinutes).toEqual({ packMinutes: 250, packPriceCents: 5000, stripeLookupKey: "voice_minutes_250" });
+  });
+
+  it("sells voice minutes on the paid plans alone, by an explicit flag on each plan (owner-approved 2026-12-09)", () => {
+    expect(Object.fromEntries(PLAN_CATALOG.plans.map((plan) => [plan.id, plan.voiceMinutes]))).toEqual({
+      comet: false,
+      satellite: true,
+      planet: true,
+    });
+    for (const plan of PLAN_CATALOG.plans) {
+      if (plan.voiceMinutes) expect(plan.priceCents).toBeGreaterThan(0);
     }
   });
 

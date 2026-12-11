@@ -14,7 +14,9 @@ import type { ModelInferencePipeline } from "../../../shared/infra/llm/modelInfe
 import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";
 import {
   parseStructuredRewrite,
+  type RequestedDateRange,
   type RetrievalDefaultsProvider,
+  type RewriteContinuityState,
   type SkillSettingsResolver,
   type StructuredRewriteResult,
 } from "../../retrieval/public.js";
@@ -24,6 +26,7 @@ import {
   type PageReadCapability,
   type PageReadDecision,
 } from "./pageRead/pageReadDecision.js";
+import { renderPriorRequestPeriodSection } from "./priorRequestPeriodSection.js";
 import { renderConversationSummarySection } from "./summary/conversationSummarySection.js";
 import { normalizeTurnRouting, type TurnRouterGatewayResult, type TurnRouting } from "./turnRouter.js";
 
@@ -40,6 +43,8 @@ export interface ConversationTurnInterpreterInput {
   usageAttribution?: ModelCallUsageAttribution;
   /** Rolling conversation summary (#866) injected as background context; absent renders nothing. */
   conversationSummary?: string;
+  /** The period the conversation's previous request resolved to, so a follow-up can keep it; absent renders nothing. */
+  priorRequestedDateRange?: RequestedDateRange;
   pageReadCapability?: PageReadCapability | null;
   /** The zone the turn reads today's date in; UTC when absent. */
   timeZone?: string;
@@ -64,18 +69,38 @@ interface ResolvedTurnInterpretationContext {
   semanticRewriteInstructions?: string;
   lexicalRewriteInstructions?: string;
   conversationSummary?: string;
+  priorRequestedDateRange?: RequestedDateRange;
 }
+
+type PreparedTurnInterpretationInput = Pick<
+  ConversationTurnInterpreterInput,
+  "workspaceId" | "agentSkillSettings" | "conversationSummary" | "priorRequestedDateRange"
+>;
+
+/**
+ * What a prepared turn brings to its interpretation, fused or staged: the agent's
+ * skill settings, the frozen rolling summary, and the period the previous request
+ * resolved to, read from the continuity state the previous answer saved.
+ */
+export const preparedTurnInterpretationInput = (session: {
+  agent: { workspaceId: string; skillSettings?: ConversationTurnInterpreterInput["agentSkillSettings"] };
+  conversationSummary?: string;
+  priorRewriteContinuityState?: RewriteContinuityState;
+}): PreparedTurnInterpretationInput => ({
+  workspaceId: session.agent.workspaceId,
+  agentSkillSettings: session.agent.skillSettings,
+  conversationSummary: session.conversationSummary,
+  priorRequestedDateRange: session.priorRewriteContinuityState?.requestedDateRange,
+});
 
 /**
  * One shared resolution seam for staged and fused interpretation: effective
- * retrieval.answer rewrite guidance and the frozen rolling summary. Answer
- * instructions intentionally stay out of pre-retrieval interpretation.
+ * retrieval.answer rewrite guidance, the frozen rolling summary, and the previous
+ * request's period. Answer instructions intentionally stay out of pre-retrieval
+ * interpretation.
  */
 export const resolveConversationTurnInterpretationContext = (
-  input: Pick<
-    ConversationTurnInterpreterInput,
-    "workspaceId" | "agentSkillSettings" | "conversationSummary"
-  >,
+  input: PreparedTurnInterpretationInput,
   settings?: TurnInterpretationContextSettings,
 ): ResolvedTurnInterpretationContext => {
   const defaults = settings?.retrievalDefaultsProvider.getDefaults(input.workspaceId);
@@ -94,6 +119,7 @@ export const resolveConversationTurnInterpretationContext = (
       ? { lexicalRewriteInstructions: effective.lexicalRewriteInstructions }
       : {}),
     ...(input.conversationSummary ? { conversationSummary: input.conversationSummary } : {}),
+    ...(input.priorRequestedDateRange ? { priorRequestedDateRange: input.priorRequestedDateRange } : {}),
   };
 };
 
@@ -103,6 +129,7 @@ export interface TurnInterpretationGatewayInput {
   semanticRewriteInstructions?: string;
   lexicalRewriteInstructions?: string;
   conversationSummary?: string;
+  priorRequestedDateRange?: RequestedDateRange;
   pageReadCapability?: PageReadCapability | null;
   usageContext: ModelCallUsageContext;
   /** The zone the turn reads today's date in; UTC when absent. */
@@ -132,6 +159,7 @@ export const buildTurnInterpretationPrompt = (input: {
   semanticRewriteInstructions?: string;
   lexicalRewriteInstructions?: string;
   conversationSummary?: string;
+  priorRequestedDateRange?: RequestedDateRange;
   pageReadCapability?: PageReadCapability | null;
   query: string;
   /** Today's date line from `formatPromptDate`, in the turn's zone, so the rewrite can resolve a period the question names. */
@@ -159,6 +187,7 @@ export const buildTurnInterpretationPrompt = (input: {
       : "",
     query: input.query,
     today: input.today,
+    prior_request_period_section: renderPriorRequestPeriodSection(input.priorRequestedDateRange),
   });
 };
 
@@ -203,6 +232,7 @@ export class ModelTurnInterpretationGateway implements TurnInterpretationGateway
         semanticRewriteInstructions: input.semanticRewriteInstructions,
         lexicalRewriteInstructions: input.lexicalRewriteInstructions,
         conversationSummary: input.conversationSummary,
+        priorRequestedDateRange: input.priorRequestedDateRange,
         pageReadCapability: input.pageReadCapability,
         query: input.query,
         today: formatPromptDate(this.clock(), input.timeZone),

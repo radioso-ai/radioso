@@ -150,6 +150,15 @@ describe("requested date range prompt rule", () => {
     expect(rule).toContain("most recent past occurrence");
     expect(rule).not.toContain("is its next occurrence from today unless");
   });
+
+  it("keeps the earlier request's period on a follow-up that names none, unless it names its own or turns to a fresh subject", () => {
+    const rule = rangeRule(loadPromptTemplate("retrieval/query-rewrite.md")) ?? "";
+
+    expect(rule).toContain("continues or narrows the earlier request and names no period of its own keeps the period that request resolved to");
+    expect(rule).toContain("the previous request's period when given");
+    expect(rule).toContain("a period the follow-up names replaces it, and a fresh subject does not inherit it");
+    expect(rule).not.toContain(". Use null when the question names no date or period");
+  });
 });
 
 describe("reference-back prompt rule", () => {

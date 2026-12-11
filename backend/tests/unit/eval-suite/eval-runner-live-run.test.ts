@@ -519,6 +519,7 @@ describe("live runner reply block corpus", () => {
     expect(refinements.map((evalCase) => evalCase.id).sort()).toEqual([
       "refinement-attribute-of-earlier-subject-en",
       "refinement-attribute-of-earlier-subject-it",
+      "refinement-follow-up-keeps-period-it",
       "refinement-fresh-subject-after-sensitive-data-en",
       "refinement-narrows-previous-question-en",
       "refinement-narrows-previous-question-it",

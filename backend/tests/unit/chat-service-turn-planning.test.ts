@@ -82,6 +82,7 @@ const planJson = (input: {
   openQuestion?: boolean;
   requestPresent?: boolean;
   isIdentityQuestion?: boolean;
+  requestedDateRange?: { dateFrom: string; dateTo: string };
 }): string =>
   JSON.stringify({
     route: input.route,
@@ -94,6 +95,7 @@ const planJson = (input: {
           lexicalQuery: "planned lexical query",
           queryShape: "general_grounding",
           temporalQueryMode: "none",
+          ...(input.requestedDateRange ? { requestedDateRange: input.requestedDateRange } : {}),
           retrievalSubqueries: [],
           turnKind: "fresh_subject",
           proposedActiveSubject: null,
@@ -288,6 +290,26 @@ const retrievalPipeline = (captured: unknown[]) => ({
   },
 });
 
+/** A retrieval pipeline whose diagnostics report the planned rewrite as the one it ran, as the real stages do. */
+const rewriteReportingPipeline = () => {
+  const pipeline = retrievalPipeline([]);
+  return {
+    ...pipeline,
+    async runInterpreted(interpreted: { request: { query: string; precomputedRewriteProposal?: unknown } }) {
+      const result = await pipeline.runInterpreted(interpreted);
+      return {
+        ...result,
+        diagnostics: {
+          ...result.diagnostics,
+          rewriteStatus: "applied",
+          rewriteRan: true,
+          rewriteProposal: interpreted.request.precomputedRewriteProposal,
+        },
+      };
+    },
+  };
+};
+
 const countingStagedPorts = () => {
   const routerClassify = vi.fn(async () => ({ route: "retrieval" as const, framing: { isIdentityQuestion: false } }));
   const languageDetect = vi.fn(async () => ({ responseLanguage: "Estonian" }));
@@ -393,6 +415,7 @@ const buildService = (input: {
     routineProvider: ChatServiceOptions["routineProvider"];
   };
   conversationSummary?: string;
+  turnInterpreter?: ChatServiceOptions["turnInterpreter"];
   turnPlanInterpretationContextSettings?: ChatServiceOptions["turnPlanInterpretationContextSettings"];
   contextVariableRepository?: ChatServiceOptions["contextVariableRepository"];
   agentService?: ChatServiceOptions["agentService"];
@@ -421,6 +444,7 @@ const buildService = (input: {
       ...(input.quickReplyLaneEnabled === undefined ? {} : { quickReplyLaneEnabled: input.quickReplyLaneEnabled }),
     }),
     turnRouter: input.staged.turnRouter,
+    turnInterpreter: input.turnInterpreter,
     responseLanguageDetector: input.staged.responseLanguageDetector,
     directiveSteering: input.directiveSteering,
     agentService: input.agentService,
@@ -740,6 +764,63 @@ describe("chat service fused turn planning", () => {
     });
 
     expect(planner.prompts()[1]).toContain("The buyer already returned the item last week.");
+  });
+
+  it("offers the next turn's planner the period the previous request resolved to", async () => {
+    const planner = plannerFactory({ completions: [
+      planJson({ route: "retrieval", requestedDateRange: { dateFrom: "2027-03-01", dateTo: "2027-03-31" } }),
+      planJson({ route: "retrieval" }),
+    ] });
+    const service = buildService({
+      planner,
+      pipeline: rewriteReportingPipeline(),
+      chatGateway: pipelineChatGateway("Grounded [[1]]."),
+      staged: countingStagedPorts(),
+    });
+
+    const first = await service.answer({ workspaceId: "workspace-1", query: "Which workshops run in March 2027?", stream: false });
+    await service.answer({
+      workspaceId: "workspace-1",
+      conversationId: first.conversationId,
+      query: "Which are for beginners?",
+      stream: false,
+    });
+
+    expect(planner.prompts()[0]).not.toContain("Period the previous request resolved to");
+    expect(planner.prompts()[1]).toContain("Period the previous request resolved to: 2027-03-01 to 2027-03-31");
+  });
+
+  it("offers the staged interpreter the period the previous request resolved to", async () => {
+    const marchRewrite = {
+      rewrittenQuery: "workshops in March 2027",
+      requestedDateRange: { dateFrom: "2027-03-01", dateTo: "2027-03-31" },
+      turnKind: "fresh_subject" as const,
+      relatedEntities: [],
+      unresolved: false,
+      confidence: 0.9,
+    };
+    const interpretChatTurn = vi.fn(async (_input: { priorRequestedDateRange?: unknown }) => ({
+      route: "retrieval" as const,
+      framing: { isIdentityQuestion: false },
+      rewriteProposal: marchRewrite,
+    }));
+    const service = buildService({
+      pipeline: rewriteReportingPipeline(),
+      chatGateway: pipelineChatGateway("Grounded [[1]]."),
+      staged: countingStagedPorts(),
+      turnInterpreter: { interpretChatTurn },
+    });
+
+    const first = await service.answer({ workspaceId: "workspace-1", query: "Which workshops run in March 2027?", stream: false });
+    await service.answer({
+      workspaceId: "workspace-1",
+      conversationId: first.conversationId,
+      query: "Which are for beginners?",
+      stream: false,
+    });
+
+    expect(interpretChatTurn.mock.calls[0]?.[0].priorRequestedDateRange).toBeUndefined();
+    expect(interpretChatTurn.mock.calls[1]?.[0].priorRequestedDateRange).toEqual({ dateFrom: "2027-03-01", dateTo: "2027-03-31" });
   });
 
   it("plans from the visitor's own today when their client reports a zone", async () => {

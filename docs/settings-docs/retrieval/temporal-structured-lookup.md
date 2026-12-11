@@ -1,7 +1,7 @@
 ---
 title: "Temporal Structured Lookup"
 description: "How retrieval uses event dates to list, boost, and order events for upcoming-event and date-range questions."
-last_updated: 2026-11-02
+last_updated: 2026-12-12
 ---
 
 # Temporal Structured Lookup
@@ -15,6 +15,8 @@ Use event dates on documents to retrieve, boost, and order dated events.
 Temporal retrieval reads the `dateFrom` and `dateTo` dates on a document's chunks, whether you set them in the document's metadata or metadata extraction found them. It answers questions such as "What are the next events?", "What's on the week of 7 December?", or "Che corsi ci sono a marzo 2027?".
 
 When a question names a date or a period, the query rewrite resolves it against today's date into an inclusive date range: "the week of 7 December", asked in October 2026, becomes `2026-12-07` to `2026-12-13`. The model resolves the period in whatever language the question uses, with today's weekday in hand for questions like "this weekend". The answer is told the same period and answers for it: passages dated outside it are background, mentioned only when nothing in the period matches or the visitor asks about other dates. A range longer than a year, or one that isn't a real calendar range, is set aside: the question is then answered by text search alone, with no date lookup and no upcoming-events ordering, since it asked about a period rather than about what's coming up.
+
+A follow-up keeps the period its conversation already set. After "Che corsi ci sono a marzo 2027?", the next question "Quali sono per principianti?" names no month, so it is answered for March 2027 too: each turn is given the period the previous request resolved to, and a follow-up that continues or narrows that request keeps it. A follow-up that names a period of its own ("And in April?") is answered for that one, and a question on a new subject starts without one.
 
 Today is the visitor's own day. The website embed sends the browser's time zone, and a chat API call can name one; anyone else reads today in the workspace time zone, set under **Settings → Workspace → Time zone** (UTC until you set one). So a visitor in Los Angeles asking "what's on tomorrow?" at 18:00 their time gets the next day's events, though in UTC that day has already begun.
 

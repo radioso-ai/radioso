@@ -90,6 +90,7 @@ import {
 } from "./turnSelectionStrategy.js";
 import type { AgentSkillTurnSkillProvider } from "./agentSkillTurnSkillProvider.js";
 import {
+  preparedTurnInterpretationInput,
   resolveConversationTurnInterpretationContext,
   type ChatConversationTurnInterpreter,
   type TurnInterpretationContextSettings,
@@ -862,11 +863,8 @@ export class ChatService {
       plan: () => ({
         query: input.query,
         history: session.history,
-        ...resolveConversationTurnInterpretationContext({
-          workspaceId: session.agent.workspaceId,
-          agentSkillSettings: session.agent.skillSettings,
-          conversationSummary: session.conversationSummary,
-        }, this.turnPlanInterpretationContextSettings),
+        ...resolveConversationTurnInterpretationContext(
+          preparedTurnInterpretationInput(session), this.turnPlanInterpretationContextSettings),
         pageReadCapability: session.pageReadCapability,
         ...this.buildTurnPlanDirectiveInputs(session, input.accountId),
         visitorContext: plannerVisitorContext(session),

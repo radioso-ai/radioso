@@ -193,6 +193,34 @@ describe("ConversationTurnInterpreter", () => {
     expect(prompt).toContain('"requestedDateRange":{"dateFrom":"YYYY-MM-DD","dateTo":"YYYY-MM-DD"}|null');
   });
 
+  it("gives the staged interpretation the period the previous request resolved to, only when there is one", () => {
+    const base = { context: "", query: "Quali sono per principianti?", today: "2026-12-12 (Saturday)" };
+
+    expect(buildTurnInterpretationPrompt({ ...base, priorRequestedDateRange: { dateFrom: "2027-03-01", dateTo: "2027-03-31" } }))
+      .toContain("Today's date: 2026-12-12 (Saturday)\nPeriod the previous request resolved to: 2027-03-01 to 2027-03-31\n");
+    expect(buildTurnInterpretationPrompt(base)).toContain("Today's date: 2026-12-12 (Saturday)\n\nLatest user question:");
+    expect(buildTurnInterpretationPrompt(base)).not.toContain("Period the previous request resolved to");
+  });
+
+  it("hands the staged gateway the period the previous request resolved to", async () => {
+    let received: unknown;
+    const interpreter = new LlmConversationTurnInterpreter({
+      async interpret(input) {
+        received = input.priorRequestedDateRange;
+        return { route: "direct" };
+      },
+    });
+
+    await interpreter.interpretChatTurn({
+      query: "Quali sono per principianti?",
+      history: [],
+      workspaceId: "workspace-1",
+      priorRequestedDateRange: { dateFrom: "2027-03-01", dateTo: "2027-03-31" },
+    });
+
+    expect(received).toEqual({ dateFrom: "2027-03-01", dateTo: "2027-03-31" });
+  });
+
   it("dates the staged gateway's prompt with its clock's UTC day and weekday", async () => {
     const prompts: string[] = [];
     const inference = {

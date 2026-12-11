@@ -85,6 +85,11 @@ export type SuiteTraceAssertion =
    */
   | { type: "turn_queries_exclude"; term: string }
   /**
+   * The turn's retrieval resolved the request to exactly this period, as ISO dates. A follow-up that
+   * names no period of its own keeps the one the earlier request resolved to.
+   */
+  | { type: "turn_requested_date_range"; dateFrom: string; dateTo: string }
+  /**
    * Whether the voice turn policy spoke a bridge line before the turn's own speech. A voice
    * assertion's `deterministicOnly` keeps it out of a live run's gate: see
    * {@link withDefinedVoiceScope} for the ones that carry it by definition.
@@ -159,6 +164,7 @@ const TRACE_ASSERTION_TYPES = new Set<string>([
   "turn_directive_committed",
   "turn_withhold_unrevised",
   "turn_queries_exclude",
+  "turn_requested_date_range",
   "voice_bridge_emitted",
   "voice_turn_limit_reached",
   "voice_turn_outcome",
@@ -322,15 +328,12 @@ interface RetrievalInterpretationOutputs {
   lexicalEffectiveQuery?: unknown;
   anchoredSubject?: unknown;
   retrievalSubqueries?: unknown;
+  requestedDateRange?: unknown;
 }
 
-/**
- * Every query the turn's retrieval searched with, and the subject it anchored them to, from the
- * interpretation stage of each retrieval leaf. `undefined` when the turn recorded no retrieval
- * interpretation, so a check on what it searched has nothing to read.
- */
-const searchedQueries = (output: EvalRunObservedOutput): string[] | undefined => {
-  const interpretations = stages(output).flatMap((stage) => {
+/** The interpretation stage of each retrieval leaf the turn recorded. */
+const retrievalInterpretations = (output: EvalRunObservedOutput): Array<{ outputs?: RetrievalInterpretationOutputs }> =>
+  stages(output).flatMap((stage) => {
     const sub = stage.subTrace;
     if (!sub || sub.namespace !== "retrieval") {
       return [];
@@ -341,6 +344,23 @@ const searchedQueries = (output: EvalRunObservedOutput): string[] | undefined =>
         typeof leafStage === "object" && leafStage !== null && (leafStage as { kind?: unknown }).kind === "query_interpretation")
       : [];
   });
+
+/** The period each retrieval interpretation resolved the request to, as "from to to", or `null` for none. */
+const resolvedPeriods = (output: EvalRunObservedOutput): Array<string | null> =>
+  retrievalInterpretations(output).map(({ outputs }) => {
+    const range = outputs?.requestedDateRange as { dateFrom?: unknown; dateTo?: unknown } | null | undefined;
+    return typeof range?.dateFrom === "string" && typeof range.dateTo === "string"
+      ? `${range.dateFrom} to ${range.dateTo}`
+      : null;
+  });
+
+/**
+ * Every query the turn's retrieval searched with, and the subject it anchored them to, from the
+ * interpretation stage of each retrieval leaf. `undefined` when the turn recorded no retrieval
+ * interpretation, so a check on what it searched has nothing to read.
+ */
+const searchedQueries = (output: EvalRunObservedOutput): string[] | undefined => {
+  const interpretations = retrievalInterpretations(output);
   if (interpretations.length === 0) {
     return undefined;
   }
@@ -507,6 +527,20 @@ export const evaluateTraceAssertion = (
         return pass(assertion, `No search named "${assertion.term}".`);
       }
       return fail(assertion, `Searched with "${assertion.term}": ${naming.map((query) => `"${query}"`).join(", ")}.`);
+    }
+    case "turn_requested_date_range": {
+      if (!output.turnTrace) {
+        return missingTrace(assertion);
+      }
+      const periods = resolvedPeriods(output);
+      if (periods.length === 0) {
+        return fail(assertion, "The turn recorded no retrieval interpretation to check.");
+      }
+      const expected = `${assertion.dateFrom} to ${assertion.dateTo}`;
+      if (periods.every((period) => period === expected)) {
+        return pass(assertion, `Resolved the request to ${expected}.`);
+      }
+      return fail(assertion, `Expected ${expected}; resolved ${periods.map((period) => period ?? "no period").join(", ")}.`);
     }
     case "turn_uses_skill": {
       if (!output.turnTrace) {

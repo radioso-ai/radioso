@@ -152,6 +152,7 @@ const everySectionAtTheBounds: Parameters<typeof estimateTurnPlanningContentToke
   semanticRewriteInstructions: DEFAULT_SEMANTIC_REWRITE_INSTRUCTIONS,
   lexicalRewriteInstructions: DEFAULT_LEXICAL_REWRITE_INSTRUCTIONS,
   conversationSummary: "s",
+  priorRequestedDateRange: { dateFrom: "2027-03-01", dateTo: "2027-03-31" },
   pageReadCapability: { available: true, mode: "content", supportedOperations: [...PAGE_READ_OPERATIONS] },
   routineCandidates: Array.from({ length: CHAT_BEHAVIOR.turnPlanning.maxRoutineCandidates }, (_routine, index) => ({
     routineId: `routine-${index}`, title: "t", triggerSummary: "s", priority: 0, slotLines: ["- k (text)"],

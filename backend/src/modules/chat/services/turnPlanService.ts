@@ -25,7 +25,12 @@ import {
 } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
 import { withTimeout } from "./turnPlanTimeout.js";
 import { loadPromptTemplate, renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
-import { formatConversationContext, parseStructuredRewrite, type StructuredRewriteResult } from "../../retrieval/public.js";
+import {
+  formatConversationContext,
+  parseStructuredRewrite,
+  type RequestedDateRange,
+  type StructuredRewriteResult,
+} from "../../retrieval/public.js";
 import { isDefaultRewriteInstructions } from "../../settings/contracts/retrieval.js";
 import {
   PAGE_READ_INTENTS,
@@ -33,6 +38,7 @@ import {
   type PageReadCapability,
   type PageReadDecision,
 } from "./pageRead/pageReadDecision.js";
+import { renderPriorRequestPeriodSection } from "./priorRequestPeriodSection.js";
 import { renderConversationSummarySection } from "./summary/conversationSummarySection.js";
 import { normalizeTurnRouting, type TurnRouting } from "./turnRouter.js";
 import {
@@ -153,6 +159,8 @@ export interface TurnPlanRequest {
   semanticRewriteInstructions?: string;
   lexicalRewriteInstructions?: string;
   conversationSummary?: string;
+  /** The period the conversation's previous request resolved to; it renders in the request, never the system prompt. */
+  priorRequestedDateRange?: RequestedDateRange;
   pageReadCapability?: PageReadCapability | null;
   routineCandidates: readonly TurnPlanRoutineCandidate[];
   directiveCandidates: readonly TurnPlanDirectiveCandidate[];
@@ -243,6 +251,7 @@ type TurnPlanningPromptInput = Pick<
   | "semanticRewriteInstructions"
   | "lexicalRewriteInstructions"
   | "conversationSummary"
+  | "priorRequestedDateRange"
   | "pageReadCapability"
   | "routineCandidates"
   | "directiveCandidates"
@@ -393,6 +402,7 @@ export const buildTurnPlanningPrompt = (input: TurnPlanningPromptInput & { today
       conversation_summary_section: renderConversationSummarySection(input.conversationSummary),
       query: input.query,
       today: input.today,
+      prior_request_period_section: renderPriorRequestPeriodSection(input.priorRequestedDateRange),
     }),
   };
 };

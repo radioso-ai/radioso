@@ -42,12 +42,14 @@ interface VoiceMinuteTopUpContext {
 }
 
 /**
- * The billing module, plus the voice auto top-up a call's debit asks for: the usage-limit policy
- * records the seconds, so the backend module hands it this listener rather than billing reaching
- * into the policy.
+ * The billing module, plus what the usage-limit module asks of it: the voice auto top-up a call's
+ * debit sets off (the usage-limit policy records the seconds, so the backend module hands it this
+ * listener rather than billing reaching into the policy), and whether an account's plan buys voice
+ * minutes here, for Ray's usage read.
  */
 interface BillingApplicationModule extends ApplicationModule {
   voiceMinuteTopUps(context: VoiceMinuteTopUpContext): VoiceBalanceLowListener;
+  sellsVoiceMinutes(planId: string): boolean;
 }
 
 export const createBillingApplicationModule = (): BillingApplicationModule => {
@@ -61,13 +63,14 @@ export const createBillingApplicationModule = (): BillingApplicationModule => {
       : undefined;
   // What this stack sells: voice-minute packs only where its voice runtimes run calls on Radioso's
   // own account, the calls those minutes pay for. The host says which at registration, before it
-  // builds any policy that asks; until then nothing of the kind is on sale.
+  // builds any policy or tool that asks; until then nothing of the kind is on sale.
   let sales = topUpPackSales({ offered: false });
 
   return {
     id: "radioso-enterprise-billing",
     name: "Radioso Enterprise Billing",
     voiceMinuteTopUps: (context) => voiceMinuteTopUpsOnLowBalance({ ...context, gateway }, sales),
+    sellsVoiceMinutes: (planId) => sales.sells(planId, "voice_minutes"),
     register(context) {
       sales = topUpPackSales(context.voicePlatform);
       context.registerRouteMount({

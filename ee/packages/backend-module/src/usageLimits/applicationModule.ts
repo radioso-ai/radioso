@@ -22,6 +22,8 @@ type UsageLimitPolicyContext = Parameters<Extract<ApplicationUsageLimitPolicyReg
 interface UsageLimitsModuleOptions {
   /** Voice auto top-up, told when a call's debit leaves a prepaid voice balance low; billing provides it. */
   voiceBalanceLow?: (context: UsageLimitPolicyContext) => VoiceBalanceLowListener;
+  /** Whether an account on this plan can buy voice minutes on this stack, for Ray; billing provides it. */
+  voiceMinutesOnSale?: (planId: string) => boolean;
 }
 
 export const createUsageLimitsApplicationModule = (options: UsageLimitsModuleOptions = {}): ApplicationModule => ({
@@ -57,7 +59,10 @@ export const createUsageLimitsApplicationModule = (options: UsageLimitsModuleOpt
     // Without this the plan an operator is billed against is invisible to Ray, which then advises
     // on ingestion volume with no idea what the account is allowed to store.
     context.registerCopilotTools?.(({ database }) =>
-      createUsageLimitCopilotToolContribution({ usage: new EnterpriseUsageLimitService(database) }));
+      createUsageLimitCopilotToolContribution({
+        usage: new EnterpriseUsageLimitService(database),
+        voiceMinutesOnSale: options.voiceMinutesOnSale,
+      }));
     // Sweep-only delivery (no post-commit trigger; see specs/usage-alerts design): a periodic
     // task claims due `ee_usage_limit_alerts` rows and sends them. Runs only where
     // `registerPeriodicTask` is wired: the worker runtime's poll loop locally, and the Cloud

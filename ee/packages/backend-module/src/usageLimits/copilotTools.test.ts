@@ -78,7 +78,7 @@ describe("usage limit copilot contribution", () => {
       storedIndexedBytes: { used: 2048, limit: null, remaining: null, resetAt: null },
       monthlyIndexedBytes: { used: 1024, limit: null, remaining: null, resetAt: "2026-09-01T00:00:00.000Z" },
     monthlyConversations: null,
-      monthlyVoiceMinutes: { used: 0, platformUsed: 0, balanceMinutes: 0, resetAt: "2026-09-01T00:00:00.000Z" },
+      monthlyVoiceMinutes: { used: 0, platformUsed: 0, balanceMinutes: 0, purchasable: false, resetAt: "2026-09-01T00:00:00.000Z" },
     });
   });
 
@@ -188,6 +188,23 @@ describe("usage limit copilot contribution", () => {
     };
 
     expect(result.monthlyAnswers).toEqual({ used: 400, limit: null, remaining: null, resetAt: "2026-09-01T00:00:00.000Z" });
+  });
+
+  it("says whether the account can buy voice minutes here, by its plan, and that nothing is on sale by default", async () => {
+    const getAccountUsage = vi.fn(async () => summary());
+    const voiceMinutesOnSale = vi.fn((planId: string) => planId === "starter_100");
+    const onSale = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage }, voiceMinutesOnSale }).descriptors[0];
+    const byDefault = createUsageLimitCopilotToolContribution({ usage: { getAccountUsage } }).descriptors[0];
+
+    const sold = await onSale.createTool(toolContext).invoke({}, invocation);
+    const unsold = await byDefault.createTool(toolContext).invoke({}, invocation);
+
+    expect(voiceMinutesOnSale).toHaveBeenCalledWith("starter_100");
+    expect(sold).toMatchObject({ monthlyVoiceMinutes: { purchasable: true } });
+    expect(unsold).toMatchObject({ monthlyVoiceMinutes: { purchasable: false } });
+    expect(onSale.createTool(toolContext).outputSchema.safeParse(sold).success).toBe(true);
+    expect(onSale.description).toContain("purchasable");
+    expect(onSale.description.length).toBeLessThanOrEqual(2048);
   });
 
   it("names conversations in its copy, and keeps the dashboard and operator-MCP surfaces reading the same text", () => {

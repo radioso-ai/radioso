@@ -21,8 +21,12 @@ export const createEnterpriseBackendModule = (): ApplicationModule => {
   const billing = createBillingApplicationModule();
   const featureModules = [
     createEnterpriseObservabilityApplicationModule(),
-    // The usage-limit policy records a call's seconds; billing's voice auto top-up hears when that leaves a balance low.
-    createUsageLimitsApplicationModule({ voiceBalanceLow: (context) => billing.voiceMinuteTopUps(context) }),
+    // The usage-limit policy records a call's seconds; billing's voice auto top-up hears when that
+    // leaves a balance low. Ray's usage read asks billing whether voice minutes are on sale here.
+    createUsageLimitsApplicationModule({
+      voiceBalanceLow: (context) => billing.voiceMinuteTopUps(context),
+      voiceMinutesOnSale: (planId) => billing.sellsVoiceMinutes(planId),
+    }),
     createStaffConsoleApplicationModule(),
     createGoogleLoginApplicationModule(),
     billing,

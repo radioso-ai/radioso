@@ -1,6 +1,6 @@
 import { VOICE_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { isUsageLimitExceededError, type UsageLimitPolicy } from "../../../shared/domain/usageLimitPolicy.js";
-import type { VoiceVendorCredential } from "../../../shared/domain/voiceVendor.js";
+import type { VoiceVendorAccount } from "../../../shared/domain/voiceVendor.js";
 import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { VoiceCallCharge, VoiceCallMeterPort, VoiceCallMeterStore, VoiceSessionRef } from "../domain.js";
@@ -12,11 +12,11 @@ import {
 } from "./voiceTurnMetrics.js";
 
 /**
- * The vendor account a call's meter starts on. Every session Radioso starts opens on the workspace's
- * own vendor key, so every call is a `workspace` call; the meter keeps the credential a call started
- * on for the rest of it.
+ * The vendor account a call no session records is metered on: the workspace's own key, the one a
+ * session records unless its call runs on Radioso's account. The meter keeps the account a call
+ * started on for the rest of it.
  */
-const CALL_CREDENTIAL: VoiceVendorCredential = "workspace";
+const CALL_CREDENTIAL: VoiceVendorAccount = "workspace";
 
 class VoiceCallMeterTimeoutError extends Error {
   constructor(timeoutMs: number) {
@@ -43,7 +43,7 @@ interface VoiceCallMeterDependencies {
 
 /** One turn's charge as it goes: the call's credential, once its meter has named it. */
 interface ChargeAttempt {
-  vendorCredential: VoiceVendorCredential | "unknown";
+  vendorCredential: VoiceVendorAccount | "unknown";
 }
 
 /**
@@ -117,7 +117,7 @@ export class VoiceCallMeter implements VoiceCallMeterPort {
   private failed(
     session: VoiceSessionRef,
     stage: VoiceCallMeterFailureStage,
-    vendorCredential: VoiceVendorCredential | "unknown",
+    vendorCredential: VoiceVendorAccount | "unknown",
     error: unknown,
     extra: { meteredSeconds?: number } = {},
   ): void {

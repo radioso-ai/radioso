@@ -16,7 +16,6 @@ const countsAsFixture = {
   test_run: 0.4,
   pulse_report: 7,
   page_read: 0.3,
-  voice_minute: 0.6,
   other: 0,
 };
 
@@ -26,7 +25,7 @@ vi.mock("@radioso/plan-catalog", () => ({
 }));
 
 const { PLAN_CATALOG } = await import("@radioso/plan-catalog");
-const { usageWeight, USAGE_KINDS, voiceMinuteTenths } = await import("./usageWeight.js");
+const { usageWeight, USAGE_KINDS } = await import("./usageWeight.js");
 const { TENTHS_PER_CONVERSATION } = await import("./conversationUsageLevel.js");
 
 describe("usageWeight", () => {
@@ -34,12 +33,12 @@ describe("usageWeight", () => {
     expect(usageWeight("greeting")).toBeNull();
   });
 
-  it("never charges a voice turn on a call priced by its minutes: the call's time is its price", () => {
+  it("never charges a turn of a call on Radioso's vendor account: prepaid voice minutes pay for the call", () => {
     expect(usageWeight("voice_call_turn")).toBeNull();
   });
 
   it("derives every mapped kind's tenths from PLAN_CATALOG.countsAs, not a hardcoded literal", () => {
-    const cases: Array<{ usage: AnswerUsageKind; kind: Exclude<keyof typeof countsAsFixture, "voice_minute">; perConversationBlock: boolean }> = [
+    const cases: Array<{ usage: AnswerUsageKind; kind: Exclude<keyof typeof countsAsFixture, "other">; perConversationBlock: boolean }> = [
       { usage: "copilot_turn", kind: "copilot", perConversationBlock: false },
       { usage: "test_run", kind: "test_run", perConversationBlock: false },
       { usage: "pulse_report", kind: "pulse_report", perConversationBlock: false },
@@ -70,13 +69,7 @@ describe("usageWeight page_read", () => {
 
 describe("USAGE_KINDS", () => {
   it("mirrors PLAN_CATALOG.countsAs, minus the catalog's reserved `other` kind", () => {
-    expect(new Set(USAGE_KINDS)).toEqual(new Set(["conversation", "copilot", "test_run", "pulse_report", "page_read", "voice_minute"]));
+    expect(new Set(USAGE_KINDS)).toEqual(new Set(["conversation", "copilot", "test_run", "pulse_report", "page_read"]));
     expect(USAGE_KINDS).not.toContain("other");
-  });
-});
-
-describe("voiceMinuteTenths", () => {
-  it("prices a voice minute off PLAN_CATALOG.countsAs.voice_minute, in tenths", () => {
-    expect(voiceMinuteTenths()).toBe(countsAsFixture.voice_minute * TENTHS_PER_CONVERSATION);
   });
 });

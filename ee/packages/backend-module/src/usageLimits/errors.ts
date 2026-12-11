@@ -3,9 +3,10 @@ import type { UsageLimitResource } from "../radiosoModuleTypes.js";
 // Not exported: nothing outside this file needs the details shape by name,
 // only through the error classes below.
 interface UsageLimitExceededDetails {
-  /** Null for an account no profile governs (a call on Radioso's vendor account while voice is unpriced). */
+  /** Null for an account no profile governs (a call on Radioso's vendor account needs none). */
   profileKey: string | null;
-  /** `monthly_voice_minutes`: a call on Radioso's vendor account while a voice minute has no price. */
+  /** `voice_minutes`: a turn of a call on Radioso's vendor account the prepaid balance can't cover,
+   *  with `limit` the balance and `used` the turn, in seconds. */
   resource: UsageLimitResource;
   limit: number;
   used: number;

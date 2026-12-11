@@ -1,5 +1,5 @@
 import type { AnswerUsageKind } from "../../shared/domain/usageLimitPolicy.js";
-import type { VoiceVendorCredential } from "../../shared/domain/voiceVendor.js";
+import type { VoiceVendorAccount } from "../../shared/domain/voiceVendor.js";
 
 import type { VoiceSessionRef } from "./domain.js";
 
@@ -18,7 +18,7 @@ import type { VoiceSessionRef } from "./domain.js";
  */
 export interface VoiceCallCharge {
   seconds: number;
-  vendorCredential: VoiceVendorCredential;
+  vendorCredential: VoiceVendorAccount;
   answerUsage?: Extract<AnswerUsageKind, "voice_call_turn">;
 }
 
@@ -37,13 +37,14 @@ export interface VoiceCallMeterPort {
  * (the vendor bills from connect, and the greeting plays before the caller speaks), the first of any
  * other call starts it there. One gap never charges more than `maxChargeSeconds`, a turn timed
  * before the meter charges nothing, and two turns racing for the same span charge it once. The
- * credential is the call's from its first advance on.
+ * first advance takes the vendor account the call's session records, or `credentialIfNew` for a
+ * call no session records, and the call keeps it from then on.
  */
 export interface VoiceCallMeterStore {
   advance(input: {
     session: VoiceSessionRef;
     at: Date;
     maxChargeSeconds: number;
-    credentialIfNew: VoiceVendorCredential;
-  }): Promise<{ seconds: number; vendorCredential: VoiceVendorCredential }>;
+    credentialIfNew: VoiceVendorAccount;
+  }): Promise<{ seconds: number; vendorCredential: VoiceVendorAccount }>;
 }

@@ -167,6 +167,21 @@ describe("desiredStripeCatalog", () => {
     });
   });
 
+  it("maps the voice-minute pack to a one-time price on its own product that grants no plan", () => {
+    const target = desired();
+    const product = target.products.find((candidate) => candidate.id === "radioso_voice_minutes");
+    expect(product?.metadata).toEqual({});
+    expect(product?.name).toBe(`Radioso voice minutes (${PLAN_CATALOG.voiceMinutes.packMinutes} minutes)`);
+    expect(target.prices).toContainEqual({
+      lookupKey: PLAN_CATALOG.voiceMinutes.stripeLookupKey,
+      productId: "radioso_voice_minutes",
+      unitAmount: PLAN_CATALOG.voiceMinutes.packPriceCents,
+      currency: "eur",
+      recurringInterval: null,
+      taxBehavior: "exclusive",
+    });
+  });
+
   it("creates no managed-service product: the managed service is sold by agreement, not in Stripe", () => {
     const target = desired();
     expect(target.products.find((candidate) => candidate.id === "radioso_managed_service")).toBeUndefined();

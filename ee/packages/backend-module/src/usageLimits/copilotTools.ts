@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { PLAN_CATALOG } from "@radioso/plan-catalog";
+
 import type { CopilotToolContribution, CopilotToolDescriptor } from "../radiosoModuleTypes.js";
 
 import type { AccountUsageSummary } from "./usageLimitService.js";
@@ -10,6 +12,12 @@ const resetAtSchema = z.string().datetime({ offset: true }).max(35).nullable();
 /** The one read this contribution needs; the service itself owns reservation and enforcement. */
 interface CopilotAccountUsagePort {
   getAccountUsage(accountId: string): Promise<AccountUsageSummary>;
+}
+
+interface UsageToolDependencies {
+  usage: CopilotAccountUsagePort;
+  /** Whether an account on this plan can buy voice minutes on this stack (billing knows); none can when absent. */
+  voiceMinutesOnSale?: (planId: string) => boolean;
 }
 
 const usageWindowSchema = z.object({
@@ -54,10 +62,17 @@ const outputSchema = z.object({
   monthlyIndexedBytes: usageWindowSchema,
   /** Null when the plan meters answers rather than conversations. */
   monthlyConversations: fractionalUsageWindowSchema.nullable(),
-  /** Voice call minutes this period, each started minute counted whole; `platformUsed` ran on Radioso's voice account. */
+  /**
+   * Voice call minutes this period, each started minute counted whole; `platformUsed` ran on
+   * Radioso's voice account. `balanceMinutes`: the prepaid minutes left for calls on Radioso's
+   * voice account, whole minutes only. `purchasable`: whether the account can buy voice minutes on
+   * this stack, the same answer as `voiceMinutes.available` on `GET /api/v1/ee/billing/me`.
+   */
   monthlyVoiceMinutes: z.object({
     used: z.number().int().nonnegative(),
     platformUsed: z.number().int().nonnegative(),
+    balanceMinutes: z.number().int().nonnegative(),
+    purchasable: z.boolean(),
     resetAt: resetAtSchema,
   }),
 });
@@ -105,9 +120,14 @@ const usageToolDescription =
   + "unlimited, because that cap is dormant — read whichever of monthlyConversations or "
   + "monthlyAnswers is non-null. Use it before advising on ingestion or before proposing "
   + "configuration whose cost depends on volume. monthlyVoiceMinutes counts voice call minutes "
-  + "(platformUsed: minutes on Radioso's voice account, which also spend conversations).";
+  + "(platformUsed: minutes on Radioso's voice account). balanceMinutes, the prepaid voice "
+  + "minutes left for calls on Radioso's voice account, applies only where this stack sells voice "
+  + "minutes: purchasable says whether the account can buy them here; when it is false, never "
+  + "suggest buying voice minutes. A call on Radioso's voice account spends voice minutes and no "
+  + "conversations, its answers included; on the workspace's own key, the call's answers spend "
+  + "conversations like chat answers and its minutes spend nothing.";
 
-const usageDescriptor = (deps: { usage: CopilotAccountUsagePort }): CopilotToolDescriptor => ({
+const usageDescriptor = (deps: UsageToolDependencies): CopilotToolDescriptor => ({
   name: "workspace_usage_limits",
   shape: "read",
   verificationCost: () => 0,
@@ -152,6 +172,8 @@ const usageDescriptor = (deps: { usage: CopilotAccountUsagePort }): CopilotToolD
         monthlyVoiceMinutes: {
           used: Math.ceil(usage.monthlyVoice.seconds / 60),
           platformUsed: Math.ceil(usage.monthlyVoice.platformSeconds / 60),
+          balanceMinutes: Math.floor(usage.monthlyVoice.balanceSeconds / 60),
+          purchasable: deps.voiceMinutesOnSale?.(usage.profile?.key ?? PLAN_CATALOG.defaultPlanId) ?? false,
           resetAt: formatResetAt(usage.monthlyVoice.resetAt),
         },
       };
@@ -159,9 +181,7 @@ const usageDescriptor = (deps: { usage: CopilotAccountUsagePort }): CopilotToolD
   }),
 });
 
-export const createUsageLimitCopilotToolContribution = (
-  deps: { usage: CopilotAccountUsagePort },
-): CopilotToolContribution => ({
+export const createUsageLimitCopilotToolContribution = (deps: UsageToolDependencies): CopilotToolContribution => ({
   moduleId: "radioso-enterprise-usage-limits",
   descriptors: [usageDescriptor(deps)],
   // EE routes mount outside the OSS OpenAPI document, so this contribution names its own operation

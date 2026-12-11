@@ -4,7 +4,7 @@
 
 import type { PlanUsageLevel } from './api-types'
 
-type PlanUsageKind = 'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read' | 'voice_minute'
+type PlanUsageKind = 'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read'
 
 /** A tone for a compact meter display. */
 export type PlanUsageTone = 'ok' | 'warning' | 'destructive'
@@ -21,17 +21,7 @@ export const PLAN_USAGE_KIND_LABELS: Readonly<Record<PlanUsageKind, string>> = {
   test_run: 'Test runs',
   pulse_report: 'Pulse',
   page_read: 'PDF pages read',
-  // Conversations spent on calls Radioso pays the voice vendor for, not the calls' minutes.
-  voice_minute: "Voice calls on Radioso's account",
 }
-
-/**
- * The kinds the plan card breaks the month's conversations into, in label order. Calls Radioso pays
- * the voice vendor for show only once they spent some: until then every call runs on the workspace's
- * own key and spends nothing here, and an older backend reports no such kind.
- */
-export const planUsageKindsShown = (byKind: Readonly<Partial<Record<PlanUsageKind, number>>>): PlanUsageKind[] =>
-  (Object.keys(PLAN_USAGE_KIND_LABELS) as PlanUsageKind[]).filter((kind) => kind !== 'voice_minute' || (byKind.voice_minute ?? 0) > 0)
 
 /** `used / capacity` as a percent, clamped to [0, 100]. The server computes `capacity`
  *  (plan allowance plus positive credits); a stale client-side `limit + credits` denominator
@@ -127,6 +117,9 @@ export const voiceMinutesUsed = (
   voice && voice.seconds > 0
     ? { minutes: Math.ceil(voice.seconds / 60), platformMinutes: Math.ceil(voice.platformSeconds / 60) }
     : null
+
+/** The prepaid voice balance in whole minutes, rounded down: a part minute starts no call. */
+export const voiceBalanceMinutes = (balanceSeconds: number): number => Math.floor(balanceSeconds / 60)
 
 /**
  * Mirrors `@radioso/plan-catalog`'s `formatPrice`. Duplicated rather than imported: the

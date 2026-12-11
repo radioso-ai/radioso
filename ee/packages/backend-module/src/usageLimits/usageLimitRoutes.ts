@@ -40,6 +40,12 @@ const creditsBodySchema = z.object({
   reference: z.string().trim().min(1).max(200),
 });
 
+const voiceSecondsBodySchema = z.object({
+  seconds: z.number().int().min(1).max(6_000_000),
+  reference: z.string().trim().min(1).max(200),
+  source: z.enum(["staff", "refund"]).default("staff"),
+});
+
 const assignmentBodySchema = z.object({
   profileKey: profileKeySchema.nullable(),
 });
@@ -218,6 +224,27 @@ export const createUsageLimitRoutes = (input: RouteDependencies | UsageLimitData
           applied: result.applied,
           credits: result.credits,
         },
+      });
+      const usage = await service.getAccountUsage(accountId);
+      res.status(200).json({ ...result, usage });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Voice minutes on Radioso's voice account, in seconds, granted by staff: a goodwill grant or
+  // a refund. Idempotent on `reference`, like the credits route above.
+  router.post("/accounts/:accountId/voice-seconds", async (req, res, next) => {
+    try {
+      const accountId = parseRequest(accountIdSchema, req.params.accountId, "Invalid account id");
+      const body = parseRequest(voiceSecondsBodySchema, req.body, "Invalid voice seconds payload");
+      const result = await service.addVoiceSeconds({ accountId, ...body });
+      await auditService?.record({
+        accountId,
+        workspaceId: null,
+        eventType: "usage_limits.voice_seconds_added",
+        eventStatus: "success",
+        metadata: { seconds: body.seconds, source: body.source, reference: body.reference, ...result },
       });
       const usage = await service.getAccountUsage(accountId);
       res.status(200).json({ ...result, usage });

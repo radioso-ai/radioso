@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 
+import { PLAN_CATALOG } from "@radioso/plan-catalog";
+
 import {
   buildAutoTopUpFailedEmail,
   buildPaymentFailedEmail,
   buildPlanChangedEmail,
   buildSubscriptionEndedEmail,
+  buildVoiceMinutesRanOutEmail,
   resolveBillingNoticeRecipients,
 } from "./billingEmailContent.js";
 
@@ -43,14 +46,30 @@ describe("buildPaymentFailedEmail", () => {
 
 describe("buildAutoTopUpFailedEmail", () => {
   it("never mentions a Stripe invoice URL -- the log mail driver prints full text", () => {
-    const email = buildAutoTopUpFailedEmail({ accountId, appBaseUrl });
+    const email = buildAutoTopUpFailedEmail({ accountId, appBaseUrl, pack: "conversations" });
     expect(email.content.paragraphs.some((p) => p.includes("http"))).toBe(false);
     expect(JSON.stringify(email)).not.toContain("invoice.stripe.com");
   });
 
   it("links to the usage tab, not the invoice", () => {
-    const email = buildAutoTopUpFailedEmail({ accountId, appBaseUrl });
+    const email = buildAutoTopUpFailedEmail({ accountId, appBaseUrl, pack: "conversations" });
     expect(email.content.cta?.href).toBe(`${appBaseUrl}/account/${accountId}/account?tab=usage`);
+  });
+});
+
+describe("voice minute notices", () => {
+  it("names the voice pack when voice auto top-up is turned off", () => {
+    const email = buildAutoTopUpFailedEmail({ accountId, appBaseUrl, pack: "voice_minutes" });
+    expect(email.subject).toBe("Voice auto top-up is off");
+    expect(email.content.paragraphs.join(" ")).toContain(`${PLAN_CATALOG.voiceMinutes.packMinutes}-minute voice pack`);
+  });
+
+  it("says calls on Radioso's voice account stop until more minutes are bought, and links to usage", () => {
+    const email = buildVoiceMinutesRanOutEmail({ accountId, appBaseUrl });
+    expect(email.subject).toBe("Voice minutes ran out");
+    expect(email.content.paragraphs.join(" ")).toContain("Buy voice minutes");
+    expect(email.content.cta?.href).toBe(`${appBaseUrl}/account/${accountId}/account?tab=usage`);
+    expect(buildVoiceMinutesRanOutEmail({ accountId, appBaseUrl: null }).content.cta).toBeUndefined();
   });
 });
 

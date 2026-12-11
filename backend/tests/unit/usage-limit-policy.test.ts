@@ -53,7 +53,7 @@ const refusal = (details: unknown) => Object.assign(new Error("Usage limit excee
 describe("usageLimitResourceOf", () => {
   it("reads the allowance a usage refusal names", () => {
     expect(usageLimitResourceOf(refusal({ resource: "monthly_conversations" }))).toBe("monthly_conversations");
-    expect(usageLimitResourceOf(refusal({ resource: "monthly_voice_minutes" }))).toBe("monthly_voice_minutes");
+    expect(usageLimitResourceOf(refusal({ resource: "voice_minutes" }))).toBe("voice_minutes");
   });
 
   it("names nothing for an allowance outside the vocabulary, a refusal without details, or another error", () => {

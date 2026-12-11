@@ -1,6 +1,8 @@
 import { describeErrorWithCause } from "../../../shared/infra/llm/failureCause.js";
+import { classifyLlmProviderFailure } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
 import type { ConversationQualityCase } from "./caseSchema.js";
 import type { ConversationQualityObservedOutput } from "./observedOutput.js";
+import { EvalProviderQuotaExhaustedError } from "./providerQuotaExhausted.js";
 
 /**
  * The one thing the suite needs from "how a turn is produced": drive a case and hand
@@ -20,7 +22,8 @@ export interface ConversationQualityRunnerPort {
 
 /**
  * Drives one case through the port its execution mode names. A runner that throws, or
- * cannot drive the mode, yields an `error` output for that case alone.
+ * cannot drive the mode, yields an `error` output for that case alone. A provider that is out of
+ * quota is not about the case: it throws {@link EvalProviderQuotaExhaustedError}.
  */
 export const observeCase = async (
   runner: ConversationQualityRunnerPort,
@@ -35,6 +38,9 @@ export const observeCase = async (
     }
     return await runner.review(evalCase);
   } catch (err) {
+    if (classifyLlmProviderFailure(err)?.kind === "quota_exhausted") {
+      throw new EvalProviderQuotaExhaustedError({ cause: err });
+    }
     return {
       retrievedChunks: [],
       error: { message: err instanceof Error ? describeErrorWithCause(err) : "Runner threw a non-Error value." },

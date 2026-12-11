@@ -1,6 +1,7 @@
 import type { EvalLlmJudgePort } from "../services/evalJudge.js";
 import type { CaseOutcome } from "./baseline.js";
 import { conversationQualityCaseTurnText, type ConversationQualityCase } from "./caseSchema.js";
+import { EvalProviderQuotaExhaustedError, finishedSoFar } from "./providerQuotaExhausted.js";
 import type { CaseReport } from "./report.js";
 import { observeCase, type ConversationQualityRunnerPort } from "./runnerPort.js";
 import { scoreObservedOutput } from "./scoring.js";
@@ -32,7 +33,9 @@ export const runConversationQualitySuite = async (
   const reports: CaseReport[] = [];
 
   for (const evalCase of cases) {
-    const output = await observeCase(runner, evalCase);
+    const output = await observeCase(runner, evalCase).catch((error: unknown) => {
+      throw error instanceof EvalProviderQuotaExhaustedError ? error.withPartial(finishedSoFar(reports)) : error;
+    });
     const score = await scoreObservedOutput(evalCase.assertions, output, {
       workspaceId: options.workspaceId,
       question: conversationQualityCaseTurnText(evalCase),

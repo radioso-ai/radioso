@@ -19,6 +19,11 @@ export const WATCHED_WORKFLOWS = Object.freeze({
   'Email Behaviour Evals': { events: ['schedule'], retryFailedJobs: false },
 })
 
+// A nightly eval workflow ends a run whose model provider is out of credit with a step named with
+// this prefix (the eval runners exit 75 and the workflow turns that into the step). Such a failure
+// says nothing about the code, so it is filed for the people who can add credit and no agent is started.
+export const INFRASTRUCTURE_STEP_PREFIX = 'Infrastructure failure:'
+
 const FAILED_JOB_CONCLUSIONS = new Set(['failure', 'timed_out'])
 
 /**
@@ -37,6 +42,12 @@ const failureIssueTitle = (workflowName) => `Failing on main: ${workflowName}`
 
 const failureRunMarker = (run) => `<!-- failure-run:${run.id}:${run.run_attempt} -->`
 
+/** Whether every failed step of the run is an infrastructure step; a run with other failures is still the code's. */
+export function isInfrastructureFailure(failedJobs) {
+  const steps = failedJobs.flatMap((job) => job.failedSteps)
+  return steps.length > 0 && failedJobs.every((job) => job.failedSteps.length > 0) && steps.every((step) => step.startsWith(INFRASTRUCTURE_STEP_PREFIX))
+}
+
 function failureReport(run, failedJobs, retryNote) {
   const subject = (run.head_commit?.message ?? '').split('\n')[0].trim()
   const lines = [
@@ -45,6 +56,9 @@ function failureReport(run, failedJobs, retryNote) {
       `\`${run.head_sha.slice(0, 10)}\`${subject ? ` (${subject})` : ''}.`,
   ]
   if (retryNote) lines.push('', retryNote)
+  if (isInfrastructureFailure(failedJobs)) {
+    lines.push('', 'The run ended on an infrastructure failure, not a product regression: the model provider reported its quota exhausted. Add credit and rerun the workflow. No agent run was started.')
+  }
   lines.push('', 'Failed jobs:', '')
   if (failedJobs.length === 0) lines.push('- No job reported a failure of its own; open the run for details.')
   for (const job of failedJobs) {
@@ -191,6 +205,7 @@ export async function reportWorkflowFailure({
   const failedJobs = await listFailedJobs({ github, owner, repo, run: reported })
   const marker = failureRunMarker(reported)
   const body = failureReport(reported, failedJobs, retryNote)
+  const infrastructure = isInfrastructureFailure(failedJobs)
   const title = failureIssueTitle(run.name)
 
   const existing = await oldestOpenFailureIssue({ github, owner, repo, title })
@@ -201,7 +216,7 @@ export async function reportWorkflowFailure({
     repo,
     title,
     body,
-    labels: ['bug', FAILURE_LABEL, AGENT_LABEL],
+    labels: infrastructure ? ['bug', FAILURE_LABEL] : ['bug', FAILURE_LABEL, AGENT_LABEL],
   })
 
   // Reporters for different runs work in parallel, so two can each find no issue and open one.
@@ -218,6 +233,8 @@ export async function reportWorkflowFailure({
     await github.rest.issues.createComment({ owner, repo, issue_number: created.number, body: `Duplicate of #${oldest.number}.` })
     return addToOpenIssue({ github, owner, repo, issue: oldest, marker, body })
   }
+
+  if (infrastructure) return { outcome: 'opened', issue: created.number }
 
   // A label added with the workflow's own token starts no workflow, so the agent is dispatched.
   await github.rest.actions.createWorkflowDispatch({

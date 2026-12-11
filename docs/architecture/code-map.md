@@ -3728,6 +3728,11 @@ Primary paths:
   baseline; every selected case must have a committed baseline entry, and
   `scopeCasesForLiveRun` keeps deterministic-only voice assertions (the ones
   only latency decides) and the cases made only of them out of the live gate
+- `backend/tests/support/evalInfrastructureFailure.ts`, `backend/scripts/evalPartsRun.ts`,
+  `backend/tests/support/classificationEvalRun.ts` and `emailBehaviourRun.ts` — the shared
+  infrastructure verdict (provider quota exhausted: stop, print partial results, exit 75, no
+  baseline comparison) the three live runners use; `EvalProviderQuotaExhaustedError` in
+  `backend/src/modules/eval/suite/`
 - `.github/workflows/conversation-quality-evals.yml` — nightly live run,
   voice cases included
 
@@ -3750,7 +3755,8 @@ Useful searches:
 Focused checks:
 
 - `cd backend && pnpm exec vitest run tests/unit/eval-suite` — deterministic
-  harness (runs in normal CI), including `voice-behaviour.test.ts`
+  harness (runs in normal CI), including `voice-behaviour.test.ts` and
+  `eval-infrastructure-failure.test.ts`
 - `cd backend && pnpm run evals:ci` — live sampled run (needs Postgres,
   `OPENAI_API_KEY`, and a running document worker); nightly, not per-PR; runs
   the voice cases against the real brain too

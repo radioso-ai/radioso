@@ -863,7 +863,7 @@ const seedCorpus = async (deps: Deps, operator: Operator, documents: readonly Co
     for (const documentId of [...pending]) {
       const document = await deps.documentIngestionService.getDocument(operator.workspaceId, documentId);
       if (document.status === "ready") pending.delete(documentId);
-      else if (document.status === "failed") throw new Error(`Corpus document ${documentId} failed processing`);
+      else if (document.status === "failed") throw new Error(`Corpus document ${documentId} failed processing: ${document.failureReason ?? "no reason recorded"}`);
     }
     if (pending.size === 0) break;
     if (Date.now() > deadline) throw new Error(`Corpus documents not ready within ${timeoutMs}ms: ${[...pending].join(", ")}`);

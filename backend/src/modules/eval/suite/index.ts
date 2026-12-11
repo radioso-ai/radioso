@@ -30,6 +30,7 @@ export {
   type CaseReport,
 } from "./report.js";
 export { runConversationQualitySuite } from "./runSuite.js";
+export { EvalProviderQuotaExhaustedError, type PartialSuiteResult } from "./providerQuotaExhausted.js";
 export {
   reduceSamples,
   runConversationQualitySuiteSampled,

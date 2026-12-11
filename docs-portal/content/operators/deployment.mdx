@@ -186,7 +186,7 @@ Without them, every relayed visitor resolves to the frontend's own address, so t
 
 ## Voice session start rate limits
 
-A voice session start opens a session on the voice vendor account the agent's calls run on, which the vendor bills, so it spends two small budgets of its own before the vendor is called. Both are process-wide, like the public chat limits.
+A voice session start opens a session on the workspace's own voice vendor account, which the vendor bills, so it spends two small budgets of its own before the vendor is called. Both are process-wide, like the public chat limits.
 
 - `PUBLIC_VOICE_SESSION_START_RATE_LIMIT_MAX_ATTEMPTS` defaults to 3 starts per visitor session and window. The budget follows the signed public session together with the request source, not a cookie.
 - `PUBLIC_VOICE_SESSION_START_SOURCE_RATE_LIMIT_MAX_ATTEMPTS` defaults to 3 starts per request source and window, across every public session that source holds, so minting a fresh session for each start does not refill it.
@@ -200,21 +200,7 @@ Workspaces should also set their vendor agent's own concurrency and daily limits
 
 ## Voice agents Radioso creates
 
-Turning on **Voice channel** on an agent's **Voice** card, when the agent has no ElevenLabs agent yet, creates one in the workspace's own ElevenLabs account, or in Radioso's (see [Radioso's own ElevenLabs account](#radiosos-own-elevenlabs-account)), and that agent posts every turn, carrying the agent's bearer credential, back to this deployment through the same `/backend` path the dashboard and website embed already use: `{APP_BASE_URL}/backend/api/v1/agents/<agent-id>/voice/elevenlabs/v1`. ElevenLabs is on the public internet, so creating it needs `APP_BASE_URL` set to an HTTPS address reachable from the internet — not `localhost`, a private network address, a `.local`/`.internal` name, or a single-label host name like a Docker or Kubernetes service name. Until it is, the Voice card can't connect ElevenLabs and turning voice on answers `503 voice_connection_unavailable`.
-
-## Radioso's own ElevenLabs account
-
-An Enterprise Edition deployment can run voice calls on an ElevenLabs account of its own. A workspace on a plan that sells voice minutes turns on **Voice channel** without an ElevenLabs key. Set `ELEVENLABS_API_KEY` on the backend and the document worker to a key of that account with the **Agents** permission (`convai_read` and `convai_write`). The backend connects agents and starts their calls on it, and the worker deletes their recordings with it. A workspace's own key always comes first: a workspace that stores one connects on its own account.
-
-The plan catalog decides which plans sell voice minutes (`voiceMinutes: true` on a plan; Satellite and Planet in the shipped catalog; see [Voice minutes](/operators/enterprise-usage-limits#voice-minutes)). A workspace on such a plan connects on Radioso's account, each second of its calls spends the account's prepaid voice minutes, and a call starts only while that balance holds at least a minute. On each ElevenLabs agent it creates on this account, Radioso turns on ElevenLabs authentication, so the agent opens only sessions Radioso signed, allows at most 5 calls at once, and has ElevenLabs end each call at 10 minutes. A turn from a session Radioso didn't start is refused like one the balance can't pay for.
-
-Deleting a workspace, or an organization with its workspaces, deletes their ElevenLabs agents on this account once the deletion commits. One ElevenLabs doesn't delete is logged as `Voice vendor agent on Radioso's account left at the vendor after its workspace was deleted` with its `vendorAgentId`, and counted in `voice_runtime_connection_total` as `operation: "workspace_deleted"`, `outcome: "vendor_agent_left"`; delete it in ElevenLabs.
-
-Hold the key of an account whose data residency matches the deployment's region. The EU deployment holds only an EU-residency account's key, so its callers' recordings stay in the European Union; a US key there would put them in the US. At startup the backend finds the account's region from the key and logs `Radioso's voice vendor account located` with `vendor` and `region`, never the key. When ElevenLabs doesn't answer, it logs `Radioso's voice vendor account could not be located; voice on it is off` with the `errorClass`, and asks again on the next connect or call at least a minute later. With `OPENAI_DATA_RESIDENCY=eu`, an account found outside the EU counts as not located: the backend logs `Radioso's voice vendor account is outside the deployment's data residency region; voice on it is off` with `region` and `requiredRegion`, and no call runs on it. A deployment without the key logs `Radioso's voice vendor account is not configured`, and every workspace brings its own key.
-
-On a Terraform-managed deployment, set the `ELEVENLABS_API_KEY` GitHub environment secret. It maps to the Terraform variable `elevenlabs_api_key`, which the workflow stores in Secret Manager and injects into the backend and document worker; an empty secret leaves both without it.
-
-Recordings and connections stay on the account they were made on, so replace the key only with another key of the same ElevenLabs account. A key for another account leaves the calls, agents and recordings on the old one unreachable from Radioso.
+Turning on **Voice channel** on an agent's **Voice** card, when the agent has no ElevenLabs agent yet, creates one in the workspace's own ElevenLabs account, and that agent posts every turn, carrying the agent's bearer credential, back to this deployment through the same `/backend` path the dashboard and website embed already use: `{APP_BASE_URL}/backend/api/v1/agents/<agent-id>/voice/elevenlabs/v1`. ElevenLabs is on the public internet, so creating it needs `APP_BASE_URL` set to an HTTPS address reachable from the internet — not `localhost`, a private network address, a `.local`/`.internal` name, or a single-label host name like a Docker or Kubernetes service name. Until it is, the Voice card can't connect ElevenLabs and turning voice on answers `503 voice_connection_unavailable`.
 
 ## Agent channel chat rate limits
 

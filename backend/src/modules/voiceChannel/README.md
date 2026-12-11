@@ -251,8 +251,11 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   `voice_call_meters` (migration `289_voice_call_meters.sql`): one row per
   call, keyed like its session, naming no conversation or visitor. Each
   advance is one upsert: the first charges from the session's
-  `voice_sessions.created_at` when Radioso started it, else starts the meter;
-  later ones charge the span since `metered_until`, at most
+  `voice_sessions.created_at` when Radioso started it, else starts the meter,
+  and takes the vendor account the session records
+  (`voice_sessions.vendor_credential`, migration `290_voice_vendor_accounts.sql`;
+  `workspace` unless a session says Radioso pays for its call), which the call
+  keeps; later ones charge the span since `metered_until`, at most
   `VOICE_BEHAVIOR.callMeterMaxChargeSeconds` for one gap, never backwards, and
   a span two turns race for once. It keeps exact milliseconds and charges
   whole seconds of the running total. The row goes with its workspace or
@@ -1186,7 +1189,7 @@ the same values as `languageSource`) once per turn that runs with the lines
 it chose: not for a turn a person owns, which speaks neither line, nor for one
 a newer request overtook while it set up. It records `voice_call_seconds_total`
 (`vendor_credential`: the seconds each charge metered) and
-`voice_turn_usage_refused_total` (`resource`: `monthly_voice_minutes`,
+`voice_turn_usage_refused_total` (`resource`: `voice_minutes`,
 `monthly_conversations`, `monthly_answers` or `other`). It records `voice_turn_superseded_total` (`stage`:
 `before_speech`, `after_speech`), `voice_turn_abandoned_total` (no labels;
 the turns whose line says `streamAbandoned: true`),

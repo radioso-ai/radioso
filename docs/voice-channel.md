@@ -1,7 +1,7 @@
 ---
 title: "Voice Channel"
-description: "Let a voice runtime such as ElevenLabs Agents speak for a Radioso agent through an OpenAI-compatible chat-completions endpoint, with sessions Radioso starts on your ElevenLabs account or, on Radioso Cloud, its own, one conversation per voice session, authored lines that cover the wait in the language of each turn, a call that switches language with its caller, a teammate's Inbox replies spoken to the caller, the call's recording in the Inbox, the period's call numbers on the Quality page, the month's call minutes and prepaid voice minutes on Plan & usage, and calls from Test Chat that run on the draft under test."
-last_updated: 2026-12-09
+description: "Let a voice runtime such as ElevenLabs Agents speak for a Radioso agent through an OpenAI-compatible chat-completions endpoint, with sessions Radioso starts on your vendor key, one conversation per voice session, authored lines that cover the wait in the language of each turn, a call that switches language with its caller, a teammate's Inbox replies spoken to the caller, the call's recording in the Inbox, the period's call numbers on the Quality page, the month's call minutes on Plan & usage, and calls from Test Chat that run on the draft under test."
+last_updated: 2026-12-07
 ---
 
 # Voice Channel
@@ -58,9 +58,7 @@ and a session key. With ElevenLabs, Radioso sets up both ends: you turn on
 the agent's **Voice channel** and give it your ElevenLabs key when it asks, and
 Radioso creates the ElevenLabs agent in your account, gives it a credential,
 keeps it set up, and opens each session for the page, so the key never leaves
-the workspace. On a paid Radioso Cloud plan you can skip the key: the agent's
-calls run on Radioso's own ElevenLabs account and spend prepaid voice minutes
-(see [Whose account the calls run on](#whose-account-the-calls-run-on)).
+the workspace.
 
 A call runs on the agent's published release, like every chat, so publish the
 agent before you offer calls. Until it is published, the Voice card and the
@@ -87,43 +85,6 @@ Radioso encrypts it with `CONNECTOR_ENCRYPTION_KEY`, like the model provider
 keys, and never shows it again. Workspace owners and admins can set and remove
 it; `PUT` and `DELETE` `/api/v1/settings/credentials/elevenlabs` do the same
 from the dashboard session.
-
-#### Whose account the calls run on
-
-An agent's calls run on one of two ElevenLabs accounts, and the Voice card
-says which: **Calls run on your own ElevenLabs account.** or **Calls run on
-Radioso's ElevenLabs account.**
-
-- **Your own account.** The workspace stores its ElevenLabs key. The
-  ElevenLabs agent, its calls and their recordings live in your account, and
-  ElevenLabs bills you for the calls. Radioso counts their minutes and never
-  stops a call over them.
-- **Radioso's account.** On a paid Radioso Cloud plan (Satellite or Planet),
-  when the workspace stores no ElevenLabs key, **Voice channel** turns on
-  without one. Radioso creates the ElevenLabs agent in its own account,
-  which keeps its data in the deployment's region (the European Union on the
-  EU deployment), and each second of a call spends the account's prepaid
-  voice minutes (see
-  [Voice minutes on Radioso's account](#voice-minutes-on-radiosos-account)).
-  A call starts only while the account is on a paid plan and the balance holds
-  at least a minute. Radioso sets
-  three things on that ElevenLabs agent: it opens only sessions Radioso
-  signed (ElevenLabs authentication is on), it takes at most 5 calls at once,
-  and ElevenLabs ends each call at 10 minutes. You can't open that ElevenLabs
-  agent, so its voice, speech model and these limits stay as Radioso sets
-  them.
-
-Connecting decides the account once: the workspace's own when it stores a
-key, Radioso's on a paid plan, and otherwise the switch asks for your key.
-The agent stays on that account. Saving or removing the workspace's key later
-leaves it where it is, and so does **Reconnect**. An agent on Radioso's
-account reconnects, and its switch turns on again, only while the account is
-on a paid plan; otherwise the card points to **Plan & usage**. To
-move an agent, select **Disconnect**, save or remove the workspace's key, and
-turn **Voice channel** on again. Disconnect before you remove the key, so
-Radioso can still delete the ElevenLabs agent in your account. Recordings of
-earlier calls stay on the account each call ran on; see
-[Recordings](#recordings).
 
 The lines below the switch (bridge lines, the fallback line, quick replies)
 take effect when you select **Save voice settings**; the switch does not wait
@@ -165,9 +126,8 @@ four things:
 | First message override | Allowed, so each session can open with the agent's greeting |
 | Language override | Allowed, so each session can start in the caller's language (see [The language a call starts in](#the-language-a-call-starts-in)) |
 
-On your own account, everything else on the ElevenLabs agent is yours to tune
-in ElevenLabs: the voice, the speech model, speech recognition keywords, and
-call limits.
+Everything else on the ElevenLabs agent is yours to tune in ElevenLabs: the
+voice, the speech model, speech recognition keywords, and call limits.
 Connecting leaves them as they are. Set the agent's concurrency and daily call
 limits there: they bound what a leaked signed URL or a busy day can cost.
 
@@ -211,13 +171,12 @@ ElevenLabs agent linked:
 
 | Status | `error.code` | What it means |
 |---|---|---|
-| `409` | `voice_vendor_key_missing` | No ElevenLabs key is stored under **Voice runtime keys**: for an agent on your own account, or for a first connect on a plan that sells no voice minutes, or when this deployment holds no ElevenLabs key of its own. |
+| `409` | `voice_vendor_key_missing` | No ElevenLabs key is stored under **Voice runtime keys**. |
 | `409` | `voice_connection_busy` | Another change to the agent's connection (a Connect, a Disconnect, or the **Voice channel** switch) is running, from another tab or teammate. This one changed nothing; try again when it finishes. |
 | `409` | `voice_vendor_key_unreadable` | A key is stored but no configured key decrypts it; see [Rotate the credential encryption key](../docs-portal/content/operators/self-hosting-operations.mdx#rotate-the-credential-encryption-key), or enter the key again. |
-| `409` | `voice_platform_unavailable` | The agent's calls run on Radioso's account and the plan no longer sells voice minutes. The Voice card points to **Plan & usage**. |
 | `422` | `voice_vendor_key_rejected` | No ElevenLabs region accepts the key. |
 | `422` | `voice_vendor_key_lacks_agents_permission` | ElevenLabs accepts the key, but it may not read and write agents. |
-| `502` | `voice_vendor_failed` | ElevenLabs refused to create or update the agent, or, for an agent on Radioso's account, this deployment can't reach that account now. |
+| `502` | `voice_vendor_failed` | ElevenLabs refused to create or update the agent. |
 | `503` | `voice_vendor_unreachable` | ElevenLabs did not answer, within 5 seconds for the region check and 10 seconds for each change. |
 | `503` | `voice_connection_unavailable` | This deployment's `APP_BASE_URL` is unset or not reachable from the public internet, so ElevenLabs could not reach it. |
 
@@ -242,7 +201,6 @@ the runtime stands:
 {
   "vendor": "elevenlabs",
   "state": "connected",
-  "vendorAccount": "workspace",
   "region": "eu",
   "vendorKey": "stored",
   "connectAvailable": true,
@@ -254,9 +212,6 @@ the runtime stands:
 `state` is `not_connected`, `connected` (an ElevenLabs agent Radioso
 maintains) or `connected_externally` (one you set up yourself; see
 [Use an ElevenLabs agent you set up yourself](#use-an-elevenlabs-agent-you-set-up-yourself)).
-`vendorAccount` is the account the agent's calls run on, `workspace` or
-`platform` (Radioso's); for an agent not connected, it is the account a
-connect would choose. An agent on `platform` needs no `vendorKey`.
 `runtime` is the agent's `voice.runtime` as stored: a client that saves the
 whole `voice` block sends it back, or the save unbinds the agent. `enabled` is
 the agent's `voice.enabled` as stored, and a client that saves the whole
@@ -281,10 +236,9 @@ ElevenLabs agent left behind as `Voice runtime vendor agent left at the
 vendor`), never the key, the credential or a URL. Switching the channel logs
 `Voice channel switched` with the agent, vendor and `operation` (`channel_on`
 or `channel_off`). The `voice_runtime_connection_total` metric counts each of
-these by `vendor`, `account` (`workspace`, `platform`, or `none` before one
-is known), `operation` and `outcome` (a switch counts as `switched`), and the
-audit trail records `agent.voice_runtime.connected` and
-`agent.voice_runtime.disconnected`, each with the `vendorAccount`. A switch that connects first also logs,
+these by `vendor`, `operation` and `outcome` (a switch counts as `switched`),
+and the audit trail records `agent.voice_runtime.connected` and
+`agent.voice_runtime.disconnected`. A switch that connects first also logs,
 counts and audits that connect as above when it succeeds; when it fails, the
 failure is the switch's, logged and counted under `channel_on`.
 
@@ -300,9 +254,8 @@ and a connect answers `503 voice_connection_unavailable`.
 
 ### Start sessions from Radioso
 
-Radioso holds the key of the account the agent's calls run on, yours or its
-own, and opens each session for the page, so the page never sees a key and you
-run no backend of your own for it. The
+Radioso holds your ElevenLabs API key and opens each session for the page, so
+the page never sees the key and you run no backend of your own for it. The
 page talks to your Radioso app host, the one that serves `/radioso-embed.js`
 (`https://app.radioso.ai` on Radioso Cloud), the same way the website embed
 does. With the agent's voice connected:
@@ -403,7 +356,7 @@ session's language, and that agent doesn't start in it already. Pass it as the s
 and pass none when it is absent, for the same reason. See
 [The language a call starts in](#the-language-a-call-starts-in).
 
-Every start opens a session ElevenLabs bills to the account the call runs on, so starts spend
+Every start opens a session ElevenLabs bills to your account, so starts spend
 their own small budgets before ElevenLabs is called: by default 3 per visitor
 session and 3 per visitor address every 10 minutes, so minting a new public
 session for each start runs out just the same, and 30 a minute per workspace.
@@ -418,7 +371,7 @@ environment variables — see [Voice session start rate limits](../docs-portal/c
 
 | Status | `error.code` | What it means |
 |---|---|---|
-| `404` | `not_found` | The public session is missing, is not a website embed session, or is not valid from this origin; or the agent has never been published, the **Voice channel** is off for the agent, or no runtime is bound; or the agent's calls run on Radioso's account and the plan can't pay for a minute of a call now. |
+| `404` | `not_found` | The public session is missing, is not a website embed session, or is not valid from this origin; or the agent has never been published, the **Voice channel** is off for the agent, or no runtime is bound. |
 | `429` | `rate_limit_exceeded` | The visitor session or the workspace used up its session-start budget. |
 | `503` | `voice_unavailable` | The session could not be started. |
 
@@ -429,21 +382,13 @@ is stored but no configured key decrypts it, usually because
 `CONNECTOR_ENCRYPTION_KEY` changed and the key it replaced is missing from
 `CONNECTOR_ENCRYPTION_PREVIOUS_KEYS`: add that key back, as
 [Rotate the credential encryption key](../docs-portal/content/operators/self-hosting-operations.mdx#rotate-the-credential-encryption-key)
-describes, or enter the ElevenLabs key again), `connection_read_failed`
-(Radioso could not read which account the agent's calls run on),
-`credential_read_failed` or `registration_failed`
-(Radioso could not reach its database), `allowance_read_failed` (Radioso could
-not read the plan's allowance for a call on its account), or `vendor_failed`
-(ElevenLabs refused the start or did not answer within 5 seconds;
-`vendorStatus: 401` means the stored key is wrong). A call on Radioso's
-account that the plan can't pay for logs `Voice session refused: the
-allowance cannot pay for a call` with `outcome: "allowance_out"` and answers
-`404`. The `voice_session_start_total` metric counts the same
+describes, or enter the ElevenLabs key again), `credential_read_failed` or `registration_failed`
+(Radioso could not reach its database), or `vendor_failed` (ElevenLabs refused
+the start or did not answer within 5 seconds; `vendorStatus: 401` means the
+stored key is wrong). The `voice_session_start_total` metric counts the same
 outcomes, and counts each `404` start with no log line, as `agent_not_found`,
-`not_published` (nobody has published the agent), `voice_off`,
-`no_runtime` or `allowance_out`. Its `account` label says which account the
-call would run on (`workspace`, `platform`, or `none` before one is known),
-and its `surface` label says where the start came from:
+`not_published` (nobody has published the agent), `voice_off` or
+`no_runtime`. Its `surface` label says where the start came from:
 `website_embed`, or `test_chat` for a call from
 [Test Chat](#talk-to-the-draft-from-test-chat).
 
@@ -578,12 +523,8 @@ until you turn them on. For a dashboard session, `GET /api/v1/agents/:agentId`
 also returns `voiceCallReadiness`: `{ "ready": true, "missing": null }`, or the
 first missing piece as `publication` (nobody has published the agent, so it
 answers no chats or calls; it comes first for that reason), `voice_channel`,
-`runtime`, `vendor_key`, `encryption` (a key is stored but
-`CONNECTOR_ENCRYPTION_KEY` is not set), or `platform_account` (the agent's
-calls run on Radioso's account, which can't take them now: this deployment
-can't reach the account, the plan no longer sells voice minutes, or the
-account's prepaid voice minutes hold less than a minute; **Plan & usage**
-shows the balance).
+`runtime`, `vendor_key` or `encryption` (a key is stored but
+`CONNECTOR_ENCRYPTION_KEY` is not set).
 
 When a visitor presses **Talk**:
 
@@ -1622,21 +1563,16 @@ other deployments, the Prometheus rules in
 
 ## Call minutes
 
-Radioso counts how long your calls run, so the **Voice minutes** card on
-**Plan & usage** shows the month's call minutes, and Ray answers "how many
-voice minutes did we use this month?" from the same number
+Radioso counts how long your calls run, so **Plan & usage** shows the month's
+**Voice minutes** beside your conversations, and Ray answers "how many voice
+minutes did we use this month?" from the same number
 (`workspace_usage_limits`, `monthlyVoiceMinutes`).
 
 Radioso hears a call only when the caller speaks, so it measures the call at
 each caller turn, before the agent answers. The first turn of a session Radioso
 started counts from the start, because the greeting plays before the caller
-says anything; every later turn counts the time since the turn before it. On
-your own account, a session your own page started counts from its first turn.
-On Radioso's account, only a session Radioso started gets answers: every turn
-of another session is refused the way a turn is
-[when the account can't pay for a turn](#when-the-account-cant-pay-for-a-turn),
-and logs `Voice turn refused: a call on Radioso's account runs only on a
-session Radioso started`. The page rounds the
+says anything; every later turn counts the time since the turn before it. A
+session your own page started counts from its first turn. The page rounds the
 month's total up to a whole minute, not each call: two 61-second calls read 3
 minutes.
 
@@ -1649,56 +1585,18 @@ ElevenLabs bills:
   is a session key used again later, not a conversation.
 
 Calls from Test Chat count too, since ElevenLabs bills them like any other
-call. What a call costs depends on
-[whose account the call runs on](#whose-account-the-calls-run-on):
+call. Your calls run on your own ElevenLabs key, so ElevenLabs bills you for
+the minutes and Radioso only counts them; the minutes never stop a call. Each
+answer on a call spends your conversations the way a chat answer does.
 
-- On your own ElevenLabs account, ElevenLabs bills you for the minutes and
-  Radioso only counts them; the minutes never stop a call. Each answer on the
-  call spends your conversations the way a chat answer does.
-- On Radioso's account, Radioso pays ElevenLabs, so the call spends the
-  account's prepaid voice minutes, as below, and its answers spend no
-  conversations.
+### When the plan's conversations run out
 
-### Voice minutes on Radioso's account
-
-Calls on Radioso's account run on voice minutes you buy ahead, in packs of
-250 minutes for €50 (€0.20 a minute), on a paid plan. They are a balance of
-their own, kept to the second, and they stay on the balance until calls spend
-them. An account that moves to the free plan keeps its balance, but its calls
-on Radioso's account stop until it moves back to a paid plan.
-
-The **Voice minutes** card on **Plan & usage** shows the balance in whole
-minutes, the month's call minutes with how many of them ran on Radioso's
-account, and **Buy voice minutes**, which opens a Stripe checkout for one
-pack. The minutes land on the balance once Stripe confirms the payment. Ray's
-`workspace_usage_limits` reports the same numbers as
-`monthlyVoiceMinutes.balanceMinutes` and `monthlyVoiceMinutes.platformUsed`.
-
-Each caller turn spends the seconds it measured from the balance. A call
-starts only while the balance holds at least a minute. A turn the balance can
-no longer cover spends what is left and hears the fallback line, as below, and
-so does every later turn of the call.
-When the balance runs out and voice auto top-up doesn't refill it, Radioso
-emails the account's owners and admins once.
-
-**Voice auto top-up**, on the same card, buys a pack when the balance drops
-under ten minutes, up to the number of packs a month you choose. Ten minutes
-covers the calls that start while a charge settles. Radioso checks about once
-a minute, and right after a call's turn leaves the balance under ten minutes,
-and never has more than one voice pack in flight. Voice auto top-up has its own switch and its
-own monthly limit, apart from conversation auto top-up. When a charge fails,
-Radioso turns voice auto top-up off and emails the owners and admins to
-update the payment method.
-
-### When the account can't pay for a turn
-
-When the account has no conversations left, or a call on Radioso's account
-has no voice minutes left for the turn, the caller's turn gets no answer.
+When the account has no conversations left, a caller's turn gets no answer.
 The caller hears the agent's [fallback line](#bridge-lines-and-the-turn-limit)
 for the turn's language instead, and the call stays open, so the caller's next
-turn is tried again; once the month resets or you add conversations or voice
-minutes, the next turn gets its answer. Write a fallback line for every
-language your agent speaks. These turns fail with `429` (`usage_limit_exceeded`) instead, and
+turn is tried again; once the month resets or you add conversations, the next
+turn gets its answer. Write a fallback line for every language your agent
+speaks. These turns fail with `429` (`usage_limit_exceeded`) instead, and
 ElevenLabs treats them like any failed turn:
 
 - a turn with no fallback line for its language;
@@ -1709,8 +1607,7 @@ A Test Chat call speaks no lines, so its refused turn fails with `429` too.
 
 Each such turn logs `Voice turn refused by the account's usage limit` with
 `result: "refused"` and counts in `voice_turn_usage_refused_total`
-(`resource`: `voice_minutes` for a call on Radioso's account,
-`monthly_conversations` or `monthly_answers`). Every `voice.turn` line carries `workspaceId`, `usageRefused`,
+(`resource`). Every `voice.turn` line carries `workspaceId`, `usageRefused`,
 and, when the turn charged its call, `meteredSeconds` and `vendorCredential`;
 `voice_call_seconds_total` counts the seconds the account recorded. A turn
 whose charge fails, or takes longer than a second, runs anyway and goes
@@ -1719,20 +1616,19 @@ uncounted: it logs `voice.call_meter_failed` (`stage`: `advance`, `record` or
 
 ## Recordings
 
-ElevenLabs records each call and keeps the audio in the account the call ran
-on: yours, or Radioso's for a call on
-[Radioso's account](#whose-account-the-calls-run-on). Radioso keeps no audio. What it keeps is where to find it: when the website
+ElevenLabs records each call and keeps the audio in your ElevenLabs account.
+Radioso keeps no audio. What it keeps is where to find it: when the website
 embed (or [your own page](#start-sessions-from-your-own-page)) has opened a
 session that Radioso started, it reports ElevenLabs's id for the call with
 `POST /api/v1/public/chat/{token}/voice/sessions/{sessionKey}/vendor-conversation`
 and `{ "vendorConversationId": "conv_…" }`. Before storing it, Radioso asks
-ElevenLabs, with the key of the account the call ran on and on its region host, which
+ElevenLabs, with the workspace's key and on the account's region host, which
 agent the conversation was held on, and stores the id only when that is the
 ElevenLabs agent the session was started on. So a visitor cannot attach
 another call from the same ElevenLabs account. Radioso takes the id once, from the same website
 embed public session the session was started for, within an hour of the
-start, and only ever uses it to look the recording up with the key of the
-account the call ran on. A session your page starts without Radioso's session start has no
+start, and only ever uses it to look the recording up with the workspace's
+own key. A session your page starts without Radioso's session start has no
 recording in Radioso.
 
 | Status | `error.code` | What it means |
@@ -1761,9 +1657,7 @@ the header, and the call plays in the pane. Each conversation starts silent,
 so going back to one never resumes its player. Behind it, a dashboard
 session's conversation detail (`GET /api/v1/history/chat/{conversationId}`)
 carries `recording: { "available": true }` when the page reported the call
-and Radioso holds a key it can read for the account the call ran on: the
-workspace's for a call on its own account, Radioso's for a call on
-Radioso's. Radioso answers
+and the workspace holds an ElevenLabs key Radioso can read. Radioso answers
 that from its own records, without asking ElevenLabs, so a call that has just
 ended can read as available a little before ElevenLabs has its audio. Machine
 credentials get no `recording`. Ray's `conversation_transcript` says the same
@@ -1772,8 +1666,7 @@ as `recordingAvailable`, and Ray never hears the audio.
 The player streams from
 `GET /api/v1/conversations/{conversationId}/recording`: Radioso asks
 ElevenLabs for the call's audio (`audio/mpeg`, unencoded) on the host of the
-account's data residency region, with the key of the account the call ran on,
-and passes it on
+account's data residency region, with the workspace's key, and passes it on
 with `Cache-Control: private, no-store`. The key, the ElevenLabs URL and the
 ElevenLabs id never reach the browser. The route takes dashboard sessions
 only, with the history read permission, and only from the dashboard's own
@@ -1862,7 +1755,7 @@ next for when the next recording is due: at once while more are due, at that
 time otherwise. A recording still there after its eighth ask stays in the
 backlog as `failed`, with why and when, and so does one still pending a week
 after its deletion (`expired`). A workspace that held no ElevenLabs key when
-it was deleted has all its recordings on its own account marked `failed` on the job's first run,
+it was deleted has all its recordings marked `failed` on the job's first run,
 in one write, recorded in one write and reported once, without asking. The held key is cleared as soon as no recording waiting
 to be deleted needs it, `failed` ones included. A worker that dies between
 the commit and the vendor, or between the vendor's answer and its own
@@ -1903,17 +1796,10 @@ vendor, count and reasons), the backend log names each recording as
 and each recording given up on as `left_at_vendor`; the job's own runs show under
 `background_jobs_total{kind="voice.recording_erasure"}`.
 
-Recordings are deleted with the key of the account each call ran on. A call
-on your own account needs the workspace's ElevenLabs key: once you remove
+Recordings are deleted with the workspace's ElevenLabs key. Once you remove
 that key, or replace it with a key for another ElevenLabs account, Radioso
 can neither play nor delete the recordings made on the old account. They
-stay there until you delete them in ElevenLabs. A call on Radioso's account
-is played and deleted with Radioso's key, whatever key the workspace stores
-and wherever the agent has moved since, and a workspace deletion reaches its
-recordings even when the workspace held no key. When the deployment can't
-reach Radioso's account at the moment of an ask, that recording waits for
-its next ask like one ElevenLabs refused; once its asks run out, it is left
-at the vendor with `credential_missing`.
+stay there until you delete them in ElevenLabs.
 
 ### Data residency
 
@@ -1923,8 +1809,7 @@ host only. For a workspace whose data must stay in the EU, store the key of
 an ElevenLabs account on EU data residency and turn on the agent's **Voice
 channel**: Radioso finds the region from the key, and the Voice card reads
 **recordings stay in the European Union**. A US account keeps EU callers'
-recordings in the US. A call on Radioso's account stays in the region of the
-account the deployment holds: the EU deployment's is on EU data residency.
+recordings in the US.
 
 ### The recording notice
 
@@ -2091,8 +1976,8 @@ phone number, records no notice.
 - An agent bundle does not carry the `voice` block, so an agent created from a
   bundle import starts with voice off.
 - Deleting a workspace or an organization leaves the ElevenLabs agents Radioso
-  created for its agents in the account each was connected on, yours or
-  Radioso's, with their credentials gone. Disconnect each agent first to delete them with it.
+  created for its agents in your ElevenLabs account, with their credentials
+  gone. Disconnect each agent first to delete them with it.
 - If the runtime hangs up mid-reply, the turn still finishes and is saved,
   the same as a REST agent-channel client that disconnects, and the same
   utterance sent again within 30 seconds hears the saved reply. A turn still

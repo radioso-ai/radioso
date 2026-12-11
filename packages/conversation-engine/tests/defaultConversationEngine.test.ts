@@ -1971,7 +1971,7 @@ describe("DefaultConversationEngine routines (resume-first substrate)", () => {
       state: expect.objectContaining({ routineId: "contact", path: [], status: "active" }),
       steeringResolver: expect.objectContaining({ resolve: expect.any(Function) }),
     }));
-    expect(input.routineStore!.save).toHaveBeenCalledWith(started);
+    expect(input.routineStore!.save).toHaveBeenCalledWith(started, "activator");
     expect(input.selector.select).not.toHaveBeenCalled();
     expect(result.trace.stages.map((stage) => stage.kind)).toEqual([
       "message",
@@ -2021,7 +2021,7 @@ describe("DefaultConversationEngine routines (resume-first substrate)", () => {
       routineId: "contact",
       path: [],
       status: "active",
-    }));
+    }), "activator");
     expect(input.selector.select).not.toHaveBeenCalled();
   });
 

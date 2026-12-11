@@ -155,6 +155,22 @@ describe("DeferredRoutineStore", () => {
     expect(inner.clear).toHaveBeenCalledWith({ sessionId: "conv_1" });
   });
 
+  it("carries the start source the host gave it onto a save the engine says starts a run (#2031)", async () => {
+    const started = new DeferredRoutineStore(innerStore(), undefined, undefined, "no_answer");
+    await started.save(state({ executionId: "execution-new" }), "activator");
+    expect(started.getTransition()).toMatchObject({ kind: "save", runStartSource: "no_answer" });
+
+    // Resuming the run it loaded, the engine says nothing of a start.
+    const resumed = new DeferredRoutineStore(innerStore(), undefined, undefined, "visitor_request");
+    await resumed.save(state({ executionId: "execution-existing" }));
+    expect(resumed.getTransition()).not.toHaveProperty("runStartSource");
+
+    // A turn that keeps no run history (a probe) gives the store no source to record.
+    const probe = new DeferredRoutineStore(innerStore());
+    await probe.save(state({ executionId: "execution-probe" }), "reentry_gate");
+    expect(probe.getTransition()).not.toHaveProperty("runStartSource");
+  });
+
   it("only flushes the latest transition, and is a no-op when nothing was captured", async () => {
     const inner = innerStore();
     const deferred = new DeferredRoutineStore(inner);

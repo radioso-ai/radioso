@@ -4107,6 +4107,31 @@ CREATE TABLE public.routine_definition (
 
 
 --
+-- Name: routine_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.routine_runs (
+    execution_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    channel text,
+    routine_id text NOT NULL,
+    agent_revision_id uuid,
+    start_source text NOT NULL,
+    repeat boolean DEFAULT false NOT NULL,
+    path text[] DEFAULT '{}'::text[] NOT NULL,
+    last_step_id text,
+    outcome text,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    ended_at timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT routine_runs_closed_with_outcome_check CHECK (((ended_at IS NULL) = (outcome IS NULL))),
+    CONSTRAINT routine_runs_outcome_check CHECK ((outcome = ANY (ARRAY['complete'::text, 'handoff'::text, 'action'::text, 'stuck'::text, 'consent_declined'::text, 'abandoned'::text]))),
+    CONSTRAINT routine_runs_start_source_check CHECK ((start_source = ANY (ARRAY['visitor_request'::text, 'no_answer'::text, 'clarification_pick'::text, 'direct_invocation'::text])))
+);
+
+
+--
 -- Name: routine_slot; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -6982,6 +7007,14 @@ ALTER TABLE ONLY public.routine_definition
 
 ALTER TABLE ONLY public.routine_definition
     ADD CONSTRAINT routine_definition_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: routine_runs routine_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.routine_runs
+    ADD CONSTRAINT routine_runs_pkey PRIMARY KEY (execution_id);
 
 
 --
@@ -10176,6 +10209,20 @@ CREATE INDEX routine_consent_records_wording_idx ON public.routine_consent_recor
 --
 
 CREATE INDEX routine_consent_wording_versions_retention_idx ON public.routine_consent_wording_versions USING btree (workspace_id, first_shown_at);
+
+
+--
+-- Name: routine_runs_conversation_routine_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX routine_runs_conversation_routine_idx ON public.routine_runs USING btree (conversation_id, routine_id);
+
+
+--
+-- Name: routine_runs_workspace_started_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX routine_runs_workspace_started_idx ON public.routine_runs USING btree (workspace_id, started_at);
 
 
 --
@@ -13650,6 +13697,22 @@ ALTER TABLE ONLY public.routine_consent_wording_versions
 
 ALTER TABLE ONLY public.routine_definition
     ADD CONSTRAINT routine_definition_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: routine_runs routine_runs_agent_revision_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.routine_runs
+    ADD CONSTRAINT routine_runs_agent_revision_id_fkey FOREIGN KEY (agent_revision_id) REFERENCES public.agent_revisions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: routine_runs routine_runs_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.routine_runs
+    ADD CONSTRAINT routine_runs_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
 
 
 --

@@ -1892,6 +1892,23 @@ export interface RoutineDefinition {
   version: number;
 }
 
+export interface RoutineRuns {
+  agent_revision_id: string | null;
+  channel: string | null;
+  conversation_id: string;
+  ended_at: Timestamp | null;
+  execution_id: string;
+  last_step_id: string | null;
+  outcome: string | null;
+  path: Generated<string[]>;
+  repeat: Generated<boolean>;
+  routine_id: string;
+  start_source: string;
+  started_at: Generated<Timestamp>;
+  updated_at: Generated<Timestamp>;
+  workspace_id: string;
+}
+
 export interface RoutineSlot {
   definition_id: string;
   description: string | null;
@@ -2589,6 +2606,7 @@ export interface DB {
   routine_consent_records: RoutineConsentRecords;
   routine_consent_wording_versions: RoutineConsentWordingVersions;
   routine_definition: RoutineDefinition;
+  routine_runs: RoutineRuns;
   routine_slot: RoutineSlot;
   routine_states: RoutineStates;
   routine_step: RoutineStep;

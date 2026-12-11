@@ -10,6 +10,7 @@ import type {
   ConversationTraceStage,
   ProcessTurnResult,
   RenderableTurn,
+  RoutineRunStart,
   RoutineState,
   SteeringRule,
   TurnContext,
@@ -54,16 +55,18 @@ const claimFrom = async (
  * the routine yields the turn. Settling records the turn after its reply exists, in the
  * order a whole resume always did: the directive steering a runner never asked for is
  * matched after the reply, then the input event, the routine state, the response event.
+ * `start` is how this turn began the run; absent, the turn resumes the active run.
  */
 export const claimRoutineResume = async (input: {
   request: AttemptRoutineInput;
   baseTurn: TurnContext;
   state: RoutineState;
-  resuming: boolean;
+  start?: RoutineRunStart;
   history: ConversationMessage[];
   activationClarificationStage?: ConversationTraceStage | null;
 }): Promise<ConversationRoutineTurnClaim | null> => {
-  const { request, baseTurn, state, resuming } = input;
+  const { request, baseTurn, state, start } = input;
+  const resuming = start === undefined;
   const turn: TurnContext = {
     ...baseTurn,
     activeRoutineId: state.routineId,
@@ -120,6 +123,7 @@ export const claimRoutineResume = async (input: {
   };
   const claimed: ClaimedRoutineTurn = {
     ...input,
+    resuming,
     turn,
     effects: claim.effects,
     ending,
@@ -143,6 +147,7 @@ export const claimRoutineResume = async (input: {
 interface ClaimedRoutineTurn {
   request: AttemptRoutineInput;
   state: RoutineState;
+  start?: RoutineRunStart;
   resuming: boolean;
   history: ConversationMessage[];
   activationClarificationStage?: ConversationTraceStage | null;
@@ -155,7 +160,7 @@ interface ClaimedRoutineTurn {
 }
 
 const settleRoutineTurn = async (claimed: ClaimedRoutineTurn, response: RenderableTurn): Promise<ProcessTurnResult> => {
-  const { request, state, resuming, history, turn, effects: result, ending } = claimed;
+  const { request, state, start, resuming, history, turn, effects: result, ending } = claimed;
   let directiveSteeringStage = claimed.directiveSteeringStage();
   if (!directiveSteeringStage) {
     const landedStepId = result.nextState?.path.at(-1) ?? state.path.at(-1);
@@ -177,7 +182,8 @@ const settleRoutineTurn = async (claimed: ClaimedRoutineTurn, response: Renderab
   }
   events.push(inputEvent);
 
-  await request.routineStore!.save(result.nextState ?? completedRoutineState(state, result));
+  const saved = result.nextState ?? completedRoutineState(state, result);
+  await (start ? request.routineStore!.save(saved, start) : request.routineStore!.save(saved));
 
   const responseEvent = createResponseEvent(request.sessionId, response);
   await request.stores.appendEvent(responseEvent);

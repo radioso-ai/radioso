@@ -7,6 +7,7 @@ import type {
   PendingRenderableTurn,
   ProcessTurnResult,
   RenderableTurn,
+  RoutineRunStart,
   RoutineState,
   TurnContext,
 } from "@radioso/conversation-contract";
@@ -340,6 +341,8 @@ const claimRoutineWithMode = async (
     ...(input.referenceTimeZone ? { referenceTimeZone: input.referenceTimeZone } : {}),
   };
   let state = resuming ? active : null;
+  // How this turn began the run it walks; none when it resumes the active one.
+  let start: RoutineRunStart | undefined;
   let activationClarificationStage: ConversationTraceStage | null = null;
   const completedStates = state ? [] : ((await input.routineStore.loadCompleted?.({ sessionId: input.sessionId })) ?? []);
   if (!state) {
@@ -350,6 +353,7 @@ const claimRoutineWithMode = async (
       }
     }
     state = await tryCompletedRoutineReentry(input, baseTurn, completedStates);
+    start = state ? "reentry_gate" : undefined;
   }
   if (!state) {
     if (!input.routineActivator) {
@@ -399,6 +403,7 @@ const claimRoutineWithMode = async (
       variables: activation.variables ?? {},
       status: "active",
     };
+    start = "activator";
   }
 
   let claim: ConversationRoutineTurnClaim | null;
@@ -407,7 +412,7 @@ const claimRoutineWithMode = async (
       request: input,
       baseTurn,
       state,
-      resuming,
+      start,
       history,
       activationClarificationStage,
     });

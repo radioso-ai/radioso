@@ -1,4 +1,4 @@
-// Whether a routine that already ended in a conversation starts again.
+// How a routine run starts in a conversation, and whether one that already ended starts again.
 import type { RoutineState, TurnContext } from "./index.js";
 
 /**
@@ -22,3 +22,11 @@ export type RoutineReentryDecision =
 export interface ConversationRoutineReentryGate {
   decide(input: { turn: TurnContext; completedState: RoutineState }): Promise<RoutineReentryDecision>;
 }
+
+/**
+ * How the engine began the run a save holds, when it began it this turn: the re-entry gate (a
+ * `resume_existing` reopens the ended run under its execution id, a `start_new` runs it again under
+ * a new one) or the activator (a new run). A save of the active run the turn loaded, or of an ended
+ * run a correction changed, carries none. The host records runs from it (#2031).
+ */
+export type RoutineRunStart = "reentry_gate" | "activator";

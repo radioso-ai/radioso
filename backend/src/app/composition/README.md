@@ -47,7 +47,9 @@ composition calls them and assembles the result.
   for conversation-derived rows no foreign key reaches, and every module's fixed
   retention window (`ConversationDataRetentionRule`), run on its own schedule
   rather than any workspace's conversation window — a summary or routine state
-  that outlives its conversation, the raw copy of an email, or audit events
+  that outlives its conversation (the routine state rule closes the run a state
+  still held open as `abandoned`, counted through the routine run close
+  telemetry), the raw copy of an email, or audit events
   swept by age alone across every workspace. A rule may also read a workspace's
   own window for proof kept past its conversation, as the routine consent
   record and wording rules do. The retention sweep is a built-in

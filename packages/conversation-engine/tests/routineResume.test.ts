@@ -79,7 +79,6 @@ describe("resumeRoutine completion persistence", () => {
       request: requestWith(runner, save),
       baseTurn: turn,
       state,
-      resuming: true,
       history: [],
     });
 
@@ -109,7 +108,6 @@ describe("resumeRoutine completion persistence", () => {
       request: requestWith(runner, save),
       baseTurn: turn,
       state,
-      resuming: true,
       history: [],
     });
 
@@ -129,7 +127,6 @@ describe("resumeRoutine completion persistence", () => {
       request: requestWith(runner, save),
       baseTurn: turn,
       state: stateOn("ask_contact"),
-      resuming: true,
       history: [],
     });
 
@@ -159,7 +156,6 @@ describe("resumeRoutine completion persistence", () => {
       request: requestWith(runner, save),
       baseTurn: turn,
       state,
-      resuming: true,
       history: [],
     });
 

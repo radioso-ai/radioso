@@ -61,6 +61,7 @@ const coverage: Record<string, ExportCoverage> = {
   assistant_answer_triage: excluded("A teammate's triage of an answer's quality: states and notes of the workspace's own review."),
   assistant_answer_triage_transitions: excluded("The history of a teammate's triage of an answer."),
   agent_revision_migration_classifications: excluded("Which routine a conversation was in when its agent's published revision changed: ids and a label the platform assigned."),
+  routine_runs: excluded("Which of the workspace's routines a conversation ran, how each started and ended, and the ids of the steps it walked: times and codes, never a value. What a run collected is exported under routine_values."),
   message_facets: excluded("A search index entry derived from a message the export carries."),
   facet_extraction_jobs: excluded("The queue that builds message_facets: job states only."),
   topic_memberships: excluded("Audience Pulse's grouping of a message into a topic: ids and a distance."),

@@ -922,7 +922,9 @@ imports from `services/`.
   checks the turn was not cancelled meanwhile. `ChatService`'s `completeAssistantTurn` saves
   the message and routine state in one transaction, with the values a run that ends saves to
   attributes (`slotSaves` on the captured transition, written by `infra/routineSlotSaveWrites.ts`
-  and traced on the routine's stage; Test Chat saves none); Test Chat's `settleRoutineTurn` commits
+  and traced on the routine's stage; Test Chat saves none) and the run's row in the routine run
+  history (`routine_runs`, #2031: `runStartSource` on the captured transition, mapped by
+  `services/routines/routineRunWrite.ts`); Test Chat's `settleRoutineTurn` commits
   the same routine, clarification, and directive state its non-stream settlement
   (`routineTurn`) does. A turn whose skill step acted outside the
   conversation (`effects.skillsWithExternalEffects`, from the routine skill dispatcher's

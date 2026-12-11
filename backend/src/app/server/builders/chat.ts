@@ -131,7 +131,7 @@ import {
   SlackSkillDefinitionRepository,
 } from "../../../modules/slackSkills/public.js";
 import { NotifyExecutor, NOTIFY_SKILLS_ADAPTER } from "../../../modules/notify/notifyExecutor.js";
-import { createRoutineConsentTelemetry, type RoutineTriggerEmbeddingService } from "../../../modules/routines/public.js";
+import { createRoutineConsentTelemetry, createRoutineRunCloseTelemetry, type RoutineTriggerEmbeddingService } from "../../../modules/routines/public.js";
 import type { FacetExtractionJobStore } from "../../../modules/facets/contracts.js";
 import { ProductAnalyticsService } from "../../../shared/analytics/productAnalyticsService.js";
 import type { ErrorReporter } from "../../../shared/errors/errorReporter.js";
@@ -541,6 +541,7 @@ export const buildChatServices = (input: {
     toolImages.rows,
     input.workspaceEventDelivery,
     createRoutineValueSaves({ db: input.database.kysely, delivery: input.workspaceEventDelivery, metrics: input.metricsRegistry ?? null }),
+    createRoutineRunCloseTelemetry(input.metricsRegistry ?? null),
   );
   const actionHandlerRegistry = new ActionHandlerRegistry(
     input.composition.actionHandlerRegistrations.map((registration) => ({

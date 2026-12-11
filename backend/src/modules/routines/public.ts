@@ -100,3 +100,4 @@ export {
 export * from "./copilotPrimitiveRegistry.js";
 export type { RoutineConsentStore, RoutineConsentTurnFacts } from "./consent/consentTurnPort.js";
 export { createRoutineConsentTelemetry } from "./consent/consentTelemetry.js";
+export { createRoutineRunCloseTelemetry } from "./runCloseTelemetry.js";

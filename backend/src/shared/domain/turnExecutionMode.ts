@@ -26,8 +26,9 @@ export interface TurnExecutionCapabilities {
   /** Whether a human-owned turn generates the "a teammate is joining" line. */
   readonly humanOwnedWaitingMessage: "generate" | "skip";
   /**
-   * Records a customer turn keeps beyond its reply and trace: product analytics,
-   * the rolling conversation summary, and a caller-supplied audit event.
+   * Records a customer turn keeps beyond its reply and trace: product analytics (the
+   * routine run history among them), the rolling conversation summary, and a
+   * caller-supplied audit event.
    */
   readonly turnBookkeeping: "record" | "skip";
   /**

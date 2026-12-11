@@ -1090,6 +1090,23 @@ describeIfDatabase("EE usage limit service integration", () => {
     expect((await service.getAccountUsage(accountId)).monthlyConversations?.credits).toBe(0);
   });
 
+  it("reverseCreditGrant reports only the shortfall each refund adds, not the running total", async () => {
+    const { accountId, workspaceId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 0 });
+    const service = new EnterpriseUsageLimitService(database);
+    await service.addCredits({ accountId, conversations: 10, reference: "mostly-spent" });
+    for (let index = 0; index < 8; index += 1) {
+      await service.reserveAnswer({ accountId, workspaceId, surface: "agent_api", usage: "standalone_answer" });
+    }
+
+    await expect(service.reverseCreditGrant({ accountId, reference: "mostly-spent", share: 0.5 }))
+      .resolves.toEqual({ found: true, reversedConversations: 2, unrecoverableConversations: 3 });
+    await expect(service.reverseCreditGrant({ accountId, reference: "mostly-spent", share: 1 }))
+      .resolves.toEqual({ found: true, reversedConversations: 0, unrecoverableConversations: 5 });
+    await expect(service.reverseCreditGrant({ accountId, reference: "mostly-spent", share: 1 }))
+      .resolves.toEqual({ found: true, reversedConversations: 0, unrecoverableConversations: 0 });
+  });
+
   it("reverseCreditGrant counts the part of a grant that repaid grace debt as spent", async () => {
     const { accountId, workspaceId } = await seedAccountWorkspace();
     await assignProfile(accountId, { monthlyConversationLimit: 10 });

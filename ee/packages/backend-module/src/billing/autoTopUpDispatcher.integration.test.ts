@@ -278,6 +278,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
         markPaid: autoTopUpRepository.markPaid.bind(autoTopUpRepository),
         markFailed: autoTopUpRepository.markFailed.bind(autoTopUpRepository),
         disable: disableSpy,
+        getSettings: autoTopUpRepository.getSettings.bind(autoTopUpRepository),
       },
       noticeMail: { send: noticeMailSend },
       accountAdministrators: { list: vi.fn(async () => [{ email: "owner@example.com", displayName: "Owner" }]) },

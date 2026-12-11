@@ -5,7 +5,6 @@ import { PLAN_CATALOG } from "@radioso/plan-catalog";
 import {
   isAutoTopUpAvailable,
   isTopUpEligible,
-  isTopUpPrice,
   lookupKeyFor,
   planIdForProduct,
   statusFromStripe,
@@ -53,18 +52,6 @@ describe("planIdForProduct", () => {
 
   it("returns null when metadata names an id the catalog does not recognize", () => {
     expect(planIdForProduct({ metadata: { plan: "made-up-plan" } })).toBeNull();
-  });
-});
-
-describe("isTopUpPrice", () => {
-  it("is true for the catalog's top-up lookup key", () => {
-    expect(isTopUpPrice({ lookup_key: PLAN_CATALOG.topUp.stripeLookupKey })).toBe(true);
-  });
-
-  it("is false for any other lookup key", () => {
-    expect(isTopUpPrice({ lookup_key: "satellite_month" })).toBe(false);
-    expect(isTopUpPrice({ lookup_key: null })).toBe(false);
-    expect(isTopUpPrice({ lookup_key: undefined })).toBe(false);
   });
 });
 

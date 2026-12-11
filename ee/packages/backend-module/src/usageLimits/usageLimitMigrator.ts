@@ -1,6 +1,7 @@
 import { PLAN_CATALOG } from "@radioso/plan-catalog";
 
 import type { ApplicationDatabaseMigrator } from "../radiosoModuleTypes.js";
+import { TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
 import { SUPERSEDED_PROFILE_COLUMNS, SUPERSEDED_PROFILE_SEEDS, profileSeedFromPlan, seedValueForColumn } from "./planCatalogSeed.js";
 
 // NOTE: the durable usage-event ledger (usage_events / embedding_usage_items /
@@ -195,12 +196,15 @@ export const usageLimitMigrator: ApplicationDatabaseMigrator = {
       )
     `);
 
-    // How much of a grant a refund or dispute took back. Only the unspent part of a grant is ever
-    // reversed, so this never exceeds the grant itself.
+    // A refunded or disputed grant: how much of it the payment has had back (`refunded_tenths`),
+    // and how much of that was still unspent and so taken back (`reversed_tenths`). Neither can
+    // exceed the grant, and only a returned part is ever reversed.
     await database.query(`
       ALTER TABLE ee_usage_limit_credit_grants
+      ADD COLUMN IF NOT EXISTS refunded_tenths INTEGER NOT NULL DEFAULT 0
+        CHECK (refunded_tenths >= 0 AND refunded_tenths <= conversations * ${TENTHS_PER_CONVERSATION}),
       ADD COLUMN IF NOT EXISTS reversed_tenths INTEGER NOT NULL DEFAULT 0
-        CHECK (reversed_tenths >= 0 AND reversed_tenths <= conversations * 10)
+        CHECK (reversed_tenths >= 0 AND reversed_tenths <= refunded_tenths)
     `);
 
     await database.query(`

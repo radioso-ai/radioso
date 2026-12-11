@@ -59,6 +59,23 @@ export interface StripeCheckoutSessionEventData {
   interval: BillingInterval | null;
   currentPeriodEnd: number | null;
   paymentStatus: StripeCheckoutPaymentStatus;
+  /** The session's own metadata, as Radioso set it when creating the session. */
+  metadata: Record<string, string>;
+  /** The charge a one-off payment session settled through, read when the event arrives; null for
+   *  a subscription session, an unpaid one, or a session read only to name a refunded purchase. */
+  payment: StripeChargeAmounts | null;
+}
+
+/** What a charge took, and what it has had back. Amounts are in the currency's smallest unit,
+ *  like every Stripe amount. */
+export interface StripeChargeAmounts {
+  id: string;
+  amount: number;
+  /** Everything refunded on this charge so far, across every refund. */
+  amountRefunded: number;
+  /** Everything disputes have withdrawn from this charge and not returned: open and lost
+   *  disputes count, an inquiry (which withdraws nothing) and a won dispute do not. */
+  amountDisputed: number;
 }
 
 /** What a charge paid for, resolved through its payment intent. */
@@ -66,20 +83,13 @@ export type StripeChargePurchase =
   | { kind: "checkout_session"; session: StripeCheckoutSessionEventData }
   | { kind: "invoice"; invoice: StripeInvoiceEventData };
 
-export interface StripeChargeEventData {
-  id: string;
-  /** In the currency's smallest unit, like every Stripe amount. */
-  amount: number;
-  /** Everything refunded on this charge so far, across every refund. */
-  amountRefunded: number;
+export interface StripeChargeEventData extends StripeChargeAmounts {
   /** Null when the payment intent leads to neither a checkout session nor an invoice. */
   purchase: StripeChargePurchase | null;
 }
 
 export interface StripeDisputeEventData {
   id: string;
-  /** The disputed amount, in the charge currency's smallest unit. */
-  amount: number;
   charge: StripeChargeEventData;
 }
 
@@ -162,7 +172,7 @@ export const STRIPE_WEBHOOK_EVENT_TYPES = [
   "invoice.paid",
   "invoice.payment_failed",
   "charge.refunded",
-  "charge.dispute.created",
+  "charge.dispute.funds_withdrawn",
 ] as const;
 
 export type StripeHandledWebhookEventType = (typeof STRIPE_WEBHOOK_EVENT_TYPES)[number];
@@ -172,7 +182,7 @@ export type StripeWebhookEvent =
   | { id: string; type: "checkout.session.async_payment_succeeded"; session: StripeCheckoutSessionEventData }
   | { id: string; type: "checkout.session.async_payment_failed"; session: StripeCheckoutSessionEventData }
   | { id: string; type: "charge.refunded"; charge: StripeChargeEventData }
-  | { id: string; type: "charge.dispute.created"; dispute: StripeDisputeEventData }
+  | { id: string; type: "charge.dispute.funds_withdrawn"; dispute: StripeDisputeEventData }
   | { id: string; type: "customer.subscription.updated"; subscription: StripeSubscriptionEventData }
   | { id: string; type: "customer.subscription.deleted"; subscription: StripeSubscriptionEventData }
   | { id: string; type: "invoice.paid"; invoice: StripeInvoiceEventData }

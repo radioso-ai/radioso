@@ -15,11 +15,6 @@ interface StripeProductMetadataSource {
   metadata: Record<string, string> | null | undefined;
 }
 
-/** The subset of a Stripe price this module reads: its lookup key. */
-interface StripePriceLookupKeySource {
-  lookup_key: string | null | undefined;
-}
-
 /** Looks up the Stripe price lookup key for a self-serve plan + billing interval. `null` when the
  *  plan has no Stripe pricing (the free plan, or an unknown plan id). */
 export const lookupKeyFor = (planId: string, interval: BillingInterval): string | null => {
@@ -43,11 +38,6 @@ export const planIdForProduct = (
   const plan = PLAN_CATALOG.plans.find((entry) => entry.id === candidate && entry.stripe !== null);
   return plan ? plan.id : null;
 };
-
-/** True when a price is the conversation top-up pack, identified by lookup key alone (never by
- *  Stripe price id). */
-export const isTopUpPrice = (price: StripePriceLookupKeySource): boolean =>
-  price.lookup_key === PLAN_CATALOG.topUp.stripeLookupKey;
 
 /**
  * Whether an account on this plan id may buy the prepaid top-up pack (CFO-approved 2026-09-15):

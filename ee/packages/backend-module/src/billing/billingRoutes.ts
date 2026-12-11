@@ -13,6 +13,7 @@ import type { BillingCustomerRepository, BillingCustomerRow } from "./billingCus
 import { PostgresBillingCustomerRepository } from "./billingCustomerRepository.js";
 import type { AutoTopUpRepository, AutoTopUpSettingsRow } from "./autoTopUpRepository.js";
 import { PostgresAutoTopUpRepository } from "./autoTopUpRepository.js";
+import { TOP_UP_CHECKOUT_KIND } from "./packPayments.js";
 import { isAutoTopUpAvailable, isTopUpEligible, lookupKeyFor, upgradePlanIdFor } from "./planPricing.js";
 import { handleBillingWebhookEvent } from "./billingWebhookHandler.js";
 import { StripeSignatureVerificationError, type StripeGateway } from "./stripeGateway.js";
@@ -287,7 +288,7 @@ export const createBillingRoutes = (
           lineItems: [{ price: priceRef.id, quantity: 1 }],
           // A pack takes no promotion code: a 100 % code would otherwise buy conversations for nothing.
           allowPromotionCodes: false,
-          paymentMetadata: { accountId, kind: "topup" },
+          paymentMetadata: { accountId, kind: TOP_UP_CHECKOUT_KIND },
           successUrl: buildReturnUrl(appBaseUrl, body.returnPath, "success"),
           cancelUrl: buildReturnUrl(appBaseUrl, body.returnPath, "canceled"),
         });

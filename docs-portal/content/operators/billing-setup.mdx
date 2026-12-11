@@ -164,9 +164,9 @@ https://<your-app-base-url>/api/v1/ee/billing/webhook
 - `invoice.paid`
 - `invoice.payment_failed`
 - `charge.refunded`
-- `charge.dispute.created`
+- `charge.dispute.funds_withdrawn`
 
-When Radioso starts acting on an event your endpoint isn't subscribed to yet, run the sync again with the same `--webhook-url`. It adds the missing events to the existing endpoint and keeps its signing secret, so `STRIPE_WEBHOOK_SECRET` stays as it is.
+Before you deploy a Radioso release that acts on an event your endpoint isn't subscribed to yet, run the sync again with the same `--webhook-url`. It adds the missing events to the existing endpoint and keeps its signing secret, so `STRIPE_WEBHOOK_SECRET` stays as it is. Subscribing first is safe: the release still running acknowledges an event it doesn't act on as `ignored`. Subscribing after the deploy leaves a gap in which Stripe never sends the new events, so a delayed payment that settles in that gap never grants its pack.
 
 It pins the endpoint to the Stripe API version Radioso's Stripe library reads (the dry run prints it when it plans the endpoint), so event payloads arrive in the shape Radioso parses. Stripe can't change an existing endpoint's API version. When an endpoint registered by hand uses a different, specific version, the sync warns; delete that endpoint in the Dashboard, run the sync with `--webhook-url` to create it again, and store the new signing secret. When an endpoint has no version pinned, it follows the account's default API version, which may already be current; the sync notices this instead of warning, and points you at Dashboard > Developers > Webhooks to check the default rather than telling you to delete anything.
 
@@ -182,9 +182,15 @@ A top-up pack adds its conversations once the money is in. A card payment settle
 
 Pack checkouts don't take promotion codes; subscription checkouts do. A pack checkout that completes with nothing to pay is never granted, and the webhook logs it as a `free_pack_refused` warning.
 
-Refunding a pack's payment in Stripe, or a customer disputing it, takes back the part of the pack that's still unspent. A full refund takes back everything left of that pack. A partial refund takes back the same share of the pack as the share of the price refunded, so refunding half of a 300-conversation pack takes back up to 150 conversations. A dispute counts its disputed amount on top of anything already refunded. Packs are spent oldest first, so a newer pack keeps its conversations until the older ones run out. Conversations already spent stay spent, and Radioso never takes the balance below zero. The same rules cover a pack bought through auto top-up.
+Refunding a pack's payment in Stripe, or a customer disputing it, takes back the part of the pack that's still unspent. A full refund takes back everything left of that pack. A partial refund takes back the same share of the pack as the share of the price refunded, so refunding half of a 300-conversation pack takes back up to 150 conversations. Packs are spent oldest first, so a newer pack keeps its conversations until the older ones run out. Conversations already spent stay spent, and Radioso never takes the balance below zero. The same rules cover a pack bought through auto top-up.
 
-Each reversal is written to the audit log as `billing.pack_reversed` with the conversations taken back (`reversedConversations`) and the refunded conversations that were already spent (`unrecoverableConversations`). The event's status is `failure` whenever `unrecoverableConversations` is above zero, so you can find the accounts to follow up with. A refund on a pack Radioso holds no grant for is logged as `billing.pack_reversal_unmatched`, also with status `failure`.
+A dispute counts once Stripe withdraws its funds (`charge.dispute.funds_withdrawn`), and its amount adds to anything already refunded. An inquiry withdraws no funds, so it takes nothing back, and neither does a dispute you've already won. A pack dispute also turns auto top-up off for the account, so the next sweep doesn't charge the card that disputed: the settings read `disabledReason: "payment_disputed"`, and the change is audited as `billing.auto_top_up_disabled`.
+
+Stripe can deliver a refund before the event that grants its pack. The refund then finds no pack to reverse, and the grant reverses it instead: it reads how much of the payment has come back so far and takes back that share as it adds the pack.
+
+Each reversal is written to the audit log as `billing.pack_reversed` with the conversations it took back (`reversedConversations`) and the conversations its refund or dispute paid for that were already spent (`unrecoverableConversations`). Both counts belong to that one refund or dispute, so adding up a pack's entries gives its totals. The event's status is `failure` whenever `unrecoverableConversations` is above zero, so you can find the accounts to follow up with.
+
+Two more audit events, both with status `failure`, flag money Radioso couldn't match to a pack. `billing.pack_grant_unmatched` is a paid one-off checkout that names no pack or no account, so nothing was granted. `billing.pack_reversal_unmatched` is a refund or dispute on such a payment, or on a pack Radioso holds no grant for yet; its `reason` is `no_account`, `unrecognised_checkout`, or `no_grant`. A `no_grant` entry followed by a `billing.pack_reversed` entry for the same `chargeId` is a refund that arrived early and was settled at grant time.
 
 ## Auto top-up
 

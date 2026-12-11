@@ -90,7 +90,9 @@ interface EeUsageLimitCreditGrantsTable {
   account_id: string;
   reference: string;
   conversations: number;
-  /** Tenths of a conversation taken back after the grant's payment was refunded or disputed. */
+  /** Tenths of the grant its payment has had back through refunds and disputes, as accounted so far. */
+  refunded_tenths: Generated<number>;
+  /** Tenths of the grant actually taken back: the refunded part that was still unspent. */
   reversed_tenths: Generated<number>;
   created_at: Generated<Date>;
 }
@@ -186,7 +188,7 @@ interface EeBillingAutoTopUpSettingsTable {
   account_id: string;
   enabled: Generated<boolean>;
   max_packs_per_month: number;
-  disabled_reason: "payment_failed" | null;
+  disabled_reason: "payment_failed" | "payment_disputed" | null;
   disabled_at: Date | null;
   updated_by_user_id: string | null;
   updated_at: Generated<Date>;

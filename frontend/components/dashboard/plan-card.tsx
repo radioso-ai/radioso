@@ -294,9 +294,12 @@ export function PlanCard({ monthlyConversations }: { monthlyConversations: Month
               </Select>{' '}
               times a month.
             </p>
-            {billing.autoTopUp.disabledReason === 'payment_failed' && billing.autoTopUp.disabledAt ? (
+            {billing.autoTopUp.disabledReason && billing.autoTopUp.disabledAt ? (
               <p className="text-sm text-muted-foreground">
-                Turned off after a payment failed on {formatResetDate(billing.autoTopUp.disabledAt)}.
+                {billing.autoTopUp.disabledReason === 'payment_disputed'
+                  ? 'Turned off after a payment was disputed on'
+                  : 'Turned off after a payment failed on'}{' '}
+                {formatResetDate(billing.autoTopUp.disabledAt)}.
               </p>
             ) : null}
           </div>

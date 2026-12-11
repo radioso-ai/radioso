@@ -27,6 +27,8 @@ const packSessionObject = (paymentStatus: string): Record<string, unknown> => ({
   customer: "cus_1",
   client_reference_id: "acct_1",
   subscription: null,
+  payment_intent: null,
+  metadata: { accountId: "acct_1", kind: "topup" },
   line_items: { data: [{ price: { id: "price_topup", lookup_key: "radioso_topup", product: "prod_topup", recurring: null } }] },
 });
 
@@ -133,25 +135,59 @@ describe("StripeSdkGateway", () => {
     });
   });
 
-  it("reads the disputed charge behind a dispute and keeps the disputed amount", async () => {
+  it("reads a pack checkout's kind and what its charge has had back so far", async () => {
+    const { gateway, client } = createGateway();
+    vi.spyOn(client.checkout.sessions, "retrieve").mockResolvedValue({ ...packSessionObject("paid"), payment_intent: "pi_pack" } as never);
+    const paymentIntent = vi.spyOn(client.paymentIntents, "retrieve").mockResolvedValue({
+      id: "pi_pack",
+      latest_charge: { id: "ch_pack", object: "charge", amount: 5_000, amount_refunded: 1_000, disputed: false },
+    } as never);
+
+    const event = await gateway.constructWebhookEvent(
+      ...signedEvent({ id: "evt_paid", type: "checkout.session.completed", object: packSessionObject("paid") }),
+    );
+
+    expect(paymentIntent).toHaveBeenCalledWith("pi_pack", { expand: ["latest_charge"] });
+    expect(event).toMatchObject({
+      session: {
+        metadata: { kind: "topup" },
+        payment: { id: "ch_pack", amount: 5_000, amountRefunded: 1_000, amountDisputed: 0 },
+      },
+    });
+  });
+
+  it("counts only disputes that withdrew funds, never an inquiry or a won dispute", async () => {
     const { gateway, client } = createGateway();
     const retrieve = vi.spyOn(client.charges, "retrieve").mockResolvedValue({
       id: "ch_3",
       object: "charge",
       amount: 5_000,
       amount_refunded: 0,
+      disputed: true,
       payment_intent: null,
+    } as never);
+    const disputes = vi.spyOn(client.disputes, "list").mockResolvedValue({
+      data: [
+        { id: "dp_1", amount: 3_000, status: "needs_response" },
+        { id: "dp_2", amount: 1_000, status: "warning_needs_response" },
+        { id: "dp_3", amount: 700, status: "won" },
+      ],
     } as never);
 
     const event = await gateway.constructWebhookEvent(
-      ...signedEvent({ id: "evt_dispute", type: "charge.dispute.created", object: { id: "dp_1", object: "dispute", amount: 5_000, charge: "ch_3" } }),
+      ...signedEvent({
+        id: "evt_dispute",
+        type: "charge.dispute.funds_withdrawn",
+        object: { id: "dp_1", object: "dispute", amount: 3_000, charge: "ch_3", status: "needs_response" },
+      }),
     );
 
     expect(retrieve).toHaveBeenCalledWith("ch_3");
+    expect(disputes).toHaveBeenCalledWith(expect.objectContaining({ charge: "ch_3" }));
     expect(event).toEqual({
       id: "evt_dispute",
-      type: "charge.dispute.created",
-      dispute: { id: "dp_1", amount: 5_000, charge: { id: "ch_3", amount: 5_000, amountRefunded: 0, purchase: null } },
+      type: "charge.dispute.funds_withdrawn",
+      dispute: { id: "dp_1", charge: { id: "ch_3", amount: 5_000, amountRefunded: 0, amountDisputed: 3_000, purchase: null } },
     });
   });
 });

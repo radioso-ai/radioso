@@ -4,16 +4,20 @@ import { sql } from "kysely";
 
 import type { EeDb } from "../db/eeSchema.js";
 
+/** Why the webhook turned auto top-up off: a declined charge, or a disputed pack payment (the
+ *  next pack would charge the same card). */
+export type AutoTopUpDisabledReason = "payment_failed" | "payment_disputed";
+
 /**
  * The account-level opt-in: whether auto top-up is on, and the monthly pack cap the account
  * chose (1..catalog limit). `disabledReason`/`disabledAt` are set only by the webhook, when a
- * charge fails -- never by an operator turning it off themselves.
+ * charge fails or a pack payment is disputed -- never by an operator turning it off themselves.
  */
 export interface AutoTopUpSettingsRow {
   accountId: string;
   enabled: boolean;
   maxPacksPerMonth: number;
-  disabledReason: "payment_failed" | null;
+  disabledReason: AutoTopUpDisabledReason | null;
   disabledAt: Date | null;
   updatedByUserId: string | null;
   updatedAt: Date;
@@ -28,7 +32,7 @@ export interface AutoTopUpSettingsPatch {
   accountId: string;
   enabled?: boolean;
   maxPacksPerMonth?: number;
-  disabledReason?: "payment_failed" | null;
+  disabledReason?: AutoTopUpDisabledReason | null;
   disabledAt?: Date | null;
   updatedByUserId?: string | null;
 }
@@ -119,7 +123,7 @@ export interface AutoTopUpRepository {
   }): Promise<Array<{ id: string; accountId: string; stripeInvoiceId: string | null }>>;
   /** Called only from the webhook, on a failed charge. Never called for an operator's own
    *  opt-out. */
-  disable(input: { accountId: string; reason: "payment_failed" }): Promise<void>;
+  disable(input: { accountId: string; reason: AutoTopUpDisabledReason }): Promise<void>;
 }
 
 interface ClaimPendingInput {
@@ -142,7 +146,7 @@ const mapSettingsRow = (row: {
   accountId: row.account_id,
   enabled: row.enabled,
   maxPacksPerMonth: row.max_packs_per_month,
-  disabledReason: row.disabled_reason as "payment_failed" | null,
+  disabledReason: row.disabled_reason as AutoTopUpDisabledReason | null,
   disabledAt: row.disabled_at,
   updatedByUserId: row.updated_by_user_id,
   updatedAt: row.updated_at,
@@ -419,7 +423,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
     }));
   }
 
-  async disable(input: { accountId: string; reason: "payment_failed" }): Promise<void> {
+  async disable(input: { accountId: string; reason: AutoTopUpDisabledReason }): Promise<void> {
     await this.db
       .updateTable("ee_billing_auto_top_up_settings")
       .set({

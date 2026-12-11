@@ -745,6 +745,8 @@ describe("POST /api/v1/ee/billing/webhook", () => {
         interval: "month",
         currentPeriodEnd: null,
         paymentStatus: "paid",
+        metadata: {},
+        payment: null,
       },
     };
     const gateway = createFakeGateway({
@@ -777,6 +779,8 @@ describe("POST /api/v1/ee/billing/webhook", () => {
         interval: "month",
         currentPeriodEnd: null,
         paymentStatus: "paid",
+        metadata: {},
+        payment: null,
       },
     };
     const gateway = createFakeGateway({

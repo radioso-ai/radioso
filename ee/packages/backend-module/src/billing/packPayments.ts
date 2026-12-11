@@ -1,17 +1,20 @@
 /**
  * The payment rules every prepaid pack shares, whatever it grants: when a checkout has settled
  * enough to grant the pack, which grant a later refund or dispute points back to, and how much of
- * that grant the refund takes back. Pure: knows Radioso's pack rules and the narrow Stripe shapes
- * from `stripeGateway.ts`, never the SDK, the database, or the ledger that holds the grant.
+ * that grant the money returned takes back. Pure: knows Radioso's pack rules and the narrow Stripe
+ * shapes from `stripeGateway.ts`, never the SDK, the database, or the ledger that holds the grant.
+ * A new pack kind adds its own matcher, grant, and reversal; the decisions here apply unchanged.
  */
-import { isTopUpPrice } from "./planPricing.js";
 import type {
-  StripeChargeEventData,
+  StripeChargeAmounts,
   StripeChargePurchase,
   StripeCheckoutPaymentStatus,
   StripeCheckoutSessionEventData,
-  StripeDisputeEventData,
 } from "./stripeGateway.js";
+
+/** The `kind` a top-up pack checkout carries in its session metadata, set when the session is
+ *  created. It names the pack for good, while the price's lookup key moves with each price change. */
+export const TOP_UP_CHECKOUT_KIND = "topup";
 
 type PackGrantDecision = { grant: true } | { grant: false; reason: "unpaid" | "no_payment_required" };
 
@@ -23,9 +26,9 @@ type PackGrantDecision = { grant: true } | { grant: false; reason: "unpaid" | "n
 export const packGrantDecision = (status: StripeCheckoutPaymentStatus): PackGrantDecision =>
   status === "paid" ? { grant: true } : { grant: false, reason: status };
 
-/** Whether a checkout session sold a pack: a one-off payment for the pack's price. */
+/** Whether a checkout session sold a top-up pack: a one-off payment Radioso created as one. */
 export const isPackCheckout = (session: StripeCheckoutSessionEventData): boolean =>
-  session.mode === "payment" && isTopUpPrice({ lookup_key: session.priceLookupKey });
+  session.mode === "payment" && session.metadata.kind === TOP_UP_CHECKOUT_KIND;
 
 /**
  * One grant per checkout session, whichever event settles it -- `completed` for a card,
@@ -37,33 +40,44 @@ export const checkoutPackReference = (sessionId: string): string => `checkout_se
 /** One grant per auto-top-up invoice, shared by the sweep's own charge call and `invoice.paid`. */
 export const autoTopUpPackReference = (invoiceId: string): string => `auto_top_up:${invoiceId}`;
 
-interface PackGrantRef {
-  accountId: string;
-  reference: string;
-}
+/**
+ * What a charge's purchase comes to. `unresolved` is a payment that can only have been a pack --
+ * every one-off checkout and every `auto_top_up` invoice Radioso creates is one -- but that names
+ * no pack or no account, so staff must look at it by hand.
+ */
+type PackPurchaseMatch =
+  | { kind: "pack"; accountId: string; reference: string }
+  | { kind: "unresolved"; accountId: string | null; reason: "no_account" | "unrecognised_checkout" }
+  | { kind: "not_a_pack" };
 
-/** The pack grant a charge paid for, or null when it paid for anything else (a subscription invoice, another product). */
-export const packGrantForPurchase = (purchase: StripeChargePurchase | null): PackGrantRef | null => {
+export const packGrantForPurchase = (purchase: StripeChargePurchase | null): PackPurchaseMatch => {
   if (purchase?.kind === "checkout_session") {
     const { session } = purchase;
-    return session.clientReferenceId && isPackCheckout(session)
-      ? { accountId: session.clientReferenceId, reference: checkoutPackReference(session.id) }
-      : null;
+    if (session.mode !== "payment") {
+      return { kind: "not_a_pack" };
+    }
+    if (!isPackCheckout(session)) {
+      return { kind: "unresolved", accountId: session.clientReferenceId, reason: "unrecognised_checkout" };
+    }
+    return session.clientReferenceId
+      ? { kind: "pack", accountId: session.clientReferenceId, reference: checkoutPackReference(session.id) }
+      : { kind: "unresolved", accountId: null, reason: "no_account" };
   }
   if (purchase?.kind === "invoice") {
     const { id, metadata } = purchase.invoice;
-    return metadata.radioso_kind === "auto_top_up" && metadata.account_id
-      ? { accountId: metadata.account_id, reference: autoTopUpPackReference(id) }
-      : null;
+    if (metadata.radioso_kind !== "auto_top_up") {
+      return { kind: "not_a_pack" };
+    }
+    return metadata.account_id
+      ? { kind: "pack", accountId: metadata.account_id, reference: autoTopUpPackReference(id) }
+      : { kind: "unresolved", accountId: null, reason: "no_account" };
   }
-  return null;
+  return { kind: "not_a_pack" };
 };
 
-const shareOf = (returned: number, paid: number): number => (paid > 0 ? Math.min(1, Math.max(0, returned / paid)) : 0);
-
-/** How much of the price a refund has given back so far; Stripe's `amount_refunded` is already cumulative. */
-export const refundedShare = (charge: StripeChargeEventData): number => shareOf(charge.amountRefunded, charge.amount);
-
-/** A dispute pulls its amount back on top of whatever was already refunded on the same charge. */
-export const disputedShare = (dispute: StripeDisputeEventData): number =>
-  shareOf(dispute.charge.amountRefunded + dispute.amount, dispute.charge.amount);
+/**
+ * How much of the price the customer has had back so far, from 0 to 1: every refund (Stripe's
+ * `amount_refunded` is already cumulative) plus whatever open or lost disputes withdrew.
+ */
+export const returnedShare = (charge: StripeChargeAmounts): number =>
+  charge.amount > 0 ? Math.min(1, Math.max(0, (charge.amountRefunded + charge.amountDisputed) / charge.amount)) : 0;

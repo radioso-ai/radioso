@@ -10,7 +10,7 @@ import type {
   BillingCustomerRow,
   ProcessedEventClaim,
 } from "./billingCustomerRepository.js";
-import type { AutoTopUpRepository } from "./autoTopUpRepository.js";
+import type { AutoTopUpRepository, AutoTopUpSettingsRow } from "./autoTopUpRepository.js";
 import type { CreditGrantReversal } from "../usageLimits/creditLedger.js";
 import { handleBillingWebhookEvent, type BillingWebhookHandlerDeps } from "./billingWebhookHandler.js";
 import {
@@ -90,6 +90,7 @@ const createDeps = (overrides: Partial<BillingWebhookHandlerDeps> = {}): {
   markPaid: ReturnType<typeof vi.fn>;
   markFailed: ReturnType<typeof vi.fn>;
   disableAutoTopUp: ReturnType<typeof vi.fn>;
+  getAutoTopUpSettings: ReturnType<typeof vi.fn>;
   voidInvoice: ReturnType<typeof vi.fn>;
   noticeMailSend: ReturnType<typeof vi.fn>;
   accountAdministratorsList: ReturnType<typeof vi.fn>;
@@ -111,6 +112,7 @@ const createDeps = (overrides: Partial<BillingWebhookHandlerDeps> = {}): {
   const markPaid = vi.fn(async () => undefined);
   const markFailed = vi.fn(async () => true);
   const disableAutoTopUp = vi.fn(async () => undefined);
+  const getAutoTopUpSettings = vi.fn(async (): Promise<Pick<AutoTopUpSettingsRow, "enabled"> | null> => null);
   const voidInvoice = vi.fn(async () => undefined);
   const noticeMailSend = vi.fn(async () => ({ dispatched: true }));
   const accountAdministratorsList = vi.fn(async () => [{ email: "owner@example.com", displayName: "Owner" }]);
@@ -121,7 +123,13 @@ const createDeps = (overrides: Partial<BillingWebhookHandlerDeps> = {}): {
     repository,
     usage: { assignProfile, addCredits, reverseCreditGrant },
     gateway: { getProduct, voidInvoice },
-    autoTopUps: { findById: findAutoTopUpById, markPaid, markFailed, disable: disableAutoTopUp },
+    autoTopUps: {
+      findById: findAutoTopUpById,
+      markPaid,
+      markFailed,
+      disable: disableAutoTopUp,
+      getSettings: getAutoTopUpSettings as unknown as AutoTopUpRepository["getSettings"],
+    },
     noticeMail: { send: noticeMailSend },
     accountAdministrators: { list: accountAdministratorsList },
     audit: { record: auditRecord },
@@ -141,6 +149,7 @@ const createDeps = (overrides: Partial<BillingWebhookHandlerDeps> = {}): {
     markPaid,
     markFailed,
     disableAutoTopUp,
+    getAutoTopUpSettings,
     voidInvoice,
     noticeMailSend,
     accountAdministratorsList,
@@ -166,6 +175,8 @@ const packSession = (
   interval: null,
   currentPeriodEnd: null,
   paymentStatus: "paid",
+  metadata: { kind: "topup" },
+  payment: null,
   ...overrides,
 });
 
@@ -174,6 +185,7 @@ const packCharge = (accountId: string, overrides: Partial<StripeChargeEventData>
   id: "ch_pack",
   amount: 5_000,
   amountRefunded: 5_000,
+  amountDisputed: 0,
   purchase: { kind: "checkout_session", session: packSession({ clientReferenceId: accountId }) },
   ...overrides,
 });
@@ -218,6 +230,8 @@ describe("handleBillingWebhookEvent", () => {
         interval: "month",
         currentPeriodEnd: 1_700_000_000,
         paymentStatus: "paid",
+        metadata: {},
+        payment: null,
       },
     };
 
@@ -257,6 +271,8 @@ describe("handleBillingWebhookEvent", () => {
         interval: null,
         currentPeriodEnd: null,
         paymentStatus: "paid",
+        metadata: { kind: "topup" },
+        payment: null,
       },
     };
 
@@ -508,6 +524,8 @@ describe("handleBillingWebhookEvent", () => {
         interval: "month",
         currentPeriodEnd: null,
         paymentStatus: "paid",
+        metadata: {},
+        payment: null,
       },
     };
 
@@ -556,6 +574,8 @@ describe("handleBillingWebhookEvent", () => {
         interval: null,
         currentPeriodEnd: null,
         paymentStatus: "paid",
+        metadata: { kind: "topup" },
+        payment: null,
       },
     };
 
@@ -601,6 +621,8 @@ describe("handleBillingWebhookEvent", () => {
           interval: null,
           currentPeriodEnd: null,
           paymentStatus: "paid",
+          metadata: {},
+          payment: null,
         },
       },
       "customer.subscription.updated": { id: "evt_sub_2", type: "customer.subscription.updated", subscription },
@@ -622,10 +644,10 @@ describe("handleBillingWebhookEvent", () => {
         session: packSession({ clientReferenceId: null }),
       },
       "charge.refunded": { id: "evt_sub_8", type: "charge.refunded", charge: packCharge(accountId) },
-      "charge.dispute.created": {
+      "charge.dispute.funds_withdrawn": {
         id: "evt_sub_9",
-        type: "charge.dispute.created",
-        dispute: { id: "dp_1", amount: 5_000, charge: packCharge(accountId, { amountRefunded: 0 }) },
+        type: "charge.dispute.funds_withdrawn",
+        dispute: { id: "dp_1", charge: packCharge(accountId, { amountRefunded: 0, amountDisputed: 5_000 }) },
       },
     };
 
@@ -837,20 +859,170 @@ describe("handleBillingWebhookEvent", () => {
       expect(auditRecord).not.toHaveBeenCalled();
     });
 
-    it("charge.dispute.created reverses the disputed amount on top of what was already refunded", async () => {
-      const { deps, reverseCreditGrant } = createDeps();
+    it("charge.dispute.funds_withdrawn reverses the withdrawn share and turns auto top-up off", async () => {
+      const { deps, reverseCreditGrant, getAutoTopUpSettings, disableAutoTopUp, auditRecord } = createDeps();
+      getAutoTopUpSettings.mockResolvedValueOnce({ enabled: true });
 
       const result = await handleBillingWebhookEvent(
         {
           id: "evt_dispute",
-          type: "charge.dispute.created",
-          dispute: { id: "dp_1", amount: 2_500, charge: packCharge(accountId, { amountRefunded: 1_250 }) },
+          type: "charge.dispute.funds_withdrawn",
+          dispute: { id: "dp_1", charge: packCharge(accountId, { amountRefunded: 1_250, amountDisputed: 2_500 }) },
         },
         deps,
       );
 
       expect(result.outcome).toBe("pack_reversed");
       expect(reverseCreditGrant).toHaveBeenCalledWith({ accountId, reference: "checkout_session:cs_pack", share: 0.75 });
+      // The card that just disputed a pack must not be charged for the next one.
+      expect(disableAutoTopUp).toHaveBeenCalledWith({ accountId, reason: "payment_disputed" });
+      expect(auditRecord).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId,
+          eventType: "billing.auto_top_up_disabled",
+          metadata: expect.objectContaining({ eventId: "evt_dispute", reason: "payment_disputed" }),
+        }),
+      );
+    });
+
+    it("a pack dispute leaves auto top-up alone when it was already off, and a refund never touches it", async () => {
+      const { deps, getAutoTopUpSettings, disableAutoTopUp, auditRecord } = createDeps();
+      getAutoTopUpSettings.mockResolvedValue({ enabled: false });
+
+      await handleBillingWebhookEvent(
+        {
+          id: "evt_dispute_off",
+          type: "charge.dispute.funds_withdrawn",
+          dispute: { id: "dp_2", charge: packCharge(accountId, { amountRefunded: 0, amountDisputed: 5_000 }) },
+        },
+        deps,
+      );
+      getAutoTopUpSettings.mockResolvedValue({ enabled: true });
+      await handleBillingWebhookEvent({ id: "evt_refund_on", type: "charge.refunded", charge: packCharge(accountId) }, deps);
+
+      expect(disableAutoTopUp).not.toHaveBeenCalled();
+      expect(auditRecord).not.toHaveBeenCalledWith(expect.objectContaining({ eventType: "billing.auto_top_up_disabled" }));
+    });
+
+    it("recognises a pack by its checkout's own kind, even after the pack price's lookup key moved", async () => {
+      const { deps, addCredits, reverseCreditGrant } = createDeps();
+      const movedKey = packSession({ clientReferenceId: accountId, priceLookupKey: "radioso_topup_next" });
+
+      const granted = await handleBillingWebhookEvent(
+        { id: "evt_moved_grant", type: "checkout.session.async_payment_succeeded", session: movedKey },
+        deps,
+      );
+      const refunded = await handleBillingWebhookEvent(
+        { id: "evt_moved_refund", type: "charge.refunded", charge: packCharge(accountId, { purchase: { kind: "checkout_session", session: movedKey } }) },
+        deps,
+      );
+
+      expect(granted.outcome).toBe("credits_granted");
+      expect(addCredits).toHaveBeenCalledWith(expect.objectContaining({ reference: "checkout_session:cs_pack" }));
+      expect(refunded.outcome).toBe("pack_reversed");
+      expect(reverseCreditGrant).toHaveBeenCalledWith({ accountId, reference: "checkout_session:cs_pack", share: 1 });
+    });
+
+    it("a paid one-off checkout that matches no pack is audited for staff, not just logged", async () => {
+      const { deps, addCredits, auditRecord } = createDeps();
+
+      const result = await handleBillingWebhookEvent(
+        { id: "evt_unknown_one_off", type: "checkout.session.completed", session: packSession({ clientReferenceId: accountId, metadata: {} }) },
+        deps,
+      );
+
+      expect(result.outcome).toBe("unmapped_price");
+      expect(addCredits).not.toHaveBeenCalled();
+      expect(auditRecord).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId,
+          eventType: "billing.pack_grant_unmatched",
+          eventStatus: "failure",
+          metadata: expect.objectContaining({ eventId: "evt_unknown_one_off", checkoutSessionId: "cs_pack" }),
+        }),
+      );
+    });
+
+    it("a refund on a payment that looks like a pack but resolves to none is audited for staff", async () => {
+      const { deps, reverseCreditGrant, auditRecord, logger } = createDeps();
+      const unknownOneOff = packCharge(accountId, {
+        purchase: { kind: "checkout_session", session: packSession({ clientReferenceId: accountId, metadata: {} }) },
+      });
+      const autoTopUpWithoutAccount = packCharge(accountId, {
+        purchase: {
+          kind: "invoice",
+          invoice: { id: "in_orphan", customerId: "cus_1", metadata: { radioso_kind: "auto_top_up" }, hostedInvoiceUrl: null },
+        },
+      });
+
+      const first = await handleBillingWebhookEvent({ id: "evt_unknown_refund", type: "charge.refunded", charge: unknownOneOff }, deps);
+      const second = await handleBillingWebhookEvent({ id: "evt_orphan_refund", type: "charge.refunded", charge: autoTopUpWithoutAccount }, deps);
+
+      expect([first.outcome, second.outcome]).toEqual(["pack_reversal_unmatched", "pack_reversal_unmatched"]);
+      expect(reverseCreditGrant).not.toHaveBeenCalled();
+      expect(auditRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ accountId, eventType: "billing.pack_reversal_unmatched", eventStatus: "failure" }),
+      );
+      expect(auditRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ accountId: null, eventType: "billing.pack_reversal_unmatched", eventStatus: "failure" }),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ eventId: "evt_orphan_refund", outcome: "pack_reversal_unmatched", reason: "no_account" }),
+        "billing webhook",
+      );
+    });
+
+    it("a pack refunded before its grant landed is granted and reversed in the same step", async () => {
+      const { deps, addCredits, reverseCreditGrant, auditRecord, logger } = createDeps();
+      const session = packSession({
+        clientReferenceId: accountId,
+        payment: { id: "ch_pack", amount: 5_000, amountRefunded: 5_000, amountDisputed: 0 },
+      });
+
+      const result = await handleBillingWebhookEvent({ id: "evt_late_grant", type: "checkout.session.completed", session }, deps);
+
+      expect(result.outcome).toBe("credits_granted");
+      expect(addCredits).toHaveBeenCalledWith(expect.objectContaining({ reference: "checkout_session:cs_pack" }));
+      expect(reverseCreditGrant).toHaveBeenCalledWith({ accountId, reference: "checkout_session:cs_pack", share: 1 });
+      expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({ eventType: "billing.credits_granted" }));
+      expect(auditRecord).toHaveBeenCalledWith(
+        expect.objectContaining({ eventType: "billing.pack_reversed", metadata: expect.objectContaining({ chargeId: "ch_pack" }) }),
+      );
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome: "credits_granted", reversedConversations: 300 }),
+        "billing webhook",
+      );
+    });
+
+    it("a pack with nothing refunded is granted without touching the reversal", async () => {
+      const { deps, reverseCreditGrant } = createDeps();
+      const session = packSession({
+        clientReferenceId: accountId,
+        payment: { id: "ch_pack", amount: 5_000, amountRefunded: 0, amountDisputed: 0 },
+      });
+
+      await handleBillingWebhookEvent({ id: "evt_clean_grant", type: "checkout.session.completed", session }, deps);
+
+      expect(reverseCreditGrant).not.toHaveBeenCalled();
+    });
+
+    it("a reversal whose audit write fails still reports its counts in a warning", async () => {
+      const { deps, auditRecord, logger } = createDeps();
+      auditRecord.mockRejectedValueOnce(new Error("audit store unavailable"));
+
+      const result = await handleBillingWebhookEvent({ id: "evt_refund_audit_down", type: "charge.refunded", charge: packCharge(accountId) }, deps);
+
+      expect(result.outcome).toBe("pack_reversed");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventId: "evt_refund_audit_down",
+          accountId,
+          auditEventType: "billing.pack_reversed",
+          reversedConversations: 300,
+          unrecoverableConversations: 0,
+        }),
+        "billing audit failed",
+      );
     });
 
     it("charge.refunded for an auto top-up invoice reverses that pack's grant", async () => {

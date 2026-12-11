@@ -64,9 +64,10 @@ export interface CreditGrantReversalInput {
 }
 
 /**
- * `reversedConversations` is what this call took back. `unrecoverableConversations` is what the
- * customer has had refunded but already spent (or that expired, or repaid grace debt), counted
- * across every reversal of the grant so far.
+ * Both counts belong to this call alone. `reversedConversations` is what it took back;
+ * `unrecoverableConversations` is what the money it newly accounted for would have bought but the
+ * account already spent (or that expired, or repaid grace debt). Summing either across calls gives
+ * the grant's totals without counting anything twice.
  */
 export type CreditGrantReversal =
   | { found: false }
@@ -95,11 +96,11 @@ const unspentTenthsOf = (reference: string, balanceTenths: number, newestFirst: 
 };
 
 /**
- * Takes back the unspent part of one grant after its payment was refunded or disputed. The target
- * is absolute -- `share` of the grant, less what earlier reversals already took -- so a retried
- * or repeated call takes nothing more, and a later, larger refund takes only the difference.
- * Never reverses more than is left of the grant, so the balance never drops below zero on its
- * account.
+ * Takes back the unspent part of one grant after its payment was refunded or disputed. `share` is
+ * absolute, and the grant remembers how much of itself it has already accounted for as returned
+ * (`refunded_tenths`), so each call handles only the newly returned part: a retried or repeated
+ * call does nothing, and a later, larger refund handles only the difference. Never reverses more
+ * than is left of the grant, so the balance never drops below zero on its account.
  */
 export const reverseCreditGrant = async (
   trx: EeDb,
@@ -111,7 +112,7 @@ export const reverseCreditGrant = async (
 
   const grant = await trx
     .selectFrom("ee_usage_limit_credit_grants")
-    .select(["conversations", "reversed_tenths"])
+    .select(["conversations", "refunded_tenths", "reversed_tenths"])
     .where("account_id", "=", accountId)
     .where("reference", "=", reference)
     .executeTakeFirst();
@@ -133,19 +134,22 @@ export const reverseCreditGrant = async (
   }));
 
   const share = Math.min(1, Math.max(0, input.share));
-  const owedTenths = Math.max(
-    0,
-    Math.round(grant.conversations * TENTHS_PER_CONVERSATION * share) - grant.reversed_tenths,
-  );
-  const reversedTenths = Math.min(owedTenths, unspentTenthsOf(reference, balanceTenths, newestFirst));
+  const returnedTenths = Math.round(grant.conversations * TENTHS_PER_CONVERSATION * share);
+  const newlyReturnedTenths = Math.max(0, returnedTenths - grant.refunded_tenths);
+  const reversedTenths = Math.min(newlyReturnedTenths, unspentTenthsOf(reference, balanceTenths, newestFirst));
 
-  if (reversedTenths > 0) {
+  if (newlyReturnedTenths > 0) {
     await trx
       .updateTable("ee_usage_limit_credit_grants")
-      .set({ reversed_tenths: grant.reversed_tenths + reversedTenths })
+      .set({
+        refunded_tenths: grant.refunded_tenths + newlyReturnedTenths,
+        reversed_tenths: grant.reversed_tenths + reversedTenths,
+      })
       .where("account_id", "=", accountId)
       .where("reference", "=", reference)
       .execute();
+  }
+  if (reversedTenths > 0) {
     await trx
       .updateTable("ee_usage_limit_credits")
       .set({ balance_tenths: balanceTenths - reversedTenths, updated_at: sql<Date>`now()` })
@@ -156,6 +160,6 @@ export const reverseCreditGrant = async (
   return {
     found: true,
     reversedConversations: reversedTenths / TENTHS_PER_CONVERSATION,
-    unrecoverableConversations: (owedTenths - reversedTenths) / TENTHS_PER_CONVERSATION,
+    unrecoverableConversations: (newlyReturnedTenths - reversedTenths) / TENTHS_PER_CONVERSATION,
   };
 };

@@ -3591,8 +3591,10 @@ Primary paths:
   change, or a no-op outcome, one Postgres transaction per event, claiming the
   event id before any side effect so a Stripe retry is a no-op.
   `packPayments.ts` holds the payment rules every prepaid pack shares: grant
-  only a paid checkout, one grant per checkout session or auto-top-up invoice,
-  and the refunded or disputed share a reversal takes back. The ledger side,
+  only a paid checkout, which purchase is a pack (the checkout's `kind`
+  metadata or the invoice's `radioso_kind`, never a price lookup key), one
+  grant per checkout session or auto-top-up invoice, and the refunded or
+  disputed share a reversal takes back. The ledger side,
   `usageLimits/creditLedger.ts`, clamps expired grants and reverses the unspent
   part of one grant. Missing
   `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` degrades billing to

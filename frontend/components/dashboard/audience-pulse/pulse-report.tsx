@@ -1,23 +1,22 @@
 'use client'
 
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Info } from 'lucide-react'
 
 import { UndoToast } from '@/components/dashboard/shared/undo-toast'
 import type { AudiencePulseHydratedReport, AudiencePulseQuestionAnchor } from '@/lib/api-audience-pulse'
 import type { AudiencePulseDraftSeed } from '@/lib/audience-pulse-draft-seed'
 import {
-  answerSplit,
   channelRows,
-  formatCount,
+  coverageNotice,
   otherTopicRow,
   pulseTiles,
   topicRows,
+  ungroupedNote,
 } from '@/lib/audience-pulse-figures'
 import { contentQueue, type ContentQueueItem } from '@/lib/audience-pulse-queue'
 import { useWorkspaceCanManage } from '@/lib/use-workspace-can-manage'
 
-import { AnswerSplitSummary } from './answer-split-bar'
 import { ChannelsSection } from './channels-section'
 import { ContentQueueSection } from './content-queue-section'
 import { DraftControl } from './draft-control'
@@ -32,64 +31,25 @@ interface Toast {
   onUndo?: () => void
 }
 
-function Notice({ children }: { children: ReactNode }) {
+function CoverageNotice({ message }: { message: string }) {
   return (
-    <div className="flex items-start gap-3 rounded-md border px-3 py-2 text-sm text-muted-foreground">
-      <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-      <p>{children}</p>
-    </div>
+    <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+      <Info className="size-4 shrink-0" aria-hidden />
+      {message}
+    </p>
   )
 }
 
-function CoverageNotices({ report, awaitingTopicAnalysis }: {
-  report: AudiencePulseHydratedReport
-  awaitingTopicAnalysis: boolean
-}) {
-  const { sampled, sampleSize, populationSize, facetReadyQuestionCount } = report.coverage
-  const partiallyAnalysed = !sampled && facetReadyQuestionCount > 0 && facetReadyQuestionCount < populationSize
-  const unclassifiedDenominator = sampled ? sampleSize : populationSize
-  const mostlyUngrouped = !awaitingTopicAnalysis
-    && !partiallyAnalysed
-    && report.unclassifiedQuestionCount > unclassifiedDenominator / 2
+function Footer({ caveats }: { caveats: readonly string[] }) {
   return (
-    <>
-      {sampled ? (
-        <Notice>
-          Read {formatCount(sampleSize)} of {formatCount(populationSize)} questions. Counts reflect the questions
-          we read, not total demand.
-        </Notice>
-      ) : null}
-      {partiallyAnalysed ? (
-        <Notice>
-          {formatCount(facetReadyQuestionCount)} of {formatCount(populationSize)} questions have been processed so
-          far, so topics below cover part of this period.
-        </Notice>
-      ) : null}
-      {mostlyUngrouped ? (
-        <Notice>
-          Most questions weren&apos;t grouped into a topic ({formatCount(report.unclassifiedQuestionCount)} of{' '}
-          {formatCount(unclassifiedDenominator)}).
-        </Notice>
-      ) : null}
-    </>
-  )
-}
-
-function Footer({ report }: { report: AudiencePulseHydratedReport }) {
-  if (report.dissolvedTopics.length === 0 && report.caveats.length === 0) return null
-  return (
-    <footer className="space-y-3 border-t border-border pt-5 text-sm text-muted-foreground">
-      {report.dissolvedTopics.length > 0 ? (
-        <p>Stopped appearing: {report.dissolvedTopics.map((topic) => topic.title).join(', ')}</p>
-      ) : null}
-      {report.caveats.length > 0 ? (
-        <details>
-          <summary className="cursor-pointer font-medium text-foreground">How this is counted</summary>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            {report.caveats.map((caveat, index) => <li key={`caveat-${index}`}>{caveat}</li>)}
-          </ul>
-        </details>
-      ) : null}
+    <footer className="border-t border-border pt-5 text-sm text-muted-foreground">
+      <details>
+        <summary className="cursor-pointer font-medium text-foreground">How this is counted</summary>
+        <ul className="mt-2 list-disc space-y-1 pl-5">
+          <li className="text-foreground">Rates are shares of assessed questions.</li>
+          {caveats.map((caveat, index) => <li key={`caveat-${index}`}>{caveat}</li>)}
+        </ul>
+      </details>
     </footer>
   )
 }
@@ -125,7 +85,7 @@ export function PulseReport({
   const rows = useMemo(() => topicRows(report, new Set(queueByTopic.keys())), [report, queueByTopic])
   const tiles = useMemo(() => pulseTiles(report), [report])
   const channels = useMemo(() => channelRows(report), [report])
-  const totals = report.totals
+  const notice = coverageNotice(report)
 
   // Nothing in this window has been prepared for topic analysis yet — historical questions that
   // predate extraction, or a backfill still draining. Saying "no recurring themes" here would
@@ -165,21 +125,16 @@ export function PulseReport({
             <p className="text-xs text-muted-foreground">Wording unchanged since {formatDay(report.narrativeGeneratedAt)}.</p>
           ) : null}
         </div>
-        <CoverageNotices report={report} awaitingTopicAnalysis={awaitingTopicAnalysis} />
+        {notice ? <CoverageNotice message={notice} /> : null}
         {tiles ? <PulseTiles tiles={tiles} /> : null}
-        {totals ? (
-          <AnswerSplitSummary
-            parts={answerSplit(totals.answers, totals.contentGapEligibleCount)}
-            total={totals.questionCount}
-          />
-        ) : null}
       </div>
 
       <TopicsTable
         rows={rows}
         other={otherTopicRow(report)}
         newCount={rows.filter((row) => row.comparison.kind === 'new').length}
-        stoppedCount={report.dissolvedTopics.length}
+        stoppedTopics={report.dissolvedTopics}
+        ungroupedNote={ungroupedNote(report)}
         previousGeneratedAt={report.previousGeneratedAt ?? null}
         reportGeneratedAt={report.generatedAt}
         state={tableState}
@@ -198,7 +153,7 @@ export function PulseReport({
 
       <ContentQueueSection
         queue={queue}
-        totalNoAnswerCount={totals?.contentGapEligibleCount ?? null}
+        totalNoAnswerCount={report.totals?.contentGapEligibleCount ?? null}
         canDismiss={canManage}
         draftControlFor={draftControl}
         onDismiss={dismiss}
@@ -206,7 +161,7 @@ export function PulseReport({
         onRevealTopic={revealTopic}
       />
 
-      <Footer report={report} />
+      <Footer caveats={report.caveats} />
 
       {toast ? (
         <UndoToast key={toast.id} message={toast.message} onUndo={toast.onUndo} onClose={closeToast} />

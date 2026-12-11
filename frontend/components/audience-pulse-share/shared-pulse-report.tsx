@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Printer } from 'lucide-react'
 
-import { AnswerSplitSummary } from '@/components/dashboard/audience-pulse/answer-split-bar'
 import { ChannelsSection } from '@/components/dashboard/audience-pulse/channels-section'
 import { formatDay, formatPeriod } from '@/components/dashboard/audience-pulse/pulse-dates'
 import { PulseTiles } from '@/components/dashboard/audience-pulse/pulse-tiles'
@@ -15,7 +14,7 @@ import {
   type AudiencePulsePublicShare,
 } from '@/lib/api-audience-pulse-shares'
 import { getApiErrorStatus } from '@/lib/api-error'
-import { answerSplit, channelRows, pulseTiles } from '@/lib/audience-pulse-figures'
+import { channelRows, pulseTiles } from '@/lib/audience-pulse-figures'
 import { SHARED_REPORT_POWERED_BY_URL } from '@/lib/audience-pulse-share'
 import { POWERED_BY_HOST } from '@/lib/powered-by'
 
@@ -62,7 +61,6 @@ function Report({ token, share }: { token: string; share: AudiencePulsePublicSha
   const { report } = share
   const tiles = useMemo(() => pulseTiles(report), [report])
   const channels = useMemo(() => channelRows(report), [report])
-  const totals = report.totals
   const [logoFailed, setLogoFailed] = useState(false)
 
   return (
@@ -97,14 +95,6 @@ function Report({ token, share }: { token: string; share: AudiencePulsePublicSha
           <p className="max-w-3xl text-lg leading-relaxed text-foreground break-inside-avoid">{report.summary}</p>
         ) : null}
         {tiles ? <div className="break-inside-avoid"><PulseTiles tiles={tiles} /></div> : null}
-        {totals ? (
-          <div className="break-inside-avoid">
-            <AnswerSplitSummary
-              parts={answerSplit(totals.answers, totals.contentGapEligibleCount)}
-              total={totals.questionCount}
-            />
-          </div>
-        ) : null}
       </div>
 
       <SharedTopTopics report={report} />

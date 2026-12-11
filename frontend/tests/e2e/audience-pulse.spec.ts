@@ -803,7 +803,7 @@ test.describe("Audience Pulse dashboard", () => {
     const rows = refundTopic.getByRole("listitem").filter({ has: page.getByRole("button") });
     await expect(rows).toHaveCount(25);
     await expect(rows.first()).toHaveText(/Refund question 1.*Answered/);
-    await expect(rows.nth(1)).toHaveText(/Refund question 2.*Unanswered/);
+    await expect(rows.nth(1)).toHaveText(/Refund question 2.*No answer/);
     const reportQuery = `reportGeneratedAt=${encodeURIComponent(nowIso)}`;
     expect(mocks.state.questionPageReads).toEqual([`/topics/${refundTopicId}/questions?${reportQuery}&offset=0`]);
 
@@ -863,11 +863,12 @@ test.describe("Audience Pulse dashboard", () => {
 
     await openPulse(page);
     const tiles = page.getByTestId("audience-pulse-tiles");
-    await expect(tiles.getByTestId(/^audience-pulse-tile-/)).toHaveCount(4);
+    await expect(tiles.getByTestId(/^audience-pulse-tile-/)).toHaveCount(3);
     await expect(page.getByTestId("audience-pulse-tile-questions")).toContainText("11,454");
     await expect(page.getByTestId("audience-pulse-tile-questions")).toContainText("+12% vs previous 30 days");
     await expect(page.getByTestId("audience-pulse-tile-answered")).toContainText("+3 pts vs previous 30 days");
-    await expect(page.getByTestId("audience-pulse-tile-no_answer")).toContainText("−1 pt vs previous 30 days");
+    // The no-answer share's own change sits beside its legend line, in points and without the period.
+    await expect(page.getByTestId("audience-pulse-tile-answered").getByRole("listitem").filter({ hasText: "No answer in your content" })).toContainText("−1 pt");
 
     mocks.state.report = { ...busyReport, previousPeriod: null };
     await page.reload();
@@ -919,7 +920,7 @@ test.describe("Audience Pulse dashboard", () => {
     await openPulse(page);
     const schedule = await expandTopic(page, "Class schedule and timetable");
     await expect(schedule.getByText("When classes run, at which studio, and with which teacher.")).toBeVisible();
-    await expect(schedule.getByRole("img", { name: /^Answered 1,626, No answer in your content 21/ })).toBeVisible();
+    await expect(schedule.getByRole("img", { name: /^Assessed questions: Answered 1,626, No answer in your content 21/ })).toBeVisible();
     await expect(schedule.getByRole("listitem").filter({ has: page.getByRole("button") })).toHaveText([
       /What time is the Saturday morning vinyasa class\?.*asked 64×.*Answered/,
       /Ci sono lezioni la sera dopo le 19\?/,
@@ -1092,13 +1093,12 @@ test.describe("Audience Pulse dashboard", () => {
     await installAudiencePulseMocks(page, { read: "completed", report: quietReport });
 
     await openPulse(page);
-    // 38 questions is under the floor: answered reads as a count of its 37 assessed, with no comparison or trend.
+    // 38 questions is under the floor: no change is shown; answered reads as a count of its 37 assessed.
     const prices = topicRow(page, "Prices and memberships");
-    await expect(prices).toContainText("32 of 37");
-    await expect(prices.getByRole("img", { name: /questions per week/ })).toHaveCount(0);
+    await expect(prices).toContainText("32 of 37 · 1 no answer");
+    await expect(prices).not.toContainText(/[+−]\d/);
     const schedule = topicRow(page, "Class schedule and timetable");
-    await expect(schedule).toContainText("92%");
-    await expect(schedule.getByRole("img", { name: /questions per week/ })).toBeVisible();
+    await expect(schedule).toContainText("of 5");
     await expect(topicRow(page, "Parking and getting to the studio")).toContainText("New");
     await expect(page.getByRole("heading", { name: "By channel" })).toHaveCount(0);
     await expect(queueRow(page, "Parking and directions to the studio")).toBeVisible();
@@ -1115,7 +1115,8 @@ test.describe("Audience Pulse dashboard", () => {
     mocks.state.report = { ...quietReport, isFirstCensus: true };
     await page.reload();
     await expect(page.getByRole("heading", { name: "Topics" })).toBeVisible();
-    await expect(topicsSection(page).getByRole("button", { name: /^New\s*0$/ })).toBeVisible();
+    // A filter with nothing in it is not offered.
+    await expect(topicsSection(page).getByRole("button", { name: /^New/ })).toHaveCount(0);
   });
 
   test("a topic from an API without answer summaries shows its questions but no answered figures", async ({ page }) => {
@@ -1152,8 +1153,7 @@ test.describe("Audience Pulse dashboard", () => {
 
     await page.goto(`/w/${workspaceKey}/quality?view=audience-pulse`);
 
-    await expect(page.getByText(/Most questions weren/)).toBeVisible();
-    await expect(page.getByText(/150 of 240/)).toBeVisible();
+    await expect(topicsSection(page)).toContainText("150 of 240 questions not grouped");
   });
 
   test("a period with nothing processed yet says so instead of claiming there are no themes", async ({ page }) => {
@@ -1187,7 +1187,7 @@ test.describe("Audience Pulse dashboard", () => {
     await expect(page.getByText(/Topics appear here once the questions/)).toBeVisible();
     // The ungrouped warning must not fire: 104 of 104 unclassified is a progress state here, not
     // a finding about the audience.
-    await expect(page.getByText(/Most questions weren/)).toHaveCount(0);
+    await expect(page.getByText(/questions not grouped/)).toHaveCount(0);
     await expect(page.getByText(/did not identify any recurring themes/)).toHaveCount(0);
   });
 
@@ -1210,7 +1210,7 @@ test.describe("Audience Pulse dashboard", () => {
 
     await page.goto(`/w/${workspaceKey}/quality?view=audience-pulse`);
 
-    await expect(page.getByText(/90 of 240 questions have been processed so far/)).toBeVisible();
+    await expect(page.getByText(/Processed 90 of 240 questions so far/)).toBeVisible();
   });
 
   test("legacy sampled reports do not render as in-progress facet processing", async ({ page }) => {
@@ -1234,8 +1234,8 @@ test.describe("Audience Pulse dashboard", () => {
     await page.goto(`/w/${workspaceKey}/quality?view=audience-pulse`);
 
     await expect(page.getByText(/Read 80 of 240 questions\./)).toBeVisible();
-    await expect(page.getByText(/questions have been processed so far/)).toHaveCount(0);
-    await expect(page.getByText(/Most questions weren/)).toBeVisible();
+    await expect(page.getByText(/questions so far/)).toHaveCount(0);
+    await expect(topicsSection(page)).toContainText("150 of 80 questions not grouped");
   });
 
   test("a seed keyed to a different workspace is discarded and never leaks into the composer", async ({ page }) => {

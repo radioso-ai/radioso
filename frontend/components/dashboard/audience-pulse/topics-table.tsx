@@ -6,17 +6,14 @@ import { ArrowDown, ArrowUp, ChevronRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { AudiencePulseQuestionAnchor } from '@/lib/api-audience-pulse'
+import type { AudiencePulseDissolvedTopic, AudiencePulseQuestionAnchor } from '@/lib/api-audience-pulse'
 import {
   filterTopicRows,
   formatCount,
-  formatPoints,
-  formatRateOrCount,
-  isAboveSampleFloor,
+  formatSignedCount,
   sortTopicRows,
   topicFilterCounts,
   type OtherTopicRow,
-  type TopicComparison,
   type TopicFilter,
   type TopicRow,
   type TopicSort,
@@ -26,8 +23,8 @@ import { cn } from '@/lib/utils'
 
 import { NO_ANSWER_FILL } from './answer-split-bar'
 import { formatDayMonth } from './pulse-dates'
+import { PulsePopover } from './pulse-popover'
 import { TopicDetail } from './topic-detail'
-import { TopicTrend } from './topic-trend'
 
 const ROW_LIMIT = 10
 
@@ -55,6 +52,8 @@ function FilterChips({
     <div role="group" aria-label="Filter topics" className="flex flex-wrap gap-2">
       {FILTERS.map((filter) => {
         const pressed = filter.id === active
+        // A filter with nothing in it is no choice, unless it is the one in force.
+        if (counts[filter.id] === 0 && !pressed && filter.id !== 'all') return null
         return (
           <button
             key={filter.id}
@@ -82,11 +81,14 @@ function SortHeader({
   sortKey,
   sort,
   onSort,
+  hint,
   children,
 }: {
   sortKey: TopicSortKey
   sort: TopicSort
   onSort: (key: TopicSortKey) => void
+  /** What the column is measured over or against, shown on hover and focus. */
+  hint?: string
   children: ReactNode
 }) {
   const active = sort.key === sortKey
@@ -97,14 +99,19 @@ function SortHeader({
       aria-sort={active ? (sort.direction === 'desc' ? 'descending' : 'ascending') : undefined}
       className="px-3 py-2 text-right font-normal"
     >
-      <button
-        type="button"
-        onClick={() => onSort(sortKey)}
-        className={cn('inline-flex items-center gap-1 hover:text-foreground', active && 'text-foreground')}
-      >
-        {children}
-        {active ? <Arrow className="size-3" aria-hidden /> : null}
-      </button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            onClick={() => onSort(sortKey)}
+            className={cn('inline-flex items-center gap-1 hover:text-foreground', active && 'text-foreground')}
+          >
+            {children}
+            {active ? <Arrow className="size-3" aria-hidden /> : null}
+          </button>
+        </TooltipTrigger>
+        {hint ? <TooltipContent>{hint}</TooltipContent> : null}
+      </Tooltip>
     </th>
   )
 }
@@ -147,14 +154,30 @@ function ShareCell({
 
 const Muted = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground">{children}</span>
 
-/** The answered rate, or a muted dash for a topic with no answer summary or none assessed. */
-const answeredRate = (answered: number | null, assessed: number | null): ReactNode =>
-  (answered === null || assessed === null ? null : formatRateOrCount(answered, assessed)) ?? <Muted>—</Muted>
+/** "19 of 21", with "· 2 no answer" after it when any question went unanswered; a dash with no assessed question. */
+function AnsweredCell({
+  answered,
+  assessed,
+  noAnswer,
+}: {
+  answered: number | null
+  assessed: number | null
+  noAnswer: number
+}) {
+  if (answered === null || !assessed) return <Muted>—</Muted>
+  return (
+    <>
+      {formatCount(answered)} of {formatCount(assessed)}
+      {noAnswer > 0 ? <Muted> · {formatCount(noAnswer)} no answer</Muted> : null}
+    </>
+  )
+}
 
-function ComparisonCell({ comparison }: { comparison: TopicComparison }) {
-  if (comparison.kind === 'new') return <Badge variant="outline" className="rounded-full font-normal">New</Badge>
-  if (comparison.kind === 'none') return <Muted>—</Muted>
-  return comparison.points === 0 ? <Muted>{formatPoints(0)}</Muted> : <>{formatPoints(comparison.points)}</>
+/** The New badge, or the questions gained or lost since the earlier report; blank when nothing moved. */
+function ChangeCell({ row }: { row: TopicRow }) {
+  if (row.comparison.kind === 'new') return <Badge variant="outline" className="rounded-full font-normal">New</Badge>
+  if (!row.countChange) return null
+  return <Muted>{formatSignedCount(row.countChange)}</Muted>
 }
 
 function TopicTableRow({
@@ -203,20 +226,14 @@ function TopicTableRow({
           />
         </td>
         <td className={NUMBER_CELL}>{formatCount(theme.memberCount)}</td>
-        <td className={NUMBER_CELL}><ComparisonCell comparison={row.comparison} /></td>
-        <td className="px-3 py-2.5">
-          {isAboveSampleFloor(theme.memberCount) ? <TopicTrend title={theme.title} weeks={theme.weeklyPulse} /> : null}
-        </td>
+        <td className={NUMBER_CELL}><ChangeCell row={row} /></td>
         <td className={NUMBER_CELL}>
-          {answeredRate(row.answeredCount, row.assessedCount)}
-        </td>
-        <td className={NUMBER_CELL}>
-          {row.noAnswerCount === 0 ? <Muted>—</Muted> : formatCount(row.noAnswerCount)}
+          <AnsweredCell answered={row.answeredCount} assessed={row.assessedCount} noAnswer={row.noAnswerCount} />
         </td>
       </tr>
       {expanded ? (
         <tr>
-          <td colSpan={7}>
+          <td colSpan={5}>
             <TopicDetail
               id={detailId}
               theme={theme}
@@ -244,11 +261,35 @@ function OtherRow({ other, largestQuestionCount }: { other: OtherTopicRow; large
         />
       </td>
       <td className={NUMBER_CELL}>{formatCount(other.questionCount)}</td>
-      <td className={NUMBER_CELL}>—</td>
       <td />
-      <td className={NUMBER_CELL}>{formatRateOrCount(other.answeredCount, other.assessedCount) ?? '—'}</td>
-      <td className={NUMBER_CELL}>{other.noAnswerCount === 0 ? '—' : formatCount(other.noAnswerCount)}</td>
+      <td className={NUMBER_CELL}>
+        <AnsweredCell answered={other.answeredCount} assessed={other.assessedCount} noAnswer={other.noAnswerCount} />
+      </td>
     </tr>
+  )
+}
+
+/** "2 stopped appearing", opening the names of those topics when there are any. */
+function StoppedAppearing({ topics }: { topics: readonly AudiencePulseDissolvedTopic[] }) {
+  const label = `${topics.length} stopped appearing`
+  if (topics.length === 0) return <>{label}</>
+  return (
+    <PulsePopover
+      title="Stopped appearing"
+      className="w-64"
+      trigger={(
+        <button
+          type="button"
+          className="rounded-sm underline decoration-muted-foreground/50 underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {label}
+        </button>
+      )}
+    >
+      <ul className="space-y-0.5 text-muted-foreground">
+        {topics.map((topic) => <li key={topic.id}>{topic.title}</li>)}
+      </ul>
+    </PulsePopover>
   )
 }
 
@@ -262,7 +303,8 @@ export function TopicsTable({
   rows,
   other,
   newCount,
-  stoppedCount,
+  stoppedTopics,
+  ungroupedNote,
   previousGeneratedAt,
   reportGeneratedAt,
   state,
@@ -275,7 +317,9 @@ export function TopicsTable({
   rows: readonly TopicRow[]
   other: OtherTopicRow | null
   newCount: number
-  stoppedCount: number
+  stoppedTopics: readonly AudiencePulseDissolvedTopic[]
+  /** How many questions sit outside any topic, when that is most of them. */
+  ungroupedNote: string | null
   previousGeneratedAt: string | null
   /** The shown report's `generatedAt`, which names the report a topic's full list is read from. */
   reportGeneratedAt: string
@@ -298,7 +342,9 @@ export function TopicsTable({
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h2 id="audience-pulse-topics" className="text-base font-semibold text-foreground">Topics</h2>
       <span className="text-sm text-muted-foreground">
-        {rows.length} {rows.length === 1 ? 'topic' : 'topics'} · {newCount} new · {stoppedCount} stopped appearing
+        {rows.length} {rows.length === 1 ? 'topic' : 'topics'} · {newCount} new ·{' '}
+        <StoppedAppearing topics={stoppedTopics} />
+        {ungroupedNote ? <> · {ungroupedNote}</> : null}
       </span>
     </div>
   )
@@ -320,18 +366,23 @@ export function TopicsTable({
         onChange={(filter) => onStateChange({ ...state, filter, showAll: false })}
       />
       <div className="overflow-x-auto rounded-lg border border-border">
-        <table className="w-full min-w-[760px] border-collapse text-sm">
+        <table className="w-full min-w-[680px] border-collapse text-sm">
           <thead className="bg-muted/40 text-xs text-muted-foreground">
             <tr>
               <th scope="col" className="px-3 py-2 text-left font-normal">Topic</th>
-              <th scope="col" className="px-3 py-2 text-left font-normal">Share</th>
+              <th scope="col" className="px-3 py-2 text-left font-normal">Share of questions</th>
               <SortHeader sortKey="questions" sort={sort} onSort={onSort}>Questions</SortHeader>
-              <SortHeader sortKey="comparison" sort={sort} onSort={onSort}>
-                {previousGeneratedAt ? `vs ${formatDayMonth(previousGeneratedAt)}` : 'vs previous'}
+              <SortHeader
+                sortKey="comparison"
+                sort={sort}
+                onSort={onSort}
+                hint={previousGeneratedAt ? `Compared with the report of ${formatDayMonth(previousGeneratedAt)}` : 'Compared with the previous report'}
+              >
+                Change
               </SortHeader>
-              <th scope="col" className="px-3 py-2 text-left font-normal">Trend</th>
-              <SortHeader sortKey="answered" sort={sort} onSort={onSort}>Answered</SortHeader>
-              <SortHeader sortKey="noAnswer" sort={sort} onSort={onSort}>No answer</SortHeader>
+              <SortHeader sortKey="answered" sort={sort} onSort={onSort} hint="Of assessed questions">
+                Answered <span className="font-normal">of assessed</span>
+              </SortHeader>
             </tr>
           </thead>
           <tbody>

@@ -4,10 +4,11 @@ import { useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import type { AudiencePulseQuestionAnchor, AudiencePulseTheme, AudiencePulseThemeEvidence } from '@/lib/api-audience-pulse'
-import { answerSplit, formatCount } from '@/lib/audience-pulse-figures'
+import { formatCount, topicAnswerBreakdown } from '@/lib/audience-pulse-figures'
 import { questionLabel } from '@/lib/visitor-image-input'
 
-import { AnswerSplitFigures } from './answer-split-bar'
+import { AnswerBreakdown } from './answer-split-bar'
+import { NotAssessedNote } from './not-assessed-note'
 import { AnswerStatusLabel, QuestionButton, TopicQuestionList } from './topic-question-list'
 
 const EXAMPLE_LIMIT = 5
@@ -54,17 +55,21 @@ export function TopicDetail({
   // The full list belongs to the report it was opened from: a refreshed report starts on its examples.
   const [listedTheme, setListedTheme] = useState<AudiencePulseTheme | null>(null)
   const showingAll = listedTheme === theme
+  const breakdown = theme.answers ? topicAnswerBreakdown(theme.answers, theme.grounding.contentGapEligible) : null
   const exampleCount = examples.reduce((sum, evidence) => sum + evidence.occurrenceCount, 0)
   const allLabel = `All ${formatCount(theme.memberCount)} ${theme.memberCount === 1 ? 'question' : 'questions'}`
   return (
     <div id={id} className="grid gap-6 px-4 pb-5 pt-1 md:grid-cols-2 md:pl-10">
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">{theme.description}</p>
-        {theme.answers ? (
-          <AnswerSplitFigures
-            parts={answerSplit(theme.answers, theme.grounding.contentGapEligible)}
-            total={theme.memberCount}
-          />
+        {breakdown ? (
+          <div className="space-y-2.5">
+            <p className="text-xs tabular-nums text-muted-foreground">
+              {formatCount(breakdown.parts[0].count)} of {formatCount(breakdown.assessedCount)} assessed questions answered
+            </p>
+            <AnswerBreakdown parts={breakdown.parts} assessed={breakdown.assessedCount} />
+            <NotAssessedNote notAssessedCount={breakdown.notAssessedCount} questionCount={breakdown.questionCount} />
+          </div>
         ) : null}
       </div>
       <div className="space-y-3">

@@ -4,8 +4,9 @@ import type { ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { answerStatusLabel, type AnswerStatus } from '@/lib/answer-coverage'
+import type { AnswerStatus } from '@/lib/answer-coverage'
 import type { AudiencePulseQuestionAnchor } from '@/lib/api-audience-pulse'
+import { answerStatusLegendLabel } from '@/lib/audience-pulse-figures'
 import { cn } from '@/lib/utils'
 import { questionLabel } from '@/lib/visitor-image-input'
 
@@ -26,7 +27,7 @@ export function AnswerStatusLabel({ status }: { status: AnswerStatus }) {
   return (
     <>
       <span className={cn('size-2 rounded-full', STATUS_DOT[status])} aria-hidden />
-      {answerStatusLabel(status)}
+      {answerStatusLegendLabel(status)}
     </>
   )
 }

@@ -27,6 +27,8 @@ export interface StripeCheckoutSessionParams {
   successUrl: string;
   cancelUrl: string;
   lineItems: ReadonlyArray<{ price: string; quantity: number }>;
+  /** Whether Checkout shows a promotion code field. The caller decides per product. */
+  allowPromotionCodes: boolean;
   /** `mode: "subscription"` only. */
   subscriptionMetadata?: Record<string, string>;
   /** `mode: "payment"` only. */
@@ -37,6 +39,13 @@ export interface StripePortalSessionParams {
   customerId: string;
   returnUrl: string;
 }
+
+/**
+ * Whether a checkout session's payment has been collected. `unpaid` on a completed session means
+ * a delayed method (SEPA Direct Debit and the like) is still processing; Stripe follows up with
+ * `checkout.session.async_payment_succeeded` or `checkout.session.async_payment_failed`.
+ */
+export type StripeCheckoutPaymentStatus = "paid" | "unpaid" | "no_payment_required";
 
 export interface StripeCheckoutSessionEventData {
   id: string;
@@ -49,6 +58,29 @@ export interface StripeCheckoutSessionEventData {
   productId: string | null;
   interval: BillingInterval | null;
   currentPeriodEnd: number | null;
+  paymentStatus: StripeCheckoutPaymentStatus;
+}
+
+/** What a charge paid for, resolved through its payment intent. */
+export type StripeChargePurchase =
+  | { kind: "checkout_session"; session: StripeCheckoutSessionEventData }
+  | { kind: "invoice"; invoice: StripeInvoiceEventData };
+
+export interface StripeChargeEventData {
+  id: string;
+  /** In the currency's smallest unit, like every Stripe amount. */
+  amount: number;
+  /** Everything refunded on this charge so far, across every refund. */
+  amountRefunded: number;
+  /** Null when the payment intent leads to neither a checkout session nor an invoice. */
+  purchase: StripeChargePurchase | null;
+}
+
+export interface StripeDisputeEventData {
+  id: string;
+  /** The disputed amount, in the charge currency's smallest unit. */
+  amount: number;
+  charge: StripeChargeEventData;
 }
 
 export interface StripeSubscriptionEventData {
@@ -123,16 +155,24 @@ export class StripeDefinitiveChargeError extends Error {
  */
 export const STRIPE_WEBHOOK_EVENT_TYPES = [
   "checkout.session.completed",
+  "checkout.session.async_payment_succeeded",
+  "checkout.session.async_payment_failed",
   "customer.subscription.updated",
   "customer.subscription.deleted",
   "invoice.paid",
   "invoice.payment_failed",
+  "charge.refunded",
+  "charge.dispute.created",
 ] as const;
 
 export type StripeHandledWebhookEventType = (typeof STRIPE_WEBHOOK_EVENT_TYPES)[number];
 
 export type StripeWebhookEvent =
   | { id: string; type: "checkout.session.completed"; session: StripeCheckoutSessionEventData }
+  | { id: string; type: "checkout.session.async_payment_succeeded"; session: StripeCheckoutSessionEventData }
+  | { id: string; type: "checkout.session.async_payment_failed"; session: StripeCheckoutSessionEventData }
+  | { id: string; type: "charge.refunded"; charge: StripeChargeEventData }
+  | { id: string; type: "charge.dispute.created"; dispute: StripeDisputeEventData }
   | { id: string; type: "customer.subscription.updated"; subscription: StripeSubscriptionEventData }
   | { id: string; type: "customer.subscription.deleted"; subscription: StripeSubscriptionEventData }
   | { id: string; type: "invoice.paid"; invoice: StripeInvoiceEventData }
@@ -153,8 +193,9 @@ export interface StripeGateway {
   createCheckoutSession(params: StripeCheckoutSessionParams): Promise<{ url: string }>;
   createPortalSession(params: StripePortalSessionParams): Promise<{ url: string }>;
   /** Verifies the signature, then adapts the raw event to our narrow shape. Throws
-   *  {@link StripeSignatureVerificationError} on a bad signature. Async: a `checkout.session.completed`
-   *  event needs a follow-up Stripe call (line items / subscription) to resolve the price. */
+   *  {@link StripeSignatureVerificationError} on a bad signature. Async: a checkout session event
+   *  needs a follow-up Stripe call (line items / subscription) to resolve the price, and a refund
+   *  or dispute needs one to resolve what the charge paid for. */
   constructWebhookEvent(rawBody: Buffer, signature: string): Promise<StripeWebhookEvent>;
   /**
    * Creates the draft invoice for one top-up pack charge, out of band from the subscription's own

@@ -4,9 +4,13 @@ import type { BillingInterval } from "./planPricing.js";
 import {
   StripeDefinitiveChargeError,
   StripeSignatureVerificationError,
+  type StripeChargeEventData,
+  type StripeChargePurchase,
+  type StripeCheckoutPaymentStatus,
   type StripeCheckoutSessionEventData,
   type StripeCheckoutSessionParams,
   type StripeCustomerRef,
+  type StripeDisputeEventData,
   type StripeGateway,
   type StripeInvoiceEventData,
   type StripePortalSessionParams,
@@ -67,7 +71,7 @@ export class StripeSdkGateway implements StripeGateway {
       automatic_tax: { enabled: true },
       tax_id_collection: { enabled: true },
       billing_address_collection: "required",
-      allow_promotion_codes: true,
+      allow_promotion_codes: params.allowPromotionCodes,
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
     };
@@ -207,6 +211,22 @@ export class StripeSdkGateway implements StripeGateway {
           type: "checkout.session.completed",
           session: await this.adaptCheckoutSession(event.data.object),
         };
+      case "checkout.session.async_payment_succeeded":
+        return {
+          id: event.id,
+          type: "checkout.session.async_payment_succeeded",
+          session: await this.adaptCheckoutSession(event.data.object),
+        };
+      case "checkout.session.async_payment_failed":
+        return {
+          id: event.id,
+          type: "checkout.session.async_payment_failed",
+          session: await this.adaptCheckoutSession(event.data.object),
+        };
+      case "charge.refunded":
+        return { id: event.id, type: "charge.refunded", charge: await this.adaptCharge(event.data.object) };
+      case "charge.dispute.created":
+        return { id: event.id, type: "charge.dispute.created", dispute: await this.adaptDispute(event.data.object) };
       case "customer.subscription.updated":
         return {
           id: event.id,
@@ -260,7 +280,44 @@ export class StripeSdkGateway implements StripeGateway {
       productId,
       interval,
       currentPeriodEnd,
+      paymentStatus: normalizePaymentStatus(full.payment_status),
     };
+  }
+
+  private async adaptCharge(charge: Stripe.Charge): Promise<StripeChargeEventData> {
+    return {
+      id: charge.id,
+      amount: charge.amount,
+      amountRefunded: charge.amount_refunded,
+      purchase: charge.payment_intent ? await this.resolvePurchase(refId(charge.payment_intent)) : null,
+    };
+  }
+
+  private async adaptDispute(dispute: Stripe.Dispute): Promise<StripeDisputeEventData> {
+    const charge = typeof dispute.charge === "string" ? await this.client.charges.retrieve(dispute.charge) : dispute.charge;
+    return { id: dispute.id, amount: dispute.amount, charge: await this.adaptCharge(charge) };
+  }
+
+  /**
+   * What a payment intent paid for: the checkout session that created it, else the invoice it
+   * settled (an auto-top-up pack, or a subscription invoice). A checkout session comes first: a
+   * one-off checkout also creates an invoice after payment, and the session is what names the pack.
+   */
+  private async resolvePurchase(paymentIntentId: string): Promise<StripeChargePurchase | null> {
+    const sessions = await this.client.checkout.sessions.list({ payment_intent: paymentIntentId, limit: 1 });
+    const session = sessions.data[0];
+    if (session) {
+      return { kind: "checkout_session", session: await this.adaptCheckoutSession(session) };
+    }
+    const payments = await this.client.invoicePayments.list({
+      payment: { type: "payment_intent", payment_intent: paymentIntentId },
+      limit: 1,
+      expand: ["data.invoice"],
+    });
+    const invoice = payments.data[0]?.invoice;
+    return invoice && typeof invoice !== "string" && !invoice.deleted
+      ? { kind: "invoice", invoice: adaptInvoice(invoice) }
+      : null;
   }
 }
 
@@ -278,6 +335,11 @@ const normalizeInterval = (value: string | null | undefined): BillingInterval | 
 // a forward-compatible "branded string" that widens past our narrower literal union.
 const normalizeMode = (value: string): "subscription" | "payment" | "setup" =>
   value === "subscription" || value === "setup" ? value : "payment";
+
+// Same branded-string widening as `Session.Mode`. A status this code doesn't know reads as
+// `unpaid`, so nothing is granted on it.
+const normalizePaymentStatus = (value: string): StripeCheckoutPaymentStatus =>
+  value === "paid" || value === "no_payment_required" ? value : "unpaid";
 
 const adaptSubscription = (subscription: Stripe.Subscription): StripeSubscriptionEventData => {
   const item = subscription.items.data[0];

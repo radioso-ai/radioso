@@ -271,7 +271,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
     const noticeMailSend = vi.fn(async () => ({ dispatched: true }));
     await handleBillingWebhookEvent(event, {
       repository: billingRepository,
-      usage: { assignProfile: vi.fn(async () => undefined), addCredits },
+      usage: { assignProfile: vi.fn(async () => undefined), addCredits, reverseCreditGrant: vi.fn(async () => ({ found: false as const })) },
       gateway,
       autoTopUps: {
         findById: autoTopUpRepository.findById.bind(autoTopUpRepository),

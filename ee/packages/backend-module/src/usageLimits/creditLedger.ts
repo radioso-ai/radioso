@@ -4,15 +4,20 @@ import type { EeDb } from "../db/eeSchema.js";
 import { TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
 
 /** How long a prepaid credit grant stays spendable after it is created. */
-export const CREDIT_GRANT_LIFETIME_MONTHS = 12;
+const CREDIT_GRANT_LIFETIME_MONTHS = 12;
+
+/** A grant still counts while it is younger than its lifetime, to the exact instant. */
+const grantStillValid = (now: Date) =>
+  sql<boolean>`created_at + ${CREDIT_GRANT_LIFETIME_MONTHS} * interval '1 month' > ${now}`;
 
 /**
  * Reconcile the aggregate counter with grants that have not reached their exact
  * 12-month boundary. Consumption is oldest-first, so any balance above the sum
- * of unexpired grants belongs to expired grants and can be dropped. A negative
- * balance is grace debt, not credit, and must survive unchanged for the next
- * grant to repay. Locks the account's credits row for the rest of `trx`, so every
- * caller that changes the balance or a grant goes through here first.
+ * of unexpired grants (less whatever a refund took back from them) belongs to
+ * expired grants and can be dropped. A negative balance is grace debt, not credit,
+ * and must survive unchanged for the next grant to repay. Locks the account's
+ * credits row for the rest of `trx`, so every caller that changes the balance or a
+ * grant goes through here first.
  */
 export const clampCreditBalance = async (trx: EeDb, accountId: string, now: Date): Promise<number> => {
   await trx
@@ -29,11 +34,13 @@ export const clampCreditBalance = async (trx: EeDb, accountId: string, now: Date
     .executeTakeFirstOrThrow();
   const grants = await trx
     .selectFrom("ee_usage_limit_credit_grants")
-    .select(sql<number>`coalesce(sum(conversations), 0)`.as("valid_conversations"))
+    .select(
+      sql<number>`coalesce(sum(conversations * ${TENTHS_PER_CONVERSATION} - reversed_tenths), 0)`.as("valid_tenths"),
+    )
     .where("account_id", "=", accountId)
-    .where(sql<boolean>`created_at + ${CREDIT_GRANT_LIFETIME_MONTHS} * interval '1 month' > ${now}`)
+    .where(grantStillValid(now))
     .executeTakeFirstOrThrow();
-  const validGrantTenths = Number(grants.valid_conversations) * TENTHS_PER_CONVERSATION;
+  const validGrantTenths = Number(grants.valid_tenths);
   const balanceTenths = Math.min(credits.balance_tenths, validGrantTenths);
 
   if (balanceTenths !== credits.balance_tenths) {
@@ -45,4 +52,110 @@ export const clampCreditBalance = async (trx: EeDb, accountId: string, now: Date
   }
 
   return balanceTenths;
+};
+
+export interface CreditGrantReversalInput {
+  accountId: string;
+  /** The `reference` the grant was made under. */
+  reference: string;
+  /** How much of the grant's price the customer has had back, from 0 to 1, counting every
+   *  refund and dispute on that payment so far. */
+  share: number;
+}
+
+/**
+ * `reversedConversations` is what this call took back. `unrecoverableConversations` is what the
+ * customer has had refunded but already spent (or that expired, or repaid grace debt), counted
+ * across every reversal of the grant so far.
+ */
+export type CreditGrantReversal =
+  | { found: false }
+  | { found: true; reversedConversations: number; unrecoverableConversations: number };
+
+interface GrantNet {
+  reference: string;
+  netTenths: number;
+}
+
+/**
+ * What is left of one grant under oldest-first spending: the balance belongs to the newest grants
+ * first, so walking from newest to oldest hands each grant its share of what remains. A negative
+ * balance (grace debt) leaves nothing in any grant.
+ */
+const unspentTenthsOf = (reference: string, balanceTenths: number, newestFirst: readonly GrantNet[]): number => {
+  let remaining = Math.max(0, balanceTenths);
+  for (const grant of newestFirst) {
+    const held = Math.min(remaining, grant.netTenths);
+    if (grant.reference === reference) {
+      return held;
+    }
+    remaining -= held;
+  }
+  return 0;
+};
+
+/**
+ * Takes back the unspent part of one grant after its payment was refunded or disputed. The target
+ * is absolute -- `share` of the grant, less what earlier reversals already took -- so a retried
+ * or repeated call takes nothing more, and a later, larger refund takes only the difference.
+ * Never reverses more than is left of the grant, so the balance never drops below zero on its
+ * account.
+ */
+export const reverseCreditGrant = async (
+  trx: EeDb,
+  input: CreditGrantReversalInput,
+  now: Date,
+): Promise<CreditGrantReversal> => {
+  const { accountId, reference } = input;
+  const balanceTenths = await clampCreditBalance(trx, accountId, now);
+
+  const grant = await trx
+    .selectFrom("ee_usage_limit_credit_grants")
+    .select(["conversations", "reversed_tenths"])
+    .where("account_id", "=", accountId)
+    .where("reference", "=", reference)
+    .executeTakeFirst();
+  if (!grant) {
+    return { found: false };
+  }
+
+  const validGrants = await trx
+    .selectFrom("ee_usage_limit_credit_grants")
+    .select(["reference", "conversations", "reversed_tenths"])
+    .where("account_id", "=", accountId)
+    .where(grantStillValid(now))
+    .orderBy("created_at", "desc")
+    .orderBy("reference", "desc")
+    .execute();
+  const newestFirst = validGrants.map((row) => ({
+    reference: row.reference,
+    netTenths: row.conversations * TENTHS_PER_CONVERSATION - row.reversed_tenths,
+  }));
+
+  const share = Math.min(1, Math.max(0, input.share));
+  const owedTenths = Math.max(
+    0,
+    Math.round(grant.conversations * TENTHS_PER_CONVERSATION * share) - grant.reversed_tenths,
+  );
+  const reversedTenths = Math.min(owedTenths, unspentTenthsOf(reference, balanceTenths, newestFirst));
+
+  if (reversedTenths > 0) {
+    await trx
+      .updateTable("ee_usage_limit_credit_grants")
+      .set({ reversed_tenths: grant.reversed_tenths + reversedTenths })
+      .where("account_id", "=", accountId)
+      .where("reference", "=", reference)
+      .execute();
+    await trx
+      .updateTable("ee_usage_limit_credits")
+      .set({ balance_tenths: balanceTenths - reversedTenths, updated_at: sql<Date>`now()` })
+      .where("account_id", "=", accountId)
+      .execute();
+  }
+
+  return {
+    found: true,
+    reversedConversations: reversedTenths / TENTHS_PER_CONVERSATION,
+    unrecoverableConversations: (owedTenths - reversedTenths) / TENTHS_PER_CONVERSATION,
+  };
 };

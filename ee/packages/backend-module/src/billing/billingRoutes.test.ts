@@ -275,6 +275,9 @@ const createApp = (
         async addCredits() {
           return { credits: 0, applied: true };
         },
+        async reverseCreditGrant() {
+          return { found: false as const };
+        },
       },
     }),
   );
@@ -587,7 +590,7 @@ describe("POST /api/v1/ee/billing/checkout", () => {
 
     expect(response.body).toEqual({ url: "https://checkout.stripe.com/session/123" });
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
-      expect.objectContaining({ mode: "subscription", clientReferenceId: sessionAccountId }),
+      expect.objectContaining({ mode: "subscription", clientReferenceId: sessionAccountId, allowPromotionCodes: true }),
     );
   });
 
@@ -601,7 +604,8 @@ describe("POST /api/v1/ee/billing/checkout", () => {
 
     expect(response.body).toEqual({ url: "https://checkout.stripe.com/session/123" });
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
-      expect.objectContaining({ mode: "payment" }),
+      // A pack takes no promotion code: a 100 % code would otherwise grant a free pack.
+      expect.objectContaining({ mode: "payment", allowPromotionCodes: false }),
     );
   });
 
@@ -740,6 +744,7 @@ describe("POST /api/v1/ee/billing/webhook", () => {
         productId: "prod_future_plan",
         interval: "month",
         currentPeriodEnd: null,
+        paymentStatus: "paid",
       },
     };
     const gateway = createFakeGateway({
@@ -771,6 +776,7 @@ describe("POST /api/v1/ee/billing/webhook", () => {
         productId: "prod_foreign_product",
         interval: "month",
         currentPeriodEnd: null,
+        paymentStatus: "paid",
       },
     };
     const gateway = createFakeGateway({

@@ -428,7 +428,7 @@ describe("runStripeCatalogSyncCommand", () => {
     const result = await run(admin, ["--webhook-url", WEBHOOK_URL]);
 
     expect(result.out).toMatch(
-      /add checkout\.session\.completed, customer\.subscription\.updated, customer\.subscription\.deleted, invoice\.payment_failed/,
+      /add checkout\.session\.completed, checkout\.session\.async_payment_succeeded, checkout\.session\.async_payment_failed, customer\.subscription\.updated, customer\.subscription\.deleted, invoice\.payment_failed, charge\.refunded, charge\.dispute\.created/,
     );
   });
 

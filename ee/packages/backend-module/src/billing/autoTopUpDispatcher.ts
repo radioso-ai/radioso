@@ -6,6 +6,7 @@ import { EnterpriseUsageLimitService } from "../usageLimits/usageLimitService.js
 import { currentPeriodStart } from "../usageLimits/period.js";
 import { PostgresAutoTopUpRepository, type AutoTopUpRepository } from "./autoTopUpRepository.js";
 import { PostgresBillingCustomerRepository, type BillingCustomerRepository } from "./billingCustomerRepository.js";
+import { autoTopUpPackReference } from "./packPayments.js";
 import { isAutoTopUpAvailable } from "./planPricing.js";
 import { StripeDefinitiveChargeError, type StripeGateway } from "./stripeGateway.js";
 
@@ -334,7 +335,7 @@ export class AutoTopUpDispatcher {
     const creditResult = await this.usage.addCredits({
       accountId: input.accountId,
       conversations: PLAN_CATALOG.topUp.conversations,
-      reference: `auto_top_up:${input.invoiceId}`,
+      reference: autoTopUpPackReference(input.invoiceId),
     });
     await this.autoTopUps.markPaid(input.id);
     if (!creditResult.applied) {

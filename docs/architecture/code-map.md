@@ -3587,9 +3587,14 @@ Primary paths:
   owns `ee_billing_customers` and the `ee_billing_processed_events` webhook
   idempotency table via `db/eeSchema.ts`'s Kysely surface; migrator
   `billingMigrator.ts` (id `ee-billing`). `billingWebhookHandler.ts` maps a
-  Stripe event to a plan assignment, a credit grant, a status change, or a
-  no-op outcome, one Postgres transaction per event, claiming the event id
-  before any side effect so a Stripe retry is a no-op. Missing
+  Stripe event to a plan assignment, a credit grant, a pack reversal, a status
+  change, or a no-op outcome, one Postgres transaction per event, claiming the
+  event id before any side effect so a Stripe retry is a no-op.
+  `packPayments.ts` holds the payment rules every prepaid pack shares: grant
+  only a paid checkout, one grant per checkout session or auto-top-up invoice,
+  and the refunded or disputed share a reversal takes back. The ledger side,
+  `usageLimits/creditLedger.ts`, clamps expired grants and reverses the unspent
+  part of one grant. Missing
   `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` degrades billing to
   `configured: false` rather than failing at boot — self-hosted installs run
   this way by default. Checkout and portal are user-initiated payment flows,
@@ -3604,6 +3609,7 @@ Primary paths:
   adapters are the only files that import `stripe`. The sync is a deploy-time
   CLI with no HTTP route, so it sits outside the copilot coverage map. Focused
   tests: `planPricing.test.ts`, `billingWebhookHandler.test.ts`,
+  `stripeSdkGateway.test.ts`,
   `billingRoutes.test.ts`, `plansRoutes.test.ts`, `applicationModule.test.ts`,
   `stripeCatalogSync.test.ts`, `stripeCatalogSyncCommand.test.ts`,
   `billingCustomerRepository.integration.test.ts` (also exercises the

@@ -88,7 +88,7 @@ interface BillingRouteOverrides {
   gateway?: StripeGateway;
   repository?: BillingCustomerRepository;
   autoTopUpRepository?: AutoTopUpRepository;
-  usageService?: Pick<EnterpriseUsageLimitService, "getAccountUsage" | "assignProfile" | "addCredits">;
+  usageService?: Pick<EnterpriseUsageLimitService, "getAccountUsage" | "assignProfile" | "addCredits" | "reverseCreditGrant">;
 }
 
 /** The `autoTopUp` block on `GET /me`, also returned by `PUT /auto-top-up` so a caller sees the
@@ -285,6 +285,8 @@ export const createBillingRoutes = (
           customerId: customer.stripeCustomerId,
           clientReferenceId: accountId,
           lineItems: [{ price: priceRef.id, quantity: 1 }],
+          // A pack takes no promotion code: a 100 % code would otherwise buy conversations for nothing.
+          allowPromotionCodes: false,
           paymentMetadata: { accountId, kind: "topup" },
           successUrl: buildReturnUrl(appBaseUrl, body.returnPath, "success"),
           cancelUrl: buildReturnUrl(appBaseUrl, body.returnPath, "canceled"),
@@ -322,6 +324,7 @@ export const createBillingRoutes = (
         customerId: customer.stripeCustomerId,
         clientReferenceId: accountId,
         lineItems: [{ price: priceRef.id, quantity: 1 }],
+        allowPromotionCodes: true,
         subscriptionMetadata: { accountId },
         successUrl: buildReturnUrl(appBaseUrl, body.returnPath, "success"),
         cancelUrl: buildReturnUrl(appBaseUrl, body.returnPath, "canceled"),

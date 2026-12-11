@@ -90,6 +90,8 @@ interface EeUsageLimitCreditGrantsTable {
   account_id: string;
   reference: string;
   conversations: number;
+  /** Tenths of a conversation taken back after the grant's payment was refunded or disputed. */
+  reversed_tenths: Generated<number>;
   created_at: Generated<Date>;
 }
 

@@ -181,8 +181,8 @@ export const usageLimitMigrator: ApplicationDatabaseMigrator = {
       DROP CONSTRAINT IF EXISTS ee_usage_limit_credits_balance_tenths_check
     `);
 
-    // Prepaid top-up grants, one row per idempotency reference (a Stripe event
-    // id or any other caller-supplied unique string). `addCredits` inserts here
+    // Prepaid top-up grants, one row per idempotency reference (a pack's checkout
+    // session or invoice, or any other caller-supplied unique string). `addCredits` inserts here
     // ON CONFLICT DO NOTHING and only bumps ee_usage_limit_credits when a row
     // was actually inserted, so replaying the same reference is a no-op.
     await database.query(`
@@ -193,6 +193,14 @@ export const usageLimitMigrator: ApplicationDatabaseMigrator = {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (account_id, reference)
       )
+    `);
+
+    // How much of a grant a refund or dispute took back. Only the unspent part of a grant is ever
+    // reversed, so this never exceeds the grant itself.
+    await database.query(`
+      ALTER TABLE ee_usage_limit_credit_grants
+      ADD COLUMN IF NOT EXISTS reversed_tenths INTEGER NOT NULL DEFAULT 0
+        CHECK (reversed_tenths >= 0 AND reversed_tenths <= conversations * 10)
     `);
 
     await database.query(`

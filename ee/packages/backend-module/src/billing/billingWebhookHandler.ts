@@ -10,8 +10,18 @@ import {
   buildSubscriptionEndedEmail,
   resolveBillingNoticeRecipients,
 } from "./billingEmailContent.js";
-import { isTopUpPrice, planIdForProduct, statusFromStripe } from "./planPricing.js";
-import type { StripeGateway, StripeWebhookEvent } from "./stripeGateway.js";
+import type { CreditGrantReversal } from "../usageLimits/creditLedger.js";
+import {
+  autoTopUpPackReference,
+  checkoutPackReference,
+  disputedShare,
+  isPackCheckout,
+  packGrantDecision,
+  packGrantForPurchase,
+  refundedShare,
+} from "./packPayments.js";
+import { planIdForProduct, statusFromStripe } from "./planPricing.js";
+import type { StripeChargeEventData, StripeCheckoutSessionEventData, StripeGateway, StripeWebhookEvent } from "./stripeGateway.js";
 
 /** The subset of `EnterpriseUsageLimitService` this handler needs -- narrow enough that a fake
  *  satisfies it in tests without depending on the real service. */
@@ -21,6 +31,7 @@ export interface BillingUsageLimitPort {
     credits: number;
     applied: boolean;
   }>;
+  reverseCreditGrant(input: { accountId: string; reference: string; share: number }): Promise<CreditGrantReversal>;
 }
 
 export interface BillingAuditPort {
@@ -56,19 +67,30 @@ interface BillingWebhookResult {
   outcome: string;
 }
 
+/** What one event came to. `facts` are the few counts or reasons the log line needs -- never a
+ *  payload field, a customer detail, or anything card-related. */
+interface EventOutcome {
+  outcome: string;
+  accountId: string | null;
+  facts?: Readonly<Record<string, string | number>>;
+}
+
 const toDate = (unixSeconds: number | null): Date | null =>
   unixSeconds === null ? null : new Date(unixSeconds * 1000);
 
 /** Outcomes that warrant a `warn` line instead of `info` (per the design memo's logging rule). */
-const WARN_OUTCOMES = new Set(["unmapped_price", "unknown_customer"]);
+const WARN_OUTCOMES = new Set([
+  "unmapped_price",
+  "unknown_customer",
+  "free_pack_refused",
+  "pack_reversal_partial",
+  "pack_reversal_nothing_left",
+  "pack_reversal_unmatched",
+]);
 
-const logOutcome = (
-  logger: BillingWebhookLogger,
-  event: { id: string; type: string },
-  accountId: string | null,
-  outcome: string,
-): void => {
-  const entry = { eventId: event.id, type: event.type, accountId, outcome };
+const logOutcome = (logger: BillingWebhookLogger, event: { id: string; type: string }, result: EventOutcome): void => {
+  const { outcome, accountId, facts } = result;
+  const entry = { eventId: event.id, type: event.type, accountId, outcome, ...facts };
   if (WARN_OUTCOMES.has(outcome)) {
     logger.warn(entry, "billing webhook");
   } else {
@@ -165,43 +187,71 @@ const planDisplay = (planId: string): { name: string; monthlyConversations: numb
   return { name: plan?.name ?? planId, monthlyConversations: plan?.monthlyConversations ?? 0 };
 };
 
+/**
+ * The one path that grants a pack bought through Checkout, for both events that can settle it:
+ * `completed` when the payment was collected at checkout, `async_payment_succeeded` when a delayed
+ * method (SEPA Direct Debit and the like) cleared later. Grants only a paid session, under the
+ * session's own reference, so whichever settling event arrives second finds the grant already made.
+ */
+const grantCheckoutPack = async (
+  event: { id: string; type: string },
+  session: StripeCheckoutSessionEventData,
+  deps: BillingWebhookHandlerDeps,
+): Promise<EventOutcome> => {
+  const accountId = session.clientReferenceId;
+  if (!accountId) {
+    return { outcome: "unknown_customer", accountId: null };
+  }
+  if (!isPackCheckout(session)) {
+    return { outcome: "unmapped_price", accountId };
+  }
+  const decision = packGrantDecision(session.paymentStatus);
+  if (!decision.grant) {
+    const outcome = decision.reason === "no_payment_required" ? "free_pack_refused" : "pack_grant_skipped";
+    return { outcome, accountId, facts: { reason: decision.reason } };
+  }
+
+  let granted = false;
+  const result = await applyIdempotently(
+    deps.repository,
+    { eventId: event.id, eventType: event.type, accountId, outcome: "credits_granted" },
+    async () => {
+      const credit = await deps.usage.addCredits({
+        accountId,
+        conversations: PLAN_CATALOG.topUp.conversations,
+        reference: checkoutPackReference(session.id),
+      });
+      granted = credit.applied;
+    },
+  );
+  if (result === "duplicate") {
+    return { outcome: "duplicate", accountId };
+  }
+  if (!granted) {
+    return { outcome: "already_granted", accountId };
+  }
+  await deps.audit.record({
+    accountId,
+    workspaceId: null,
+    eventType: "billing.credits_granted",
+    eventStatus: "success",
+    metadata: { eventId: event.id, eventType: event.type, conversations: PLAN_CATALOG.topUp.conversations },
+  });
+  return { outcome: "credits_granted", accountId };
+};
+
 const handleCheckoutCompleted = async (
   event: Extract<StripeWebhookEvent, { type: "checkout.session.completed" }>,
   deps: BillingWebhookHandlerDeps,
-): Promise<{ outcome: string; accountId: string | null }> => {
+): Promise<EventOutcome> => {
   const { session } = event;
+  if (session.mode === "payment") {
+    return grantCheckoutPack(event, session, deps);
+  }
   if (!session.clientReferenceId) {
     return { outcome: "unknown_customer", accountId: null };
   }
   const accountId = session.clientReferenceId;
-
-  if (session.mode === "payment") {
-    if (!isTopUpPrice({ lookup_key: session.priceLookupKey })) {
-      return { outcome: "unmapped_price", accountId };
-    }
-    const result = await applyIdempotently(
-      deps.repository,
-      { eventId: event.id, eventType: event.type, accountId, outcome: "credits_granted" },
-      async () => {
-        await deps.usage.addCredits({
-          accountId,
-          conversations: PLAN_CATALOG.topUp.conversations,
-          reference: event.id,
-        });
-      },
-    );
-    if (result === "duplicate") {
-      return { outcome: "duplicate", accountId };
-    }
-    await deps.audit.record({
-      accountId,
-      workspaceId: null,
-      eventType: "billing.credits_granted",
-      eventStatus: "success",
-      metadata: { eventId: event.id, eventType: event.type, conversations: PLAN_CATALOG.topUp.conversations },
-    });
-    return { outcome: "credits_granted", accountId };
-  }
 
   // mode === "subscription" (or "setup", which we never sell -- treated the same as an
   // unresolvable price rather than a distinct branch).
@@ -243,6 +293,99 @@ const handleCheckoutCompleted = async (
     build: () => buildPlanChangedEmail({ accountId, planName: display.name, monthlyConversations: display.monthlyConversations, appBaseUrl: deps.appBaseUrl }),
   });
   return { outcome: "plan_assigned", accountId };
+};
+
+/** A delayed payment cleared: grant the pack the `completed` event held back. A subscription's
+ *  own delayed payment needs nothing here -- its invoice events carry it. */
+const handleAsyncPaymentSucceeded = async (
+  event: Extract<StripeWebhookEvent, { type: "checkout.session.async_payment_succeeded" }>,
+  deps: BillingWebhookHandlerDeps,
+): Promise<EventOutcome> =>
+  event.session.mode === "payment"
+    ? grantCheckoutPack(event, event.session, deps)
+    : { outcome: "not_a_pack", accountId: event.session.clientReferenceId };
+
+/** A delayed payment failed: the `completed` event granted nothing, so there is nothing to undo. */
+const handleAsyncPaymentFailed = (
+  event: Extract<StripeWebhookEvent, { type: "checkout.session.async_payment_failed" }>,
+): EventOutcome => {
+  const { session } = event;
+  if (!isPackCheckout(session)) {
+    return { outcome: "not_a_pack", accountId: session.clientReferenceId };
+  }
+  return { outcome: "pack_grant_skipped", accountId: session.clientReferenceId, facts: { reason: "async_payment_failed" } };
+};
+
+const reversalOutcome = (reversal: CreditGrantReversal): string => {
+  if (!reversal.found) {
+    return "pack_reversal_unmatched";
+  }
+  if (reversal.unrecoverableConversations > 0) {
+    return reversal.reversedConversations > 0 ? "pack_reversal_partial" : "pack_reversal_nothing_left";
+  }
+  return reversal.reversedConversations > 0 ? "pack_reversed" : "pack_reversal_already_applied";
+};
+
+/**
+ * A refund or dispute on a pack's payment: takes back the unspent part of that pack's grant, in
+ * proportion to `share` (how much of the price the customer has had back so far). What was
+ * already spent stays spent; it is audited as a failed reversal so staff can follow it up with
+ * the customer. A charge for anything but a pack is left alone.
+ */
+const reversePackPayment = async (
+  event: { id: string; type: string },
+  charge: StripeChargeEventData,
+  share: number,
+  deps: BillingWebhookHandlerDeps,
+): Promise<EventOutcome> => {
+  const pack = packGrantForPurchase(charge.purchase);
+  if (!pack) {
+    return { outcome: "not_a_pack", accountId: null };
+  }
+  const { accountId, reference } = pack;
+
+  // Replaced inside the claimed transaction below, which always runs before it is read; a holder
+  // keeps TypeScript from narrowing it to this placeholder across the callback.
+  const settled: { reversal: CreditGrantReversal } = { reversal: { found: false } };
+  const result = await applyIdempotently(
+    deps.repository,
+    { eventId: event.id, eventType: event.type, accountId, outcome: "pack_reversal" },
+    async () => {
+      // Safe to re-run on a retry: the ledger reverses toward an absolute share of the grant.
+      settled.reversal = await deps.usage.reverseCreditGrant({ accountId, reference, share });
+    },
+  );
+  if (result === "duplicate") {
+    return { outcome: "duplicate", accountId };
+  }
+  const { reversal } = settled;
+  const outcome = reversalOutcome(reversal);
+  const baseMetadata = { eventId: event.id, eventType: event.type, chargeId: charge.id, reference, share };
+
+  if (!reversal.found) {
+    await deps.audit.record({
+      accountId,
+      workspaceId: null,
+      eventType: "billing.pack_reversal_unmatched",
+      eventStatus: "failure",
+      metadata: baseMetadata,
+    });
+    return { outcome, accountId };
+  }
+  const counts = {
+    reversedConversations: reversal.reversedConversations,
+    unrecoverableConversations: reversal.unrecoverableConversations,
+  };
+  if (outcome !== "pack_reversal_already_applied") {
+    await deps.audit.record({
+      accountId,
+      workspaceId: null,
+      eventType: "billing.pack_reversed",
+      eventStatus: reversal.unrecoverableConversations > 0 ? "failure" : "success",
+      metadata: { ...baseMetadata, ...counts },
+    });
+  }
+  return { outcome, accountId, facts: counts };
 };
 
 const handleSubscriptionUpdated = async (
@@ -404,7 +547,7 @@ const handleAutoTopUpInvoicePaid = async (
       const creditResult = await deps.usage.addCredits({
         accountId,
         conversations: PLAN_CATALOG.topUp.conversations,
-        reference: `auto_top_up:${invoice.id}`,
+        reference: autoTopUpPackReference(invoice.id),
       });
       granted = creditResult.applied;
       await deps.autoTopUps.markPaid(autoTopUpId);
@@ -546,7 +689,7 @@ export const handleBillingWebhookEvent = async (
   // The union's catch-all member (`{ id: string; type: string }`, for event types we never act
   // on) has a non-literal `type`, so `switch (event.type)` cannot narrow it away from the literal
   // cases below -- each branch re-asserts the member the runtime switch already guarantees.
-  let result: { outcome: string; accountId: string | null };
+  let result: EventOutcome;
   switch (event.type) {
     case "checkout.session.completed":
       result = await handleCheckoutCompleted(
@@ -575,10 +718,31 @@ export const handleBillingWebhookEvent = async (
         deps,
       );
       break;
+    case "checkout.session.async_payment_succeeded":
+      result = await handleAsyncPaymentSucceeded(
+        event as Extract<StripeWebhookEvent, { type: "checkout.session.async_payment_succeeded" }>,
+        deps,
+      );
+      break;
+    case "checkout.session.async_payment_failed":
+      result = handleAsyncPaymentFailed(
+        event as Extract<StripeWebhookEvent, { type: "checkout.session.async_payment_failed" }>,
+      );
+      break;
+    case "charge.refunded": {
+      const { charge } = event as Extract<StripeWebhookEvent, { type: "charge.refunded" }>;
+      result = await reversePackPayment(event, charge, refundedShare(charge), deps);
+      break;
+    }
+    case "charge.dispute.created": {
+      const { dispute } = event as Extract<StripeWebhookEvent, { type: "charge.dispute.created" }>;
+      result = await reversePackPayment(event, dispute.charge, disputedShare(dispute), deps);
+      break;
+    }
     default:
       result = { outcome: "ignored", accountId: null };
       break;
   }
-  logOutcome(deps.logger, event, result.accountId, result.outcome);
+  logOutcome(deps.logger, event, result);
   return { outcome: result.outcome };
 };

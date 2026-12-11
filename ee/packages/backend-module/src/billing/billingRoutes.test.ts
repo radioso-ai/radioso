@@ -604,8 +604,13 @@ describe("POST /api/v1/ee/billing/checkout", () => {
 
     expect(response.body).toEqual({ url: "https://checkout.stripe.com/session/123" });
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
-      // A pack takes no promotion code: a 100 % code would otherwise grant a free pack.
-      expect.objectContaining({ mode: "payment", allowPromotionCodes: false }),
+      // A pack takes no promotion code: a 100 % code would otherwise grant a free pack. Its `kind`
+      // is how the webhook later recognises the session as a pack.
+      expect.objectContaining({
+        mode: "payment",
+        allowPromotionCodes: false,
+        paymentMetadata: expect.objectContaining({ kind: "topup" }),
+      }),
     );
   });
 

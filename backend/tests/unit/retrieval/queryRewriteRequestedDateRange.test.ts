@@ -150,6 +150,21 @@ describe("requested date range prompt rule", () => {
     expect(rule).toContain("most recent past occurrence");
     expect(rule).not.toContain("is its next occurrence from today unless");
   });
+
+  it("keeps the period the conversation last fixed on a follow-up that names none, unless it names its own or turns to a fresh subject", () => {
+    const rule = rangeRule(loadPromptTemplate("retrieval/query-rewrite.md")) ?? "";
+
+    expect(rule).toContain("names no period keeps the period the conversation last fixed for that request");
+    expect(rule).toContain("the previous request's period, when given, is how that request was resolved");
+    expect(rule).toContain("a period the follow-up names replaces it, and a fresh subject does not inherit it");
+  });
+
+  it("gives an open question about what is coming up no period, even as a follow-up", () => {
+    const rule = rangeRule(loadPromptTemplate("retrieval/query-rewrite.md")) ?? "";
+
+    expect(rule).toContain("Use null for an open question about what is coming up, follow-up or not,");
+    expect(rule.indexOf("follow-up or not")).toBeGreaterThan(rule.indexOf("last fixed for that request"));
+  });
 });
 
 describe("reference-back prompt rule", () => {

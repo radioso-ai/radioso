@@ -53,9 +53,10 @@ import type { TurnSelectionStrategy } from "./turnSelectionStrategy.js";
 import { ChatTurnSkillSelector } from "./turnSkillSelector.js";
 import { agentCapabilitiesHandle } from "./agentCapabilities.js";
 import type { AgentSkillTurnRuntime, AgentSkillTurnSkillProvider } from "./agentSkillTurnSkillProvider.js";
-import type {
-  ChatConversationTurnInterpreter,
-  ConversationTurnInterpretationResult,
+import {
+  preparedTurnInterpretationInput,
+  type ChatConversationTurnInterpreter,
+  type ConversationTurnInterpretationResult,
 } from "./conversationTurnInterpreter.js";
 import { RoutineChatModelGateway, type RoutineChatGateway } from "./routines/routineChatModelGateway.js";
 import { pageReadAwareRoutineRunner, type CommittedPageRead } from "./routines/pageReadAwareRoutineRunner.js";
@@ -1181,6 +1182,7 @@ export class ChatTurnAssembly {
     );
     const interpreted = planned ?? (this.options.turnInterpreter
       ? await this.options.turnInterpreter.interpretChatTurn({
+        ...preparedTurnInterpretationInput(input.session),
         query: input.request.query,
         history: input.session.history,
         responseIdentity: input.session.retrieval.responseIdentity,
@@ -1189,9 +1191,7 @@ export class ChatTurnAssembly {
         accountId: input.request.accountId,
         conversationId: input.session.conversation.id,
         messageId: input.session.userMessage.id,
-        agentSkillSettings: input.session.agent.skillSettings,
         usageAttribution: input.session.usageAttribution,
-        conversationSummary: input.session.conversationSummary,
         pageReadCapability: input.session.pageReadCapability,
         timeZone: input.session.referenceTimeZone?.timeZone,
       })

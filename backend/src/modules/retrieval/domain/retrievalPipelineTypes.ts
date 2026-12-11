@@ -14,6 +14,11 @@ export interface RewriteContinuityState {
   activeSubject?: string;
   relatedEntities: string[];
   groundedTitles: string[];
+  /**
+   * The period the latest rewritten request resolved to, offered to the next turn's
+   * interpretation so a follow-up can keep it. Absent when that request named none.
+   */
+  requestedDateRange?: RequestedDateRange;
 }
 
 export const REWRITE_STATUS = {

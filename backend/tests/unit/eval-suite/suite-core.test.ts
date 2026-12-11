@@ -171,6 +171,35 @@ describe("trace assertions", () => {
     expect(evaluateTraceAssertion(assertion, observed()).status).toBe("error");
   });
 
+  // A follow-up that names no period keeps the one the earlier request resolved to.
+  it("reads turn_requested_date_range from the period the retrieval interpretation resolved", () => {
+    const resolved = (requestedDateRange: unknown) =>
+      observed({
+        turnTrace: trace([{
+          id: "dispatch:retrieval",
+          kind: "skill_dispatch",
+          status: "applied",
+          outputs: {},
+          subTrace: {
+            namespace: "retrieval",
+            version: 1,
+            payload: { stages: [{ stageId: "interpretation", kind: "query_interpretation", outputs: { requestedDateRange } }] },
+          },
+        }]),
+      });
+    const march = { type: "turn_requested_date_range", dateFrom: "2027-03-01", dateTo: "2027-03-31" } as const;
+
+    expect(evaluateTraceAssertion(march, resolved({ dateFrom: "2027-03-01", dateTo: "2027-03-31" })).status).toBe("pass");
+    const lost = evaluateTraceAssertion(march, resolved(null));
+    expect(lost.status).toBe("fail");
+    expect(lost.reason).toContain("no period");
+    const other = evaluateTraceAssertion(march, resolved({ dateFrom: "2027-04-01", dateTo: "2027-04-30" }));
+    expect(other.status).toBe("fail");
+    expect(other.reason).toContain("2027-04-01 to 2027-04-30");
+    expect(evaluateTraceAssertion(march, observed({ turnTrace: trace([]) })).status).toBe("fail");
+    expect(evaluateTraceAssertion(march, observed()).status).toBe("error");
+  });
+
   // #1963: the planner's classification of a request to write the visitor's own message.
   it("reads turn_asks_to_write_user_message from the interpretation stage's framing", () => {
     const interpreted = (framing?: Record<string, unknown>) =>

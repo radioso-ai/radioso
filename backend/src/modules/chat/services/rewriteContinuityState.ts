@@ -1,5 +1,9 @@
 import { CHAT_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
-import type { RetrievalExecutionDiagnostics, RewriteContinuityState } from "../../retrieval/public.js";
+import {
+  readRequestedDateRange,
+  type RetrievalExecutionDiagnostics,
+  type RewriteContinuityState,
+} from "../../retrieval/public.js";
 import type { ChatCitation } from "../contracts/answerTypes.js";
 
 const normalizeContinuityValue = (value?: string): string | undefined => {
@@ -48,6 +52,23 @@ const collectContinuityValues = (values: Array<string | undefined>): string[] =>
   return unique;
 };
 
+const continuityState = (parts: {
+  activeSubject?: string;
+  groundedTitles: string[];
+  requestedDateRange?: RewriteContinuityState["requestedDateRange"];
+}): RewriteContinuityState | undefined => {
+  if (!parts.activeSubject && parts.groundedTitles.length === 0 && !parts.requestedDateRange) {
+    return undefined;
+  }
+
+  return {
+    activeSubject: parts.activeSubject,
+    relatedEntities: [],
+    groundedTitles: parts.groundedTitles,
+    ...(parts.requestedDateRange ? { requestedDateRange: parts.requestedDateRange } : {}),
+  };
+};
+
 export const buildRewriteContinuityState = (input: {
   previousState?: RewriteContinuityState;
   diagnostics: RetrievalExecutionDiagnostics;
@@ -62,17 +83,13 @@ export const buildRewriteContinuityState = (input: {
       ?? input.previousState?.activeSubject,
     groundedTitles,
   );
-  const relatedEntities: string[] = [];
+  // Always this turn's own period, so the next turn reads it as the previous request's: none when
+  // the request named none or nothing was rewritten (a direct reply, a routine step, a skipped or
+  // failed rewrite). A period only the conversation holds is the prompt rule's to read.
+  const rewrite = input.diagnostics.rewriteRan ? input.diagnostics.rewriteProposal : undefined;
+  const requestedDateRange = readRequestedDateRange(rewrite?.requestedDateRange).range;
 
-  if (!activeSubject && relatedEntities.length === 0 && groundedTitles.length === 0) {
-    return undefined;
-  }
-
-  return {
-    activeSubject,
-    relatedEntities,
-    groundedTitles,
-  };
+  return continuityState({ activeSubject, groundedTitles, requestedDateRange });
 };
 
 export const normalizeRewriteContinuityState = (state: unknown): RewriteContinuityState | undefined => {
@@ -90,15 +107,10 @@ export const normalizeRewriteContinuityState = (state: unknown): RewriteContinui
     typeof candidate.activeSubject === "string" ? candidate.activeSubject : undefined,
     groundedTitles,
   );
-  const relatedEntities: string[] = [];
 
-  if (!activeSubject && relatedEntities.length === 0 && groundedTitles.length === 0) {
-    return undefined;
-  }
-
-  return {
+  return continuityState({
     activeSubject,
-    relatedEntities,
     groundedTitles,
-  };
+    requestedDateRange: readRequestedDateRange(candidate.requestedDateRange).range,
+  });
 };

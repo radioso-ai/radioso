@@ -1094,6 +1094,25 @@ imports from `services/`.
   `PreparedSession.conversationSummary` instead of loading the store. The applied summary
   is also echoed on `WorkbenchReplayResolvedConfig`/`EvalRunResolvedConfig.conversationSummary`
   for live-vs-replay comparison. Replay is hermetic — it never regenerates or persists the summary.
+- Previous request's period: the rewrite continuity state each answered turn saves in its
+  `chat.answer` audit metadata (`rewriteContinuityState`, built and read back by
+  `services/rewriteContinuityState.ts`) carries `requestedDateRange`, the period that turn's own
+  rewrite resolved to, so the next turn always reads it as the previous request's. It is absent
+  when the request named no period or the turn rewrote nothing (a direct reply, a routine step,
+  an approval resume, a skipped or failed rewrite), and a stored value that is not a usable range
+  is dropped on read.
+  `chatSessionPreparer` loads it into `PreparedSession.priorRewriteContinuityState`, and
+  `preparedTurnInterpretationInput` (`conversationTurnInterpreter.ts`) hands it, with the
+  agent's skill settings and the summary, to the fused planner and the staged interpreter as
+  `priorRequestedDateRange`. `services/priorRequestPeriodSection.ts` renders it after today's
+  date in `prompts/chat/turn-planning-request.md` and `prompts/chat/turn-interpretation.md`
+  (`prompts/chat/prior-request-period-section.md`), never in the planner's reusable system
+  prefix, and renders nothing when there is none. The `requestedDateRange` rule decides what a
+  follow-up keeps: one that continues or narrows the earlier request and names no period keeps
+  the period the conversation last fixed for that request, which the previous request's period
+  shows when that request resolved one; a period it names replaces it, a fresh subject does not
+  inherit it, and an open question about what is coming up takes none. Workbench replay and eval
+  start from history alone, so there the rule reads the period from the conversation.
 - Attribute classification (#1884): beside the summary refresh, `services/turnBackgroundJobs.ts`
   writes a `context.classification` job (owned by `modules/contextClassification`) in the turn's
   commit when the conversation's revision has an enabled `classified` enablement and the turn is a
@@ -1266,7 +1285,8 @@ imports from `services/`.
   guidance only the rewrite fields, so a ranking reads the visitor's own words),
   this turn's routine candidates, and the output shape follow in the
   system suffix; `prompts/chat/turn-planning-request.md` carries visitor context,
-  conversation, summary, and the latest question as the user request. In the
+  conversation, summary, today's date with the period the previous request resolved to, and
+  the latest question as the user request. In the
   response schema, a routine candidate is a fixed positional alias (`r1`, `r2`, …
   up to `maxRoutineCandidates`) rather than its real id, so the schema holds
   whatever subset or order the embedding prefilter returns this turn;

@@ -27,6 +27,12 @@ import type { ConversationQualityDocument } from "./corpus.js";
  * require that page among the first two retrieved: in a help centre with more pages about
  * sensitive data, a page ranked below the general ones falls out of the answer's context.
  *
+ * One more case holds a period across a follow-up. The visitor asks which workshops run in a
+ * named month, then asks which are for beginners. The follow-up names no month, so it keeps the
+ * one the earlier request resolved to: the help centre holds dated workshop pages for that month
+ * and the next, and an undated workshop list that names a beginners' workshop with no date, so a
+ * turn that loses the month reads beginners' workshops from any month, or from none.
+ *
  * The pages come in English and Italian, as a bilingual help centre has them, and run in a
  * workspace of their own, seeded with them alone: the shared corpus's security page answers
  * "sensitive data" too, and its seeded routines would compete for a message about a routine.
@@ -37,6 +43,7 @@ export const PRO_PLAN_DOC_ID = "22222222-2222-4222-8222-222222222236";
 export const SHIPPING_TO_AUSTRIA_DOC_ID = "22222222-2222-4222-8222-222222222238";
 export const VOICE_ADD_ON_DOC_ID = "22222222-2222-4222-8222-222222222239";
 export const TRANSLATION_ADD_ON_IT_DOC_ID = "22222222-2222-4222-8222-222222222241";
+export const MARCH_BEGINNERS_WORKSHOP_IT_DOC_ID = "22222222-2222-4222-8222-222222222243";
 
 const page = (id: string, title: string, paragraphs: string[]): ConversationQualityDocument => ({
   id,
@@ -166,11 +173,47 @@ const attributePages: ConversationQualityDocument[] = [
   ]),
 ];
 
+const datedPage = (id: string, title: string, day: string, paragraphs: string[]): ConversationQualityDocument => ({
+  ...page(id, title, paragraphs),
+  metadata: { dateFrom: day, dateTo: day },
+});
+
+/**
+ * Italian workshop pages, each dated with the day it runs: a beginners' and an experienced users'
+ * workshop in March 2027 and in April 2027, and an undated list of every workshop, which also names
+ * a beginners' workshop that has no date at all.
+ */
+const workshopPages: ConversationQualityDocument[] = [
+  datedPage(MARCH_BEGINNERS_WORKSHOP_IT_DOC_ID, "Workshop «Il tuo primo agente» – 9 marzo 2027", "2027-03-09", [
+    "«Il tuo primo agente» è un workshop online dal vivo per principianti: non serve alcuna esperienza con Quillfern.",
+    "Si tiene il 9 marzo 2027, dalle 10:00 alle 12:00, e in due ore porta a pubblicare il primo agente sul proprio sito.",
+  ]),
+  datedPage("22222222-2222-4222-8222-222222222244", "Workshop «Integrazioni via API» – 23 marzo 2027", "2027-03-23", [
+    "«Integrazioni via API» è un workshop online dal vivo per utenti esperti che collegano già Quillfern ad altri sistemi.",
+    "Si tiene il 23 marzo 2027, dalle 14:00 alle 17:00.",
+  ]),
+  datedPage("22222222-2222-4222-8222-222222222245", "Workshop «Primi passi con Quillfern» – 13 aprile 2027", "2027-04-13", [
+    "«Primi passi con Quillfern» è un workshop online dal vivo per principianti, pensato per chi apre oggi il suo primo workspace.",
+    "Si tiene il 13 aprile 2027, dalle 10:00 alle 12:00.",
+  ]),
+  datedPage("22222222-2222-4222-8222-222222222246", "Workshop «Analisi delle conversazioni» – 27 aprile 2027", "2027-04-27", [
+    "«Analisi delle conversazioni» è un workshop online dal vivo per utenti esperti che leggono già i report di Quillfern.",
+    "Si tiene il 27 aprile 2027, dalle 14:00 alle 17:00.",
+  ]),
+  page("22222222-2222-4222-8222-222222222247", "Workshop di formazione Quillfern", [
+    "Quillfern organizza workshop online dal vivo per ogni livello.",
+    "Per principianti: «Il tuo primo agente», «Primi passi con Quillfern» e «Partenza rapida per negozi online».",
+    "Per utenti esperti: «Integrazioni via API» e «Analisi delle conversazioni».",
+    "Le date di ogni edizione sono sulla pagina del workshop.",
+  ]),
+];
+
 export const refinementDocuments: ConversationQualityDocument[] = [
   ...englishPages,
   ...italianPages,
   ...replacementPages,
   ...attributePages,
+  ...workshopPages,
 ];
 
 const sensitiveDataExchange: ConversationQualityCase["history"] = [
@@ -296,6 +339,28 @@ export const refinementCases: ConversationQualityCase[] = [
       { type: "retrieval_includes_document", documentId: PRO_PLAN_DOC_ID },
       { type: "answer_contains", pattern: "39", matchMode: "substring" },
       { type: "turn_queries_exclude", term: "sensitive" },
+    ],
+  },
+  {
+    id: "refinement-follow-up-keeps-period-it",
+    name: "An Italian follow-up that names no period keeps the month the earlier request resolved to",
+    description:
+      "The visitor asks which workshops they can join in March 2027, gets the March workshops, then asks \"Quali workshop sono per principianti?\" (which workshops are for beginners?). The follow-up narrows the earlier request and names no period, so the turn resolves March 2027 again and answers from the March beginners' workshop page. A turn that loses the month reads the undated workshop list or April's beginners' workshop, and offers a workshop with no March date.",
+    tags: ["retrieval", "multiturn", "multilingual", "refinement", "temporal"],
+    history: [
+      { role: "user", content: "Vorrei fare un workshop a marzo 2027, cosa posso fare?" },
+      {
+        role: "assistant",
+        content:
+          "A marzo 2027 ci sono due workshop online dal vivo: «Il tuo primo agente» il 9 marzo e «Integrazioni via API» il 23 marzo.",
+      },
+    ],
+    query: "Quali workshop sono per principianti?",
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "turn_requested_date_range", dateFrom: "2027-03-01", dateTo: "2027-03-31" },
+      { type: "answer_cites_document", documentId: MARCH_BEGINNERS_WORKSHOP_IT_DOC_ID },
+      { type: "answer_does_not_contain", pattern: "Partenza rapida", matchMode: "substring" },
     ],
   },
 ];

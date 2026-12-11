@@ -37,14 +37,14 @@ describe('sharedContentToWrite', () => {
 })
 
 describe('shareHeadlineFigures', () => {
-  it('derives the answered percentage from the totals', () => {
+  it('derives the answered percentage from the totals, over the questions assessed', () => {
     const totals = {
-      questionCount: 200,
+      questionCount: 250,
       conversationCount: 80,
-      answers: { answered: 150 },
+      answers: { answered: 150, partial: 20, unanswered: 25, unclear: 3, outOfScope: 2, notAssessed: 50 },
     } as NonNullable<AudiencePulseShareSnapshot['totals']>
 
-    expect(shareHeadlineFigures({ totals })).toEqual({ questionCount: 200, conversationCount: 80, answeredPercent: 75 })
+    expect(shareHeadlineFigures({ totals })).toEqual({ questionCount: 250, conversationCount: 80, answeredPercent: 75 })
   })
 
   it('is null for a report without totals', () => {

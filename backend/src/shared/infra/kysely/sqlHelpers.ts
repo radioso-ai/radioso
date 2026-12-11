@@ -1,5 +1,6 @@
 import { sql, type Expression, type RawBuilder } from "kysely";
 
+import { routineStepReplyMetadata } from "../../domain/routineStepReply.js";
 import { stringifyJsonb } from "../jsonb.js";
 import type { JsonValue } from "./schema.js";
 import type { Db } from "./types.js";
@@ -60,6 +61,13 @@ export const jsonbSet = (
  */
 export const visibleMessagePhotoCountSql = (metadata: Expression<unknown>): RawBuilder<number> =>
   sql`(case when jsonb_typeof(${metadata} -> 'imageInput' -> 'typedText') = 'string' and jsonb_typeof(${metadata} -> 'imageInput' -> 'images') = 'array' then jsonb_array_length(${metadata} -> 'imageInput' -> 'images') else 0 end)`;
+
+/**
+ * Whether a message answers a running routine's step (#2029), in SQL: its metadata contains the
+ * marker. The query-side twin of `isRoutineStepReply`; never NULL on a non-null metadata column.
+ */
+export const routineStepReplySql = (metadata: Expression<unknown>): RawBuilder<boolean> =>
+  sql`(${metadata} @> ${toJsonb(routineStepReplyMetadata())})`;
 
 /**
  * The text of a user message as a person reads it, in SQL: what the visitor typed when the message

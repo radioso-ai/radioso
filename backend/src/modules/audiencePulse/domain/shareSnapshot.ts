@@ -30,11 +30,15 @@ const answerTally = z.object({
   contentGapEligibleCount: count,
 }).strict();
 
+/** Absent from a link made before it existed: the answered rates there read every question as assessed. */
+const notAssessedCount = count.optional();
+
 const periodTotals = {
   questionCount: count,
   conversationCount: count,
   answeredCount: count,
   contentGapEligibleCount: count,
+  notAssessedCount,
 };
 
 const shareTheme = z.object({
@@ -100,6 +104,7 @@ export const audiencePulseShareSnapshotSchema = z.object({
     questionCount: count,
     answeredCount: count,
     contentGapEligibleCount: count,
+    notAssessedCount,
   }).strict()).optional(),
   previousGeneratedAt: z.union([dateTime, z.null()]).optional(),
 }).strict();
@@ -202,6 +207,7 @@ export const projectShareSnapshot = (input: {
             questionCount: channel.questionCount,
             answeredCount: channel.answeredCount,
             contentGapEligibleCount: channel.contentGapEligibleCount,
+            ...pickNotAssessed(channel),
           })),
         }
       : {}),
@@ -230,16 +236,22 @@ const pickGrounding = (grounding: Grounding): Grounding => ({
   contentGapEligible: grounding.contentGapEligible,
 });
 
+/** A report saved before the not-assessed count existed has none to carry. */
+const pickNotAssessed = (counts: { notAssessedCount?: number }): { notAssessedCount?: number } =>
+  counts.notAssessedCount === undefined ? {} : { notAssessedCount: counts.notAssessedCount };
+
 const pickPeriodTotals = (totals: {
   questionCount: number;
   conversationCount: number;
   answeredCount: number;
   contentGapEligibleCount: number;
+  notAssessedCount?: number;
 }) => ({
   questionCount: totals.questionCount,
   conversationCount: totals.conversationCount,
   answeredCount: totals.answeredCount,
   contentGapEligibleCount: totals.contentGapEligibleCount,
+  ...pickNotAssessed(totals),
 });
 
 const pickTotals = (totals: Totals): Totals => ({

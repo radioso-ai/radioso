@@ -1,7 +1,7 @@
 ---
 title: "Topic Census"
 description: "How Audience Pulse computes an exact, deterministic topic distribution over visitor questions and tracks topic identity across analyses."
-last_updated: 2026-12-02
+last_updated: 2026-12-11
 ---
 
 # Topic Census
@@ -17,6 +17,27 @@ record into plain words: a topic row reads **new** when the topic emerged
 since the previous analysis, and **up from N** or **down from N** when an
 exactly matched topic's count and share both moved materially. Topics that
 disappeared are listed under the topic rows.
+
+An eligible question is a visitor's own message on an end-user channel (test
+chats, eval replays, and Ray's probes stay out) that is no routine step's
+reply. A turn takes its visitor message as a step's reply when a routine took
+it as a field's value, an applied `routine_resume` stage (the routine was
+running before the message) or `routine_slot_correction` stage (a field
+corrected after the routine finished), and the reply answered nothing: its
+answer outcome is `non_retrieval_response` and no `answer_coverage_head`
+stage assessed an answer. The outcome decides because a routine step that
+grounds on a search (`retrieval.context`) answers through the retrieval
+renderer, which records a retrieval outcome, while no coverage sink rides on a
+routine's reply, so the trace has no coverage verdict for it. Such a turn's
+commit sets `routineStepReply: true` on the message's metadata
+(`isRoutineStepReplyTurn` in
+`chat/services/routines/visitorMessageMarks.ts`). The message that starts a
+routine, and one a running routine answered from the workspace's content, stay
+questions; a free-text field's answer is a step's reply like any other value.
+`audiencePulseHistorySource.ts` owns the question rule, as one query and its
+twin for a message already read (`isAudiencePulseQuestion`); the census
+population, the report counts, the previous period, a saved report's question
+lists, evidence anchors, and facet extraction all read it.
 
 The work runs in Postgres and the workspace's own model tiers. `@radioso/census`
 (`packages/census`), the clustering and identity-matching library it depends
@@ -291,7 +312,14 @@ for the questions no topic claimed. Each topic's own counts plus that block
 add up to the totals, bucket by bucket. `dailyVolume` has one entry per UTC
 day the window touches, zero-filled, and `channels` counts by the
 conversation's source channel, the largest first. A report still waiting on
-facets carries all three, with every question unclassified.
+facets carries all three, with every question unclassified. Each day, each
+channel, and `previousPeriod` carry `notAssessedCount` beside
+`answeredCount` and `contentGapEligibleCount`: the dashboard takes its
+answered and no-answer rates over assessed questions, `questionCount` less
+`notAssessedCount`, and `totals.answers.notAssessed` gives the same base for
+the whole window. A count saved without `notAssessedCount` reads every
+question as assessed, and the dashboard compares no rate against a previous
+period that lacks it.
 
 `previousPeriod` counts the 30 days before the window by the same rule. The
 history source's `readPeriodOutcomes` classifies each question in that window
@@ -336,6 +364,30 @@ and the same idempotent `enqueue` the live turn path uses, reports newly
 enqueued questions separately from ones that already had a job, and
 processes ids in small, delayed batches so a large backfill cannot compete
 with document processing for database connections.
+
+`backend/scripts/backfillRoutineStepReplies.sql` marks the routine step
+replies in chat history, so the previous period Audience Pulse compares with
+is counted on the same rule as the current one. It reads each successful
+`chat.answer` and `chat.suspended` audit event's `userMessageId`,
+`answerOutcome`, and `turnTrace.spine.stages` with the rule above, marks the
+messages, and deletes their facets, as a turn's commit does. It reads the last
+61 days by default; `radioso_backfill.days` and
+`radioso_backfill.workspace_id` narrow or widen it, set with a `SET` line
+above the block or with `PGOPTIONS`. The db-support job sets its own
+`PGOPTIONS`, so there the settings go in a `SET` line in a copy of the file.
+A read-only session is a dry run that prints the counts, and a second run
+marks nothing new. The block runs as one transaction, marking everything it
+finds or nothing, so start with the dry run, and on a large stack run it one
+workspace at a time. On a hosted stack it runs through the audited db-support
+job, read-only first:
+
+```sh
+infra/db-support/db-support.sh query live-eu backend/scripts/backfillRoutineStepReplies.sql
+infra/db-support/db-support.sh query live-eu backend/scripts/backfillRoutineStepReplies.sql --write
+```
+
+The [self-hosting operations guide](../../docs-portal/content/operators/self-hosting-operations.mdx)
+gives the same steps with `psql`.
 
 ## Related
 

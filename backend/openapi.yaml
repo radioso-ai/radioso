@@ -17318,6 +17318,10 @@ components:
         contentGapEligibleCount:
           type: integer
           minimum: 0
+        notAssessedCount:
+          type: integer
+          minimum: 0
+          description: Questions whose answer was not assessed; the answered and no-answer rates are taken over the rest. Absent from a report saved before it existed.
       required:
         - day
         - questionCount
@@ -17351,6 +17355,10 @@ components:
         contentGapEligibleCount:
           type: integer
           minimum: 0
+        notAssessedCount:
+          type: integer
+          minimum: 0
+          description: Questions whose answer was not assessed; the answered and no-answer rates are taken over the rest. Absent from a report saved before it existed.
       required:
         - period
         - questionCount
@@ -17375,6 +17383,10 @@ components:
         contentGapEligibleCount:
           type: integer
           minimum: 0
+        notAssessedCount:
+          type: integer
+          minimum: 0
+          description: Questions whose answer was not assessed; the answered and no-answer rates are taken over the rest. Absent from a report saved before it existed.
       required:
         - channel
         - questionCount
@@ -17970,6 +17982,9 @@ components:
               contentGapEligibleCount:
                 type: integer
                 minimum: 0
+              notAssessedCount:
+                type: integer
+                minimum: 0
             required:
               - day
               - questionCount
@@ -18006,6 +18021,9 @@ components:
                 contentGapEligibleCount:
                   type: integer
                   minimum: 0
+                notAssessedCount:
+                  type: integer
+                  minimum: 0
               required:
                 - period
                 - questionCount
@@ -18030,6 +18048,9 @@ components:
                 type: integer
                 minimum: 0
               contentGapEligibleCount:
+                type: integer
+                minimum: 0
+              notAssessedCount:
                 type: integer
                 minimum: 0
             required:

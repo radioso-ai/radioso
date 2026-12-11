@@ -746,6 +746,37 @@ describeIfDatabase("PostgresAssistantTurnPersistence Kysely integration", () => 
     expect(facets).toEqual([{ message_id: otherMessageId }]);
   });
 
+  it("marks the visitor message a running routine took for its step, and drops a facet already extracted from it (#2029)", async () => {
+    const { workspace, conversation } = await seedConversation();
+    const stepReplyId = randomUUID();
+    const questionId = randomUUID();
+    await database.query(
+      "INSERT INTO messages(id, workspace_id, conversation_id, role, content, metadata_json) VALUES ($1, $2, $3, 'user', 'sam@visitor.example', '{\"channel\":\"web\"}'::jsonb), ($4, $2, $3, 'user', 'Can I book a trial lesson?', '{}'::jsonb)",
+      [stepReplyId, workspace.id, conversation.id, questionId],
+    );
+    await database.query(
+      "INSERT INTO message_facets(message_id, workspace_id, facet_text, prompt_version) VALUES ($1, $3, 'gives an email address', 'v1'), ($2, $3, 'asks to book a trial lesson', 'v1')",
+      [stepReplyId, questionId, workspace.id],
+    );
+
+    await persistence.completeAssistantTurn({
+      workspaceId: workspace.id,
+      conversationId: conversation.id,
+      routineStepReplyMessageId: stepReplyId,
+      assistantMessage: { id: randomUUID(), conversationId: conversation.id, workspaceId: workspace.id, role: "assistant", content: "Thanks. Which day suits you?" },
+      auditEvent: { eventType: "chat.answer", eventStatus: "success", workspaceId: workspace.id, metadata: {} },
+    });
+
+    const messages = await database.query<{ id: string; metadata_json: Record<string, unknown> }>(
+      "SELECT id, metadata_json FROM messages WHERE id = ANY($1::uuid[])",
+      [[stepReplyId, questionId]],
+    );
+    expect(messages.find((row) => row.id === stepReplyId)?.metadata_json).toEqual({ channel: "web", routineStepReply: true });
+    expect(messages.find((row) => row.id === questionId)?.metadata_json).toEqual({});
+    const facets = await database.query<{ message_id: string }>("SELECT message_id FROM message_facets WHERE workspace_id = $1", [workspace.id]);
+    expect(facets).toEqual([{ message_id: questionId }]);
+  });
+
   it("rolls back assessment confirmation with the cancelled caller-owned assistant turn", async () => {
     const { workspace, conversation } = await seedConversation();
     const requestMessageId = randomUUID();

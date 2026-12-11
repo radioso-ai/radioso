@@ -168,11 +168,15 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
       description: "The questions no topic claimed. With every topic's own counts, they make up the totals.",
     }),
   }));
+  const notAssessedCount = z.number().int().min(0).optional().openapi({
+    description: "Questions whose answer was not assessed; the answered and no-answer rates are taken over the rest. Absent from a report saved before it existed.",
+  });
   const periodTotals = {
     questionCount: z.number().int().min(0),
     conversationCount: z.number().int().min(0),
     answeredCount: z.number().int().min(0),
     contentGapEligibleCount: z.number().int().min(0),
+    notAssessedCount,
   };
   const AudiencePulseDailyVolumeSchema = registry.register("AudiencePulseDailyVolume", z.object({
     day: z.string().date().openapi({ description: "A UTC calendar day." }),
@@ -187,6 +191,7 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
     questionCount: z.number().int().min(0),
     answeredCount: z.number().int().min(0),
     contentGapEligibleCount: z.number().int().min(0),
+    notAssessedCount,
   }));
   const AudiencePulseTopicDraftLinkRequestSchema = registry.register(
     "AudiencePulseTopicDraftLinkRequest",

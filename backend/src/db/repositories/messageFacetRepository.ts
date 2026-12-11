@@ -8,7 +8,7 @@ import { sql } from "kysely";
 
 import { SENSITIVE_SLOT_KEYS_METADATA_KEY } from "../../shared/domain/sensitiveTranscript.js";
 import { toPgVector } from "../../shared/infra/kysely/pgVectorSql.js";
-import { currentTimestamp } from "../../shared/infra/kysely/sqlHelpers.js";
+import { currentTimestamp, routineStepReplySql } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 
 // message_facets.embedding is a typeless pgvector column (codegen maps it to `string`;
@@ -34,11 +34,12 @@ export class MessageFacetRepository implements MessageFacetRepositoryPort {
   constructor(private readonly db: Db) {}
 
   async upsertFacet(input: UpsertFacetInput): Promise<boolean> {
-    // The facet row comes from the message row, so a message that is gone or carries a sensitive
-    // value (#1543) stores nothing. FOR SHARE makes the write wait on a turn that is marking the
-    // message right now and re-read the row once it commits, so a marked message is never stored
-    // even when its facet was extracted while the turn ran. The marker is only ever written with
-    // at least one slot key (sensitiveTurnMetadata), so its presence is the test.
+    // The facet row comes from the message row, so a message that is gone, carries a sensitive
+    // value (#1543), or answers a running routine's step (#2029) stores nothing. FOR SHARE makes
+    // the write wait on a turn that is marking the message right now and re-read the row once it
+    // commits, so a marked message is never stored even when its facet was extracted while the
+    // turn ran. The sensitive marker is only ever written with at least one slot key
+    // (sensitiveTurnMetadata), so its presence is the test.
     const result = await this.db
       .insertInto("message_facets")
       .columns(["message_id", "workspace_id", "facet_text", "prompt_version"])
@@ -53,6 +54,7 @@ export class MessageFacetRepository implements MessageFacetRepositoryPort {
         .where("messages.id", "=", input.messageId)
         .where("messages.workspace_id", "=", input.workspaceId)
         .where(sql<boolean>`NOT (messages.metadata_json ? ${SENSITIVE_SLOT_KEYS_METADATA_KEY})`)
+        .where((where) => where.not(routineStepReplySql(where.ref("messages.metadata_json"))))
         .forShare())
       .onConflict((oc) =>
         oc.column("message_id").doUpdateSet((eb) => ({

@@ -90,6 +90,18 @@ describeIntegration("MessageRepository (Postgres)", () => {
     expect(reloaded?.metadata).toEqual(nested);
   });
 
+  it("tells facet extraction which visitor messages answer a running routine's step (#2029)", async () => {
+    const question = await repository.create({ conversationId, workspaceId, role: "user", content: "Can I book a trial lesson?" });
+    const stepReply = await repository.create({
+      conversationId, workspaceId, role: "user", content: "Sam Example", metadata: { routineStepReply: true },
+    });
+
+    await expect(repository.getFacetSource({ workspaceId, messageId: question.id }))
+      .resolves.toEqual({ content: "Can I book a trial lesson?", carriesSensitiveValue: false, routineStepReply: false });
+    await expect(repository.getFacetSource({ workspaceId, messageId: stepReply.id }))
+      .resolves.toEqual({ content: "Sam Example", carriesSensitiveValue: false, routineStepReply: true });
+  });
+
   it("keeps the zone a visitor's message recorded beside its input method, for a routine resumed later", async () => {
     const created = await repository.create({
       conversationId,

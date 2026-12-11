@@ -34,6 +34,11 @@ interface AudiencePulsePeriodTotals {
   answeredCount: number;
   /** Questions the content-gap rule flags: no answer in the workspace's content. */
   contentGapEligibleCount: number;
+  /**
+   * Questions whose `answerStatus` is `not_assessed`. The answered and no-answer rates are taken
+   * over the questions assessed, `questionCount` less these.
+   */
+  notAssessedCount: number;
 }
 
 /** A period's totals, for the window immediately before the report's own. */
@@ -65,6 +70,7 @@ export interface AudiencePulseChannelVolume {
   questionCount: number;
   answeredCount: number;
   contentGapEligibleCount: number;
+  notAssessedCount: number;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -82,12 +88,14 @@ const periodTotalsOf = (items: ReadonlyArray<Classified<AudiencePulseCountedQues
   const conversationIds = new Set<string>();
   let answeredCount = 0;
   let contentGapEligibleCount = 0;
+  let notAssessedCount = 0;
   for (const { question, status } of items) {
     conversationIds.add(question.reference.conversationId);
     if (status === "answered") answeredCount += 1;
+    if (status === "not_assessed") notAssessedCount += 1;
     if (question.contentGapEligible) contentGapEligibleCount += 1;
   }
-  return { questionCount: items.length, conversationCount: conversationIds.size, answeredCount, contentGapEligibleCount };
+  return { questionCount: items.length, conversationCount: conversationIds.size, answeredCount, contentGapEligibleCount, notAssessedCount };
 };
 
 const tallyOf = (items: ReadonlyArray<Classified<AudiencePulseCountedQuestion>>): AudiencePulseAnswerTally => ({
@@ -182,8 +190,8 @@ export const summarizeAudiencePulsePopulation = (input: {
 
   const channels = [...groupBy(classified, ({ question }) => question.channel)]
     .map(([channel, items]): AudiencePulseChannelVolume => {
-      const { questionCount, answeredCount, contentGapEligibleCount } = periodTotalsOf(items);
-      return { channel, questionCount, answeredCount, contentGapEligibleCount };
+      const { questionCount, answeredCount, contentGapEligibleCount, notAssessedCount } = periodTotalsOf(items);
+      return { channel, questionCount, answeredCount, contentGapEligibleCount, notAssessedCount };
     })
     .sort(compareChannels);
 

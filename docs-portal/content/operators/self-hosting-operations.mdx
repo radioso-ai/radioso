@@ -1,7 +1,7 @@
 ---
 title: "Self-hosting operations"
 description: "Backup, restore, upgrade, realtime, and worker incident practices for self-hosted Radioso deployments."
-last_updated: 2026-10-26
+last_updated: 2026-12-11
 ---
 
 import { Callout, Steps } from 'nextra/components'
@@ -112,6 +112,41 @@ Migration startup metadata checks have their own timeout controls:
 - `DB_MIGRATION_STATEMENT_TIMEOUT_MS`
 
 Keep these values shorter than your platform startup-probe window. That way a blocked migration metadata check appears as a clear application log instead of a silent port-listen timeout. A waiting instance that exceeds `DB_MIGRATION_LOCK_TIMEOUT_MS` exits with a log line naming the migration lock instead of hanging past the probe; the platform's restart then finds the migrations already applied by the instance that held the lock and starts cleanly. Large migration SQL bodies, such as index builds or backfills, are not capped by these local metadata timeouts.
+
+## Routine step replies in Audience Pulse
+
+Audience Pulse leaves out a visitor message a routine took as a field's value, such as the name or date a booking step asked for. Each chat turn marks such a message as it is saved. `backend/scripts/backfillRoutineStepReplies.sql` marks the ones already in chat history, read from the chat audit trail, so the 30 days Audience Pulse compares with are counted the same way as the current 30. Run it once after upgrading, from a checkout of the release you deployed. It reads the last 61 days and deletes the marked messages' facets.
+
+<Steps>
+### Dry run
+
+A read-only session prints the counts and writes nothing:
+
+```bash
+PGOPTIONS='-c default_transaction_read_only=on' \
+  psql "$DATABASE_URL" -X -1 -v ON_ERROR_STOP=1 -f backend/scripts/backfillRoutineStepReplies.sql
+```
+
+```text
+NOTICE:  routine step replies: 412 to mark, 0 already marked; facets: 398 to delete; dry run, nothing written
+```
+
+### Apply
+
+```bash
+psql "$DATABASE_URL" -X -1 -v ON_ERROR_STOP=1 -f backend/scripts/backfillRoutineStepReplies.sql
+```
+
+```text
+NOTICE:  routine step replies: 412 marked, 0 already marked; facets: 398 deleted
+```
+
+A second run marks nothing new. Refresh Audience Pulse to see the counts change.
+</Steps>
+
+The file runs as one transaction: it marks every message it finds or none. Start with the dry run, and on a large database run it one workspace at a time.
+
+To read more or fewer days, or one workspace, add settings to `PGOPTIONS`, such as `-c radioso_backfill.days=90` or `-c radioso_backfill.workspace_id=<workspace id>`. A runner that sets its own `PGOPTIONS` ignores yours; there, put a `SET` line above the block in a copy of the file, such as `SET radioso_backfill.workspace_id = '<workspace id>';`.
 
 ## Live dashboard updates
 

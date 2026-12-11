@@ -125,6 +125,8 @@ describe("summarizeAudiencePulsePeriod", () => {
       answeredCount: 3,
       // Questions 3, 4 (assessed, insufficient evidence) and 7 (legacy degraded retrieval).
       contentGapEligibleCount: 3,
+      // Question 8, whose assessment never confirmed: the rates leave it out of their denominator.
+      notAssessedCount: 1,
     });
   });
 
@@ -134,6 +136,7 @@ describe("summarizeAudiencePulsePeriod", () => {
       conversationCount: 0,
       answeredCount: 0,
       contentGapEligibleCount: 0,
+      notAssessedCount: 0,
     });
   });
 });
@@ -169,10 +172,10 @@ describe("summarizeAudiencePulsePopulation", () => {
     });
 
     expect(dailyVolume).toEqual([
-      { day: "2026-07-01", questionCount: 3, conversationCount: 2, answeredCount: 2, contentGapEligibleCount: 1 },
-      { day: "2026-07-02", questionCount: 0, conversationCount: 0, answeredCount: 0, contentGapEligibleCount: 0 },
-      { day: "2026-07-03", questionCount: 3, conversationCount: 2, answeredCount: 1, contentGapEligibleCount: 1 },
-      { day: "2026-07-04", questionCount: 3, conversationCount: 1, answeredCount: 0, contentGapEligibleCount: 1 },
+      { day: "2026-07-01", questionCount: 3, conversationCount: 2, answeredCount: 2, contentGapEligibleCount: 1, notAssessedCount: 0 },
+      { day: "2026-07-02", questionCount: 0, conversationCount: 0, answeredCount: 0, contentGapEligibleCount: 0, notAssessedCount: 0 },
+      { day: "2026-07-03", questionCount: 3, conversationCount: 2, answeredCount: 1, contentGapEligibleCount: 1, notAssessedCount: 0 },
+      { day: "2026-07-04", questionCount: 3, conversationCount: 1, answeredCount: 0, contentGapEligibleCount: 1, notAssessedCount: 1 },
     ]);
   });
 
@@ -194,9 +197,9 @@ describe("summarizeAudiencePulsePopulation", () => {
     });
 
     expect(channels).toEqual([
-      { channel: "web", questionCount: 5, answeredCount: 2, contentGapEligibleCount: 2 },
-      { channel: "email", questionCount: 3, answeredCount: 0, contentGapEligibleCount: 1 },
-      { channel: null, questionCount: 1, answeredCount: 1, contentGapEligibleCount: 0 },
+      { channel: "web", questionCount: 5, answeredCount: 2, contentGapEligibleCount: 2, notAssessedCount: 1 },
+      { channel: "email", questionCount: 3, answeredCount: 0, contentGapEligibleCount: 1, notAssessedCount: 0 },
+      { channel: null, questionCount: 1, answeredCount: 1, contentGapEligibleCount: 0, notAssessedCount: 0 },
     ]);
   });
 });
@@ -231,6 +234,8 @@ describe("report totals", () => {
       .toEqual(totals.answers);
     expect(report.dailyVolume!.reduce((sum, entry) => sum + entry.questionCount, 0)).toBe(totals.questionCount);
     expect(report.channels!.reduce((sum, entry) => sum + entry.questionCount, 0)).toBe(totals.questionCount);
+    expect(report.dailyVolume!.reduce((sum, entry) => sum + (entry.notAssessedCount ?? Number.NaN), 0)).toBe(totals.answers.notAssessed);
+    expect(report.channels!.reduce((sum, entry) => sum + (entry.notAssessedCount ?? Number.NaN), 0)).toBe(totals.answers.notAssessed);
   });
 
   it("carries the previous period and the snapshot the topic comparisons were read from", () => {
@@ -240,6 +245,7 @@ describe("report totals", () => {
       conversationCount: 2,
       answeredCount: 3,
       contentGapEligibleCount: 1,
+      notAssessedCount: 0,
     };
     const { report } = buildAudiencePulseCensusReport({
       ...censusInput(),
@@ -266,6 +272,7 @@ describe("report totals", () => {
       conversationCount: 1,
       answeredCount: 1,
       contentGapEligibleCount: 0,
+      notAssessedCount: 1,
     };
     const report = buildAudiencePulseComputingReport({
       period,

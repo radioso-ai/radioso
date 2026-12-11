@@ -118,7 +118,7 @@ const sumAnswers = (all: AudiencePulseAnswerSummary[]): AudiencePulseAnswerSumma
 });
 
 /** Thirty UTC days that add up to the window's totals, with a gentle weekly rhythm. */
-const dailyVolumeFor = (questions: number, conversations: number, answered: number, noAnswer: number) => {
+const dailyVolumeFor = (questions: number, conversations: number, answered: number, noAnswer: number, notAssessed: number) => {
   const weights = Array.from({ length: 30 }, (_, day) => 1 + 0.25 * Math.sin(day / 1.3) + day * 0.01);
   const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
   const spread = (total: number, wobble: number) => {
@@ -129,13 +129,16 @@ const dailyVolumeFor = (questions: number, conversations: number, answered: numb
   const questionDays = spread(questions, 0);
   const conversationDays = spread(conversations, 0.05);
   const answeredDays = spread(answered, 0.06).map((value, day) => Math.min(value, questionDays[day]));
-  const noAnswerDays = spread(noAnswer, 0.2).map((value, day) => Math.min(value, questionDays[day] - answeredDays[day]));
+  const noAnswerDays = spread(noAnswer, 0.2).map((value, day) => Math.max(0, Math.min(value, questionDays[day] - answeredDays[day])));
+  const notAssessedDays = spread(notAssessed, 0.1)
+    .map((value, day) => Math.max(0, Math.min(value, questionDays[day] - answeredDays[day] - noAnswerDays[day])));
   return questionDays.map((questionCount, day) => ({
     day: new Date(periodStart + day * DAY_MS).toISOString().slice(0, 10),
     questionCount,
     conversationCount: conversationDays[day],
     answeredCount: answeredDays[day],
-    contentGapEligibleCount: Math.max(0, noAnswerDays[day]),
+    contentGapEligibleCount: noAnswerDays[day],
+    notAssessedCount: notAssessedDays[day],
   }));
 };
 
@@ -144,7 +147,7 @@ interface ReportSpec {
   topics: TopicSpec[];
   unclassified: { questions: number; answers: AudiencePulseAnswerSummary; noAnswer: number };
   conversations: number;
-  previous: { questions: number; conversations: number; answered: number; noAnswer: number };
+  previous: { questions: number; conversations: number; answered: number; noAnswer: number; notAssessed: number };
   channels: Array<{ channel: string | null; share: number; answeredRate: number }>;
   gaps: Array<{ topicId: string; conversations: number; draftedAt?: string; dismissedAt?: string }>;
   recommendations: Array<Pick<AudiencePulseRecommendation, "themeId" | "title" | "rationale" | "questions">>;
@@ -159,19 +162,23 @@ const reportFor = (spec: ReportSpec): AudiencePulseHydratedReport => {
 
   let assignedQuestions = 0;
   let assignedAnswered = 0;
+  let assignedNotAssessed = 0;
   const channels = spec.channels.map((channel, index) => {
     const last = index === spec.channels.length - 1;
     const channelQuestions = last ? questionCount - assignedQuestions : Math.round(questionCount * channel.share);
     const channelAnswered = last
       ? answers.answered - assignedAnswered
       : Math.round(channelQuestions * channel.answeredRate);
+    const channelNotAssessed = last ? answers.notAssessed - assignedNotAssessed : Math.round(answers.notAssessed * channel.share);
     assignedQuestions += channelQuestions;
     assignedAnswered += channelAnswered;
+    assignedNotAssessed += channelNotAssessed;
     return {
       channel: channel.channel,
       questionCount: channelQuestions,
       answeredCount: channelAnswered,
       contentGapEligibleCount: Math.round(noAnswer * channel.share),
+      notAssessedCount: channelNotAssessed,
     };
   });
 
@@ -220,13 +227,14 @@ const reportFor = (spec: ReportSpec): AudiencePulseHydratedReport => {
         contentGapEligibleCount: spec.unclassified.noAnswer,
       },
     },
-    dailyVolume: dailyVolumeFor(questionCount, spec.conversations, answers.answered, noAnswer),
+    dailyVolume: dailyVolumeFor(questionCount, spec.conversations, answers.answered, noAnswer, answers.notAssessed),
     previousPeriod: {
       period: previousPeriod,
       questionCount: spec.previous.questions,
       conversationCount: spec.previous.conversations,
       answeredCount: spec.previous.answered,
       contentGapEligibleCount: spec.previous.noAnswer,
+      notAssessedCount: spec.previous.notAssessed,
     },
     channels,
     previousGeneratedAt,
@@ -237,7 +245,7 @@ export const busyReport: AudiencePulseHydratedReport = reportFor({
   summary:
     "Visitors asked mostly about class times, retreat dates and prices. Getting to the retreat centre is a new topic, and 37% of its questions had no answer in your content.",
   conversations: 4480,
-  previous: { questions: 10203, conversations: 4110, answered: 7020, noAnswer: 1180 },
+  previous: { questions: 10203, conversations: 4110, answered: 7020, noAnswer: 1180, notAssessed: 250 },
   topics: [
     {
       id: "schedule", title: "Class schedule and timetable", description: "When classes run, at which studio, and with which teacher.",
@@ -291,7 +299,7 @@ export const busyReport: AudiencePulseHydratedReport = reportFor({
     { channel: "website_embed", share: 0.58, answeredRate: 0.745 },
     { channel: "slack", share: 0.24, answeredRate: 0.7 },
     { channel: "anonymous", share: 0.11, answeredRate: 0.67 },
-    // The last channel takes what is left, about 56% answered against 71% overall.
+    // The last channel takes what is left, about 58% of its assessed questions answered against 73% overall.
     { channel: "voice", share: 0.07, answeredRate: 0 },
   ],
   gaps: [
@@ -348,7 +356,7 @@ export const quietReport: AudiencePulseHydratedReport = reportFor({
   summary:
     "Most visitors asked about class times and prices. Parking and getting to the studio is new this month, and 8 of its 26 questions had no answer in your content.",
   conversations: 84,
-  previous: { questions: 183, conversations: 74, answered: 139, noAnswer: 13 },
+  previous: { questions: 183, conversations: 74, answered: 139, noAnswer: 13, notAssessed: 4 },
   topics: [
     { id: "q-schedule", title: "Class schedule and timetable", description: "When classes run and with which teacher.", questions: 52, answered: 47, noAnswer: 1, delta: 2 },
     { id: "q-prices", title: "Prices and memberships", description: "Class passes and monthly memberships.", questions: 38, answered: 32, noAnswer: 1, delta: -1 },

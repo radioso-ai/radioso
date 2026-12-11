@@ -160,6 +160,12 @@ describe("Audience Pulse OpenAPI contract", () => {
     expect(schemas?.AudiencePulsePreviousPeriod).toMatchObject({
       required: expect.arrayContaining(["period", "questionCount", "conversationCount", "answeredCount", "contentGapEligibleCount"]),
     });
+    // The answered rates are taken over assessed questions; a report saved before the count existed has none.
+    for (const name of ["AudiencePulseDailyVolume", "AudiencePulseChannelVolume", "AudiencePulsePreviousPeriod"]) {
+      const counts = schemas?.[name] as { required?: string[]; properties?: Record<string, unknown> };
+      expect(counts.properties).toMatchObject({ notAssessedCount: { type: "integer", minimum: 0 } });
+      expect(counts.required).not.toContain("notAssessedCount");
+    }
   });
 
   it("publishes the session-only share-link operations and the unauthenticated public reads", () => {

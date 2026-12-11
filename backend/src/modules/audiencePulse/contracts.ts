@@ -139,11 +139,15 @@ const answerSummarySchema = z.object({
   notAssessed: z.number().int().min(0),
 });
 
+/** Absent from a report saved before it existed. */
+const notAssessedCount = z.number().int().min(0).optional();
+
 const periodTotalsShape = {
   questionCount: z.number().int().min(0),
   conversationCount: z.number().int().min(0),
   answeredCount: z.number().int().min(0),
   contentGapEligibleCount: z.number().int().min(0),
+  notAssessedCount,
 };
 
 const answerTallyShape = {
@@ -251,6 +255,7 @@ export const audiencePulseReportResponseSchema = z.object({
     questionCount: z.number().int().min(0),
     answeredCount: z.number().int().min(0),
     contentGapEligibleCount: z.number().int().min(0),
+    notAssessedCount,
   })).optional(),
   previousGeneratedAt: dateTime.nullable().optional(),
 });

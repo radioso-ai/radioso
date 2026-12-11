@@ -398,6 +398,45 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
     expect(ids.sort()).toEqual([...eligibleIds].sort());
   });
 
+  it("leaves the replies to a running routine's steps out of the questions, and keeps the message that started it (#2029)", async () => {
+    const conversationId = await createConversation();
+    const startedRoutine = await createMessage({
+      conversationId, role: "user", content: "Can I book a trial lesson?", createdAt: "2026-07-02T10:00:00.000Z", source: "customer",
+    });
+    await createMessage({
+      conversationId, role: "assistant", content: "Sure. What name should the booking be under?", createdAt: "2026-07-02T10:00:01.000Z", source: "ai_agent",
+    });
+    const stepReplies = [
+      await createMessage({
+        conversationId, role: "user", content: "Sam Example", createdAt: "2026-07-02T10:01:00.000Z", source: "customer",
+        metadata: { routineStepReply: true },
+      }),
+      await createMessage({
+        conversationId, role: "user", content: "sam@visitor.example", createdAt: "2026-07-02T10:02:00.000Z", source: "customer",
+        metadata: { channel: "web", routineStepReply: true },
+      }),
+    ];
+    const window = {
+      workspaceId,
+      analysisStart: new Date("2026-07-01T00:00:00.000Z"),
+      analysisEnd: new Date("2026-07-31T00:00:00.000Z"),
+    };
+
+    expect(await source.listEligibleQuestionIds(window)).toEqual([startedRoutine]);
+    const snapshot = await source.read(window);
+    expect(snapshot.coverage.populationSize).toBe(1);
+    expect(snapshot.evidence.map((item) => item.id)).toEqual([startedRoutine]);
+    expect(await source.readPeriodOutcomes(window)).toHaveLength(1);
+    const listed = await source.readQuestions({ workspaceId, messageIds: [startedRoutine, ...stepReplies], analysisEnd: window.analysisEnd });
+    expect([...listed.keys()]).toEqual([startedRoutine]);
+    const rehydrated = await source.rehydrate({
+      workspaceId,
+      references: stepReplies.map((messageId) => ({ evidenceId: messageId, messageId, conversationId })),
+    });
+    expect(rehydrated.size).toBe(0);
+    await expect(source.readEvidenceAnchor({ workspaceId, conversationId, messageId: stepReplies[0] })).resolves.toBeNull();
+  });
+
   it("listEligibleQuestionIds returns an empty array when nothing is eligible", async () => {
     const ids = await source.listEligibleQuestionIds({
       workspaceId,
@@ -560,6 +599,7 @@ describeIntegration("PostgresAudiencePulseHistorySource", () => {
       conversationCount: 2,
       answeredCount: 1,
       contentGapEligibleCount: 2,
+      notAssessedCount: 0,
     });
     const serialized = JSON.stringify(outcomes);
     for (const text of ["Answered question", "Unsupported question", "Assessed question", "Contextualized", "Unresolved visitor detail"]) {

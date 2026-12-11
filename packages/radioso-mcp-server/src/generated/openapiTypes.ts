@@ -11811,6 +11811,8 @@ export interface components {
             conversationCount: number;
             answeredCount: number;
             contentGapEligibleCount: number;
+            /** @description Questions whose answer was not assessed; the answered and no-answer rates are taken over the rest. Absent from a report saved before it existed. */
+            notAssessedCount?: number;
         };
         /** @description The 30 days immediately before the report's period, counted by the same rule. */
         AudiencePulsePreviousPeriod: {
@@ -11824,6 +11826,8 @@ export interface components {
             conversationCount: number;
             answeredCount: number;
             contentGapEligibleCount: number;
+            /** @description Questions whose answer was not assessed; the answered and no-answer rates are taken over the rest. Absent from a report saved before it existed. */
+            notAssessedCount?: number;
         };
         AudiencePulseChannelVolume: {
             /** @description The conversation's source channel; null when it records none. */
@@ -11831,6 +11835,8 @@ export interface components {
             questionCount: number;
             answeredCount: number;
             contentGapEligibleCount: number;
+            /** @description Questions whose answer was not assessed; the answered and no-answer rates are taken over the rest. Absent from a report saved before it existed. */
+            notAssessedCount?: number;
         };
         AudiencePulseTopicDraftLinkRequest: {
             /** Format: uuid */
@@ -12021,6 +12027,7 @@ export interface components {
                 conversationCount: number;
                 answeredCount: number;
                 contentGapEligibleCount: number;
+                notAssessedCount?: number;
             }[];
             previousPeriod?: {
                 period: {
@@ -12033,12 +12040,14 @@ export interface components {
                 conversationCount: number;
                 answeredCount: number;
                 contentGapEligibleCount: number;
+                notAssessedCount?: number;
             } | null;
             channels?: {
                 channel: string | null;
                 questionCount: number;
                 answeredCount: number;
                 contentGapEligibleCount: number;
+                notAssessedCount?: number;
             }[];
             previousGeneratedAt?: string | null;
         };

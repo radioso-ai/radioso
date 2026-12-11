@@ -139,6 +139,28 @@ describeIntegration("MessageFacetRepository (Postgres)", () => {
     expect(rows).toEqual([]);
   });
 
+  it("upsertFacet stores nothing for a reply to a running routine's step, even when the turn marks it mid-write (#2029)", async () => {
+    const marked = await createMessage();
+    await database.query(`UPDATE messages SET metadata_json = '{"routineStepReply":true}'::jsonb WHERE id = $1`, [marked]);
+    await expect(repository.upsertFacet({ messageId: marked, workspaceId, facetText: "gives a name", promptVersion: "v1" }))
+      .resolves.toBe(false);
+
+    const markedMidWrite = await createMessage();
+    const turn = await database.pool.connect();
+    try {
+      await turn.query("BEGIN");
+      await turn.query(`UPDATE messages SET metadata_json = metadata_json || '{"routineStepReply":true}'::jsonb WHERE id = $1`, [markedMidWrite]);
+      const upsert = repository.upsertFacet({ messageId: markedMidWrite, workspaceId, facetText: "gives an email address", promptVersion: "v1" });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await turn.query("COMMIT");
+      await expect(upsert).resolves.toBe(false);
+    } finally {
+      turn.release();
+    }
+    const rows = await database.query("SELECT 1 FROM message_facets WHERE message_id = ANY($1::uuid[])", [[marked, markedMidWrite]]);
+    expect(rows).toEqual([]);
+  });
+
   it("upsertFacet leaves embedding null on insert", async () => {
     const messageId = await createMessage();
 

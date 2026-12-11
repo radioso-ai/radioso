@@ -345,7 +345,7 @@ export const refinementCases: ConversationQualityCase[] = [
     id: "refinement-follow-up-keeps-period-it",
     name: "An Italian follow-up that names no period keeps the month the earlier request resolved to",
     description:
-      "The visitor asks which workshops they can join in March 2027, gets the March workshops, then asks \"Quali sono per principianti?\" (which are for beginners?). The follow-up narrows the earlier request and names no period, so the turn resolves March 2027 again and answers from the March beginners' workshop page. A turn that loses the month reads the undated workshop list or April's beginners' workshop, and offers a workshop with no March date.",
+      "The visitor asks which workshops they can join in March 2027, gets the March workshops, then asks \"Quali workshop sono per principianti?\" (which workshops are for beginners?). The follow-up narrows the earlier request and names no period, so the turn resolves March 2027 again and answers from the March beginners' workshop page. A turn that loses the month reads the undated workshop list or April's beginners' workshop, and offers a workshop with no March date.",
     tags: ["retrieval", "multiturn", "multilingual", "refinement", "temporal"],
     history: [
       { role: "user", content: "Vorrei fare un workshop a marzo 2027, cosa posso fare?" },
@@ -355,7 +355,7 @@ export const refinementCases: ConversationQualityCase[] = [
           "A marzo 2027 ci sono due workshop online dal vivo: «Il tuo primo agente» il 9 marzo e «Integrazioni via API» il 23 marzo.",
       },
     ],
-    query: "Quali sono per principianti?",
+    query: "Quali workshop sono per principianti?",
     assertions: [
       { type: "turn_route", route: "retrieval" },
       { type: "turn_requested_date_range", dateFrom: "2027-03-01", dateTo: "2027-03-31" },

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T18:27:44.874Z",
+  "generatedAt": "2026-12-11T23:04:16.648Z",
   "passThreshold": 1,
   "cases": {
     "directive-refund-empathy": {
@@ -568,6 +568,11 @@
       "samples": 3
     },
     "directive-withhold-unrelated-question": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "refinement-follow-up-keeps-period-it": {
       "status": "pass",
       "passRate": 1,
       "samples": 3

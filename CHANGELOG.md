@@ -9,6 +9,28 @@ Cut a release with the **Cut Release** workflow. It reads the commits since the 
 tag, writes the entry above this line, tags the commit, and publishes a GitHub Release. A
 deploy then ships a release that already exists; it never mints one.
 
+## [1.42.0] - 2026-12-11
+
+### Added
+
+- **billing:** prepaid voice minutes for calls on Radioso's voice account ([#2002](https://github.com/radioso-ai/radioso/pull/2002))
+
+### Fixed
+
+- **billing:** grant prepaid packs only on settled payment and reverse refunded ones ([#2024](https://github.com/radioso-ai/radioso/pull/2024))
+- **audience-pulse:** leave routine-step replies out of questions and rate answers over assessed questions ([#2030](https://github.com/radioso-ai/radioso/pull/2030))
+- **evals:** report provider quota exhaustion as an infrastructure failure, not case regressions ([#2028](https://github.com/radioso-ai/radioso/pull/2028))
+- **deps:** patch the advisories Dependabot could not move ([#2027](https://github.com/radioso-ai/radioso/pull/2027))
+- **inbox:** stop polling a conversation's tail once the session has expired ([#2023](https://github.com/radioso-ai/radioso/pull/2023))
+
+### Database migrations
+
+This release adds 1 migration. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `290_voice_vendor_accounts.sql`
+
+[1.42.0]: https://github.com/radioso-ai/radioso/compare/v1.41.0...v1.42.0
+
 ## [1.41.0] - 2026-12-10
 
 ### Added

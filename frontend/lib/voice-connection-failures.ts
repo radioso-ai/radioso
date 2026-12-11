@@ -14,7 +14,6 @@ const CONNECTION_FAILURES: Record<string, (vendor: string) => string> = {
   voice_vendor_unreachable: (vendor) => `${vendor} didn’t answer. Try again in a moment.`,
   voice_vendor_failed: (vendor) => `${vendor} wouldn’t set up the agent. Try again; if it keeps failing, contact support.`,
   voice_connection_busy: () => 'Another change to this agent’s voice is still running. Try again in a moment.',
-  voice_platform_unavailable: () => 'Your plan doesn’t include voice minutes. Check Plan & usage.',
   voice_connection_unavailable: (vendor) =>
     `${vendor} can’t reach this Radioso deployment: its address (APP_BASE_URL) isn’t reachable from the internet. Ask your administrator to fix it.`,
 }

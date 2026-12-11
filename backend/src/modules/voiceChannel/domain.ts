@@ -5,9 +5,8 @@ import type { VoiceVendor, VoiceVendorRegion } from "../../shared/domain/voiceVe
 
 import type { AgentVoiceSettings } from "../agents/public.js";
 
-import type { VoiceRuntimeBinding, VoiceRuntimeConnectionActor } from "./runtimeConnectionDomain.js";
+import type { VoiceRuntimeBinding, VoiceRuntimeConnectionActor, VoiceVendorCredentialPresence } from "./runtimeConnectionDomain.js";
 import type { VoiceTestChatBinding, VoiceTestChatSubject } from "./testChatSessionDomain.js";
-import type { VoiceVendorAccount, VoiceVendorCredential } from "./vendorAccountDomain.js";
 export { VOICE_RUNTIME_CONNECTION_STATES, VoiceRuntimeConnectionError } from "./runtimeConnectionDomain.js";
 export type {
   VoiceRuntimeBinding,
@@ -20,17 +19,6 @@ export type {
 } from "./runtimeConnectionDomain.js";
 export type { VoiceSessionSurface, VoiceTestChatBinding, VoiceTestChatSubject, VoiceTestChatTurnEvent, VoiceTestChatTurns } from "./testChatSessionDomain.js";
 export type { VoiceCallCharge, VoiceCallMeterPort, VoiceCallMeterStore } from "./callMeterDomain.js";
-export { readAccountKey } from "./vendorAccountDomain.js";
-export type {
-  VoiceAgentAccountReader,
-  VoiceAgentRuntimeSource,
-  VoicePlatformAccount,
-  VoicePlatformAccounts,
-  VoiceVendorAccount,
-  VoiceVendorCredential,
-  VoiceVendorCredentialReader,
-  VoiceVendorCredentialReading,
-} from "./vendorAccountDomain.js";
 
 export type VoiceTransport = "phone" | "web";
 
@@ -222,6 +210,24 @@ export const VOICE_REPLY_INTERRUPTED_EVENT = "voice.reply_interrupted";
  */
 export const VOICE_TURN_LOG_EVENT = "voice.turn";
 
+/** A vendor's API key, held by the workspace and read only to start that vendor's sessions. */
+export interface VoiceVendorCredential {
+  apiKey: string;
+}
+
+/** `unreadable`: a key is stored but cannot be decrypted, so the workspace must enter it again. */
+export type VoiceVendorCredentialReading =
+  | { kind: "present"; credential: VoiceVendorCredential }
+  | { kind: "missing" }
+  | { kind: "unreadable" };
+
+export interface VoiceVendorCredentialReader {
+  /** Rejects only when the credential store cannot be read at all. */
+  read(input: { workspaceId: string; vendor: VoiceVendor }): Promise<VoiceVendorCredentialReading>;
+  /** Presence only: it decrypts nothing. Rejects only when the credential store cannot be read. */
+  presence(input: { workspaceId: string; vendor: VoiceVendor }): Promise<VoiceVendorCredentialPresence>;
+}
+
 /** What a vendor hands back for a page to open a session on its agent. */
 export interface VoiceVendorSession {
   /**
@@ -262,27 +268,15 @@ export class VoiceVendorRequestError extends Error {
 }
 
 /**
- * What bounds the calls of a vendor agent on Radioso's own account, whose vendor bill Radioso pays:
- * only sessions Radioso signed open on it, it takes `concurrentCalls` at once, and the vendor ends
- * each call at `maxCallSeconds`.
- */
-export interface VoiceRuntimeAgentLimits {
-  maxCallSeconds: number;
-  concurrentCalls: number;
-}
-
-/**
  * What Radioso keeps a vendor agent it maintains set up with: the name the vendor's dashboard shows,
  * the chat-completions base URL the vendor posts each turn to (it ends in `/v1`; the vendor appends
- * `/chat/completions`), the agent's default locale, the language calls start in (null: the agent
- * names none), and the limits on its calls (null: a workspace's own vendor agent keeps its account
- * holder's settings). How each maps onto the vendor's own configuration is the adapter's.
+ * `/chat/completions`), and the agent's default locale, the language calls start in (null: the
+ * agent names none). How each maps onto the vendor's own configuration is the adapter's.
  */
 export interface VoiceRuntimeAgentSpec {
   displayName: string;
   completionsBaseUrl: string;
   primaryLocale: string | null;
-  limits: VoiceRuntimeAgentLimits | null;
 }
 
 /**
@@ -337,14 +331,12 @@ export interface VoiceRuntimeHeldCredential {
  * A vendor agent Radioso created for one Radioso agent, and the REST credential it carries. System
  * owned: the operator's `voice` block names the binding, and a write of that block (a save, a Ray
  * proposal, an import) never touches this. `channelCredential` is null once the credential's row
- * is gone. `account` is the vendor account the vendor agent lives on, which Connect decides and
- * every later read of the connection keeps to.
+ * is gone.
  */
 export interface VoiceRuntimeConnection {
   workspaceId: string;
   agentId: string;
   vendor: VoiceVendor;
-  account: VoiceVendorAccount;
   region: VoiceVendorRegion;
   vendorAgentId: string;
   channelCredential: VoiceRuntimeHeldCredential | null;
@@ -439,8 +431,6 @@ export interface VoiceRuntimeConnectionAudit {
     workspaceId: string;
     agentId: string;
     vendor: VoiceVendor;
-    /** The vendor account the vendor agent lives on: the workspace's own, or Radioso's. */
-    vendorAccount: VoiceVendorAccount;
     region: VoiceVendorRegion;
     outcome: "created" | "repaired";
     credential: "issued" | "reused";
@@ -450,8 +440,6 @@ export interface VoiceRuntimeConnectionAudit {
     workspaceId: string;
     agentId: string;
     vendor: VoiceVendor;
-    /** The account the vendor agent Radioso created lived on; null when it created none. */
-    vendorAccount: VoiceVendorAccount | null;
     region: VoiceVendorRegion | null;
     /** Radioso created the vendor agent the connection named, and asked the vendor to delete it. */
     released: boolean;
@@ -472,12 +460,11 @@ export interface VoiceSessionVisitor {
 }
 
 /**
- * The vendor agent a Radioso-started session opens on, the vendor account it lives on, and the data
- * residency region of that account, where the vendor keeps the call's recording.
+ * The vendor agent a Radioso-started session opens on, and the data residency region of its vendor
+ * account, where the vendor keeps the call's recording.
  */
 export interface VoiceSessionVendorAgent {
   agentId: string;
-  account: VoiceVendorAccount;
   region: VoiceVendorRegion;
 }
 
@@ -591,12 +578,10 @@ export type VoiceSessionStartResult =
  * What can keep an agent's voice from being ready, first missing first: the agent's publication,
  * since every turn runs on its published release and an agent nobody published answers nothing,
  * then in the order an operator sets voice up: the voice channel, the runtime binding, the vendor
- * key, then the backend's master key to read it. `platform_account` stands in for the last two on an
- * agent connected on Radioso's account: that account cannot take the agent's calls now, because the
- * deployment no longer reaches it, the plan no longer includes voice, or the allowance is spent. The
- * API contract's `VoiceCallReadiness.missing` is this list.
+ * key, then the backend's master key to read it. The API contract's `VoiceCallReadiness.missing`
+ * is this list.
  */
-export const VOICE_CALL_READINESS_GAPS = ["publication", "voice_channel", "runtime", "vendor_key", "encryption", "platform_account"] as const;
+export const VOICE_CALL_READINESS_GAPS = ["publication", "voice_channel", "runtime", "vendor_key", "encryption"] as const;
 
 export type VoiceCallReadinessGap = (typeof VOICE_CALL_READINESS_GAPS)[number];
 
@@ -634,14 +619,13 @@ export interface VoiceSessionStartPort {
 }
 
 /**
- * Where a call's recording lives: the vendor that holds it, the vendor account the call ran on, the
- * data residency region of that account (which picks the vendor host), and the vendor's own id for
- * the call. The id comes from the visitor's page and is stored only once the vendor confirmed it is
- * a call on the session's vendor agent; it is only ever looked up with that account's key.
+ * Where a call's recording lives: the vendor that holds it, the data residency region of the vendor
+ * account (which picks the vendor host), and the vendor's own id for the call. The id comes from the
+ * visitor's page and is stored only once the vendor confirmed it is a call on the session's vendor
+ * agent; it is only ever looked up with the workspace's own vendor key.
  */
 export interface VoiceRecordingLocation {
   vendor: VoiceVendor;
-  account: VoiceVendorAccount;
   region: VoiceVendorRegion;
   vendorConversationId: string;
 }
@@ -741,7 +725,7 @@ export class VoiceRecordingRequestError extends Error {
   }
 }
 
-/** One vendor's recordings, read and deleted with the key of the account each call ran on. One adapter per vendor. */
+/** One vendor's recordings, read and deleted with the workspace's key. One adapter per vendor. */
 export interface VoiceRecordingSource {
   /** The vendor agent a conversation was held on: the check a reported id must pass before it is stored. */
   describeConversation(input: {
@@ -810,8 +794,7 @@ export interface VoiceRecordingPlaybackPort {
 /**
  * Deletes recordings at the vendor when Radioso deletes their conversations: `handOff` writes them,
  * and the workspace's vendor key, to the erasure backlog in the deletion's transaction, while both
- * still exist; the erasure job deletes them at the vendor once it committed. A recording on
- * Radioso's own account needs no workspace key: the job deletes it with the deployment's.
+ * still exist; the erasure job deletes them at the vendor once it committed.
  */
 export type VoiceRecordingErasurePort = VendorHeldConversationDataEraser;
 
@@ -850,8 +833,7 @@ export type VoiceRecordingLeftReason = (typeof VOICE_RECORDING_LEFT_REASONS)[num
 /**
  * One deletion's recordings in one workspace at one vendor, as the deletion hands them over: the
  * scope they are copied from, and the workspace's key for the vendor, sealed, or why the deletion
- * could read none. The key deletes the recordings on the workspace's own account; those on
- * Radioso's account are deleted with the deployment's key whatever the workspace held.
+ * could read none.
  */
 export interface VoiceRecordingErasureHandOff {
   accountId: string;
@@ -875,12 +857,8 @@ export interface VoiceRecordingErasureEntry {
 /** A recording given up on, with why. */
 export type VoiceRecordingGivenUp = VoiceRecordingErasureEntry & { failureReason: VoiceRecordingLeftReason };
 
-/**
- * A recording a claim may ask the vendor about: an entry whose region this build has a host for,
- * and the account its call ran on, whose key deletes it.
- */
+/** A recording a claim may ask the vendor about: an entry whose region this build has a host for. */
 export interface VoiceRecordingErasureItem extends VoiceRecordingErasureEntry {
-  account: VoiceVendorAccount;
   region: VoiceVendorRegion;
 }
 
@@ -890,10 +868,7 @@ export interface VoiceRecordingErasureSubject {
   workspaceId: string;
   /** As stored: a vendor a later build no longer knows is still named, and nothing is asked of it. */
   vendor: string;
-  /**
-   * The workspace's own key, for the recordings on its account. Null when the deletion could read
-   * none, or once no pending recording on the workspace's account needs it.
-   */
+  /** Null when the deletion could read no key, or once no pending recording needs it. */
   sealedCredential: string | null;
 }
 
@@ -901,9 +876,8 @@ export interface VoiceRecordingErasureSubject {
  * One claim of an erasure: `gone` when an earlier run drained it; otherwise the recordings claimed
  * to ask about, and those the claim gave up on at once, each with why: pending a week after its
  * deletion (`expired`), a vendor or region this build knows no host for (`vendor_unsupported`), or
- * every pending recording on the workspace's account of an erasure that holds no key
- * (`credential_missing` or `credential_unreadable`, as the deletion found it), all in one write
- * however many. Recordings on Radioso's account need no held key and are claimed as usual.
+ * every pending recording of an erasure that holds no key (`credential_missing` or
+ * `credential_unreadable`, as the deletion found it), all in one write however many.
  */
 export type VoiceRecordingErasureClaim =
   | { kind: "gone" }
@@ -960,8 +934,8 @@ export interface VoiceRecordingErasureBacklog {
   /** Given up on: kept for good as left at the vendor, with why. False when the row was no longer pending. */
   fail(itemId: string, reason: VoiceRecordingLeftReason): Promise<boolean>;
   /**
-   * Clears the held key once no pending recording on the workspace's account needs it, and removes
-   * the erasure once it has no recording left; reports how many are pending and when the next is due, and whether one already is.
+   * Clears the held key once no pending recording needs it, and removes the erasure once it has no
+   * recording left; reports how many are pending and when the next is due, and whether one already is.
    */
   release(erasureId: string): Promise<{ pending: number; nextAskAt: Date | null; dueNow: boolean }>;
   /**

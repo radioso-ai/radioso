@@ -6,12 +6,10 @@ or a runtime we control) handles audio, speech recognition and synthesis; this
 module turns each finished caller utterance into one chat turn on the
 session's conversation and hands the reply back as sentence-sized speech. It
 also starts a session for a page: it opens one on the vendor agent the Radioso
-agent is bound to, with the key of the vendor account its connection records,
-and mints the session key the runtime sends back on every turn. And it creates
-and maintains that vendor agent: turning on the voice channel on the agent's
-Voice card has Radioso set one up and bind the agent to it, on the workspace's
-own vendor account, or on Radioso's (`platform`) for a workspace that stores
-no key and whose plan includes voice.
+agent is bound to, with the workspace's own vendor key, and mints the session
+key the runtime sends back on every turn. And it creates and maintains that
+vendor agent: turning on the voice channel on the agent's Voice card has Radioso
+set one up on the workspace's own vendor account and bind the agent to it.
 
 For the broader repository map, see
 [`docs/architecture/code-map.md`](../../../../docs/architecture/code-map.md).
@@ -35,20 +33,6 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   `VoiceRuntimeConnectionPort` (status, Connect, Disconnect, the voice channel
   switch), the `VoiceRuntimeConnectionStatus` it answers, and the closed
   `VoiceRuntimeConnectionFailure` codes.
-- `vendorAccountDomain.ts` (re-exported by `domain.ts`) knows the two vendor
-  accounts a call can run on (`VoiceVendorAccount`, `workspace` or
-  `platform`): `VoicePlatformAccounts` is Radioso's own (`accountFor` a
-  vendor, its key and region, workspace-independent so erasure can use it
-  after the workspace is gone; `mayConnect` and `mayStartCall`, the platform
-  policy's answers), `readAccountKey` reads the key of the account a
-  connection, session or recording records, and `VoiceAgentAccountReader` is
-  the account an agent's calls run on now, which Ray and the call meter read;
-  `agentVendorAccount.ts`'s `agentAccountReaderOver` answers it by the bound
-  runtime and the connection store (`isMaintainedRuntime`). Whether a
-  workspace may use Radioso's account is not voice's rule: it is the
-  `VoicePlatformPolicy` in `shared/domain/voicePlatformPolicy.ts` (nobody, in
-  OSS), which an application module registers (the EE billing module's
-  `EnterpriseVoicePlatformPolicy`, by plan and allowance).
 - `testChatSessionDomain.ts` (its types re-exported by `domain.ts`) knows a
   session started from the dashboard's Test Chat: the private test it runs on,
   by an opaque id (`VoiceTestChatSubject`, `VoiceTestChatBinding`), the start's
@@ -110,12 +94,10 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   turn's other reads and before chat runs: it advances the call's meter
   (`VoiceCallMeterStore`) to now and has the usage policy `recordVoiceTime`
   the seconds in one write, on the vendor credential the call runs on
-  (`workspace` or `platform`); a `platform` refusal may still have recorded
-  the seconds the account had left. A `platform` call whose seconds were recorded
+  (`workspace` or `platform`). A `platform` call whose seconds were recorded
   also names how chat prices the answer (`voice_call_turn`), so the call's
   minutes pay for it once. The account's refusal rejects, so the turn speaks
-  the fallback line, and so does a turn on Radioso's account whose session
-  Radioso did not start (`VoiceCallNotStartedRefusal`); a meter or ledger that fails, or a charge slower than
+  the fallback line; a meter or ledger that fails, or a charge slower than
   `VOICE_BEHAVIOR.callMeterTimeoutMs`, lets the turn run unmetered, with a
   `voice.call_meter_failed` warning and `voice_call_meter_failed_total`. A
   replay and a switch's follow-up charge nothing: the meter is time-based, so
@@ -152,10 +134,8 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   is published (the agents module's `AgentPublicationReader`, by a type-only
   import from its `public.ts`: every turn runs on the published release, so an
   agent nobody published takes no sessions), the agent's `voice.enabled` and
-  `voice.runtime`, the key of the account the connection records
-  (`readAccountKey`: the workspace's through `VoiceVendorCredentialReader`, or
-  Radioso's, after `VoicePlatformAccounts.mayStartCall` says the allowance can
-  pay for a minute; `allowance_out`, a 404, when it can't), asks that vendor's
+  `voice.runtime`, the workspace's key for that vendor
+  through `VoiceVendorCredentialReader`, asks that vendor's
   `VoiceSessionStarter` for the session, and mints the session key (a UUID).
   On a vendor agent Radioso maintains (`isMaintainedRuntime` over
   `VoiceRuntimeConnectionStore.find`, read once by `sessionPreparation.ts`'s
@@ -168,17 +148,13 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   `sessionLanguage.ts` asks the vendor's `VoiceSessionLanguageSource` for the
   session's resolved language tag beside it, and waits
   the same `sessionPreparationWaitMs`. A greeting or a language that
-  is late or fails never fails the start. A connection that cannot be read
-  does (`connection_read_failed`, a 503): it names the account the call runs
-  on, and no call starts on a guess at it.
+  is late or fails, or a connection that cannot be read, never fails the start.
   The same service is the `VoiceSessionAvailabilityPort`: by the gate a start
   passes (a published agent, `voice.enabled`, a bound `voice.runtime`, in
   that order) and the presence of that vendor's key (`presence`, which
   decrypts nothing and reads `unreadable` when the backend has no master
   key), `readiness` names the first missing piece for the dashboard
-  (`VOICE_CALL_READINESS_GAPS`, `publication` first; on a maintained runtime
-  on Radioso's account, `platform_account` unless `accountFor`, `mayConnect`
-  and `mayStartCall` all hold, since no key there is the operator's; `GET
+  (`VOICE_CALL_READINESS_GAPS`, `publication` first; `GET
   /api/v1/agents/:agentId` returns it as `voiceCallReadiness` to dashboard
   sessions, and leaves it out when the publication or the credential store
   cannot be read) and `isAvailable` is the yes or no the embed config may
@@ -192,14 +168,8 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   `connect`, `disconnect`, `switchChannel` and `syncPrimaryLanguage` each run
   holding the agent's `VoiceRuntimeConnectionLock`, which never waits: while
   another holds it, Connect, Disconnect and the channel switch fail as
-  `connection_busy` having changed nothing, and a sync is skipped and logged. `connect` decides the account (`connectAccount`: a recorded connection keeps
-  its own, and one on Radioso's is repaired only while `mayConnect`, else
-  fails as `platform_unavailable`; a new
-  one goes on the workspace's while it stores a key, else on Radioso's when
-  `mayConnect`, else asks for the key; on Radioso's account an `accountFor`
-  of null is `vendor_failed`, never a key to store), reads that account's
-  key, finds the key's region (`VoiceRuntimeProvisioner.locateAccount`; Radioso's
-  is located once per process), reuses the REST
+  `connection_busy` having changed nothing, and a sync is skipped and logged. `connect` reads the vendor key (`VoiceVendorCredentialReader`), finds the
+  key's region (`VoiceRuntimeProvisioner.locateAccount`), reuses the REST
   credential the connection holds while the vendor's copy of its secret still
   admits the agent's turns (`VoiceRuntimeChannelCredentials.admitsHeldSecret`:
   not revoked, disabled or expired, and not rotated since, by the fingerprint
@@ -224,30 +194,21 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   lock it already holds (`connectHoldingLock`), and the one `VoiceRuntimeBinder`
   write sets `runtime` and `enabled: true` together, so a failed connect leaves
   voice off and rejects with Connect's failure; on with a runtime bound reads
-  the key (`requireKey`, after `mayConnect` on Radioso's account) and asks the
-  vendor's `locateAccount` whether it accepts it before writing `enabled: true`,
-  so the switch never reads on while every call would fail; off writes `enabled: false` and keeps the
+  the key (`requireCredential`) and asks the vendor's `locateAccount` whether it
+  accepts it before writing `enabled: true`, so the switch never reads on while
+  every call would fail on the key; off writes `enabled: false` and keeps the
   runtime, the connection record and the vendor agent. The binder's `enabled`
   is optional, and composition spreads only the fields it is given, so a bind
   that carries none leaves `voice.enabled` as stored. The status carries
   `enabled` (the agent's `voice.enabled`, read through
   `VoiceRuntimeAgentProfileSource`) so a client that saves the whole `voice`
-  block sends it back, as it does `runtime`. The status follows each committed
-  operation, so its `vendorAccount` with nothing bound (the account Connect
-  would choose) falls back to `workspace`, with a warning, when the platform
-  policy cannot be read; the switch is counted by the account its runtime
-  lives on, `none` with nothing bound.
+  block sends it back, as it does `runtime`.
   `syncPrimaryLanguage` sets a maintained vendor agent up again after its
   agent's default locale changed (no credential minted; a gone vendor agent
   waits for Connect), and `releaseForDeletedAgent`, before its agent is
   deleted, revokes the credential and forgets the connection (database only)
   and deletes the vendor agent in the background, so a deletion never waits on
-  the vendor; neither ever rejects. A workspace's cascade takes its agents
-  without that hook, so `releaseVendorAgentsOfDeletedWorkspaces` deletes the
-  vendor agents a deleted workspace held on Radioso's account with Radioso's
-  key, counting each as `workspace_deleted` (`released`, or
-  `vendor_agent_left` with a warning naming its `vendorAgentId`); a
-  workspace's own account is the workspace's. "Maintained" is a connection whose
+  the vendor; neither ever rejects. "Maintained" is a connection whose
   vendor agent is the bound runtime's (`isMaintainedRuntime`, which the session
   start reads by too).
   `voiceRecordingService.ts` is a call's recording as the operator meets it:
@@ -255,8 +216,8 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   (`VoiceVendorConversationReportPort`, stored only once the vendor's
   `describeConversation` names the vendor agent the session was started on),
   whether a conversation has a recording (`VoiceRecordingAvailabilityPort`'s
-  `availability`: from `voice_sessions` and the presence of the key of the
-  account the call ran on, no vendor call, null for a conversation that is not a call or cannot be read; the
+  `availability`: from `voice_sessions` and the key's presence, no vendor
+  call, null for a conversation that is not a call or cannot be read; the
   history detail and Ray's transcript both ask it) and a play
   (`VoiceRecordingPlaybackPort`), audited through `VoiceRecordingAudit`
   before the audio is handed on; `voiceRecordingErasureService.ts` hands
@@ -264,21 +225,18 @@ are [`docs/voice-channel.md`](../../../../docs/voice-channel.md).
   workspace or organization is deleted (`VoiceRecordingErasurePort`, the
   shared `VendorHeldConversationDataEraser` in
   `shared/domain/conversationDataErasure.ts`): in the deletion's own
-  transaction, one erasure per workspace and vendor, each recording copied
-  with the account its call ran on, the workspace's key
+  transaction, one erasure per workspace and vendor, with the workspace's key
   sealed through `VoiceVendorCredentialSealer` and the erasure's
   `voice.recording_erasure` job queued beside it; `voiceRecordingErasureJob.ts`
   is that job (`VoiceRecordingErasureDrain`): it claims an erasure's due
   recordings under a five-minute lease, deletes them at the vendor with the
-  key of each recording's account four at a time (the held key, or Radioso's,
-  read once a run; a `platform` recording the deployment cannot reach now is
-  kept for its next ask), and settles each (gone; kept with its own next ask
+  held key four at a time, and settles each (gone; kept with its own next ask
   on the schedule or the vendor's `Retry-After`; or after eight asks `failed`
   with a `VoiceRecordingLeftReason`, audited, logged and reported to the error
   sinks), pauses on a `429` for its `Retry-After` (an hour at most, uncounted),
-  gives up in one write on what no ask can finish (no key for a `workspace`
-  recording, an unknown vendor or region, pending a week: `expired`), clears
-  the held key once no pending `workspace` recording needs it, and queues the next run for when the next recording is due; a
+  gives up in one write on what no ask can finish (no key, an unknown vendor
+  or region, pending a week: `expired`), clears the key once nothing pending
+  needs it, and queues the next run for when the next recording is due; a
   dead letter gives up only on recordings whose eight asks are spent;
   `recoverStrandedVoiceRecordingErasures` re-queues erasures whose pending
   recordings are overdue (the `voice-recording-erasure-recovery` periodic task).
@@ -467,11 +425,6 @@ helpers and the shared chat message limit from `app/http`
   `keepVoiceRuntimesInStepWithAgents` registers it on `AgentService`'s
   `onDefaultLocaleChange` (not awaited) and `onBeforeDelete` (awaited, never
   failing the deletion) hooks, so the agents module never imports this one.
-  `releaseVoiceRuntimesOfDeletedWorkspaces` is workspace and organization
-  deletion's participant (`WorkspaceDeletionParticipant`): inside the
-  deletion's transaction it reads the platform connections
-  (`VoiceRuntimeConnectionRepository.findOnPlatform`), and once the deletion
-  committed it releases them in the background.
 - `backend/src/app/http/routes/accountVoiceRecordingRoutes.ts` — mounts
   `GET /api/v1/account/voice-recordings/left-at-vendor` (account session,
   `workspace.history.delete` on the organization: owners and admins), the
@@ -502,7 +455,7 @@ helpers and the shared chat message limit from `app/http`
   sessions, `workspace.agents.manage`, `X-Radioso-CSRF` on writes,
   `sessionOnly` in `apiPrincipalRoutePolicy.ts`) and maps each
   `VoiceRuntimeConnectionFailure` to its answer (`409`
-  `voice_connection_busy`, `voice_vendor_key_missing`/`_unreadable`, `voice_platform_unavailable`, `422` `voice_vendor_key_rejected`/
+  `voice_connection_busy`, `voice_vendor_key_missing`/`_unreadable`, `422` `voice_vendor_key_rejected`/
   `voice_vendor_key_lacks_agents_permission`, `502` `voice_vendor_failed`,
   `503` `voice_vendor_unreachable`/`voice_connection_unavailable`); permanent
   copilot coverage exclusions (`getAgentVoiceConnection`, `connectAgentVoice`,
@@ -557,9 +510,7 @@ helpers and the shared chat message limit from `app/http`
   (`workspace_provider_credentials`, the same encryption, audit events and
   redaction as the model provider keys, written through
   `PUT /api/v1/settings/credentials/elevenlabs`); composition adapts the
-  store's `getApiKey`. Radioso's own key (`ELEVENLABS_API_KEY`) is never a
-  fallback for a missing workspace key: it serves only connections, sessions
-  and recordings recorded on `platform`. A start needs a
+  store's `getApiKey`, and there is no deployment fallback. A start needs a
   website embed public session, a published agent, `voice.enabled` and a bound
   `voice.runtime`; otherwise it is a 404. Every other failure (no key, an unreadable key, a
   store or registry that cannot be reached, a vendor that refuses or does not
@@ -570,28 +521,6 @@ helpers and the shared chat message limit from `app/http`
   vendor call: per visitor session (signed public session id plus request
   source), per request source alone (so re-minting public sessions does not
   refill it), and per workspace, `PUBLIC_VOICE_SESSION_START_*` in `env.ts`.
-- **The account is sticky.** Connect decides a connection's account once;
-  sync, session start, release, recordings and erasure use the account
-  recorded on the connection, session or erasure item (`vendor_credential`,
-  migration 290), never whatever key is stored now. Saving or removing a
-  workspace key moves no connection; Disconnect, then Connect, does.
-- **Only a session Radioso started runs on Radioso's account.** Radioso pays
-  the vendor for those calls, so each one must be metered. A vendor agent on
-  Radioso's account opens only sessions from a signed URL Radioso minted
-  (`enable_auth`), and the meter charges a session a start minted on the
-  account the start recorded. Any other session (a key the page chose in the
-  extra body, a row a first turn bound) runs on the account the agent's calls
-  run on now (`VoiceAgentAccountReader`), and on Radioso's it is refused like
-  a usage refusal (`VoiceCallNotStartedRefusal`), so the caller hears the
-  fallback line and nothing is charged.
-- **A session key several vendor conversations reuse is one meter.** The
-  custom-LLM request carries what the page put in the extra body
-  (`session_key`, `locale`) and nothing the vendor attests about which of its
-  conversations a turn belongs to, so Radioso cannot refuse a second vendor
-  conversation on a session already bound to another. On Radioso's account
-  that reuse is bounded by the vendor agent's concurrency limit
-  (`VOICE_BEHAVIOR.platformAgentConcurrentCalls`) and longest call
-  (`platformCallMaxSeconds`), both set when the agent is connected.
 - **The signed URL is a bearer credential.** An ElevenLabs signed URL is valid
   for 15 minutes and opens sessions for whoever holds it until then, so it
   goes only to the page that asked, with `Cache-Control: no-store`, and never
@@ -1257,7 +1186,7 @@ the same values as `languageSource`) once per turn that runs with the lines
 it chose: not for a turn a person owns, which speaks neither line, nor for one
 a newer request overtook while it set up. It records `voice_call_seconds_total`
 (`vendor_credential`: the seconds each charge metered) and
-`voice_turn_usage_refused_total` (`resource`: `voice_minutes`,
+`voice_turn_usage_refused_total` (`resource`: `monthly_voice_minutes`,
 `monthly_conversations`, `monthly_answers` or `other`). It records `voice_turn_superseded_total` (`stage`:
 `before_speech`, `after_speech`), `voice_turn_abandoned_total` (no labels;
 the turns whose line says `streamAbandoned: true`),

@@ -26,7 +26,7 @@ export const isVoiceVendorRegion = (value: string): value is VoiceVendorRegion =
  * Whose vendor account a call runs on, which decides who pays the vendor for it: the workspace's
  * own key (`workspace`), or Radioso's account (`platform`). Usage metering prices the two apart.
  */
-export const VOICE_VENDOR_ACCOUNTS = ["workspace", "platform"] as const;
+const VOICE_VENDOR_ACCOUNTS = ["workspace", "platform"] as const;
 
 export type VoiceVendorAccount = (typeof VOICE_VENDOR_ACCOUNTS)[number];
 

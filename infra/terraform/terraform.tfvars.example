@@ -13,7 +13,6 @@ project_id = "your-gcp-project-id"
 # mail_driver              = "lettermint"
 # mail_from_email       = "noreply@your-verified-domain.example"
 # mail_from_name        = "Radioso"
-# elevenlabs_api_key       = ""   # optional: voice calls on Radioso's ElevenLabs account
 # metrics_auth_token       = ""
 # ee_usage_admin_token     = ""   # enables the EE usage-limits admin API
 # staff_google_workspace_domain = "" # EE operator console signs in with this Workspace domain; turns password sign-in off

@@ -13,7 +13,6 @@ frontend_image = "us-central1-docker.pkg.dev/radioso-staging/radioso-staging/fro
 # posthog_api_key          = ""
 # mail_from_email       = "noreply@your-verified-domain.example"
 # mail_from_name        = "Radioso"
-# elevenlabs_api_key       = ""   # optional: voice calls on Radioso's ElevenLabs account
 
 # Optional overrides
 # project_id                  = "radioso-staging"

@@ -399,13 +399,8 @@ const envSchema = z.object({
   // more frequent than turn creation in normal use, so it gets its own, more
   // generous budget on the same window rather than sharing the turn-creation cap.
   PUBLIC_CHAT_SESSION_READ_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(120),
-  // Radioso's own ElevenLabs key: voice calls run on its account for workspaces whose plan includes
-  // them and that store no ElevenLabs key of their own. A workspace's own key always wins. The key's
-  // account must be in the deployment's data residency: an EU stack (live-eu) holds only an
-  // EU-residency account's key. Unset, voice needs each workspace's own key.
-  ELEVENLABS_API_KEY: emptyStringToUndefined(z.string().min(1)),
-  // A voice session start opens a session on a vendor account (the workspace's own, or Radioso's),
-  // which the vendor bills, so it has its own small budgets: per visitor session (its signed public session id and
+  // A voice session start opens a session on the workspace's own vendor account, which the vendor
+  // bills, so it has its own small budgets: per visitor session (its signed public session id and
   // request source together) and per workspace.
   PUBLIC_VOICE_SESSION_START_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
   PUBLIC_VOICE_SESSION_START_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(600_000),

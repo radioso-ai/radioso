@@ -1,4 +1,4 @@
-import { isVoiceVendor, isVoiceVendorAccount, isVoiceVendorRegion, type VoiceVendor } from "../../../shared/domain/voiceVendor.js";
+import { isVoiceVendor, isVoiceVendorRegion, type VoiceVendor } from "../../../shared/domain/voiceVendor.js";
 import { currentTimestamp, isUniqueViolation } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
 import type {
@@ -20,23 +20,20 @@ import { isEmptyScope, voiceSessionsInScope } from "./voiceSessionScope.js";
 
 interface RecordingRow {
   vendor: string;
-  vendor_credential: string;
   vendor_region: string | null;
   vendor_conversation_id: string | null;
 }
 
-/** A row that names a recording a vendor adapter can reach on a known account; anything else names none. */
+/** A row that names a recording a vendor adapter can reach; anything else names none. */
 const locationOf = (row: RecordingRow): VoiceRecordingLocation | null =>
-  row.vendor_conversation_id && isVoiceVendor(row.vendor) && isVoiceVendorAccount(row.vendor_credential)
-  && row.vendor_region && isVoiceVendorRegion(row.vendor_region)
-    ? { vendor: row.vendor, account: row.vendor_credential, region: row.vendor_region, vendorConversationId: row.vendor_conversation_id }
+  row.vendor_conversation_id && isVoiceVendor(row.vendor) && row.vendor_region && isVoiceVendorRegion(row.vendor_region)
+    ? { vendor: row.vendor, region: row.vendor_region, vendorConversationId: row.vendor_conversation_id }
     : null;
 
 /**
  * `voice_sessions`: one row per session, scoped to its workspace, agent and vendor. A session
  * Radioso started holds the visitor who asked for it until its first turn binds the conversation,
- * the vendor agent it opened on, the vendor account that agent lives on and the account's region,
- * and, once its page reports it and the
+ * the vendor agent it opened on and its account's region, and, once its page reports it and the
  * vendor confirms it, the vendor's id for the call. A row that holds that id is the only record of
  * where the recording is, so nothing here deletes it: it goes with its workspace, and outlives its
  * agent and its conversation (both links are SET NULL; a session whose conversation is gone binds
@@ -62,28 +59,18 @@ export class VoiceSessionRepository implements VoiceSessionStartRegistry, VoiceS
 
   /**
    * The first binding wins: a concurrent first turn of the same session reads it back. A started
-   * session's row has no conversation yet, and the first turn fills it in, keeping the account its
-   * start recorded. A session no start minted is recorded on the account the agent's connection
-   * records, the workspace's without one.
+   * session's row has no conversation yet, and the first turn fills it in.
    */
   async bind(session: VoiceSessionRef, conversationId: string): Promise<string> {
     await this.db
       .insertInto("voice_sessions")
-      .values((eb) => ({
+      .values({
         workspace_id: session.workspaceId,
         agent_id: session.agentId,
         vendor: session.vendor,
         session_key: session.sessionKey,
         conversation_id: conversationId,
-        vendor_credential: eb.fn.coalesce(
-          eb.selectFrom("agent_voice_runtime_connections")
-            .select("vendor_credential")
-            .where("workspace_id", "=", session.workspaceId)
-            .where("agent_id", "=", session.agentId)
-            .where("vendor", "=", session.vendor),
-          eb.val("workspace"),
-        ),
-      }))
+      })
       .onConflict((oc) =>
         oc.columns(["agent_id", "vendor", "session_key"])
           .doUpdateSet((eb) => ({ conversation_id: eb.ref("excluded.conversation_id") }))
@@ -129,7 +116,6 @@ export class VoiceSessionRepository implements VoiceSessionStartRegistry, VoiceS
           : { started_public_session_id: start.visitor.publicSessionId, started_visitor_key: start.visitor.visitorKey }),
         start_expires_at: start.expiresAt,
         vendor_agent_id: start.vendorAgent.agentId,
-        vendor_credential: start.vendorAgent.account,
         vendor_region: start.vendorAgent.region,
       })
       .onConflict((oc) => oc.columns(["agent_id", "vendor", "session_key"]).doNothing())
@@ -158,7 +144,7 @@ export class VoiceSessionRepository implements VoiceSessionStartRegistry, VoiceS
   async findReportableSession(report: Omit<VoiceVendorConversationReport, "vendorConversationId">): Promise<VoiceReportableSession | null> {
     const row = await this.db
       .selectFrom("voice_sessions")
-      .select(["vendor", "vendor_agent_id", "vendor_credential", "vendor_region"])
+      .select(["vendor", "vendor_agent_id", "vendor_region"])
       .where("workspace_id", "=", report.workspaceId)
       .where("agent_id", "=", report.agentId)
       .where("session_key", "=", report.sessionKey)
@@ -167,8 +153,7 @@ export class VoiceSessionRepository implements VoiceSessionStartRegistry, VoiceS
       .where("vendor_conversation_id", "is", null)
       .executeTakeFirst();
     if (!row?.vendor_agent_id || !row.vendor_region || !isVoiceVendor(row.vendor) || !isVoiceVendorRegion(row.vendor_region)) return null;
-    if (!isVoiceVendorAccount(row.vendor_credential)) return null;
-    return { vendor: row.vendor, vendorAgent: { agentId: row.vendor_agent_id, region: row.vendor_region, account: row.vendor_credential } };
+    return { vendor: row.vendor, vendorAgent: { agentId: row.vendor_agent_id, region: row.vendor_region } };
   }
 
   async recordVendorConversation(report: VoiceVendorConversationReport): Promise<boolean> {
@@ -198,7 +183,7 @@ export class VoiceSessionRepository implements VoiceSessionStartRegistry, VoiceS
     const row = await this.db
       .selectFrom("voice_sessions")
       .innerJoin("conversations", "conversations.id", "voice_sessions.conversation_id")
-      .select(["voice_sessions.vendor", "voice_sessions.vendor_credential", "voice_sessions.vendor_region", "voice_sessions.vendor_conversation_id"])
+      .select(["voice_sessions.vendor", "voice_sessions.vendor_region", "voice_sessions.vendor_conversation_id"])
       .where("voice_sessions.workspace_id", "=", input.workspaceId)
       .where("conversations.workspace_id", "=", input.workspaceId)
       .where("voice_sessions.conversation_id", "=", input.conversationId)

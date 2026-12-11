@@ -4,9 +4,7 @@ import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import {
-  readAccountKey,
   VoiceRecordingRequestError,
-  type VoicePlatformAccounts,
   type VoiceRecordingAvailabilityPort,
   type VoiceRecordingLeftReason,
   type VoiceRecordingPlayback,
@@ -55,7 +53,6 @@ export interface VoiceRecordingAudit {
 interface VoiceRecordingDependencies {
   recordings: VoiceRecordingStore;
   credentials: VoiceVendorCredentialReader;
-  platform: Pick<VoicePlatformAccounts, "accountFor">;
   sources: Readonly<Record<VoiceVendor, VoiceRecordingSource>>;
   audit: Pick<VoiceRecordingAudit, "played">;
   metrics?: Pick<MetricsRegistry, "incrementCounter"> | null;
@@ -121,9 +118,8 @@ export const recordingErrorFields = (error: unknown) => ({
 /**
  * Voice recordings as the operator meets them: the page reports the vendor's id for the call it
  * opened, the Inbox learns whether a conversation has a recording, and an operator plays it. The
- * recording stays with the vendor; a play streams it from there with the key of the vendor account
- * the call ran on (the workspace's own, or Radioso's), and every play that opens is audited before a
- * byte reaches the listener. Failures read as one
+ * recording stays with the vendor; a play streams it from there with the workspace's own key, and
+ * every play that opens is audited before a byte reaches the listener. Failures read as one
  * `unavailable` to the caller; the outcome label and the warn log say which, with ids only.
  */
 export class VoiceRecordingService implements VoiceVendorConversationReportPort, VoiceRecordingAvailabilityPort, VoiceRecordingPlaybackPort {
@@ -145,15 +141,14 @@ export class VoiceRecordingService implements VoiceVendorConversationReportPort,
     if (!session) return this.reportEnded(input, "none", "no_session");
     const { vendor, vendorAgent } = session;
 
-    const { account } = vendorAgent;
     let reading;
     try {
-      reading = await readAccountKey(this.dependencies, { workspaceId: input.workspaceId, vendor, account });
+      reading = await this.dependencies.credentials.read({ workspaceId: input.workspaceId, vendor });
     } catch (error) {
-      return this.reportEnded(input, vendor, "credential_read_failed", { account, errorClass: errorClassOf(error) });
+      return this.reportEnded(input, vendor, "credential_read_failed", { errorClass: errorClassOf(error) });
     }
     if (reading.kind !== "present") {
-      return this.reportEnded(input, vendor, reading.kind === "missing" ? "credential_missing" : "credential_unreadable", { account });
+      return this.reportEnded(input, vendor, reading.kind === "missing" ? "credential_missing" : "credential_unreadable");
     }
 
     let held;
@@ -180,7 +175,6 @@ export class VoiceRecordingService implements VoiceVendorConversationReportPort,
     try {
       const recording = await this.dependencies.recordings.findRecording({ workspaceId, conversationId });
       if (!recording) return false;
-      if (recording.account === "platform") return (await this.dependencies.platform.accountFor(recording.vendor)) !== null;
       return (await this.dependencies.credentials.presence({ workspaceId, vendor: recording.vendor })) === "stored";
     } catch (error) {
       this.dependencies.logger.warn({ workspaceId, conversationId, errorClass: errorClassOf(error) }, "Voice recording availability could not be read");
@@ -206,16 +200,16 @@ export class VoiceRecordingService implements VoiceVendorConversationReportPort,
       this.record("none", "no_recording");
       return { kind: "not_found" };
     }
-    const { vendor, account } = recording;
+    const { vendor } = recording;
 
     let reading;
     try {
-      reading = await readAccountKey(this.dependencies, { workspaceId, vendor, account });
+      reading = await this.dependencies.credentials.read({ workspaceId, vendor });
     } catch (error) {
-      return this.unavailable(input, vendor, "credential_read_failed", { account, errorClass: errorClassOf(error) });
+      return this.unavailable(input, vendor, "credential_read_failed", { errorClass: errorClassOf(error) });
     }
     if (reading.kind !== "present") {
-      return this.unavailable(input, vendor, reading.kind === "missing" ? "credential_missing" : "credential_unreadable", { account });
+      return this.unavailable(input, vendor, reading.kind === "missing" ? "credential_missing" : "credential_unreadable");
     }
 
     let stream;

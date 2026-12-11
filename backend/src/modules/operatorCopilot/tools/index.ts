@@ -196,7 +196,6 @@ export const createCopilotToolDescriptors = (
 
 export type { CopilotAgentSkillsPort, CopilotOperatorNoticeDestinationsPort, CopilotSkillCapabilityTargetsPort } from "./agentSkills.js";
 export type { CopilotNotificationDeliveriesPort } from "./notificationDeliveries.js";
-export type { CopilotVoiceAccountPort } from "./agents.js";
 export type { CopilotEventSubscriptionsPort } from "./eventSubscriptions.js";
 export type { CopilotAudiencePulsePort } from "./audiencePulse.js";
 export type { CopilotContextVariablesPort } from "./contextVariables.js";

@@ -3,14 +3,20 @@ import { isUsageLimitExceededError, type UsageLimitPolicy } from "../../../share
 import type { VoiceVendorAccount } from "../../../shared/domain/voiceVendor.js";
 import { errorClassOf } from "../../../shared/observability/errorClass.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
-import { VoiceCallNotStartedRefusal } from "../callMeterDomain.js";
-import type { VoiceAgentAccountReader, VoiceCallCharge, VoiceCallMeterPort, VoiceCallMeterStore, VoiceSessionRef } from "../domain.js";
+import type { VoiceCallCharge, VoiceCallMeterPort, VoiceCallMeterStore, VoiceSessionRef } from "../domain.js";
 import {
   recordVoiceCallMeterFailed,
   recordVoiceCallSeconds,
   type VoiceCallMeterFailureStage,
   type VoiceTurnMetricsSink,
 } from "./voiceTurnMetrics.js";
+
+/**
+ * The vendor account a call no session records is metered on: the workspace's own key, the one a
+ * session records unless its call runs on Radioso's account. The meter keeps the account a call
+ * started on for the rest of it.
+ */
+const CALL_CREDENTIAL: VoiceVendorAccount = "workspace";
 
 class VoiceCallMeterTimeoutError extends Error {
   constructor(timeoutMs: number) {
@@ -27,8 +33,6 @@ const FAILURE_MESSAGES: Readonly<Record<VoiceCallMeterFailureStage, string>> = {
 
 interface VoiceCallMeterDependencies {
   store: VoiceCallMeterStore;
-  /** The account the agent's calls run on now, which a call Radioso did not start is metered on. */
-  accounts: VoiceAgentAccountReader;
   usage: Pick<UsageLimitPolicy, "recordVoiceTime">;
   logger: Pick<AppLogger, "warn">;
   metrics?: VoiceTurnMetricsSink | null;
@@ -48,7 +52,7 @@ interface ChargeAttempt {
  * The tail after the last turn (the last reply playing, the hang-up) is never charged.
  *
  * The account's refusal rejects, so the turn speaks the agent's fallback line in the answer's
- * place, and so does a turn on Radioso's account whose session Radioso did not start. Anything else the meter or the ledger fails on, or a charge slower than its timeout, lets
+ * place. Anything else the meter or the ledger fails on, or a charge slower than its timeout, lets
  * the turn run, logged and counted: a caller is never cut off, or kept waiting, because metering is
  * down. Only a platform call whose seconds the account recorded prices its answer by them.
  */
@@ -83,23 +87,15 @@ export class VoiceCallMeter implements VoiceCallMeterPort {
   private async charge(session: VoiceSessionRef, attempt: ChargeAttempt): Promise<VoiceCallCharge | null> {
     let advanced: Awaited<ReturnType<VoiceCallMeterStore["advance"]>>;
     try {
-      const unstartedAccount = await this.dependencies.accounts.vendorAccountOf({ workspaceId: session.workspaceId, agentId: session.agentId }) ?? "workspace";
       advanced = await this.dependencies.store.advance({
         session,
         at: new Date(this.now()),
         maxChargeSeconds: VOICE_BEHAVIOR.callMeterMaxChargeSeconds,
-        unstartedAccount,
+        credentialIfNew: CALL_CREDENTIAL,
       });
     } catch (error) {
       this.failed(session, "advance", "unknown", error);
       return null;
-    }
-    if (advanced === "not_started") {
-      this.dependencies.logger.warn(
-        { event: "voice.call_not_started_refused", workspaceId: session.workspaceId, agentId: session.agentId, vendor: session.vendor },
-        "Voice turn refused: a call on Radioso's account runs only on a session Radioso started",
-      );
-      throw new VoiceCallNotStartedRefusal();
     }
     const { seconds, vendorCredential } = advanced;
     attempt.vendorCredential = vendorCredential;

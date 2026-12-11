@@ -571,13 +571,6 @@ variable "resend_mail_api_key" {
   default     = null
 }
 
-variable "elevenlabs_api_key" {
-  description = "Radioso's own ElevenLabs API key (ELEVENLABS_API_KEY), with the Agents permission: voice calls of workspaces whose plan includes them and that store no key of their own run on its account. Its account's data residency must match the stack's region (an EU stack holds an EU-residency account's key). Unset, every workspace brings its own key."
-  type        = string
-  sensitive   = true
-  default     = null
-}
-
 variable "lettermint_project_token" {
   description = "Lettermint project token (lm_...), used by transactional auth mail (MAIL_DRIVER=lettermint) and, shared with the email channel, by channel mail sent through the lettermint provider."
   type        = string

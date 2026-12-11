@@ -22,7 +22,6 @@ import {
   type VoiceRecordingErasureSubject,
   type VoiceRecordingGivenUp,
   type VoiceRecordingLeftReason,
-  type VoicePlatformAccounts,
   type VoiceRecordingSource,
   type VoiceVendorCredential,
   type VoiceVendorCredentialSealer,
@@ -119,17 +118,8 @@ type Ask =
   | { kind: "rate_limited"; pauseSeconds: number }
   | { kind: "abandoned" };
 
-/** A key opened for this run, or why none can be used. */
+/** The held key, opened for this run, or why none can be used. */
 type OpenedCredential = { kind: "open"; credential: VoiceVendorCredential } | { kind: "absent" } | { kind: "unreadable"; errorClass: string };
-
-/**
- * The keys one run deletes with, by the account each recording lives on: the workspace's, held
- * sealed by the deletion, and Radioso's own, which the deployment holds and the run reads once.
- */
-interface RunKeys {
-  workspace: OpenedCredential;
-  platform: OpenedCredential;
-}
 
 /** What a run did, by counts and closed codes only. */
 interface RunTally {
@@ -150,8 +140,6 @@ interface VoiceRecordingErasureDrainDependencies {
   /** The backlog over a dead letter's transaction, so giving up commits with the park. */
   backlogIn: (db: Db) => Pick<VoiceRecordingErasureBacklog, "failExhausted">;
   sealer: Pick<VoiceVendorCredentialSealer, "open">;
-  /** Radioso's own vendor account, for recordings of calls that ran on it: no workspace key reaches them. */
-  platform: Pick<VoicePlatformAccounts, "accountFor">;
   sources: Readonly<Record<VoiceVendor, Pick<VoiceRecordingSource, "deleteRecording">>>;
   audit: Pick<VoiceRecordingAudit, "deleted" | "left">;
   queue: Pick<BackgroundJobQueue, "enqueue">;
@@ -181,15 +169,14 @@ const forEachConcurrently = async <T>(
 /**
  * One run of an erasure: gives up on what no ask can finish (claimed in one write, recorded in one
  * write, reported once), then claims its recordings that are due, leasing each, asks the vendor to
- * delete each with the key of the account it lives on, four at a time, and settles each. A recording the vendor deleted,
+ * delete each with the held key, four at a time, and settles each. A recording the vendor deleted,
  * or no longer held, leaves the backlog with its `conversation.recording_deleted` record. One it
  * refused is kept, its next ask after the schedule's wait or the vendor's `Retry-After`, whichever
  * is longer, until its eighth ask; then it stays as left at the vendor, with its record, a warn log
  * naming where it is, and an error report to staff. A vendor that answers 429 is asked nothing more
  * this run, and every recording the run turned away or never reached waits for its `Retry-After`
- * (a minute when it names none, an hour at most), uncounted. The workspace's key is dropped as soon
- * as no pending recording on the workspace's account needs it; recordings on Radioso's account are
- * deleted with the key the deployment holds, read when the run starts. Logs, reports and records carry ids, counts and closed codes only,
+ * (a minute when it names none, an hour at most), uncounted. The key is dropped as soon as no
+ * pending recording needs it. Logs, reports and records carry ids, counts and closed codes only,
  * never the key or the vendor's answer.
  */
 export class VoiceRecordingErasureDrain {
@@ -212,16 +199,13 @@ export class VoiceRecordingErasureDrain {
     const postponed: string[] = [];
     const { vendor } = erasure;
     if (items.length > 0 && isVoiceVendor(vendor)) {
-      const keys: RunKeys = {
-        workspace: this.openCredential(erasure.sealedCredential),
-        platform: items.some((item) => item.account === "platform") ? await this.openPlatformCredential(vendor) : { kind: "absent" },
-      };
+      const credential = this.openCredential(erasure.sealedCredential);
       await forEachConcurrently(items, DELETE_CONCURRENCY, signal, async (item) => {
         if (pausedForSeconds !== null) {
           postponed.push(item.id);
           return;
         }
-        const ask = await this.ask(vendor, keys, item, signal);
+        const ask = await this.ask(vendor, credential, item, signal);
         if (ask.kind === "rate_limited") {
           pausedForSeconds = Math.max(pausedForSeconds ?? 0, ask.pauseSeconds);
           this.count(vendor, "rate_limited");
@@ -271,27 +255,12 @@ export class VoiceRecordingErasureDrain {
     }
   }
 
-  /** Radioso's key, read as the run starts; a deployment that no longer reaches the account holds none. */
-  private async openPlatformCredential(vendor: VoiceVendor): Promise<OpenedCredential> {
-    try {
-      const account = await this.deps.platform.accountFor(vendor);
-      return account ? { kind: "open", credential: account.credential } : { kind: "absent" };
-    } catch (error) {
-      return { kind: "unreadable", errorClass: errorClassOf(error) };
-    }
-  }
-
-  private async ask(vendor: VoiceVendor, keys: RunKeys, item: VoiceRecordingErasureItem, signal: AbortSignal): Promise<Ask> {
+  private async ask(vendor: VoiceVendor, credential: OpenedCredential, item: VoiceRecordingErasureItem, signal: AbortSignal): Promise<Ask> {
     const final = item.attempts >= MAX_ASKS_PER_RECORDING;
     const delaySeconds = delayBeforeNextAsk(item.attempts);
-    const credential = item.account === "platform" ? keys.platform : keys.workspace;
-    if (credential.kind === "absent" && item.account === "workspace") {
+    if (credential.kind === "absent") {
       // The deletion found no key to hand over: no ask can be made, now or later.
       return { kind: "held", reason: item.failureReason ?? "credential_missing", final: true, delaySeconds, fields: {} };
-    }
-    if (credential.kind === "absent") {
-      // The deployment does not reach Radioso's account now; a later run may, so the recording is asked about again.
-      return { kind: "held", reason: "credential_missing", final, delaySeconds, fields: {} };
     }
     if (credential.kind === "unreadable") {
       return { kind: "held", reason: "credential_unreadable", final, delaySeconds, fields: { errorClass: credential.errorClass } };

@@ -29,7 +29,7 @@ const conversationId = "66666666-6666-4666-8666-666666666666";
 const actorUserId = "77777777-7777-4777-8777-777777777777";
 const apiKey = "xi-secret-0123456789";
 const vendorConversationId = "conv_01jx8k2m3n4p5q6r7s8t9v0w1x";
-const recordingRef: VoiceRecordingRef = { conversationId, vendor: "elevenlabs", account: "workspace", region: "eu", vendorConversationId };
+const recordingRef: VoiceRecordingRef = { conversationId, vendor: "elevenlabs", region: "eu", vendorConversationId };
 
 const audioStream = (): VoiceRecordingStream => ({
   status: 200,
@@ -52,7 +52,7 @@ const harness = (overrides: {
   const metrics = { incrementCounter: vi.fn() };
   const store = {
     findReportableSession: vi.fn<VoiceRecordingStore["findReportableSession"]>(async () =>
-      overrides.reportable === undefined ? { vendor: "elevenlabs", vendorAgent: { agentId: "agent_42", region: "eu", account: "workspace" } } : overrides.reportable),
+      overrides.reportable === undefined ? { vendor: "elevenlabs", vendorAgent: { agentId: "agent_42", region: "eu" } } : overrides.reportable),
     recordVendorConversation: vi.fn<VoiceRecordingStore["recordVendorConversation"]>(async () => overrides.recorded ?? true),
     findRecording: vi.fn<VoiceRecordingStore["findRecording"]>(async () => {
       const recording = overrides.recording === undefined ? recordingRef : overrides.recording;
@@ -81,8 +81,7 @@ const harness = (overrides: {
   const audit = {
     played: vi.fn<VoiceRecordingAudit["played"]>(overrides.played ?? (async () => undefined)),
   };
-  const platform = { accountFor: vi.fn(async () => null) };
-  const dependencies = { recordings: store, credentials, platform, sources: { elevenlabs: source }, audit, metrics, logger };
+  const dependencies = { recordings: store, credentials, sources: { elevenlabs: source }, audit, metrics, logger };
   return {
     service: new VoiceRecordingService(dependencies),
     store,
@@ -443,7 +442,6 @@ describe("voice recording erasure job", () => {
   const item = (overrides: Partial<VoiceRecordingErasureItem> = {}): VoiceRecordingErasureItem => ({
     id: `item-${overrides.vendorConversationId ?? vendorConversationId}`,
     conversationId,
-    account: "workspace",
     region: "eu",
     vendorConversationId,
     attempts: 1,
@@ -505,7 +503,6 @@ describe("voice recording erasure job", () => {
       backlog,
       backlogIn: () => backlog,
       sealer,
-      platform: { accountFor: async () => null },
       sources: { elevenlabs: source },
       audit,
       queue,

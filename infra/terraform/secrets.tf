@@ -9,7 +9,6 @@ locals {
   stripe_webhook_secret_configured      = nonsensitive(try(length(trimspace(var.stripe_webhook_secret)) > 0, false))
   ee_usage_admin_token_configured       = nonsensitive(try(length(trimspace(var.ee_usage_admin_token)) > 0, false))
   ops_event_webhook_secret_configured   = nonsensitive(try(length(trimspace(var.ops_event_webhook_secret)) > 0, false))
-  elevenlabs_api_key_configured         = nonsensitive(try(length(trimspace(var.elevenlabs_api_key)) > 0, false))
 
   secret_values = merge(
     {
@@ -27,9 +26,6 @@ locals {
     },
     var.resend_mail_api_key != null ? {
       "resend-mail-api-key" = var.resend_mail_api_key
-    } : {},
-    local.elevenlabs_api_key_configured ? {
-      "elevenlabs-api-key" = var.elevenlabs_api_key
     } : {},
     var.resend_channel_api_key != null ? {
       "resend-channel-api-key" = var.resend_channel_api_key
@@ -97,9 +93,6 @@ locals {
     },
     var.resend_mail_api_key != null ? {
       "resend-mail-api-key" = true
-    } : {},
-    local.elevenlabs_api_key_configured ? {
-      "elevenlabs-api-key" = true
     } : {},
     var.resend_channel_api_key != null ? {
       "resend-channel-api-key" = true

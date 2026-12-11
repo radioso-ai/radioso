@@ -42,7 +42,7 @@ describeIntegration("talking to the draft from Test Chat (#1536, Postgres)", () 
   const agentId = randomUUID();
   const publishedRevisionId = randomUUID();
   const draftRevisionId = randomUUID();
-  const vendorAgent = { agentId: "agent_42", region: "eu" as const, account: "workspace" as const };
+  const vendorAgent = { agentId: "agent_42", region: "eu" as const };
 
   /** The agent's published persona; only the draft says it differently. */
   const PUBLISHED = "Answer as the published agent.";

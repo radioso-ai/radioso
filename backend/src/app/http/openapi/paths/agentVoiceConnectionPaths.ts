@@ -3,7 +3,7 @@ import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 
 import { agentVoiceSettingsSchema } from "../../../../modules/agents/public.js";
 import { VOICE_RUNTIME_CONNECTION_STATES } from "../../../../modules/voiceChannel/public.js";
-import { VOICE_VENDOR_ACCOUNTS, VOICE_VENDOR_REGIONS, VOICE_VENDORS } from "../../../../shared/domain/voiceVendor.js";
+import { VOICE_VENDOR_REGIONS, VOICE_VENDORS } from "../../../../shared/domain/voiceVendor.js";
 import type { OpenApiSchemas, OpenApiSecurity } from "../openApiRegistry.js";
 
 /**
@@ -21,17 +21,11 @@ export const registerAgentVoiceConnectionPaths = (
       description: "`not_connected`: no runtime is bound. `connected`: the runtime is a vendor agent Radioso created and maintains. "
         + "`connected_externally`: the runtime names a vendor agent set up outside Radioso.",
     }),
-    vendorAccount: z.enum(VOICE_VENDOR_ACCOUNTS).openapi({
-      description: "The vendor account calls run on: `workspace`, the workspace's own, reached with its stored key; `platform`, Radioso's own account, "
-        + "for a workspace whose plan includes voice and that stores no key. A connected agent stays on the account it was connected on; "
-        + "for an agent not connected, the account Connect would choose.",
-    }),
     region: z.enum(VOICE_VENDOR_REGIONS).nullable().openapi({
       description: "The data residency region of the bound vendor account, where the vendor keeps the call's recording; null when no runtime is bound.",
     }),
     vendorKey: z.enum(["stored", "missing", "unreadable"]).openapi({
-      description: "Whether the workspace stores the vendor's API key under Settings → Providers: `unreadable` is a key the backend cannot decrypt with its master key. "
-        + "An agent on Radioso's account (`vendorAccount: platform`) needs none.",
+      description: "Whether the workspace stores the vendor's API key under Settings → Providers: `unreadable` is a key the backend cannot decrypt with its master key.",
     }),
     connectAvailable: z.boolean().openapi({
       description: "False when this deployment's `APP_BASE_URL` is unset or its host is not reachable from the public internet, so a vendor agent could not reach it; Connect then answers `503`.",
@@ -93,7 +87,7 @@ export const registerAgentVoiceConnectionPaths = (
     responses: {
       200: { description: "Connected", content: { "application/json": { schema: ConnectionSchema } } },
       ...common,
-      409: errorResponse("`voice_vendor_key_missing`: no vendor key is stored; `voice_vendor_key_unreadable`: the stored key cannot be decrypted; `voice_connection_busy`: another Connect or Disconnect of this agent is running, and this one changed nothing; `voice_platform_unavailable`: the agent's calls run on Radioso's account and the workspace's plan no longer includes voice on it"),
+      409: errorResponse("`voice_vendor_key_missing`: no vendor key is stored; `voice_vendor_key_unreadable`: the stored key cannot be decrypted; `voice_connection_busy`: another Connect or Disconnect of this agent is running, and this one changed nothing"),
       422: errorResponse("`voice_vendor_key_rejected`: the vendor does not accept the key; `voice_vendor_key_lacks_agents_permission`: the key may not read and write the vendor's agents"),
       502: errorResponse("`voice_vendor_failed`: the vendor refused to set up the agent"),
       503: errorResponse("`voice_vendor_unreachable`: the vendor did not answer; `voice_connection_unavailable`: this deployment's `APP_BASE_URL` is unset or not reachable from the public internet"),
@@ -130,7 +124,7 @@ export const registerAgentVoiceConnectionPaths = (
       200: { description: "The voice channel as switched", content: { "application/json": { schema: ConnectionSchema } } },
       400: errorResponse("The body is not `{ \"enabled\": boolean }`"),
       ...common,
-      409: errorResponse("`voice_vendor_key_missing`, `voice_vendor_key_unreadable`: turning voice on needs a readable stored key; `voice_connection_busy`: another change of this agent's connection is running, and this one changed nothing; `voice_platform_unavailable`: the agent's calls run on Radioso's account and the workspace's plan no longer includes voice on it"),
+      409: errorResponse("`voice_vendor_key_missing`, `voice_vendor_key_unreadable`: turning voice on needs a readable stored key; `voice_connection_busy`: another change of this agent's connection is running, and this one changed nothing"),
       422: errorResponse("`voice_vendor_key_rejected`, `voice_vendor_key_lacks_agents_permission`: turning voice on and the vendor refused the stored key"),
       502: errorResponse("`voice_vendor_failed`: turning voice on needed a Connect and the vendor refused to set up the agent"),
       503: errorResponse("`voice_vendor_unreachable`, `voice_connection_unavailable`: turning voice on needed a Connect and the vendor, or this deployment, could not be reached"),

@@ -22,10 +22,4 @@ describe('which failed voice switch asks for the vendor key', () => {
       .toBe('ElevenLabs didn’t answer. Try again in a moment.')
     expect(voiceConnectionFailureMessage({}, 'ElevenLabs', 'Failed to turn voice on.')).toBe('Failed to turn voice on.')
   })
-
-  it('points to Plan & usage when the plan no longer includes voice on Radioso’s account', () => {
-    expect(voiceVendorKeyProblemOfError(apiError('voice_platform_unavailable'))).toBeNull()
-    expect(voiceConnectionFailureMessage(apiError('voice_platform_unavailable'), 'ElevenLabs', 'Failed to turn voice on.'))
-      .toBe('Your plan doesn’t include voice minutes. Check Plan & usage.')
-  })
 })

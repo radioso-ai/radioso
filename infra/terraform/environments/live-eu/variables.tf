@@ -186,13 +186,6 @@ variable "resend_mail_api_key" {
   default     = null
 }
 
-variable "elevenlabs_api_key" {
-  description = "Radioso's own ElevenLabs API key in live-eu (ELEVENLABS_API_KEY), with the Agents permission. It must be an EU-residency account's key: an EU stack never runs voice on a US account. Voice calls of workspaces whose plan includes them run on its account. Unset, every workspace brings its own key."
-  type        = string
-  sensitive   = true
-  default     = null
-}
-
 variable "lettermint_project_token" {
   description = "Lettermint project token for Enterprise auth mail and, shared with the email channel, channel mail in EU live."
   type        = string

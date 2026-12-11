@@ -13,7 +13,6 @@ frontend_image = "europe-west1-docker.pkg.dev/radioso-494120/radioso-live-eu/fro
 # posthog_api_key                = ""
 # mail_from_email                = "noreply@your-verified-domain.example"
 # mail_from_name                 = "Radioso"
-# elevenlabs_api_key             = ""   # optional: an EU-residency ElevenLabs account's key
 
 # Primary public hostnames remain unchanged during the regional cutover.
 # app_base_url_override             = "https://app.radioso.ai"

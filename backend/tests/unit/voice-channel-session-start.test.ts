@@ -35,7 +35,6 @@ const maintainedConnection: VoiceRuntimeConnection = {
   workspaceId,
   agentId,
   vendor: "elevenlabs",
-  account: "workspace",
   region: "eu",
   vendorAgentId: "agent_42",
   channelCredential: { id: "66666666-6666-4666-8666-666666666666", fingerprint: "radioso_66666666" },
@@ -93,8 +92,6 @@ const serviceWith = (overrides: {
     },
     publication: { isPublished },
     credentials: { read, presence },
-    // These cases run on the workspace's own key: no account of Radioso's is reachable.
-    platform: { accountFor: async () => null, mayConnect: async () => false, mayStartCall: async () => false },
     starters: { elevenlabs: { startSession } },
     starts: { register },
     connections: { find: findConnection },
@@ -133,7 +130,7 @@ describe("voice session start", () => {
     expect(result).toEqual({ kind: "started", vendor: "elevenlabs", signedUrl, sessionKey, locale: "de-CH", expiresAt });
     expect(read).toHaveBeenCalledWith({ workspaceId, vendor: "elevenlabs" });
     expect(startSession).toHaveBeenCalledWith({ vendorAgentId: "agent_42", region: "eu", credential: { apiKey } });
-    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome: "started", account: "workspace" }]);
+    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome: "started" }]);
   });
 
   it("records the minted key with the visitor who asked for it before asking the vendor, for well past the URL's validity", async () => {
@@ -145,7 +142,7 @@ describe("voice session start", () => {
       session: { workspaceId, agentId, vendor: "elevenlabs", sessionKey },
       visitor,
       expiresAt: new Date(now + 60 * 60_000),
-      vendorAgent: { agentId: "agent_42", region: "eu", account: "workspace" },
+      vendorAgent: { agentId: "agent_42", region: "eu" },
     });
     expect(register.mock.invocationCallOrder[0]).toBeLessThan(startSession.mock.invocationCallOrder[0]);
   });
@@ -183,7 +180,7 @@ describe("voice session start", () => {
     expect(read).not.toHaveBeenCalled();
     expect(register).not.toHaveBeenCalled();
     expect(startSession).not.toHaveBeenCalled();
-    expect(startOutcomes(metrics)).toEqual([{ vendor, surface: "website_embed", outcome, account: "none" }]);
+    expect(startOutcomes(metrics)).toEqual([{ vendor, surface: "website_embed", outcome }]);
   });
 
   it.each([
@@ -195,8 +192,8 @@ describe("voice session start", () => {
     expect(await service.start({ workspaceId, agentId, visitor })).toEqual({ kind: "failed" });
     expect(startSession).not.toHaveBeenCalled();
     expect(register).not.toHaveBeenCalled();
-    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome, account: "workspace" }]);
-    expect(logger.warn).toHaveBeenCalledWith({ workspaceId, agentId, vendor: "elevenlabs", account: "workspace", surface: "website_embed", outcome }, "Voice session start failed");
+    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome }]);
+    expect(logger.warn).toHaveBeenCalledWith({ workspaceId, agentId, vendor: "elevenlabs", surface: "website_embed", outcome }, "Voice session start failed");
   });
 
   it("counts a credential store that cannot be read apart from a stored key that cannot be decrypted", async () => {
@@ -204,9 +201,9 @@ describe("voice session start", () => {
 
     expect(await service.start({ workspaceId, agentId, visitor })).toEqual({ kind: "failed" });
     expect(startSession).not.toHaveBeenCalled();
-    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome: "credential_read_failed", account: "workspace" }]);
+    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome: "credential_read_failed" }]);
     expect(logger.warn).toHaveBeenCalledWith(
-      { workspaceId, agentId, vendor: "elevenlabs", account: "workspace", surface: "website_embed", outcome: "credential_read_failed", errorClass: "Error" },
+      { workspaceId, agentId, vendor: "elevenlabs", surface: "website_embed", outcome: "credential_read_failed", errorClass: "Error" },
       "Voice session start failed",
     );
   });
@@ -220,7 +217,7 @@ describe("voice session start", () => {
 
     expect(await service.start({ workspaceId, agentId, visitor })).toEqual({ kind: "failed" });
     expect(startSession).not.toHaveBeenCalled();
-    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome: "registration_failed", account: "workspace" }]);
+    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome: "registration_failed" }]);
   });
 
   it("fails a start the vendor refused, and logs the vendor's status but never the key or the url", async () => {
@@ -236,7 +233,6 @@ describe("voice session start", () => {
         workspaceId,
         agentId,
         vendor: "elevenlabs",
-        account: "workspace",
         surface: "website_embed",
         outcome: "vendor_failed",
         errorClass: "VoiceVendorRequestError",
@@ -246,7 +242,7 @@ describe("voice session start", () => {
       "Voice session start failed",
     );
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(apiKey);
-    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome: "vendor_failed", account: "workspace" }]);
+    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome: "vendor_failed" }]);
   });
 
   it("treats any other failure of the vendor call as the vendor failing", async () => {
@@ -258,7 +254,7 @@ describe("voice session start", () => {
 
     expect(await service.start({ workspaceId, agentId, visitor })).toEqual({ kind: "failed" });
     expect(logger.warn).toHaveBeenCalledWith(
-      { workspaceId, agentId, vendor: "elevenlabs", account: "workspace", surface: "website_embed", outcome: "vendor_failed", errorClass: "TypeError" },
+      { workspaceId, agentId, vendor: "elevenlabs", surface: "website_embed", outcome: "vendor_failed", errorClass: "TypeError" },
       "Voice session start failed",
     );
   });
@@ -371,18 +367,19 @@ describe("voice session start: the call's first message", () => {
     );
   });
 
-  it("fails the start when the connection cannot be read, rather than start a call on an account it cannot name", async () => {
-    const { service, greetingFor, metrics, logger } = serviceWith({ voice: noticed, connection: new TypeError("connection terminated") });
+  it("starts the call with no first message at all when the connection cannot be read", async () => {
+    const { service, greetingFor, metrics, logger } = serviceWith({ voice: noticed, connection: new Error("connection terminated") });
 
     const result = await service.start({ workspaceId, agentId, visitor, locale: "en" });
 
-    expect(result).toEqual({ kind: "failed" });
+    expect(result).toMatchObject({ kind: "started", recordingNotice: "This call is recorded." });
+    expect(result).not.toHaveProperty("firstMessage");
     expect(greetingFor).not.toHaveBeenCalled();
+    expect(greetingOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "website_embed", outcome: "failed" }]);
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ workspaceId, agentId, vendor: "elevenlabs", outcome: "connection_read_failed", errorClass: "TypeError" }),
-      "Voice session start failed",
+      { workspaceId, agentId, vendor: "elevenlabs", outcome: "failed", step: "connection", errorClass: "Error" },
+      "Voice session greeting could not be read; the call starts without it",
     );
-    expect(startOutcomes(metrics)).toContainEqual(expect.objectContaining({ outcome: "connection_read_failed" }));
   });
 
   it("reads the greeting while the vendor opens the session", async () => {
@@ -407,9 +404,10 @@ describe("voice session start: the call's first message", () => {
   });
 
   it("asks for no greeting for a start that fails", async () => {
-    const { service, greetingFor } = serviceWith({ connection: maintainedConnection, credential: { kind: "missing" } });
+    const { service, findConnection, greetingFor } = serviceWith({ connection: maintainedConnection, credential: { kind: "missing" } });
 
     expect(await service.start({ workspaceId, agentId, visitor })).toEqual({ kind: "failed" });
+    expect(findConnection).not.toHaveBeenCalled();
     expect(greetingFor).not.toHaveBeenCalled();
   });
 });
@@ -505,6 +503,17 @@ describe("voice session start: the call's language", () => {
     ["the bound vendor agent is another than the one Radioso created", { ...maintainedConnection, vendorAgentId: "agent_7" }],
   ])("sets no language, and asks the vendor nothing, when %s", async (_case, connection) => {
     const { service, languageFor, metrics } = serviceWith({ connection, language: async () => ({ outcome: "set", language: "it" }) });
+
+    const result = await service.start({ workspaceId, agentId, visitor, locale: "it" });
+
+    expect(result).toMatchObject({ kind: "started" });
+    expect(result).not.toHaveProperty("vendorLanguage");
+    expect(languageFor).not.toHaveBeenCalled();
+    expect(languageOutcomes(metrics)).toEqual([]);
+  });
+
+  it("sets no language, and asks the vendor nothing, when the connection cannot be read", async () => {
+    const { service, languageFor, metrics } = serviceWith({ connection: new Error("connection terminated"), language: async () => ({ outcome: "set", language: "it" }) });
 
     const result = await service.start({ workspaceId, agentId, visitor, locale: "it" });
 
@@ -734,10 +743,10 @@ describe("voice session start for a Test Chat test (#1536)", () => {
       session: { workspaceId, agentId, vendor: "elevenlabs", sessionKey: testChatSessionKey(sessionKey) },
       test: { testExecutionId, accountId },
       expiresAt: new Date(now + 60 * 60_000),
-      vendorAgent: { agentId: "agent_42", region: "eu", account: "workspace" },
+      vendorAgent: { agentId: "agent_42", region: "eu" },
     });
     expect(register.mock.calls[0][0]).not.toHaveProperty("visitor");
-    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "test_chat", outcome: "started", account: "workspace" }]);
+    expect(startOutcomes(metrics)).toEqual([{ vendor: "elevenlabs", surface: "test_chat", outcome: "started" }]);
   });
 
   it("opens with the test's own greeting on a maintained vendor agent, never the published one", async () => {
@@ -766,6 +775,6 @@ describe("voice session start for a Test Chat test (#1536)", () => {
     expect(await service.start({ workspaceId, agentId, test })).toEqual({ kind: "unavailable" });
     expect(register).not.toHaveBeenCalled();
     expect(startSession).not.toHaveBeenCalled();
-    expect(startOutcomes(metrics)).toEqual([{ vendor: "none", surface: "test_chat", outcome: "voice_off", account: "none" }]);
+    expect(startOutcomes(metrics)).toEqual([{ vendor: "none", surface: "test_chat", outcome: "voice_off" }]);
   });
 });

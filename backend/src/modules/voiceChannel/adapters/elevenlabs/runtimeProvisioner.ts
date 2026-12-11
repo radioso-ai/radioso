@@ -4,7 +4,6 @@ import { VOICE_VENDOR_REGIONS, type VoiceVendorRegion } from "../../../../shared
 import {
   VoiceVendorRequestError,
   type VoiceRuntimeAgentEnsured,
-  type VoiceRuntimeAgentLimits,
   type VoiceRuntimeAgentSpec,
   type VoiceRuntimeProvisioner,
   type VoiceSessionLanguageSource,
@@ -280,26 +279,6 @@ const ownedAgentSection = (stored: JsonRecord, prompt: JsonRecord, input: { spec
   },
 });
 
-/**
- * The `conversation` section with the longest call the spec's limits name, the rest as stored, sent
- * whole; nothing without limits, so the vendor's default or the account holder's choice stays.
- */
-const conversationSectionOf = (stored: JsonRecord, limits: VoiceRuntimeAgentLimits | null): { conversation?: JsonRecord } =>
-  limits === null ? {} : { conversation: { ...stored, max_duration_seconds: limits.maxCallSeconds } };
-
-/**
- * `platform_settings` as Radioso sends it: the overrides it owns, and with limits, `auth` (only a
- * session from a signed URL opens) and `call_limits` (the agent's calls at once), each nested
- * section sent back whole. Without limits the account holder's authentication and limits stay.
- */
-const platformSettingsOf = (stored: JsonRecord, limits: VoiceRuntimeAgentLimits | null): JsonRecord => ({
-  overrides: ownedOverrides(recordOr(stored.overrides)),
-  ...(limits === null ? {} : {
-    auth: { ...recordOr(stored.auth), enable_auth: true },
-    call_limits: { ...recordOr(stored.call_limits), agent_concurrency_limit: limits.concurrentCalls },
-  }),
-});
-
 /** Each request's own limit, its answer body included. */
 const withTimeout = (timeoutMs: number) => AbortSignal.timeout(timeoutMs);
 
@@ -313,11 +292,8 @@ const withTimeout = (timeoutMs: number) => AbortSignal.timeout(timeoutMs);
  * custom LLM and its secret, the Detect language tool, no backup model), `language_presets` (every
  * language the vendor offers but the one calls start in, so a mid-call switch can reach any
  * language an answer is written in), `turn` (no speculative turns: each one would be a real
- * Radioso turn), `platform_settings.overrides` (the custom LLM extra body that carries the
- * session key, and the first message and language a session sets) and, for an agent on Radioso's
- * account (the spec's limits), `conversation` (`max_duration_seconds`, which ends the call),
- * `platform_settings.auth` (`enable_auth`: a session opens only from a signed URL Radioso minted)
- * and `platform_settings.call_limits` (`agent_concurrency_limit`). The REST credential's secret
+ * Radioso turn) and `platform_settings.overrides` (the custom LLM extra body that carries the
+ * session key, and the first message and language a session sets). The REST credential's secret
  * lives in a workspace secret the agent references; a secret stays while an agent references it,
  * so a rotation points the agent at the new one first and a release deletes the agent first.
  *
@@ -436,9 +412,8 @@ export const createElevenLabsRuntimeProvisioner = (dependencies: {
             agent: ownedAgentSection({}, {}, { spec: input.spec, secretId, language }),
             language_presets: languagePresetsWithout(language),
             turn: { speculative_turn: false },
-            ...conversationSectionOf({}, input.spec.limits),
           },
-          platform_settings: platformSettingsOf({}, input.spec.limits),
+          platform_settings: { overrides: ownedOverrides({}) },
         },
       });
       return { outcome: "created", vendorAgentId, primaryLocaleSupported: supported };
@@ -467,9 +442,8 @@ export const createElevenLabsRuntimeProvisioner = (dependencies: {
         agent: ownedAgentSection(input.stored.agent, input.stored.prompt, { spec: input.spec, secretId: input.secretId, language: input.language }),
         language_presets: languagePresetsWithout(input.language),
         turn: { ...recordOr(input.stored.conversationConfig.turn), speculative_turn: false },
-        ...conversationSectionOf(recordOr(input.stored.conversationConfig.conversation), input.spec.limits),
       },
-      platform_settings: platformSettingsOf(input.stored.platformSettings, input.spec.limits),
+      platform_settings: { overrides: ownedOverrides(recordOr(input.stored.platformSettings.overrides)) },
     },
   });
 

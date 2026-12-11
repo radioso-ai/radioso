@@ -6772,11 +6772,11 @@ export interface components {
                 acknowledgement: string[];
             };
         };
-        /** @description Whether the agent's voice is ready for calls, and when it is not, the first piece missing: the agent's publication (an agent that has never been published answers no chats or calls), the voice channel, the runtime binding, the workspace's vendor key, or the backend's master key to read it. `platform_account`: the agent runs on Radioso's own vendor account, which cannot take its calls now (the deployment cannot reach it, the plan does not include voice on it, or the allowance is spent). */
+        /** @description Whether the agent's voice is ready for calls, and when it is not, the first piece missing: the agent's publication (an agent that has never been published answers no chats or calls), the voice channel, the runtime binding, the workspace's vendor key, or the backend's master key to read it. */
         VoiceCallReadiness: {
             ready: boolean;
             /** @enum {string|null} */
-            missing: "publication" | "voice_channel" | "runtime" | "vendor_key" | "encryption" | "platform_account" | null;
+            missing: "publication" | "voice_channel" | "runtime" | "vendor_key" | "encryption" | null;
         };
         /** @description The agent's privacy notice, keyed by language tag (at most 10): one line (`text`, 1 to 200 characters) and a link to the operator's policy (`url`, http or https, at most 500 characters). Chat surfaces show it before the visitor's first message, the first reply of an email conversation carries it, and a voice session start hands it to the call. `version` is derived from the language, line and link: the same notice keeps its version, a changed one gets a new one. Empty until the operator writes one. */
         AgentPrivacyNotices: {
@@ -12228,17 +12228,12 @@ export interface components {
              */
             state: "not_connected" | "connected" | "connected_externally";
             /**
-             * @description The vendor account calls run on: `workspace`, the workspace's own, reached with its stored key; `platform`, Radioso's own account, for a workspace whose plan includes voice and that stores no key. A connected agent stays on the account it was connected on; for an agent not connected, the account Connect would choose.
-             * @enum {string}
-             */
-            vendorAccount: "workspace" | "platform";
-            /**
              * @description The data residency region of the bound vendor account, where the vendor keeps the call's recording; null when no runtime is bound.
              * @enum {string|null}
              */
             region: "us" | "eu" | "in" | "sg" | null;
             /**
-             * @description Whether the workspace stores the vendor's API key under Settings → Providers: `unreadable` is a key the backend cannot decrypt with its master key. An agent on Radioso's account (`vendorAccount: platform`) needs none.
+             * @description Whether the workspace stores the vendor's API key under Settings → Providers: `unreadable` is a key the backend cannot decrypt with its master key.
              * @enum {string}
              */
             vendorKey: "stored" | "missing" | "unreadable";
@@ -21891,7 +21886,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `voice_vendor_key_missing`: no vendor key is stored; `voice_vendor_key_unreadable`: the stored key cannot be decrypted; `voice_connection_busy`: another Connect or Disconnect of this agent is running, and this one changed nothing; `voice_platform_unavailable`: the agent's calls run on Radioso's account and the workspace's plan no longer includes voice on it */
+            /** @description `voice_vendor_key_missing`: no vendor key is stored; `voice_vendor_key_unreadable`: the stored key cannot be decrypted; `voice_connection_busy`: another Connect or Disconnect of this agent is running, and this one changed nothing */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22056,7 +22051,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `voice_vendor_key_missing`, `voice_vendor_key_unreadable`: turning voice on needs a readable stored key; `voice_connection_busy`: another change of this agent's connection is running, and this one changed nothing; `voice_platform_unavailable`: the agent's calls run on Radioso's account and the workspace's plan no longer includes voice on it */
+            /** @description `voice_vendor_key_missing`, `voice_vendor_key_unreadable`: turning voice on needs a readable stored key; `voice_connection_busy`: another change of this agent's connection is running, and this one changed nothing */
             409: {
                 headers: {
                     [name: string]: unknown;

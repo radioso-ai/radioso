@@ -126,8 +126,6 @@ const serviceWith = (setup: Setup = {}) => {
       read: async () => setup.reading ?? { kind: "present", credential: { apiKey } },
       presence: async () => (setup.reading?.kind === "missing" ? "missing" : setup.reading?.kind === "unreadable" ? "unreadable" : "stored"),
     },
-    // These cases run on the workspace's own key: no account of Radioso's is reachable.
-    platform: { accountFor: async () => null, mayConnect: async () => false },
     provisioners: { elevenlabs: provisioner },
     channelCredentials: {
       issue: async () => {
@@ -182,7 +180,6 @@ const managed = (overrides: Partial<VoiceRuntimeConnection> = {}): VoiceRuntimeC
   workspaceId,
   agentId,
   vendor: "elevenlabs",
-  account: "workspace",
   region: "eu",
   vendorAgentId: "agent_42",
   channelCredential: { id: "cred-old", fingerprint: fingerprintOf("cred-old") },
@@ -204,13 +201,12 @@ describe("voice runtime connection: connect", () => {
     expect(provisioner.ensureAgent).toHaveBeenCalledWith(expect.objectContaining({
       region: "eu",
       credential: { apiKey },
-      spec: { displayName: "Front desk", completionsBaseUrl, primaryLocale: "it", limits: null },
+      spec: { displayName: "Front desk", completionsBaseUrl, primaryLocale: "it" },
     }));
     expect(connectionNow()).toEqual(managed({ vendorAgentId: "agent_new", channelCredential: { id: "cred-1", fingerprint: fingerprintOf("cred-1") } }));
     expect(status).toEqual({
       vendor: "elevenlabs",
       state: "connected",
-      vendorAccount: "workspace",
       region: "eu",
       vendorKey: "stored",
       connectAvailable: true,
@@ -222,7 +218,6 @@ describe("voice runtime connection: connect", () => {
       workspaceId,
       agentId,
       vendor: "elevenlabs",
-      vendorAccount: "workspace",
       region: "eu",
       outcome: "created",
       credential: "issued",
@@ -439,7 +434,7 @@ describe("voice runtime connection: connect", () => {
     expect(await failureOf(service.connect({ ...agent, actor }))).toBe(failure);
     expect(steps).toEqual(["locate"]);
     expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_runtime_connection_total", expect.objectContaining({
-      labels: { vendor: "elevenlabs", operation: "connect", outcome: failure, account: "workspace" },
+      labels: { vendor: "elevenlabs", operation: "connect", outcome: failure },
     }));
   });
 
@@ -480,7 +475,6 @@ describe("voice runtime connection: the voice channel switch", () => {
     expect(status).toEqual({
       vendor: "elevenlabs",
       state: "connected",
-      vendorAccount: "workspace",
       region: "eu",
       vendorKey: "stored",
       connectAvailable: true,
@@ -572,11 +566,11 @@ describe("voice runtime connection: the voice channel switch", () => {
     await service.switchChannel({ ...agent, actor, enabled: true });
 
     expect(logger.info).toHaveBeenCalledWith(
-      { workspaceId, agentId, vendor: "elevenlabs", account: "workspace", operation: "channel_on", outcome: "switched" },
+      { workspaceId, agentId, vendor: "elevenlabs", operation: "channel_on", outcome: "switched" },
       "Voice channel switched",
     );
     expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_runtime_connection_total", expect.objectContaining({
-      labels: { vendor: "elevenlabs", operation: "channel_on", outcome: "switched", account: "workspace" },
+      labels: { vendor: "elevenlabs", operation: "channel_on", outcome: "switched" },
     }));
   });
 });
@@ -599,7 +593,6 @@ describe("voice runtime connection: status", () => {
     expect(await service.status(agent)).toEqual({
       vendor: "elevenlabs",
       state: "not_connected",
-      vendorAccount: "workspace",
       region: null,
       vendorKey: "missing",
       connectAvailable: false,
@@ -633,7 +626,6 @@ describe("voice runtime connection: disconnect", () => {
       workspaceId,
       agentId,
       vendor: "elevenlabs",
-      vendorAccount: "workspace",
       region: "eu",
       released: true,
       vendorAgentLeft: false,
@@ -687,11 +679,11 @@ describe("voice runtime connection: disconnect", () => {
 
     await expect(service.disconnect({ ...agent, actor })).rejects.toThrow("agent write failed");
     expect(logger.warn).toHaveBeenCalledWith(
-      { workspaceId, agentId, vendor: "elevenlabs", account: "workspace", operation: "disconnect", outcome: "error", errorClass: "Error" },
+      { workspaceId, agentId, vendor: "elevenlabs", operation: "disconnect", outcome: "error", errorClass: "Error" },
       "Voice runtime disconnect failed",
     );
     expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_runtime_connection_total", expect.objectContaining({
-      labels: { vendor: "elevenlabs", operation: "disconnect", outcome: "error", account: "workspace" },
+      labels: { vendor: "elevenlabs", operation: "disconnect", outcome: "error" },
     }));
   });
 
@@ -704,7 +696,7 @@ describe("voice runtime connection: disconnect", () => {
       "Voice runtime disconnect failed",
     );
     expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_runtime_connection_total", expect.objectContaining({
-      labels: { vendor: "elevenlabs", operation: "disconnect", outcome: "agent_not_found", account: "none" },
+      labels: { vendor: "elevenlabs", operation: "disconnect", outcome: "agent_not_found" },
     }));
   });
 
@@ -818,7 +810,7 @@ describe("voice runtime connection: one change at a time per agent", () => {
     expect(await failureOf(service.connect({ ...agent, actor }))).toBe("connection_busy");
     expect(steps).toEqual([]);
     expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_runtime_connection_total", expect.objectContaining({
-      labels: { vendor: "elevenlabs", operation: "connect", outcome: "connection_busy", account: "none" },
+      labels: { vendor: "elevenlabs", operation: "connect", outcome: "connection_busy" },
     }));
   });
 

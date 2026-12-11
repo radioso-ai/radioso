@@ -16,23 +16,16 @@ interface InvalidatedCredential {
   owner_user_id: string | null;
 }
 
-/** Runs once a tenancy deletion committed, for what it handed over: waking the worker, releasing what vendors hold. Never rejects. */
-type WorkspaceDeletionCommitted = () => Promise<void>;
-
 /**
  * Runs inside a tenancy deletion's transaction, just before its workspaces go, for what a
  * workspace's cascade leaves behind: rows no foreign key reaches, and what it hands to the worker
  * (the recordings vendors hold, the stored files). Learns the organization the workspaces belong
- * to. What it returns runs once the deletion committed, and only then. Composition supplies it.
+ * to. Composition supplies it.
  */
-type WorkspaceDeletionEraser = (
-  trx: Db,
-  workspaceIds: readonly string[],
-  deletion: { accountId: string },
-) => Promise<WorkspaceDeletionCommitted | void>;
+type WorkspaceDeletionEraser = (trx: Db, workspaceIds: readonly string[], deletion: { accountId: string }) => Promise<void>;
 
-const committedStepOf = (returned: WorkspaceDeletionCommitted | void): WorkspaceDeletionCommitted | null =>
-  typeof returned === "function" ? returned : null;
+/** Runs once a tenancy deletion committed, to wake the worker for what it handed over. Never rejects. */
+type WorkspaceDeletionCommitted = () => Promise<void>;
 
 /**
  * The sole storage adapter allowed to combine tenancy deletion and API
@@ -44,6 +37,7 @@ export class PersonalCredentialLifecycleRepository implements PersonalCredential
   constructor(
     private readonly db: Db,
     private readonly eraseWorkspaceData: WorkspaceDeletionEraser = async () => undefined,
+    private readonly afterWorkspaceDeletion: WorkspaceDeletionCommitted = async () => undefined,
   ) {}
 
   async removeMembership(input: {
@@ -84,7 +78,7 @@ export class PersonalCredentialLifecycleRepository implements PersonalCredential
     actorUserId?: string | null;
     auditEvent?: TransactionalLifecycleAuditEvent;
   }): Promise<boolean> {
-    const deletion = await this.db.transaction().execute(async (trx) => {
+    const deleted = await this.db.transaction().execute(async (trx) => {
       // Rotation takes a tenure lock before its credential row. Acquire every
       // affected tenure lock before the workspace row so the delete never
       // holds the parent while waiting on a rotation that needs that parent
@@ -96,7 +90,7 @@ export class PersonalCredentialLifecycleRepository implements PersonalCredential
         .where("account_id", "=", input.accountId)
         .forUpdate()
         .executeTakeFirst();
-      if (!workspace) return null;
+      if (!workspace) return false;
       const invalidated = await this.invalidateByWorkspace(trx, input.workspaceId, input.actorUserId, "workspace_deleted");
       await this.invalidateOperatorGrantsByWorkspace(trx, input.workspaceId, "workspace_deleted");
       await this.insertAuditEvents(trx, [
@@ -104,16 +98,15 @@ export class PersonalCredentialLifecycleRepository implements PersonalCredential
         ...(input.auditEvent ? [this.contextualize(input.auditEvent)] : []),
       ]);
       await this.deleteOperatorMcpWorkspaceHistory(trx, input.workspaceId);
-      const committed = committedStepOf(await this.eraseWorkspaceData(trx, [input.workspaceId], { accountId: input.accountId }));
+      await this.eraseWorkspaceData(trx, [input.workspaceId], { accountId: input.accountId });
       const deleted = await trx.deleteFrom("workspaces")
         .where("id", "=", input.workspaceId)
         .where("account_id", "=", input.accountId)
         .executeTakeFirst();
-      return Number(deleted.numDeletedRows) === 1 ? { committed } : null;
+      return Number(deleted.numDeletedRows) === 1;
     });
-    if (!deletion) return false;
-    await deletion.committed?.();
-    return true;
+    if (deleted) await this.afterWorkspaceDeletion();
+    return deleted;
   }
 
   async deleteAccount(input: {
@@ -121,12 +114,12 @@ export class PersonalCredentialLifecycleRepository implements PersonalCredential
     actorUserId?: string | null;
     auditEvent?: TransactionalLifecycleAuditEvent;
   }): Promise<boolean> {
-    const deletion = await this.db.transaction().execute(async (trx) => {
+    const deleted = await this.db.transaction().execute(async (trx) => {
       // See workspace deletion above. Account deletion must not invert the
       // membership -> credential -> parent ordering used by personal rotation.
       await this.lockActivePersonalTenuresForAccount(trx, input.accountId);
       const account = await trx.selectFrom("accounts").select("id").where("id", "=", input.accountId).forUpdate().executeTakeFirst();
-      if (!account) return null;
+      if (!account) return false;
       const invalidated = await this.invalidateByAccount(trx, input.accountId, input.actorUserId, "account_deleted");
       await this.invalidateOperatorGrantsByAccount(trx, input.accountId, "account_deleted");
       await this.insertAuditEvents(trx, [
@@ -139,14 +132,13 @@ export class PersonalCredentialLifecycleRepository implements PersonalCredential
       // account->workspace and account->audit cascade paths.
       await this.deleteOperatorMcpAccountHistory(trx, input.accountId);
       const workspaces = await trx.selectFrom("workspaces").select("id").where("account_id", "=", input.accountId).execute();
-      const committed = committedStepOf(await this.eraseWorkspaceData(trx, workspaces.map((workspace) => workspace.id), { accountId: input.accountId }));
+      await this.eraseWorkspaceData(trx, workspaces.map((workspace) => workspace.id), { accountId: input.accountId });
       await trx.deleteFrom("workspaces").where("account_id", "=", input.accountId).execute();
       const deleted = await trx.deleteFrom("accounts").where("id", "=", input.accountId).executeTakeFirst();
-      return Number(deleted.numDeletedRows) === 1 ? { committed } : null;
+      return Number(deleted.numDeletedRows) === 1;
     });
-    if (!deletion) return false;
-    await deletion.committed?.();
-    return true;
+    if (deleted) await this.afterWorkspaceDeletion();
+    return deleted;
   }
 
   private async invalidateByMembership(trx: Db, membershipId: string, actorUserId: string | null | undefined, reason: "membership_ended") {

@@ -15,7 +15,6 @@ const spec = {
   displayName: "Front desk",
   completionsBaseUrl: "https://api.example.com/api/v1/agents/7f0c2a8e-5b1d-4c47-9a1e-0d6b2f7c9e41/voice/elevenlabs/v1",
   primaryLocale: "it-IT",
-  limits: null,
 };
 const US = "https://api.elevenlabs.io";
 const EU = "https://api.eu.residency.elevenlabs.io";
@@ -47,15 +46,10 @@ const storedAgent = (overrides: { secretId?: string | null; tags?: string[] } = 
     },
     language_presets: { de: { overrides: { agent: { first_message: "Hallo" } } } },
     turn: { turn_timeout: 7, speculative_turn: true },
-    conversation: { max_duration_seconds: 600, client_events: ["audio", "interruption"] },
     tts: { model_id: "eleven_v4_turbo", voice_id: "voice_1" },
     asr: { keywords: ["Radioso"] },
   },
-  platform_settings: {
-    overrides: { custom_llm_extra_body: false, conversation_config_override: { agent: { language: true } } },
-    call_limits: { daily_limit: 100, bursting_enabled: false },
-    auth: { enable_auth: false, allowlist: [{ hostname: "shop.example" }] },
-  },
+  platform_settings: { overrides: { custom_llm_extra_body: false, conversation_config_override: { agent: { language: true } } }, call_limits: { daily_limit: 100 } },
 });
 
 interface Call {
@@ -87,70 +81,6 @@ const rejectionOf = async (promise: Promise<unknown>): Promise<VoiceVendorReques
 
 const probeUrl = (origin: string) => `${origin}/v1/convai/agents?page_size=1`;
 const everyProbe = /\/v1\/convai\/agents\?page_size=1$/;
-
-describe("ElevenLabs runtime provisioner: the limits on a vendor agent on Radioso's account", () => {
-  const limited = { ...spec, limits: { maxCallSeconds: 600, concurrentCalls: 4 } };
-  type Body = { conversation_config: Record<string, unknown>; platform_settings: Record<string, unknown> };
-
-  it("creates an agent that opens only sessions Radioso signs, takes a bounded number of calls at once, and ends each at the longest call", async () => {
-    const { calls, provisioner } = fakeElevenLabs([
-      ["POST", `${US}/v1/convai/secrets`, () => json(200, { type: "stored", secret_id: "sec_new", name: "radioso" })],
-      ["POST", `${US}/v1/convai/agents/create`, () => json(200, { agent_id: "agent_new" })],
-    ]);
-
-    await provisioner.ensureAgent({ region: "us", credential, spec: limited, vendorAgentId: null, bearer: "rk" });
-
-    const body = calls[1].body as Body;
-    expect(body.conversation_config.conversation).toEqual({ max_duration_seconds: 600 });
-    expect(body.platform_settings.auth).toEqual({ enable_auth: true });
-    expect(body.platform_settings.call_limits).toEqual({ agent_concurrency_limit: 4 });
-  });
-
-  it("sets the limits on an agent again, sending back the rest of each section whole", async () => {
-    const { calls, provisioner } = fakeElevenLabs([
-      ["GET", `${US}/v1/convai/agents/agent_42`, () => json(200, storedAgent())],
-      ["PATCH", `${US}/v1/convai/agents/agent_42`, () => json(200, { agent_id: "agent_42" })],
-    ]);
-
-    await provisioner.ensureAgent({ region: "us", credential, spec: limited, vendorAgentId: "agent_42", bearer: null });
-
-    const body = calls[1].body as Body;
-    expect(body.conversation_config.conversation).toEqual({ max_duration_seconds: 600, client_events: ["audio", "interruption"] });
-    expect(body.platform_settings.auth).toEqual({ enable_auth: true, allowlist: [{ hostname: "shop.example" }] });
-    expect(body.platform_settings.call_limits).toEqual({ daily_limit: 100, bursting_enabled: false, agent_concurrency_limit: 4 });
-  });
-
-  it("bounds what one signed URL opened by many callers can run: its calls share the agent's concurrency and each ends at the longest call", async () => {
-    const { calls, provisioner } = fakeElevenLabs([
-      ["GET", `${US}/v1/convai/agents/agent_42`, () => json(200, storedAgent())],
-      ["PATCH", `${US}/v1/convai/agents/agent_42`, () => json(200, { agent_id: "agent_42" })],
-    ]);
-
-    await provisioner.ensureAgent({ region: "us", credential, spec: limited, vendorAgentId: "agent_42", bearer: null });
-
-    // A session key reused by several vendor conversations is one meter: the vendor agent caps how many run and how long.
-    const body = calls[1].body as Body;
-    expect((body.platform_settings.call_limits as Record<string, unknown>).agent_concurrency_limit).toBe(limited.limits.concurrentCalls);
-    expect((body.conversation_config.conversation as Record<string, unknown>).max_duration_seconds).toBe(limited.limits.maxCallSeconds);
-  });
-
-  it("leaves a workspace's own vendor agent's call settings, authentication and limits to its account holder", async () => {
-    const { calls, provisioner } = fakeElevenLabs([
-      ["GET", `${US}/v1/convai/agents/agent_42`, () => json(200, storedAgent())],
-      ["PATCH", `${US}/v1/convai/agents/agent_42`, () => json(200, { agent_id: "agent_42" })],
-      ["POST", `${US}/v1/convai/secrets`, () => json(200, { type: "stored", secret_id: "sec_new", name: "radioso" })],
-      ["POST", `${US}/v1/convai/agents/create`, () => json(200, { agent_id: "agent_new" })],
-    ]);
-
-    await provisioner.ensureAgent({ region: "us", credential, spec, vendorAgentId: "agent_42", bearer: null });
-    await provisioner.ensureAgent({ region: "us", credential, spec, vendorAgentId: null, bearer: "rk" });
-
-    for (const body of [calls[1].body as Body, calls[3].body as Body]) {
-      expect(Object.hasOwn(body.conversation_config, "conversation")).toBe(false);
-      expect(Object.keys(body.platform_settings)).toEqual(["overrides"]);
-    }
-  });
-});
 
 describe("ElevenLabs runtime provisioner: the account's region", () => {
   it("asks every region's host at once with the key in xi-api-key, follows no redirect, and names the one that answers 200", async () => {

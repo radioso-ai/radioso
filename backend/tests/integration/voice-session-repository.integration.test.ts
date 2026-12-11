@@ -64,26 +64,6 @@ describeIntegration("VoiceSessionRepository (Postgres)", () => {
     expect(rows).toEqual([{ conversation_id: bound[0] }]);
   });
 
-  it("records a session a first turn binds, which no Radioso start minted, on the account the agent's connection records", async () => {
-    await database.query(
-      "INSERT INTO agent_voice_runtime_connections (workspace_id, agent_id, vendor, region, vendor_agent_id, vendor_credential) VALUES ($1, $2, 'elevenlabs', 'us', 'agent_platform', 'platform')",
-      [workspaceId, otherAgentId],
-    );
-    const onPlatform = { workspaceId, agentId: otherAgentId, vendor: "elevenlabs", sessionKey: `conv_${randomUUID()}` };
-    const withoutConnection = { workspaceId, agentId, vendor: "elevenlabs", sessionKey: `conv_${randomUUID()}` };
-
-    await repository.bind(onPlatform, await insertConversation(otherAgentId));
-    await repository.bind(withoutConnection, await insertConversation());
-
-    const accountOf = async (session: typeof onPlatform) => (await database.query<{ vendor_credential: string }>(
-      "SELECT vendor_credential FROM voice_sessions WHERE agent_id = $1 AND session_key = $2",
-      [session.agentId, session.sessionKey],
-    ))[0]?.vendor_credential;
-    await expect(accountOf(onPlatform)).resolves.toBe("platform");
-    await expect(accountOf(withoutConnection)).resolves.toBe("workspace");
-    await database.query("DELETE FROM agent_voice_runtime_connections WHERE agent_id = $1", [otherAgentId]);
-  });
-
   it("scopes a session key to its agent, vendor and workspace", async () => {
     const sessionKey = `shared_${randomUUID()}`;
     const elevenlabs = { workspaceId, agentId, vendor: "elevenlabs", sessionKey };
@@ -98,7 +78,7 @@ describeIntegration("VoiceSessionRepository (Postgres)", () => {
   it("holds a started session for its first turn, which binds the conversation onto it", async () => {
     const session = { workspaceId, agentId, vendor: "elevenlabs", sessionKey: randomUUID() };
     const visitor = { publicSessionId: randomUUID(), visitorKey: randomUUID() };
-    await repository.register({ session, visitor, expiresAt: new Date(Date.now() + 60_000), vendorAgent: { agentId: "agent_42", region: "us", account: "workspace" } });
+    await repository.register({ session, visitor, expiresAt: new Date(Date.now() + 60_000), vendorAgent: { agentId: "agent_42", region: "us" } });
 
     await expect(repository.findConversationId(session)).resolves.toBeNull();
     await expect(repository.findStartedVisitor(session)).resolves.toEqual(visitor);
@@ -113,7 +93,7 @@ describeIntegration("VoiceSessionRepository (Postgres)", () => {
 
   it("forgets a start whose first turn never came, and clears it out on the agent's next start", async () => {
     const expired = { workspaceId, agentId, vendor: "elevenlabs", sessionKey: randomUUID() };
-    await repository.register({ session: expired, visitor: { publicSessionId: randomUUID(), visitorKey: null }, expiresAt: new Date(Date.now() - 1_000), vendorAgent: { agentId: "agent_42", region: "us", account: "workspace" } });
+    await repository.register({ session: expired, visitor: { publicSessionId: randomUUID(), visitorKey: null }, expiresAt: new Date(Date.now() - 1_000), vendorAgent: { agentId: "agent_42", region: "us" } });
 
     await expect(repository.findStartedVisitor(expired)).resolves.toBeNull();
 
@@ -121,7 +101,7 @@ describeIntegration("VoiceSessionRepository (Postgres)", () => {
       session: { ...expired, sessionKey: randomUUID() },
       visitor: { publicSessionId: randomUUID(), visitorKey: null },
       expiresAt: new Date(Date.now() + 60_000),
-      vendorAgent: { agentId: "agent_42", region: "us", account: "workspace" },
+      vendorAgent: { agentId: "agent_42", region: "us" },
     });
     const rows = await database.query("SELECT 1 FROM voice_sessions WHERE agent_id = $1 AND session_key = $2", [agentId, expired.sessionKey]);
     expect(rows).toEqual([]);
@@ -129,7 +109,7 @@ describeIntegration("VoiceSessionRepository (Postgres)", () => {
 
   it("does not let another agent's turn read a start", async () => {
     const session = { workspaceId, agentId, vendor: "elevenlabs", sessionKey: randomUUID() };
-    await repository.register({ session, visitor: { publicSessionId: randomUUID(), visitorKey: null }, expiresAt: new Date(Date.now() + 60_000), vendorAgent: { agentId: "agent_42", region: "us", account: "workspace" } });
+    await repository.register({ session, visitor: { publicSessionId: randomUUID(), visitorKey: null }, expiresAt: new Date(Date.now() + 60_000), vendorAgent: { agentId: "agent_42", region: "us" } });
 
     await expect(repository.findStartedVisitor({ ...session, agentId: otherAgentId })).resolves.toBeNull();
     await expect(repository.findStartedVisitor({ ...session, workspaceId: randomUUID() })).resolves.toBeNull();
@@ -148,14 +128,14 @@ describeIntegration("VoiceSessionRepository (Postgres)", () => {
   });
 
   describe("recordings", () => {
-    const startedSession = async (options: { region?: "us" | "eu"; expiresAt?: Date; account?: "workspace" | "platform" } = {}) => {
+    const startedSession = async (options: { region?: "us" | "eu"; expiresAt?: Date } = {}) => {
       const session = { workspaceId, agentId, vendor: "elevenlabs", sessionKey: randomUUID() };
       const visitor = { publicSessionId: randomUUID(), visitorKey: null };
       await repository.register({
         session,
         visitor,
         expiresAt: options.expiresAt ?? new Date(Date.now() + 60_000),
-        vendorAgent: { agentId: "agent_42", region: options.region ?? "eu", account: options.account ?? "workspace" },
+        vendorAgent: { agentId: "agent_42", region: options.region ?? "eu" },
       });
       const report = (vendorConversationId: string, overrides: { publicSessionId?: string; agentId?: string; workspaceId?: string } = {}) =>
         repository.recordVendorConversation({
@@ -180,22 +160,10 @@ describeIntegration("VoiceSessionRepository (Postgres)", () => {
       await expect(repository.findRecording({ workspaceId, conversationId })).resolves.toEqual({
         conversationId,
         vendor: "elevenlabs",
-        account: "workspace",
         region: "eu",
         vendorConversationId,
       });
       await expect(repository.findRecording({ workspaceId: randomUUID(), conversationId })).resolves.toBeNull();
-    });
-
-    it("names the vendor account a session started on, for its report's check and its recording", async () => {
-      const { session, visitor, report } = await startedSession({ account: "platform" });
-      const waiting = { workspaceId, agentId, sessionKey: session.sessionKey, publicSessionId: visitor.publicSessionId };
-
-      await expect(repository.findReportableSession(waiting)).resolves.toMatchObject({ vendorAgent: { account: "platform" } });
-      await report(`conv_${randomUUID().replaceAll("-", "")}`);
-      const conversationId = await insertConversation();
-      await repository.bind(session, conversationId);
-      await expect(repository.findRecording({ workspaceId, conversationId })).resolves.toMatchObject({ account: "platform" });
     });
 
     it("takes an id reported after the first turn bound the session", async () => {
@@ -232,7 +200,7 @@ describeIntegration("VoiceSessionRepository (Postgres)", () => {
 
       await expect(repository.findReportableSession(waiting)).resolves.toEqual({
         vendor: "elevenlabs",
-        vendorAgent: { agentId: "agent_42", region: "eu", account: "workspace" },
+        vendorAgent: { agentId: "agent_42", region: "eu" },
       });
       await expect(repository.findReportableSession({ ...waiting, publicSessionId: randomUUID() })).resolves.toBeNull();
 
@@ -245,7 +213,7 @@ describeIntegration("VoiceSessionRepository (Postgres)", () => {
       await database.query("INSERT INTO agents (id, workspace_id, name) VALUES ($1, $2, $3)", [doomedAgentId, workspaceId, "Deleted Voice Agent"]);
       const session = { workspaceId, agentId: doomedAgentId, vendor: "elevenlabs", sessionKey: randomUUID() };
       const visitor = { publicSessionId: randomUUID(), visitorKey: null };
-      await repository.register({ session, visitor, expiresAt: new Date(Date.now() + 60_000), vendorAgent: { agentId: "agent_42", region: "eu", account: "workspace" } });
+      await repository.register({ session, visitor, expiresAt: new Date(Date.now() + 60_000), vendorAgent: { agentId: "agent_42", region: "eu" } });
       const vendorConversationId = `conv_${randomUUID().replaceAll("-", "")}`;
       await repository.recordVendorConversation({ workspaceId, agentId: doomedAgentId, sessionKey: session.sessionKey, publicSessionId: visitor.publicSessionId, vendorConversationId });
       const conversationId = await insertConversation(doomedAgentId);

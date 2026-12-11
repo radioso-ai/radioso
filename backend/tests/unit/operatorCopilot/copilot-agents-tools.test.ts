@@ -1,49 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { builtInAnswerDirectiveViews } from "../../../src/modules/directives/public.js";
-import { createAgentConfigurationCopilotTools } from "../../../src/modules/operatorCopilot/tools/agents.js";
 import { authoredDirective, context, dependencies, resolvedAgent } from "./copilot-tools-test-helpers.js";
 
 describe("copilot agent readers", () => {
-  it("names the vendor account the agent's calls run on beside its voice settings, read-only", async () => {
-    const vendorAccountOf = vi.fn(async () => "platform" as const);
-    const [tool] = createAgentConfigurationCopilotTools({
-      agentService: { listExisting: async () => [], resolve: async () => resolvedAgent([]) },
-      voiceAccounts: { vendorAccountOf },
-    });
-
-    const result = await tool.createTool(context("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")).invoke({ mode: "detail" }, {} as never) as { agent: Record<string, unknown> };
-
-    expect(vendorAccountOf).toHaveBeenCalledWith({ workspaceId: "workspace-1", agentId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" });
-    expect(result.agent.voiceVendorAccount).toBe("platform");
-    expect(tool.description).toContain("the vendor account its calls run on");
-  });
-
-  it("names no vendor account where the deployment reads none", async () => {
-    const [tool] = createAgentConfigurationCopilotTools({
-      agentService: { listExisting: async () => [], resolve: async () => resolvedAgent([]) },
-    });
-
-    const result = await tool.createTool(context("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")).invoke({ mode: "detail" }, {} as never) as { agent: Record<string, unknown> };
-
-    expect(result.agent.voiceVendorAccount).toBeNull();
-  });
-
-  it("reads the agent's detail with no vendor account when the account cannot be read, logging only the error's class", async () => {
-    const warn = vi.fn();
-    const [tool] = createAgentConfigurationCopilotTools({
-      agentService: { listExisting: async () => [], resolve: async () => resolvedAgent([]) },
-      voiceAccounts: { vendorAccountOf: async () => { throw new TypeError("connection to db-host-17 refused"); } },
-      logger: { warn },
-    });
-
-    const result = await tool.createTool(context("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")).invoke({ mode: "detail" }, {} as never) as { agent: Record<string, unknown> };
-
-    expect(result.agent.voiceVendorAccount).toBeNull();
-    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ errorClass: "TypeError" }), expect.any(String));
-    expect(JSON.stringify(warn.mock.calls)).not.toContain("db-host-17");
-  });
-
   it("lists bounded safe agent summaries without creating or resolving an agent", async () => {
     const ports = dependencies();
     const tool = ports.descriptors.find((descriptor) => descriptor.name === "agent_configuration")!;

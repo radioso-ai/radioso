@@ -118,7 +118,6 @@ describe("agent voice connection contract", () => {
     expect((await status().expect(200)).body).toEqual({
       vendor: "elevenlabs",
       state: "not_connected",
-      vendorAccount: "workspace",
       region: null,
       vendorKey: "missing",
       connectAvailable: true,
@@ -133,7 +132,7 @@ describe("agent voice connection contract", () => {
     const connected = await connect().expect(200);
 
     const runtime = { vendor: "elevenlabs", agentId: "agent_2", region: "eu" };
-    expect(connected.body).toEqual({ vendor: "elevenlabs", state: "connected", vendorAccount: "workspace", region: "eu", vendorKey: "stored", connectAvailable: true, runtime, enabled: false });
+    expect(connected.body).toEqual({ vendor: "elevenlabs", state: "connected", region: "eu", vendorKey: "stored", connectAvailable: true, runtime, enabled: false });
     expect((await agent()).voice.runtime).toEqual(runtime);
     expect((await status().expect(200)).body.state).toBe("connected");
     const created = vendor.agents.get("agent_2") as { conversation_config: { agent: { prompt: { custom_llm: { url: string } } } } };
@@ -207,7 +206,6 @@ describe("agent voice connection contract", () => {
     expect(disconnected.body).toEqual({
       vendor: "elevenlabs",
       state: "not_connected",
-      vendorAccount: "workspace",
       region: null,
       vendorKey: "stored",
       connectAvailable: true,
@@ -305,7 +303,7 @@ describe("agent voice connection contract", () => {
     const switched = await switchChannel({ enabled: true }).expect(200);
 
     const runtime = { vendor: "elevenlabs", agentId: "agent_2", region: "eu" };
-    expect(switched.body).toEqual({ vendor: "elevenlabs", state: "connected", vendorAccount: "workspace", region: "eu", vendorKey: "stored", connectAvailable: true, runtime, enabled: true });
+    expect(switched.body).toEqual({ vendor: "elevenlabs", state: "connected", region: "eu", vendorKey: "stored", connectAvailable: true, runtime, enabled: true });
     expect((await agent()).voice).toMatchObject({ enabled: true, runtime });
     expect(vendor.agents.has("agent_2")).toBe(true);
   });

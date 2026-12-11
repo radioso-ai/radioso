@@ -54,13 +54,10 @@ export const pruneIdleCallMeters = async (db: Db, agent: { workspaceId: string; 
 /**
  * `voice_call_meters`: one row per call, keyed like its voice session. Each advance is one upsert,
  * so instances metering the same call serialize on its row: the first creates it, charging from the
- * session's start when Radioso started it (a `voice_sessions` row a start minted, with its
- * `start_expires_at`) on the vendor account that start records, and every later one charges the
- * span since `metered_until`, capped, and moves it forward, never back. The charge is whole seconds
- * of the exact running total, so turns' rounding never adds up. A call no start minted runs on
- * `unstartedAccount`, and on Radioso's account none is metered: the advance writes nothing and
- * answers `not_started`, so a session key a page chose, or a row a first turn bound, never opens a
- * meter on Radioso's account.
+ * session's start when Radioso started it (`voice_sessions.created_at`) on the vendor account the
+ * session records (`voice_sessions.vendor_credential`), and every later one charges the span since
+ * `metered_until`, capped, and moves it forward, never back. The charge is whole seconds of the
+ * exact running total, so turns' rounding never adds up.
  *
  * `at` is the instance's clock, the session's start the database's; a start that reads later than
  * `at` starts the meter at `at`, so skew between them never charges time that did not pass.
@@ -69,23 +66,20 @@ export class VoiceCallMeterRepository implements VoiceCallMeterStore {
   constructor(private readonly db: Db) {}
 
   async advance(input: Parameters<VoiceCallMeterStore["advance"]>[0]): Promise<Awaited<ReturnType<VoiceCallMeterStore["advance"]>>> {
-    const { session } = input;
+    const { session, credentialIfNew } = input;
     const at = sql`${input.at.toISOString()}::timestamptz`;
     const maxMs = input.maxChargeSeconds * 1_000;
-    const result = await sql<{ last_charged_seconds: number | null; vendor_credential: string | null; not_started: boolean }>`
-      WITH started AS (
+    const result = await sql<{ last_charged_seconds: number; vendor_credential: string }>`
+      WITH recorded AS (
         SELECT created_at, vendor_credential FROM voice_sessions
          WHERE workspace_id = ${session.workspaceId} AND agent_id = ${session.agentId}
            AND vendor = ${session.vendor} AND session_key = ${session.sessionKey}
-           AND start_expires_at IS NOT NULL
       ), start AS (
-        SELECT least(${at}, coalesce((SELECT created_at FROM started), ${at})) AS started_at,
-               coalesce((SELECT vendor_credential FROM started), ${input.unstartedAccount}::text) AS vendor_credential,
-               NOT EXISTS (SELECT 1 FROM started) AND ${input.unstartedAccount}::text = 'platform' AS not_started
+        SELECT least(${at}, coalesce((SELECT created_at FROM recorded), ${at})) AS started_at,
+               coalesce((SELECT vendor_credential FROM recorded), ${credentialIfNew}::text) AS vendor_credential
       ), first_charge AS (
-        SELECT started_at, vendor_credential, least(${maxMs}, round(extract(epoch FROM (${at} - started_at)) * 1000))::bigint AS ms
-          FROM start WHERE NOT not_started
-      ), charged AS (
+        SELECT started_at, vendor_credential, least(${maxMs}, round(extract(epoch FROM (${at} - started_at)) * 1000))::bigint AS ms FROM start
+      )
       INSERT INTO voice_call_meters AS m
         (workspace_id, agent_id, vendor, session_key, vendor_credential, started_at, metered_until, metered_ms, last_charged_seconds)
       SELECT ${session.workspaceId}, ${session.agentId}, ${session.vendor}, ${session.sessionKey}, vendor_credential,
@@ -99,13 +93,9 @@ export class VoiceCallMeterRepository implements VoiceCallMeterStore {
           - ceil(m.metered_ms / 1000.0)
         )::int
       WHERE m.workspace_id = ${session.workspaceId}
-      RETURNING last_charged_seconds, vendor_credential
-      )
-      SELECT charged.last_charged_seconds, charged.vendor_credential, start.not_started
-        FROM start LEFT JOIN charged ON true`.execute(this.db);
+      RETURNING last_charged_seconds, vendor_credential`.execute(this.db);
     const row = result.rows[0];
-    if (row?.not_started) return "not_started";
-    if (!row || row.last_charged_seconds === null || row.vendor_credential === null || !isVoiceVendorAccount(row.vendor_credential)) {
+    if (!row || !isVoiceVendorAccount(row.vendor_credential)) {
       throw new Error("Voice call meter row is missing after its advance");
     }
     return { seconds: row.last_charged_seconds, vendorCredential: row.vendor_credential };

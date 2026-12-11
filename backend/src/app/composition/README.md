@@ -66,13 +66,9 @@ composition calls them and assembles the result.
   hands what vendors hold (each call recording, with the workspace's vendor key
   sealed, to the `voice.recording_erasure` job) off first, then runs the
   conversation erasers and hands each workspace's stored files to the
-  `documents.workspace_storage_purge` background job, and reads the vendor
-  agents on Radioso's own voice account that the cascade's connection rows name
-  (`releaseVoiceRuntimesOfDeletedWorkspaces`, a `WorkspaceDeletionParticipant`).
-  What the hook returns runs only after the commit: it wakes the worker and
-  deletes those vendor agents in the background.
-  `PersonalCredentialLifecycleRepository` runs the hook and its after-commit
-  step; `app/server/builders/infra.ts`'s `buildPersonalCredentialLifecycleRepository`
+  `documents.workspace_storage_purge` background job; after the commit it wakes
+  the worker. `PersonalCredentialLifecycleRepository` runs both hooks;
+  `app/server/builders/infra.ts`'s `buildPersonalCredentialLifecycleRepository`
   builds it, after the voice recording composition it hands recordings to.
   That composition's `erasureRecoveryTask` (`voice-recording-erasure-recovery`)
   is a built-in periodic task beside the conversation retention sweep.

@@ -86,7 +86,6 @@ module "radioso" {
   ee_usage_admin_token                      = var.ee_usage_admin_token
   staff_google_workspace_domain             = var.staff_google_workspace_domain
   resend_mail_api_key                       = var.resend_mail_api_key
-  elevenlabs_api_key                        = var.elevenlabs_api_key
   lettermint_project_token                  = var.lettermint_project_token
   mail_driver                               = var.mail_driver
   mail_from_email                           = var.mail_from_email

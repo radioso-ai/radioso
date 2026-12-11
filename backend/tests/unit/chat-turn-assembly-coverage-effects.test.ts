@@ -196,3 +196,33 @@ it("carries coverage activation clarification through the existing deferred clar
     : null;
   expect(selected?.routineExecution?.routineId).toBe("coverage-follow-up");
 });
+
+describe("coverage pass while a routine waits for an approval (#2035)", () => {
+  const suspendedState = { sessionId: "conversation", routineId: "approval-routine", path: [], variables: {}, status: "suspended" as const, executionId: "run-1" };
+  const buildAssembly = () => new ChatTurnAssembly({
+    coverageHeadRecorder: { createReactionRecorder: () => ({ record: async () => {} }) },
+    routineStore: { loadActive: vi.fn(async () => null), save: vi.fn(async () => {}), clear: vi.fn(async () => {}) },
+    routineProvider: { forTurn: async () => ({ coverageActivator: { evaluateCandidates: () => [], activate: async () => null }, activator: { activate: async () => null }, runner: { resume: async () => ({ response: { answer: "" }, nextState: null }) } }) },
+  } as never);
+  const buildSession = () => ({ conversation: { id: "conversation", workspaceId: "workspace" }, agent: { id: "agent", workspaceId: "workspace" }, userMessage: { id: "request" } });
+  const runtimeOf = (assembly: ChatTurnAssembly, session: unknown) =>
+    (assembly as never as { coverageTurnRuntime: (s: unknown, i: unknown) => Promise<{ coverageRoutineActivator?: unknown; routineStore?: unknown }> })
+      .coverageTurnRuntime(session, { responseLanguage: Promise.resolve(undefined) });
+
+  it("hands the coverage pass no activator once the host has seen the suspended run", async () => {
+    const assembly = buildAssembly();
+    const session = buildSession();
+    await assembly.describeSuspendedRoutineTurn(session as never, suspendedState);
+
+    const runtime = await runtimeOf(assembly, session);
+
+    expect(runtime.coverageRoutineActivator).toBeUndefined();
+    expect(runtime.routineStore).toBeUndefined();
+  });
+
+  it("still hands the coverage pass an activator when no run is suspended", async () => {
+    const assembly = buildAssembly();
+
+    expect((await runtimeOf(assembly, buildSession())).coverageRoutineActivator).toBeDefined();
+  });
+});

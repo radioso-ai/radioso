@@ -1270,6 +1270,15 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
       expect(persisted.routineStepReplyMessageId).toBeUndefined();
     });
 
+    it("leaves a question a routine step answered with citations a question", async () => {
+      const persisted = await completeWithTrace(
+        routineTurnTrace(routineStage("routine_resume")),
+        { ...stepReply(), citations: [{ documentId: "doc_1", chunkId: "chunk_1", title: "Price list" }] },
+      );
+
+      expect(persisted.routineStepReplyMessageId).toBeUndefined();
+    });
+
     it("leaves a message whose answer the turn assessed for coverage a question", async () => {
       const persisted = await completeWithTrace(routineTurnTrace(
         { id: "answer_coverage_head", kind: "answer_coverage_head", status: "applied", outputs: { availability: "assessed" } },

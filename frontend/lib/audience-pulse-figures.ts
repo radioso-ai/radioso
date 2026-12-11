@@ -31,20 +31,13 @@ export const percentOf = (part: number, whole: number): number =>
   whole > 0 ? Math.round((part / whole) * 100) : 0
 
 /**
- * The questions an answered or no-answer rate is taken over: those whose answer was assessed, every
- * answer status but not assessed. A not-assessed question, a greeting or a thanks with no
- * assessment, says nothing either way. Read from the answer counts themselves, so a topic whose
- * member count was taken over other questions still rates its own answers.
+ * The questions an answered or no-answer rate is taken over: those whose answer was assessed. A
+ * not-assessed question, a greeting or a thanks with no assessment, says nothing either way. The
+ * window's tiles, their comparison, each day and each channel take it as the questions less those
+ * not assessed, the one base every level of the report carries, so the figures agree. Counts saved
+ * before their not-assessed figure existed read every question as assessed.
  */
-export const assessedAnswerCount = (answers: AudiencePulseAnswerSummary): number =>
-  answers.answered + answers.partial + answers.unanswered + answers.unclear + answers.outOfScope
-
-/**
- * The assessed questions of counts that carry no answer summary (a day, a channel, the previous
- * period): the questions less those not assessed. Counts saved before their not-assessed figure
- * existed read every question as assessed.
- */
-const assessedQuestionCount = (questionCount: number, notAssessed: number | undefined): number =>
+export const assessedQuestionCount = (questionCount: number, notAssessed: number | undefined): number =>
   Math.max(0, questionCount - (notAssessed ?? 0))
 
 /** A rate where the sample carries one, the raw "X of Y" below the floor; null with nothing assessed. */
@@ -58,6 +51,14 @@ const signed = (value: number): string => `${value > 0 ? '+' : value < 0 ? '−'
 /** "+3 pts", "−1 pt", "0 pts". */
 export const formatPoints = (points: number): string =>
   `${signed(points)} ${Math.abs(points) === 1 ? 'pt' : 'pts'}`
+
+/**
+ * A topic's assessed questions, from its own answer counts: every status but not assessed. A topic
+ * row is never compared with the window's tiles, and its member count can be taken over other
+ * questions than its answer counts, so the row rates the answers it carries.
+ */
+export const assessedAnswerCount = (answers: AudiencePulseAnswerSummary): number =>
+  answers.answered + answers.partial + answers.unanswered + answers.unclear + answers.outOfScope
 
 // ── Answer split ────────────────────────────────────────────────────────────
 
@@ -167,7 +168,7 @@ export const pulseTiles = (
     : 0
   const label = `vs previous ${previousDays} days`
   const questions = totals.questionCount
-  const assessed = assessedAnswerCount(totals.answers)
+  const assessed = assessedQuestionCount(questions, totals.answers.notAssessed)
   const previousAssessed = previous?.notAssessedCount === undefined
     ? 0
     : assessedQuestionCount(previous.questionCount, previous.notAssessedCount)

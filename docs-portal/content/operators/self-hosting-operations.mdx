@@ -144,7 +144,9 @@ NOTICE:  routine step replies: 412 marked, 0 already marked; facets: 398 deleted
 A second run marks nothing new. Refresh Audience Pulse to see the counts change.
 </Steps>
 
-To read more or fewer days, or one workspace, add settings to `PGOPTIONS`, such as `-c radioso_backfill.days=90` or `-c radioso_backfill.workspace_id=<workspace id>`.
+The file runs as one transaction: it marks every message it finds or none. Start with the dry run, and on a large database run it one workspace at a time.
+
+To read more or fewer days, or one workspace, add settings to `PGOPTIONS`, such as `-c radioso_backfill.days=90` or `-c radioso_backfill.workspace_id=<workspace id>`. A runner that sets its own `PGOPTIONS` ignores yours; there, put a `SET` line above the block in a copy of the file, such as `SET radioso_backfill.workspace_id = '<workspace id>';`.
 
 ## Live dashboard updates
 

@@ -4,8 +4,8 @@
 -- A message is marked when a successful `chat.answer` or `chat.suspended` audit event names it as
 -- `userMessageId` and the turn it records took it as a routine step's reply: its
 -- `turnTrace.spine.stages` hold an applied `routine_resume` or `routine_slot_correction` stage, its
--- `answerOutcome` is `non_retrieval_response`, and no `answer_coverage_head` stage assessed an
--- answer. It is the rule `isRoutineStepReplyTurn` (backend/src/modules/chat/services/routines/
+-- `answerOutcome` is `non_retrieval_response`, its reply cites nothing (`citationCount` 0), and no
+-- `answer_coverage_head` stage assessed an answer. It is the rule `isRoutineStepReplyTurn` (backend/src/modules/chat/services/routines/
 -- visitorMessageMarks.ts) applies when a turn commits. A marked message's facets are deleted, as
 -- the turn's commit deletes them.
 --
@@ -16,7 +16,10 @@
 --   radioso_backfill.days          how many days of audit events to read; 61 when unset
 --   radioso_backfill.workspace_id  one workspace's id; every workspace when unset
 -- Set one with a line above the block, such as `SET radioso_backfill.workspace_id = '<uuid>';`,
--- or with PGOPTIONS, such as `PGOPTIONS='-c radioso_backfill.days=90'`.
+-- or with PGOPTIONS, such as `PGOPTIONS='-c radioso_backfill.days=90'`. The db-support job sets its
+-- own PGOPTIONS, so there only a `SET` line in a copy of this file takes effect.
+--
+-- The block runs as one transaction: it marks every message it finds or none.
 --
 -- Running it again marks nothing new: a marked message is counted as already marked.
 
@@ -47,6 +50,7 @@ BEGIN
       AND a.created_at >= now() - make_interval(days => window_days)
       AND (only_workspace IS NULL OR a.workspace_id = only_workspace)
       AND a.metadata_json ->> 'answerOutcome' = 'non_retrieval_response'
+      AND coalesce(a.metadata_json -> 'citationCount', '0'::jsonb) = '0'::jsonb
   ),
   step_replies AS (
     SELECT DISTINCT m.id, m.metadata_json @> '{"routineStepReply": true}'::jsonb AS marked

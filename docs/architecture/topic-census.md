@@ -373,9 +373,13 @@ is counted on the same rule as the current one. It reads each successful
 messages, and deletes their facets, as a turn's commit does. It reads the last
 61 days by default; `radioso_backfill.days` and
 `radioso_backfill.workspace_id` narrow or widen it, set with a `SET` line
-above the block or with `PGOPTIONS`. A read-only session is a dry run that
-prints the counts, and a second run marks nothing new. On a hosted stack it
-runs through the audited db-support job, read-only first:
+above the block or with `PGOPTIONS`. The db-support job sets its own
+`PGOPTIONS`, so there the settings go in a `SET` line in a copy of the file.
+A read-only session is a dry run that prints the counts, and a second run
+marks nothing new. The block runs as one transaction, marking everything it
+finds or nothing, so start with the dry run, and on a large stack run it one
+workspace at a time. On a hosted stack it runs through the audited db-support
+job, read-only first:
 
 ```sh
 infra/db-support/db-support.sh query live-eu backend/scripts/backfillRoutineStepReplies.sql

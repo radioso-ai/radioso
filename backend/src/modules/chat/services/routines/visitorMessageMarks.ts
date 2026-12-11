@@ -27,18 +27,21 @@ const ROUTINE_STEP_STAGE_KINDS: ReadonlySet<string> = new Set(["routine_resume",
  * Whether a turn took its visitor message as a routine step's reply (#2029): a routine stage above
  * applied, and the reply answered nothing. A reply with any answer outcome but
  * `non_retrieval_response` was drawn from the workspace's content (a routine step grounded on a
- * search records no coverage verdict, so its outcome is the only record that it answered), and a
- * turn that assessed an answer's coverage answered the message too; either leaves it a question.
+ * search records no coverage verdict, so its outcome is the only record that it answered), a step
+ * reply that cites a source answered from it, and a turn that assessed an answer's coverage
+ * answered the message too; each leaves it a question.
  * `backend/scripts/backfillRoutineStepReplies.sql` applies the same rule to a `chat.answer` audit
- * event, whose `answerOutcome` and `turnTrace.spine` carry these two inputs.
+ * event, whose `answerOutcome`, `citationCount`, and `turnTrace.spine` carry these inputs.
  */
 export const isRoutineStepReplyTurn = (turn: {
   trace: ConversationTrace | undefined;
   answerOutcome: string | undefined;
+  citationCount: number;
 }): boolean => {
   const stages = turn.trace?.stages ?? [];
   return stages.some((stage) => ROUTINE_STEP_STAGE_KINDS.has(stage.kind) && stage.status === "applied")
     && turn.answerOutcome === ASSISTANT_TURN_OUTCOME.NON_RETRIEVAL_RESPONSE
+    && turn.citationCount === 0
     && !stages.some((stage) => stage.kind === "answer_coverage_head" && stage.outputs?.availability === "assessed");
 };
 
@@ -47,7 +50,11 @@ export const visitorMessageMarks = (
   input: Parameters<typeof sensitiveMessageMarks>[0] & { presentation: ChatPresentedAnswer },
 ): VisitorMessageMarks => ({
   ...sensitiveMessageMarks(input),
-  ...(isRoutineStepReplyTurn({ trace: input.engineTrace, answerOutcome: presentedAnswerOutcome(input.presentation) })
+  ...(isRoutineStepReplyTurn({
+    trace: input.engineTrace,
+    answerOutcome: presentedAnswerOutcome(input.presentation),
+    citationCount: input.presentation.citations?.length ?? 0,
+  })
     ? { routineStepReplyMessageId: input.session.userMessage.id }
     : {}),
 });

@@ -30,7 +30,8 @@ const ASSESSED_COVERAGE = {
 } as Stages[number];
 
 /** Turns the live rule reads, with what it decides for each, so the backfill is held to the same answers. */
-const TURNS: ReadonlyArray<{ name: string; stages: Stages; answerOutcome: string; stepReply: boolean }> = [
+const TURNS: ReadonlyArray<{ name: string; stages: Stages; answerOutcome: string; citationCount?: number; stepReply: boolean }> = [
+  { name: "a question a routine step answered with citations", stages: [MESSAGE_STAGE, routineStage("routine_resume")], answerOutcome: "non_retrieval_response", citationCount: 2, stepReply: false },
   { name: "a reply to a running routine's step", stages: [MESSAGE_STAGE, routineStage("routine_resume")], answerOutcome: "non_retrieval_response", stepReply: true },
   { name: "a correction after the routine finished", stages: [MESSAGE_STAGE, routineStage("routine_slot_correction")], answerOutcome: "non_retrieval_response", stepReply: true },
   { name: "a correction the routine rejected", stages: [MESSAGE_STAGE, routineStage("routine_slot_correction", "rejected")], answerOutcome: "non_retrieval_response", stepReply: false },
@@ -50,6 +51,7 @@ describeIntegration("routine step reply backfill (Postgres)", () => {
     workspace?: string;
     stages: Stages;
     answerOutcome: string;
+    citationCount?: number;
     daysAgo?: number;
     eventType?: "chat.answer" | "chat.suspended";
     marked?: boolean;
@@ -76,7 +78,13 @@ describeIntegration("routine step reply backfill (Postgres)", () => {
         accountId,
         workspace,
         input.eventType ?? "chat.answer",
-        JSON.stringify({ conversationId, userMessageId: messageId, answerOutcome: input.answerOutcome, turnTrace: { version: 2, spine } }),
+        JSON.stringify({
+          conversationId,
+          userMessageId: messageId,
+          answerOutcome: input.answerOutcome,
+          citationCount: input.citationCount ?? 0,
+          turnTrace: { version: 2, spine },
+        }),
         input.daysAgo ?? 1,
       ],
     );
@@ -154,6 +162,7 @@ describeIntegration("routine step reply backfill (Postgres)", () => {
       const liveRule = isRoutineStepReplyTurn({
         trace: { traceId: "conversation-turn", startedAt: "2026-01-01T00:00:00.000Z", stages: turn.stages },
         answerOutcome: turn.answerOutcome,
+        citationCount: turn.citationCount ?? 0,
       });
       expect({ turn: turn.name, liveRule, marked: await isMarked(messageId), facet: await hasFacet(messageId) })
         .toEqual({ turn: turn.name, liveRule: turn.stepReply, marked: turn.stepReply, facet: !turn.stepReply });

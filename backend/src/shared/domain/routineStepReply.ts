@@ -1,12 +1,13 @@
 /**
- * Which visitor messages answer a step of a routine that was already running (#2029): a name, an
- * email address, a date, a yes. Such a message fills a field the routine asked for and asks
- * nothing, so Audience Pulse leaves it out of its questions and facet extraction never restates it.
+ * Which visitor messages a routine took as a field's value (#2029): a name, an email address, a
+ * date, a yes. Such a message fills a field and asks nothing, so Audience Pulse leaves it out of its
+ * questions and facet extraction never restates it.
  *
- * The turn whose routine was running before the message, and took the message as its step's
- * answer, records `routineStepReply: true` on the message's metadata in the turn's transaction.
- * The turn that starts a routine records nothing: its message asked for what the routine does.
- * The decision is structural, from the engine's routine stage, never from the message's words.
+ * A turn records `routineStepReply: true` on its visitor message, in the turn's transaction, when
+ * `isRoutineStepReplyTurn` (`modules/chat/services/routines/visitorMessageMarks.ts`) holds: a
+ * running routine took the message for its step, or a finished one as a correction, and the reply
+ * answered nothing from the workspace's content. The decision is structural, from the turn's trace
+ * and its reply's outcome and citations, never from the message's words.
  */
 const ROUTINE_STEP_REPLY_METADATA_KEY = "routineStepReply";
 

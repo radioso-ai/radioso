@@ -161,6 +161,36 @@ describe('pulseTiles', () => {
     expect(tiles?.[3]).toMatchObject({ value: '10%', subtext: '18 of 181 assessed questions' })
   })
 
+  it('takes the answered tile, its comparison and the channels\' overall over one base: questions less not assessed', () => {
+    // The answer counts here add up to 330 assessed; the window's questions less not assessed say 340.
+    const window = report({
+      totals: totals({
+        questionCount: 400,
+        answers: answers({ answered: 300, partial: 20, unanswered: 10, notAssessed: 60 }),
+        contentGapEligibleCount: 34,
+      }),
+      previousPeriod: {
+        period: { start: '2026-09-20T00:00:00.000Z', end: '2026-10-20T00:00:00.000Z' },
+        questionCount: 300,
+        conversationCount: 120,
+        answeredCount: 208,
+        contentGapEligibleCount: 26,
+        notAssessedCount: 40,
+      },
+      channels: [
+        { channel: 'website_embed', questionCount: 300, answeredCount: 240, contentGapEligibleCount: 24, notAssessedCount: 40 },
+        { channel: 'voice', questionCount: 100, answeredCount: 60, contentGapEligibleCount: 10, notAssessedCount: 20 },
+      ],
+    })
+
+    const tiles = pulseTiles(window)
+
+    // 300 of 340 against 208 of 260; 34 of 340 against 26 of 260.
+    expect(tiles?.[2]).toMatchObject({ value: '88%', subtext: '300 of 340 assessed questions', delta: { text: '+8 pts vs previous 30 days' } })
+    expect(tiles?.[3]).toMatchObject({ value: '10%', subtext: '34 of 340 assessed questions', delta: { text: 'No change vs previous 30 days' } })
+    expect(channelRows(window)?.overallAnsweredPercent).toBe(88)
+  })
+
   it('shows a count, not a rate, when too few questions were assessed', () => {
     const tiles = pulseTiles(report({
       totals: totals({ questionCount: 60, answers: answers({ answered: 30, unanswered: 5, notAssessed: 25 }), contentGapEligibleCount: 5 }),

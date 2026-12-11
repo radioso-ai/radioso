@@ -199,8 +199,8 @@ export interface MessageFacetRepositoryPort {
  * of one message by id; the full chat `MessageRepositoryPort` is a much larger surface
  * than this module should depend on. Returns `null` when the message no longer exists.
  * `carriesSensitiveValue` marks a message of a turn whose routine held a sensitive slot
- * value (#1543), and `routineStepReply` one a running routine took as its step's answer (#2029):
- * neither is restated as a facet.
+ * value (#1543), and `routineStepReply` one a routine took as a field's value with nothing answered
+ * (#2029, `isRoutineStepReplyTurn`): neither is restated as a facet.
  */
 export interface FacetSourceMessage {
   content: string;

@@ -249,7 +249,9 @@ export const createBillingRoutes = (
         { planId, subscriptionStatus: row?.status ?? "none", hasSubscription: Boolean(row?.stripeSubscriptionId) },
         body.pack,
       );
-      if (!available) {
+      // Turning it off always goes through, so an account left with it on after its plan or the
+      // stack stopped selling the pack can still stop it.
+      if (body.enabled && !available) {
         throw new HttpError(409, "auto_top_up_unavailable", "Auto top-up is not available for this account.");
       }
 

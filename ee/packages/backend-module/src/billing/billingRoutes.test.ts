@@ -764,6 +764,20 @@ describe("voice minutes on Radioso's voice account", () => {
       expect(response.body.error.code).toBe("auto_top_up_unavailable");
       expect(await voiceAutoTopUpRepository.getSettings(sessionAccountId)).toBeNull();
     });
+
+    it("still turns voice auto top-up off, so an account left with it on can stop it", async () => {
+      const voiceAutoTopUpRepository = new FakeAutoTopUpRepository();
+      await voiceAutoTopUpRepository.upsertSettings({ accountId: sessionAccountId, enabled: true, maxPacksPerMonth: 2 });
+
+      const response = await withSessionCookie(
+        request(onStack({ voiceAutoTopUpRepository }))
+          .put("/api/v1/ee/billing/auto-top-up")
+          .send({ pack: "voice_minutes", enabled: false, maxPacksPerMonth: 2 }),
+      ).expect(200);
+
+      expect(response.body.autoTopUp).toEqual(expect.objectContaining({ available: false, enabled: false }));
+      expect(await voiceAutoTopUpRepository.getSettings(sessionAccountId)).toEqual(expect.objectContaining({ enabled: false }));
+    });
   });
 });
 

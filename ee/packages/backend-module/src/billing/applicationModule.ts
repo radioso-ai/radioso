@@ -11,7 +11,8 @@ import { billingMigrator } from "./billingMigrator.js";
 import { createBillingRoutes, type BillingConfig } from "./billingRoutes.js";
 import { AutoTopUpDispatcher } from "./autoTopUpDispatcher.js";
 import { StripeSdkGateway } from "./stripeSdkGateway.js";
-import { TOP_UP_PACK_KINDS, topUpPackSales } from "./topUpPacks.js";
+import { createBillingSweep } from "./billingSweep.js";
+import { topUpPackSales } from "./topUpPacks.js";
 import { VoiceRunOutNotifier } from "./voiceRunOutNotifier.js";
 import { voiceMinuteTopUpsOnLowBalance } from "./voiceMinuteTopUps.js";
 
@@ -58,15 +59,17 @@ export const createBillingApplicationModule = (): BillingApplicationModule => {
     config.configured && config.secretKey && config.webhookSecret
       ? new StripeSdkGateway({ secretKey: config.secretKey, webhookSecret: config.webhookSecret })
       : undefined;
+  // What this stack sells: voice-minute packs only where its voice runtimes run calls on Radioso's
+  // own account, the calls those minutes pay for. The host says which at registration, before it
+  // builds any policy that asks; until then nothing of the kind is on sale.
+  let sales = topUpPackSales({ offered: false });
 
   return {
     id: "radioso-enterprise-billing",
     name: "Radioso Enterprise Billing",
-    voiceMinuteTopUps: (context) => voiceMinuteTopUpsOnLowBalance({ ...context, gateway }),
+    voiceMinuteTopUps: (context) => voiceMinuteTopUpsOnLowBalance({ ...context, gateway }, sales),
     register(context) {
-      // What this stack sells: voice-minute packs only where its voice runtimes run calls on
-      // Radioso's own account, the calls those minutes pay for.
-      const sales = topUpPackSales(context.voicePlatform);
+      sales = topUpPackSales(context.voicePlatform);
       context.registerRouteMount({
         path: "/api/v1/plans",
         createRouter: () => createPlansRoutes(sales),
@@ -86,30 +89,26 @@ export const createBillingApplicationModule = (): BillingApplicationModule => {
         createRouter: (dependencies) => createBillingRoutes(dependencies, config, sales, { gateway }),
       });
 
-      // Opt-in auto top-up's sweep, 60s tick, one pack after the other, then the voice-minutes
-      // ran-out notice: runs only where `registerPeriodicTask` is wired -- the worker runtime's
-      // poll loop locally, and the Cloud Scheduler-driven worker task route in production -- never
-      // the API or migrator. The sweeps no-op when `gateway` is undefined; the notice still runs.
+      // Opt-in auto top-up's sweep, 60s tick, for each pack this stack sells, then, where it sells
+      // voice minutes, the ran-out notice; one step throwing leaves the others to run that tick.
+      // Runs only where `registerPeriodicTask` is wired -- the worker runtime's poll loop locally,
+      // and the Cloud Scheduler-driven worker task route in production -- never the API or
+      // migrator. The top-ups no-op when `gateway` is undefined; the notice still runs.
       context.registerPeriodicTask?.({
         id: "ee-billing-auto-top-up",
         intervalMs: AUTO_TOP_UP_SWEEP_INTERVAL_MS,
-        create: (taskContext) => {
-          const dispatchers = TOP_UP_PACK_KINDS.map((pack) => new AutoTopUpDispatcher({
+        create: (taskContext) => createBillingSweep({
+          sales,
+          autoTopUp: (pack) => new AutoTopUpDispatcher({
             database: taskContext.database,
             pack,
             gateway,
             audit: taskContext.audit,
             logger: taskContext.logger,
-          }));
-          // After the voice sweep, so a balance it refilled is never reported as run out.
-          const voiceRunOuts = new VoiceRunOutNotifier(taskContext);
-          return {
-            async run() {
-              for (const dispatcher of dispatchers) await dispatcher.run();
-              await voiceRunOuts.run();
-            },
-          };
-        },
+          }),
+          voiceRunOuts: () => new VoiceRunOutNotifier(taskContext),
+          logger: taskContext.logger,
+        }),
       });
     },
   };

@@ -43,6 +43,11 @@ describe("the packs an account tops up with", () => {
     expect(notOffered.sells("comet", "conversations")).toBe(false);
   });
 
+  it("names the packs the stack sells on some plan: conversations always, voice minutes only where offered", () => {
+    expect(topUpPackSales({ offered: true }).packs).toEqual(["conversations", "voice_minutes"]);
+    expect(topUpPackSales({ offered: false }).packs).toEqual(["conversations"]);
+  });
+
   it("advertises the voice-minute pack, and the plans that sell it, only on a stack that sells it", () => {
     expect(topUpPackSales({ offered: true }).catalog).toEqual(PLAN_CATALOG);
 

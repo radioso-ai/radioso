@@ -212,7 +212,7 @@ describeIfDatabase("voice-minute auto top-up", () => {
     const audit = { record: vi.fn(async () => undefined) };
     const logger = { warn: vi.fn() };
     const usage = new EnterpriseUsageLimitService(database, {
-      voiceBalanceLow: voiceMinuteTopUpsOnLowBalance({ database, gateway, audit, logger }),
+      voiceBalanceLow: voiceMinuteTopUpsOnLowBalance({ database, gateway, audit, logger }, topUpPackSales({ offered: true })),
     });
     const policy = new EnterpriseVoicePlatformPolicy(usage, topUpPackSales({ offered: true }));
 

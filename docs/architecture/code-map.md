@@ -3609,16 +3609,21 @@ Primary paths:
   `voice_minutes`) with each one's lookup key and grant, and
   `topUpPackSales` answers which packs this stack sells (no voice-minute pack
   where the host's `voicePlatform` is not offered) for checkout, auto top-up,
-  `/me`, the voice platform policy and `GET /api/v1/plans`; auto top-up
-  (`autoTopUpRepository.ts`, `autoTopUpDispatcher.ts`, a `pack` column on both
-  tables) runs once per pack from the `ee-billing-auto-top-up` periodic task,
-  followed by `voiceRunOutNotifier.ts`, the once-per-run-out email. The voice
+  `/me`, Ray's `workspace_usage_limits` (`purchasable`), the voice platform
+  policy and `GET /api/v1/plans`; auto top-up (`autoTopUpRepository.ts`,
+  `autoTopUpDispatcher.ts`, a `pack` column on both tables) runs for each pack
+  the stack sells from the `ee-billing-auto-top-up` periodic task
+  (`billingSweep.ts`, one step failing leaves the rest to run), followed, where
+  voice minutes are sold, by `voiceRunOutNotifier.ts`, the once-per-run-out
+  email; `voiceMinuteTopUps.ts` is the same top-up set off by a call's debit,
+  and buys nothing where voice minutes are not sold. The voice
   balance itself is `usageLimits/voiceBalance.ts`
   (`ee_usage_limit_voice_balances`, `ee_usage_limit_voice_grants`), debited
   by `usageLimits/voiceTime.ts` in the transaction that records a turn's
   seconds. Focused
   tests: `planPricing.test.ts`, `billingWebhookHandler.test.ts`,
-  `billingWebhookVoiceMinutes.test.ts`, `topUpPacks.test.ts`,
+  `billingWebhookVoiceMinutes.test.ts`, `topUpPacks.test.ts`, `billingSweep.test.ts`,
+  `voiceMinuteTopUps.test.ts`,
   `voiceAutoTopUp.integration.test.ts`, `voiceRunOutNotifier.integration.test.ts`,
   `billingRoutes.test.ts`, `plansRoutes.test.ts`, `applicationModule.test.ts`,
   `stripeCatalogSync.test.ts`, `stripeCatalogSyncCommand.test.ts`,

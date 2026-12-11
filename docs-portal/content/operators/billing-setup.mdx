@@ -184,7 +184,7 @@ Turn on Stripe's own payment receipt emails too (Dashboard → Settings → Cust
 
 ## Billing notices
 
-Radioso emails an account's active owners and admins on four events: a plan change (from checkout or a subscription update), a subscription ending (back to the catalog's default plan), a failed subscription payment, and a failed auto top-up charge. Owners and admins only, by design — never the Stripe customer's billing email, which can outlive its owner's membership on the account. Each notice carries a link back to the account's usage page and goes out once the triggering webhook event has committed, as a best-effort send that never blocks or fails the webhook response.
+Radioso emails an account's active owners and admins on five events: a plan change (from checkout or a subscription update), a subscription ending (back to the catalog's default plan), a failed subscription payment, a failed auto top-up charge, and a prepaid voice balance running out. Owners and admins only, by design — never the Stripe customer's billing email, which can outlive its owner's membership on the account. Each notice carries a link back to the account's usage page and is a best-effort send. The first four go out once the triggering webhook event has committed, and never block or fail the webhook response; the billing sweep sends the last, once per run-out.
 
 Stripe's own receipt and payment-failure emails, configured in the customer-emails setting above, cover the payment side; Radioso's notices cover what changed on the account.
 

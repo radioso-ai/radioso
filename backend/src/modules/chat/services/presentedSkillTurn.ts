@@ -1,4 +1,8 @@
-import type { SkillTurnOutcome } from "./assistantTurnOutcomeTypes.js";
+import {
+  legacyAnswerOutcomeForSkillTurnOutcome,
+  type AssistantTurnOutcome,
+  type SkillTurnOutcome,
+} from "./assistantTurnOutcomeTypes.js";
 import type { ChatPresentedAnswer } from "./chatAnswerPresenter.js";
 
 /**
@@ -27,3 +31,7 @@ export const presentedSkillTurnOutcome = (presentation: ChatPresentedAnswer): Sk
     },
   };
 };
+
+/** The answer outcome a turn records for its reply, as its `chat.answer` audit event records it. */
+export const presentedAnswerOutcome = (presentation: ChatPresentedAnswer): AssistantTurnOutcome | undefined =>
+  presentation.answerOutcome ?? legacyAnswerOutcomeForSkillTurnOutcome(presentedSkillTurnOutcome(presentation));

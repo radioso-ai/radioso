@@ -31,16 +31,27 @@ export const percentOf = (part: number, whole: number): number =>
   whole > 0 ? Math.round((part / whole) * 100) : 0
 
 /**
- * The questions an answered or no-answer rate is taken over: those whose answer was assessed. A
- * not-assessed question, a greeting or a thanks with no assessment, says nothing either way. Counts
- * saved before their not-assessed figure existed read every question as assessed.
+ * The questions an answered or no-answer rate is taken over: those whose answer was assessed, every
+ * answer status but not assessed. A not-assessed question, a greeting or a thanks with no
+ * assessment, says nothing either way. Read from the answer counts themselves, so a topic whose
+ * member count was taken over other questions still rates its own answers.
  */
-export const assessedQuestionCount = (questionCount: number, notAssessed: number | undefined): number =>
+export const assessedAnswerCount = (answers: AudiencePulseAnswerSummary): number =>
+  answers.answered + answers.partial + answers.unanswered + answers.unclear + answers.outOfScope
+
+/**
+ * The assessed questions of counts that carry no answer summary (a day, a channel, the previous
+ * period): the questions less those not assessed. Counts saved before their not-assessed figure
+ * existed read every question as assessed.
+ */
+const assessedQuestionCount = (questionCount: number, notAssessed: number | undefined): number =>
   Math.max(0, questionCount - (notAssessed ?? 0))
 
-/** A rate where the sample carries one, the raw "X of Y" below the floor. */
-export const formatRateOrCount = (part: number, whole: number): string =>
-  isAboveSampleFloor(whole) ? `${percentOf(part, whole)}%` : `${formatCount(part)} of ${formatCount(whole)}`
+/** A rate where the sample carries one, the raw "X of Y" below the floor; null with nothing assessed. */
+export const formatRateOrCount = (part: number, whole: number): string | null => {
+  if (whole <= 0) return null
+  return isAboveSampleFloor(whole) ? `${percentOf(part, whole)}%` : `${formatCount(part)} of ${formatCount(whole)}`
+}
 
 const signed = (value: number): string => `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value)}`
 
@@ -156,7 +167,7 @@ export const pulseTiles = (
     : 0
   const label = `vs previous ${previousDays} days`
   const questions = totals.questionCount
-  const assessed = assessedQuestionCount(questions, totals.answers.notAssessed)
+  const assessed = assessedAnswerCount(totals.answers)
   const previousAssessed = previous?.notAssessedCount === undefined
     ? 0
     : assessedQuestionCount(previous.questionCount, previous.notAssessedCount)
@@ -260,7 +271,7 @@ export const topicRows = (
       comparison,
       noAnswerCount: theme.grounding.contentGapEligible,
       answeredCount: theme.answers?.answered ?? null,
-      assessedCount: theme.answers ? assessedQuestionCount(theme.memberCount, theme.answers.notAssessed) : null,
+      assessedCount: theme.answers ? assessedAnswerCount(theme.answers) : null,
       inQueue: queueTopicIds.has(theme.id),
       rising: comparison.kind === 'points' && comparison.points >= RISING_POINTS,
     }
@@ -332,7 +343,7 @@ export const otherTopicRow = (report: Pick<AudiencePulseHydratedReport, 'totals'
   return {
     questionCount: totals.unclassified.questionCount,
     answeredCount: totals.unclassified.answers.answered,
-    assessedCount: assessedQuestionCount(totals.unclassified.questionCount, totals.unclassified.answers.notAssessed),
+    assessedCount: assessedAnswerCount(totals.unclassified.answers),
     noAnswerCount: totals.unclassified.contentGapEligibleCount,
     share: totals.questionCount > 0 ? totals.unclassified.questionCount / totals.questionCount : 0,
   }

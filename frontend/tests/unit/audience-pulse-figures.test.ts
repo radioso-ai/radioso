@@ -7,6 +7,7 @@ import type {
 } from '@/lib/api-audience-pulse'
 import {
   answerSplit,
+  assessedAnswerCount,
   channelRows,
   filterTopicRows,
   formatRateOrCount,
@@ -104,6 +105,16 @@ describe('sample floor', () => {
     expect(isAboveSampleFloor(PULSE_MIN_SAMPLE - 1)).toBe(false)
     expect(formatRateOrCount(45, 50)).toBe('90%')
     expect(formatRateOrCount(32, 38)).toBe('32 of 38')
+  })
+
+  it('has no rate or count for a set with no assessed question', () => {
+    expect(formatRateOrCount(0, 0)).toBeNull()
+  })
+})
+
+describe('assessedAnswerCount', () => {
+  it('counts every answer status but not assessed', () => {
+    expect(assessedAnswerCount(answers({ answered: 10, partial: 2, unanswered: 3, unclear: 1, outOfScope: 1, notAssessed: 5 }))).toBe(17)
   })
 })
 
@@ -314,6 +325,15 @@ describe('topic rows', () => {
     expect(row.assessedCount).toBeNull()
   })
 
+  it('takes a topic\'s assessed questions from its answer counts, whatever its member count says', () => {
+    const [row] = topicRows(
+      report({ themes: [theme({ memberCount: 30, answers: answers({ answered: 10, partial: 2, unanswered: 3, unclear: 1, outOfScope: 1, notAssessed: 5 }) })] }),
+      new Set(),
+    )
+
+    expect(row.assessedCount).toBe(17)
+  })
+
   it('rates the answers of a topic over its assessed questions, and sorts by that rate', () => {
     const rows = topicRows(report({
       themes: [
@@ -352,11 +372,12 @@ describe('topic rows', () => {
 
   it('builds the Other row from the unclassified questions', () => {
     expect(otherTopicRow(report())).toBeNull()
-    const unclassified = { questionCount: 20, answers: answers({ answered: 12, unanswered: 6, notAssessed: 2 }), contentGapEligibleCount: 4 }
+    // The answer counts decide the assessed questions: 17, where 20 questions less 2 not assessed would say 18.
+    const unclassified = { questionCount: 20, answers: answers({ answered: 12, unanswered: 5, notAssessed: 2 }), contentGapEligibleCount: 4 }
     expect(otherTopicRow(report({ totals: totals({ unclassified }) }))).toEqual({
       questionCount: 20,
       answeredCount: 12,
-      assessedCount: 18,
+      assessedCount: 17,
       noAnswerCount: 4,
       share: 0.05,
     })

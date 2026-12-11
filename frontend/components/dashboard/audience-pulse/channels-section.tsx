@@ -24,7 +24,7 @@ function AnsweredMeter({ row, overallAnsweredPercent }: { row: ChannelRow; overa
         </div>
       </TooltipTrigger>
       <TooltipContent>
-        {row.answeredPercent}% answered · all questions {overallAnsweredPercent}%
+        {row.answeredPercent}% of assessed questions answered · {overallAnsweredPercent}% overall
       </TooltipContent>
     </Tooltip>
   )
@@ -45,7 +45,7 @@ export function ChannelsSection({
         <thead className="text-xs text-muted-foreground">
           <tr className="border-b border-border">
             <th scope="col" className="py-2 pr-3 text-left font-normal"><span className="sr-only">Channel</span></th>
-            <th scope="col" className="px-3 py-2 text-left font-normal">Answered · all {overallAnsweredPercent}%</th>
+            <th scope="col" className="px-3 py-2 text-left font-normal">Answered of assessed · {overallAnsweredPercent}% overall</th>
             <th scope="col" className="px-3 py-2 text-right font-normal"><span className="sr-only">Answered</span></th>
             <th scope="col" className="px-3 py-2 text-right font-normal">Questions</th>
             <th scope="col" className="py-2 pl-3 text-right font-normal">Share</th>
@@ -58,7 +58,9 @@ export function ChannelsSection({
               <td className="px-3 py-2.5">
                 {row.aboveFloor ? <AnsweredMeter row={row} overallAnsweredPercent={overallAnsweredPercent} /> : null}
               </td>
-              <td className="px-3 py-2.5 text-right tabular-nums">{formatRateOrCount(row.answeredCount, row.assessedCount)}</td>
+              <td className="px-3 py-2.5 text-right tabular-nums">
+                {formatRateOrCount(row.answeredCount, row.assessedCount) ?? <span className="text-muted-foreground">—</span>}
+              </td>
               <td className="px-3 py-2.5 text-right tabular-nums">{formatCount(row.questionCount)}</td>
               <td className="py-2.5 pl-3 text-right tabular-nums text-muted-foreground">{row.sharePercent}%</td>
             </tr>

@@ -2,7 +2,7 @@ import type {
   AudiencePulseShareExpiryDays,
   AudiencePulseShareSnapshot,
 } from '@/lib/api-audience-pulse-shares'
-import { assessedQuestionCount, percentOf } from '@/lib/audience-pulse-figures'
+import { assessedAnswerCount, percentOf } from '@/lib/audience-pulse-figures'
 import { poweredByReferralUrl } from '@/lib/powered-by'
 
 export const SHARE_EXPIRY_OPTIONS: readonly AudiencePulseShareExpiryDays[] = [7, 30, 90]
@@ -54,7 +54,7 @@ export const shareHeadlineFigures = (
   return {
     questionCount: totals.questionCount,
     conversationCount: totals.conversationCount,
-    answeredPercent: percentOf(totals.answers.answered, assessedQuestionCount(totals.questionCount, totals.answers.notAssessed)),
+    answeredPercent: percentOf(totals.answers.answered, assessedAnswerCount(totals.answers)),
   }
 }
 

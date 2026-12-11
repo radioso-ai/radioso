@@ -1510,10 +1510,15 @@ visitor's earlier messages (the run trace's `earlierMessageSlotKeys`), the turn
 marks the earlier visitor messages that state the value, or, for a value the
 rule does not search for, those it read from before the routine started
 (`sensitiveMessageMarks` in `chat/services/routines/sensitiveTurnMarker.ts`).
-When the turn continues a routine already running, the same transaction marks
-its visitor message `routineStepReply` and drops the message's facet
-(`visitorMessageMarks` in `chat/services/routines/visitorMessageMarks.ts`);
-Audience Pulse counts no such message as a question.
+When a routine took the turn's visitor message as a field's value (a running
+routine's step or a correction after it finished) and the reply answered
+nothing, the same transaction marks the message `routineStepReply` and drops
+its facet (`isRoutineStepReplyTurn` and `visitorMessageMarks` in
+`chat/services/routines/visitorMessageMarks.ts`); Audience Pulse counts no such
+message as a question. `backend/scripts/backfillRoutineStepReplies.sql` marks
+chat history by the same rule from the `chat.answer` audit trail
+(`tests/integration/chat/routine-step-reply-backfill.integration.test.ts`
+holds the two to the same answers).
 After commit the service publishes `conversation.turn_committed` so dashboard
 lists re-read the conversation, and the routine consent telemetry logs
 `routine_consent_withdrawn` and counts outcome `withdrawn`. The visitor's open

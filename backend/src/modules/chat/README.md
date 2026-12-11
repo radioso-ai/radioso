@@ -895,10 +895,13 @@ imports from `services/`.
   transaction marks the visitor messages `visitorMessageMarks`
   (`services/routines/visitorMessageMarks.ts`) names: those `sensitiveMessageMarks`
   (`services/routines/sensitiveTurnMarker.ts`) names, the earlier ones a step read a covered
-  value from included, and, when the turn continues a routine already running (the trace's
-  `routine_resume` stage), its visitor message as a routine step reply
-  (`routineStepReply` in `shared/domain/routineStepReply.ts`), which Audience Pulse leaves out
-  of its questions and drops the facet of. After a consent of the conversation was withdrawn while the turn
+  value from included, and, when a routine took the message as a field's value and the reply
+  answered nothing (`isRoutineStepReplyTurn`: an applied `routine_resume` or
+  `routine_slot_correction` stage, answer outcome `non_retrieval_response`, no assessed
+  coverage), its visitor message as a routine step reply (`routineStepReply` in
+  `shared/domain/routineStepReply.ts`), which Audience Pulse leaves out of its questions and
+  drops the facet of. `backend/scripts/backfillRoutineStepReplies.sql` applies the same rule
+  to the `chat.answer` audit trail. After a consent of the conversation was withdrawn while the turn
   ran, withholds the turn's visitor message and reply through the composition-bound
   withholding (`bindConsentMessageWithholding`). A replayed
   turn (Test Chat, eval) records them in its session's own store instead

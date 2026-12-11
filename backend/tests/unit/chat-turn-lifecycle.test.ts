@@ -1199,15 +1199,23 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
   });
 
   describe("a visitor message that answers the step of a routine already running (#2029)", () => {
-    const routineTurnTrace = (kind: "routine_activate" | "routine_resume"): ConversationTrace => ({
+    const routineStage = (kind: "routine_activate" | "routine_resume") =>
+      ({ id: "routine:booking", kind, status: "applied" as const, outputs: { routineId: "booking", completed: false } });
+    const routineTurnTrace = (...stages: ConversationTrace["stages"]): ConversationTrace => ({
       traceId: "conversation-turn-routine",
       startedAt: "2026-01-01T00:00:00.000Z",
-      stages: [
-        { id: "message", kind: "message", status: "applied" },
-        { id: "routine:booking", kind, status: "applied", outputs: { routineId: "booking", completed: false } },
-      ],
+      stages: [{ id: "message", kind: "message", status: "applied" }, ...stages],
     });
-    const completeWithTrace = async (trace: ConversationTrace) => {
+    /** The reply a routine step writes from its own instruction: no answer drawn from the workspace's content. */
+    const stepReply = (): ChatPresentedAnswer => ({
+      answer: "Which date suits you?",
+      skillName: "assistant.chat",
+      skillOutcome: "conversational",
+      skillStatus: "completed",
+      answerOutcome: "non_retrieval_response",
+      citations: [],
+    });
+    const completeWithTrace = async (trace: ConversationTrace, reply: ChatPresentedAnswer = stepReply()) => {
       const assistantTurnPersistence: AssistantTurnPersistencePort = {
         completeAssistantTurn: vi.fn(async (input) => ({ message: {
           id: input.assistantMessage.id!,
@@ -1230,7 +1238,7 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
       await lifecycle.completeAssistantTurn({
         workspaceId: "workspace_1",
         session: session(),
-        presentation: presentation(),
+        presentation: reply,
         requestReceivedAt: Date.now(),
         answerStartedAt: Date.now(),
         stream: false,
@@ -1240,13 +1248,39 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
     };
 
     it("marks the visitor message when the routine running before it took the message for its step", async () => {
-      const persisted = await completeWithTrace(routineTurnTrace("routine_resume"));
+      const persisted = await completeWithTrace(routineTurnTrace(routineStage("routine_resume")));
 
       expect(persisted.routineStepReplyMessageId).toBe("msg_1");
     });
 
+    it("marks a field the visitor corrects after the routine finished", async () => {
+      const persisted = await completeWithTrace(routineTurnTrace({
+        id: "routine_slot_correction:booking",
+        kind: "routine_slot_correction",
+        status: "applied",
+        outputs: { routineId: "booking", slotKey: "email" },
+      }));
+
+      expect(persisted.routineStepReplyMessageId).toBe("msg_1");
+    });
+
+    it("leaves a question the running routine answered from the workspace's content a question", async () => {
+      const persisted = await completeWithTrace(routineTurnTrace(routineStage("routine_resume")), presentation());
+
+      expect(persisted.routineStepReplyMessageId).toBeUndefined();
+    });
+
+    it("leaves a message whose answer the turn assessed for coverage a question", async () => {
+      const persisted = await completeWithTrace(routineTurnTrace(
+        { id: "answer_coverage_head", kind: "answer_coverage_head", status: "applied", outputs: { availability: "assessed" } },
+        routineStage("routine_resume"),
+      ));
+
+      expect(persisted.routineStepReplyMessageId).toBeUndefined();
+    });
+
     it("leaves the message that starts a routine a question", async () => {
-      const persisted = await completeWithTrace(routineTurnTrace("routine_activate"));
+      const persisted = await completeWithTrace(routineTurnTrace(routineStage("routine_activate")));
 
       expect(persisted.routineStepReplyMessageId).toBeUndefined();
     });

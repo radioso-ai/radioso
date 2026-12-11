@@ -147,6 +147,10 @@ function ShareCell({
 
 const Muted = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground">{children}</span>
 
+/** The answered rate, or a muted dash for a topic with no answer summary or none assessed. */
+const answeredRate = (answered: number | null, assessed: number | null): ReactNode =>
+  (answered === null || assessed === null ? null : formatRateOrCount(answered, assessed)) ?? <Muted>—</Muted>
+
 function ComparisonCell({ comparison }: { comparison: TopicComparison }) {
   if (comparison.kind === 'new') return <Badge variant="outline" className="rounded-full font-normal">New</Badge>
   if (comparison.kind === 'none') return <Muted>—</Muted>
@@ -204,7 +208,7 @@ function TopicTableRow({
           {isAboveSampleFloor(theme.memberCount) ? <TopicTrend title={theme.title} weeks={theme.weeklyPulse} /> : null}
         </td>
         <td className={NUMBER_CELL}>
-          {row.answeredCount === null || row.assessedCount === null ? <Muted>—</Muted> : formatRateOrCount(row.answeredCount, row.assessedCount)}
+          {answeredRate(row.answeredCount, row.assessedCount)}
         </td>
         <td className={NUMBER_CELL}>
           {row.noAnswerCount === 0 ? <Muted>—</Muted> : formatCount(row.noAnswerCount)}
@@ -242,7 +246,7 @@ function OtherRow({ other, largestQuestionCount }: { other: OtherTopicRow; large
       <td className={NUMBER_CELL}>{formatCount(other.questionCount)}</td>
       <td className={NUMBER_CELL}>—</td>
       <td />
-      <td className={NUMBER_CELL}>{formatRateOrCount(other.answeredCount, other.assessedCount)}</td>
+      <td className={NUMBER_CELL}>{formatRateOrCount(other.answeredCount, other.assessedCount) ?? '—'}</td>
       <td className={NUMBER_CELL}>{other.noAnswerCount === 0 ? '—' : formatCount(other.noAnswerCount)}</td>
     </tr>
   )

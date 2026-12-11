@@ -1,7 +1,7 @@
 ---
 title: "Enterprise usage limits"
 description: "How Enterprise Edition meters and caps indexed storage, monthly indexed content, and monthly answers or conversations per account, counts voice call minutes, and enforces the caps before work begins."
-last_updated: 2026-12-07
+last_updated: 2026-12-11
 ---
 
 # Enterprise usage limits
@@ -90,11 +90,11 @@ The account usage endpoint returns current usage and limits for each meter:
   "monthlyIndexedBytes": { "used": 8388608, "limit": 1073741824, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" },
   "monthlyAnswers": { "used": 42, "limit": 2000, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" },
   "storedDocuments": { "used": 17, "limit": null },
-  "monthlyVoice": { "seconds": 754, "platformSeconds": 0, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" }
+  "monthlyVoice": { "seconds": 754, "platformSeconds": 0, "balanceSeconds": 0, "periodStart": "2026-05-01", "resetAt": "2026-06-01T00:00:00.000Z" }
 }
 ```
 
-When a meter has no configured limit, `limit` is `null`. The `used` value is always reported. `monthlyVoice` counts the seconds of the account's voice calls this month, measured at each caller turn from the start of the call, and has no limit. `platformSeconds` is the part of it that ran on Radioso's own voice vendor account; a call on the workspace's own key leaves it alone. On an account whose profile meters conversations, the response also carries a `monthlyConversations` object — see [Conversation metering](#conversation-metering).
+When a meter has no configured limit, `limit` is `null`. The `used` value is always reported. `monthlyVoice` counts the seconds of the account's voice calls this month, measured at each caller turn from the start of the call, and has no limit. `platformSeconds` is the part of it that ran on Radioso's own voice vendor account; a call on the workspace's own key leaves it alone. `balanceSeconds` is the prepaid balance that calls on Radioso's own voice vendor account spend, in seconds. On an account whose profile meters conversations, the response also carries a `monthlyConversations` object — see [Conversation metering](#conversation-metering).
 
 ## Conversation metering
 
@@ -114,7 +114,7 @@ Every kind of work that reserves against the account counts toward the conversat
 | The widget greeting on open | 0 |
 | A minute of a voice call on the workspace's own vendor key | 0 |
 
-A voice call's answers count like any conversation's replies, and the vendor bills a call on the workspace's own key to the workspace, so its minutes read no weight at all: they show in `monthlyVoice` and spend nothing. `countsAs.voice_minute` prices a minute of a call on Radioso's own voice vendor account; `null` means a voice minute has no price, so Radioso refuses the turns of such a call.
+A voice call on the workspace's own key counts its answers like any conversation's replies, and the vendor bills its minutes to the workspace, so they read no weight at all: they show in `monthlyVoice` and spend nothing. A call on Radioso's own voice vendor account spends no conversations, its answers included: its seconds come off `balanceSeconds` instead.
 
 The account usage response breaks this down under `monthlyConversations`:
 
@@ -132,7 +132,7 @@ The account usage response breaks this down under `monthlyConversations`:
     "level": "ok",
     "periodStart": "2026-05-01",
     "resetAt": "2026-06-01T00:00:00.000Z",
-    "byKind": { "conversation": 40, "copilot": 2, "test_run": 0.5, "pulse_report": 0, "page_read": 0, "voice_minute": 0 }
+    "byKind": { "conversation": 40, "copilot": 2, "test_run": 0.5, "pulse_report": 0, "page_read": 0 }
   }
 }
 ```
@@ -186,7 +186,7 @@ An `accountId` that does not exist returns `404`.
 
 ## Plan card
 
-On a conversation-metered account, the dashboard's **Plan & usage** page (account menu → Plan & usage) shows a plan card above the meters. It reads `GET /api/v1/ee/billing/me` and `GET /api/v1/plans` alongside the account usage response above, and renders the plan name and price, a bar for `used / capacity`, and the `byKind` breakdown split into customer conversations, Ray, test runs, Pulse, and PDF pages read, plus voice calls on Radioso's account once those spend conversations. A **Voice minutes** card below it shows the month's call minutes, the month's total rounded up to a whole minute, in a month with calls.
+On a conversation-metered account, the dashboard's **Plan & usage** page (account menu → Plan & usage) shows a plan card above the meters. It reads `GET /api/v1/ee/billing/me` and `GET /api/v1/plans` alongside the account usage response above, and renders the plan name and price, a bar for `used / capacity`, and the `byKind` breakdown split into customer conversations, Ray, test runs, Pulse, and PDF pages read. A **Voice minutes** card below it shows the month's call minutes, the month's total rounded up to a whole minute, in a month with calls.
 
 The banner follows `level`:
 
@@ -231,7 +231,9 @@ curl -X PUT https://radioso.example.com/api/v1/ee/billing/auto-top-up \
   -d '{"enabled": true, "maxPacksPerMonth": 3}'
 ```
 
-This returns `409 auto_top_up_unavailable` when `available` is false, and `400` for a `maxPacksPerMonth` outside `1..maxPacksPerMonthLimit`. Turning it on clears a prior payment-failure disable.
+`pack` names the pack whose auto top-up the request sets: `conversations`, the default when the field is left out, or `voice_minutes`, whose setting `GET /api/v1/ee/billing/me` reports under `voiceMinutes.autoTopUp`. Each pack keeps its own switch and monthly cap.
+
+Turning auto top-up on returns `409 auto_top_up_unavailable` when that pack's `available` is false; turning it off always succeeds, so an account can stop a pack it can no longer buy. A `maxPacksPerMonth` outside `1..maxPacksPerMonthLimit` returns `400`. Turning it on clears a prior payment-failure disable.
 
 A sweep evaluates every enabled account about once a minute: the account's usage level, its monthly pack cap, and a one-hour cooldown after a failed charge, so a declining card is retried on a schedule rather than on every tick. At most one pack is ever in flight for an account at a time, and the sweep covers every enabled account in one pass rather than only the longest-waiting few.
 

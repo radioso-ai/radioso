@@ -536,6 +536,7 @@ Public surfaces and key files:
 - `frontend/components/dashboard/settings/voice-channel-card.tsx` (with `locale-lines-editor.tsx` and `frontend/lib/voice-settings-form.ts`) — the Voice card on the agent's Channels → API page, which saves the `voice` and `mechanicsReplies` blocks together, carrying `runtime` over as stored; its runtime section `voice-runtime-connection.tsx` (over `frontend/lib/api-agent-voice-connection.ts`) holds the **Voice channel** switch (saved at once through `PUT /api/v1/agents/:agentId/voice/channel`, which connects the ElevenLabs agent first when none is bound, and asks for the workspace's ElevenLabs key in place when the connect needs one), Reconnect and Disconnect of the ElevenLabs agent Radioso maintains (`/api/v1/agents/:agentId/voice/connection`), and hands the binding and `enabled` each answer carries to the form; the ElevenLabs key is the **Voice runtime keys** card in `providers-panel.tsx`
 - `frontend/lib/use-voice-session.ts` (a surface hands it its own `VoiceSessionCalls`: `publicVoiceSessionCalls` from `api-public-voice.ts` for the embed, Test Chat's start for Test Chat) with the pure `voice-session.ts` (call states, transcript lines), `voice-call.ts` (the vendor client, then the start, then the vendor's session and its microphone prompt, with `VOICE_CALL_BEHAVIOR.connectTimeoutMs`), `api-public-voice.ts` (the session start through the relay) and `voice-runtime.ts` (the vendor port; `voice-runtime-elevenlabs.ts` loads `@elevenlabs/client` when a call starts, or when Talk is offered on iOS) — the website embed's Talk button, shown when the embed config's `voice.available` (`VoiceSessionAvailabilityPort`) is true; `frontend/components/chat/voice-call-controls.tsx` draws it, and `frontend/app/voice-worklets/[name]/route.ts` serves the client's audio worklets from the app host. The operator's switch is `surfaceSettings.websiteEmbed.voiceCallsOffered`, edited by `frontend/components/dashboard/settings/website-voice-calls-setting.tsx`, which does the voice setup that is missing (the voice channel, the ElevenLabs agent, the key) when it turns on (readiness from `voiceCallReadiness` on `GET /api/v1/agents/:agentId`, hint text and its re-reads from `frontend/lib/voice-call-readiness.ts`, which the Voice card also uses to name the `publication` gap). A public chat session for an agent nobody published is refused with `agent_not_published`; `frontend/lib/public-chat-unavailable.ts` maps that code and `not_found` to what the public chat page and the embed frame say
 - `backend/src/modules/voiceChannel/services/voiceRuntimeConnectionService.ts`, `adapters/elevenlabs/runtimeProvisioner.ts`, `persistence/voiceRuntimeConnectionRepository.ts` and `persistence/voiceRuntimeConnectionLock.ts` (one change per agent at a time, a Postgres session advisory lock) — the ElevenLabs agent Radioso creates and maintains for an agent (`VoiceRuntimeProvisioner`; `agent_voice_runtime_connections`, migration `249_agent_voice_runtime_connections.sql`), mounted at `GET|POST|DELETE /api/v1/agents/:agentId/voice/connection` and `PUT /api/v1/agents/:agentId/voice/channel` (`switchChannel`: on connects first when no runtime is bound, off keeps the runtime) by `backend/src/app/http/routes/agentVoiceConnectionRoutes.ts`; composition (`createVoiceRuntimeConnectionComposition`, `keepVoiceRuntimesInStepWithAgents`) issues its `Voice calls` REST credential through the access grants, writes `voice.runtime` through `AgentService`, and follows the agent service's default-locale and before-delete hooks; `voiceRuntimeCompletionsAddress.ts` builds the vendor's completions address under `APP_BASE_URL`'s `/backend` proxy path, null when it is unset or not reachable from the public internet
+- `backend/src/shared/domain/voicePlatformPolicy.ts` and `voicePlatformOffer` in `backend/src/app/composition/voiceChannel.ts` — calls on Radioso's own voice vendor account: the `VoicePlatformPolicy` an application module registers (`registerVoicePlatformPolicy`; `NoopVoicePlatformPolicy` otherwise) says who may connect and start one, and `voicePlatformOffer` tells every module, through the registration context's `voicePlatform`, whether any runtime wired here runs one (none does). The call's own account is `voice_sessions.vendor_credential` (migration `290_voice_vendor_accounts.sql`), which the call meter takes at its first advance.
 - `backend/src/modules/voiceChannel/persistence/voiceSessionRepository.ts` (`voice_sessions`, migration `214_voice_sessions.sql`; the recording's region and vendor conversation id, migration `230_voice_session_recordings.sql`)
 - `backend/src/modules/voiceChannel/services/voiceRecordingService.ts`, `voiceRecordingErasureService.ts`, `voiceRecordingErasureJob.ts` and `adapters/elevenlabs/recordingSource.ts` — a call's recording, kept by the vendor: the embed's report (`POST /api/v1/public/chat/:token/voice/sessions/:sessionKey/vendor-conversation`, relayed by `frontend/app/api/public/chat/[token]/voice/sessions/[sessionKey]/vendor-conversation/route.ts`), `recording.available` on the history detail (`historyRoutes.ts`), playback at `GET /api/v1/conversations/:conversationId/recording` (`conversationRecordingRoutes.ts`), and deletion with the conversation, visitor, workspace or organization through `VendorHeldConversationDataEraser` in `shared/domain/conversationDataErasure.ts`: the deletion's transaction hands each recording and the sealed vendor key to the erasure backlog (`persistence/voiceRecordingErasureRepository.ts`, migration `245_voice_recording_erasures.sql`), and the `voice.recording_erasure` background job deletes them at the vendor, retrying each recording for about a day, with a `voice-recording-erasure-recovery` periodic task for erasures no job is working on (`persistence/voiceSessionEraser.ts` is the `voice-channel` eraser); what is left at the vendor is listed for the organization's owners and admins at `GET /api/v1/account/voice-recordings/left-at-vendor` (`accountVoiceRecordingRoutes.ts`); the Inbox's Listen is `frontend/components/dashboard/inbox/conversation-recording.tsx`
 - `backend/src/modules/voiceChannel/adapters/openaiCompletions/` — dialects as data, request schema, SSE presenter (the `language_detection` tool call of a switching turn), route (the switch's follow-up), `languageSwitches.ts` (the vendor's switch calls and results in the replayed history)
@@ -3563,7 +3564,8 @@ Primary paths:
 - relevant `backend/src/modules/*/composition.ts` files
 - `ee/packages/plan-catalog/` — the source of truth for Radioso Cloud plan numbers
   (prices, quotas, default plan, self-serve ceiling, usage-counting weights,
-  top-up, managed service, the managed-plan model set, the fastest scheduled
+  top-up, the voice-minute pack and the plans that sell it (`voiceMinutes`),
+  managed service, the managed-plan model set, the fastest scheduled
   website recrawl (`fastestRecrawlCadence`), whether prices include
   VAT). Entry point `src/index.ts` (`PLAN_CATALOG`, `findPlan`, `formatPrice`);
   data in `src/plans.json`, all of it public through `GET /api/v1/plans`. The
@@ -3602,8 +3604,27 @@ Primary paths:
   live-mode guard, output, apply), `stripeCatalogAdmin.ts` is its narrow port, and
   `stripeSdkCatalogAdmin.ts` adapts that port to the `stripe` SDK. The two SDK
   adapters are the only files that import `stripe`. The sync is a deploy-time
-  CLI with no HTTP route, so it sits outside the copilot coverage map. Focused
+  CLI with no HTTP route, so it sits outside the copilot coverage map.
+  Prepaid packs: `topUpPacks.ts` names the two (`conversations`,
+  `voice_minutes`) with each one's lookup key and grant, and
+  `topUpPackSales` answers which packs this stack sells (no voice-minute pack
+  where the host's `voicePlatform` is not offered) for checkout, auto top-up,
+  `/me`, Ray's `workspace_usage_limits` (`purchasable`), the voice platform
+  policy and `GET /api/v1/plans`; auto top-up (`autoTopUpRepository.ts`,
+  `autoTopUpDispatcher.ts`, a `pack` column on both tables) runs for each pack
+  the stack sells from the `ee-billing-auto-top-up` periodic task
+  (`billingSweep.ts`, one step failing leaves the rest to run), followed, where
+  voice minutes are sold, by `voiceRunOutNotifier.ts`, the once-per-run-out
+  email; `voiceMinuteTopUps.ts` is the same top-up set off by a call's debit,
+  and buys nothing where voice minutes are not sold. The voice
+  balance itself is `usageLimits/voiceBalance.ts`
+  (`ee_usage_limit_voice_balances`, `ee_usage_limit_voice_grants`), debited
+  by `usageLimits/voiceTime.ts` in the transaction that records a turn's
+  seconds. Focused
   tests: `planPricing.test.ts`, `billingWebhookHandler.test.ts`,
+  `billingWebhookVoiceMinutes.test.ts`, `topUpPacks.test.ts`, `billingSweep.test.ts`,
+  `voiceMinuteTopUps.test.ts`,
+  `voiceAutoTopUp.integration.test.ts`, `voiceRunOutNotifier.integration.test.ts`,
   `billingRoutes.test.ts`, `plansRoutes.test.ts`, `applicationModule.test.ts`,
   `stripeCatalogSync.test.ts`, `stripeCatalogSyncCommand.test.ts`,
   `billingCustomerRepository.integration.test.ts` (also exercises the

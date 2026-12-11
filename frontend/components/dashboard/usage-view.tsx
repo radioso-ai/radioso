@@ -14,6 +14,7 @@ import { getApiErrorMessage } from '@/lib/api-error'
 import { editionController } from '@/lib/edition-controller'
 import { formatBytes } from '@/lib/format-bytes'
 import { voiceMinutesUsed } from '@/lib/plan-card-usage'
+import { VoiceMinutesCard } from '@/components/dashboard/voice-minutes-card'
 
 const numberFormatter = new Intl.NumberFormat()
 
@@ -207,6 +208,7 @@ export function UsageView({ accountId }: { accountId: string }) {
                       : 'Call minutes this month.'}
                   />
                 ) : null}
+                {usage.monthlyVoice ? <VoiceMinutesCard balanceSeconds={usage.monthlyVoice.balanceSeconds} /> : null}
               </div>
 
               {usage?.profile ? (

@@ -22,6 +22,7 @@ import type { JobConsumerPort } from "../../shared/domain/jobConsumer.js";
 import type { OrganizationCreationGuard } from "../../shared/domain/organizationCreationGuard.js";
 import type { DocumentCapacityReadPort, UsageLimitPolicy } from "../../shared/domain/usageLimitPolicy.js";
 import type { ManagedModelPolicy } from "../../shared/domain/managedModelPolicy.js";
+import type { VoicePlatformPolicy } from "../../shared/domain/voicePlatformPolicy.js";
 import type { UsageEventRecorder } from "../../shared/domain/usageEventRecorder.js";
 import type { LlmProviderRegistry } from "../../shared/infra/llm/providerRegistry.js";
 import type { WebsiteEmbedIntegrationProvider } from "../../modules/settings/contracts/websiteEmbedIntegration.js";
@@ -96,6 +97,8 @@ type ApplicationUsageLimitPolicyRegistration =
   | ((context: {
       database: ApplicationDatabasePort;
       logger: AppLogger;
+      /** For what the policy sets off itself, such as a voice-minute top-up a call's charge asks for. */
+      audit: Pick<AuditService, "record">;
     }) => UsageLimitPolicy);
 
 type ApplicationDocumentCapacityReaderRegistration =
@@ -111,6 +114,13 @@ type ApplicationManagedModelPolicyRegistration =
       database: ApplicationDatabasePort;
       logger: AppLogger;
     }) => ManagedModelPolicy);
+
+type ApplicationVoicePlatformPolicyRegistration =
+  | VoicePlatformPolicy
+  | ((context: {
+      database: ApplicationDatabasePort;
+      logger: AppLogger;
+    }) => VoicePlatformPolicy);
 
 type ApplicationOrganizationCreationGuardRegistration =
   | OrganizationCreationGuard
@@ -390,6 +400,7 @@ interface ApplicationExtensionRegistry {
   usageLimitPolicyRegistration?: ApplicationUsageLimitPolicyRegistration;
   documentCapacityReaderRegistration?: ApplicationDocumentCapacityReaderRegistration;
   managedModelPolicyRegistration?: ApplicationManagedModelPolicyRegistration;
+  voicePlatformPolicyRegistration?: ApplicationVoicePlatformPolicyRegistration;
   organizationCreationGuardRegistration?: ApplicationOrganizationCreationGuardRegistration;
   usageEventRecorderRegistration?: ApplicationUsageEventRecorderRegistration;
   documentStorage?: DocumentStorageAdapter;
@@ -429,7 +440,21 @@ interface ApplicationExtensionRegistry {
   periodicTaskRegistrations: ApplicationPeriodicTaskRegistration[];
 }
 
+/**
+ * Whether this stack runs voice calls on Radioso's own vendor account, the calls prepaid voice
+ * minutes pay for. Composition decides it from the voice runtimes it wires; a module that sells or
+ * advertises those minutes reads it here and sells none where it is false.
+ */
+export interface VoicePlatformOffer {
+  readonly offered: boolean;
+}
+
+/** What a coordinator given no voice runtimes tells its modules: no call runs on Radioso's account. */
+const NO_VOICE_PLATFORM: VoicePlatformOffer = { offered: false };
+
 export interface ApplicationModuleRegistrationContext {
+  /** Whether this stack runs voice calls on Radioso's own vendor account. */
+  readonly voicePlatform: VoicePlatformOffer;
   registerConnector(plugin: ConnectorPlugin): void;
   registerTelemetrySink(sink: TelemetrySink): void;
   registerProductAnalyticsSink(sink: ProductAnalyticsSink): void;
@@ -442,6 +467,8 @@ export interface ApplicationModuleRegistrationContext {
   /** Document capacity is a read only the documents reviewed-operation service consumes; kept off {@link UsageLimitPolicy} so its reservation fakes never need to stub it. */
   registerDocumentCapacityReader(reader: ApplicationDocumentCapacityReaderRegistration): void;
   registerManagedModelPolicy(policy: ApplicationManagedModelPolicyRegistration): void;
+  /** Which workspaces may run voice calls on Radioso's own vendor account; unregistered, none may. */
+  registerVoicePlatformPolicy(policy: ApplicationVoicePlatformPolicyRegistration): void;
   registerOrganizationCreationGuard(guard: ApplicationOrganizationCreationGuardRegistration): void;
   registerUsageEventRecorder(recorder: ApplicationUsageEventRecorderRegistration): void;
   registerDocumentStorage(storage: DocumentStorageAdapter): void;
@@ -515,7 +542,11 @@ export const createApplicationExtensionRegistry = (): ApplicationExtensionRegist
   periodicTaskRegistrations: [],
 });
 
-const createRegistrationContext = (registry: ApplicationExtensionRegistry): ApplicationModuleRegistrationContext => ({
+const createRegistrationContext = (
+  registry: ApplicationExtensionRegistry,
+  voicePlatform: VoicePlatformOffer,
+): ApplicationModuleRegistrationContext => ({
+  voicePlatform,
   registerConnector(plugin) {
     registry.connectors.push(plugin);
   },
@@ -548,6 +579,9 @@ const createRegistrationContext = (registry: ApplicationExtensionRegistry): Appl
   },
   registerManagedModelPolicy(policy) {
     registry.managedModelPolicyRegistration = policy;
+  },
+  registerVoicePlatformPolicy(policy) {
+    registry.voicePlatformPolicyRegistration = policy;
   },
   registerOrganizationCreationGuard(guard) {
     registry.organizationCreationGuardRegistration = guard;
@@ -647,13 +681,17 @@ export class ApplicationModuleCoordinator {
   private readonly modules = new Map<string, ApplicationModule>();
   private readonly logger: Pick<AppLogger, "error">;
   private readonly registry: ApplicationExtensionRegistry;
+  private readonly voicePlatform: VoicePlatformOffer;
 
   constructor(options: {
     logger: Pick<AppLogger, "error">;
     registry: ApplicationExtensionRegistry;
+    /** What the stack's voice runtimes offer its modules; the application's composition always says. */
+    voicePlatform?: VoicePlatformOffer;
   }) {
     this.logger = options.logger;
     this.registry = options.registry;
+    this.voicePlatform = options.voicePlatform ?? NO_VOICE_PLATFORM;
   }
 
   get registeredModules(): ApplicationModule[] {
@@ -661,7 +699,7 @@ export class ApplicationModuleCoordinator {
   }
 
   apply(modules: ApplicationModule[]): void {
-    const context = createRegistrationContext(this.registry);
+    const context = createRegistrationContext(this.registry, this.voicePlatform);
 
     for (const module of modules) {
       if (this.modules.has(module.id)) {

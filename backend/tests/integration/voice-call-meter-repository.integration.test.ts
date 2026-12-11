@@ -116,6 +116,25 @@ describeIntegration("VoiceCallMeterRepository (Postgres)", () => {
     await expect(advance(session, later(at, 5_000))).resolves.toEqual({ seconds: 5, vendorCredential: "platform" });
   });
 
+  it("meters a call on the vendor account its session records, over the one a new meter would take", async () => {
+    const session = call();
+    await sessions.register({
+      session,
+      visitor: { publicSessionId: randomUUID(), visitorKey: null },
+      expiresAt: new Date(Date.now() + 60_000),
+      vendorAgent: { agentId: "vendor-agent", region: "us" },
+    });
+    // A session whose call Radioso pays the vendor for records Radioso's account.
+    await database.query(
+      "UPDATE voice_sessions SET vendor_credential = 'platform' WHERE agent_id = $1 AND session_key = $2",
+      [agentId, session.sessionKey],
+    );
+    const at = new Date();
+
+    await expect(advance(session, at)).resolves.toMatchObject({ vendorCredential: "platform" });
+    await expect(advance(session, later(at, 5_000))).resolves.toEqual({ seconds: 5, vendorCredential: "platform" });
+  });
+
   describe("retention and erasure", () => {
     const eraser = new VoiceSessionEraser(database.kysely);
     const minutes = (count: number): number => count * 60_000;

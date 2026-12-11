@@ -679,7 +679,7 @@ describe("voice turn policy when the account may not spend the turn", () => {
   });
 
   it("speaks the fallback line after a bridge line the caller already heard", async () => {
-    const refusal = usageRefusal("monthly_voice_minutes");
+    const refusal = usageRefusal("voice_minutes");
 
     const seen = await run(failingReply([{ atMs: 0, event: phase("searching") }], 200, refusal), policy());
 

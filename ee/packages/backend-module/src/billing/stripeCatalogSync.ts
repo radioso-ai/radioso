@@ -24,6 +24,7 @@ import { STRIPE_WEBHOOK_EVENT_TYPES, type StripeHandledWebhookEventType } from "
 const SAAS_TAX_CODE = "txcd_10103001";
 
 const TOP_UP_PRODUCT_ID = "radioso_topup";
+const VOICE_MINUTES_PRODUCT_ID = "radioso_voice_minutes";
 
 const planProductId = (planId: string): string => `radioso_plan_${planId}`;
 
@@ -116,6 +117,14 @@ export const desiredStripeCatalog = (
     metadata: {},
   });
   prices.push(price(catalog.topUp.stripeLookupKey, TOP_UP_PRODUCT_ID, catalog.topUp.priceCents, null));
+
+  products.push({
+    id: VOICE_MINUTES_PRODUCT_ID,
+    name: `Radioso voice minutes (${catalog.voiceMinutes.packMinutes} minutes)`,
+    taxCode: SAAS_TAX_CODE,
+    metadata: {},
+  });
+  prices.push(price(catalog.voiceMinutes.stripeLookupKey, VOICE_MINUTES_PRODUCT_ID, catalog.voiceMinutes.packPriceCents, null));
 
   return {
     metadataKey: options.metadataKey,

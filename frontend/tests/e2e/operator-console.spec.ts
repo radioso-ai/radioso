@@ -130,7 +130,7 @@ const usage = (profile: TierProfile = starterProfile) => ({
       used: 62,
       limit: profile.monthlyConversationLimit,
       credits: 0,
-      byKind: { conversation: 60, copilot: 2, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 },
+      byKind: { conversation: 60, copilot: 2, test_run: 0, pulse_report: 0, page_read: 0 },
     },
   storedDocuments: { used: 3, limit: profile.storedDocumentLimit },
   storedIndexedBytes: { used: 1024 * 1024, limit: profile.storedIndexedByteLimit },

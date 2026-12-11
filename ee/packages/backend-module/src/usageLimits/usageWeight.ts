@@ -27,16 +27,7 @@ type SurfaceWeight = {
 };
 
 /** `PLAN_CATALOG.countsAs[kind]` conversation-equivalents, as integer tenths. */
-export const tenthsFor = (kind: Exclude<UsageKind, "voice_minute">): number => PLAN_CATALOG.countsAs[kind] * TENTHS_PER_CONVERSATION;
-
-/**
- * What a minute of a call Radioso pays the vendor for costs, in tenths of a conversation
- * (`PLAN_CATALOG.countsAs.voice_minute`); null while it has no price.
- */
-export const voiceMinuteTenths = (): number | null => {
-  const weight = PLAN_CATALOG.countsAs.voice_minute;
-  return weight === null ? null : weight * TENTHS_PER_CONVERSATION;
-};
+export const tenthsFor = (kind: UsageKind): number => PLAN_CATALOG.countsAs[kind] * TENTHS_PER_CONVERSATION;
 
 /**
  * The public counting table on radioso.ai/pricing, keyed on the `usage` kind every
@@ -52,8 +43,8 @@ export const usageWeight = (usage: AnswerUsageKind): SurfaceWeight | null => {
     // has not had a conversation.
     case "greeting":
       return null;
-    // A turn of a call Radioso pays the vendor for: the call's minutes are its price
-    // (`recordVoiceTime`), so its answer adds nothing.
+    // A turn of a call on Radioso's vendor account: the account's prepaid voice minutes pay for
+    // the call (`recordVoiceTime`), so its answer spends no conversation units.
     case "voice_call_turn":
       return null;
     case "copilot_turn":

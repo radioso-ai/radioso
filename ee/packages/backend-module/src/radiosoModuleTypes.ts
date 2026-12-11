@@ -16,7 +16,18 @@ import type {
 
 export type { SkillDefinition, SkillDisplayMetadata, SkillTurnStatus };
 
+/**
+ * Mirrors OSS's `VoicePlatformOffer` (`backend/src/app/composition/applicationModule.ts`): whether
+ * the host's stack runs voice calls on Radioso's own vendor account, the calls prepaid voice minutes
+ * pay for. The host's composition decides it from the voice runtimes it wires.
+ */
+export interface VoicePlatformOffer {
+  readonly offered: boolean;
+}
+
 export interface ApplicationModuleRegistrationContext {
+  /** Whether the host's stack runs voice calls on Radioso's own vendor account. */
+  readonly voicePlatform: VoicePlatformOffer;
   registerProductAnalyticsSink?(sink: ProductAnalyticsSink): void;
   registerErrorSink?(sink: ErrorSink): void;
   registerDatabaseMigrator(migrator: ApplicationDatabaseMigrator): void;
@@ -24,6 +35,7 @@ export interface ApplicationModuleRegistrationContext {
   registerUsageLimitPolicy(policy: ApplicationUsageLimitPolicyRegistration): void;
   registerDocumentCapacityReader?(reader: ApplicationDocumentCapacityReaderRegistration): void;
   registerManagedModelPolicy?(policy: ApplicationManagedModelPolicyRegistration): void;
+  registerVoicePlatformPolicy?(policy: ApplicationVoicePlatformPolicyRegistration): void;
   registerOrganizationCreationGuard?(guard: ApplicationOrganizationCreationGuardRegistration): void;
   registerUsageEventRecorder?(recorder: ApplicationUsageEventRecorderRegistration): void;
   registerAccountCreatedHandler(handler: ApplicationAccountCreatedHandler): void;
@@ -504,8 +516,11 @@ export type ApplicationUsageLimitPolicyRegistration =
   | ((context: {
       database: UsageLimitDatabasePort;
       logger: {
+        warn(entry: unknown, message?: string): void;
         error(entry: unknown, message?: string): void;
       };
+      /** For what the policy sets off itself, such as the voice-minute top-up a call's debit asks for. */
+      audit: PeriodicTaskContext["audit"];
     }) => UsageLimitPolicy);
 
 export type ApplicationDocumentCapacityReaderRegistration =
@@ -544,6 +559,24 @@ export type ApplicationManagedModelPolicyRegistration =
         error(entry: unknown, message?: string): void;
       };
     }) => ManagedModelPolicy);
+
+/**
+ * Mirrors OSS's `VoicePlatformPolicy` (`backend/src/shared/domain/voicePlatformPolicy.ts`): which
+ * workspaces may connect agents to, and start calls on, Radioso's own voice vendor account.
+ */
+export interface VoicePlatformPolicy {
+  mayUsePlatformVoice(input: { workspaceId: string }): Promise<boolean>;
+  mayStartPlatformCall(input: { workspaceId: string }): Promise<boolean>;
+}
+
+export type ApplicationVoicePlatformPolicyRegistration =
+  | VoicePlatformPolicy
+  | ((context: {
+      database: UsageLimitDatabasePort;
+      logger: {
+        error(entry: unknown, message?: string): void;
+      };
+    }) => VoicePlatformPolicy);
 
 export type ApplicationOrganizationCreationGuardRegistration =
   | OrganizationCreationGuard

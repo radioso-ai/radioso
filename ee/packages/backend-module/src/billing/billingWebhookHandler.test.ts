@@ -112,9 +112,12 @@ const createDeps = (overrides: Partial<BillingWebhookHandlerDeps> = {}): {
 
   const deps: BillingWebhookHandlerDeps = {
     repository,
-    usage: { assignProfile, addCredits },
+    usage: { assignProfile, addCredits, addVoiceSeconds: vi.fn(async () => ({ balanceSeconds: 0, applied: true })) },
     gateway: { getProduct, voidInvoice },
-    autoTopUps: { findById: findAutoTopUpById, markPaid, markFailed, disable: disableAutoTopUp },
+    autoTopUps: {
+      conversations: { findById: findAutoTopUpById, markPaid, markFailed, disable: disableAutoTopUp },
+      voice_minutes: { findById: vi.fn(async () => null), markPaid: vi.fn(), markFailed: vi.fn(async () => false), disable: vi.fn() },
+    },
     noticeMail: { send: noticeMailSend },
     accountAdministrators: { list: accountAdministratorsList },
     audit: { record: auditRecord },
@@ -646,7 +649,11 @@ describe("handleBillingWebhookEvent", () => {
       // this is a brand-new event id, so `applyIdempotently`'s claim alone would not catch it.
       const alreadySettledAddCredits = vi.fn(async () => ({ credits: 300, applied: false }));
       const { deps, repository, markPaid, auditRecord } = createDeps({
-        usage: { assignProfile: vi.fn(async () => undefined), addCredits: alreadySettledAddCredits },
+        usage: {
+          assignProfile: vi.fn(async () => undefined),
+          addCredits: alreadySettledAddCredits,
+          addVoiceSeconds: vi.fn(async () => ({ balanceSeconds: 0, applied: false })),
+        },
       });
       repository.rows.set(accountId, {
         accountId,

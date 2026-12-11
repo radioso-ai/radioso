@@ -7,6 +7,7 @@ import {
   type ConversationQualityCase,
 } from "./caseSchema.js";
 import type { CaseReport } from "./report.js";
+import { EvalProviderQuotaExhaustedError, finishedSoFar } from "./providerQuotaExhausted.js";
 import { observeCase, type ConversationQualityRunnerPort } from "./runnerPort.js";
 import { scoreObservedOutput, type SuiteAssertionVerdict } from "./scoring.js";
 
@@ -150,7 +151,9 @@ export const runConversationQualitySuiteSampled = async (
     const sampleScores: SampleScore[] = [];
     const firstSpeechSamples: number[] = [];
     for (let index = 0; index < samples; index += 1) {
-      const output = await observeCase(runner, evalCase);
+      const output = await observeCase(runner, evalCase).catch((error: unknown) => {
+        throw error instanceof EvalProviderQuotaExhaustedError ? error.withPartial(finishedSoFar(reports)) : error;
+      });
       if (typeof output.voiceTurn?.firstSpeechMs === "number") {
         firstSpeechSamples.push(output.voiceTurn.firstSpeechMs);
       }

@@ -101,6 +101,9 @@ import {
   TOOL_CARD_EVAL_WORKSPACE_NAME,
 } from "./evalRunnerSupport.js";
 import { seedRoutineCardAgent, seedToolCardAgent, toolCardStubModule } from "./evalToolCards.js";
+import { failedIngestError, failedJobCodeReader } from "../tests/support/documentIngestQuota.js";
+import { formatFinishedBeforeStop, runPartsKeepingFinished } from "./evalPartsRun.js";
+import { evalInfrastructureFailureOf, reportEvalInfrastructureFailure } from "../tests/support/evalInfrastructureFailure.js";
 
 const BASELINE_PATH = fileURLToPath(
   new URL("../tests/fixtures/conversation-quality/baseline.json", import.meta.url),
@@ -497,7 +500,11 @@ const waitForDocumentsReady = async (
       if (document.status === "ready") {
         pending.delete(documentId);
       } else if (document.status === "failed") {
-        throw new Error(`Document ${documentId} failed processing: ${document.failureReason ?? "unknown"}`);
+        throw await failedIngestError(
+          failedJobCodeReader(deps.connectorDb.kysely, workspaceId),
+          documentId,
+          `Document ${documentId} failed processing: ${document.failureReason ?? "unknown"}`,
+        );
       }
     }
     if (pending.size === 0) {
@@ -775,35 +782,36 @@ const runSeededSuite = async (deps: Deps, flags: Flags, run: SeededSuiteRun): Pr
     console.log(`Sampling each case ${flags.samples}× (pass threshold ${flags.passThreshold})…`);
   }
   const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements, pdfFigures, specificCases } = partitionCasesByCorpus(run.cases);
-  const parts: SuiteResult[] = [];
+  const partRuns: (() => Promise<SuiteResult>)[] = [];
+  const judge = suiteJudge?.judge;
   if (shared.length > 0) {
-    parts.push(await runSharedCases(deps, flags, { ...run, cases: shared }, suiteJudge?.judge));
+    partRuns.push(() => runSharedCases(deps, flags, { ...run, cases: shared }, judge));
   }
   if (replyBlocks.length > 0) {
-    parts.push(await runReplyBlockCases(deps, flags, replyBlocks, suiteJudge?.judge));
+    partRuns.push(() => runReplyBlockCases(deps, flags, replyBlocks, judge));
   }
   if (toolCards.length > 0) {
-    parts.push(await runToolCardCases(deps, flags, toolCards, suiteJudge?.judge));
+    partRuns.push(() => runToolCardCases(deps, flags, toolCards, judge));
   }
   if (routineCards.length > 0) {
-    parts.push(await runRoutineCardCases(deps, flags, routineCards, suiteJudge?.judge));
+    partRuns.push(() => runRoutineCardCases(deps, flags, routineCards, judge));
   }
   if (sectionedPages.length > 0) {
-    parts.push(await runOwnCorpusCases(deps, flags, sectionedPages, suiteJudge?.judge, {
+    partRuns.push(() => runOwnCorpusCases(deps, flags, sectionedPages, judge, {
       workspaceName: SECTIONED_PAGE_EVAL_WORKSPACE_NAME,
       documents: sectionedPageDocuments,
       label: "sectioned pages",
     }));
   }
   if (refinements.length > 0) {
-    parts.push(await runOwnCorpusCases(deps, flags, refinements, suiteJudge?.judge, {
+    partRuns.push(() => runOwnCorpusCases(deps, flags, refinements, judge, {
       workspaceName: REFINEMENT_EVAL_WORKSPACE_NAME,
       documents: refinementDocuments,
       label: "narrowing follow-up pages",
     }));
   }
   if (pdfFigures.length > 0) {
-    parts.push(await runOwnCorpusCases(deps, flags, pdfFigures, suiteJudge?.judge, {
+    partRuns.push(() => runOwnCorpusCases(deps, flags, pdfFigures, judge, {
       workspaceName: PDF_FIGURE_EVAL_WORKSPACE_NAME,
       documents: [],
       files: pdfFigureDocuments,
@@ -811,11 +819,24 @@ const runSeededSuite = async (deps: Deps, flags: Flags, run: SeededSuiteRun): Pr
     }));
   }
   if (specificCases.length > 0) {
-    parts.push(await runOwnCorpusCases(deps, flags, specificCases, suiteJudge?.judge, {
+    partRuns.push(() => runOwnCorpusCases(deps, flags, specificCases, judge, {
       workspaceName: SPECIFIC_CASE_EVAL_WORKSPACE_NAME,
       documents: specificCaseDocuments,
       label: "specific-case pages",
     }));
+  }
+  const { finished: parts, interrupted } = await runPartsKeepingFinished(partRuns);
+  if (interrupted) {
+    // A crash in a later part must not discard the earlier parts, and a provider out of credit is
+    // the environment's failure: neither is compared with the baseline.
+    for (const line of formatFinishedBeforeStop(parts, interrupted)) {
+      console.error(line);
+    }
+    if (!interrupted.infrastructure) {
+      throw interrupted.error;
+    }
+    process.exitCode = reportEvalInfrastructureFailure(interrupted.infrastructure, (line) => console.error(line));
+    return;
   }
   const reports = parts.flatMap((part) => part.reports);
   const outcomes = parts.flatMap((part) => part.outcomes);
@@ -921,6 +942,10 @@ const main = async (): Promise<void> => {
 const invokedDirectly = process.argv[1] === fileURLToPath(import.meta.url);
 if (invokedDirectly) {
   main().catch((error) => {
+    const infrastructure = evalInfrastructureFailureOf(error);
+    if (infrastructure) {
+      process.exit(reportEvalInfrastructureFailure(infrastructure, (line) => console.error(line)));
+    }
     console.error(error);
     process.exit(1);
   });

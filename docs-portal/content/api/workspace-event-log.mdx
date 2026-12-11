@@ -116,7 +116,7 @@ A document event's `data` names the document revision it is about:
 | Type | Recorded when | What `data` adds |
 |---|---|---|
 | `document.processed` | A document revision finishes processing and is ready for retrieval. Each revision records it once, however many times its processing was retried. | Nothing beyond the document. |
-| `document.failed` | Processing a document revision fails and the document shows as failed: on an error a retry cannot fix, or after its last retry. Each failed attempt records one. | `failureCode`: the error code, such as `provider_misconfigured`, or `null` when the failure carried none. The failure message stays on the document, as its `failureReason`. |
+| `document.failed` | Processing a document revision fails and the document shows as failed: on an error a retry cannot fix, or after its last retry. Each failed attempt records one. | `failureCode`: the error code, such as `provider_misconfigured` or `provider_quota_exhausted` (the model provider's account is out of credit), or `null` when the failure carried none. The failure message stays on the document, as its `failureReason`. |
 
 A failed revision can still succeed. When a workspace fixes the provider credential that failed it, Radioso queues the document again at the same revision: you get `document.failed` and then `document.processed` with the same `documentId` and `revision`, or a second `document.failed` if it fails again. Treat the latest event for a revision as its state.
 

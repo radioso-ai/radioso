@@ -12,7 +12,9 @@
  *   pnpm run evals:classification:update-baseline          # re-record the baseline at the nightly's three samples
  *
  * A case passes when every attribute it scores holds an accepted answer; accuracy is the share of
- * cases and of scored attributes that do. The run exits non-zero when a case the committed baseline
+ * cases and of scored attributes that do. A provider that is out of credit ends the run at once with
+ * an infrastructure verdict (exit code 75, no baseline comparison) instead of grading cases as
+ * regressions. The run exits non-zero when a case the committed baseline
  * (`tests/fixtures/context-classification/baseline.json`) records as passing no longer does, using
  * the conversation-quality suite's baseline rules. The deterministic half runs in unit CI
  * (`tests/unit/eval-suite/context-classification-cases.test.ts`).
@@ -34,10 +36,11 @@ import {
   hasBaselineGateFailures,
   isBaselineInitialized,
   parseBaselineFile,
-  type CaseOutcome,
 } from "../src/modules/eval/suite/index.js";
 import { createLogger } from "../src/shared/observability/logger.js";
 import { classificationEvalCases } from "../tests/fixtures/context-classification/cases.js";
+import { runClassificationCases } from "../tests/support/classificationEvalRun.js";
+import { reportEvalInfrastructureFailure } from "../tests/support/evalInfrastructureFailure.js";
 import {
   classificationEvalService,
   classifyEvalCase,
@@ -79,36 +82,26 @@ const main = async (): Promise<void> => {
   const usage: ClassificationEvalTokenUsage = { calls: 0, inputTokens: 0, outputTokens: 0 };
   const classifier = classificationEvalService(meteredInference(pipeline, usage));
 
-  const outcomes: CaseOutcome[] = [];
-  let fieldsScored = 0;
-  let fieldsCorrect = 0;
-  for (const evalCase of selected) {
-    let passes = 0;
-    let errored = false;
-    for (let sample = 0; sample < samples; sample += 1) {
-      try {
-        const before = { ...usage };
-        const score = scoreEvalCase(evalCase, await classifyEvalCase(classifier, evalCase));
-        const tokens = `${usage.inputTokens - before.inputTokens} in / ${usage.outputTokens - before.outputTokens} out`;
-        passes += score.passed ? 1 : 0;
-        fieldsScored += score.fields.length;
-        fieldsCorrect += score.fields.filter((field) => field.correct).length;
-        const misses = score.fields.filter((field) => !field.correct)
-          .map((field) => `${field.name}: expected ${JSON.stringify(field.expected)}, got ${JSON.stringify(field.observed)}`);
-        process.stderr.write(`${score.passed ? "PASS" : "FAIL"} ${evalCase.id} [${evalCase.language}${evalCase.tags.length ? ` ${evalCase.tags.join(",")}` : ""}] (${tokens} tokens)${misses.length ? ` — ${misses.join("; ")}` : ""}\n`);
-      } catch (error) {
-        errored = true;
-        process.stderr.write(`ERROR ${evalCase.id}: ${error instanceof Error ? error.name : "error"}\n`);
-      }
-    }
-    const passRate = passes / samples;
-    outcomes.push({
-      caseId: evalCase.id,
-      name: evalCase.id,
-      status: errored && passes === 0 ? "error" : passRate >= PASS_THRESHOLD ? "pass" : "fail",
-      passRate,
-      samples,
-    });
+  const run = await runClassificationCases({
+    cases: selected,
+    samples,
+    passThreshold: PASS_THRESHOLD,
+    write: (line) => process.stderr.write(`${line}\n`),
+    sample: async (evalCase) => {
+      const before = { ...usage };
+      const score = scoreEvalCase(evalCase, await classifyEvalCase(classifier, evalCase));
+      return { ...score, tokens: `${usage.inputTokens - before.inputTokens} in / ${usage.outputTokens - before.outputTokens} out` };
+    },
+  });
+  const { outcomes, fieldsScored, fieldsCorrect } = run;
+  if (run.infrastructure) {
+    // Nothing here says how the classifier behaves, so neither recording nor the baseline gate applies.
+    process.exitCode = reportEvalInfrastructureFailure(
+      run.infrastructure,
+      (line) => process.stderr.write(`${line}\n`),
+      `${outcomes.length} case(s) finished, ${run.notRun} not run; no baseline comparison made`,
+    );
+    return;
   }
 
   const casesPassed = outcomes.filter((outcome) => outcome.status === "pass").length;

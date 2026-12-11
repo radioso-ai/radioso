@@ -1,3 +1,4 @@
+import OpenAI from "openai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DocumentProcessingWorker } from "../../src/modules/documents/services/documentProcessingWorker.js";
@@ -51,6 +52,49 @@ describe("DocumentProcessingWorker tick error reporting", () => {
         severity: "error",
       }),
     );
+  });
+
+  it("records a typed code on a document that failed because the provider's quota ran out", async () => {
+    const job: DocumentProcessingJobRecord = {
+      id: "33cc6be4-1a3a-4b43-9714-e87e9f9a60ab",
+      documentId: "77d89bb2-b69a-43b0-b226-62f40d160321",
+      workspaceId: "e93ea86d-28ec-4d2f-aa9a-5e633a22c6df",
+      documentRevision: 2,
+      kind: "vectorize",
+      status: "processing",
+      attemptCount: 1000,
+      lastError: null,
+      availableAt: new Date("2026-07-02T00:00:00.000Z"),
+      claimedAt: new Date("2026-07-02T00:00:00.000Z"),
+      completedAt: null,
+      createdAt: new Date("2026-07-02T00:00:00.000Z"),
+      updatedAt: new Date("2026-07-02T00:00:00.000Z"),
+      options: {},
+    };
+    const jobRepository = {
+      listProcessingJobs: vi.fn().mockResolvedValue([]),
+      backfillMissingQueuedJobs: vi.fn().mockResolvedValue(0),
+      getQueueSnapshot: vi.fn().mockResolvedValue(queueSnapshot),
+      claimNext: vi.fn().mockResolvedValue(job),
+      markFailedIfDocumentMatches: vi.fn().mockResolvedValue(true),
+      reschedule: vi.fn().mockResolvedValue(undefined),
+    };
+    const quotaError = new OpenAI.RateLimitError(429, { code: "insufficient_quota" }, "You exceeded your current quota", new Headers());
+    const processingService = { process: vi.fn().mockRejectedValue(quotaError) };
+    const worker = new DocumentProcessingWorker(
+      { findByIdAndWorkspaceId: vi.fn().mockResolvedValue(null) } as never,
+      jobRepository as never,
+      processingService as never,
+      { record: vi.fn().mockResolvedValue(undefined) } as never,
+      { info: vi.fn(), error: vi.fn(), warn: vi.fn() } as never,
+    );
+
+    await worker.runOnce();
+
+    expect(jobRepository.markFailedIfDocumentMatches).toHaveBeenCalledWith(expect.objectContaining({
+      errorCode: "provider_quota_exhausted",
+      event: expect.objectContaining({ detail: { failureCode: "provider_quota_exhausted" } }),
+    }));
   });
 
   it("marks a job completed when enrichment fails open inside document processing", async () => {

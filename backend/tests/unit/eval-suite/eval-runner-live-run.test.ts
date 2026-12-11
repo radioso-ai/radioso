@@ -140,7 +140,7 @@ describe("live runner scope", () => {
     const scripts = (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> }).scripts;
     const workflowRun = readFileSync(new URL("../../../../.github/workflows/conversation-quality-evals.yml", import.meta.url), "utf8")
       .split("\n")
-      .find((line) => line.includes("run:") && line.includes("scripts/runEvals.ts"));
+      .find((line) => line.includes("scripts/runEvals.ts"));
     const judgeTagsIn = (command: string) => [...command.matchAll(/--judge-tag (\S+)/gu)].map((match) => match[1]);
 
     for (const command of [scripts.evals, scripts["evals:ci"], scripts["evals:update-baseline"], workflowRun]) {

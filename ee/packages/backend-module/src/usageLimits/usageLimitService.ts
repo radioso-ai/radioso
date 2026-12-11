@@ -17,6 +17,7 @@ import type {
   VoiceTimeRecordInput,
 } from "../radiosoModuleTypes.js";
 import { conversationUsageLevel, graceLimitTenths, TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
+import { clampCreditBalance } from "./creditLedger.js";
 import { UsageLimitAccountNotFoundError, UsageLimitExceededError } from "./errors.js";
 import { currentPeriodStart, nextPeriodStart } from "./period.js";
 import { claimGraceExhaustedSafely, claimLevelsCrossed, clearAlertClaims } from "./alerts/alertClaims.js";
@@ -33,7 +34,6 @@ import { readVoiceSeconds, recordOwnKeyVoiceSeconds, recordPlatformVoiceSeconds 
 export { TENTHS_PER_CONVERSATION };
 export type { AccountUsageSummary, UsageLimitProfile };
 
-const CREDIT_GRANT_LIFETIME_MONTHS = 12;
 type PlanLimitLookup = { accountId?: string | null; workspaceId: string };
 /** The account a unit charge spends from, and when. */
 type UnitAccount = { accountId: string; profile: UsageLimitProfile | null; periodStart: string; now: Date };
@@ -49,46 +49,6 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     private readonly now: () => Date = () => new Date(),
   ) {
     this.db = createEeKysely(this.database.pool);
-  }
-
-  /**
-   * Reconcile the aggregate counter with grants that have not reached their exact
-   * 12-month boundary. Consumption is oldest-first, so any balance above the sum
-   * of unexpired grants belongs to expired grants and can be dropped. A negative
-   * balance is grace debt, not credit, and must survive unchanged for the next
-   * grant to repay.
-   */
-  private async clampCreditBalance(trx: EeDb, accountId: string, now: Date): Promise<number> {
-    await trx
-      .insertInto("ee_usage_limit_credits")
-      .values({ account_id: accountId, balance_tenths: 0 })
-      .onConflict((oc) => oc.column("account_id").doNothing())
-      .execute();
-
-    const credits = await trx
-      .selectFrom("ee_usage_limit_credits")
-      .select("balance_tenths")
-      .where("account_id", "=", accountId)
-      .forUpdate()
-      .executeTakeFirstOrThrow();
-    const grants = await trx
-      .selectFrom("ee_usage_limit_credit_grants")
-      .select(sql<number>`coalesce(sum(conversations), 0)`.as("valid_conversations"))
-      .where("account_id", "=", accountId)
-      .where(sql<boolean>`created_at + ${CREDIT_GRANT_LIFETIME_MONTHS} * interval '1 month' > ${now}`)
-      .executeTakeFirstOrThrow();
-    const validGrantTenths = Number(grants.valid_conversations) * TENTHS_PER_CONVERSATION;
-    const balanceTenths = Math.min(credits.balance_tenths, validGrantTenths);
-
-    if (balanceTenths !== credits.balance_tenths) {
-      await trx
-        .updateTable("ee_usage_limit_credits")
-        .set({ balance_tenths: balanceTenths, updated_at: sql<Date>`now()` })
-        .where("account_id", "=", accountId)
-        .execute();
-    }
-
-    return balanceTenths;
   }
 
   async getNotificationEmailDailyLimit(input: PlanLimitLookup): Promise<number | null> {
@@ -456,7 +416,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         // periods lock different counter rows and would otherwise read this
         // balance unlocked, race past each other, and both decrement it below
         // the floor. Locking it here, after the counter, serializes them.
-        const balanceTenths = await this.clampCreditBalance(trx, accountId, now);
+        const balanceTenths = await clampCreditBalance(trx, accountId, now);
 
         const usedBefore = counter.used_tenths;
         const usedAfter = usedBefore + tenths;
@@ -618,7 +578,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         throw new UsageLimitAccountNotFoundError({ accountId });
       }
 
-      const balanceBefore = await this.clampCreditBalance(trx, accountId, now);
+      const balanceBefore = await clampCreditBalance(trx, accountId, now);
 
       const grant = await trx
         .insertInto("ee_usage_limit_credit_grants")
@@ -674,7 +634,7 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
         .where("period_start", "=", sql<string>`${periodStart}::date`)
         .forUpdate()
         .executeTakeFirstOrThrow();
-      const balanceTenths = await this.clampCreditBalance(trx, accountId, now);
+      const balanceTenths = await clampCreditBalance(trx, accountId, now);
       const kinds = await trx
         .selectFrom("ee_usage_limit_unit_kind_counters")
         .select(["kind", "used_tenths"])

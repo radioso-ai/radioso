@@ -99,8 +99,14 @@ export function SharedHowCounted({ report }: { report: AudiencePulseShareSnapsho
     <section aria-labelledby="shared-pulse-method" className={`${SECTION} text-sm text-muted-foreground`}>
       <h2 id="shared-pulse-method" className={HEADING}>How this is counted</h2>
       <ul className="list-disc space-y-1 pl-5">
-        <li>Questions are the things visitors asked in conversations with the agent. Test chats are left out.</li>
-        <li>Answered means the agent&apos;s reply covered the question from its documents or skills.</li>
+        <li>
+          Questions are the things visitors asked in conversations with the agent. Test chats, and the details visitors
+          give when a routine asks for them, are left out.
+        </li>
+        <li>
+          Answered means the agent&apos;s reply covered the question from its documents or skills. Rates count only
+          the questions whose answer was assessed.
+        </li>
         <li>Topics group questions by meaning, across languages.</li>
         <li>
           {sampled

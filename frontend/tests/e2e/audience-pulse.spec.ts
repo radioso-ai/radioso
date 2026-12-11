@@ -1092,12 +1092,12 @@ test.describe("Audience Pulse dashboard", () => {
     await installAudiencePulseMocks(page, { read: "completed", report: quietReport });
 
     await openPulse(page);
-    // 38 questions is under the floor: a count, no comparison, no trend.
+    // 38 questions is under the floor: answered reads as a count of its 37 assessed, with no comparison or trend.
     const prices = topicRow(page, "Prices and memberships");
-    await expect(prices).toContainText("32 of 38");
+    await expect(prices).toContainText("32 of 37");
     await expect(prices.getByRole("img", { name: /questions per week/ })).toHaveCount(0);
     const schedule = topicRow(page, "Class schedule and timetable");
-    await expect(schedule).toContainText("90%");
+    await expect(schedule).toContainText("92%");
     await expect(schedule.getByRole("img", { name: /questions per week/ })).toBeVisible();
     await expect(topicRow(page, "Parking and getting to the studio")).toContainText("New");
     await expect(page.getByRole("heading", { name: "By channel" })).toHaveCount(0);

@@ -30,6 +30,14 @@ export const formatCount = (value: number): string => countFormat.format(value)
 export const percentOf = (part: number, whole: number): number =>
   whole > 0 ? Math.round((part / whole) * 100) : 0
 
+/**
+ * The questions an answered or no-answer rate is taken over: those whose answer was assessed. A
+ * not-assessed question, a greeting or a thanks with no assessment, says nothing either way. Counts
+ * saved before their not-assessed figure existed read every question as assessed.
+ */
+export const assessedQuestionCount = (questionCount: number, notAssessed: number | undefined): number =>
+  Math.max(0, questionCount - (notAssessed ?? 0))
+
 /** A rate where the sample carries one, the raw "X of Y" below the floor. */
 export const formatRateOrCount = (part: number, whole: number): string =>
   isAboveSampleFloor(whole) ? `${percentOf(part, whole)}%` : `${formatCount(part)} of ${formatCount(whole)}`
@@ -129,8 +137,9 @@ const rateValue = (part: number, whole: number): string =>
 const dailyRate = (part: number, whole: number): number | null => (whole > 0 ? part / whole : null)
 
 /**
- * The four headline tiles, or null for a report saved before whole-window totals existed. A
- * comparison needs both windows to clear the sample floor.
+ * The four headline tiles, or null for a report saved before whole-window totals existed. The
+ * answered and no-answer tiles are rates over assessed questions. A comparison needs both windows
+ * to clear the sample floor, and a rate's needs the previous window's assessed count.
  */
 export const pulseTiles = (
   report: Pick<AudiencePulseHydratedReport, 'totals' | 'dailyVolume' | 'period' | 'previousPeriod'>,
@@ -147,9 +156,18 @@ export const pulseTiles = (
     : 0
   const label = `vs previous ${previousDays} days`
   const questions = totals.questionCount
+  const assessed = assessedQuestionCount(questions, totals.answers.notAssessed)
+  const previousAssessed = previous?.notAssessedCount === undefined
+    ? 0
+    : assessedQuestionCount(previous.questionCount, previous.notAssessedCount)
+  // A previous window saved without its not-assessed count has no assessed questions to compare a rate with.
+  const previousRates = previous && isAboveSampleFloor(previousAssessed) && isAboveSampleFloor(assessed)
+    ? { answered: previous.answeredCount / previousAssessed, noAnswer: previous.contentGapEligibleCount / previousAssessed }
+    : null
   const answered = totals.answers.answered
   const noAnswer = totals.contentGapEligibleCount
-  const ofQuestions = (part: number) => `${formatCount(part)} of ${formatCount(questions)} questions`
+  const ofAssessed = (part: number) => `${formatCount(part)} of ${formatCount(assessed)} assessed questions`
+  const dailyAssessed = (day: (typeof days)[number]) => assessedQuestionCount(day.questionCount, day.notAssessedCount)
   const perConversation = totals.conversationCount > 0 ? questions / totals.conversationCount : 0
 
   return [
@@ -174,23 +192,19 @@ export const pulseTiles = (
     {
       id: 'answered',
       label: 'Questions answered',
-      value: rateValue(answered, questions),
-      subtext: ofQuestions(answered),
-      delta: comparable
-        ? rateDelta(answered / questions, previous.answeredCount / previous.questionCount, label, true)
-        : null,
-      series: days.map((day) => ({ date: day.day, value: dailyRate(day.answeredCount, day.questionCount) })),
+      value: rateValue(answered, assessed),
+      subtext: ofAssessed(answered),
+      delta: previousRates ? rateDelta(answered / assessed, previousRates.answered, label, true) : null,
+      series: days.map((day) => ({ date: day.day, value: dailyRate(day.answeredCount, dailyAssessed(day)) })),
       seriesKind: 'rate',
     },
     {
       id: 'no_answer',
       label: 'No answer in your content',
-      value: rateValue(noAnswer, questions),
-      subtext: ofQuestions(noAnswer),
-      delta: comparable
-        ? rateDelta(noAnswer / questions, previous.contentGapEligibleCount / previous.questionCount, label, false)
-        : null,
-      series: days.map((day) => ({ date: day.day, value: dailyRate(day.contentGapEligibleCount, day.questionCount) })),
+      value: rateValue(noAnswer, assessed),
+      subtext: ofAssessed(noAnswer),
+      delta: previousRates ? rateDelta(noAnswer / assessed, previousRates.noAnswer, label, false) : null,
+      series: days.map((day) => ({ date: day.day, value: dailyRate(day.contentGapEligibleCount, dailyAssessed(day)) })),
       seriesKind: 'rate',
     },
   ]
@@ -227,6 +241,8 @@ export interface TopicRow {
   noAnswerCount: number
   /** Null when an older API sent no answer summary. */
   answeredCount: number | null
+  /** The questions the answered rate is taken over; null when an older API sent no answer summary. */
+  assessedCount: number | null
   inQueue: boolean
   rising: boolean
 }
@@ -244,6 +260,7 @@ export const topicRows = (
       comparison,
       noAnswerCount: theme.grounding.contentGapEligible,
       answeredCount: theme.answers?.answered ?? null,
+      assessedCount: theme.answers ? assessedQuestionCount(theme.memberCount, theme.answers.notAssessed) : null,
       inQueue: queueTopicIds.has(theme.id),
       rising: comparison.kind === 'points' && comparison.points >= RISING_POINTS,
     }
@@ -282,7 +299,7 @@ const SORT_VALUE: Record<TopicSortKey, (row: TopicRow) => number> = {
   questions: (row) => row.theme.memberCount,
   comparison: (row) => comparisonRank(row.comparison),
   answered: (row) =>
-    row.answeredCount === null || row.theme.memberCount === 0 ? -1 : row.answeredCount / row.theme.memberCount,
+    row.answeredCount === null || !row.assessedCount ? -1 : row.answeredCount / row.assessedCount,
   noAnswer: (row) => row.noAnswerCount,
 }
 
@@ -301,6 +318,8 @@ export const sortTopicRows = (rows: readonly TopicRow[], sort: TopicSort): Topic
 export interface OtherTopicRow {
   questionCount: number
   answeredCount: number
+  /** The questions the answered rate is taken over. */
+  assessedCount: number
   noAnswerCount: number
   /** Of the whole window, 0..1. */
   share: number
@@ -313,6 +332,7 @@ export const otherTopicRow = (report: Pick<AudiencePulseHydratedReport, 'totals'
   return {
     questionCount: totals.unclassified.questionCount,
     answeredCount: totals.unclassified.answers.answered,
+    assessedCount: assessedQuestionCount(totals.unclassified.questionCount, totals.unclassified.answers.notAssessed),
     noAnswerCount: totals.unclassified.contentGapEligibleCount,
     share: totals.questionCount > 0 ? totals.unclassified.questionCount / totals.questionCount : 0,
   }
@@ -324,6 +344,8 @@ export interface ChannelRow {
   channel: string | null
   questionCount: number
   answeredCount: number
+  /** The questions the answered rate is taken over. */
+  assessedCount: number
   answeredPercent: number
   sharePercent: number
   aboveFloor: boolean
@@ -332,8 +354,9 @@ export interface ChannelRow {
 }
 
 /**
- * The window by channel, or null with fewer than two channels. Only the channel furthest below
- * the overall answered rate is flagged, and only when it clears the sample floor.
+ * The window by channel, or null with fewer than two channels. Rates are over assessed questions.
+ * Only the channel furthest below the overall answered rate is flagged, and only when its assessed
+ * questions clear the sample floor.
  */
 export const channelRows = (
   report: Pick<AudiencePulseHydratedReport, 'channels'>,
@@ -342,14 +365,16 @@ export const channelRows = (
   if (channels.length < 2) return null
   const questions = channels.reduce((sum, row) => sum + row.questionCount, 0)
   const answered = channels.reduce((sum, row) => sum + row.answeredCount, 0)
-  const overallAnsweredPercent = percentOf(answered, questions)
+  const assessedOf = (row: (typeof channels)[number]) => assessedQuestionCount(row.questionCount, row.notAssessedCount)
+  const overallAnsweredPercent = percentOf(answered, channels.reduce((sum, row) => sum + assessedOf(row), 0))
   const rows = channels.map((row) => ({
     channel: row.channel,
     questionCount: row.questionCount,
     answeredCount: row.answeredCount,
-    answeredPercent: percentOf(row.answeredCount, row.questionCount),
+    assessedCount: assessedOf(row),
+    answeredPercent: percentOf(row.answeredCount, assessedOf(row)),
     sharePercent: percentOf(row.questionCount, questions),
-    aboveFloor: isAboveSampleFloor(row.questionCount),
+    aboveFloor: isAboveSampleFloor(assessedOf(row)),
     flagged: false,
   }))
   let flagged: ChannelRow | null = null

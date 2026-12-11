@@ -69,7 +69,8 @@ import { attachRetrievalActivityTrace, getChatTurnRoute } from "./turnRouteTrace
 import type { CapturedRoutineTransition } from "./routines/deferredRoutineStore.js";
 import { describeRoutineTurn } from "./routines/routineTurnDescription.js";
 import { withRoutineSavesUnwritten } from "./routines/routineSaveTrace.js";
-import { sensitiveMessageMarks, sensitiveSlotKeysForTurn, withSensitiveTurnMarker, type SensitiveMessageMarks } from "./routines/sensitiveTurnMarker.js";
+import { sensitiveSlotKeysForTurn, withSensitiveTurnMarker } from "./routines/sensitiveTurnMarker.js";
+import { visitorMessageMarks, type VisitorMessageMarks } from "./routines/visitorMessageMarks.js";
 import { notRecordedAnswerCoverage } from "./answerCoverage/notRecordedAnswerCoverage.js";
 import { routineConsentTurnEvents } from "./routines/routineConsentTurn.js";
 import type { RoutineConsentTurnEvents } from "../../../shared/domain/routineConsentTurn.js";
@@ -104,7 +105,6 @@ import {
   pageReadRecordOf,
   type PageReadRecord,
 } from "./pageRead/pageReadSessionOutcome.js";
-
 
 /** A turn whose reply was persisted. `live` and `safe_test` turns always complete this way. */
 interface PersistedAssistantTurn {
@@ -178,7 +178,7 @@ class RoutineActionAuthorizationError extends Error {
 }
 
 export interface AssistantTurnPersistencePort {
-  completeAssistantTurn(input: SensitiveMessageMarks & {
+  completeAssistantTurn(input: VisitorMessageMarks & {
     workspaceId: string;
     accountId?: string | null;
     conversationId: string;
@@ -780,7 +780,7 @@ export class ChatTurnLifecycle {
         pendingDecisionTransition: input.pendingDecisionTransition,
         clarificationTransition: input.clarificationTransition,
         answerCoverageRequestMessageId: input.session.userMessage.id,
-        ...sensitiveMessageMarks({ ...input, sensitiveSlotKeys }),
+        ...visitorMessageMarks({ ...input, sensitiveSlotKeys }),
         routineConsent: routineConsentTurnEvents(input.session, input.consentEvents),
         assistantMessage: presentation.assistantMessage,
         auditEvent: saving.auditEvent,

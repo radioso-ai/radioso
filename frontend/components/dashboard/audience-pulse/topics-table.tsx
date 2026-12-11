@@ -204,7 +204,7 @@ function TopicTableRow({
           {isAboveSampleFloor(theme.memberCount) ? <TopicTrend title={theme.title} weeks={theme.weeklyPulse} /> : null}
         </td>
         <td className={NUMBER_CELL}>
-          {row.answeredCount === null ? <Muted>—</Muted> : formatRateOrCount(row.answeredCount, theme.memberCount)}
+          {row.answeredCount === null || row.assessedCount === null ? <Muted>—</Muted> : formatRateOrCount(row.answeredCount, row.assessedCount)}
         </td>
         <td className={NUMBER_CELL}>
           {row.noAnswerCount === 0 ? <Muted>—</Muted> : formatCount(row.noAnswerCount)}
@@ -242,7 +242,7 @@ function OtherRow({ other, largestQuestionCount }: { other: OtherTopicRow; large
       <td className={NUMBER_CELL}>{formatCount(other.questionCount)}</td>
       <td className={NUMBER_CELL}>—</td>
       <td />
-      <td className={NUMBER_CELL}>{formatRateOrCount(other.answeredCount, other.questionCount)}</td>
+      <td className={NUMBER_CELL}>{formatRateOrCount(other.answeredCount, other.assessedCount)}</td>
       <td className={NUMBER_CELL}>{other.noAnswerCount === 0 ? '—' : formatCount(other.noAnswerCount)}</td>
     </tr>
   )

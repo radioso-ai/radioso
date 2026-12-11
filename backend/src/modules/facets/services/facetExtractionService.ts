@@ -19,7 +19,9 @@ import {
 
 /** A visitor message of a turn whose routine held a sensitive slot value is never a facet (#1543). */
 const SENSITIVE_VALUE_SKIP_REASON = "sensitive_value";
-/** The store refused the facet: the message was deleted, or marked sensitive, while it was extracted. */
+/** A visitor message a running routine took as its step's answer asks nothing, so it is never a facet (#2029). */
+const ROUTINE_STEP_REPLY_SKIP_REASON = "routine_step_reply";
+/** The store refused the facet: the message was deleted, or marked, while it was extracted. */
 const MESSAGE_UNAVAILABLE_SKIP_REASON = "message_unavailable";
 
 interface FacetExtractionServiceDependencies {
@@ -81,6 +83,9 @@ export class FacetExtractionService implements FacetExtractionPort {
       }
       if (source.carriesSensitiveValue) {
         return { status: "skipped", reason: SENSITIVE_VALUE_SKIP_REASON };
+      }
+      if (source.routineStepReply) {
+        return { status: "skipped", reason: ROUTINE_STEP_REPLY_SKIP_REASON };
       }
       const trimmedQuestion = source.content.trim();
       if (trimmedQuestion.length === 0) {

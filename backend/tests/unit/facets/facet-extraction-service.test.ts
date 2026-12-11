@@ -43,8 +43,8 @@ const buildFacets = (overrides: Partial<MessageFacetRepositoryPort> = {}): Messa
   ...overrides,
 });
 
-const buildMessages = (content: string | null, carriesSensitiveValue = false): FacetSourceMessagePort => ({
-  getFacetSource: vi.fn(async () => (content === null ? null : { content, carriesSensitiveValue })),
+const buildMessages = (content: string | null, carriesSensitiveValue = false, routineStepReply = false): FacetSourceMessagePort => ({
+  getFacetSource: vi.fn(async () => (content === null ? null : { content, carriesSensitiveValue, routineStepReply })),
 });
 
 describe("FacetExtractionService", () => {
@@ -285,6 +285,24 @@ describe("FacetExtractionService", () => {
     const outcome = await service.extract(buildJob());
 
     expect(outcome).toEqual({ status: "skipped", reason: "sensitive_value" });
+    expect(inferenceFactory.create).not.toHaveBeenCalled();
+    expect(facets.upsertFacet).not.toHaveBeenCalled();
+  });
+
+  it("skips a reply to a running routine's step, without sending it to the model (#2029)", async () => {
+    const facets = buildFacets();
+    const embeddings: ClusteringEmbeddingPort = { embedForClustering: vi.fn() };
+    const inferenceFactory = buildInferenceFactory("unused");
+    const service = new FacetExtractionService({
+      messages: buildMessages("sam@visitor.example", false, true),
+      facets,
+      embeddings,
+      inferenceFactory,
+    });
+
+    const outcome = await service.extract(buildJob());
+
+    expect(outcome).toEqual({ status: "skipped", reason: "routine_step_reply" });
     expect(inferenceFactory.create).not.toHaveBeenCalled();
     expect(facets.upsertFacet).not.toHaveBeenCalled();
   });

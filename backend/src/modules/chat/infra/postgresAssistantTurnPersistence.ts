@@ -23,6 +23,7 @@ import type { CapturedClarificationTransition } from "../services/clarification/
 import type { GroundingDiagnosticSnapshot } from "../../../shared/domain/groundingDiagnostic.js";
 import { withholdMessagesWithCopies, type MessageWithholdingScope } from "../../../shared/domain/messageWithholding.js";
 import { matchableValueTexts, SENSITIVE_SLOT_KEYS_METADATA_KEY, sensitiveTurnMetadata } from "../../../shared/domain/sensitiveTranscript.js";
+import { routineStepReplyMetadata } from "../../../shared/domain/routineStepReply.js";
 import type { RoutineConsentCommitted, RoutineConsentWritten } from "../../../shared/domain/routineConsentTurn.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { BackgroundJobQueue, BackgroundJobRequest, BackgroundJobWakePort } from "../../../shared/background-jobs/index.js";
@@ -244,6 +245,28 @@ const markSensitiveVisitorMessages = async (db: Db, input: CompleteAssistantTurn
 };
 
 /**
+ * Marks the visitor message the routine running before it took as its step's answer (#2029), so
+ * Audience Pulse leaves it out of its questions, and drops a facet the extractor may have stored
+ * from it before this turn committed; the extractor's own write refuses a marked message once this
+ * commits (MessageFacetRepository.upsertFacet).
+ */
+const markRoutineStepReply = async (db: Db, input: CompleteAssistantTurnInput): Promise<void> => {
+  const messageId = input.routineStepReplyMessageId;
+  if (!messageId) return;
+  await sql`
+    UPDATE messages
+    SET metadata_json = metadata_json || ${toJsonb(routineStepReplyMetadata())}
+    WHERE id = ${messageId}
+      AND workspace_id = ${input.workspaceId}
+      AND conversation_id = ${input.conversationId}
+      AND role = 'user'
+  `.execute(db);
+  await sql`
+    DELETE FROM message_facets WHERE message_id = ${messageId} AND workspace_id = ${input.workspaceId}
+  `.execute(db);
+};
+
+/**
  * The slots of the conversation's withdrawn consents, and the values of them this turn's routine
  * state held, as text a message would state them in.
  */
@@ -332,6 +355,7 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
         : null;
       await applyClarificationTransition(db, input.clarificationTransition);
       await markSensitiveVisitorMessages(db, input);
+      await markRoutineStepReply(db, input);
 
       const messageId = input.assistantMessage.id ?? randomUUID();
       const result = await sql<MessageRow>`

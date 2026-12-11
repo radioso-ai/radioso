@@ -16,13 +16,13 @@ import {
 } from "../audiencePulse/contracts/history.js";
 import { OPERATOR_TEST_SOURCE_CHANNELS } from "../../shared/domain/conversationSource.js";
 import { isHumanAuthoredMessageSource } from "../../shared/domain/messageAuthorship.js";
-import { deriveMessageSourceFromRole } from "../../shared/domain/messageRecord.js";
+import { deriveMessageSourceFromRole, type MessageRole } from "../../shared/domain/messageRecord.js";
 import {
   audiencePulseContentGapEligible,
   type AudiencePulseGroundingSignal,
 } from "../../shared/domain/audiencePulseContentGap.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
-import { visibleMessagePhotoCountSql, visibleMessageTextSql } from "../../shared/infra/kysely/sqlHelpers.js";
+import { routineStepReplySql, visibleMessagePhotoCountSql, visibleMessageTextSql } from "../../shared/infra/kysely/sqlHelpers.js";
 import { audiencePulseCoverageGapEligible } from "../../shared/domain/audiencePulseContentGap.js";
 import { audiencePulseUtcDay } from "../../shared/domain/audiencePulseUtcDay.js";
 import type { AnswerCoverageRecord, AnswerCoverageRepositoryPort } from "../answerCoverage/public.js";
@@ -67,6 +67,7 @@ interface RehydratedQuestionRow {
   role: "user" | "assistant" | "system";
   source: MessageSource | null;
   source_channel: string | null;
+  routine_step_reply: boolean;
   created_at: Date;
 }
 
@@ -126,6 +127,22 @@ export const isAudiencePulseEndUserChannel = (sourceChannel: string | null): boo
 export const isAudiencePulseCustomerSource = (source: MessageSource | null): boolean =>
   source === null || source === "customer";
 
+/**
+ * The Audience Pulse question rule for one message already read: a visitor's own words, on an
+ * end-user channel, that answer no running routine's step (#2029). The twin of the query the
+ * report counts its questions with.
+ */
+export const isAudiencePulseQuestion = (message: {
+  role: MessageRole;
+  source: MessageSource | null;
+  sourceChannel: string | null;
+  routineStepReply: boolean;
+}): boolean =>
+  message.role === "user"
+  && isAudiencePulseCustomerSource(message.source)
+  && isAudiencePulseEndUserChannel(message.sourceChannel)
+  && !message.routineStepReply;
+
 const hasCompleteGrounding = (row: AudiencePulseConversationMessageRow): boolean =>
   row.grounding_verdict !== null
     && row.grounding_claim_count !== null
@@ -174,24 +191,33 @@ export const classifyAudiencePulseQuestion = (
 
 const audiencePulseWeekStartExpression = sql<Date>`date_trunc('week', m.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`;
 
-/** Shared authorization/period predicate. Callers must choose a bounded projection. */
-const buildAudiencePulseEligibleQuestionQuery = (
-  db: Db,
-  input: { workspaceId: string; analysisStart: Date; analysisEnd: Date },
-) => db
+/**
+ * The Audience Pulse question rule over a workspace's messages joined to their conversations: a
+ * visitor's own words, on an end-user channel, that answer no running routine's step (#2029).
+ * {@link isAudiencePulseQuestion} is its twin for a message already read. Callers must choose a
+ * bounded projection.
+ */
+const audiencePulseQuestionQuery = (db: Db, workspaceId: string) => db
   .selectFrom("messages as m")
   .innerJoin("conversations as c", (join) =>
     join.onRef("c.id", "=", "m.conversation_id").onRef("c.workspace_id", "=", "m.workspace_id"),
   )
-  .where("m.workspace_id", "=", input.workspaceId)
+  .where("m.workspace_id", "=", workspaceId)
   .where("m.role", "=", "user")
-  .where("m.created_at", ">=", input.analysisStart)
-  .where("m.created_at", "<", input.analysisEnd)
   .where((eb) => eb.or([eb("m.source", "is", null), eb("m.source", "=", "customer")]))
   .where((eb) => eb.or([
     eb("c.source_channel", "is", null),
     eb("c.source_channel", "not in", [...OPERATOR_TEST_SOURCE_CHANNELS]),
-  ]));
+  ]))
+  .where((eb) => eb.not(routineStepReplySql(eb.ref("m.metadata_json"))));
+
+/** The questions asked in a period. Callers must choose a bounded projection. */
+const buildAudiencePulseEligibleQuestionQuery = (
+  db: Db,
+  input: { workspaceId: string; analysisStart: Date; analysisEnd: Date },
+) => audiencePulseQuestionQuery(db, input.workspaceId)
+  .where("m.created_at", ">=", input.analysisStart)
+  .where("m.created_at", "<", input.analysisEnd);
 
 interface AudiencePulseAggregateRow {
   week_start: Date;
@@ -289,15 +315,11 @@ export const buildAudiencePulseQuestionAnswerQuery = (
   .orderBy("m.id", "asc")
   .limit(1);
 
-/** Exact source lookup: workspace, conversation, and message must all match. */
+/** Exact source lookup: workspace, conversation, and message must all match, and the message be a question. */
 export const buildAudiencePulseEvidenceAnchorTargetQuery = (
   db: Db,
   input: { workspaceId: string; conversationId: string; messageId: string },
-) => db
-  .selectFrom("messages as m")
-  .innerJoin("conversations as c", (join) =>
-    join.onRef("c.id", "=", "m.conversation_id").onRef("c.workspace_id", "=", "m.workspace_id"),
-  )
+) => audiencePulseQuestionQuery(db, input.workspaceId)
   .select([
     "m.id as id",
     "m.conversation_id as conversation_id",
@@ -310,16 +332,9 @@ export const buildAudiencePulseEvidenceAnchorTargetQuery = (
     visibleQuestionColumns("m.content", "m.metadata_json").text.as("content"),
     visibleQuestionColumns("m.content", "m.metadata_json").photoCount.as("photo_count"),
   ])
-  .where("m.workspace_id", "=", input.workspaceId)
   .where("c.workspace_id", "=", input.workspaceId)
   .where("m.conversation_id", "=", input.conversationId)
   .where("m.id", "=", input.messageId)
-  .where("m.role", "=", "user")
-  .where((eb) => eb.or([eb("m.source", "is", null), eb("m.source", "=", "customer")]))
-  .where((eb) => eb.or([
-    eb("c.source_channel", "is", null),
-    eb("c.source_channel", "not in", [...OPERATOR_TEST_SOURCE_CHANNELS]),
-  ]))
   .limit(1);
 
 /** At most one user/assistant boundary after the source; systems never expand the window. */
@@ -374,12 +389,17 @@ const buildAudiencePulseQuestionsByIdQuery = (
     "c.source_channel as source_channel",
     "m.created_at as created_at",
   ])
+  .select((eb) => routineStepReplySql(eb.ref("m.metadata_json")).as("routine_step_reply"))
   .where("m.workspace_id", "=", input.workspaceId)
   .where("m.id", "in", [...new Set(input.messageIds)]);
 
-/** Reauthorizes a saved question at read time: still a visitor's own words, from an end-user channel. */
-const isShownAudiencePulseQuestion = (row: RehydratedQuestionRow): boolean =>
-  row.role === "user" && isAudiencePulseCustomerSource(row.source) && isAudiencePulseEndUserChannel(row.source_channel);
+/** Reauthorizes a saved question at read time: still a question by the rule its report was counted with. */
+const isShownAudiencePulseQuestion = (row: RehydratedQuestionRow): boolean => isAudiencePulseQuestion({
+  role: row.role,
+  source: row.source,
+  sourceChannel: row.source_channel,
+  routineStepReply: row.routine_step_reply,
+});
 
 const AUDIENCE_PULSE_ANSWER_WINDOW_QUERY_CONCURRENCY = 8;
 

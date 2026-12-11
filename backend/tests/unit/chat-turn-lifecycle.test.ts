@@ -1198,6 +1198,66 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
     });
   });
 
+  describe("a visitor message that answers the step of a routine already running (#2029)", () => {
+    const routineTurnTrace = (kind: "routine_activate" | "routine_resume"): ConversationTrace => ({
+      traceId: "conversation-turn-routine",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      stages: [
+        { id: "message", kind: "message", status: "applied" },
+        { id: "routine:booking", kind, status: "applied", outputs: { routineId: "booking", completed: false } },
+      ],
+    });
+    const completeWithTrace = async (trace: ConversationTrace) => {
+      const assistantTurnPersistence: AssistantTurnPersistencePort = {
+        completeAssistantTurn: vi.fn(async (input) => ({ message: {
+          id: input.assistantMessage.id!,
+          conversationId: input.assistantMessage.conversationId,
+          workspaceId: input.assistantMessage.workspaceId,
+          role: "assistant" as const,
+          content: input.assistantMessage.content,
+          metadata: input.assistantMessage.metadata,
+          createdAt: new Date(),
+        }, committedFacts: { insertedActionTypes: [], decisionCreated: false, ownershipChanged: false } })),
+      };
+      const lifecycle = new ChatTurnLifecycle(
+        { touch: vi.fn(async () => {}) } as unknown as ConversationRepositoryPort,
+        { create: vi.fn() } as unknown as MessageRepositoryPort,
+        createAuditService(new InMemoryAuditEventRepository()),
+        undefined,
+        undefined,
+        assistantTurnPersistence,
+      );
+      await lifecycle.completeAssistantTurn({
+        workspaceId: "workspace_1",
+        session: session(),
+        presentation: presentation(),
+        requestReceivedAt: Date.now(),
+        answerStartedAt: Date.now(),
+        stream: false,
+        engineTrace: trace,
+      });
+      return vi.mocked(assistantTurnPersistence.completeAssistantTurn).mock.calls[0][0];
+    };
+
+    it("marks the visitor message when the routine running before it took the message for its step", async () => {
+      const persisted = await completeWithTrace(routineTurnTrace("routine_resume"));
+
+      expect(persisted.routineStepReplyMessageId).toBe("msg_1");
+    });
+
+    it("leaves the message that starts a routine a question", async () => {
+      const persisted = await completeWithTrace(routineTurnTrace("routine_activate"));
+
+      expect(persisted.routineStepReplyMessageId).toBeUndefined();
+    });
+
+    it("leaves a turn no routine took a question", async () => {
+      const persisted = await completeWithTrace(engineTrace());
+
+      expect(persisted.routineStepReplyMessageId).toBeUndefined();
+    });
+  });
+
   describe("a turn whose routine asked or decided a consent (#1544)", () => {
     const wording = { locale: "en", body: "We use your health details only to plan your class.", agreeLabel: "I agree", declineLabel: "No thanks" };
     const completeWithConsentEvents = async (consentEvents?: RoutineConsentEvent[]) => {

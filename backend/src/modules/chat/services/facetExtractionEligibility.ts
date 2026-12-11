@@ -3,24 +3,27 @@ import type { ConversationRecord } from "../../../db/repositories/conversationRe
 import type { MessageRecord, MessageRole } from "../../../shared/domain/messageRecord.js";
 import type { FacetExtractionJobStore } from "../../facets/public.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
-import { isAudiencePulseCustomerSource, isAudiencePulseEndUserChannel } from "../audiencePulseHistorySource.js";
+import { isAudiencePulseQuestion } from "../audiencePulseHistorySource.js";
 
 /**
- * The same eligibility rule Audience Pulse reads history with
- * ({@link isAudiencePulseCustomerSource}, {@link isAudiencePulseEndUserChannel}),
- * restated as a write-time predicate so a facet extraction job is enqueued for the
- * same population the census will later read. `role` is checked here too even though
- * this module only ever writes `"user"` messages: the rule is reused, not restated,
- * so it stays correct if that ever changes.
+ * The same eligibility rule Audience Pulse reads history with ({@link isAudiencePulseQuestion}),
+ * applied as a write-time predicate so a facet extraction job is enqueued for the same population
+ * the census will later read. `role` is checked here too even though this module only ever writes
+ * `"user"` messages: the rule is reused, not restated, so it stays correct if that ever changes.
+ * The message is checked as it is created, before any routine has taken it, so it is no routine
+ * step reply yet: the turn a running routine takes it in marks it one when it commits (#2029), and
+ * the extractor skips it from then on (FacetExtractionService).
  */
 export const isEligibleForFacetExtraction = (input: {
   role: MessageRole;
   source: MessageSource | null | undefined;
   sourceChannel: string | null;
-}): boolean =>
-  input.role === "user"
-  && isAudiencePulseCustomerSource(input.source ?? null)
-  && isAudiencePulseEndUserChannel(input.sourceChannel);
+}): boolean => isAudiencePulseQuestion({
+  role: input.role,
+  source: input.source ?? null,
+  sourceChannel: input.sourceChannel,
+  routineStepReply: false,
+});
 
 /**
  * Fire-and-forget: a queue outage must never fail the turn that triggered it, so the

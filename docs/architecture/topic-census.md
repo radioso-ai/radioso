@@ -1,7 +1,7 @@
 ---
 title: "Topic Census"
 description: "How Audience Pulse computes an exact, deterministic topic distribution over visitor questions and tracks topic identity across analyses."
-last_updated: 2026-12-02
+last_updated: 2026-12-11
 ---
 
 # Topic Census
@@ -17,6 +17,18 @@ record into plain words: a topic row reads **new** when the topic emerged
 since the previous analysis, and **up from N** or **down from N** when an
 exactly matched topic's count and share both moved materially. Topics that
 disappeared are listed under the topic rows.
+
+An eligible question is a visitor's own message on an end-user channel (test
+chats, eval replays, and Ray's probes stay out) that answers no step of a
+routine already running. When a turn's routine was running before the
+visitor's message and took it as the step's answer (the engine's
+`routine_resume` stage), the turn's commit sets `routineStepReply: true` on
+the message's metadata: a name, an email address, or a date fills a field and
+asks nothing. The message that starts a routine stays a question.
+`audiencePulseHistorySource.ts` owns the rule, as one query and its twin for a
+message already read (`isAudiencePulseQuestion`); the census population, the
+report counts, the previous period, a saved report's question lists, evidence
+anchors, and facet extraction all read it.
 
 The work runs in Postgres and the workspace's own model tiers. `@radioso/census`
 (`packages/census`), the clustering and identity-matching library it depends
@@ -291,7 +303,14 @@ for the questions no topic claimed. Each topic's own counts plus that block
 add up to the totals, bucket by bucket. `dailyVolume` has one entry per UTC
 day the window touches, zero-filled, and `channels` counts by the
 conversation's source channel, the largest first. A report still waiting on
-facets carries all three, with every question unclassified.
+facets carries all three, with every question unclassified. Each day, each
+channel, and `previousPeriod` carry `notAssessedCount` beside
+`answeredCount` and `contentGapEligibleCount`: the dashboard takes its
+answered and no-answer rates over assessed questions, `questionCount` less
+`notAssessedCount`, and `totals.answers.notAssessed` gives the same base for
+the whole window. A count saved without `notAssessedCount` reads every
+question as assessed, and the dashboard compares no rate against a previous
+period that lacks it.
 
 `previousPeriod` counts the 30 days before the window by the same rule. The
 history source's `readPeriodOutcomes` classifies each question in that window

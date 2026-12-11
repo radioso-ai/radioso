@@ -197,6 +197,9 @@ export interface AudiencePulseDissolvedTopic {
 /** Ratio used by the backend when deciding whether a prior narrative remains reusable. */
 export const AUDIENCE_PULSE_NARRATIVE_REUSE_MAX_DRIFT = 0.2;
 
+/** Counts as a snapshot saved them: one saved before `notAssessedCount` existed has none. */
+type SavedCounts<Counts extends { notAssessedCount: number }> = Omit<Counts, "notAssessedCount"> & { notAssessedCount?: number };
+
 export interface AudiencePulseStoredReport {
   period: { start: string; end: string };
   generatedAt: string;
@@ -235,11 +238,11 @@ export interface AudiencePulseStoredReport {
    */
   totals?: AudiencePulseReportTotals;
   /** One entry per UTC day the period touches, zero-filled and ascending. */
-  dailyVolume?: AudiencePulseDailyVolume[];
+  dailyVolume?: SavedCounts<AudiencePulseDailyVolume>[];
   /** The 30 days immediately before `period.start`; null when they had no eligible question. */
-  previousPeriod?: AudiencePulsePreviousPeriod | null;
+  previousPeriod?: SavedCounts<AudiencePulsePreviousPeriod> | null;
   /** By the conversation's source channel, the largest first. */
-  channels?: AudiencePulseChannelVolume[];
+  channels?: SavedCounts<AudiencePulseChannelVolume>[];
   /** `generatedAt` of the snapshot each theme's `previousMemberCount` and `previousShare` come from. */
   previousGeneratedAt?: string | null;
 }

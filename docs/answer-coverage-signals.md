@@ -1,7 +1,7 @@
 ---
 title: "Answer Coverage Signals"
 description: "Read semantic answer coverage in turn diagnostics and Audience Pulse, and use it to steer directives and routines."
-last_updated: 2026-12-02
+last_updated: 2026-12-11
 ---
 
 # Answer Coverage Signals
@@ -32,7 +32,9 @@ retrieval answer path actually declined the request.
 
 ## Read Audience Pulse
 
-Audience Pulse splits every visitor question in the last 30 days into five parts, and the same split appears for the whole window under the headline tiles and for each topic when you expand its row:
+Audience Pulse counts the questions visitors asked in the last 30 days. A visitor message counts as a question unless it answers a step of a routine that was already running: the name, email address, date, or yes the routine asked for fills a field and asks nothing, so it stays out of every count, topic, and example. The message that starts a routine counts, since it asked for what the routine does.
+
+Audience Pulse splits those questions into five parts, and the same split appears for the whole window under the headline tiles and for each topic when you expand its row:
 
 ```text
 Answered 10,090 · 71%   No answer in your content 1,279 · 9%   Partly answered or unclear 1,563 · 11%
@@ -41,7 +43,9 @@ Outside what the agent covers 853 · 6%   Not assessed 427 · 3%
 
 **No answer in your content** is the part you can fix by writing: the agent fell short because your documents had nothing, or too little, to answer from. **Partly answered or unclear** is the rest of the partly answered, unanswered, and needs-clarification questions. **Outside what the agent covers** is a question the agent declined on purpose: its assessment is partly answered or unanswered with the intentional scope boundary reason, so the agent did what you authored. A question with no assessment record reads from its answer instead: a grounded answer counts as answered, and a retrieval answer that found partial or no support in your documents counts as partly answered or unanswered. **Not assessed** covers the rest: an assessment that was unavailable, failed, or still pending, and an unassessed answer that was neither. When a saved report carries no answer coverage at all, its counts come from retrieval grounding.
 
-The tiles compare the window with the 30 days before it: question and conversation counts in percent, the answered and no-answer rates in points. A comparison needs at least 50 questions in each window, and a topic row under 50 questions shows its answered count as **32 of 38** rather than a percentage, with no comparison or trend. The **vs** column compares each topic's share of all questions with the report it was last seen in, and marks a topic that appeared since as **New**.
+**Questions answered** and **No answer in your content** are rates over the questions that were assessed: the questions less **Not assessed**, since a question with no assessment says nothing about how well the agent answered. The tile names its base, such as **132 of 181 assessed questions**, and the daily line, the channel rows, and each topic's answered figure use the same base. The five-part split still shows **Not assessed**, so you can see how many questions the rates leave out.
+
+The tiles compare the window with the 30 days before it: question and conversation counts in percent, the answered and no-answer rates in points. A count comparison needs at least 50 questions in each window, and a rate comparison at least 50 assessed questions in each. A topic row with fewer than 50 assessed questions shows its answered count as **32 of 37** rather than a percentage, and a topic under 50 questions has no comparison or trend. The **vs** column compares each topic's share of all questions with the report it was last seen in, and marks a topic that appeared since as **New**.
 
 Expand a topic for up to five example questions, each with the turn inspector's label: **Answered**, **Unanswered**, **Partly answered**, **Needs clarification**, **Out of scope**, or **Not assessed**. A question asked more than once shows its count, such as **asked 3×**. When the topic holds more than its examples show, **All 312 questions** lists every one of them, the newest first with the day it was asked and the same label, 25 at a time behind **Show more**; **Back to examples** returns to the five. The list is the topic exactly as the saved report counted it, less any question you can no longer open, such as one from a conversation since deleted. A report saved before these lists existed asks you to refresh it first, and when the report has been refreshed since you opened the page, the list asks you to reload the page so it never mixes two reports.
 

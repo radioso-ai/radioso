@@ -3067,6 +3067,7 @@ describe("whole-window counts and comparisons", () => {
       conversationCount: 5,
       answeredCount: 4,
       contentGapEligibleCount: 2,
+      notAssessedCount: 1,
     };
     expect(stored[0]?.previousPeriod).toEqual(previousPeriod);
     expect(result.kind === "completed" && result.report.previousPeriod).toEqual(previousPeriod);
@@ -3175,11 +3176,11 @@ describe("whole-window counts and comparisons", () => {
     });
     expect(result.report.dailyVolume).toHaveLength(30);
     expect(result.report.dailyVolume?.find((entry) => entry.day === "2026-07-20")).toEqual({
-      day: "2026-07-20", questionCount: 1, conversationCount: 1, answeredCount: 0, contentGapEligibleCount: 1,
+      day: "2026-07-20", questionCount: 1, conversationCount: 1, answeredCount: 0, contentGapEligibleCount: 1, notAssessedCount: 0,
     });
     expect(result.report.channels).toEqual([
-      { channel: "web", questionCount: 1, answeredCount: 0, contentGapEligibleCount: 1 },
-      { channel: null, questionCount: 1, answeredCount: 0, contentGapEligibleCount: 1 },
+      { channel: "web", questionCount: 1, answeredCount: 0, contentGapEligibleCount: 1, notAssessedCount: 0 },
+      { channel: null, questionCount: 1, answeredCount: 0, contentGapEligibleCount: 1, notAssessedCount: 0 },
     ]);
     expect(stored[0]).toMatchObject({
       totals: result.report.totals,

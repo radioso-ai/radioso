@@ -25,6 +25,7 @@ import { CursorPaginationError, decodeCursorWithKeys, encodeCursor } from "../..
 import type { GroundingDiagnosticSnapshot } from "../../shared/domain/groundingDiagnostic.js";
 import { parseStoredInputMetadata, type UserMessageInputMetadata } from "../../shared/domain/chatInputMetadata.js";
 import { carriesSensitiveValue, SENSITIVE_SLOT_KEYS_METADATA_KEY } from "../../shared/domain/sensitiveTranscript.js";
+import { isRoutineStepReply } from "../../shared/domain/routineStepReply.js";
 import {
   deriveMessageSourceFromRole,
   replyInterruptionSchema,
@@ -635,23 +636,25 @@ export class MessageRepository
   }
 
   /**
-   * Narrow read used by facet extraction: the content of one message and whether it
-   * carries a sensitive routine value, or `null` when it no longer exists (deleted
-   * conversation, workspace mismatch). Not part of {@link MessageRepositoryPort} — that
+   * Narrow read used by facet extraction: the content of one message, whether it carries a
+   * sensitive routine value, and whether it answers a running routine's step, or `null` when it
+   * no longer exists (deleted conversation, workspace mismatch). Not part of {@link MessageRepositoryPort} — that
    * interface is a much larger surface than a per-message background job should depend
    * on; this satisfies the facets module's own `FacetSourceMessagePort` structurally.
    */
   async getFacetSource(input: {
     workspaceId: string;
     messageId: string;
-  }): Promise<{ content: string; carriesSensitiveValue: boolean } | null> {
+  }): Promise<{ content: string; carriesSensitiveValue: boolean; routineStepReply: boolean } | null> {
     const row = await this.db
       .selectFrom("messages")
       .select(["content", "metadata_json"])
       .where("workspace_id", "=", input.workspaceId)
       .where("id", "=", input.messageId)
       .executeTakeFirst();
-    return row ? { content: row.content, carriesSensitiveValue: carriesSensitiveValue(row.metadata_json) } : null;
+    return row
+      ? { content: row.content, carriesSensitiveValue: carriesSensitiveValue(row.metadata_json), routineStepReply: isRoutineStepReply(row.metadata_json) }
+      : null;
   }
 
   /**

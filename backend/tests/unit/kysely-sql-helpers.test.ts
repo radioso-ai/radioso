@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DB } from "../../src/shared/infra/kysely/schema.js";
 import { pgVectorCosineDistance, pgVectorText, serializePgVector, toPgVector } from "../../src/shared/infra/kysely/pgVectorSql.js";
-import { anyOf, castText, clockTimestamp, containsAnyValueText, finishedBefore, isForeignKeyViolationOn, jsonbStringContainsAnyValueText, consumeAbuseControlEntry, jsonbConcat, jsonbKeyText, jsonbSet, logRowAfter, optionalTimestampMatch, setLocal, snapshotHorizon, timestampMatchOrAbsent, toJsonb, toSanitizedJsonb, transactionAdvisoryLock } from "../../src/shared/infra/kysely/sqlHelpers.js";
+import { anyOf, castText, clockTimestamp, containsAnyValueText, finishedBefore, isForeignKeyViolationOn, jsonbStringContainsAnyValueText, consumeAbuseControlEntry, jsonbConcat, jsonbKeyText, jsonbSet, logRowAfter, optionalTimestampMatch, routineStepReplySql, setLocal, snapshotHorizon, timestampMatchOrAbsent, toJsonb, toSanitizedJsonb, transactionAdvisoryLock } from "../../src/shared/infra/kysely/sqlHelpers.js";
 
 // Compilation is synchronous and never touches the pool, so a Kysely bound to a dummy pool
 // is enough to assert the SQL each helper emits.
@@ -22,6 +22,13 @@ describe("kysely sqlHelpers", () => {
     const distance = pgVectorCosineDistance(sql.ref("stored"), toPgVector(vector)).compile(db);
     expect(distance.sql).toBe('"stored" <=> $1::vector');
     expect(distance.parameters).toEqual([vector]);
+  });
+
+  it("finds a reply to a running routine's step by its metadata containing the marker", () => {
+    expect(routineStepReplySql(sql.ref("m.metadata_json")).compile(db)).toMatchObject({
+      sql: '("m"."metadata_json" @> $1::jsonb)',
+      parameters: ['{"routineStepReply":true}'],
+    });
   });
 
   it("setLocal emits a transaction-scoped SET LOCAL with no parameters", () => {

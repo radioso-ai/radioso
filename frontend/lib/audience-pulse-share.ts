@@ -2,7 +2,7 @@ import type {
   AudiencePulseShareExpiryDays,
   AudiencePulseShareSnapshot,
 } from '@/lib/api-audience-pulse-shares'
-import { percentOf } from '@/lib/audience-pulse-figures'
+import { assessedQuestionCount, percentOf } from '@/lib/audience-pulse-figures'
 import { poweredByReferralUrl } from '@/lib/powered-by'
 
 export const SHARE_EXPIRY_OPTIONS: readonly AudiencePulseShareExpiryDays[] = [7, 30, 90]
@@ -45,7 +45,7 @@ interface ShareHeadlineFigures {
   answeredPercent: number
 }
 
-/** The figures a link preview carries; null for a report saved before whole-window totals existed. */
+/** The figures a link preview carries, answered over assessed questions; null for a report saved before whole-window totals existed. */
 export const shareHeadlineFigures = (
   snapshot: Pick<AudiencePulseShareSnapshot, 'totals'>,
 ): ShareHeadlineFigures | null => {
@@ -54,7 +54,7 @@ export const shareHeadlineFigures = (
   return {
     questionCount: totals.questionCount,
     conversationCount: totals.conversationCount,
-    answeredPercent: percentOf(totals.answers.answered, totals.questionCount),
+    answeredPercent: percentOf(totals.answers.answered, assessedQuestionCount(totals.questionCount, totals.answers.notAssessed)),
   }
 }
 

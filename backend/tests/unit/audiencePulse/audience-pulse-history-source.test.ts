@@ -8,6 +8,7 @@ import {
   completeAudiencePulseWeeklyVolume,
   isAudiencePulseCustomerSource,
   isAudiencePulseEndUserChannel,
+  isAudiencePulseQuestion,
   type AudiencePulseConversationMessageRow,
   type AudiencePulseEligibleQuestionRow,
 } from "../../../src/modules/chat/audiencePulseHistorySource.js";
@@ -67,6 +68,16 @@ describe("Audience Pulse history source helpers", () => {
     expect(isAudiencePulseEndUserChannel(null)).toBe(true);
     expect(isAudiencePulseEndUserChannel("authenticated_chat")).toBe(false);
     expect(isAudiencePulseEndUserChannel("workbench_replay")).toBe(false);
+  });
+
+  it("counts a visitor's message as a question unless it answers a running routine's step (#2029)", () => {
+    const visitorMessage = { role: "user" as const, source: "customer" as const, sourceChannel: "website_embed", routineStepReply: false };
+
+    expect(isAudiencePulseQuestion(visitorMessage)).toBe(true);
+    expect(isAudiencePulseQuestion({ ...visitorMessage, routineStepReply: true })).toBe(false);
+    expect(isAudiencePulseQuestion({ ...visitorMessage, sourceChannel: "authenticated_chat" })).toBe(false);
+    expect(isAudiencePulseQuestion({ ...visitorMessage, source: "ai_agent" })).toBe(false);
+    expect(isAudiencePulseQuestion({ ...visitorMessage, role: "assistant" })).toBe(false);
   });
 
   it("keeps every UTC week that intersects the analysis period, including zero-volume weeks", () => {

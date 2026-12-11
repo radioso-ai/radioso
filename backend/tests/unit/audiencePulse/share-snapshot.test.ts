@@ -74,12 +74,12 @@ const sourceReport = () => ({
     contentGapEligibleCount: 6,
     unclassified: { questionCount: 4, answers, contentGapEligibleCount: 1 },
   },
-  dailyVolume: [{ day: "2026-11-01", questionCount: 2, conversationCount: 1, answeredCount: 1, contentGapEligibleCount: 0 }],
+  dailyVolume: [{ day: "2026-11-01", questionCount: 2, conversationCount: 1, answeredCount: 1, contentGapEligibleCount: 0, notAssessedCount: 1 }],
   previousPeriod: {
     period: { start: "2026-10-02T00:00:00.000Z", end: "2026-11-01T00:00:00.000Z" },
-    questionCount: 40, conversationCount: 20, answeredCount: 30, contentGapEligibleCount: 5,
+    questionCount: 40, conversationCount: 20, answeredCount: 30, contentGapEligibleCount: 5, notAssessedCount: 4,
   },
-  channels: [{ channel: "web", questionCount: 50, answeredCount: 40, contentGapEligibleCount: 6 }],
+  channels: [{ channel: "web", questionCount: 50, answeredCount: 40, contentGapEligibleCount: 6, notAssessedCount: 2 }],
   previousGeneratedAt: "2026-11-01T08:00:00.000Z",
 });
 
@@ -139,6 +139,32 @@ describe("share snapshot projection", () => {
     for (const key of ["totals", "dailyVolume", "channels", "previousPeriod", "previousGeneratedAt"]) {
       expect(snapshot).not.toHaveProperty(key);
     }
+  });
+
+  it("carries the not-assessed count of each day, channel and the previous period, which the answered rates leave out", () => {
+    const snapshot = projectShareSnapshot({ report: sourceReport(), brand: null, summaryCleared: false });
+
+    expect(snapshot.dailyVolume?.[0].notAssessedCount).toBe(1);
+    expect(snapshot.previousPeriod?.notAssessedCount).toBe(4);
+    expect(snapshot.channels?.[0].notAssessedCount).toBe(2);
+  });
+
+  it("shares a report saved before not-assessed counts existed, and still reads a link made from one", () => {
+    const report = sourceReport();
+    const withoutNotAssessed = <Counts extends { notAssessedCount: number }>({ notAssessedCount: _count, ...counts }: Counts) => counts;
+    const older = {
+      ...report,
+      dailyVolume: report.dailyVolume.map(withoutNotAssessed),
+      previousPeriod: withoutNotAssessed(report.previousPeriod),
+      channels: report.channels.map(withoutNotAssessed),
+    };
+
+    const snapshot = projectShareSnapshot({ report: older, brand: null, summaryCleared: false });
+
+    expect(snapshot.dailyVolume?.[0]).not.toHaveProperty("notAssessedCount");
+    expect(snapshot.previousPeriod).not.toHaveProperty("notAssessedCount");
+    expect(snapshot.channels?.[0]).not.toHaveProperty("notAssessedCount");
+    expect(audiencePulseShareSnapshotSchema.safeParse(JSON.parse(JSON.stringify(snapshot))).success).toBe(true);
   });
 
   it("carries a null previous period through", () => {

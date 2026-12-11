@@ -1,7 +1,7 @@
 ---
 title: "Code Map"
 description: "Navigation map from product areas to public surfaces, owners, tests, and related docs for focused feature work."
-last_updated: 2026-12-05
+last_updated: 2026-12-11
 ---
 
 # Code Map
@@ -1510,6 +1510,10 @@ visitor's earlier messages (the run trace's `earlierMessageSlotKeys`), the turn
 marks the earlier visitor messages that state the value, or, for a value the
 rule does not search for, those it read from before the routine started
 (`sensitiveMessageMarks` in `chat/services/routines/sensitiveTurnMarker.ts`).
+When the turn continues a routine already running, the same transaction marks
+its visitor message `routineStepReply` and drops the message's facet
+(`visitorMessageMarks` in `chat/services/routines/visitorMessageMarks.ts`);
+Audience Pulse counts no such message as a question.
 After commit the service publishes `conversation.turn_committed` so dashboard
 lists re-read the conversation, and the routine consent telemetry logs
 `routine_consent_withdrawn` and counts outcome `withdrawn`. The visitor's open
@@ -3060,7 +3064,7 @@ Primary internals:
 - `backend/src/modules/audiencePulse/services/topicLabelPrivacyAudit.ts` (regenerate-once-then-neutral-fallback privacy pass over a generated label)
 - `backend/src/modules/audiencePulse/domain/censusSeed.ts`, `topicVector.ts`
 - `backend/src/modules/audiencePulse/infra/audiencePulseRefreshRateLimiter.ts`
-- `backend/src/modules/chat/audiencePulseHistorySource.ts`
+- `backend/src/modules/chat/audiencePulseHistorySource.ts` (what counts as a question: the eligible-question query and its twin for a message already read, `isAudiencePulseQuestion`; a routine step reply, `routineStepReplySql` in `shared/infra/kysely/sqlHelpers.ts`, is left out)
 - `backend/src/db/repositories/audiencePulseSnapshotRepository.ts`
 - `backend/src/db/repositories/audiencePulseTopicStateRepository.ts` (`audience_pulse_topic_dismissals`, `audience_pulse_topic_drafts`)
 - `backend/src/db/repositories/audiencePulseHistoryHorizonRepository.ts` (workspace creation and conversation retention, which bound the previous-period comparison)
@@ -3154,7 +3158,10 @@ neither path below is built, so queued jobs stay durable rather than being
 drained into a no-op. Eligibility for a job is decided once, at enqueue time,
 by `isEligibleForFacetExtraction` in the Chat module (`facetExtractionEligibility.ts`)
 — the same predicate Audience Pulse reads history with, restated as a
-write-time check rather than duplicated.
+write-time check rather than duplicated. A message becomes a routine step
+reply only when its turn commits, after the job is queued, so the extractor
+skips a marked message (`routine_step_reply`), the commit deletes its facet,
+and `upsertFacet` writes none for it.
 
 Per-message claiming runs on the shared generic background-job runtime
 (`backend/src/shared/background-jobs/`, see that section) instead of a

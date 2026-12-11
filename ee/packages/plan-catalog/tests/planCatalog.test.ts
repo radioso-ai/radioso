@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { findModelListPrice, findPlan, formatPrice, MODEL_SPEND_ESTIMATE, PLAN_CATALOG, voiceMinutePriceCents } from "../src/index.js";
+import { findModelListPrice, findPlan, formatPrice, MODEL_SPEND_ESTIMATE, PLAN_CATALOG } from "../src/index.js";
 
 describe("findPlan", () => {
   it("returns the plan for a known id", () => {
@@ -159,7 +159,6 @@ describe("catalog invariants", () => {
 
   it("sells voice minutes on Radioso's account as a 250-minute pack for €50, €0.20 a minute (owner-approved 2026-12-09)", () => {
     expect(PLAN_CATALOG.voiceMinutes).toEqual({ packMinutes: 250, packPriceCents: 5000, stripeLookupKey: "voice_minutes_250" });
-    expect(voiceMinutePriceCents()).toBe(20);
   });
 
   it("sells voice minutes on the paid plans alone, by an explicit flag on each plan (owner-approved 2026-12-09)", () => {

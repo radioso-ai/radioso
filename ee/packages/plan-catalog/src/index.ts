@@ -81,7 +81,7 @@ export interface PlanAutoTopUp {
 /**
  * The prepaid voice-minute pack: call time on Radioso's own voice vendor account, sold apart from
  * the plan's conversations and kept as a balance of seconds. A minute costs
- * `packPriceCents / packMinutes` ({@link voiceMinutePriceCents}); only the pack is stored.
+ * `packPriceCents / packMinutes`; only the pack is stored.
  */
 export interface PlanVoiceMinutes {
   readonly packMinutes: number;
@@ -151,9 +151,6 @@ export const PLAN_CATALOG: PlanCatalog = plansJson as PlanCatalog;
 
 export const findPlan = (id: string): Plan | undefined =>
   PLAN_CATALOG.plans.find((plan) => plan.id === id);
-
-/** What a minute of the voice-minute pack costs, in cents. */
-export const voiceMinutePriceCents = (): number => PLAN_CATALOG.voiceMinutes.packPriceCents / PLAN_CATALOG.voiceMinutes.packMinutes;
 
 export const formatPrice = (cents: number, currency: string = PLAN_CATALOG.currency): string => {
   const isWhole = cents % 100 === 0;

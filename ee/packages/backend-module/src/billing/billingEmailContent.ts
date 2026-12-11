@@ -103,7 +103,7 @@ export const buildVoiceMinutesRanOutEmail = (input: { accountId: string; appBase
       preheader: "Calls on Radioso's voice account are paused.",
       heading: "Your voice minutes ran out",
       paragraphs: [
-        "Calls on Radioso's voice account stop until the balance holds a minute again. Calls on your own ElevenLabs key keep running.",
+        "Calls on Radioso's voice account stop until the balance holds a minute again. Calls on your own voice vendor key keep running.",
         "Buy voice minutes under Plan & usage, or turn on voice auto top-up.",
       ],
       ...(cta ? { cta } : {}),

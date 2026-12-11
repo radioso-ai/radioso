@@ -440,7 +440,21 @@ interface ApplicationExtensionRegistry {
   periodicTaskRegistrations: ApplicationPeriodicTaskRegistration[];
 }
 
+/**
+ * Whether this stack runs voice calls on Radioso's own vendor account, the calls prepaid voice
+ * minutes pay for. Composition decides it from the voice runtimes it wires; a module that sells or
+ * advertises those minutes reads it here and sells none where it is false.
+ */
+export interface VoicePlatformOffer {
+  readonly offered: boolean;
+}
+
+/** What a coordinator given no voice runtimes tells its modules: no call runs on Radioso's account. */
+const NO_VOICE_PLATFORM: VoicePlatformOffer = { offered: false };
+
 export interface ApplicationModuleRegistrationContext {
+  /** Whether this stack runs voice calls on Radioso's own vendor account. */
+  readonly voicePlatform: VoicePlatformOffer;
   registerConnector(plugin: ConnectorPlugin): void;
   registerTelemetrySink(sink: TelemetrySink): void;
   registerProductAnalyticsSink(sink: ProductAnalyticsSink): void;
@@ -528,7 +542,11 @@ export const createApplicationExtensionRegistry = (): ApplicationExtensionRegist
   periodicTaskRegistrations: [],
 });
 
-const createRegistrationContext = (registry: ApplicationExtensionRegistry): ApplicationModuleRegistrationContext => ({
+const createRegistrationContext = (
+  registry: ApplicationExtensionRegistry,
+  voicePlatform: VoicePlatformOffer,
+): ApplicationModuleRegistrationContext => ({
+  voicePlatform,
   registerConnector(plugin) {
     registry.connectors.push(plugin);
   },
@@ -663,13 +681,17 @@ export class ApplicationModuleCoordinator {
   private readonly modules = new Map<string, ApplicationModule>();
   private readonly logger: Pick<AppLogger, "error">;
   private readonly registry: ApplicationExtensionRegistry;
+  private readonly voicePlatform: VoicePlatformOffer;
 
   constructor(options: {
     logger: Pick<AppLogger, "error">;
     registry: ApplicationExtensionRegistry;
+    /** What the stack's voice runtimes offer its modules; the application's composition always says. */
+    voicePlatform?: VoicePlatformOffer;
   }) {
     this.logger = options.logger;
     this.registry = options.registry;
+    this.voicePlatform = options.voicePlatform ?? NO_VOICE_PLATFORM;
   }
 
   get registeredModules(): ApplicationModule[] {
@@ -677,7 +699,7 @@ export class ApplicationModuleCoordinator {
   }
 
   apply(modules: ApplicationModule[]): void {
-    const context = createRegistrationContext(this.registry);
+    const context = createRegistrationContext(this.registry, this.voicePlatform);
 
     for (const module of modules) {
       if (this.modules.has(module.id)) {

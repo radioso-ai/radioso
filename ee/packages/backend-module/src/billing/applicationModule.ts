@@ -11,7 +11,7 @@ import { billingMigrator } from "./billingMigrator.js";
 import { createBillingRoutes, type BillingConfig } from "./billingRoutes.js";
 import { AutoTopUpDispatcher } from "./autoTopUpDispatcher.js";
 import { StripeSdkGateway } from "./stripeSdkGateway.js";
-import { TOP_UP_PACK_KINDS } from "./topUpPacks.js";
+import { TOP_UP_PACK_KINDS, topUpPackSales } from "./topUpPacks.js";
 import { VoiceRunOutNotifier } from "./voiceRunOutNotifier.js";
 import { voiceMinuteTopUpsOnLowBalance } from "./voiceMinuteTopUps.js";
 
@@ -64,23 +64,26 @@ export const createBillingApplicationModule = (): BillingApplicationModule => {
     name: "Radioso Enterprise Billing",
     voiceMinuteTopUps: (context) => voiceMinuteTopUpsOnLowBalance({ ...context, gateway }),
     register(context) {
+      // What this stack sells: voice-minute packs only where its voice runtimes run calls on
+      // Radioso's own account, the calls those minutes pay for.
+      const sales = topUpPackSales(context.voicePlatform);
       context.registerRouteMount({
         path: "/api/v1/plans",
-        createRouter: () => createPlansRoutes(),
+        createRouter: () => createPlansRoutes(sales),
       });
       // The plan decides which models a managed workspace runs; the usage-limit service already
       // knows which plan an account is on, so the policy reads through it rather than re-deriving.
       context.registerManagedModelPolicy?.(({ database }) =>
         new EnterpriseManagedModelPolicy(new EnterpriseUsageLimitService(database)));
-      // Voice calls on Radioso's own vendor account follow the plan and the prepaid voice balance,
-      // read the same way.
+      // Voice calls on Radioso's own vendor account follow the plan, what this stack sells, and the
+      // prepaid voice balance, read the same way.
       context.registerVoicePlatformPolicy?.(({ database }) =>
-        new EnterpriseVoicePlatformPolicy(new EnterpriseUsageLimitService(database)));
+        new EnterpriseVoicePlatformPolicy(new EnterpriseUsageLimitService(database), sales));
 
       context.registerDatabaseMigrator(billingMigrator);
       context.registerRouteMount({
         path: "/api/v1/ee/billing",
-        createRouter: (dependencies) => createBillingRoutes(dependencies, config, { gateway }),
+        createRouter: (dependencies) => createBillingRoutes(dependencies, config, sales, { gateway }),
       });
 
       // Opt-in auto top-up's sweep, 60s tick, one pack after the other, then the voice-minutes

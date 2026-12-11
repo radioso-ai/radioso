@@ -10,6 +10,7 @@ import { HttpError } from "../shared/httpError.js";
 import type { BillingCustomerPatch, BillingCustomerRepository, BillingCustomerRow } from "./billingCustomerRepository.js";
 import type { AutoTopUpRepository, AutoTopUpSettingsPatch, AutoTopUpSettingsRow } from "./autoTopUpRepository.js";
 import { createBillingRoutes, type BillingConfig } from "./billingRoutes.js";
+import { topUpPackSales } from "./topUpPacks.js";
 import type { StripeGateway, StripeWebhookEvent } from "./stripeGateway.js";
 import { StripeSignatureVerificationError } from "./stripeGateway.js";
 
@@ -230,6 +231,8 @@ const createApp = (
     autoTopUpRepository?: AutoTopUpRepository;
     voiceAutoTopUpRepository?: AutoTopUpRepository;
     dependencyOptions?: Parameters<typeof createDependencies>[1];
+    /** Whether the stack runs voice calls on Radioso's own account, so sells voice minutes; true by default. */
+    voicePlatformOffered?: boolean;
     /** The account's assigned usage-limit profile key. `null` (the default) mirrors an
      *  unassigned account, which `getAccountUsage` reports with `profile: null`, and the
      *  routes resolve to the catalog's default plan (comet). */
@@ -259,7 +262,7 @@ const createApp = (
   });
   app.use(
     "/api/v1/ee/billing",
-    createBillingRoutes(dependencies, config, {
+    createBillingRoutes(dependencies, config, topUpPackSales({ offered: overrides.voicePlatformOffered ?? true }), {
       gateway: overrides.gateway,
       repository: overrides.repository ?? new FakeBillingCustomerRepository(),
       autoTopUpRepositories: {
@@ -725,6 +728,42 @@ describe("voice minutes on Radioso's voice account", () => {
 
     expect(response.body.error.code).toBe("voice_minutes_unavailable");
     expect(gateway.findPriceByLookupKey).not.toHaveBeenCalled();
+  });
+
+  describe("on a stack that runs no voice call on Radioso's account", () => {
+    const onStack = (overrides: Parameters<typeof createApp>[1] = {}) =>
+      createApp(configuredConfig, { repository: activeRepository(), profileKey: "planet", voicePlatformOffered: false, ...overrides });
+
+    it("reports voice minutes and their auto top-up as unavailable on a paid plan, and still sells conversation packs", async () => {
+      const response = await withSessionCookie(request(onStack()).get("/api/v1/ee/billing/me")).expect(200);
+
+      expect(response.body.voiceMinutes).toEqual({ available: false, autoTopUp: expect.objectContaining({ available: false }) });
+      expect(response.body.topUpAvailable).toBe(true);
+      expect(response.body.autoTopUp).toEqual(expect.objectContaining({ available: true }));
+    });
+
+    it("refuses a voice pack checkout without touching Stripe", async () => {
+      const gateway = createFakeGateway();
+      const response = await withSessionCookie(
+        request(onStack({ gateway })).post("/api/v1/ee/billing/checkout").send({ pack: "voice_minutes", returnPath: "/usage" }),
+      ).expect(409);
+
+      expect(response.body.error.code).toBe("voice_minutes_unavailable");
+      expect(gateway.findPriceByLookupKey).not.toHaveBeenCalled();
+      expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it("refuses to turn voice auto top-up on, and writes nothing", async () => {
+      const voiceAutoTopUpRepository = new FakeAutoTopUpRepository();
+      const response = await withSessionCookie(
+        request(onStack({ voiceAutoTopUpRepository }))
+          .put("/api/v1/ee/billing/auto-top-up")
+          .send({ pack: "voice_minutes", enabled: true, maxPacksPerMonth: 2 }),
+      ).expect(409);
+
+      expect(response.body.error.code).toBe("auto_top_up_unavailable");
+      expect(await voiceAutoTopUpRepository.getSettings(sessionAccountId)).toBeNull();
+    });
   });
 });
 

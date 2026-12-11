@@ -2,7 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 
 import { PLAN_CATALOG } from "@radioso/plan-catalog";
 
-import { grantTopUpPack, planSellsTopUpPack, topUpPackForLookupKey, topUpPackGrantFacts, topUpPackLookupKey, topUpPackOf } from "./topUpPacks.js";
+import {
+  grantTopUpPack,
+  planSellsTopUpPack,
+  topUpPackForLookupKey,
+  topUpPackGrantFacts,
+  topUpPackLookupKey,
+  topUpPackOf,
+  topUpPackSales,
+} from "./topUpPacks.js";
 
 describe("the packs an account tops up with", () => {
   it("prices each pack by its own catalog lookup key, and reads a key back to its pack", () => {
@@ -21,6 +29,28 @@ describe("the packs an account tops up with", () => {
     expect(planSellsTopUpPack("planet", "voice_minutes")).toBe(true);
     expect(planSellsTopUpPack("satellite", "conversations")).toBe(true);
     expect(planSellsTopUpPack("starter_100", "voice_minutes")).toBe(false);
+  });
+
+  it("sells voice minutes only on a stack that runs voice calls on Radioso's own account, and conversations on any", () => {
+    const offered = topUpPackSales({ offered: true });
+    const notOffered = topUpPackSales({ offered: false });
+
+    expect(offered.sells("satellite", "voice_minutes")).toBe(true);
+    expect(offered.sells("comet", "voice_minutes")).toBe(false);
+    expect(notOffered.sells("satellite", "voice_minutes")).toBe(false);
+    expect(notOffered.sells("planet", "voice_minutes")).toBe(false);
+    expect(notOffered.sells("satellite", "conversations")).toBe(true);
+    expect(notOffered.sells("comet", "conversations")).toBe(false);
+  });
+
+  it("advertises the voice-minute pack, and the plans that sell it, only on a stack that sells it", () => {
+    expect(topUpPackSales({ offered: true }).catalog).toEqual(PLAN_CATALOG);
+
+    const advertised = topUpPackSales({ offered: false }).catalog;
+    expect(advertised).not.toHaveProperty("voiceMinutes");
+    expect(advertised.plans.map((plan) => plan.voiceMinutes)).toEqual(PLAN_CATALOG.plans.map(() => false));
+    expect(advertised.plans.map((plan) => plan.topUps)).toEqual(PLAN_CATALOG.plans.map((plan) => plan.topUps));
+    expect(advertised.topUp).toEqual(PLAN_CATALOG.topUp);
   });
 
   it("reads an invoice's pack, taking one that names none for conversations", () => {

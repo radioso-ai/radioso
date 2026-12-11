@@ -14,7 +14,7 @@ import { PostgresBillingCustomerRepository } from "./billingCustomerRepository.j
 import type { AutoTopUpRepository, AutoTopUpSettingsRow } from "./autoTopUpRepository.js";
 import { PostgresAutoTopUpRepository } from "./autoTopUpRepository.js";
 import { isAutoTopUpAvailable, isTopUpEligible, lookupKeyFor, upgradePlanIdFor } from "./planPricing.js";
-import { planSellsTopUpPack, topUpPackLookupKey, type TopUpPackKind } from "./topUpPacks.js";
+import { topUpPackLookupKey, type TopUpPackKind, type TopUpPackSales } from "./topUpPacks.js";
 import { handleBillingWebhookEvent } from "./billingWebhookHandler.js";
 import { StripeSignatureVerificationError, type StripeGateway } from "./stripeGateway.js";
 
@@ -147,9 +147,14 @@ const ensureCustomer = async (
   });
 };
 
+/**
+ * `sales` says which packs this stack sells (no voice-minute pack where it runs no voice call on
+ * Radioso's account), for the `/me` summary, auto top-up and checkout alike.
+ */
 export const createBillingRoutes = (
   dependencies: RouteDependencies,
   config: BillingConfig,
+  sales: Pick<TopUpPackSales, "sells">,
   overrides: BillingRouteOverrides = {},
 ): ExpressRouter => {
   const router = Router();
@@ -172,6 +177,12 @@ export const createBillingRoutes = (
   };
   const usageService = overrides.usageService ?? new EnterpriseUsageLimitService(dependencies.connectorDb);
   const gateway = overrides.gateway ?? null;
+
+  /** Auto top-up for a pack: this stack sells the pack, and the plan and subscription allow it. */
+  const autoTopUpAvailable = (
+    subscription: Omit<Parameters<typeof isAutoTopUpAvailable>[0], "pack">,
+    pack: TopUpPackKind,
+  ): boolean => sales.sells(subscription.planId, pack) && isAutoTopUpAvailable({ ...subscription, pack });
 
   const requireGateway = (): StripeGateway => {
     requireConfigured(config);
@@ -196,11 +207,11 @@ export const createBillingRoutes = (
       const subscription = { planId, subscriptionStatus: row?.status ?? "none", hasSubscription: Boolean(row?.stripeSubscriptionId) };
       const autoTopUp = await buildAutoTopUpSummary(autoTopUpRepositories.conversations, {
         accountId,
-        available: isAutoTopUpAvailable({ ...subscription, pack: "conversations" }),
+        available: autoTopUpAvailable(subscription, "conversations"),
       });
       const voiceAutoTopUp = await buildAutoTopUpSummary(autoTopUpRepositories.voice_minutes, {
         accountId,
-        available: isAutoTopUpAvailable({ ...subscription, pack: "voice_minutes" }),
+        available: autoTopUpAvailable(subscription, "voice_minutes"),
       });
 
       res.status(200).json({
@@ -217,9 +228,9 @@ export const createBillingRoutes = (
         // than inheriting the free plan's display fallback.
         topUpAvailable: isTopUpEligible(planId),
         autoTopUp,
-        // Voice minutes on Radioso's voice account: whether the plan sells them, and their own
-        // auto top-up. The balance itself is on the usage summary (`monthlyVoice.balanceSeconds`).
-        voiceMinutes: { available: planSellsTopUpPack(planId, "voice_minutes"), autoTopUp: voiceAutoTopUp },
+        // Voice minutes on Radioso's voice account: whether they are on sale to this plan here, and
+        // their own auto top-up. The balance itself is on the usage summary (`monthlyVoice.balanceSeconds`).
+        voiceMinutes: { available: sales.sells(planId, "voice_minutes"), autoTopUp: voiceAutoTopUp },
       });
     } catch (error) {
       next(error);
@@ -234,12 +245,10 @@ export const createBillingRoutes = (
       const usage = await usageService.getAccountUsage(accountId);
       const planId = usage.profile?.key ?? PLAN_CATALOG.defaultPlanId;
       const row = await repository.findByAccount(accountId);
-      const available = isAutoTopUpAvailable({
-        planId,
-        subscriptionStatus: row?.status ?? "none",
-        hasSubscription: Boolean(row?.stripeSubscriptionId),
-        pack: body.pack,
-      });
+      const available = autoTopUpAvailable(
+        { planId, subscriptionStatus: row?.status ?? "none", hasSubscription: Boolean(row?.stripeSubscriptionId) },
+        body.pack,
+      );
       if (!available) {
         throw new HttpError(409, "auto_top_up_unavailable", "Auto top-up is not available for this account.");
       }
@@ -280,9 +289,9 @@ export const createBillingRoutes = (
         const pack: TopUpPackKind = body.pack === "voice_minutes" ? "voice_minutes" : "conversations";
         const usage = await usageService.getAccountUsage(accountId);
         const planId = usage.profile?.key ?? PLAN_CATALOG.defaultPlanId;
-        if (!planSellsTopUpPack(planId, pack)) {
+        if (!sales.sells(planId, pack)) {
           throw pack === "voice_minutes"
-            ? new HttpError(409, "voice_minutes_unavailable", "Voice minutes are only available on a paid plan.")
+            ? new HttpError(409, "voice_minutes_unavailable", "Voice minutes are not on sale for this account.")
             : new HttpError(409, "top_up_unavailable", "Prepaid top-up packs are only available on a paid plan.");
         }
 

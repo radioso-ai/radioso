@@ -354,6 +354,16 @@ describe("default application composition", () => {
     expect(composition.voicePlatformPolicyRegistration).toBe(policy);
   });
 
+  it("tells each module that no voice runtime it wires runs calls on Radioso's own vendor account", () => {
+    const offers: boolean[] = [];
+    createDefaultApplicationComposition({
+      logger: createLogger(),
+      modules: [{ id: "voice-platform-offer-reader", register: (context) => offers.push(context.voicePlatform.offered) }],
+    });
+
+    expect(offers).toEqual([false]);
+  });
+
   it("applies optional directive contributions through module registration", () => {
     const composition = createDefaultApplicationComposition({
       logger: createLogger(),

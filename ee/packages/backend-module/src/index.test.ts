@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import express from "express";
+import request from "supertest";
 import { describe, expect, it } from "vitest";
 
 import { createEnterpriseBackendModule } from "./index.js";
@@ -16,7 +18,8 @@ import type {
   PeriodicTaskRegistration,
 } from "./radiosoModuleTypes.js";
 
-const createCaptureContext = () => {
+/** `voicePlatformOffered`: whether the host's stack runs voice calls on Radioso's own account. */
+const createCaptureContext = (voicePlatformOffered = false) => {
   const databaseMigrators: ApplicationDatabaseMigrator[] = [];
   const routeMounts: ApplicationRouteMount[] = [];
   const accountCreatedHandlers: ApplicationAccountCreatedHandler[] = [];
@@ -27,6 +30,7 @@ const createCaptureContext = () => {
   let organizationCreationGuard: ApplicationOrganizationCreationGuardRegistration | undefined;
 
   const context: ApplicationModuleRegistrationContext = {
+    voicePlatform: { offered: voicePlatformOffered },
     registerDatabaseMigrator(migrator) {
       databaseMigrators.push(migrator);
     },
@@ -78,7 +82,26 @@ const createCaptureContext = () => {
   };
 };
 
+/** `GET /api/v1/plans` as the module mounts it for the context it registered with. */
+const readPlans = async (capture: ReturnType<typeof createCaptureContext>) => {
+  const mount = capture.routeMounts.find((candidate) => candidate.path === "/api/v1/plans");
+  if (!mount) throw new Error("No plans route mounted");
+  const app = express();
+  app.use(mount.path, mount.createRouter({} as never));
+  return (await request(app).get(mount.path).expect(200)).body as Record<string, unknown>;
+};
+
 describe("Enterprise backend module aggregation", () => {
+  it("advertises the voice-minute pack only where the host's stack runs voice calls on Radioso's own account", async () => {
+    const offered = createCaptureContext(true);
+    createEnterpriseBackendModule().register?.(offered.context);
+    const notOffered = createCaptureContext(false);
+    createEnterpriseBackendModule().register?.(notOffered.context);
+
+    expect(await readPlans(offered)).toHaveProperty("voiceMinutes");
+    expect(await readPlans(notOffered)).not.toHaveProperty("voiceMinutes");
+  });
+
   it("registers existing Enterprise contributions through feature modules", () => {
     const capture = createCaptureContext();
     const module = createEnterpriseBackendModule();

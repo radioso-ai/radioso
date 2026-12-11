@@ -16,6 +16,7 @@ import { PostgresAutoTopUpRepository } from "./autoTopUpRepository.js";
 import { AutoTopUpDispatcher } from "./autoTopUpDispatcher.js";
 import { StripeDefinitiveChargeError, type StripeGateway } from "./stripeGateway.js";
 import { EnterpriseVoicePlatformPolicy } from "../platformVoice/voicePlatformPolicy.js";
+import { topUpPackSales } from "./topUpPacks.js";
 import { voiceMinuteTopUpsOnLowBalance } from "./voiceMinuteTopUps.js";
 
 const integrationDatabaseUrl = process.env.INTEGRATION_DATABASE_URL;
@@ -213,7 +214,7 @@ describeIfDatabase("voice-minute auto top-up", () => {
     const usage = new EnterpriseUsageLimitService(database, {
       voiceBalanceLow: voiceMinuteTopUpsOnLowBalance({ database, gateway, audit, logger }),
     });
-    const policy = new EnterpriseVoicePlatformPolicy(usage);
+    const policy = new EnterpriseVoicePlatformPolicy(usage, topUpPackSales({ offered: true }));
 
     await expect(policy.mayUsePlatformVoice({ workspaceId })).resolves.toBe(true);
     await expect(policy.mayStartPlatformCall({ workspaceId })).resolves.toBe(true);

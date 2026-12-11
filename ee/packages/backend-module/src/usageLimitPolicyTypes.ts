@@ -38,8 +38,8 @@ export type AnswerUsageKind =
   | "test_run" | "pulse_report" | "page_read"
   | "voice_call_turn";
 
-/** Mirrors OSS's `VoiceVendorCredential` (in `backend/src/shared/domain/voiceVendor.ts`). */
-type VoiceVendorCredential = "workspace" | "platform";
+/** Mirrors OSS's `VoiceVendorAccount` (in `backend/src/shared/domain/voiceVendor.ts`). */
+type VoiceVendorAccount = "workspace" | "platform";
 
 /** Mirrors OSS's `VoiceTimeRecordInput` (in `backend/src/shared/domain/usageLimitPolicy.ts`). */
 export interface VoiceTimeRecordInput {
@@ -48,7 +48,7 @@ export interface VoiceTimeRecordInput {
   /** Call time since the call was last charged, in whole seconds. */
   seconds: number;
   /** Whose vendor account the call runs on, and so who the vendor bills for it. */
-  vendorCredential: VoiceVendorCredential;
+  vendorCredential: VoiceVendorAccount;
 }
 
 /**

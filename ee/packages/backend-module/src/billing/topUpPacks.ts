@@ -1,5 +1,6 @@
-import { PLAN_CATALOG, findPlan } from "@radioso/plan-catalog";
+import { PLAN_CATALOG, findPlan, type PlanCatalog } from "@radioso/plan-catalog";
 
+import type { VoicePlatformOffer } from "../radiosoModuleTypes.js";
 import type { VoiceGrantSource } from "../usageLimits/voiceBalance.js";
 
 /**
@@ -40,6 +41,33 @@ export const planSellsTopUpPack = (planId: string, pack: TopUpPackKind): boolean
   const plan = findPlan(planId);
   return (pack === "voice_minutes" ? plan?.voiceMinutes : plan?.topUps) ?? false;
 };
+
+/**
+ * What this stack sells and advertises: the catalog's packs per plan, less the voice-minute pack on
+ * a stack that runs no voice call on Radioso's own vendor account, the only calls those minutes pay
+ * for. Built once from the host's {@link VoicePlatformOffer}; checkout, auto top-up, the billing
+ * summary, the voice platform policy and the public plan catalog all ask it.
+ */
+export interface TopUpPackSales {
+  /** Whether an account on this plan may buy this pack here. */
+  sells(planId: string, pack: TopUpPackKind): boolean;
+  /** The plan catalog as this stack publishes it. */
+  readonly catalog: PublishedPlanCatalog;
+}
+
+/** The public plan catalog: the voice-minute pack is absent where the stack sells none. */
+type PublishedPlanCatalog = Omit<PlanCatalog, "voiceMinutes"> & Partial<Pick<PlanCatalog, "voiceMinutes">>;
+
+/** The catalog without the voice-minute pack, and with no plan selling it. */
+const catalogWithoutVoiceMinutes = (): PublishedPlanCatalog => {
+  const { voiceMinutes: _voiceMinutes, ...rest } = PLAN_CATALOG;
+  return { ...rest, plans: PLAN_CATALOG.plans.map((plan) => ({ ...plan, voiceMinutes: false })) };
+};
+
+export const topUpPackSales = (voicePlatform: VoicePlatformOffer): TopUpPackSales => ({
+  sells: (planId, pack) => (pack !== "voice_minutes" || voicePlatform.offered) && planSellsTopUpPack(planId, pack),
+  catalog: voicePlatform.offered ? PLAN_CATALOG : catalogWithoutVoiceMinutes(),
+});
 
 /** An auto top-up invoice's pack, from its `radioso_pack` metadata; invoices that name none buy conversations. */
 export const topUpPackOf = (metadataValue: string | undefined): TopUpPackKind =>

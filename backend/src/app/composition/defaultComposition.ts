@@ -81,6 +81,7 @@ import { createContactRoutineApplicationModule } from "./builtIn/contactRoutineM
 import { createWebhookSendApplicationModule } from "./builtIn/webhookSendModule.js";
 import { createConversationTransferNoticeApplicationModule } from "./builtIn/conversationTransferNoticeModule.js";
 import { createEmailChannelApplicationModule, type EmailChannelOptions } from "./emailChannel/index.js";
+import { voicePlatformOffer } from "./voiceChannel.js";
 import { createCustomerEmailApplicationModule } from "../../modules/customerEmail/composition.js";
 import { createSlackApplicationModule } from "../../modules/slack/composition.js";
 import { createOssOrganizationCreationApplicationModule } from "../../modules/auth/composition.js";
@@ -176,6 +177,7 @@ export const createDefaultApplicationComposition = (options: {
   const coordinator = new ApplicationModuleCoordinator({
     logger: options.logger,
     registry,
+    voicePlatform: voicePlatformOffer,
   });
   // Built-in OSS modules first; user-supplied modules can override their
   // registrations (e.g. a custom website-embed integration provider).

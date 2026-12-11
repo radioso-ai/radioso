@@ -16,7 +16,18 @@ import type {
 
 export type { SkillDefinition, SkillDisplayMetadata, SkillTurnStatus };
 
+/**
+ * Mirrors OSS's `VoicePlatformOffer` (`backend/src/app/composition/applicationModule.ts`): whether
+ * the host's stack runs voice calls on Radioso's own vendor account, the calls prepaid voice minutes
+ * pay for. The host's composition decides it from the voice runtimes it wires.
+ */
+export interface VoicePlatformOffer {
+  readonly offered: boolean;
+}
+
 export interface ApplicationModuleRegistrationContext {
+  /** Whether the host's stack runs voice calls on Radioso's own vendor account. */
+  readonly voicePlatform: VoicePlatformOffer;
   registerProductAnalyticsSink?(sink: ProductAnalyticsSink): void;
   registerErrorSink?(sink: ErrorSink): void;
   registerDatabaseMigrator(migrator: ApplicationDatabaseMigrator): void;

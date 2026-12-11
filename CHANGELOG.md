@@ -9,6 +9,14 @@ Cut a release with the **Cut Release** workflow. It reads the commits since the 
 tag, writes the entry above this line, tags the commit, and publishes a GitHub Release. A
 deploy then ships a release that already exists; it never mints one.
 
+## [1.43.0] - 2026-12-11
+
+### Added
+
+- **audience-pulse:** rate every share on assessed questions and explain not assessed ([#2033](https://github.com/radioso-ai/radioso/pull/2033))
+
+[1.43.0]: https://github.com/radioso-ai/radioso/compare/v1.42.0...v1.43.0
+
 ## [1.42.0] - 2026-12-11
 
 ### Added

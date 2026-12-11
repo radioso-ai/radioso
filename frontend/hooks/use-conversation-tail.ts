@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 
+import { usePollFailure } from '@/hooks/use-poll-failure'
 import { getApiErrorCode } from '@/lib/api-error'
 import { hitlApi } from '@/lib/api-hitl'
 import type { ChatConversationMessage, ConversationActivityEntry, ConversationOwnership } from '@/lib/api-types'
@@ -47,6 +48,9 @@ interface ConversationTailState {
   hasPolled: boolean
 }
 
+// A live inbox must not lag long behind once an outage clears.
+const MAX_FAILURE_DELAY_MS = 10_000
+
 export const useConversationTail = ({
   conversationId,
   enabled,
@@ -55,6 +59,7 @@ export const useConversationTail = ({
   onNotFound,
   restartKey = 0,
 }: UseConversationTailInput): ConversationTailState => {
+  const pollFailure = usePollFailure(intervalMs, MAX_FAILURE_DELAY_MS)
   const onNotFoundRef = useRef(onNotFound)
   useEffect(() => {
     onNotFoundRef.current = onNotFound
@@ -71,6 +76,7 @@ export const useConversationTail = ({
     let timeoutId: ReturnType<typeof setTimeout> | undefined
     let currentCursor: string | undefined = initialCursor
     let currentActivityCursor: string | undefined
+    pollFailure.onSuccess()
 
     queueMicrotask(() => {
       if (cancelled) {
@@ -91,10 +97,10 @@ export const useConversationTail = ({
       }
     }
 
-    const scheduleNextPoll = () => {
+    const scheduleNextPoll = (delayMs: number) => {
       timeoutId = setTimeout(() => {
         void poll()
-      }, intervalMs)
+      }, delayMs)
     }
 
     const poll = async () => {
@@ -117,6 +123,7 @@ export const useConversationTail = ({
         setHasPolled(true)
         currentCursor = tail.cursor ?? undefined
         currentActivityCursor = tail.activityCursor ?? undefined
+        pollFailure.onSuccess()
       } catch (caught) {
         if (cancelled) {
           return
@@ -127,11 +134,13 @@ export const useConversationTail = ({
           onNotFoundRef.current?.()
           return
         }
+
+        const delayMs = pollFailure.onFailure(caught)
+        if (delayMs !== null) scheduleNextPoll(delayMs)
+        return
       }
 
-      if (!cancelled) {
-        scheduleNextPoll()
-      }
+      scheduleNextPoll(intervalMs)
     }
 
     void poll()
@@ -143,7 +152,7 @@ export const useConversationTail = ({
       }
     }
     // restartKey only has to re-run the effect; the effect body reads nothing from it.
-  }, [conversationId, enabled, initialCursor, intervalMs, restartKey])
+  }, [conversationId, enabled, initialCursor, intervalMs, restartKey, pollFailure])
 
   return {
     messages: enabled ? messages : [],

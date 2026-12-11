@@ -4,9 +4,8 @@ import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { useAuth } from '@/lib/auth-context'
-import { LogoSpinner } from '@/components/ui/spinner'
 import { normalizeSameOriginReturnPath } from '@/lib/auth-return-url'
-import { AuthPage, type AuthMode } from './auth-page'
+import { AuthPage, AuthPageLoading, type AuthMode } from './auth-page'
 
 export function AuthRoutePage({ mode, returnTo }: { mode: AuthMode; returnTo?: string }) {
   const router = useRouter()
@@ -19,13 +18,7 @@ export function AuthRoutePage({ mode, returnTo }: { mode: AuthMode; returnTo?: s
     }
   }, [isAuthenticated, isBootstrapping, normalizedReturnTo, router])
 
-  if (isBootstrapping || isAuthenticated) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <LogoSpinner imageClassName="h-7 w-7" />
-      </div>
-    )
-  }
+  if (isBootstrapping || isAuthenticated) return <AuthPageLoading />
 
-  return <AuthPage mode={mode} returnTo={returnTo} />
+  return <AuthPage mode={mode} returnTo={returnTo} offerRegionChoice />
 }

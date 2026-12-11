@@ -1,7 +1,7 @@
 ---
 title: "Deployment"
 description: "Production deployment expectations for Radioso and the standalone docs portal."
-last_updated: 2026-12-09
+last_updated: 2026-12-10
 ---
 
 import { Callout } from 'nextra/components'
@@ -70,6 +70,27 @@ RADIOSO_OPERATOR_MCP_PUBLIC_URL=https://mcp.example.com/operator/mcp
 The credential epoch is a deployment-wide monotonic security value. Start at `1`, and increase it when rotating the Operator MCP internal secret or invalidating all issued Operator MCP credentials. Before rolling replicas, load `DATABASE_URL`, `OPERATOR_MCP_RESOURCE_URL`, the new `OPERATOR_MCP_INTERNAL_SECRET`, and the new `OPERATOR_MCP_CREDENTIAL_EPOCH`; set `OPERATOR_MCP_PREVIOUS_CREDENTIAL_EPOCH` to the current persisted epoch; then run `pnpm --dir backend run operator-mcp:rotate-credential-state` once. Roll the same new epoch and secret to every backend and MCP instance before serving traffic. Instances with an older epoch or a different secret fingerprint fail readiness. Tokens and refresh lineages issued under an older epoch stop working, including after a database restore. Keep the epoch value at or above the last value used by the deployment.
 
 The dashboard exposes `operator:read`, `operator:probe`, `operator:propose`, `operator:write`, and `operator:act` through the catalog in every workspace. `operator:write` applies only the exact reviewed operation the person confirmed: a draft-only change needs their confirmation in the conversation, and a live or irreversible change needs their signed-in approval on the review page. It does not replace the user's workspace permissions. Verification is capped at six operations per credential each minute; Test Chat's `send_test_chat_message` draws from its own 30-per-minute ceiling instead. A call that exceeds either one answers HTTP 429 with a `Retry-After` header and matching `retryAfterSeconds`/`resetAt` fields in the body. The API access card reports disabled, misconfigured, or unavailable states without offering a personal-token workaround.
+
+## Sign-in regions
+
+When you run one stack per region, each with its own database, an account exists only in the region where it was created. A visitor who lands on the wrong region's sign-in page is told "Invalid email or password" for an account that works fine in its own region. Listing the regions gives the sign-in and signup pages a **Data region** switch, so the visitor can open the right region's page before typing anything.
+
+Set the same list on every region's frontend. Each entry is a label, that region's dashboard origin, and an optional two-letter `flag` code drawn beside the label (`eu` and `us` have artwork; any other code shows the label alone):
+
+```dotenv
+RADIOSO_CLOUD_REGIONS=[{"label":"Europe","flag":"eu","appUrl":"https://app.example.com"},{"label":"United States","flag":"us","appUrl":"https://app-us.example.com"}]
+```
+
+On the bundled Terraform, set `cloud_regions` in each environment root instead; it writes this value for you:
+
+```hcl
+cloud_regions = [
+  { label = "Europe", flag = "eu", app_url = "https://app.example.com" },
+  { label = "United States", flag = "us", app_url = "https://app-us.example.com" },
+]
+```
+
+The frontend reads the value at request time, so a change takes effect on the next page load without a rebuild. The page marks the region whose origin it is served from, and picking another region opens that region's `/login` or `/signup`. The switch appears only on a page served from one of two or more listed origins, so a single-region deployment, or a stack reached through its Cloud Run URL, shows no switch. It also stays off on a sign-in page reached through a link into one region, such as a workspace link or an Operator MCP consent, because that link only works in the region that issued it.
 
 ## Enterprise Edition deployment
 

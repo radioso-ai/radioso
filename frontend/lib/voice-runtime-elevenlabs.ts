@@ -102,10 +102,12 @@ export const elevenLabsVoiceRuntime: VoiceRuntime = {
     const stopWatching = watchVendorSocket(new URL(signedUrl).origin, (socket) => {
       stopWatching()
       callbacks.onConnecting()
-      // Closed on the next task, once the client has attached its listeners to the socket it is
-      // constructing right now, so it hears the close and gives up.
+      // Closed once the client has attached its listeners to the socket it is constructing right
+      // now, so it hears the close and gives up. It attaches them synchronously, so a microtask is
+      // late enough; a timer is not early enough, since the socket's open event can be delivered
+      // first, and the client answers an open socket with its session start.
       abandonHandshake = () => {
-        setTimeout(() => socket.close(), 0)
+        queueMicrotask(() => socket.close())
       }
       if (signal.aborted) abandonHandshake()
       else signal.addEventListener('abort', abandonHandshake, { once: true })

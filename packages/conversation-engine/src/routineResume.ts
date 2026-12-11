@@ -183,7 +183,7 @@ const settleRoutineTurn = async (claimed: ClaimedRoutineTurn, response: Renderab
   events.push(inputEvent);
 
   const saved = result.nextState ?? completedRoutineState(state, result);
-  await (start ? request.routineStore!.save(saved, start) : request.routineStore!.save(saved));
+  await request.routineStore!.save(saved, start);
 
   const responseEvent = createResponseEvent(request.sessionId, response);
   await request.stores.appendEvent(responseEvent);

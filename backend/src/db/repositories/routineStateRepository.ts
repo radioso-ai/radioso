@@ -201,7 +201,7 @@ export class RoutineStateRetention implements ConversationDataRetentionRule {
                last_step_id = run.path[cardinality(run.path)],
                updated_at = now()
           FROM swept
-         WHERE run.execution_id = swept.execution_id AND run.ended_at IS NULL
+         WHERE run.execution_id = swept.execution_id AND run.conversation_id = swept.session_id AND run.ended_at IS NULL
         RETURNING run.execution_id
       ), deleted AS (
         DELETE FROM routine_states AS state USING swept WHERE state.session_id = swept.session_id

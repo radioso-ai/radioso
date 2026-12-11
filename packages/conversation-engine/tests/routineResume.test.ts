@@ -83,7 +83,7 @@ describe("resumeRoutine completion persistence", () => {
     });
 
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ path: ["ask_contact"], status: "completed" }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ path: ["ask_contact"], status: "completed" }), undefined);
   });
 
   it("still appends the terminal step a normal completion actually moved to", async () => {
@@ -112,7 +112,7 @@ describe("resumeRoutine completion persistence", () => {
     });
 
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ path: ["ask_contact", "done"] }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ path: ["ask_contact", "done"] }), undefined);
   });
 
   it("appends the terminal step from the ending itself when the runner reports no trace", async () => {
@@ -130,7 +130,7 @@ describe("resumeRoutine completion persistence", () => {
       history: [],
     });
 
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ path: ["ask_contact", "done"], status: "completed" }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ path: ["ask_contact", "done"], status: "completed" }), undefined);
   });
 
   it("keeps every value the run ended with, the ending turn's included, on the completed record (#1452)", async () => {
@@ -163,6 +163,6 @@ describe("resumeRoutine completion persistence", () => {
     expect(save).toHaveBeenCalledWith(expect.objectContaining({
       status: "completed",
       variables: { full_name: "Giulia", email: "giulia@example.com", request_ref: "REQ-7" },
-    }));
+    }), undefined);
   });
 });

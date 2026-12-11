@@ -10212,6 +10212,13 @@ CREATE INDEX routine_consent_wording_versions_retention_idx ON public.routine_co
 
 
 --
+-- Name: routine_runs_agent_revision_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX routine_runs_agent_revision_idx ON public.routine_runs USING btree (agent_revision_id) WHERE (agent_revision_id IS NOT NULL);
+
+
+--
 -- Name: routine_runs_conversation_routine_idx; Type: INDEX; Schema: public; Owner: -
 --
 

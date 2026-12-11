@@ -8,11 +8,14 @@ import type { RoutineEventOutcome } from "./workspaceEventLog.js";
  */
 export type RoutineRunStartSource = "visitor_request" | "no_answer" | "clarification_pick" | "direct_invocation";
 
-/** How a run ended: its ending's outcome, or `abandoned` when its state went while it was still open. */
+/**
+ * How a run ended: its ending's outcome, or `abandoned` when its state went while it was still open.
+ * `abandoned` is provisional: a later save of the same run reopens it or closes it with its ending.
+ */
 export type RoutineRunOutcome = RoutineEventOutcome | "abandoned";
 
-/** What closed a run: its ending, the retention sweep, or a new run's state replacing its row. */
-export type RoutineRunCloser = "ending" | "sweep" | "replacement";
+/** What closed a run: its ending, the retention sweep, another run's state replacing its row, or a turn clearing the row. */
+export type RoutineRunCloser = "ending" | "sweep" | "replacement" | "clear";
 
 /** What one saved routine state records of its run: the step ids it walked, never a slot value. */
 export interface RoutineRunWrite {

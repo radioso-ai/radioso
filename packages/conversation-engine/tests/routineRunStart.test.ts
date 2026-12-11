@@ -94,6 +94,6 @@ describe("routine run start reported on the save", () => {
     await new DefaultConversationEngine().attemptRoutine(request);
 
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save.mock.calls[0]).toHaveLength(1);
+    expect(save.mock.calls[0]?.[1]).toBeUndefined();
   });
 });

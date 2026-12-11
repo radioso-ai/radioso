@@ -6,9 +6,11 @@
 -- conversation's channel and the agent revision it is pinned to, none for a legacy conversation),
 -- how it started, and whether the conversation had already closed a run of the routine. Each later
 -- turn writes the step path (step ids, never a slot value); the turn that ends the run closes it
--- with its outcome and last step. A run whose state row goes while it is still open (the retention
--- sweep, or a new run's state replacing it) closes as `abandoned` at the row's last update. A
--- `resume_existing` re-entry reopens the run under its execution id. Test probes record no run.
+-- with its outcome and last step. A run whose state goes while it is still open closes as
+-- `abandoned`: the retention sweep closes it at its state row's last update, and a turn that writes
+-- another run's state, or clears it, closes it at the run's last move. `abandoned` is provisional: a
+-- turn that loaded the run before then and commits after reopens it, or closes it with its ending.
+-- A `resume_existing` re-entry reopens the run under its execution id. Test probes record no run.
 --
 -- The row goes with its conversation.
 --
@@ -42,3 +44,5 @@ CREATE TABLE routine_runs (
 CREATE INDEX routine_runs_conversation_routine_idx ON routine_runs (conversation_id, routine_id);
 -- A workspace's runs by when they started, for reporting over a period.
 CREATE INDEX routine_runs_workspace_started_idx ON routine_runs (workspace_id, started_at);
+-- The revision's runs, for the SET NULL when a revision goes.
+CREATE INDEX routine_runs_agent_revision_idx ON routine_runs (agent_revision_id) WHERE agent_revision_id IS NOT NULL;

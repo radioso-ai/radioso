@@ -64,8 +64,17 @@ describe("routine run write (#2031)", () => {
     expect(routineRunWrite(transition)).toMatchObject({ startSource: "direct_invocation", outcome: "handoff" });
   });
 
-  it("closes a run whose routine the turn could not name as complete, the way the event log reads it", () => {
+  it("closes a run whose routine the turn could not name with the kind its ending recorded", () => {
+    for (const outcome of ["handoff", "action", "stuck", "consent_declined"] as const) {
+      const ended = state({ status: "completed", metadata: { terminalKind: outcome } });
+      expect(routineRunWrite({ kind: "save", state: ended })).toMatchObject({ outcome });
+    }
+  });
+
+  it("closes a run whose routine the turn could not name, and whose ending recorded no known kind, as complete", () => {
     expect(routineRunWrite({ kind: "save", state: state({ status: "completed" }) })).toMatchObject({ outcome: "complete" });
+    const unknown = state({ status: "completed", metadata: { terminalKind: "teleported" } });
+    expect(routineRunWrite({ kind: "save", state: unknown })).toMatchObject({ outcome: "complete" });
   });
 
   it("moves a suspended run without closing it", () => {

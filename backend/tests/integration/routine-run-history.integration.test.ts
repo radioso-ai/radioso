@@ -32,6 +32,7 @@ interface RunRow {
   outcome: string | null;
   started_at: Date;
   ended_at: Date | null;
+  updated_at: Date;
 }
 
 describeIntegration("routine run history (Postgres, #2031)", () => {
@@ -253,12 +254,13 @@ describeIntegration("routine run history (Postgres, #2031)", () => {
       expect(await runOf(again)).toMatchObject({ repeat: true, start_source: "visitor_request" });
     });
 
-    it("closes the open run a new run's state replaces as abandoned when its row last moved", async () => {
+    it("closes the open run a new run's state replaces as abandoned when the run last moved", async () => {
       const { workspaceId, conversationId } = await seedConversation();
       const left = randomUUID();
       await commit(workspaceId, conversationId, await captured(active(conversationId, left, ["ask_guests", "ask_email"]), { start: "activator", source: "visitor_request" }));
       // The visitor walked away; the row expired, and the sweep has not reached it yet.
       await ageState(conversationId, "2026-12-01T10:00:00Z");
+      await database.query("UPDATE routine_runs SET updated_at = '2026-12-01T10:00:00Z' WHERE execution_id = $1", [left]);
 
       closes.length = 0;
       const next = randomUUID();
@@ -269,6 +271,52 @@ describeIntegration("routine run history (Postgres, #2031)", () => {
       expect(abandoned?.ended_at?.toISOString()).toBe("2026-12-01T10:00:00.000Z");
       expect(await runOf(next)).toMatchObject({ outcome: null, ended_at: null });
       expect(closes).toEqual([{ outcome: "abandoned", closedBy: "replacement", count: 1 }]);
+    });
+
+    it("closes every other open run of the conversation when a new run saves, its state row gone or not", async () => {
+      const { workspaceId, conversationId } = await seedConversation();
+      const left = randomUUID();
+      await commit(workspaceId, conversationId, await captured(active(conversationId, left, ["ask_guests"]), { start: "activator", source: "visitor_request" }));
+      // Its row went without closing it, so no state row names it any more.
+      await database.query("DELETE FROM routine_states WHERE session_id = $1", [conversationId]);
+
+      closes.length = 0;
+      const next = randomUUID();
+      await commit(workspaceId, conversationId, await captured(active(conversationId, next, ["ask_guests"], "callback"), { start: "activator", source: "visitor_request" }));
+
+      expect(await runOf(left)).toMatchObject({ outcome: "abandoned", last_step_id: "ask_guests" });
+      expect(await runOf(next)).toMatchObject({ outcome: null, ended_at: null });
+      expect(closes).toEqual([{ outcome: "abandoned", closedBy: "replacement", count: 1 }]);
+    });
+
+    it("closes the conversation's open runs as abandoned when a turn clears its routine state", async () => {
+      const { workspaceId, conversationId } = await seedConversation();
+      const executionId = randomUUID();
+      await commit(workspaceId, conversationId, await captured(active(conversationId, executionId, ["ask_guests", "ask_email"]), { start: "activator", source: "visitor_request" }));
+
+      closes.length = 0;
+      await commit(workspaceId, conversationId, { kind: "clear", sessionId: conversationId });
+
+      expect(await runOf(executionId)).toMatchObject({ outcome: "abandoned", last_step_id: "ask_email" });
+      expect(await database.query("SELECT 1 FROM routine_states WHERE session_id = $1", [conversationId])).toEqual([]);
+      expect(closes).toEqual([{ outcome: "abandoned", closedBy: "clear", count: 1 }]);
+    });
+
+    it("never touches a run of another conversation that a save names", async () => {
+      const owner = await seedConversation();
+      const executionId = randomUUID();
+      await commit(owner.workspaceId, owner.conversationId, await captured(active(owner.conversationId, executionId, ["ask_guests"]), { start: "activator", source: "visitor_request" }));
+      const before = await runOf(executionId);
+
+      const other = await seedConversation();
+      await commit(other.workspaceId, other.conversationId, await captured(active(other.conversationId, executionId, ["ask_email"]), { start: "reentry_gate", source: "no_answer" }));
+      await commit(other.workspaceId, other.conversationId, await captured(ended(other.conversationId, executionId, ["ask_email", "done"], "handoff")));
+      await database.query("UPDATE routine_states SET expires_at = '2026-12-01T10:00:00Z' WHERE session_id = $1", [other.conversationId]);
+      await new RoutineStateRetention(database.kysely, observer).enforce({ now: new Date(), limit: 1_000 });
+
+      const after = await runOf(executionId);
+      expect(after).toMatchObject({ conversation_id: owner.conversationId, path: ["ask_guests"], start_source: "visitor_request", outcome: null, ended_at: null });
+      expect(after?.updated_at.getTime()).toBe(before?.updated_at.getTime());
     });
 
     it("leaves a closed run alone when a new run replaces its row", async () => {
@@ -360,6 +408,29 @@ describeIntegration("routine run history (Postgres, #2031)", () => {
       expect(swept).toHaveLength(1);
       expect(swept[0]).toMatchObject({ outcome: "abandoned" });
       expect(swept[0].count).toBeGreaterThanOrEqual(2);
+    });
+
+    it("leaves the run it closed open to the turn that was still walking it, which closes it with its ending", async () => {
+      const { workspaceId, conversationId } = await seedConversation();
+      const executionId = randomUUID();
+      await commit(workspaceId, conversationId, await captured(active(conversationId, executionId, ["ask_guests"]), { start: "activator", source: "visitor_request" }));
+      const sweepNow = async () => {
+        await ageState(conversationId, "2026-12-03T11:00:00Z");
+        await new RoutineStateRetention(database.kysely, observer).enforce({ now: new Date(), limit: 1_000 });
+        expect(await runOf(executionId)).toMatchObject({ outcome: "abandoned" });
+      };
+
+      // Turns that loaded the run before the sweep closed it commit after it.
+      await sweepNow();
+      await commit(workspaceId, conversationId, await captured(active(conversationId, executionId, ["ask_guests", "ask_email"])));
+      expect(await runOf(executionId)).toMatchObject({ path: ["ask_guests", "ask_email"], outcome: null, last_step_id: null, ended_at: null });
+
+      await sweepNow();
+      closes.length = 0;
+      await commit(workspaceId, conversationId, await captured(ended(conversationId, executionId, ["ask_guests", "ask_email", "done"], "complete")));
+
+      expect(await runOf(executionId)).toMatchObject({ outcome: "complete", last_step_id: "done", path: ["ask_guests", "ask_email", "done"] });
+      expect(closes).toEqual([{ outcome: "complete", closedBy: "ending", count: 1 }]);
     });
 
     it("keeps a run open while its row is not due", async () => {

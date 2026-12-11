@@ -2,7 +2,7 @@ import type { RoutineRunCloseObserver } from "../../shared/domain/routineRun.js"
 import type { MetricsRegistry } from "../../shared/observability/metrics/metricsRegistry.js";
 
 const ROUTINE_RUN_CLOSES_TOTAL = "routine_run_closes_total";
-const CLOSES_HELP = "Routine runs closed, by outcome and by what closed them: the run's ending, the retention sweep, or a new run replacing its state.";
+const CLOSES_HELP = "Routine runs closed, by outcome and by what closed them: the run's ending, the retention sweep, another run replacing its state, or a turn clearing it.";
 
 /**
  * Counts routine runs as they close (#2031), `routine_run_closes_total{outcome, closed_by}`, so a

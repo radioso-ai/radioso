@@ -201,6 +201,12 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
       [webConversationId, JSON.stringify({ injury: "knee", phone: "+372 5555 0000" })],
     );
     await database.query(
+      `INSERT INTO routine_runs (execution_id, workspace_id, conversation_id, channel, routine_id, start_source, repeat, path, last_step_id, outcome, started_at, ended_at)
+       VALUES ($1, $2, $3, 'web', 'booking', 'visitor_request', false, '{ask_injury,ask_phone,done}', 'done', 'complete',
+               '2026-12-01T10:00:00Z', '2026-12-01T10:04:00Z')`,
+      [randomUUID(), t.workspaceId, webConversationId],
+    );
+    await database.query(
       `INSERT INTO a2a_tasks (id, workspace_id, conversation_id, context_token, state, reason, state_at)
        VALUES ($1, $2, $3, 'sealed-context', 'completed', 'routine_completed', now())`,
       [`task${randomUUID().replaceAll("-", "")}`, t.workspaceId, webConversationId],
@@ -384,6 +390,7 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
         "conversations",
         "email_messages",
         "routine_actions",
+        "routine_runs",
         "routine_values",
         "visitor_images",
         "visitors",
@@ -414,6 +421,18 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
       expect(sections.routine_values).toEqual([
         expect.objectContaining({ conversationId: jane.webConversationId, routineId: "booking", status: "completed", values: { injury: "knee", phone: "+372 5555 0000" } }),
       ]);
+      expect(sections.routine_runs).toEqual([{
+        conversationId: jane.webConversationId,
+        routineId: "booking",
+        startedAt: "2026-12-01T10:00:00.000Z",
+        endedAt: "2026-12-01T10:04:00.000Z",
+        startSource: "visitor_request",
+        outcome: "complete",
+        lastStepId: "done",
+        path: ["ask_injury", "ask_phone", "done"],
+        repeat: false,
+        channel: "web",
+      }]);
       expect(sections.consent_records).toEqual([
         expect.objectContaining({
           conversationId: jane.webConversationId,

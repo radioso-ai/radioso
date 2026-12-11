@@ -27,7 +27,7 @@ import { withholdMessagesWithCopies, type MessageWithholdingScope } from "../../
 import { matchableValueTexts, SENSITIVE_SLOT_KEYS_METADATA_KEY, sensitiveTurnMetadata } from "../../../shared/domain/sensitiveTranscript.js";
 import { routineStepReplyMetadata } from "../../../shared/domain/routineStepReply.js";
 import type { RoutineConsentCommitted, RoutineConsentWritten } from "../../../shared/domain/routineConsentTurn.js";
-import type { RoutineRunClose, RoutineRunCloseObserver } from "../../../shared/domain/routineRun.js";
+import type { RoutineRunClose, RoutineRunCloseObserver, RoutineRunCloser } from "../../../shared/domain/routineRun.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { BackgroundJobQueue, BackgroundJobRequest, BackgroundJobWakePort } from "../../../shared/background-jobs/index.js";
 import type { ToolImageRowWriter } from "../../toolImages/contracts/index.js";
@@ -125,9 +125,10 @@ const saveRoutineState = async (
 };
 
 /**
- * Applies the turn's routine-state transition and records it on the run it belongs to (#2031): the
- * run whose row a save replaces closes as abandoned first, then the run the save starts, walks or
- * ends. Resolves the runs it closed.
+ * Applies the turn's routine-state transition and records it on the runs of its conversation
+ * (#2031): once the state row is written, which locks it against a concurrent turn, every other open
+ * run closes as abandoned (a save keeps its own run open, a clear keeps none), then the run the save
+ * starts, walks or ends takes it. Resolves the runs it closed.
  */
 const applyRoutineStateTransition = async (
   db: Db,
@@ -137,25 +138,26 @@ const applyRoutineStateTransition = async (
   if (!transition) {
     return [];
   }
-  if (transition.kind === "save") {
-    const runs = new RoutineRunRepository(db);
-    const replaced = await runs.abandonReplaced({ conversationId: transition.state.sessionId, executionId: transition.state.executionId ?? null });
-    await saveRoutineState(db, transition.state, ttlMs);
-    // A consent withdrawn while this turn ran never leaves its covered values in the state it saved
-    // (#1544). Only a routine that asks consent can hold one, so no other pays for the guard.
-    if (transition.asksConsent !== false) {
-      await new RoutineConsentRepository(db).stripWithdrawnSlots({ conversationId: transition.state.sessionId });
-    }
-    const write = routineRunWrite(transition);
-    const ended = write && (await runs.record(write)) ? write.outcome : undefined;
-    return [
-      ...(replaced ? [{ outcome: "abandoned" as const, closedBy: "replacement" as const, count: 1 }] : []),
-      ...(ended ? [{ outcome: ended, closedBy: "ending" as const, count: 1 }] : []),
-    ];
+  const runs = new RoutineRunRepository(db);
+  if (transition.kind === "clear") {
+    await sql`DELETE FROM routine_states WHERE session_id = ${transition.sessionId}`.execute(db);
+    const cleared = await runs.abandonOpen({ conversationId: transition.sessionId });
+    return abandonedBy("clear", cleared);
   }
-  await sql`DELETE FROM routine_states WHERE session_id = ${transition.sessionId}`.execute(db);
-  return [];
+  await saveRoutineState(db, transition.state, ttlMs);
+  // A consent withdrawn while this turn ran never leaves its covered values in the state it saved
+  // (#1544). Only a routine that asks consent can hold one, so no other pays for the guard.
+  if (transition.asksConsent !== false) {
+    await new RoutineConsentRepository(db).stripWithdrawnSlots({ conversationId: transition.state.sessionId });
+  }
+  const replaced = await runs.abandonOpen({ conversationId: transition.state.sessionId, keepExecutionId: transition.state.executionId ?? null });
+  const write = routineRunWrite(transition);
+  const ended = write && (await runs.record(write)) ? write.outcome : undefined;
+  return [...abandonedBy("replacement", replaced), ...(ended ? [{ outcome: ended, closedBy: "ending" as const, count: 1 }] : [])];
 };
+
+const abandonedBy = (closedBy: RoutineRunCloser, count: number): RoutineRunClose[] =>
+  count > 0 ? [{ outcome: "abandoned", closedBy, count }] : [];
 
 const saveClarificationState = async (
   db: Db,

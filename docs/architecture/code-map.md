@@ -3729,9 +3729,10 @@ Primary paths:
   `scopeCasesForLiveRun` keeps deterministic-only voice assertions (the ones
   only latency decides) and the cases made only of them out of the live gate
 - `backend/tests/support/evalInfrastructureFailure.ts`, `backend/scripts/evalPartsRun.ts`,
-  `backend/tests/support/classificationEvalRun.ts` and `emailBehaviourRun.ts` — the shared
+  `backend/tests/support/classificationEvalRun.ts` and `documentIngestQuota.ts` — the shared
   infrastructure verdict (provider quota exhausted: stop, print partial results, exit 75, no
-  baseline comparison) the three live runners use; `EvalProviderQuotaExhaustedError` in
+  baseline comparison) the three live runners use; the document worker records
+  `provider_quota_exhausted` on a document job that failed for it; `EvalProviderQuotaExhaustedError` in
   `backend/src/modules/eval/suite/`
 - `.github/workflows/conversation-quality-evals.yml` — nightly live run,
   voice cases included

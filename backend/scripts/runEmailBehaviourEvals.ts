@@ -41,10 +41,10 @@ import { EMAIL_BEHAVIOUR_AGENT, EMAIL_BEHAVIOUR_COMPANY, emailBehaviourCases } f
 import {
   formatResultsTable,
   gateFailures,
+  type CaseResult,
   runEmailBehaviourCase,
   type ReplyJudge,
 } from "../tests/support/emailBehaviourSuite.js";
-import { runEmailCases } from "../tests/support/emailBehaviourRun.js";
 import { EmailMailboxHarness } from "../tests/support/emailMailboxHarness.js";
 import { evalInfrastructureFailureOf, reportEvalInfrastructureFailure } from "../tests/support/evalInfrastructureFailure.js";
 
@@ -163,17 +163,20 @@ const main = async (): Promise<void> => {
     const judge = flags.judge ? createJudge(env, harness.workspaceId) : null;
     const runTag = Date.now().toString(36);
     const startedAt = new Date();
-    const { results, infrastructure, notRun } = await runEmailCases({
-      cases,
-      samples: flags.samples,
-      log: print,
-      runCase: (testCase, sample) => runEmailBehaviourCase(testCase, {
-        harness,
-        runTag: flags.samples > 1 ? `${runTag}s${sample}` : runTag,
-        judge,
-        log: print,
-      }),
-    });
+    const results: CaseResult[] = [];
+    for (const testCase of cases) {
+      for (let sample = 1; sample <= flags.samples; sample += 1) {
+        print(`Running ${testCase.id}${flags.samples > 1 ? ` (sample ${sample})` : ""}…`);
+        const result = await runEmailBehaviourCase(testCase, {
+          harness,
+          runTag: flags.samples > 1 ? `${runTag}s${sample}` : runTag,
+          judge,
+          log: print,
+        });
+        results.push(flags.samples > 1 ? { ...result, id: `${result.id}#${sample}` } : result);
+        print(`  → ${result.status}${result.error ? `: ${result.error}` : ""}`);
+      }
+    }
     const finishedAt = new Date();
     const usage = await harness.modelUsage(startedAt);
     const table = formatResultsTable(results);
@@ -204,12 +207,7 @@ const main = async (): Promise<void> => {
     print(`Judge calls: ${summary.judgeCalls} (${model})`);
     print(`Asserted ${summary.asserted}: ${summary.passed} passed, ${summary.failed} failed; ${summary.recorded} recorded.`);
     print(`Results: ${join(flags.outDir, "email-behaviour-results.json")}`);
-    if (infrastructure) {
-      // The cases that finished are above; the rest never ran, so none of it gates.
-      process.exitCode = reportEvalInfrastructureFailure(infrastructure, print, `${results.length} case run(s) finished, ${notRun} not run`);
-    } else if (failures.length > 0) {
-      process.exitCode = 1;
-    }
+    if (failures.length > 0) process.exitCode = 1;
   } finally {
     await harness.close();
   }

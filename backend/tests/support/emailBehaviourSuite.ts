@@ -1,6 +1,5 @@
 import type { EngagementMode } from "../../src/modules/emailChannel/public.js";
 import { describeErrorWithCause } from "../../src/shared/infra/llm/failureCause.js";
-import { evalInfrastructureFailureOf } from "./evalInfrastructureFailure.js";
 import type {
   EmailAttentionKind,
   EmailBusinessOutcome,
@@ -262,10 +261,6 @@ export const runEmailBehaviourCase = async (testCase: EmailBehaviourCase, option
     }
     return result(failed ? "fail" : "pass", null, null);
   } catch (error) {
-    // A provider out of quota is not this case's result; the run stops and says so.
-    if (evalInfrastructureFailureOf(error)) {
-      throw error;
-    }
     return result("error", error instanceof Error ? describeErrorWithCause(error) : String(error), null);
   }
 };

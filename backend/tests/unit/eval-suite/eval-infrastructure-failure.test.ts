@@ -1,11 +1,14 @@
+import { readFileSync } from "node:fs";
+
+import OpenAI from "openai";
 import { describe, expect, it, vi } from "vitest";
+
+import { failedIngestError, failedJobCodeReader } from "../../support/documentIngestQuota.js";
 
 import { EvalProviderQuotaExhaustedError, runConversationQualitySuite, runConversationQualitySuiteSampled, type ConversationQualityCase } from "../../../src/modules/eval/suite/index.js";
 import { ProviderHttpError } from "../../../src/shared/infra/llm/providerErrors.js";
 import { classificationEvalCases } from "../../fixtures/context-classification/cases.js";
 import { runClassificationCases } from "../../support/classificationEvalRun.js";
-import { runEmailCases } from "../../support/emailBehaviourRun.js";
-import type { CaseResult, EmailBehaviourCase } from "../../support/emailBehaviourSuite.js";
 import {
   describeEvalFailure,
   EVAL_INFRASTRUCTURE_EXIT_CODE,
@@ -39,6 +42,61 @@ describe("evalInfrastructureFailureOf", () => {
     expect(evalInfrastructureFailureOf(providerError("rate_limit_exceeded"))).toBeNull();
     expect(evalInfrastructureFailureOf(new Error("insufficient_quota"))).toBeNull();
     expect(evalInfrastructureFailureOf(Object.assign(new Error("db"), { status: 429, code: "insufficient_quota" }))).toBeNull();
+  });
+});
+
+describe("failedIngestError", () => {
+  it("reads the failed job's typed code, not the failure text", async () => {
+    const quota = await failedIngestError(async () => [null, "provider_quota_exhausted"], "d", "insufficient_quota in the text");
+    expect(quota).toBeInstanceOf(EvalProviderQuotaExhaustedError);
+    const other = await failedIngestError(async () => [null], "d", "provider_quota_exhausted in the text");
+    expect(other).not.toBeInstanceOf(EvalProviderQuotaExhaustedError);
+    expect(other.message).toContain("in the text");
+  });
+
+  it("reads the code through a database reader scoped to the workspace and document", async () => {
+    const rows = [{ last_error_code: "provider_quota_exhausted" }];
+    const wheres: unknown[][] = [];
+    const chain: Record<string, unknown> = {};
+    chain.selectFrom = () => chain;
+    chain.select = () => chain;
+    chain.where = (...args: unknown[]) => { wheres.push(args); return chain; };
+    chain.execute = async () => rows;
+    expect(await failedJobCodeReader(chain as never, "w1")("d1")).toEqual(["provider_quota_exhausted"]);
+    expect(wheres).toEqual(expect.arrayContaining([["workspace_id", "=", "w1"], ["document_id", "=", "d1"], ["status", "=", "failed"]]));
+  });
+});
+
+describe("a real OpenAI SDK error", () => {
+  it("is infrastructure for insufficient_quota and not for a rate limit", () => {
+    const quota = new OpenAI.RateLimitError(429, { code: "insufficient_quota" }, "private prompt text", new Headers());
+    const rate = new OpenAI.RateLimitError(429, { code: "rate_limit_exceeded" }, "private prompt text", new Headers());
+    expect(evalInfrastructureFailureOf(wrapped(quota))?.kind).toBe("provider_quota_exhausted");
+    expect(evalInfrastructureFailureOf(rate)).toBeNull();
+    expect(describeEvalFailure(wrapped(quota))).toContain("provider quota_exhausted, status 429, code insufficient_quota");
+  });
+});
+
+describe("the nightly workflows", () => {
+  const INFRASTRUCTURE_STEP_PREFIX = /INFRASTRUCTURE_STEP_PREFIX = '([^']+)'/u.exec(
+    readFileSync(new URL("../../../../scripts/automation/failure-issues.mjs", import.meta.url), "utf8"),
+  )?.[1] ?? "";
+  const read = (name: string): string => readFileSync(new URL(`../../../../.github/workflows/${name}`, import.meta.url), "utf8");
+
+  it.each([
+    ["conversation-quality-evals.yml", ["steps.suite.outputs.infrastructure == 'true'", "steps.classification.outputs.infrastructure == 'true'"]],
+    ["email-behaviour-evals.yml", ["steps.suite.outputs.infrastructure == 'true'"]],
+  ])("%s ends a quota-exhausted run on the step Failure Issues recognises", (file, conditions) => {
+    const text = read(file);
+    const stepName = text.match(/- name: "(Infrastructure failure:[^"]*)"/u)?.[1];
+    expect(INFRASTRUCTURE_STEP_PREFIX).not.toBe("");
+    expect(stepName?.startsWith(INFRASTRUCTURE_STEP_PREFIX)).toBe(true);
+    const step = text.slice(text.indexOf(`- name: "${stepName}"`));
+    for (const condition of conditions) {
+      expect(step).toContain(condition);
+    }
+    expect(text).toContain(`exit "$code"`);
+    expect(text).toContain("-eq 75");
   });
 });
 
@@ -108,8 +166,23 @@ describe("runPartsKeepingFinished", () => {
     outcomes: [{ caseId: id, name: id, status: "pass" as const }],
   });
 
-  it("keeps earlier parts when a later one crashes, and does not call it infrastructure", async () => {
-    const run = await runPartsKeepingFinished([part("a"), async () => { throw new Error("Document d failed processing: unknown"); }, part("c")]);
+  it("keeps earlier parts when a later part's corpus ingest ran out of provider quota, and calls it infrastructure", async () => {
+    const run = await runPartsKeepingFinished([
+      part("a"),
+      async () => { throw await failedIngestError(async () => ["provider_quota_exhausted"], "d", "Document d failed processing: unknown"); },
+      part("c"),
+    ]);
+    expect(run.finished.flatMap((p) => p.reports.map((r) => r.caseId))).toEqual(["a"]);
+    expect(run.interrupted?.infrastructure?.kind).toBe("provider_quota_exhausted");
+    expect(run.interrupted?.partsNotRun).toBe(1);
+  });
+
+  it("keeps earlier parts when a later one crashes for its own reason, and does not call it infrastructure", async () => {
+    const run = await runPartsKeepingFinished([
+      part("a"),
+      async () => { throw await failedIngestError(async () => ["parse_failed", null], "d", "Document d failed processing: unknown"); },
+      part("c"),
+    ]);
     expect(run.finished.flatMap((p) => p.reports.map((r) => r.caseId))).toEqual(["a"]);
     expect(run.interrupted?.infrastructure).toBeNull();
     expect(run.interrupted?.partsNotRun).toBe(1);
@@ -171,34 +244,5 @@ describe("the classification run", () => {
     expect(run.infrastructure).toBeNull();
     expect(run.outcomes[0].status).toBe("error");
     expect(lines[0]).toMatch(/^ERROR .+: Error: provider_error, ProviderHttpError \(provider rate_limited, status 429/u);
-  });
-});
-
-describe("the email run", () => {
-  const emailCase = (id: string) => ({ id }) as unknown as EmailBehaviourCase;
-  const result = (id: string): CaseResult => ({ id, status: "pass", error: null }) as unknown as CaseResult;
-
-  it("stops on quota exhaustion and keeps the finished results", async () => {
-    const run = await runEmailCases({
-      cases: [emailCase("a"), emailCase("b"), emailCase("c")],
-      samples: 1,
-      log: () => undefined,
-      runCase: async (testCase) => {
-        if (testCase.id === "b") throw wrapped(providerError("insufficient_quota"));
-        return result(testCase.id);
-      },
-    });
-    expect(run.infrastructure?.kind).toBe("provider_quota_exhausted");
-    expect(run.results.map((r) => r.id)).toEqual(["a"]);
-    expect(run.notRun).toBe(2);
-  });
-
-  it("rethrows a failure that is not infrastructure", async () => {
-    await expect(runEmailCases({
-      cases: [emailCase("a")],
-      samples: 1,
-      log: () => undefined,
-      runCase: async () => { throw new Error("harness bug"); },
-    })).rejects.toThrow("harness bug");
   });
 });

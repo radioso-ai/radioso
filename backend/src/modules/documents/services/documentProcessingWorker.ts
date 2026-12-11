@@ -19,6 +19,16 @@ import type {
 import { DocumentProcessingService } from "./documentProcessingService.js";
 import { getProviderFailureReason, isPermanentProviderFailure } from "../../../shared/infra/llm/providerErrors.js";
 import { AppError } from "../../../shared/domain/errors.js";
+import { classifyLlmProviderFailure } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
+
+/** Code for a provider account out of credit: it does not clear with retries, and tells an operator what to fix. */
+export const PROVIDER_QUOTA_EXHAUSTED_CODE = "provider_quota_exhausted";
+
+/** An application error's own code, else the typed provider classification's code; null when neither applies. */
+const jobFailureCode = (error: unknown): string | null => {
+  if (error instanceof AppError) return error.code;
+  return classifyLlmProviderFailure(error)?.kind === "quota_exhausted" ? PROVIDER_QUOTA_EXHAUSTED_CODE : null;
+};
 import { NoopDocumentJobDispatcher, type DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import { documentFailedEvent, documentProcessedEvent } from "./documentWorkspaceEvents.js";
 import type {
@@ -575,7 +585,7 @@ export class DocumentProcessingWorker {
       : undefined;
     await this.failJobTerminally(job, {
       reason: message,
-      errorCode: error instanceof AppError ? error.code : null,
+      errorCode: jobFailureCode(error),
       isPermanent,
       terminalProfileFailureKind,
       durationMs,

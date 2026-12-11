@@ -38,7 +38,8 @@ export function decideFailureAction(run, defaultBranch, { manual = false } = {})
   return policy.retryFailedJobs && run.run_attempt === 1 && !manual ? 'retry' : 'report'
 }
 
-const failureIssueTitle = (workflowName) => `Failing on main: ${workflowName}`
+const failureIssueTitle = (workflowName, infrastructure) =>
+  infrastructure ? `Infrastructure failure on main: ${workflowName}` : `Failing on main: ${workflowName}`
 
 const failureRunMarker = (run) => `<!-- failure-run:${run.id}:${run.run_attempt} -->`
 
@@ -206,7 +207,7 @@ export async function reportWorkflowFailure({
   const marker = failureRunMarker(reported)
   const body = failureReport(reported, failedJobs, retryNote)
   const infrastructure = isInfrastructureFailure(failedJobs)
-  const title = failureIssueTitle(run.name)
+  const title = failureIssueTitle(run.name, infrastructure)
 
   const existing = await oldestOpenFailureIssue({ github, owner, repo, title })
   if (existing) return addToOpenIssue({ github, owner, repo, issue: existing, marker, body })

@@ -664,16 +664,23 @@ EVAL_INFRASTRUCTURE_FAILURE provider_quota_exhausted: infrastructure: model prov
 ```
 
 It makes no baseline comparison, reports no regressions, and exits with code 75 rather than 1.
-`pnpm run evals`, `pnpm run evals:classification` and `pnpm run evals:email` all follow this
-rule, through `tests/support/evalInfrastructureFailure.ts`. In GitHub Actions the line is also
+`pnpm run evals` and `pnpm run evals:classification` stop at the first such failure in a turn or
+a classification call, and all three runners (`evals:email` included) stop when a corpus document
+fails to ingest for it, through `tests/support/evalInfrastructureFailure.ts`. The runners read a
+failed document's job error code (`provider_quota_exhausted`), never its text. In GitHub Actions the line is also
 added to the step summary, and the nightly workflows turn the exit code into a final step named
 `Infrastructure failure: model provider quota exhausted`. Failure Issues files that run without
 starting Agent Fix (see `docs/agent-fix.md`).
 
 A crash in a later corpus part (a seeded document that fails to process, say) no longer discards
 the parts before it: the run prints how many cases finished and which did not pass, then fails.
-A document the worker marks `failed` carries only its failure text, not the typed class, so that
-case is reported as an ordinary failure with the text the worker recorded.
+A seeded document that failed because the provider's quota ran out is told apart from one that
+failed for its own reason by the typed code the worker records on its failed job, so the first is
+the infrastructure verdict and the second an ordinary failure with the text the worker recorded.
+
+Credit that runs out in the middle of the email suite is not detected: the email channel absorbs
+a failed turn into a hand-off and the judge reports an error, so the affected cases are graded
+as failures. Seeding runs first, so a key that is already out of credit stops the run there.
 
 An error line names the failure's class and the provider's status and machine code, such as
 `ERROR en-shipping-tracking: Error: provider_error, ProviderHttpError (provider rate_limited,

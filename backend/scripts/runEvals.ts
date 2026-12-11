@@ -101,6 +101,7 @@ import {
   TOOL_CARD_EVAL_WORKSPACE_NAME,
 } from "./evalRunnerSupport.js";
 import { seedRoutineCardAgent, seedToolCardAgent, toolCardStubModule } from "./evalToolCards.js";
+import { failedIngestError, failedJobCodeReader } from "../tests/support/documentIngestQuota.js";
 import { formatFinishedBeforeStop, runPartsKeepingFinished } from "./evalPartsRun.js";
 import { evalInfrastructureFailureOf, reportEvalInfrastructureFailure } from "../tests/support/evalInfrastructureFailure.js";
 
@@ -499,7 +500,11 @@ const waitForDocumentsReady = async (
       if (document.status === "ready") {
         pending.delete(documentId);
       } else if (document.status === "failed") {
-        throw new Error(`Document ${documentId} failed processing: ${document.failureReason ?? "unknown"}`);
+        throw await failedIngestError(
+          failedJobCodeReader(deps.connectorDb.kysely, workspaceId),
+          documentId,
+          `Document ${documentId} failed processing: ${document.failureReason ?? "unknown"}`,
+        );
       }
     }
     if (pending.size === 0) {

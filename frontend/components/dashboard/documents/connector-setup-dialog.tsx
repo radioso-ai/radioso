@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Download, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -26,10 +26,13 @@ import {
   type ConnectorDetail,
 } from '@/lib/api-connectors'
 import { getApiErrorMessage } from '@/lib/api-error'
+import { useAuth } from '@/lib/auth-context'
+import { decidePollRetry } from '@/lib/poll-retry-policy'
 
 type FieldValueMap = Record<string, string>
 type FieldErrorMap = Record<string, string>
 
+const DETAIL_POLL_MS = 15_000
 const SECRET_REMEDIATION_PLACEHOLDER = '[re-enter secret]'
 const WORDPRESS_PLUGIN_DOWNLOAD_PATH = '/radioso-sync.zip'
 
@@ -260,6 +263,12 @@ export function ConnectorSetupDialog({
     }
   }, [])
 
+  const { discardSession } = useAuth()
+  const discardSessionRef = useRef(discardSession)
+  useEffect(() => {
+    discardSessionRef.current = discardSession
+  }, [discardSession])
+
   const loadDetail = useCallback(async (options?: { resetForm?: boolean; autoExpand?: boolean }) => {
     const next = await connectorsApi.get(connectorId)
     applyDetail(next, options)
@@ -287,11 +296,38 @@ export function ConnectorSetupDialog({
 
   useEffect(() => {
     if (!open) return
-    const interval = window.setInterval(() => {
-      if (document.hidden) return
-      void loadDetail({ resetForm: false, autoExpand: false }).catch(() => {})
-    }, 15000)
-    return () => window.clearInterval(interval)
+    let stopped = false
+    let consecutiveFailures = 0
+    let timer: number | undefined
+    const scheduleNext = (delayMs: number) => {
+      timer = window.setTimeout(() => {
+        if (document.hidden) {
+          scheduleNext(DETAIL_POLL_MS)
+          return
+        }
+        loadDetail({ resetForm: false, autoExpand: false }).then(
+          () => {
+            consecutiveFailures = 0
+            if (!stopped) scheduleNext(DETAIL_POLL_MS)
+          },
+          (error: unknown) => {
+            if (stopped) return
+            consecutiveFailures += 1
+            const decision = decidePollRetry({ error, consecutiveFailures, intervalMs: DETAIL_POLL_MS })
+            if (decision.action === 'stop') {
+              if (decision.reason === 'unauthenticated') discardSessionRef.current()
+              return
+            }
+            scheduleNext(decision.delayMs)
+          },
+        )
+      }, delayMs)
+    }
+    scheduleNext(DETAIL_POLL_MS)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
   }, [loadDetail, open])
 
   const setFieldValue = useCallback((key: string, value: string) => {

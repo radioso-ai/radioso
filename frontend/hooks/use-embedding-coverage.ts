@@ -1,9 +1,11 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { settingsApi } from '@/lib/api'
 import type { EmbeddingCoverage } from '@/lib/api-types'
+import { useAuth } from '@/lib/auth-context'
+import { decidePollRetry } from '@/lib/poll-retry-policy'
 
 const DEFAULT_POLL_INTERVAL_MS = 20_000
 
@@ -16,15 +18,22 @@ export function useEmbeddingCoverage(
   embeddingModel: string,
   intervalMs = DEFAULT_POLL_INTERVAL_MS,
 ): EmbeddingCoverage | null {
+  const { discardSession } = useAuth()
+  const discardSessionRef = useRef(discardSession)
+  useEffect(() => {
+    discardSessionRef.current = discardSession
+  }, [discardSession])
   const [coverage, setCoverage] = useState<EmbeddingCoverage | null>(null)
 
   useEffect(() => {
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
 
-    const scheduleNext = () => {
+    let consecutiveFailures = 0
+
+    const scheduleNext = (delayMs: number) => {
       if (active) {
-        timer = setTimeout(() => void poll(), intervalMs)
+        timer = setTimeout(() => void poll(), delayMs)
       }
     }
 
@@ -33,11 +42,18 @@ export function useEmbeddingCoverage(
         const next = await settingsApi.getEmbeddingCoverage()
         if (!active) return
         setCoverage(next)
-        if (next.missingChunks > 0) scheduleNext()
-      } catch {
+        consecutiveFailures = 0
+        if (next.missingChunks > 0) scheduleNext(intervalMs)
+      } catch (error) {
         if (!active) return
         setCoverage(null)
-        scheduleNext()
+        consecutiveFailures += 1
+        const decision = decidePollRetry({ error, consecutiveFailures, intervalMs })
+        if (decision.action === 'stop') {
+          if (decision.reason === 'unauthenticated') discardSessionRef.current()
+          return
+        }
+        scheduleNext(decision.delayMs)
       }
     }
 

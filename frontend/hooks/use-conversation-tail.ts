@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from 'react'
 import { getApiErrorCode } from '@/lib/api-error'
 import { hitlApi } from '@/lib/api-hitl'
 import type { ChatConversationMessage, ConversationActivityEntry, ConversationOwnership } from '@/lib/api-types'
+import { useAuth } from '@/lib/auth-context'
 import { mergeTailMessages } from '@/lib/conversation-tail'
+import { decidePollRetry } from '@/lib/poll-retry-policy'
 
 interface UseConversationTailInput {
   conversationId: string
@@ -55,10 +57,13 @@ export const useConversationTail = ({
   onNotFound,
   restartKey = 0,
 }: UseConversationTailInput): ConversationTailState => {
+  const { discardSession } = useAuth()
   const onNotFoundRef = useRef(onNotFound)
+  const discardSessionRef = useRef(discardSession)
   useEffect(() => {
     onNotFoundRef.current = onNotFound
-  }, [onNotFound])
+    discardSessionRef.current = discardSession
+  }, [onNotFound, discardSession])
   const [messages, setMessages] = useState<ChatConversationMessage[]>([])
   const [ownership, setOwnership] = useState<ConversationOwnership | undefined>()
   const [activity, setActivity] = useState<ConversationActivityEntry[] | undefined>()
@@ -71,6 +76,7 @@ export const useConversationTail = ({
     let timeoutId: ReturnType<typeof setTimeout> | undefined
     let currentCursor: string | undefined = initialCursor
     let currentActivityCursor: string | undefined
+    let consecutiveFailures = 0
 
     queueMicrotask(() => {
       if (cancelled) {
@@ -91,10 +97,10 @@ export const useConversationTail = ({
       }
     }
 
-    const scheduleNextPoll = () => {
+    const scheduleNextPoll = (delayMs: number) => {
       timeoutId = setTimeout(() => {
         void poll()
-      }, intervalMs)
+      }, delayMs)
     }
 
     const poll = async () => {
@@ -117,6 +123,7 @@ export const useConversationTail = ({
         setHasPolled(true)
         currentCursor = tail.cursor ?? undefined
         currentActivityCursor = tail.activityCursor ?? undefined
+        consecutiveFailures = 0
       } catch (caught) {
         if (cancelled) {
           return
@@ -127,11 +134,20 @@ export const useConversationTail = ({
           onNotFoundRef.current?.()
           return
         }
+
+        consecutiveFailures += 1
+        const decision = decidePollRetry({ error: caught, consecutiveFailures, intervalMs })
+        if (decision.action === 'stop') {
+          if (decision.reason === 'unauthenticated') {
+            discardSessionRef.current()
+          }
+          return
+        }
+        scheduleNextPoll(decision.delayMs)
+        return
       }
 
-      if (!cancelled) {
-        scheduleNextPoll()
-      }
+      scheduleNextPoll(intervalMs)
     }
 
     void poll()

@@ -11,9 +11,13 @@ import { settingsApi } from '@/lib/api'
 import { summarizeEmbeddingCoverage } from '@/lib/embedding-coverage'
 import type { EmbeddingCoverage } from '@/lib/api-types'
 
+const discardSession = vi.hoisted(() => vi.fn())
+
 vi.mock('@/lib/api', () => ({
   settingsApi: { getEmbeddingCoverage: vi.fn() },
 }))
+
+vi.mock('@/lib/auth-context', () => ({ useAuth: () => ({ discardSession }) }))
 
 const settingsApiMock = vi.mocked(settingsApi)
 
@@ -136,5 +140,34 @@ describe('useEmbeddingCoverage', () => {
 
     expect(settingsApiMock.getEmbeddingCoverage).toHaveBeenCalledTimes(2)
     expect(observed.current?.coveredChunks).toBe(75)
+  })
+
+  it('stops retrying and ends the session when the coverage request answers 401', async () => {
+    settingsApiMock.getEmbeddingCoverage.mockRejectedValue(Object.assign(new Error('expired'), { status: 401 }))
+
+    await act(async () => {
+      root.render(createElement(Probe))
+      await Promise.resolve()
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
+
+    expect(settingsApiMock.getEmbeddingCoverage).toHaveBeenCalledTimes(1)
+    expect(discardSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('backs off, up to a cap, across consecutive failures', async () => {
+    settingsApiMock.getEmbeddingCoverage.mockRejectedValue(Object.assign(new Error('down'), { status: 503 }))
+
+    await act(async () => {
+      root.render(createElement(Probe))
+      await Promise.resolve()
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+    expect(settingsApiMock.getEmbeddingCoverage).toHaveBeenCalledTimes(2)
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(29_999) })
+    expect(settingsApiMock.getEmbeddingCoverage).toHaveBeenCalledTimes(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(settingsApiMock.getEmbeddingCoverage).toHaveBeenCalledTimes(3)
   })
 })

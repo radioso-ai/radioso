@@ -5,14 +5,14 @@ import { sql } from "kysely";
 import type { EeDb } from "../db/eeSchema.js";
 import type { TopUpPackKind } from "./topUpPacks.js";
 
-/** Why the webhook turned auto top-up off: a declined charge, or a disputed pack payment (the
- *  next pack would charge the same card). */
-export type AutoTopUpDisabledReason = "payment_failed" | "payment_disputed";
+/** Why the webhook turned auto top-up off: a declined charge, a disputed pack payment (the next
+ *  pack would charge the same card), or a refunded pack (the next sweep would buy it straight back). */
+export type AutoTopUpDisabledReason = "payment_failed" | "payment_disputed" | "payment_refunded";
 
 /**
  * The account-level opt-in for one pack: whether auto top-up is on, and the monthly pack cap the
  * account chose (1..catalog limit). `disabledReason`/`disabledAt` are set only by the webhook, when a
- * charge fails or a payment for that pack is disputed -- never by an operator turning it off
+ * charge fails, or a payment for that pack is disputed or refunded -- never by an operator turning it off
  * themselves.
  */
 export interface AutoTopUpSettingsRow {

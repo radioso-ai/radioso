@@ -900,7 +900,7 @@ describe("handleBillingWebhookEvent", () => {
       );
     });
 
-    it("a pack dispute leaves auto top-up alone when it was already off, and a refund never touches it", async () => {
+    it("a pack dispute leaves auto top-up alone when it was already off", async () => {
       const { deps, getAutoTopUpSettings, disableAutoTopUp, auditRecord } = createDeps();
       getAutoTopUpSettings.mockResolvedValue({ enabled: false });
 
@@ -912,11 +912,36 @@ describe("handleBillingWebhookEvent", () => {
         },
         deps,
       );
-      getAutoTopUpSettings.mockResolvedValue({ enabled: true });
-      await handleBillingWebhookEvent({ id: "evt_refund_on", type: "charge.refunded", charge: packCharge(accountId) }, deps);
 
       expect(disableAutoTopUp).not.toHaveBeenCalled();
       expect(auditRecord).not.toHaveBeenCalledWith(expect.objectContaining({ eventType: "billing.auto_top_up_disabled" }));
+    });
+
+    it("a refund that takes conversations back turns off that pack's auto top-up, so the sweep does not buy it straight back", async () => {
+      const { deps, getAutoTopUpSettings, disableAutoTopUp, auditRecord } = createDeps();
+      getAutoTopUpSettings.mockResolvedValue({ enabled: true });
+
+      await handleBillingWebhookEvent({ id: "evt_refund_on", type: "charge.refunded", charge: packCharge(accountId) }, deps);
+
+      expect(disableAutoTopUp).toHaveBeenCalledExactlyOnceWith({ accountId, reason: "payment_refunded" });
+      expect(deps.autoTopUps.voice_minutes.disable).not.toHaveBeenCalled();
+      expect(auditRecord).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId,
+          eventType: "billing.auto_top_up_disabled",
+          metadata: expect.objectContaining({ eventId: "evt_refund_on", pack: "conversations", reason: "payment_refunded" }),
+        }),
+      );
+    });
+
+    it("a refund that takes nothing back leaves auto top-up on", async () => {
+      const { deps, reverseCreditGrant, getAutoTopUpSettings, disableAutoTopUp } = createDeps();
+      getAutoTopUpSettings.mockResolvedValue({ enabled: true });
+      reverseCreditGrant.mockResolvedValueOnce({ found: true, reversedConversations: 0, unrecoverableConversations: 300 });
+
+      await handleBillingWebhookEvent({ id: "evt_refund_spent", type: "charge.refunded", charge: packCharge(accountId) }, deps);
+
+      expect(disableAutoTopUp).not.toHaveBeenCalled();
     });
 
     it("recognises a pack by its checkout's own kind, even after the pack price's lookup key moved", async () => {
@@ -1150,6 +1175,31 @@ describe("handleBillingWebhookEvent", () => {
       expect(repository.rows.get(accountId)?.status).toBe("active");
       expect(auditRecord).toHaveBeenCalledWith(
         expect.objectContaining({ accountId, eventType: "billing.auto_top_up_paid" }),
+      );
+    });
+
+    it("invoice.paid whose audit write fails still settles the pack and warns instead", async () => {
+      const { deps, auditRecord, logger } = createDeps();
+      auditRecord.mockRejectedValueOnce(new Error("audit store unavailable"));
+
+      const result = await handleBillingWebhookEvent(
+        {
+          id: "evt_atu_audit_down",
+          type: "invoice.paid",
+          invoice: {
+            id: "in_atu_audit_down",
+            customerId: "cus_1",
+            metadata: { radioso_kind: "auto_top_up", account_id: accountId, auto_top_up_id: "atu_audit_down" },
+            hostedInvoiceUrl: null,
+          },
+        },
+        deps,
+      );
+
+      expect(result.outcome).toBe("auto_top_up_paid");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ eventId: "evt_atu_audit_down", auditEventType: "billing.auto_top_up_paid" }),
+        "billing audit failed",
       );
     });
 

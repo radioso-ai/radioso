@@ -14,6 +14,7 @@ import { billingMigrator } from "./billingMigrator.js";
 import { PostgresBillingCustomerRepository } from "./billingCustomerRepository.js";
 import { PostgresAutoTopUpRepository } from "./autoTopUpRepository.js";
 import { AutoTopUpDispatcher } from "./autoTopUpDispatcher.js";
+import { handleBillingWebhookEvent } from "./billingWebhookHandler.js";
 import { StripeDefinitiveChargeError, type StripeGateway } from "./stripeGateway.js";
 import { EnterpriseVoicePlatformPolicy } from "../platformVoice/voicePlatformPolicy.js";
 import { topUpPackSales } from "./topUpPacks.js";
@@ -255,5 +256,59 @@ describeIfDatabase("voice-minute auto top-up", () => {
 
     expect(gateway.createTopUpInvoiceDraft).toHaveBeenCalledOnce();
     expect(await balanceOf(accountId)).toBe(30 + PACK_SECONDS);
+  });
+
+  it("turns voice auto top-up off when an auto-bought pack is refunded, so the next sweep buys nothing back", async () => {
+    const accountId = await seedAccount({ planId: "satellite", balanceSeconds: VOICE_AUTO_TOP_UP_BELOW_SECONDS - 1, maxPacksPerMonth: 3 });
+    const gateway = fakeGateway();
+    const { dispatcher } = dispatcherWith(gateway);
+    await dispatcher.run();
+    const { invoiceId } = await vi.mocked(gateway.createTopUpInvoiceDraft).mock.results[0].value;
+
+    const autoTopUps = (pack: "conversations" | "voice_minutes") => new PostgresAutoTopUpRepository(createEeKysely(pool), pack);
+    const audit = { record: vi.fn(async () => undefined) };
+    const refund = await handleBillingWebhookEvent(
+      {
+        id: `evt_${randomUUID()}`,
+        type: "charge.refunded",
+        charge: {
+          id: "ch_voice_auto",
+          amount: 5_000,
+          amountRefunded: 5_000,
+          amountDisputed: 0,
+          purchase: {
+            kind: "invoice",
+            invoice: {
+              id: invoiceId,
+              customerId: `cus_${accountId}`,
+              metadata: { radioso_kind: "auto_top_up", radioso_pack: "voice_minutes", account_id: accountId },
+              hostedInvoiceUrl: null,
+            },
+          },
+        },
+      },
+      {
+        repository: new PostgresBillingCustomerRepository(createEeKysely(pool)),
+        usage: new EnterpriseUsageLimitService(database),
+        gateway: { getProduct: vi.fn(async () => null), voidInvoice: vi.fn(async () => undefined) },
+        autoTopUps: { conversations: autoTopUps("conversations"), voice_minutes: autoTopUps("voice_minutes") },
+        noticeMail: { send: vi.fn(async () => ({ dispatched: true })) },
+        accountAdministrators: { list: vi.fn(async () => []) },
+        audit,
+        logger: { info: vi.fn(), warn: vi.fn() },
+        appBaseUrl: "https://app.example.com",
+      },
+    );
+    await dispatcher.run();
+
+    expect(refund.outcome).toBe("pack_reversed");
+    expect(await balanceOf(accountId)).toBe(VOICE_AUTO_TOP_UP_BELOW_SECONDS - 1);
+    expect(await autoTopUps("voice_minutes").getSettings(accountId)).toMatchObject({ enabled: false, disabledReason: "payment_refunded" });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      accountId,
+      eventType: "billing.auto_top_up_disabled",
+      metadata: expect.objectContaining({ pack: "voice_minutes", reason: "payment_refunded" }),
+    }));
+    expect(gateway.createTopUpInvoiceDraft).toHaveBeenCalledOnce();
   });
 });

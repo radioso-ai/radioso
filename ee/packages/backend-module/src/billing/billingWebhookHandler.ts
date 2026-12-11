@@ -2,7 +2,7 @@ import { PLAN_CATALOG, STRIPE_PLAN_METADATA_KEY, findPlan, type PlanId } from "@
 
 import type { AccountAdministratorDirectoryPort, NoticeMailPort } from "../radiosoModuleTypes.js";
 import type { BillingCustomerRepository } from "./billingCustomerRepository.js";
-import type { AutoTopUpRepository } from "./autoTopUpRepository.js";
+import type { AutoTopUpDisabledReason, AutoTopUpRepository } from "./autoTopUpRepository.js";
 import {
   buildAutoTopUpFailedEmail,
   buildPaymentFailedEmail,
@@ -242,7 +242,10 @@ const grantCheckoutPack = async (
   const reference = checkoutPackReference(session.id);
   const share = session.payment ? returnedShare(session.payment) : 0;
   let granted = false;
-  const settled: { reversal: TopUpPackReversal | null } = { reversal: null };
+  const settled: { reversal: TopUpPackReversal | null; autoTopUpsOff: AutoTopUpShutOff | null } = {
+    reversal: null,
+    autoTopUpsOff: null,
+  };
   const result = await applyIdempotently(
     deps.repository,
     { eventId: event.id, eventType: event.type, accountId, outcome },
@@ -250,7 +253,10 @@ const grantCheckoutPack = async (
       const grant = await grantTopUpPack(deps.usage, pack, { accountId, reference, source: "purchase" });
       granted = grant.applied;
       if (share > 0) {
-        settled.reversal = await reverseTopUpPack(deps.usage, pack, { accountId, reference, share });
+        const reversal = await reverseTopUpPack(deps.usage, pack, { accountId, reference, share });
+        const disputed = (session.payment?.amountDisputed ?? 0) > 0;
+        settled.reversal = reversal;
+        settled.autoTopUpsOff = await turnOffAutoTopUps(deps, accountId, autoTopUpShutOff(deps, pack, { disputed, reversal }));
       }
     },
   );
@@ -266,7 +272,12 @@ const grantCheckoutPack = async (
       metadata: { eventId: event.id, eventType: event.type, ...topUpPackGrantFacts(pack) },
     });
   }
-  const { reversal } = settled;
+  const { reversal, autoTopUpsOff } = settled;
+  await auditAutoTopUpsTurnedOff(deps, accountId, autoTopUpsOff, {
+    eventId: event.id,
+    eventType: event.type,
+    chargeId: session.payment?.id ?? null,
+  });
   const facts = reversal?.found
     ? { pack, ...(await auditReversal(deps, { event, pack, accountId, reference, chargeId: session.payment?.id ?? null, share, reversal })) }
     : undefined;
@@ -388,29 +399,73 @@ const auditReversal = async (
   return counts;
 };
 
+interface AutoTopUpShutOff {
+  packs: TopUpPackKind[];
+  reason: Extract<AutoTopUpDisabledReason, "payment_disputed" | "payment_refunded">;
+}
+
 /**
- * Turns every auto top-up the account has on off after a pack dispute: each one charges the same
- * card, the one that just disputed a pack. Reports the packs it turned off.
+ * Which auto top-ups a returned payment turns off. A dispute turns off every one the account has,
+ * since each charges the card that disputed. A refund that took units back turns off that pack's
+ * alone: the balance it lowered would otherwise send the next sweep to buy the same pack straight
+ * back onto the card it was just refunded to.
  */
-const disableAutoTopUpsAfterDispute = async (deps: BillingWebhookHandlerDeps, accountId: string): Promise<TopUpPackKind[]> => {
-  const disabled: TopUpPackKind[] = [];
-  for (const pack of Object.keys(deps.autoTopUps) as TopUpPackKind[]) {
+const autoTopUpShutOff = (
+  deps: BillingWebhookHandlerDeps,
+  pack: TopUpPackKind,
+  input: { disputed: boolean; reversal: TopUpPackReversal },
+): AutoTopUpShutOff | null => {
+  if (input.disputed) {
+    return { packs: Object.keys(deps.autoTopUps) as TopUpPackKind[], reason: "payment_disputed" };
+  }
+  return input.reversal.found && input.reversal.reversed > 0 ? { packs: [pack], reason: "payment_refunded" } : null;
+};
+
+/** Turns off each named auto top-up that is on. Reports the packs it turned off. */
+const turnOffAutoTopUps = async (
+  deps: BillingWebhookHandlerDeps,
+  accountId: string,
+  shutOff: AutoTopUpShutOff | null,
+): Promise<AutoTopUpShutOff | null> => {
+  if (!shutOff) {
+    return null;
+  }
+  const turnedOff: TopUpPackKind[] = [];
+  for (const pack of shutOff.packs) {
     const autoTopUps = deps.autoTopUps[pack];
     const settings = await autoTopUps.getSettings(accountId);
     if (settings?.enabled) {
-      await autoTopUps.disable({ accountId, reason: "payment_disputed" });
-      disabled.push(pack);
+      await autoTopUps.disable({ accountId, reason: shutOff.reason });
+      turnedOff.push(pack);
     }
   }
-  return disabled;
+  return { packs: turnedOff, reason: shutOff.reason };
+};
+
+const auditAutoTopUpsTurnedOff = async (
+  deps: BillingWebhookHandlerDeps,
+  accountId: string,
+  turnedOff: AutoTopUpShutOff | null,
+  metadata: Record<string, unknown>,
+): Promise<void> => {
+  for (const pack of turnedOff?.packs ?? []) {
+    await recordAuditSafely(deps, {
+      accountId,
+      workspaceId: null,
+      eventType: "billing.auto_top_up_disabled",
+      eventStatus: "success",
+      metadata: { ...metadata, pack, reason: turnedOff!.reason },
+    });
+  }
 };
 
 /**
  * A refund or dispute on a pack's payment: takes back the unspent part of that pack's grant, on
  * the pack's own ledger, in proportion to how much of the price the customer has had back so far.
- * What was already spent stays spent and is audited for staff. A dispute also turns the account's
- * auto top-ups off. A charge for anything but a pack is left alone; one that can only be a pack but
- * names none is audited for staff.
+ * What was already spent stays spent and is audited for staff. A dispute turns the account's auto
+ * top-ups off, and a refund that took units back turns off that pack's (see `autoTopUpShutOff`). A
+ * charge for anything but a pack is left alone; one that can only be a pack but names none is
+ * audited for staff.
  */
 const reversePackPayment = async (
   event: { id: string; type: string },
@@ -438,9 +493,9 @@ const reversePackPayment = async (
 
   // Replaced inside the claimed transaction below, which always runs before it is read; a holder
   // keeps TypeScript from narrowing it to this placeholder across the callback.
-  const settled: { reversal: TopUpPackReversal; autoTopUpsDisabled: TopUpPackKind[] } = {
+  const settled: { reversal: TopUpPackReversal; autoTopUpsOff: AutoTopUpShutOff | null } = {
     reversal: { found: false },
-    autoTopUpsDisabled: [],
+    autoTopUpsOff: null,
   };
   const result = await applyIdempotently(
     deps.repository,
@@ -448,26 +503,19 @@ const reversePackPayment = async (
     async () => {
       // Safe to re-run on a retry: the ledger reverses toward an absolute share of the grant.
       settled.reversal = await reverseTopUpPack(deps.usage, pack, { accountId, reference, share });
-      if (options.disputed) {
-        settled.autoTopUpsDisabled = await disableAutoTopUpsAfterDispute(deps, accountId);
-      }
+      const shutOff = autoTopUpShutOff(deps, pack, { disputed: options.disputed, reversal: settled.reversal });
+      settled.autoTopUpsOff = await turnOffAutoTopUps(deps, accountId, shutOff);
     },
   );
   if (result === "duplicate") {
     return { outcome: "duplicate", accountId };
   }
-  const { reversal, autoTopUpsDisabled } = settled;
-  for (const disabledPack of autoTopUpsDisabled) {
-    await recordAuditSafely(deps, {
-      accountId,
-      workspaceId: null,
-      eventType: "billing.auto_top_up_disabled",
-      eventStatus: "success",
-      metadata: { ...baseMetadata, pack: disabledPack, reason: "payment_disputed" },
-    });
-  }
+  const { reversal, autoTopUpsOff } = settled;
+  await auditAutoTopUpsTurnedOff(deps, accountId, autoTopUpsOff, baseMetadata);
   if (!reversal.found) {
-    // Most often a refund that reached us before its pack's grant; the grant reverses it then.
+    // A refund that reached us before its pack's grant is reversed when that grant lands. A pack
+    // granted before grants were keyed by checkout session or invoice never matches, so this entry
+    // is staff's cue to reverse it by hand.
     await recordAuditSafely(deps, {
       accountId,
       workspaceId: null,
@@ -655,7 +703,7 @@ const handleAutoTopUpInvoicePaid = async (
     // the pack synchronously, before this webhook ever arrived. Confirmed, not reported.
     return { outcome: "already_settled", accountId };
   }
-  await deps.audit.record({
+  await recordAuditSafely(deps, {
     accountId,
     workspaceId: null,
     eventType: "billing.auto_top_up_paid",

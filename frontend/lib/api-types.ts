@@ -898,7 +898,7 @@ export interface EnterpriseAutoTopUpSummary {
   maxPacksPerMonthLimit: number
   /** Packs already charged or in flight this period, against `maxPacksPerMonth`. */
   packsThisPeriod: number
-  disabledReason: 'payment_failed' | 'payment_disputed' | null
+  disabledReason: 'payment_failed' | 'payment_disputed' | 'payment_refunded' | null
   disabledAt: string | null
 }
 

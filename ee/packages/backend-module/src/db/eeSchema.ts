@@ -209,7 +209,7 @@ interface EeBillingAutoTopUpSettingsTable {
   pack: "conversations" | "voice_minutes";
   enabled: Generated<boolean>;
   max_packs_per_month: number;
-  disabled_reason: "payment_failed" | "payment_disputed" | null;
+  disabled_reason: "payment_failed" | "payment_disputed" | "payment_refunded" | null;
   disabled_at: Date | null;
   updated_by_user_id: string | null;
   updated_at: Generated<Date>;

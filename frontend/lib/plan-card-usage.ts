@@ -47,7 +47,12 @@ export const autoTopUpOffNote = (
   autoTopUp: Pick<EnterpriseAutoTopUpSummary, 'disabledReason' | 'disabledAt'>,
 ): string | null => {
   if (!autoTopUp.disabledReason || !autoTopUp.disabledAt) return null
-  const cause = autoTopUp.disabledReason === 'payment_disputed' ? 'a payment was disputed' : 'a payment failed'
+  const causes: Record<NonNullable<EnterpriseAutoTopUpSummary['disabledReason']>, string> = {
+    payment_failed: 'a payment failed',
+    payment_disputed: 'a payment was disputed',
+    payment_refunded: 'a pack was refunded',
+  }
+  const cause = causes[autoTopUp.disabledReason]
   return `Turned off after ${cause} on ${formatResetDate(autoTopUp.disabledAt)}.`
 }
 

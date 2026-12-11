@@ -5,6 +5,7 @@ import {
   normalizeMarkdown,
 } from "./chunkingStrategy.js";
 import type { TextChunkingProviderPort } from "./chunkingProvider.js";
+import { keepLinksWhole } from "./linkBoundaries.js";
 import { normalizeProviderChunks } from "./providerChunkAdapter.js";
 
 export class StructuredSemanticChunkingStrategy implements ChunkingStrategy {
@@ -33,7 +34,11 @@ export class StructuredSemanticChunkingStrategy implements ChunkingStrategy {
         : undefined,
     });
 
-    return normalizeProviderChunks(normalized, chunks);
+    return keepLinksWhole(
+      normalized,
+      normalizeProviderChunks(normalized, chunks),
+      request.config.structuredMaxChunkSize,
+    );
   }
 
   private async chunkWithSemanticFallback(request: {

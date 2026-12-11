@@ -183,6 +183,7 @@ describe("listAudiencePulseTopicQuestions", () => {
             questionPhotoCount: 0,
             askedAt: "2026-07-30T10:00:00.000Z",
             answerStatus: "answered",
+            contentGapEligible: false,
           },
           {
             conversationId: "conversation-02",
@@ -191,6 +192,7 @@ describe("listAudiencePulseTopicQuestions", () => {
             questionPhotoCount: 2,
             askedAt: "2026-07-20T09:00:00.000Z",
             answerStatus: "unanswered",
+            contentGapEligible: true,
           },
           {
             conversationId: "conversation-03",
@@ -199,6 +201,7 @@ describe("listAudiencePulseTopicQuestions", () => {
             questionPhotoCount: 0,
             askedAt: "2026-07-20T09:00:00.000Z",
             answerStatus: "out_of_scope",
+            contentGapEligible: false,
           },
         ],
         total: 4,

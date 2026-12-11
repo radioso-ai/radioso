@@ -23908,6 +23908,10 @@
           },
           "answerStatus": {
             "$ref": "#/components/schemas/AudiencePulseAnswerStatus"
+          },
+          "contentGapEligible": {
+            "type": "boolean",
+            "description": "Whether the example counts under \"No answer in your content\" rather than \"Partly answered or unclear\". Present with `answerStatus`."
           }
         },
         "required": [
@@ -23946,6 +23950,10 @@
           },
           "answerStatus": {
             "$ref": "#/components/schemas/AudiencePulseAnswerStatus"
+          },
+          "contentGapEligible": {
+            "type": "boolean",
+            "description": "Whether the question counts under \"No answer in your content\" rather than \"Partly answered or unclear\"."
           }
         },
         "required": [
@@ -23954,7 +23962,8 @@
           "question",
           "questionPhotoCount",
           "askedAt",
-          "answerStatus"
+          "answerStatus",
+          "contentGapEligible"
         ]
       },
       "AudiencePulseTopicQuestionPage": {

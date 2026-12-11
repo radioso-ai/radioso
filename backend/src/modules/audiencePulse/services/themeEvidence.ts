@@ -1,4 +1,4 @@
-import { isShortfallStatus, type AudiencePulseAnswerStatus } from "../domain/answerStatus.js";
+import { exampleContentGapEligible, isShortfallStatus, type AudiencePulseAnswerStatus } from "../domain/answerStatus.js";
 import type { AudiencePulseEvidence, AudiencePulseStoredTheme } from "../domain/report.js";
 import type { AudiencePulseHydratedEvidence, AudiencePulseHydratedReport } from "../contracts.js";
 
@@ -46,7 +46,8 @@ export const hydrateThemeEvidence = (
     const status = statusOf(evidenceId);
     const questionKey = `${questionDisplayKey(question)}\u0000${questionPhotoCount}`;
     distinctQuestions.add(questionKey);
-    const key = `${questionKey}\u0000${status ?? ""}`;
+    const contentGapEligible = exampleContentGapEligible(coverageByEvidenceId?.[evidenceId], status);
+    const key = `${questionKey}\u0000${status ?? ""}\u0000${contentGapEligible}`;
     const existing = occurrences.get(key);
     if (existing) {
       existing.occurrenceCount += 1;
@@ -60,7 +61,7 @@ export const hydrateThemeEvidence = (
       questionPhotoCount,
       occurrenceCount: 1,
       ...(coverageByEvidenceId?.[source.evidenceId] ? { answerCoverage: coverageByEvidenceId[source.evidenceId] } : {}),
-      ...(status ? { answerStatus: status } : {}),
+      ...(status ? { answerStatus: status, contentGapEligible } : {}),
     });
   }
   const shortfallsFirst = (example: AudiencePulseEvidenceResponse): number =>

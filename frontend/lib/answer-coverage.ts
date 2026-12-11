@@ -173,14 +173,6 @@ export const answerCoverageReasonLabel = (value: string | undefined): string => 
 /** What happened to a visitor question, as Audience Pulse reports it. */
 export type AnswerStatus = AnswerCoverageValue | 'out_of_scope' | 'not_assessed'
 
-const ANSWER_STATUS_LABELS: Record<AnswerStatus, string> = {
-  ...COVERAGE_LABELS,
-  out_of_scope: REASON_LABELS.intentional_scope_boundary,
-  not_assessed: NOT_ASSESSED_LABEL,
-}
-
-export const answerStatusLabel = (status: AnswerStatus): string => ANSWER_STATUS_LABELS[status]
-
 /** Short, operator-facing label for which classifier produced the verdict (#1260). */
 const PRODUCER_LABELS: Record<AnswerCoverageProducer, string> = {
   answer_head: 'head',

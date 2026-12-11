@@ -7,6 +7,7 @@ import type {
 } from '@/lib/api-audience-pulse'
 import {
   answerSplit,
+  answerStatusLegendLabel,
   assessedAnswerCount,
   channelRows,
   filterTopicRows,
@@ -17,8 +18,11 @@ import {
   pulseTiles,
   sortTopicRows,
   topicComparison,
+  topicAnswerBreakdown,
   topicFilterCounts,
   topicRows,
+  coverageNotice,
+  ungroupedNote,
 } from '@/lib/audience-pulse-figures'
 
 const answers = (overrides: Partial<AudiencePulseAnswerSummary> = {}): AudiencePulseAnswerSummary => ({
@@ -86,9 +90,9 @@ describe('answerSplit', () => {
       ['noAnswer', 12],
       ['partly', 13],
       ['outside', 3],
-      ['notAssessed', 2],
     ])
-    expect(split.reduce((sum, part) => sum + part.count, 0)).toBe(100)
+    // The not-assessed 2 are no part of it: the parts add up to the 98 assessed questions.
+    expect(split.reduce((sum, part) => sum + part.count, 0)).toBe(98)
   })
 
   it('never reports a negative partly-answered count', () => {
@@ -96,6 +100,37 @@ describe('answerSplit', () => {
 
     expect(split.find((part) => part.key === 'partly')?.count).toBe(0)
     expect(split.find((part) => part.key === 'noAnswer')?.count).toBe(4)
+  })
+})
+
+describe('answerStatusLegendLabel', () => {
+  it('follows the legend line a shortfall is counted in, not its status', () => {
+    expect(answerStatusLegendLabel('partial', true)).toBe('No answer')
+    expect(answerStatusLegendLabel('unanswered', false)).toBe('Partly answered or unclear')
+    expect(answerStatusLegendLabel('unanswered', true)).toBe('No answer')
+    expect(answerStatusLegendLabel('answered', true)).toBe('Answered')
+  })
+
+  it('names a question\'s status in the words of the legend, joining partly answered and unclear', () => {
+    expect(['answered', 'unanswered', 'partial', 'unclear', 'out_of_scope', 'not_assessed'].map((status) =>
+      answerStatusLegendLabel(status as Parameters<typeof answerStatusLegendLabel>[0]))).toEqual([
+      'Answered', 'No answer', 'Partly answered or unclear', 'Partly answered or unclear',
+      'Outside what the agent covers', 'Not assessed',
+    ])
+  })
+})
+
+describe('topicAnswerBreakdown', () => {
+  it('takes the assessed base and the not-assessed line from the topic\'s own answer counts', () => {
+    const breakdown = topicAnswerBreakdown(
+      answers({ answered: 11, unanswered: 11, outOfScope: 1, notAssessed: 6 }),
+      11,
+    )
+
+    expect(breakdown).toMatchObject({ assessedCount: 23, notAssessedCount: 6, questionCount: 29 })
+    expect(breakdown.parts.map((part) => [part.key, part.count])).toEqual([
+      ['answered', 11], ['noAnswer', 11], ['partly', 0], ['outside', 1],
+    ])
   })
 })
 
@@ -137,15 +172,15 @@ describe('pulseTiles', () => {
     }))
 
     // 284 of 392 assessed questions against 208 of 304; 36 of 392 against 32 of 304.
-    expect(tiles?.map((tile) => [tile.id, tile.value, tile.delta])).toEqual([
-      ['conversations', '160', { text: 'No change vs previous 30 days', trend: 'flat', tone: 'neutral' }],
-      ['questions', '400', { text: '+25% vs previous 30 days', trend: 'up', tone: 'neutral' }],
-      ['answered', '72%', { text: '+4 pts vs previous 30 days', trend: 'up', tone: 'good' }],
-      ['no_answer', '9%', { text: '−1 pt vs previous 30 days', trend: 'down', tone: 'good' }],
-    ])
-    expect(tiles?.[1].subtext).toBe('2.5 per conversation')
-    expect(tiles?.[2].subtext).toBe('284 of 392 assessed questions')
-    expect(tiles?.[3].subtext).toBe('36 of 392 assessed questions')
+    expect(tiles?.conversations).toMatchObject({ value: '160', delta: { text: 'No change vs previous 30 days', trend: 'flat', tone: 'neutral' } })
+    expect(tiles?.questions).toMatchObject({ value: '400', delta: { text: '+25% vs previous 30 days', trend: 'up', tone: 'neutral' } })
+    expect(tiles?.answered).toMatchObject({
+      value: '72%',
+      delta: { text: '+4 pts vs previous 30 days', trend: 'up', tone: 'good' },
+      noAnswerDelta: { text: '−1 pt', trend: 'down', tone: 'good' },
+    })
+    expect(tiles?.questions.subtext).toBe('2.5 per conversation')
+    expect(tiles?.answered.base).toBe('284 of 392 assessed questions')
   })
 
   it('rates answered and no-answer over the questions assessed, leaving the not-assessed ones out', () => {
@@ -157,8 +192,16 @@ describe('pulseTiles', () => {
       }),
     }))
 
-    expect(tiles?.[2]).toMatchObject({ value: '73%', subtext: '132 of 181 assessed questions' })
-    expect(tiles?.[3]).toMatchObject({ value: '10%', subtext: '18 of 181 assessed questions' })
+    expect(tiles?.answered).toMatchObject({
+      value: '73%',
+      base: '132 of 181 assessed questions',
+      assessedCount: 181,
+      notAssessedCount: 83,
+      questionCount: 264,
+    })
+    expect(tiles?.answered.parts.map((part) => [part.key, part.count])).toEqual([
+      ['answered', 132], ['noAnswer', 18], ['partly', 21], ['outside', 10],
+    ])
   })
 
   it('takes the answered tile, its comparison and the channels\' overall over one base: questions less not assessed', () => {
@@ -186,9 +229,44 @@ describe('pulseTiles', () => {
     const tiles = pulseTiles(window)
 
     // 300 of 340 against 208 of 260; 34 of 340 against 26 of 260.
-    expect(tiles?.[2]).toMatchObject({ value: '88%', subtext: '300 of 340 assessed questions', delta: { text: '+8 pts vs previous 30 days' } })
-    expect(tiles?.[3]).toMatchObject({ value: '10%', subtext: '34 of 340 assessed questions', delta: { text: 'No change vs previous 30 days' } })
+    expect(tiles?.answered).toMatchObject({
+      value: '88%',
+      base: '300 of 340 assessed questions',
+      delta: { text: '+8 pts vs previous 30 days' },
+      noAnswerDelta: null,
+    })
     expect(channelRows(window)?.overallAnsweredPercent).toBe(88)
+  })
+
+  it('shows no rate and no base when nothing was assessed, and keeps the not-assessed count', () => {
+    const tiles = pulseTiles(report({
+      totals: totals({ questionCount: 30, answers: answers({ notAssessed: 30 }), contentGapEligibleCount: 0 }),
+    }))
+
+    expect(tiles?.answered).toMatchObject({ value: '—', base: null, assessedCount: 0, notAssessedCount: 30, questionCount: 30 })
+  })
+
+  it('keeps showing the no-answer change when the share fell to zero questions', () => {
+    const tiles = pulseTiles(report({
+      totals: totals({ questionCount: 300, answers: answers({ answered: 300 }), contentGapEligibleCount: 0 }),
+      previousPeriod: {
+        period: { start: '2026-09-20T00:00:00.000Z', end: '2026-10-20T00:00:00.000Z' },
+        questionCount: 300,
+        conversationCount: 100,
+        answeredCount: 285,
+        contentGapEligibleCount: 15,
+        notAssessedCount: 0,
+      },
+    }))
+
+    expect(tiles?.answered.noAnswerDelta).toMatchObject({ text: '−5 pts', trend: 'down', tone: 'good' })
+  })
+
+  it('shares only above the sample floor, where the headline shows a rate', () => {
+    expect(pulseTiles(report({ totals: totals() }))?.answered.showShares).toBe(true)
+    expect(pulseTiles(report({
+      totals: totals({ questionCount: 60, answers: answers({ answered: 30, unanswered: 5, notAssessed: 25 }), contentGapEligibleCount: 5 }),
+    }))?.answered.showShares).toBe(false)
   })
 
   it('shows a count, not a rate, when too few questions were assessed', () => {
@@ -196,7 +274,7 @@ describe('pulseTiles', () => {
       totals: totals({ questionCount: 60, answers: answers({ answered: 30, unanswered: 5, notAssessed: 25 }), contentGapEligibleCount: 5 }),
     }))
 
-    expect(tiles?.[2]).toMatchObject({ value: '30', subtext: '30 of 35 assessed questions' })
+    expect(tiles?.answered).toMatchObject({ value: '30', base: '30 of 35 assessed questions' })
   })
 
   it('compares no rate with a previous period saved before its not-assessed count existed', () => {
@@ -211,12 +289,9 @@ describe('pulseTiles', () => {
       },
     }))
 
-    expect(tiles?.map((tile) => tile.delta?.text ?? null)).toEqual([
-      'No change vs previous 30 days',
-      '+25% vs previous 30 days',
-      null,
-      null,
-    ])
+    expect(tiles?.conversations.delta?.text).toBe('No change vs previous 30 days')
+    expect(tiles?.questions.delta?.text).toBe('+25% vs previous 30 days')
+    expect(tiles?.answered).toMatchObject({ delta: null, noAnswerDelta: null })
   })
 
   it('marks a falling answered rate as bad and a rising no-answer rate as bad', () => {
@@ -232,13 +307,15 @@ describe('pulseTiles', () => {
       },
     }))
 
-    expect(tiles?.[0].delta).toMatchObject({ text: '−20% vs previous 30 days', trend: 'down', tone: 'neutral' })
-    expect(tiles?.[2].delta).toMatchObject({ trend: 'down', tone: 'bad' })
-    expect(tiles?.[3].delta).toMatchObject({ trend: 'up', tone: 'bad' })
+    expect(tiles?.conversations.delta).toMatchObject({ text: '−20% vs previous 30 days', trend: 'down', tone: 'neutral' })
+    expect(tiles?.answered.delta).toMatchObject({ trend: 'down', tone: 'bad' })
+    expect(tiles?.answered.noAnswerDelta).toMatchObject({ trend: 'up', tone: 'bad' })
   })
 
   it('has nothing to compare without a previous period or with too few questions in either window', () => {
-    expect(pulseTiles(report({ totals: totals(), previousPeriod: null }))?.every((tile) => tile.delta === null)).toBe(true)
+    const noDeltas = (tiles: ReturnType<typeof pulseTiles>) =>
+      [tiles?.conversations.delta, tiles?.questions.delta, tiles?.answered.delta, tiles?.answered.noAnswerDelta].every((delta) => delta === null)
+    expect(noDeltas(pulseTiles(report({ totals: totals(), previousPeriod: null })))).toBe(true)
     const thinPrevious = pulseTiles(report({
       totals: totals(),
       previousPeriod: {
@@ -250,7 +327,7 @@ describe('pulseTiles', () => {
         notAssessedCount: 0,
       },
     }))
-    expect(thinPrevious?.every((tile) => tile.delta === null)).toBe(true)
+    expect(noDeltas(thinPrevious)).toBe(true)
   })
 
   it('draws only the whole UTC days of a window that starts and ends mid-day', () => {
@@ -266,8 +343,8 @@ describe('pulseTiles', () => {
       dailyVolume: [day('2026-10-20'), day('2026-10-21'), day('2026-10-22')],
     }))
 
-    expect(midDay?.[1].series.map((point) => point.date)).toEqual(['2026-10-21', '2026-10-22'])
-    expect(midnight?.[1].series.map((point) => point.date)).toEqual(['2026-10-20', '2026-10-21', '2026-10-22'])
+    expect(midDay?.questions.series.map((point) => point.date)).toEqual(['2026-10-21', '2026-10-22'])
+    expect(midnight?.questions.series.map((point) => point.date)).toEqual(['2026-10-20', '2026-10-21', '2026-10-22'])
   })
 
   it('draws daily rates over the questions assessed that day, leaving a day with none undefined', () => {
@@ -280,14 +357,11 @@ describe('pulseTiles', () => {
       ],
     }))
 
-    expect(tiles?.[0].series).toEqual([
+    expect(tiles?.conversations.series).toEqual([
       { date: '2026-10-20', value: 2 }, { date: '2026-10-21', value: 0 }, { date: '2026-10-22', value: 1 },
     ])
-    expect(tiles?.[2].series).toEqual([
+    expect(tiles?.answered.series).toEqual([
       { date: '2026-10-20', value: 0.75 }, { date: '2026-10-21', value: null }, { date: '2026-10-22', value: null },
-    ])
-    expect(tiles?.[3].series).toEqual([
-      { date: '2026-10-20', value: 0.25 }, { date: '2026-10-21', value: null }, { date: '2026-10-22', value: null },
     ])
   })
 
@@ -297,8 +371,7 @@ describe('pulseTiles', () => {
       dailyVolume: [{ day: '2026-10-20', questionCount: 4, conversationCount: 2, answeredCount: 3, contentGapEligibleCount: 1 }],
     }))
 
-    expect(tiles?.[2].series).toEqual([{ date: '2026-10-20', value: 0.75 }])
-    expect(tiles?.[3].series).toEqual([{ date: '2026-10-20', value: 0.25 }])
+    expect(tiles?.answered.series).toEqual([{ date: '2026-10-20', value: 0.75 }])
   })
 })
 
@@ -327,11 +400,26 @@ describe('topic rows', () => {
     expect(topicComparison(theme({ memberCount: PULSE_MIN_SAMPLE - 1 }), true)).toEqual({ kind: 'none' })
   })
 
+  it('shows the questions a topic gained or lost against the earlier report, where the comparison holds', () => {
+    const rows = topicRows(report({
+      themes: [
+        theme({ id: 'up', memberCount: 100, previousMemberCount: 96 }),
+        theme({ id: 'down', memberCount: 80, previousMemberCount: 82 }),
+        theme({ id: 'small', memberCount: 20, previousMemberCount: 10 }),
+        theme({ id: 'unmatched', previousMemberCount: null, previousShare: null }),
+      ],
+    }), new Set())
+
+    expect(rows.map((row) => [row.theme.id, row.countChange])).toEqual([
+      ['up', 4], ['down', -2], ['small', null], ['unmatched', null],
+    ])
+  })
+
   it('counts and filters new, rising and content-to-write topics', () => {
     const rows = topicRows(report({
       themes: [
-        theme({ id: 'rising', share: 0.3, previousShare: 0.27 }),
-        theme({ id: 'flat', share: 0.2, previousShare: 0.19 }),
+        theme({ id: 'rising', share: 0.3, previousShare: 0.27, previousMemberCount: 80 }),
+        theme({ id: 'flat', share: 0.2, previousShare: 0.19, previousMemberCount: 98 }),
         theme({ id: 'small-rising', memberCount: 20, share: 0.3, previousShare: 0.1 }),
         theme({
           id: 'new',
@@ -378,6 +466,40 @@ describe('topic rows', () => {
     ])
     expect(sortTopicRows(rows, { key: 'answered', direction: 'desc' }).map((row) => row.theme.id))
       .toEqual(['mostly-unassessed', 'all-assessed'])
+  })
+
+  it('calls a topic rising by the questions it gained, the number the Change column shows', () => {
+    const rows = topicRows(report({
+      themes: [
+        // Its share grew ten points while it lost ten questions: the column reads −10, so it is not rising.
+        theme({ id: 'shrinking', memberCount: 90, previousMemberCount: 100, share: 0.3, previousShare: 0.2 }),
+        theme({ id: 'growing', memberCount: 120, previousMemberCount: 100, share: 0.2, previousShare: 0.2 }),
+        theme({ id: 'steady', memberCount: 102, previousMemberCount: 100, share: 0.2, previousShare: 0.2 }),
+      ],
+    }), new Set())
+
+    expect(rows.find((row) => row.theme.id === 'shrinking')?.countChange).toBe(-10)
+    expect(filterTopicRows(rows, 'rising').map((row) => row.theme.id)).toEqual(['growing'])
+  })
+
+  it('sorts the Change column by the questions gained, not the share points, and a blank change as none', () => {
+    const rows = topicRows(report({
+      themes: [
+        theme({ id: 'points-only', memberCount: 100, previousMemberCount: 99, share: 0.3, previousShare: 0.2 }),
+        theme({ id: 'questions', memberCount: 200, previousMemberCount: 150, share: 0.25, previousShare: 0.249 }),
+        theme({ id: 'unknown-before', memberCount: 150, previousMemberCount: null, share: 0.9, previousShare: 0.1 }),
+        theme({
+          id: 'emerged',
+          memberCount: 60,
+          previousMemberCount: null,
+          previousShare: null,
+          transition: { kind: 'emerged', parentTopicIds: [], viaCentroidFallback: false },
+        }),
+      ],
+    }), new Set())
+
+    expect(sortTopicRows(rows, { key: 'comparison', direction: 'desc' }).map((row) => row.theme.id))
+      .toEqual(['emerged', 'questions', 'points-only', 'unknown-before'])
   })
 
   it('sorts by any column and breaks ties by questions', () => {
@@ -465,5 +587,49 @@ describe('channelRows', () => {
     const even = channels.map((row) => ({ ...row, answeredCount: Math.round(row.questionCount * 0.6) }))
 
     expect(channelRows(report({ channels: even }))?.rows.some((row) => row.flagged)).toBe(false)
+  })
+})
+
+describe('coverageNotice', () => {
+  const coverage = (overrides: Partial<AudiencePulseHydratedReport['coverage']>) =>
+    ({ coverage: { populationSize: 410, sampleSize: 410, sampled: false, facetReadyQuestionCount: 410, ...overrides } })
+
+  it('says nothing when the topics cover the whole window', () => {
+    expect(coverageNotice(coverage({}))).toBeNull()
+  })
+
+  it('names how many questions were read when the window was sampled', () => {
+    expect(coverageNotice(coverage({ sampled: true, sampleSize: 80, facetReadyQuestionCount: 80 })))
+      .toMatch(/^Read 80 of 410 questions\./)
+  })
+
+  it('names how many questions are processed when the window is partly prepared', () => {
+    expect(coverageNotice(coverage({ facetReadyQuestionCount: 264 }))).toMatch(/^Processed 264 of 410 questions so far\./)
+  })
+
+  it('says nothing when nothing is processed yet: the page says so in the summary', () => {
+    expect(coverageNotice(coverage({ facetReadyQuestionCount: 0 }))).toBeNull()
+  })
+})
+
+describe('ungroupedNote', () => {
+  const source = (unclassifiedQuestionCount: number, coverage: Partial<AudiencePulseHydratedReport['coverage']> = {}) => ({
+    unclassifiedQuestionCount,
+    coverage: { populationSize: 240, sampleSize: 240, sampled: false, facetReadyQuestionCount: 240, ...coverage },
+  })
+
+  it('counts the ungrouped questions once most of the window sits outside a topic', () => {
+    expect(ungroupedNote(source(150))).toBe('150 of 240 questions not grouped')
+    expect(ungroupedNote(source(120))).toBeNull()
+  })
+
+  it('stays quiet while the window is still being processed', () => {
+    expect(ungroupedNote(source(104, { facetReadyQuestionCount: 0 }))).toBeNull()
+    expect(ungroupedNote(source(150, { facetReadyQuestionCount: 90 }))).toBeNull()
+  })
+
+  it('counts over the questions read when the window was sampled', () => {
+    expect(ungroupedNote(source(60, { sampled: true, sampleSize: 80, facetReadyQuestionCount: 80 })))
+      .toBe('60 of 80 questions not grouped')
   })
 })

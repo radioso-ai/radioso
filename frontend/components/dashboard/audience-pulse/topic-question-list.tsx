@@ -4,8 +4,9 @@ import type { ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { answerStatusLabel, type AnswerStatus } from '@/lib/answer-coverage'
+import type { AnswerStatus } from '@/lib/answer-coverage'
 import type { AudiencePulseQuestionAnchor } from '@/lib/api-audience-pulse'
+import { answerStatusLegendLabel } from '@/lib/audience-pulse-figures'
 import { cn } from '@/lib/utils'
 import { questionLabel } from '@/lib/visitor-image-input'
 
@@ -22,11 +23,11 @@ const STATUS_DOT: Record<AnswerStatus, string> = {
   not_assessed: 'bg-muted-foreground/15',
 }
 
-export function AnswerStatusLabel({ status }: { status: AnswerStatus }) {
+export function AnswerStatusLabel({ status, contentGapEligible }: { status: AnswerStatus; contentGapEligible?: boolean }) {
   return (
     <>
       <span className={cn('size-2 rounded-full', STATUS_DOT[status])} aria-hidden />
-      {answerStatusLabel(status)}
+      {answerStatusLegendLabel(status, contentGapEligible)}
     </>
   )
 }
@@ -72,7 +73,7 @@ export function TopicQuestionList({
               details={(
                 <>
                   {formatDay(question.askedAt)} ·
-                  <AnswerStatusLabel status={question.answerStatus} />
+                  <AnswerStatusLabel status={question.answerStatus} contentGapEligible={question.contentGapEligible} />
                 </>
               )}
             />

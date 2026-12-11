@@ -16995,6 +16995,9 @@ components:
           $ref: "#/components/schemas/AnswerCoverage"
         answerStatus:
           $ref: "#/components/schemas/AudiencePulseAnswerStatus"
+        contentGapEligible:
+          type: boolean
+          description: Whether the example counts under "No answer in your content" rather than "Partly answered or unclear". Present with `answerStatus`.
       required:
         - reference
         - conversationId
@@ -17024,6 +17027,9 @@ components:
           format: date-time
         answerStatus:
           $ref: "#/components/schemas/AudiencePulseAnswerStatus"
+        contentGapEligible:
+          type: boolean
+          description: Whether the question counts under "No answer in your content" rather than "Partly answered or unclear".
       required:
         - conversationId
         - messageId
@@ -17031,6 +17037,7 @@ components:
         - questionPhotoCount
         - askedAt
         - answerStatus
+        - contentGapEligible
     AudiencePulseTopicQuestionPage:
       type: object
       properties:

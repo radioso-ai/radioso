@@ -15,14 +15,11 @@ import { formatCount } from '@/lib/audience-pulse-figures'
 import type { ContentQueue, ContentQueueItem } from '@/lib/audience-pulse-queue'
 import { cn } from '@/lib/utils'
 
-import { NO_ANSWER_FILL } from './answer-split-bar'
-
 const ROW_LIMIT = 5
 
 function QueueRow({
   item,
   rank,
-  largestNoAnswerCount,
   canDismiss,
   draftControl,
   onDismiss,
@@ -30,14 +27,12 @@ function QueueRow({
 }: {
   item: ContentQueueItem
   rank: number
-  largestNoAnswerCount: number
   canDismiss: boolean
   draftControl: ReactNode
   onDismiss: (item: ContentQueueItem) => void
   onRevealTopic: (topicId: string) => void
 }) {
   const [open, setOpen] = useState(false)
-  const barWidth = largestNoAnswerCount > 0 ? Math.max(3, (item.noAnswerCount / largestNoAnswerCount) * 100) : 0
   return (
     <Collapsible
       open={open}
@@ -45,7 +40,7 @@ function QueueRow({
       className="border-b border-border py-3"
       data-testid="audience-pulse-queue-row"
     >
-      <div className="grid grid-cols-[1.5rem_minmax(0,1fr)_8rem_auto_2rem] items-start gap-x-4">
+      <div className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto_2rem] items-start gap-x-4">
         <span className="pt-0.5 text-sm tabular-nums text-muted-foreground">{rank}</span>
         <div className="min-w-0">
           <CollapsibleTrigger className="flex items-center gap-1.5 rounded-md text-left text-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -66,9 +61,6 @@ function QueueRow({
               {item.topicTitle}
             </button>
           </p>
-        </div>
-        <div className="pt-2">
-          <div className={cn('h-1.5 rounded-full', NO_ANSWER_FILL)} style={{ width: `${barWidth}%` }} aria-hidden />
         </div>
         <div className="justify-self-end">{draftControl}</div>
         <div>
@@ -126,7 +118,6 @@ export function ContentQueueSection({
   const [showAll, setShowAll] = useState(false)
   const { items, dismissedTopicIds } = queue
   const shown = showAll ? items : items.slice(0, ROW_LIMIT)
-  const largestNoAnswerCount = items[0]?.noAnswerCount ?? 0
   const questions = totalNoAnswerCount === null
     ? formatCount(queue.noAnswerCount)
     : `${formatCount(queue.noAnswerCount)} of ${formatCount(totalNoAnswerCount)}`
@@ -149,7 +140,6 @@ export function ContentQueueSection({
           key={item.topicId}
           item={item}
           rank={index + 1}
-          largestNoAnswerCount={largestNoAnswerCount}
           canDismiss={canDismiss}
           draftControl={draftControlFor(item)}
           onDismiss={onDismiss}

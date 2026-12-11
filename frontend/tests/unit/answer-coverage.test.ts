@@ -9,7 +9,6 @@ import {
   normalizeAnswerCoverageInteractionTrace,
   compatibleAnswerCoverageReasons,
   answerCoverageReasonLabel,
-  answerStatusLabel,
 } from '@/lib/answer-coverage'
 import type { DiagnosticPresentation } from '@/lib/activity-diagnostics'
 
@@ -68,15 +67,6 @@ describe('answer coverage wire normalization', () => {
 
   it('spells out a reason code it does not know', () => {
     expect(answerCoverageReasonLabel('policy_hold')).toBe('Policy hold')
-  })
-
-  it('labels every Audience Pulse answer status in the coverage vocabulary', () => {
-    expect(answerStatusLabel('answered')).toBe('Answered')
-    expect(answerStatusLabel('partial')).toBe('Partly answered')
-    expect(answerStatusLabel('unanswered')).toBe('Unanswered')
-    expect(answerStatusLabel('unclear')).toBe('Needs clarification')
-    expect(answerStatusLabel('out_of_scope')).toBe('Out of scope')
-    expect(answerStatusLabel('not_assessed')).toBe('Not assessed')
   })
 
   it('represents invalid or absent values as unavailable', () => {

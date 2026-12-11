@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   answerStatus,
+  exampleContentGapEligible,
   isShortfallStatus,
   summarizeAnswerStatuses,
   type AudiencePulseAnswerStatusInput,
@@ -90,5 +91,29 @@ describe("summarizeAnswerStatuses", () => {
     expect(summarizeAnswerStatuses([
       "answered", "answered", "partial", "unanswered", "unclear", "out_of_scope", "out_of_scope", "not_assessed",
     ])).toEqual({ answered: 2, partial: 1, unanswered: 1, unclear: 1, outOfScope: 2, notAssessed: 1 });
+  });
+});
+
+describe("exampleContentGapEligible", () => {
+  const verdict = (
+    coverage: "partial" | "unanswered" | "unclear" | "answered",
+    reason: "insufficient_evidence" | "conflicting_evidence" | "ambiguous_request" | "sufficient_evidence",
+  ) => assessed(coverage, reason).answerCoverage;
+
+  it("follows the assessment: a shortfall for lack of evidence counts as no answer, an ambiguous request does not", () => {
+    expect(exampleContentGapEligible(verdict("partial", "insufficient_evidence"), "partial")).toBe(true);
+    expect(exampleContentGapEligible(verdict("unanswered", "conflicting_evidence"), "unanswered")).toBe(true);
+    expect(exampleContentGapEligible(verdict("unanswered", "ambiguous_request"), "unanswered")).toBe(false);
+  });
+
+  it("is never true for a question that is not a shortfall", () => {
+    expect(exampleContentGapEligible(verdict("answered", "sufficient_evidence"), "answered")).toBe(false);
+    expect(exampleContentGapEligible(undefined, "not_assessed")).toBe(false);
+    expect(exampleContentGapEligible(undefined, undefined)).toBe(false);
+  });
+
+  it("reads a shortfall with no assessment record as eligible, the only way one arises", () => {
+    expect(exampleContentGapEligible(undefined, "unanswered")).toBe(true);
+    expect(exampleContentGapEligible(undefined, "partial")).toBe(true);
   });
 });

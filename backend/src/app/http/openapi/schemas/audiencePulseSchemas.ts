@@ -72,6 +72,9 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
     answerCoverage: AnswerCoverageSchema.optional(),
     // Absent only for an example from a report saved before answer coverage was recorded.
     answerStatus: AudiencePulseAnswerStatusSchema.optional(),
+    contentGapEligible: z.boolean().optional().openapi({
+      description: "Whether the example counts under \"No answer in your content\" rather than \"Partly answered or unclear\". Present with `answerStatus`.",
+    }),
   }));
   const AudiencePulseTopicQuestionSchema = registry.register("AudiencePulseTopicQuestion", z.object({
     conversationId: z.string().uuid(),
@@ -82,6 +85,9 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
     questionPhotoCount: z.number().int().min(0).openapi({ description: "The photos the question's message carried; 0 when it carried none." }),
     askedAt: z.string().datetime(),
     answerStatus: AudiencePulseAnswerStatusSchema,
+    contentGapEligible: z.boolean().openapi({
+      description: "Whether the question counts under \"No answer in your content\" rather than \"Partly answered or unclear\".",
+    }),
   }));
   const AudiencePulseTopicQuestionPageSchema = registry.register("AudiencePulseTopicQuestionPage", z.object({
     questions: z.array(AudiencePulseTopicQuestionSchema).openapi({

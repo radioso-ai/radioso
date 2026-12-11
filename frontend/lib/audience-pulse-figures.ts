@@ -4,6 +4,7 @@ import type {
   AudiencePulseTheme,
   AudiencePulseTopicTransition,
 } from '@/lib/api-audience-pulse'
+import type { AnswerStatus } from '@/lib/answer-coverage'
 import type { SparklinePoint, StatDelta } from '@/lib/stat-tile'
 
 /**
@@ -14,8 +15,8 @@ import type { SparklinePoint, StatDelta } from '@/lib/stat-tile'
  */
 export const PULSE_MIN_SAMPLE = 50
 
-/** A topic whose share grew by at least this many points reads as rising. */
-const RISING_POINTS = 2
+/** A topic that gained at least this share of its earlier question count reads as rising. */
+const RISING_GROWTH = 0.1
 
 /** A channel answering this many points below the whole window gets flagged. */
 const CHANNEL_FLAG_POINTS = 8
@@ -48,8 +49,11 @@ export const formatRateOrCount = (part: number, whole: number): string | null =>
 
 const signed = (value: number): string => `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value)}`
 
+/** "+4", "−2", "0": a count's change with its sign. */
+export const formatSignedCount = (value: number): string => signed(value)
+
 /** "+3 pts", "−1 pt", "0 pts". */
-export const formatPoints = (points: number): string =>
+const formatPoints = (points: number): string =>
   `${signed(points)} ${Math.abs(points) === 1 ? 'pt' : 'pts'}`
 
 /**
@@ -62,7 +66,7 @@ export const assessedAnswerCount = (answers: AudiencePulseAnswerSummary): number
 
 // ── Answer split ────────────────────────────────────────────────────────────
 
-export type AnswerSplitKey = 'answered' | 'noAnswer' | 'partly' | 'outside' | 'notAssessed'
+export type AnswerSplitKey = 'answered' | 'noAnswer' | 'partly' | 'outside'
 
 export interface AnswerSplitPart {
   key: AnswerSplitKey
@@ -71,9 +75,10 @@ export interface AnswerSplitPart {
 }
 
 /**
- * How a set of questions was answered, in five parts that add up to the whole: the content gap
- * comes out of the partial, unanswered and unclear questions, since those are where the documents
- * fell short. The one rule for the whole window and for each topic.
+ * How a set of questions was answered, in four parts that add up to its assessed questions: the
+ * content gap comes out of the partial, unanswered and unclear questions, since those are where
+ * the documents fell short. Not-assessed questions are no part of it; the not-assessed line under
+ * the bar carries them. The one rule for the whole window and for each topic.
  */
 export const answerSplit = (
   answers: AudiencePulseAnswerSummary,
@@ -87,15 +92,56 @@ export const answerSplit = (
     count: Math.max(0, answers.partial + answers.unanswered + answers.unclear - contentGapEligible),
   },
   { key: 'outside', label: 'Outside what the agent covers', count: answers.outOfScope },
-  { key: 'notAssessed', label: 'Not assessed', count: answers.notAssessed },
 ]
+
+/** A topic's answers over its own assessed questions, with the questions left out of that base. */
+interface TopicAnswerBreakdown {
+  parts: AnswerSplitPart[]
+  assessedCount: number
+  notAssessedCount: number
+  /** Assessed plus not assessed, taken from the same answer counts so the line agrees with its base. */
+  questionCount: number
+}
+
+export const topicAnswerBreakdown = (
+  answers: AudiencePulseAnswerSummary,
+  contentGapEligible: number,
+): TopicAnswerBreakdown => {
+  const assessedCount = assessedAnswerCount(answers)
+  return {
+    parts: answerSplit(answers, contentGapEligible),
+    assessedCount,
+    notAssessedCount: answers.notAssessed,
+    questionCount: assessedCount + answers.notAssessed,
+  }
+}
+
+/** One question's status in the words of the legend its topic's bar is read with. */
+const STATUS_LEGEND_LABEL: Record<AnswerStatus, string> = {
+  answered: 'Answered',
+  unanswered: 'No answer',
+  partial: 'Partly answered or unclear',
+  unclear: 'Partly answered or unclear',
+  out_of_scope: 'Outside what the agent covers',
+  not_assessed: 'Not assessed',
+}
+
+/**
+ * A shortfall reads as "No answer" when the legend counts it there, whatever its status: the
+ * server's `contentGapEligible` is the flag the bar counts by. Without it (an API that predates the
+ * flag) the status alone decides.
+ */
+export const answerStatusLegendLabel = (status: AnswerStatus, contentGapEligible?: boolean): string => {
+  if (contentGapEligible !== undefined && (status === 'partial' || status === 'unanswered')) {
+    return contentGapEligible ? STATUS_LEGEND_LABEL.unanswered : STATUS_LEGEND_LABEL.partial
+  }
+  return STATUS_LEGEND_LABEL[status]
+}
 
 // ── Tiles ───────────────────────────────────────────────────────────────────
 
-type PulseTileId = 'conversations' | 'questions' | 'answered' | 'no_answer'
-
 export interface PulseTile {
-  id: PulseTileId
+  id: 'conversations' | 'questions'
   label: string
   value: string
   subtext: string
@@ -103,8 +149,31 @@ export interface PulseTile {
   delta: StatDelta | null
   /** One point per whole UTC day in the window. */
   series: SparklinePoint[]
-  /** A count series reads as counts, a rate series as fractions of 1. */
-  seriesKind: 'count' | 'rate'
+}
+
+/** The answered rate, its base, and the split of the assessed questions it is taken over. */
+export interface AnsweredCard {
+  value: string
+  /** "132 of 181 assessed questions"; null when nothing was assessed. */
+  base: string | null
+  /** Null when there is nothing to compare against. */
+  delta: StatDelta | null
+  /** The no-answer share's change in points; null when there is nothing to compare or it did not move. */
+  noAnswerDelta: StatDelta | null
+  /** One rate per whole UTC day, as a fraction of 1. */
+  series: SparklinePoint[]
+  parts: AnswerSplitPart[]
+  assessedCount: number
+  /** False below the sample floor, where the headline shows a count and the legend must too. */
+  showShares: boolean
+  notAssessedCount: number
+  questionCount: number
+}
+
+export interface PulseTiles {
+  conversations: PulseTile
+  questions: PulseTile
+  answered: AnsweredCard
 }
 
 const DAY_MS = 86_400_000
@@ -127,7 +196,7 @@ const wholeDays = (report: Pick<AudiencePulseHydratedReport, 'dailyVolume' | 'pe
 const deltaOf = (change: number, text: string, label: string, upIsGood: boolean | null): StatDelta => {
   if (change === 0) return { text: `No change ${label}`, trend: 'flat', tone: 'neutral' }
   const tone: StatDelta['tone'] = upIsGood === null ? 'neutral' : (change > 0) === upIsGood ? 'good' : 'bad'
-  return { text: `${text} ${label}`, trend: change > 0 ? 'up' : 'down', tone }
+  return { text: `${text} ${label}`.trim(), trend: change > 0 ? 'up' : 'down', tone }
 }
 
 /** A count's change in percent of the previous window. Volume is neither good nor bad. */
@@ -149,13 +218,13 @@ const rateValue = (part: number, whole: number): string =>
 const dailyRate = (part: number, whole: number): number | null => (whole > 0 ? part / whole : null)
 
 /**
- * The four headline tiles, or null for a report saved before whole-window totals existed. The
- * answered and no-answer tiles are rates over assessed questions. A comparison needs both windows
- * to clear the sample floor, and a rate's needs the previous window's assessed count.
+ * The two volume tiles and the answered card, or null for a report saved before whole-window totals
+ * existed. Every rate is over assessed questions. A comparison needs both windows to clear the
+ * sample floor, and a rate's needs the previous window's assessed count.
  */
 export const pulseTiles = (
   report: Pick<AudiencePulseHydratedReport, 'totals' | 'dailyVolume' | 'period' | 'previousPeriod'>,
-): PulseTile[] | null => {
+): PulseTiles | null => {
   const totals = report.totals
   if (!totals) return null
   const days = wholeDays(report)
@@ -178,48 +247,67 @@ export const pulseTiles = (
     : null
   const answered = totals.answers.answered
   const noAnswer = totals.contentGapEligibleCount
-  const ofAssessed = (part: number) => `${formatCount(part)} of ${formatCount(assessed)} assessed questions`
   const dailyAssessed = (day: (typeof days)[number]) => assessedQuestionCount(day.questionCount, day.notAssessedCount)
   const perConversation = totals.conversationCount > 0 ? questions / totals.conversationCount : 0
+  const noAnswerPoints = previousRates ? Math.round((noAnswer / assessed - previousRates.noAnswer) * 100) : 0
 
-  return [
-    {
+  return {
+    conversations: {
       id: 'conversations',
       label: 'Conversations',
       value: formatCount(totals.conversationCount),
       subtext: 'with at least one question',
       delta: comparable ? countDelta(totals.conversationCount, previous.conversationCount, label) : null,
       series: days.map((day) => ({ date: day.day, value: day.conversationCount })),
-      seriesKind: 'count',
     },
-    {
+    questions: {
       id: 'questions',
       label: 'Questions',
       value: formatCount(questions),
       subtext: `${perConversation.toFixed(1)} per conversation`,
       delta: comparable ? countDelta(questions, previous.questionCount, label) : null,
       series: days.map((day) => ({ date: day.day, value: day.questionCount })),
-      seriesKind: 'count',
     },
-    {
-      id: 'answered',
-      label: 'Questions answered',
-      value: rateValue(answered, assessed),
-      subtext: ofAssessed(answered),
+    answered: {
+      value: assessed > 0 ? rateValue(answered, assessed) : '—',
+      base: assessed > 0 ? `${formatCount(answered)} of ${formatCount(assessed)} assessed questions` : null,
       delta: previousRates ? rateDelta(answered / assessed, previousRates.answered, label, true) : null,
+      noAnswerDelta: noAnswerPoints === 0 ? null : deltaOf(noAnswerPoints, formatPoints(noAnswerPoints), '', false),
       series: days.map((day) => ({ date: day.day, value: dailyRate(day.answeredCount, dailyAssessed(day)) })),
-      seriesKind: 'rate',
+      parts: answerSplit(totals.answers, noAnswer),
+      assessedCount: assessed,
+      showShares: isAboveSampleFloor(assessed),
+      notAssessedCount: totals.answers.notAssessed,
+      questionCount: questions,
     },
-    {
-      id: 'no_answer',
-      label: 'No answer in your content',
-      value: rateValue(noAnswer, assessed),
-      subtext: ofAssessed(noAnswer),
-      delta: previousRates ? rateDelta(noAnswer / assessed, previousRates.noAnswer, label, false) : null,
-      series: days.map((day) => ({ date: day.day, value: dailyRate(day.contentGapEligibleCount, dailyAssessed(day)) })),
-      seriesKind: 'rate',
-    },
-  ]
+  }
+}
+
+/**
+ * The one muted line about how much of the window the topics cover, or null when they cover it
+ * all. A sampled window and a partly processed one never hold together.
+ */
+export const coverageNotice = (report: Pick<AudiencePulseHydratedReport, 'coverage'>): string | null => {
+  const { sampled, sampleSize, populationSize, facetReadyQuestionCount } = report.coverage
+  if (sampled) {
+    return `Read ${formatCount(sampleSize)} of ${formatCount(populationSize)} questions. Counts reflect the questions we read, not total demand.`
+  }
+  if (facetReadyQuestionCount > 0 && facetReadyQuestionCount < populationSize) {
+    return `Processed ${formatCount(facetReadyQuestionCount)} of ${formatCount(populationSize)} questions so far. Topics and their counts cover those.`
+  }
+  return null
+}
+
+/** "150 of 240 questions not grouped" when most of the window sits outside any topic, else null. */
+export const ungroupedNote = (
+  report: Pick<AudiencePulseHydratedReport, 'coverage' | 'unclassifiedQuestionCount'>,
+): string | null => {
+  const { sampled, sampleSize, populationSize, facetReadyQuestionCount } = report.coverage
+  const awaiting = populationSize > 0 && facetReadyQuestionCount === 0
+  const partial = !sampled && facetReadyQuestionCount > 0 && facetReadyQuestionCount < populationSize
+  const denominator = sampled ? sampleSize : populationSize
+  if (awaiting || partial || report.unclassifiedQuestionCount <= denominator / 2) return null
+  return `${formatCount(report.unclassifiedQuestionCount)} of ${formatCount(denominator)} questions not grouped`
 }
 
 // ── Topics ──────────────────────────────────────────────────────────────────
@@ -246,11 +334,26 @@ export const topicComparison = (theme: TopicComparisonSource, markEmergedAsNew: 
   return { kind: 'points', points: Math.round((theme.share - theme.previousShare) * 100) }
 }
 
+/**
+ * The questions a topic gained or lost since the earlier report: the number the Change column
+ * shows and Rising and the sort read. Null where the comparison does not hold or the earlier count
+ * is unknown.
+ */
+export const topicCountChange = (
+  theme: Pick<AudiencePulseTheme, 'memberCount' | 'previousMemberCount'>,
+  comparison: TopicComparison,
+): number | null =>
+  comparison.kind === 'points' && theme.previousMemberCount !== null
+    ? theme.memberCount - theme.previousMemberCount
+    : null
+
 export interface TopicRow {
   theme: AudiencePulseTheme
   comparison: TopicComparison
   /** Questions with no answer in your content. */
   noAnswerCount: number
+  /** Questions asked beyond (or short of) the earlier report's count; null when the comparison does not hold. */
+  countChange: number | null
   /** Null when an older API sent no answer summary. */
   answeredCount: number | null
   /** The questions the answered rate is taken over; null when an older API sent no answer summary. */
@@ -267,14 +370,17 @@ export const topicRows = (
 ): TopicRow[] =>
   report.themes.map((theme) => {
     const comparison = topicComparison(theme, !report.isFirstCensus)
+    const countChange = topicCountChange(theme, comparison)
     return {
       theme,
       comparison,
       noAnswerCount: theme.grounding.contentGapEligible,
+      countChange,
       answeredCount: theme.answers?.answered ?? null,
       assessedCount: theme.answers ? assessedAnswerCount(theme.answers) : null,
       inQueue: queueTopicIds.has(theme.id),
-      rising: comparison.kind === 'points' && comparison.points >= RISING_POINTS,
+      rising: countChange !== null && (theme.previousMemberCount ?? 0) > 0
+        && countChange / (theme.previousMemberCount ?? 1) >= RISING_GROWTH,
     }
   })
 
@@ -295,24 +401,22 @@ export const topicFilterCounts = (rows: readonly TopicRow[]): Record<TopicFilter
   rising: filterTopicRows(rows, 'rising').length,
 })
 
-export type TopicSortKey = 'questions' | 'comparison' | 'answered' | 'noAnswer'
+export type TopicSortKey = 'questions' | 'comparison' | 'answered'
 
 export interface TopicSort {
   key: TopicSortKey
   direction: 'asc' | 'desc'
 }
 
-const comparisonRank = (comparison: TopicComparison): number =>
-  comparison.kind === 'new'
-    ? Number.POSITIVE_INFINITY
-    : comparison.kind === 'points' ? comparison.points : Number.NEGATIVE_INFINITY
+/** New topics first, then by the questions gained or lost; a blank Change counts as no change. */
+const comparisonRank = (row: TopicRow): number =>
+  row.comparison.kind === 'new' ? Number.POSITIVE_INFINITY : row.countChange ?? 0
 
 const SORT_VALUE: Record<TopicSortKey, (row: TopicRow) => number> = {
   questions: (row) => row.theme.memberCount,
-  comparison: (row) => comparisonRank(row.comparison),
+  comparison: comparisonRank,
   answered: (row) =>
     row.answeredCount === null || !row.assessedCount ? -1 : row.answeredCount / row.assessedCount,
-  noAnswer: (row) => row.noAnswerCount,
 }
 
 /** Sorted by the chosen column, ties broken by questions, most first. */

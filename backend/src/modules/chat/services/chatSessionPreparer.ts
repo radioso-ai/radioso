@@ -176,11 +176,11 @@ export interface PreparedSession {
    */
   declinedRoutine?: DescribedRoutineTurn;
   /**
-   * Set, with its run, when a routine suspended awaiting an approval decision kept this turn: the
-   * routine attempt is bypassed, so nothing else describes it, and the reply still says which
-   * routine is waiting and on what. Absent on every other turn.
+   * Set, with its run, when a routine suspended awaiting an approval decision kept this turn, so the
+   * reply still says which routine is waiting and on what. Absent on every other turn.
    */
   suspendedRoutine?: DescribedRoutineTurn;
+  routineSuspended?: boolean; // a run awaits an approval, described or not; coverage must not overwrite it
   /**
    * Set by the routine turn when it leaves this turn to an answer; the engine records either on the
    * trace. `routineYield`: the active routine yielded and stays parked, so the answer points back to

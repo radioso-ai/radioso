@@ -382,12 +382,11 @@ export class ChatTurnAssembly {
   }
 
   /**
-   * A routine suspended awaiting an approval decision keeps the turn without
-   * running, so the routine attempt is bypassed and nothing else would describe
-   * it. Reports the suspended routine — and, on an invocation turn, that the tool
-   * call started nothing — onto the session for the reply envelope.
+   * A routine suspended awaiting an approval decision keeps the turn without running; this
+   * marks the session and reports the routine (and an invocation that started nothing) for the reply.
    */
   async describeSuspendedRoutineTurn(session: PreparedSession, suspendedRoutine: RoutineState): Promise<void> {
+    session.routineSuspended = true;
     const reporter = await this.options.routineProvider?.reporterFor?.({
       agentId: session.agent.id,
       agentRevisionId: session.conversation.agentRevisionId ?? undefined,
@@ -624,12 +623,13 @@ export class ChatTurnAssembly {
         ? () => deferredReactionRecorder.commit()
         : undefined,
     });
-    // A coverage reaction that starts a routine is routine activation, which a turn whose
-    // execution mode skips routines never does.
+    // A coverage reaction that starts a routine is routine activation: skipped when the mode skips
+    // routines, and when a suspended run holds the conversation's single routine row.
     if (
       !this.options.routineStore
       || !this.options.routineProvider
       || turnExecutionCapabilities(session.executionMode).routines === "skip"
+      || getSession().routineSuspended
     ) {
       return {
         coverageReactionRecorder: deferredReactionRecorder,

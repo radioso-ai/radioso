@@ -19,8 +19,8 @@ import {
 } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/api-error'
 import {
+  autoTopUpOffNote,
   formatPlanPriceCents,
-  formatResetDate,
   largestPlanUsageKind,
   planUsageLevelHasActions,
   planUsageLevelMessage,
@@ -295,10 +295,8 @@ export function PlanCard({ monthlyConversations }: { monthlyConversations: Month
               </Select>{' '}
               times a month.
             </p>
-            {billing.autoTopUp.disabledReason === 'payment_failed' && billing.autoTopUp.disabledAt ? (
-              <p className="text-sm text-muted-foreground">
-                Turned off after a payment failed on {formatResetDate(billing.autoTopUp.disabledAt)}.
-              </p>
+            {autoTopUpOffNote(billing.autoTopUp) ? (
+              <p className="text-sm text-muted-foreground">{autoTopUpOffNote(billing.autoTopUp)}</p>
             ) : null}
           </div>
         ) : null}

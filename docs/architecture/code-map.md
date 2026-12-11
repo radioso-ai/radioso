@@ -3601,9 +3601,18 @@ Primary paths:
   owns `ee_billing_customers` and the `ee_billing_processed_events` webhook
   idempotency table via `db/eeSchema.ts`'s Kysely surface; migrator
   `billingMigrator.ts` (id `ee-billing`). `billingWebhookHandler.ts` maps a
-  Stripe event to a plan assignment, a credit grant, a status change, or a
-  no-op outcome, one Postgres transaction per event, claiming the event id
-  before any side effect so a Stripe retry is a no-op. Missing
+  Stripe event to a plan assignment, a credit grant, a pack reversal, a status
+  change, or a no-op outcome, one Postgres transaction per event, claiming the
+  event id before any side effect so a Stripe retry is a no-op.
+  `packPayments.ts` holds the payment rules every prepaid pack shares: grant
+  only a paid checkout, which pack a purchase bought (the checkout's `kind`
+  metadata or the invoice's `radioso_kind` / `radioso_pack`, never a price
+  lookup key), one grant per checkout session or auto-top-up invoice, and the
+  refunded or disputed share a reversal takes back. `topUpPacks.ts` routes each
+  pack kind to its own grant and reversal: conversations on
+  `usageLimits/creditLedger.ts`, voice minutes on `usageLimits/voiceBalance.ts`,
+  both taking back the unspent part of one grant with the shared math in
+  `usageLimits/grantReversal.ts`. Missing
   `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` degrades billing to
   `configured: false` rather than failing at boot — self-hosted installs run
   this way by default. Checkout and portal are user-initiated payment flows,
@@ -3634,6 +3643,7 @@ Primary paths:
   by `usageLimits/voiceTime.ts` in the transaction that records a turn's
   seconds. Focused
   tests: `planPricing.test.ts`, `billingWebhookHandler.test.ts`,
+  `stripeSdkGateway.test.ts`,
   `billingWebhookVoiceMinutes.test.ts`, `topUpPacks.test.ts`, `billingSweep.test.ts`,
   `voiceMinuteTopUps.test.ts`,
   `voiceAutoTopUp.integration.test.ts`, `voiceRunOutNotifier.integration.test.ts`,

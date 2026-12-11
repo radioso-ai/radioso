@@ -123,7 +123,7 @@ export const billingMigrator: ApplicationDatabaseMigrator = {
     await database.query(`
       ALTER TABLE ee_billing_auto_top_up_settings
       ADD CONSTRAINT ee_billing_auto_top_up_settings_disabled_reason_check
-      CHECK (disabled_reason IS NULL OR disabled_reason IN ('payment_failed'))
+      CHECK (disabled_reason IS NULL OR disabled_reason IN ('payment_failed', 'payment_disputed', 'payment_refunded'))
     `);
 
     await database.query(`

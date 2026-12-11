@@ -1,7 +1,8 @@
 import { PLAN_CATALOG, findPlan, type PlanCatalog } from "@radioso/plan-catalog";
 
 import type { VoicePlatformOffer } from "../radiosoModuleTypes.js";
-import type { VoiceGrantSource } from "../usageLimits/voiceBalance.js";
+import type { CreditGrantReversal } from "../usageLimits/creditLedger.js";
+import type { VoiceGrantReversal, VoiceGrantSource } from "../usageLimits/voiceBalance.js";
 
 /**
  * What a prepaid pack buys: conversations on the plan's meter, or voice minutes on Radioso's
@@ -14,7 +15,15 @@ const TOP_UP_PACK_KINDS: readonly TopUpPackKind[] = ["conversations", "voice_min
 /** How a pack reaches an account: a checkout the account paid, or an auto top-up charge. */
 type TopUpPackGrantSource = Extract<VoiceGrantSource, "purchase" | "auto_top_up">;
 
-/** The usage writes a granted pack lands in (`EnterpriseUsageLimitService` in production). */
+/** What one refunded or disputed payment takes back from the pack it bought. */
+interface TopUpPackReversalInput {
+  accountId: string;
+  reference: string;
+  /** How much of the price the customer has had back so far, from 0 to 1. */
+  share: number;
+}
+
+/** The usage writes a pack's grant, and its reversal, land in (`EnterpriseUsageLimitService` in production). */
 export interface TopUpPackGrants {
   addCredits(input: { accountId: string; conversations: number; reference: string }): Promise<{ applied: boolean }>;
   addVoiceSeconds(input: {
@@ -23,14 +32,24 @@ export interface TopUpPackGrants {
     reference: string;
     source: TopUpPackGrantSource;
   }): Promise<{ applied: boolean }>;
+  reverseCreditGrant(input: TopUpPackReversalInput): Promise<CreditGrantReversal>;
+  reverseVoiceGrant(input: TopUpPackReversalInput): Promise<VoiceGrantReversal>;
 }
 
 export const topUpPackLookupKey = (pack: TopUpPackKind): string =>
   pack === "voice_minutes" ? PLAN_CATALOG.voiceMinutes.stripeLookupKey : PLAN_CATALOG.topUp.stripeLookupKey;
 
-/** The pack a Stripe price sells, by its lookup key; null for any other price. */
-export const topUpPackForLookupKey = (lookupKey: string | null): TopUpPackKind | null =>
-  TOP_UP_PACK_KINDS.find((pack) => topUpPackLookupKey(pack) === lookupKey) ?? null;
+/**
+ * The `kind` each pack's checkout session carries in its metadata, set when the session is
+ * created. It names the pack for good, while a price's lookup key moves with each price change.
+ */
+const CHECKOUT_KINDS: Readonly<Record<TopUpPackKind, string>> = { conversations: "topup", voice_minutes: "voice_minutes" };
+
+export const topUpPackCheckoutKind = (pack: TopUpPackKind): string => CHECKOUT_KINDS[pack];
+
+/** The pack a checkout session sold, by its metadata `kind`; null for any other checkout. */
+export const topUpPackForCheckoutKind = (kind: string | undefined): TopUpPackKind | null =>
+  TOP_UP_PACK_KINDS.find((pack) => CHECKOUT_KINDS[pack] === kind) ?? null;
 
 /**
  * Whether the catalog sells this pack on the plan: `topUps` for conversations, `voiceMinutes` for
@@ -79,7 +98,7 @@ export const topUpPackOf = (metadataValue: string | undefined): TopUpPackKind =>
 
 /** Grants one pack under `reference`, once: a replayed reference applies nothing. */
 export const grantTopUpPack = async (
-  usage: TopUpPackGrants,
+  usage: Pick<TopUpPackGrants, "addCredits" | "addVoiceSeconds">,
   pack: TopUpPackKind,
   input: { accountId: string; reference: string; source: TopUpPackGrantSource },
 ): Promise<{ applied: boolean }> => {
@@ -100,3 +119,32 @@ export const topUpPackGrantFacts = (pack: TopUpPackKind): Record<string, number>
   pack === "voice_minutes"
     ? { voiceMinutes: PLAN_CATALOG.voiceMinutes.packMinutes }
     : { conversations: PLAN_CATALOG.topUp.conversations };
+
+/** One reversal in the pack's own unit: conversations, or voice seconds. */
+export type TopUpPackReversal = { found: false } | { found: true; reversed: number; unrecoverable: number };
+
+/** Takes back the unspent part of one pack after its payment was refunded or disputed, on the
+ *  ledger that pack was granted on. */
+export const reverseTopUpPack = async (
+  usage: Pick<TopUpPackGrants, "reverseCreditGrant" | "reverseVoiceGrant">,
+  pack: TopUpPackKind,
+  input: TopUpPackReversalInput,
+): Promise<TopUpPackReversal> => {
+  if (pack === "voice_minutes") {
+    const voice = await usage.reverseVoiceGrant(input);
+    return voice.found ? { found: true, reversed: voice.reversedSeconds, unrecoverable: voice.unrecoverableSeconds } : voice;
+  }
+  const credits = await usage.reverseCreditGrant(input);
+  return credits.found
+    ? { found: true, reversed: credits.reversedConversations, unrecoverable: credits.unrecoverableConversations }
+    : credits;
+};
+
+/** What one reversal took back and could not, named in the pack's unit for its audit event and log line. */
+export const topUpPackReversalFacts = (
+  pack: TopUpPackKind,
+  reversal: { reversed: number; unrecoverable: number },
+): Record<string, number> =>
+  pack === "voice_minutes"
+    ? { reversedVoiceSeconds: reversal.reversed, unrecoverableVoiceSeconds: reversal.unrecoverable }
+    : { reversedConversations: reversal.reversed, unrecoverableConversations: reversal.unrecoverable };

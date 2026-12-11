@@ -14,7 +14,7 @@ import { PostgresBillingCustomerRepository } from "./billingCustomerRepository.j
 import type { AutoTopUpRepository, AutoTopUpSettingsRow } from "./autoTopUpRepository.js";
 import { PostgresAutoTopUpRepository } from "./autoTopUpRepository.js";
 import { isAutoTopUpAvailable, isTopUpEligible, lookupKeyFor, upgradePlanIdFor } from "./planPricing.js";
-import { topUpPackLookupKey, type TopUpPackKind, type TopUpPackSales } from "./topUpPacks.js";
+import { topUpPackCheckoutKind, topUpPackLookupKey, type TopUpPackKind, type TopUpPackSales } from "./topUpPacks.js";
 import { handleBillingWebhookEvent } from "./billingWebhookHandler.js";
 import { StripeSignatureVerificationError, type StripeGateway } from "./stripeGateway.js";
 
@@ -91,7 +91,10 @@ interface BillingRouteOverrides {
   gateway?: StripeGateway;
   repository?: BillingCustomerRepository;
   autoTopUpRepositories?: Partial<Record<TopUpPackKind, AutoTopUpRepository>>;
-  usageService?: Pick<EnterpriseUsageLimitService, "getAccountUsage" | "assignProfile" | "addCredits" | "addVoiceSeconds">;
+  usageService?: Pick<
+    EnterpriseUsageLimitService,
+    "getAccountUsage" | "assignProfile" | "addCredits" | "addVoiceSeconds" | "reverseCreditGrant" | "reverseVoiceGrant"
+  >;
 }
 
 /** The `autoTopUp` block on `GET /me`, also returned by `PUT /auto-top-up` so a caller sees the
@@ -310,7 +313,9 @@ export const createBillingRoutes = (
           customerId: customer.stripeCustomerId,
           clientReferenceId: accountId,
           lineItems: [{ price: priceRef.id, quantity: 1 }],
-          paymentMetadata: { accountId, kind: pack === "voice_minutes" ? "voice_minutes" : "topup" },
+          // A pack takes no promotion code: a 100 % code would otherwise buy a pack for nothing.
+          allowPromotionCodes: false,
+          paymentMetadata: { accountId, kind: topUpPackCheckoutKind(pack) },
           successUrl: buildReturnUrl(appBaseUrl, body.returnPath, "success"),
           cancelUrl: buildReturnUrl(appBaseUrl, body.returnPath, "canceled"),
         });
@@ -347,6 +352,7 @@ export const createBillingRoutes = (
         customerId: customer.stripeCustomerId,
         clientReferenceId: accountId,
         lineItems: [{ price: priceRef.id, quantity: 1 }],
+        allowPromotionCodes: true,
         subscriptionMetadata: { accountId },
         successUrl: buildReturnUrl(appBaseUrl, body.returnPath, "success"),
         cancelUrl: buildReturnUrl(appBaseUrl, body.returnPath, "canceled"),

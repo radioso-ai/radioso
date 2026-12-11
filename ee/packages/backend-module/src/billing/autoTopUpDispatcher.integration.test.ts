@@ -272,7 +272,13 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
     const noticeMailSend = vi.fn(async () => ({ dispatched: true }));
     await handleBillingWebhookEvent(event, {
       repository: billingRepository,
-      usage: { assignProfile: vi.fn(async () => undefined), addCredits, addVoiceSeconds: vi.fn(async () => ({ balanceSeconds: 0, applied: true })) },
+      usage: {
+        assignProfile: vi.fn(async () => undefined),
+        addCredits,
+        addVoiceSeconds: vi.fn(async () => ({ balanceSeconds: 0, applied: true })),
+        reverseCreditGrant: vi.fn(async () => ({ found: false as const })),
+        reverseVoiceGrant: vi.fn(async () => ({ found: false as const })),
+      },
       gateway,
       autoTopUps: {
         conversations: {
@@ -280,6 +286,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
           markPaid: autoTopUpRepository.markPaid.bind(autoTopUpRepository),
           markFailed: autoTopUpRepository.markFailed.bind(autoTopUpRepository),
           disable: disableSpy,
+          getSettings: autoTopUpRepository.getSettings.bind(autoTopUpRepository),
         },
         voice_minutes: new PostgresAutoTopUpRepository(createEeKysely(pool), "voice_minutes"),
       },

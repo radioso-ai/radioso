@@ -4,9 +4,14 @@ import type { BillingInterval } from "./planPricing.js";
 import {
   StripeDefinitiveChargeError,
   StripeSignatureVerificationError,
+  type StripeChargeAmounts,
+  type StripeChargeEventData,
+  type StripeChargePurchase,
+  type StripeCheckoutPaymentStatus,
   type StripeCheckoutSessionEventData,
   type StripeCheckoutSessionParams,
   type StripeCustomerRef,
+  type StripeDisputeEventData,
   type StripeGateway,
   type StripeInvoiceEventData,
   type StripePortalSessionParams,
@@ -67,7 +72,7 @@ export class StripeSdkGateway implements StripeGateway {
       automatic_tax: { enabled: true },
       tax_id_collection: { enabled: true },
       billing_address_collection: "required",
-      allow_promotion_codes: true,
+      allow_promotion_codes: params.allowPromotionCodes,
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
     };
@@ -207,6 +212,26 @@ export class StripeSdkGateway implements StripeGateway {
           type: "checkout.session.completed",
           session: await this.adaptCheckoutSession(event.data.object),
         };
+      case "checkout.session.async_payment_succeeded":
+        return {
+          id: event.id,
+          type: "checkout.session.async_payment_succeeded",
+          session: await this.adaptCheckoutSession(event.data.object),
+        };
+      case "checkout.session.async_payment_failed":
+        return {
+          id: event.id,
+          type: "checkout.session.async_payment_failed",
+          session: await this.adaptCheckoutSession(event.data.object),
+        };
+      case "charge.refunded":
+        return { id: event.id, type: "charge.refunded", charge: await this.adaptCharge(event.data.object) };
+      case "charge.dispute.funds_withdrawn":
+        return {
+          id: event.id,
+          type: "charge.dispute.funds_withdrawn",
+          dispute: await this.adaptDispute(event.data.object),
+        };
       case "customer.subscription.updated":
         return {
           id: event.id,
@@ -228,7 +253,13 @@ export class StripeSdkGateway implements StripeGateway {
     }
   }
 
-  private async adaptCheckoutSession(raw: Stripe.Checkout.Session): Promise<StripeCheckoutSessionEventData> {
+  /** `readPayment` reads the charge behind a one-off payment session too, so the grant can see a
+   *  refund or dispute that arrived before it. A session read only to name a refunded purchase
+   *  skips it: the refund event already carries the charge. */
+  private async adaptCheckoutSession(
+    raw: Stripe.Checkout.Session,
+    options: { readPayment: boolean } = { readPayment: true },
+  ): Promise<StripeCheckoutSessionEventData> {
     const full = await this.client.checkout.sessions.retrieve(raw.id, {
       expand: ["line_items.data.price"],
     });
@@ -260,7 +291,71 @@ export class StripeSdkGateway implements StripeGateway {
       productId,
       interval,
       currentPeriodEnd,
+      paymentStatus: normalizePaymentStatus(full.payment_status),
+      metadata: full.metadata ?? {},
+      payment:
+        options.readPayment && full.mode === "payment" && full.payment_intent
+          ? await this.readSettledCharge(refId(full.payment_intent))
+          : null,
     };
+  }
+
+  private async readSettledCharge(paymentIntentId: string): Promise<StripeChargeAmounts | null> {
+    const paymentIntent = await this.client.paymentIntents.retrieve(paymentIntentId, { expand: ["latest_charge"] });
+    const charge = paymentIntent.latest_charge;
+    return charge && typeof charge !== "string" ? this.adaptChargeAmounts(charge) : null;
+  }
+
+  private async adaptChargeAmounts(charge: Stripe.Charge): Promise<StripeChargeAmounts> {
+    return {
+      id: charge.id,
+      amount: charge.amount,
+      amountRefunded: charge.amount_refunded,
+      amountDisputed: charge.disputed ? await this.withdrawnDisputeAmount(charge.id) : 0,
+    };
+  }
+
+  /** What open and lost disputes have withdrawn from a charge. An inquiry withdraws nothing, and a
+   *  won dispute has given its funds back. */
+  private async withdrawnDisputeAmount(chargeId: string): Promise<number> {
+    const disputes = await this.client.disputes.list({ charge: chargeId, limit: 10 });
+    return disputes.data
+      .filter((dispute) => FUNDS_WITHDRAWN_DISPUTE_STATUSES.has(dispute.status))
+      .reduce((total, dispute) => total + dispute.amount, 0);
+  }
+
+  private async adaptCharge(charge: Stripe.Charge): Promise<StripeChargeEventData> {
+    return {
+      ...(await this.adaptChargeAmounts(charge)),
+      purchase: charge.payment_intent ? await this.resolvePurchase(refId(charge.payment_intent)) : null,
+    };
+  }
+
+  private async adaptDispute(dispute: Stripe.Dispute): Promise<StripeDisputeEventData> {
+    const charge = typeof dispute.charge === "string" ? await this.client.charges.retrieve(dispute.charge) : dispute.charge;
+    return { id: dispute.id, charge: await this.adaptCharge(charge) };
+  }
+
+  /**
+   * What a payment intent paid for: the checkout session that created it, else the invoice it
+   * settled (an auto-top-up pack, or a subscription invoice). A checkout session comes first: a
+   * one-off checkout also creates an invoice after payment, and the session is what names the pack.
+   */
+  private async resolvePurchase(paymentIntentId: string): Promise<StripeChargePurchase | null> {
+    const sessions = await this.client.checkout.sessions.list({ payment_intent: paymentIntentId, limit: 1 });
+    const session = sessions.data[0];
+    if (session) {
+      return { kind: "checkout_session", session: await this.adaptCheckoutSession(session, { readPayment: false }) };
+    }
+    const payments = await this.client.invoicePayments.list({
+      payment: { type: "payment_intent", payment_intent: paymentIntentId },
+      limit: 1,
+      expand: ["data.invoice"],
+    });
+    const invoice = payments.data[0]?.invoice;
+    return invoice && typeof invoice !== "string" && !invoice.deleted
+      ? { kind: "invoice", invoice: adaptInvoice(invoice) }
+      : null;
   }
 }
 
@@ -278,6 +373,15 @@ const normalizeInterval = (value: string | null | undefined): BillingInterval | 
 // a forward-compatible "branded string" that widens past our narrower literal union.
 const normalizeMode = (value: string): "subscription" | "payment" | "setup" =>
   value === "subscription" || value === "setup" ? value : "payment";
+
+/** Dispute statuses whose funds have left the account: still open, or lost. The `warning_*`
+ *  inquiry statuses withdraw nothing, and `won` has returned the funds. */
+const FUNDS_WITHDRAWN_DISPUTE_STATUSES: ReadonlySet<string> = new Set(["needs_response", "under_review", "lost"]);
+
+// Same branded-string widening as `Session.Mode`. A status this code doesn't know reads as
+// `unpaid`, so nothing is granted on it.
+const normalizePaymentStatus = (value: string): StripeCheckoutPaymentStatus =>
+  value === "paid" || value === "no_payment_required" ? value : "unpaid";
 
 const adaptSubscription = (subscription: Stripe.Subscription): StripeSubscriptionEventData => {
   const item = subscription.items.data[0];

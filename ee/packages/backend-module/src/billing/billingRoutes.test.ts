@@ -285,6 +285,12 @@ const createApp = (
         async addVoiceSeconds() {
           return { balanceSeconds: 0, applied: true };
         },
+        async reverseCreditGrant() {
+          return { found: false as const };
+        },
+        async reverseVoiceGrant() {
+          return { found: false as const };
+        },
       },
     }),
   );
@@ -597,7 +603,7 @@ describe("POST /api/v1/ee/billing/checkout", () => {
 
     expect(response.body).toEqual({ url: "https://checkout.stripe.com/session/123" });
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
-      expect.objectContaining({ mode: "subscription", clientReferenceId: sessionAccountId }),
+      expect.objectContaining({ mode: "subscription", clientReferenceId: sessionAccountId, allowPromotionCodes: true }),
     );
   });
 
@@ -611,7 +617,13 @@ describe("POST /api/v1/ee/billing/checkout", () => {
 
     expect(response.body).toEqual({ url: "https://checkout.stripe.com/session/123" });
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
-      expect.objectContaining({ mode: "payment" }),
+      // A pack takes no promotion code: a 100 % code would otherwise grant a free pack. Its `kind`
+      // is how the webhook later recognises the session as a pack.
+      expect.objectContaining({
+        mode: "payment",
+        allowPromotionCodes: false,
+        paymentMetadata: expect.objectContaining({ kind: "topup" }),
+      }),
     );
   });
 
@@ -714,7 +726,12 @@ describe("voice minutes on Radioso's voice account", () => {
     expect(response.body).toEqual({ url: "https://checkout.stripe.com/session/123" });
     expect(gateway.findPriceByLookupKey).toHaveBeenCalledWith(PLAN_CATALOG.voiceMinutes.stripeLookupKey);
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
-      expect.objectContaining({ mode: "payment", paymentMetadata: { accountId: sessionAccountId, kind: "voice_minutes" } }),
+      // No promotion code on a voice pack either: a 100 % code would buy minutes for nothing.
+      expect.objectContaining({
+        mode: "payment",
+        allowPromotionCodes: false,
+        paymentMetadata: { accountId: sessionAccountId, kind: "voice_minutes" },
+      }),
     );
   });
 
@@ -889,6 +906,9 @@ describe("POST /api/v1/ee/billing/webhook", () => {
         productId: "prod_future_plan",
         interval: "month",
         currentPeriodEnd: null,
+        paymentStatus: "paid",
+        metadata: {},
+        payment: null,
       },
     };
     const gateway = createFakeGateway({
@@ -920,6 +940,9 @@ describe("POST /api/v1/ee/billing/webhook", () => {
         productId: "prod_foreign_product",
         interval: "month",
         currentPeriodEnd: null,
+        paymentStatus: "paid",
+        metadata: {},
+        payment: null,
       },
     };
     const gateway = createFakeGateway({

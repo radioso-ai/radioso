@@ -93,6 +93,10 @@ interface EeUsageLimitVoiceGrantsTable {
   reference: string;
   seconds: number;
   source: "purchase" | "auto_top_up" | "staff" | "refund";
+  /** Seconds of the grant its payment has had back through refunds and disputes, as accounted so far. */
+  refunded_seconds: Generated<number>;
+  /** Seconds of the grant actually taken back: the refunded part that was still unspent. */
+  reversed_seconds: Generated<number>;
   created_at: Generated<Date>;
 }
 
@@ -106,6 +110,10 @@ interface EeUsageLimitCreditGrantsTable {
   account_id: string;
   reference: string;
   conversations: number;
+  /** Tenths of the grant its payment has had back through refunds and disputes, as accounted so far. */
+  refunded_tenths: Generated<number>;
+  /** Tenths of the grant actually taken back: the refunded part that was still unspent. */
+  reversed_tenths: Generated<number>;
   created_at: Generated<Date>;
 }
 
@@ -201,7 +209,7 @@ interface EeBillingAutoTopUpSettingsTable {
   pack: "conversations" | "voice_minutes";
   enabled: Generated<boolean>;
   max_packs_per_month: number;
-  disabled_reason: "payment_failed" | null;
+  disabled_reason: "payment_failed" | "payment_disputed" | "payment_refunded" | null;
   disabled_at: Date | null;
   updated_by_user_id: string | null;
   updated_at: Generated<Date>;

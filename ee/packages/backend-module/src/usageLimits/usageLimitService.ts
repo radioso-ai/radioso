@@ -17,7 +17,8 @@ import type {
   VoiceTimeRecordInput,
 } from "../radiosoModuleTypes.js";
 import { conversationUsageLevel, graceLimitTenths, TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
-import { clampCreditBalance, readConversationUsage } from "./conversationUsageRead.js";
+import { readConversationUsage } from "./conversationUsageRead.js";
+import { clampCreditBalance, reverseCreditGrant, type CreditGrantReversal, type CreditGrantReversalInput } from "./creditLedger.js";
 import { UsageLimitAccountNotFoundError, UsageLimitExceededError } from "./errors.js";
 import { currentPeriodStart, nextPeriodStart } from "./period.js";
 import { claimGraceExhaustedSafely, claimLevelsCrossed, clearAlertClaims } from "./alerts/alertClaims.js";
@@ -30,9 +31,12 @@ import { readVoiceSeconds, recordOwnKeyVoiceSeconds, recordPlatformVoiceSeconds 
 import {
   grantVoiceSeconds,
   readVoiceBalance,
+  reverseVoiceGrant,
   VOICE_AUTO_TOP_UP_BELOW_SECONDS,
   type VoiceBalanceLowListener,
   type VoiceGrantInput,
+  type VoiceGrantReversal,
+  type VoiceGrantReversalInput,
 } from "./voiceBalance.js";
 
 // Re-exported for existing importers (e.g. staffConsole/organizationDirectoryService.ts):
@@ -411,6 +415,12 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     return grantVoiceSeconds(this.db, input);
   }
 
+  /** Takes back the unspent part of one voice-minute grant after its payment was refunded or
+   *  disputed; see `reverseVoiceGrant` in voiceBalance.ts for the rules. */
+  reverseVoiceGrant(input: VoiceGrantReversalInput): Promise<VoiceGrantReversal> {
+    return reverseVoiceGrant(this.db, input);
+  }
+
   /** Spends `tenths` of `kind` against a conversation limit, or records them where none governs the account. */
   private chargeUnits(account: UnitAccount, kind: UsageKind, tenths: number): Promise<UsageLimitReservation> {
     const { accountId, profile, periodStart, now } = account;
@@ -587,8 +597,8 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
 
   /**
    * Prepaid top-up. Called by the Stripe webhook and the operator console.
-   * Idempotent on `(accountId, reference)` — a Stripe event id or any other
-   * caller-supplied unique string — so a webhook replay never double-grants.
+   * Idempotent on `(accountId, reference)` — a pack's checkout session or invoice,
+   * or any other caller-supplied unique string — so a webhook replay never double-grants.
    */
   async addCredits(input: {
     accountId: string;
@@ -643,6 +653,14 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
       const balanceAfter = applied ? balanceBefore + tenths : balanceBefore;
       return { credits: Math.max(0, balanceAfter) / TENTHS_PER_CONVERSATION, applied };
     });
+  }
+
+  /**
+   * Takes back the unspent part of one prepaid grant after its payment was refunded or disputed.
+   * Called by the Stripe webhook; see `reverseCreditGrant` in creditLedger.ts for the rules.
+   */
+  async reverseCreditGrant(input: CreditGrantReversalInput): Promise<CreditGrantReversal> {
+    return this.db.transaction().execute((trx) => reverseCreditGrant(trx, input, this.now()));
   }
 
   async reserveMonthlyIndexedContent(input: MonthlyIndexedContentReservationInput): Promise<UsageLimitReservation> {

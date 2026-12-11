@@ -27,6 +27,8 @@ export interface StripeCheckoutSessionParams {
   successUrl: string;
   cancelUrl: string;
   lineItems: ReadonlyArray<{ price: string; quantity: number }>;
+  /** Whether Checkout shows a promotion code field. The caller decides per product. */
+  allowPromotionCodes: boolean;
   /** `mode: "subscription"` only. */
   subscriptionMetadata?: Record<string, string>;
   /** `mode: "payment"` only. */
@@ -37,6 +39,13 @@ export interface StripePortalSessionParams {
   customerId: string;
   returnUrl: string;
 }
+
+/**
+ * Whether a checkout session's payment has been collected. `unpaid` on a completed session means
+ * a delayed method (SEPA Direct Debit and the like) is still processing; Stripe follows up with
+ * `checkout.session.async_payment_succeeded` or `checkout.session.async_payment_failed`.
+ */
+export type StripeCheckoutPaymentStatus = "paid" | "unpaid" | "no_payment_required";
 
 export interface StripeCheckoutSessionEventData {
   id: string;
@@ -49,6 +58,39 @@ export interface StripeCheckoutSessionEventData {
   productId: string | null;
   interval: BillingInterval | null;
   currentPeriodEnd: number | null;
+  paymentStatus: StripeCheckoutPaymentStatus;
+  /** The session's own metadata, as Radioso set it when creating the session. */
+  metadata: Record<string, string>;
+  /** The charge a one-off payment session settled through, read when the event arrives; null for
+   *  a subscription session, an unpaid one, or a session read only to name a refunded purchase. */
+  payment: StripeChargeAmounts | null;
+}
+
+/** What a charge took, and what it has had back. Amounts are in the currency's smallest unit,
+ *  like every Stripe amount. */
+export interface StripeChargeAmounts {
+  id: string;
+  amount: number;
+  /** Everything refunded on this charge so far, across every refund. */
+  amountRefunded: number;
+  /** Everything disputes have withdrawn from this charge and not returned: open and lost
+   *  disputes count, an inquiry (which withdraws nothing) and a won dispute do not. */
+  amountDisputed: number;
+}
+
+/** What a charge paid for, resolved through its payment intent. */
+export type StripeChargePurchase =
+  | { kind: "checkout_session"; session: StripeCheckoutSessionEventData }
+  | { kind: "invoice"; invoice: StripeInvoiceEventData };
+
+export interface StripeChargeEventData extends StripeChargeAmounts {
+  /** Null when the payment intent leads to neither a checkout session nor an invoice. */
+  purchase: StripeChargePurchase | null;
+}
+
+export interface StripeDisputeEventData {
+  id: string;
+  charge: StripeChargeEventData;
 }
 
 export interface StripeSubscriptionEventData {
@@ -123,16 +165,24 @@ export class StripeDefinitiveChargeError extends Error {
  */
 export const STRIPE_WEBHOOK_EVENT_TYPES = [
   "checkout.session.completed",
+  "checkout.session.async_payment_succeeded",
+  "checkout.session.async_payment_failed",
   "customer.subscription.updated",
   "customer.subscription.deleted",
   "invoice.paid",
   "invoice.payment_failed",
+  "charge.refunded",
+  "charge.dispute.funds_withdrawn",
 ] as const;
 
 export type StripeHandledWebhookEventType = (typeof STRIPE_WEBHOOK_EVENT_TYPES)[number];
 
 export type StripeWebhookEvent =
   | { id: string; type: "checkout.session.completed"; session: StripeCheckoutSessionEventData }
+  | { id: string; type: "checkout.session.async_payment_succeeded"; session: StripeCheckoutSessionEventData }
+  | { id: string; type: "checkout.session.async_payment_failed"; session: StripeCheckoutSessionEventData }
+  | { id: string; type: "charge.refunded"; charge: StripeChargeEventData }
+  | { id: string; type: "charge.dispute.funds_withdrawn"; dispute: StripeDisputeEventData }
   | { id: string; type: "customer.subscription.updated"; subscription: StripeSubscriptionEventData }
   | { id: string; type: "customer.subscription.deleted"; subscription: StripeSubscriptionEventData }
   | { id: string; type: "invoice.paid"; invoice: StripeInvoiceEventData }
@@ -153,8 +203,9 @@ export interface StripeGateway {
   createCheckoutSession(params: StripeCheckoutSessionParams): Promise<{ url: string }>;
   createPortalSession(params: StripePortalSessionParams): Promise<{ url: string }>;
   /** Verifies the signature, then adapts the raw event to our narrow shape. Throws
-   *  {@link StripeSignatureVerificationError} on a bad signature. Async: a `checkout.session.completed`
-   *  event needs a follow-up Stripe call (line items / subscription) to resolve the price. */
+   *  {@link StripeSignatureVerificationError} on a bad signature. Async: a checkout session event
+   *  needs a follow-up Stripe call (line items / subscription) to resolve the price, and a refund
+   *  or dispute needs one to resolve what the charge paid for. */
   constructWebhookEvent(rawBody: Buffer, signature: string): Promise<StripeWebhookEvent>;
   /**
    * Creates the draft invoice for one top-up pack charge, out of band from the subscription's own

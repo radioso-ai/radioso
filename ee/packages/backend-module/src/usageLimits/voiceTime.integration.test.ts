@@ -269,4 +269,54 @@ describeIfDatabase("EE voice time metering integration", () => {
     await expect(service.findVoiceBalance(workspaceId)).resolves.toEqual({ accountId, balanceSeconds: 90 });
     await expect(service.findVoiceBalance(randomUUID())).resolves.toBeNull();
   });
+
+  describe("reversing a refunded or disputed voice pack", () => {
+    const grantAs = (service: InstanceType<typeof EnterpriseUsageLimitService>, accountId: string, reference: string, seconds: number) =>
+      service.addVoiceSeconds({ accountId, seconds, reference, source: "purchase" });
+
+    it("takes back what is left of the refunded pack, newer packs holding the balance first, and marks a balance it empties run out", async () => {
+      const { accountId, workspaceId } = await seedAccount();
+      const service = new EnterpriseUsageLimitService(database);
+      await grantAs(service, accountId, "checkout_session:cs_older", 600);
+      await grantAs(service, accountId, "checkout_session:cs_newer", 600);
+      await service.recordVoiceTime({ workspaceId, seconds: 900, vendorCredential: "platform" });
+
+      // 300 s are left, all of them the newer pack's; the older one is spent.
+      await expect(service.reverseVoiceGrant({ accountId, reference: "checkout_session:cs_older", share: 1 })).resolves.toEqual({
+        found: true,
+        reversedSeconds: 0,
+        unrecoverableSeconds: 600,
+      });
+      await expect(service.reverseVoiceGrant({ accountId, reference: "checkout_session:cs_newer", share: 1 })).resolves.toEqual({
+        found: true,
+        reversedSeconds: 300,
+        unrecoverableSeconds: 300,
+      });
+
+      expect((await service.getAccountUsage(accountId)).monthlyVoice?.balanceSeconds).toBe(0);
+      expect(await ranOutAt(accountId)).toBeInstanceOf(Date);
+    });
+
+    it("reports only what each refund adds, so a repeated or covered share takes nothing", async () => {
+      const { accountId, workspaceId } = await seedAccount();
+      const service = new EnterpriseUsageLimitService(database);
+      await grantAs(service, accountId, "auto_top_up:in_voice", 600);
+      await service.recordVoiceTime({ workspaceId, seconds: 400, vendorCredential: "platform" });
+
+      const reverse = (share: number) => service.reverseVoiceGrant({ accountId, reference: "auto_top_up:in_voice", share });
+      await expect(reverse(0.5)).resolves.toEqual({ found: true, reversedSeconds: 200, unrecoverableSeconds: 100 });
+      await expect(reverse(1)).resolves.toEqual({ found: true, reversedSeconds: 0, unrecoverableSeconds: 300 });
+      await expect(reverse(1)).resolves.toEqual({ found: true, reversedSeconds: 0, unrecoverableSeconds: 0 });
+      expect((await service.getAccountUsage(accountId)).monthlyVoice?.balanceSeconds).toBe(0);
+    });
+
+    it("leaves the balance alone for a pack it holds no grant for", async () => {
+      const { accountId } = await seedAccount();
+      const service = new EnterpriseUsageLimitService(database);
+      await grantAs(service, accountId, "checkout_session:cs_kept", 600);
+
+      await expect(service.reverseVoiceGrant({ accountId, reference: "checkout_session:cs_unknown", share: 1 })).resolves.toEqual({ found: false });
+      expect((await service.getAccountUsage(accountId)).monthlyVoice?.balanceSeconds).toBe(600);
+    });
+  });
 });

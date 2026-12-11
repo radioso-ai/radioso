@@ -14,7 +14,7 @@ import {
   type PlanCatalogResponse,
 } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/api-error'
-import { formatPlanPriceCents, formatResetDate, voiceBalanceMinutes } from '@/lib/plan-card-usage'
+import { autoTopUpOffNote, formatPlanPriceCents, voiceBalanceMinutes } from '@/lib/plan-card-usage'
 
 type VoiceMinutes = EnterpriseBillingSummary['voiceMinutes']
 
@@ -145,10 +145,8 @@ export function VoiceMinutesCard({ balanceSeconds }: { balanceSeconds: number })
               </Select>{' '}
               times a month.
             </p>
-            {voice.autoTopUp.disabledReason === 'payment_failed' && voice.autoTopUp.disabledAt ? (
-              <p className="text-sm text-muted-foreground">
-                Turned off after a payment failed on {formatResetDate(voice.autoTopUp.disabledAt)}.
-              </p>
+            {autoTopUpOffNote(voice.autoTopUp) ? (
+              <p className="text-sm text-muted-foreground">{autoTopUpOffNote(voice.autoTopUp)}</p>
             ) : null}
           </div>
         ) : null}

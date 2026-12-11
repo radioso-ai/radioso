@@ -5,21 +5,31 @@ import { PLAN_CATALOG } from "@radioso/plan-catalog";
 import {
   grantTopUpPack,
   planSellsTopUpPack,
-  topUpPackForLookupKey,
+  reverseTopUpPack,
+  topUpPackCheckoutKind,
+  topUpPackForCheckoutKind,
   topUpPackGrantFacts,
   topUpPackLookupKey,
   topUpPackOf,
+  topUpPackReversalFacts,
   topUpPackSales,
 } from "./topUpPacks.js";
 
 describe("the packs an account tops up with", () => {
-  it("prices each pack by its own catalog lookup key, and reads a key back to its pack", () => {
+  it("prices each pack by its own catalog lookup key", () => {
     expect(topUpPackLookupKey("conversations")).toBe(PLAN_CATALOG.topUp.stripeLookupKey);
     expect(topUpPackLookupKey("voice_minutes")).toBe(PLAN_CATALOG.voiceMinutes.stripeLookupKey);
-    expect(topUpPackForLookupKey(PLAN_CATALOG.topUp.stripeLookupKey)).toBe("conversations");
-    expect(topUpPackForLookupKey(PLAN_CATALOG.voiceMinutes.stripeLookupKey)).toBe("voice_minutes");
-    expect(topUpPackForLookupKey("satellite_month")).toBeNull();
-    expect(topUpPackForLookupKey(null)).toBeNull();
+  });
+
+  it("names each pack's checkout by a kind of its own, and reads a checkout's kind back to its pack", () => {
+    // `topup` is what every conversation-pack checkout has always carried, so sessions created
+    // before voice minutes existed still read back as conversation packs.
+    expect(topUpPackCheckoutKind("conversations")).toBe("topup");
+    expect(topUpPackCheckoutKind("voice_minutes")).toBe("voice_minutes");
+    expect(topUpPackForCheckoutKind("topup")).toBe("conversations");
+    expect(topUpPackForCheckoutKind("voice_minutes")).toBe("voice_minutes");
+    expect(topUpPackForCheckoutKind("conversations")).toBeNull();
+    expect(topUpPackForCheckoutKind(undefined)).toBeNull();
   });
 
   it("sells each pack on the plans the catalog flags for it, and none on a plan it does not list", () => {
@@ -79,6 +89,29 @@ describe("the packs an account tops up with", () => {
     });
     await expect(grantTopUpPack(usage, "conversations", { accountId: "acct", reference: "evt_2", source: "auto_top_up" })).resolves.toEqual({ applied: true });
     expect(usage.addCredits).toHaveBeenCalledWith({ accountId: "acct", conversations: PLAN_CATALOG.topUp.conversations, reference: "evt_2" });
+  });
+
+  it("reverses each pack on its own ledger, in that ledger's own unit", async () => {
+    const usage = {
+      addCredits: vi.fn(async () => ({ credits: 300, applied: true })),
+      addVoiceSeconds: vi.fn(async () => ({ balanceSeconds: 15_000, applied: true })),
+      reverseCreditGrant: vi.fn(async () => ({ found: true as const, reversedConversations: 100, unrecoverableConversations: 50 })),
+      reverseVoiceGrant: vi.fn(async () => ({ found: true as const, reversedSeconds: 900, unrecoverableSeconds: 0 })),
+    };
+    const input = { accountId: "acct", reference: "checkout_session:cs_1", share: 0.5 };
+
+    const voice = await reverseTopUpPack(usage, "voice_minutes", input);
+    const conversations = await reverseTopUpPack(usage, "conversations", input);
+
+    expect(usage.reverseVoiceGrant).toHaveBeenCalledExactlyOnceWith(input);
+    expect(usage.reverseCreditGrant).toHaveBeenCalledExactlyOnceWith(input);
+    expect(voice).toEqual({ found: true, reversed: 900, unrecoverable: 0 });
+    expect(conversations).toEqual({ found: true, reversed: 100, unrecoverable: 50 });
+    expect(topUpPackReversalFacts("voice_minutes", { reversed: 900, unrecoverable: 0 })).toEqual({ reversedVoiceSeconds: 900, unrecoverableVoiceSeconds: 0 });
+    expect(topUpPackReversalFacts("conversations", { reversed: 100, unrecoverable: 50 })).toEqual({ reversedConversations: 100, unrecoverableConversations: 50 });
+
+    usage.reverseVoiceGrant.mockResolvedValueOnce({ found: false } as never);
+    await expect(reverseTopUpPack(usage, "voice_minutes", input)).resolves.toEqual({ found: false });
   });
 
   it("names what a granted pack held for its audit event", () => {

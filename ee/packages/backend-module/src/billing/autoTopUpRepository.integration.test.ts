@@ -241,6 +241,9 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
     expect(reEnabled.disabledReason).toBeNull();
     expect(reEnabled.disabledAt).toBeNull();
     expect(reEnabled.maxPacksPerMonth).toBe(3);
+
+    await repository.disable({ accountId, reason: "payment_disputed" });
+    expect(await repository.getSettings(accountId)).toMatchObject({ enabled: false, disabledReason: "payment_disputed" });
   });
 
   it("getSettings returns null for an account with no row", async () => {

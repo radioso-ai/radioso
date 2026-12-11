@@ -2,7 +2,7 @@
 // which `byKind` bucket is driving this month's usage. Kept separate from plan-card.tsx so the
 // arithmetic is unit-testable without mounting a component.
 
-import type { PlanUsageLevel } from './api-types'
+import type { EnterpriseAutoTopUpSummary, PlanUsageLevel } from './api-types'
 
 type PlanUsageKind = 'conversation' | 'copilot' | 'test_run' | 'pulse_report' | 'page_read'
 
@@ -39,8 +39,22 @@ export const planUsagePercent = (bucket: PlanUsageBucket): number => {
 export const planUsageLevelHasActions = (level: PlanUsageLevel): boolean =>
   level === 'limit_reached' || level === 'grace_exhausted'
 
-export const formatResetDate = (value: string): string =>
+const formatResetDate = (value: string): string =>
   new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value))
+
+/** Why billing turned an auto top-up off, for the card that shows it; null while nothing did. */
+export const autoTopUpOffNote = (
+  autoTopUp: Pick<EnterpriseAutoTopUpSummary, 'disabledReason' | 'disabledAt'>,
+): string | null => {
+  if (!autoTopUp.disabledReason || !autoTopUp.disabledAt) return null
+  const causes: Record<NonNullable<EnterpriseAutoTopUpSummary['disabledReason']>, string> = {
+    payment_failed: 'a payment failed',
+    payment_disputed: 'a payment was disputed',
+    payment_refunded: 'a pack was refunded',
+  }
+  const cause = causes[autoTopUp.disabledReason]
+  return `Turned off after ${cause} on ${formatResetDate(autoTopUp.disabledAt)}.`
+}
 
 const formatConversationCount = (value: number): string => new Intl.NumberFormat('en').format(value)
 

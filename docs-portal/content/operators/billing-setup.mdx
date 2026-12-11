@@ -159,18 +159,46 @@ https://<your-app-base-url>/api/v1/ee/billing/webhook
 `stripe:sync --webhook-url` registers that URL, subscribed to exactly the events Radioso acts on:
 
 - `checkout.session.completed`
+- `checkout.session.async_payment_succeeded`
+- `checkout.session.async_payment_failed`
 - `customer.subscription.updated`
 - `customer.subscription.deleted`
 - `invoice.paid`
 - `invoice.payment_failed`
+- `charge.refunded`
+- `charge.dispute.funds_withdrawn`
+
+Before you deploy a Radioso release that acts on an event your endpoint isn't subscribed to yet, run the sync again with the same `--webhook-url`. It adds the missing events to the existing endpoint and keeps its signing secret, so `STRIPE_WEBHOOK_SECRET` stays as it is. Subscribing first is safe: the release still running acknowledges an event it doesn't act on as `ignored`. Subscribing after the deploy leaves a gap in which Stripe never sends the new events, so a delayed payment that settles in that gap never grants its pack.
 
 It pins the endpoint to the Stripe API version Radioso's Stripe library reads (the dry run prints it when it plans the endpoint), so event payloads arrive in the shape Radioso parses. Stripe can't change an existing endpoint's API version. When an endpoint registered by hand uses a different, specific version, the sync warns; delete that endpoint in the Dashboard, run the sync with `--webhook-url` to create it again, and store the new signing secret. When an endpoint has no version pinned, it follows the account's default API version, which may already be current; the sync notices this instead of warning, and points you at Dashboard > Developers > Webhooks to check the default rather than telling you to delete anything.
 
 Radioso verifies every webhook call against `STRIPE_WEBHOOK_SECRET` before reading the payload; a call with a missing or invalid signature gets a 400 and never reaches account state.
 
-Each webhook delivery is idempotent on Stripe's own event ID — replaying the same event through `stripe listen` or Stripe's dashboard retry is a no-op the second time, not a double credit or a double plan change.
+Each webhook delivery is idempotent on Stripe's own event ID — replaying the same event through `stripe listen` or Stripe's dashboard retry is a no-op the second time, not a double credit or a double plan change. A top-up pack is also granted at most once per checkout session, whichever event settles it.
 
 If you run more than one region (for example a separate EU stack) on one Stripe account, run the sync once per region with that region's `--webhook-url` and its own `--webhook-secret-file`. Stripe delivers to every endpoint you register, and each region resolves its own accounts with its own signing secret.
+
+## Top-up packs
+
+A prepaid pack, either a conversation top-up or a voice-minute pack, adds what it buys once the money is in. A card payment settles at checkout, so `checkout.session.completed` grants the pack straight away. A delayed method such as SEPA Direct Debit completes checkout with the payment still processing: Radioso grants nothing yet, and grants the pack when `checkout.session.async_payment_succeeded` arrives, anywhere from a few days to two weeks later. If the debit fails instead, `checkout.session.async_payment_failed` arrives and the account never gets the pack.
+
+Radioso tells the two packs apart by the `kind` each checkout carries in its metadata (`topup` or `voice_minutes`), never by the price's lookup key, so a price change can't hide a pack. Pack checkouts don't take promotion codes; subscription checkouts do. A pack checkout that completes with nothing to pay is never granted, and the webhook logs it as a `free_pack_refused` warning.
+
+Refunding a pack's payment in Stripe, or a customer disputing it, takes back the part of the pack that's still unspent. A full refund takes back everything left of that pack. A partial refund takes back the same share of the pack as the share of the price refunded, so refunding half of a 300-conversation pack takes back up to 150 conversations. Packs are spent oldest first, so a newer pack keeps its conversations until the older ones run out. Conversations already spent stay spent, and Radioso never takes the balance below zero. A voice-minute pack follows the same rules on the prepaid voice balance, in seconds; a reversal that leaves less than a minute marks the balance run out, the same as a call that spends it. The same rules cover a pack bought through auto top-up.
+
+A refund that takes units back also turns off that pack's auto top-up, if it's on. Otherwise the lower balance would send the next sweep to buy the same pack straight back onto the card that was just refunded. The settings read `disabledReason: "payment_refunded"`, and the change is audited as `billing.auto_top_up_disabled` with its `pack`. A refund of a pack that was already fully spent takes nothing back and leaves auto top-up on.
+
+A dispute counts once Stripe withdraws its funds (`charge.dispute.funds_withdrawn`), and its amount adds to anything already refunded. An inquiry withdraws no funds, so it takes nothing back, and neither does a dispute you've already won. A dispute on either pack also turns off every auto top-up the account has on, conversations and voice minutes alike, because each one charges the card that disputed. Each pack's settings read `disabledReason: "payment_disputed"`, and each change is audited as `billing.auto_top_up_disabled` with its `pack`. Nothing undoes a reversal: a dispute won later (`charge.dispute.funds_reinstated`) or a refund that fails doesn't restore the units or turn auto top-up back on. Staff grant the units again by hand, and the account turns auto top-up back on.
+
+Stripe can deliver a refund before the event that grants its checkout pack. The refund then finds no pack to reverse, and the grant reverses it instead: it reads how much of the payment has come back so far and takes back that share as it adds the pack. An auto top-up grant doesn't read its charge this way. The sweep grants the pack as its charge succeeds, so a refund normally comes after it, but a refund that does arrive first stays a `no_grant` entry for staff.
+
+Each reversal is written to the audit log as `billing.pack_reversed`, naming its `pack`, with what it took back and what its refund or dispute paid for that was already spent: `reversedConversations` and `unrecoverableConversations` for a conversation pack, `reversedVoiceSeconds` and `unrecoverableVoiceSeconds` for a voice-minute pack. Both counts belong to that one refund or dispute, so adding up a pack's entries gives its totals. The event's status is `failure` whenever the unrecoverable count is above zero, so you can find the accounts to follow up with.
+
+Two more audit events, both with status `failure`, flag money Radioso couldn't match to a pack. `billing.pack_grant_unmatched` is a paid one-off checkout that names no pack or no account, so nothing was granted. `billing.pack_reversal_unmatched` is a refund or dispute on such a payment, or on a pack Radioso holds no matching grant for; its `reason` is `no_account`, `unrecognised_checkout`, or `no_grant`. A `no_grant` entry followed by a `billing.pack_reversed` entry for the same `chargeId` is a refund that arrived early and was settled at grant time. A `no_grant` entry with no such follow-up stays unmatched, and staff reverse that pack by hand.
+
+### Packs bought before this release
+
+Radioso used to key a pack's grant on the Stripe event that granted it; it now keys it on the checkout session or auto top-up invoice, so a refund can find it. A pack granted under the old key never matches: every refund or dispute on it is audited as `billing.pack_reversal_unmatched` with `reason: no_grant`, takes nothing back, and needs staff to reverse it by hand. Before you deploy, also look for pack checkouts paid by a delayed method (such as SEPA Direct Debit) that are still processing. The old release granted those at checkout, and when their payment settles after the deploy, `async_payment_succeeded` grants them a second time under the new key. Take the extra pack back by hand.
 
 ## Auto top-up
 
@@ -190,7 +218,7 @@ Stripe's own receipt and payment-failure emails, configured in the customer-emai
 
 ## Test mode
 
-Stripe test mode works exactly like live mode from Radioso's side: run `stripe:sync` with your test secret key, and use that key and the test endpoint's signing secret in the environment. The Stripe CLI's `stripe listen --forward-to https://<your-app-base-url>/api/v1/ee/billing/webhook` is the fastest way to exercise a full checkout-to-webhook round trip against a local stack, including a test EU VAT ID for reverse charge and a test coupon code for `allow_promotion_codes`. While you forward events that way, set `STRIPE_WEBHOOK_SECRET` to the signing secret `stripe listen` prints.
+Stripe test mode works exactly like live mode from Radioso's side: run `stripe:sync` with your test secret key, and use that key and the test endpoint's signing secret in the environment. The Stripe CLI's `stripe listen --forward-to https://<your-app-base-url>/api/v1/ee/billing/webhook` is the fastest way to exercise a full checkout-to-webhook round trip against a local stack, including a test EU VAT ID for reverse charge and a test coupon code on a subscription checkout. To try the delayed-payment path, turn on SEPA Direct Debit for the test account and pay a pack with one of Stripe's SEPA test IBANs, which settle or fail shortly after checkout. Refund the payment from the Dashboard to see the pack taken back. While you forward events that way, set `STRIPE_WEBHOOK_SECRET` to the signing secret `stripe listen` prints.
 
 ## What Radioso never stores
 

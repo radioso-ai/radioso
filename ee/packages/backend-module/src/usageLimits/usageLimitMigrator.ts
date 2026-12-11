@@ -1,6 +1,7 @@
 import { PLAN_CATALOG } from "@radioso/plan-catalog";
 
 import type { ApplicationDatabaseMigrator } from "../radiosoModuleTypes.js";
+import { TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
 import { SUPERSEDED_PROFILE_COLUMNS, SUPERSEDED_PROFILE_SEEDS, profileSeedFromPlan, seedValueForColumn } from "./planCatalogSeed.js";
 
 // NOTE: the durable usage-event ledger (usage_events / embedding_usage_items /
@@ -192,6 +193,16 @@ export const usageLimitMigrator: ApplicationDatabaseMigrator = {
       )
     `);
 
+    // A refunded or disputed voice grant: how much of it the payment has had back, and how much of
+    // that was still unspent and so taken back. Neither can exceed the grant.
+    await database.query(`
+      ALTER TABLE ee_usage_limit_voice_grants
+      ADD COLUMN IF NOT EXISTS refunded_seconds INTEGER NOT NULL DEFAULT 0
+        CHECK (refunded_seconds >= 0 AND refunded_seconds <= seconds),
+      ADD COLUMN IF NOT EXISTS reversed_seconds INTEGER NOT NULL DEFAULT 0
+        CHECK (reversed_seconds >= 0 AND reversed_seconds <= refunded_seconds)
+    `);
+
     // Prepaid top-ups use one aggregate counter; dated grant rows let the service expire
     // each grant after 12 months and consume oldest credit first. The balance may go negative
     // once a customer conversation borrows against its grace allowance (reserveTenths in
@@ -209,8 +220,8 @@ export const usageLimitMigrator: ApplicationDatabaseMigrator = {
       DROP CONSTRAINT IF EXISTS ee_usage_limit_credits_balance_tenths_check
     `);
 
-    // Prepaid top-up grants, one row per idempotency reference (a Stripe event
-    // id or any other caller-supplied unique string). `addCredits` inserts here
+    // Prepaid top-up grants, one row per idempotency reference (a pack's checkout
+    // session or invoice, or any other caller-supplied unique string). `addCredits` inserts here
     // ON CONFLICT DO NOTHING and only bumps ee_usage_limit_credits when a row
     // was actually inserted, so replaying the same reference is a no-op.
     await database.query(`
@@ -221,6 +232,17 @@ export const usageLimitMigrator: ApplicationDatabaseMigrator = {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (account_id, reference)
       )
+    `);
+
+    // A refunded or disputed grant: how much of it the payment has had back (`refunded_tenths`),
+    // and how much of that was still unspent and so taken back (`reversed_tenths`). Neither can
+    // exceed the grant, and only a returned part is ever reversed.
+    await database.query(`
+      ALTER TABLE ee_usage_limit_credit_grants
+      ADD COLUMN IF NOT EXISTS refunded_tenths INTEGER NOT NULL DEFAULT 0
+        CHECK (refunded_tenths >= 0 AND refunded_tenths <= conversations * ${TENTHS_PER_CONVERSATION}),
+      ADD COLUMN IF NOT EXISTS reversed_tenths INTEGER NOT NULL DEFAULT 0
+        CHECK (reversed_tenths >= 0 AND reversed_tenths <= refunded_tenths)
     `);
 
     await database.query(`

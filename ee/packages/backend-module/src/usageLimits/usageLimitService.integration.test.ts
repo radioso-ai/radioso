@@ -1042,6 +1042,132 @@ describeIfDatabase("EE usage limit service integration", () => {
     expect((await service.getAccountUsage(accountId, "2029-02-01")).monthlyConversations?.credits).toBe(0);
   });
 
+  // ── Credit grant reversal (a refunded or disputed pack) ────────────────
+
+  it("reverseCreditGrant takes back a whole unspent grant and leaves the others alone", async () => {
+    const { accountId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 10 });
+    const service = new EnterpriseUsageLimitService(database);
+    await service.addCredits({ accountId, conversations: 5, reference: "kept" });
+    await service.addCredits({ accountId, conversations: 3, reference: "refunded" });
+
+    await expect(service.reverseCreditGrant({ accountId, reference: "refunded", share: 1 }))
+      .resolves.toEqual({ found: true, reversedConversations: 3, unrecoverableConversations: 0 });
+    expect((await service.getAccountUsage(accountId)).monthlyConversations?.credits).toBe(5);
+  });
+
+  it("reverseCreditGrant takes back only what is left of a grant the oldest-first spending already ate into", async () => {
+    const { accountId, workspaceId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 0 });
+    const clock = mutableClock("2030-01-15T12:00:00.000Z");
+    const service = createServiceWithClock(database, clock.now);
+    await service.addCredits({ accountId, conversations: 4, reference: "older-refunded" });
+    clock.set("2030-02-15T12:00:00.000Z");
+    await service.addCredits({ accountId, conversations: 5, reference: "newer-kept" });
+    for (let index = 0; index < 3; index += 1) {
+      await service.reserveAnswer({ accountId, workspaceId, surface: "agent_api", usage: "standalone_answer" });
+    }
+
+    await expect(service.reverseCreditGrant({ accountId, reference: "older-refunded", share: 1 }))
+      .resolves.toEqual({ found: true, reversedConversations: 1, unrecoverableConversations: 3 });
+    expect((await service.getAccountUsage(accountId, "2030-02-01")).monthlyConversations?.credits).toBe(5);
+  });
+
+  it("reverseCreditGrant reverses a partial refund in proportion, and the same share again takes nothing more", async () => {
+    const { accountId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 10 });
+    const service = new EnterpriseUsageLimitService(database);
+    await service.addCredits({ accountId, conversations: 10, reference: "half-refunded" });
+
+    await expect(service.reverseCreditGrant({ accountId, reference: "half-refunded", share: 0.5 }))
+      .resolves.toEqual({ found: true, reversedConversations: 5, unrecoverableConversations: 0 });
+    await expect(service.reverseCreditGrant({ accountId, reference: "half-refunded", share: 0.5 }))
+      .resolves.toEqual({ found: true, reversedConversations: 0, unrecoverableConversations: 0 });
+    expect((await service.getAccountUsage(accountId)).monthlyConversations?.credits).toBe(5);
+
+    await expect(service.reverseCreditGrant({ accountId, reference: "half-refunded", share: 1 }))
+      .resolves.toEqual({ found: true, reversedConversations: 5, unrecoverableConversations: 0 });
+    expect((await service.getAccountUsage(accountId)).monthlyConversations?.credits).toBe(0);
+  });
+
+  it("reverseCreditGrant reports only the shortfall each refund adds, not the running total", async () => {
+    const { accountId, workspaceId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 0 });
+    const service = new EnterpriseUsageLimitService(database);
+    await service.addCredits({ accountId, conversations: 10, reference: "mostly-spent" });
+    for (let index = 0; index < 8; index += 1) {
+      await service.reserveAnswer({ accountId, workspaceId, surface: "agent_api", usage: "standalone_answer" });
+    }
+
+    await expect(service.reverseCreditGrant({ accountId, reference: "mostly-spent", share: 0.5 }))
+      .resolves.toEqual({ found: true, reversedConversations: 2, unrecoverableConversations: 3 });
+    await expect(service.reverseCreditGrant({ accountId, reference: "mostly-spent", share: 1 }))
+      .resolves.toEqual({ found: true, reversedConversations: 0, unrecoverableConversations: 5 });
+    await expect(service.reverseCreditGrant({ accountId, reference: "mostly-spent", share: 1 }))
+      .resolves.toEqual({ found: true, reversedConversations: 0, unrecoverableConversations: 0 });
+  });
+
+  it("reverseCreditGrant counts the part of a grant that repaid grace debt as spent", async () => {
+    const { accountId, workspaceId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 10 });
+    const service = new EnterpriseUsageLimitService(database);
+    for (let index = 0; index < 11; index += 1) {
+      await service.reserveAnswer({ accountId, workspaceId, surface: "agent_api", usage: "standalone_answer" });
+    }
+    await service.addCredits({ accountId, conversations: 2, reference: "repaid-debt" });
+
+    await expect(service.reverseCreditGrant({ accountId, reference: "repaid-debt", share: 1 }))
+      .resolves.toEqual({ found: true, reversedConversations: 1, unrecoverableConversations: 1 });
+    expect((await service.getAccountUsage(accountId)).monthlyConversations).toMatchObject({
+      credits: 0,
+      grace: { borrowed: 0 },
+    });
+  });
+
+  it("reverseCreditGrant never takes the balance below zero", async () => {
+    const { accountId, workspaceId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 10 });
+    const service = new EnterpriseUsageLimitService(database);
+    await service.addCredits({ accountId, conversations: 1, reference: "spent-then-borrowed" });
+    for (let index = 0; index < 12; index += 1) {
+      await service.reserveAnswer({ accountId, workspaceId, surface: "agent_api", usage: "standalone_answer" });
+    }
+
+    await expect(service.reverseCreditGrant({ accountId, reference: "spent-then-borrowed", share: 1 }))
+      .resolves.toEqual({ found: true, reversedConversations: 0, unrecoverableConversations: 1 });
+    expect((await service.getAccountUsage(accountId)).monthlyConversations).toMatchObject({
+      credits: 0,
+      grace: { borrowed: 1 },
+    });
+  });
+
+  it("reverseCreditGrant reports a reference that was never granted", async () => {
+    const { accountId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 10 });
+    const service = new EnterpriseUsageLimitService(database);
+    await service.addCredits({ accountId, conversations: 3, reference: "granted" });
+
+    await expect(service.reverseCreditGrant({ accountId, reference: "never-granted", share: 1 }))
+      .resolves.toEqual({ found: false });
+    expect((await service.getAccountUsage(accountId)).monthlyConversations?.credits).toBe(3);
+  });
+
+  it("a reversed grant stops holding up the balance once an older grant expires", async () => {
+    const { accountId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 10 });
+    const clock = mutableClock("2030-01-15T12:00:00.000Z");
+    const service = createServiceWithClock(database, clock.now);
+    await service.addCredits({ accountId, conversations: 5, reference: "older-expires" });
+    clock.set("2030-07-15T12:00:00.000Z");
+    await service.addCredits({ accountId, conversations: 5, reference: "newer-refunded" });
+    await service.reverseCreditGrant({ accountId, reference: "newer-refunded", share: 1 });
+    expect((await service.getAccountUsage(accountId, "2030-07-01")).monthlyConversations?.credits).toBe(5);
+
+    clock.set("2031-01-15T12:00:00.001Z");
+
+    expect((await service.getAccountUsage(accountId, "2031-01-01")).monthlyConversations?.credits).toBe(0);
+  });
+
   // ── Metering math: overdraw check and release-time refund ──────────────
 
   it("reviewer scenario: limit 100, buy 50 credits, spend all 150, buy 50 more so the next reply succeeds", async () => {

@@ -7,6 +7,7 @@ import { currentPeriodStart } from "../usageLimits/period.js";
 import { VOICE_AUTO_TOP_UP_BELOW_SECONDS } from "../usageLimits/voiceBalance.js";
 import { PostgresAutoTopUpRepository, type AutoTopUpRepository } from "./autoTopUpRepository.js";
 import { PostgresBillingCustomerRepository, type BillingCustomerRepository } from "./billingCustomerRepository.js";
+import { autoTopUpPackReference } from "./packPayments.js";
 import { isAutoTopUpAvailable } from "./planPricing.js";
 import { StripeDefinitiveChargeError, type StripeGateway } from "./stripeGateway.js";
 import { grantTopUpPack, topUpPackGrantFacts, topUpPackLookupKey, type TopUpPackKind } from "./topUpPacks.js";
@@ -360,7 +361,7 @@ export class AutoTopUpDispatcher {
   private async settlePaid(input: { id: string; accountId: string; invoiceId: string }): Promise<void> {
     const grant = await grantTopUpPack(this.usage, this.input.pack, {
       accountId: input.accountId,
-      reference: `auto_top_up:${input.invoiceId}`,
+      reference: autoTopUpPackReference(input.invoiceId),
       source: "auto_top_up",
     });
     await this.autoTopUps.markPaid(input.id);

@@ -2,6 +2,7 @@ import { sql } from "kysely";
 
 import type { EeDb } from "../db/eeSchema.js";
 import { UsageLimitAccountNotFoundError } from "./errors.js";
+import { newlyReturned, unspentOfGrant } from "./grantReversal.js";
 
 /**
  * One minute: the least prepaid balance a call on Radioso's vendor account starts with. A balance
@@ -131,3 +132,81 @@ export const debitVoiceSeconds = async (trx: EeDb, accountId: string, seconds: n
     .execute();
   return { debitedSeconds, covered: debitedSeconds === seconds, balanceSeconds: after };
 };
+
+export interface VoiceGrantReversalInput {
+  accountId: string;
+  /** The `reference` the grant was made under. */
+  reference: string;
+  /** How much of the pack's price the customer has had back, from 0 to 1, counting every refund
+   *  and dispute on that payment so far. */
+  share: number;
+}
+
+/**
+ * Both counts belong to this call alone: `reversedSeconds` is what it took back, and
+ * `unrecoverableSeconds` is what the money it newly accounted for would have bought but the account
+ * already spent. Summing either across calls gives the grant's totals.
+ */
+export type VoiceGrantReversal = { found: false } | { found: true; reversedSeconds: number; unrecoverableSeconds: number };
+
+/**
+ * Takes back the unspent part of one voice-minute grant after its payment was refunded or
+ * disputed. The balance belongs to the newest grants first, the same oldest-first spending the
+ * conversation ledger uses. `share` is absolute and the grant remembers what it already accounted
+ * for, so a repeated call does nothing and a larger refund handles only the difference. A balance
+ * the reversal leaves under a minute is marked run out, the same as a debit that does.
+ */
+export const reverseVoiceGrant = async (db: EeDb, input: VoiceGrantReversalInput): Promise<VoiceGrantReversal> =>
+  db.transaction().execute(async (trx) => {
+    const { accountId, reference } = input;
+    const balance = await trx
+      .selectFrom("ee_usage_limit_voice_balances")
+      .select("balance_seconds")
+      .where("account_id", "=", accountId)
+      .forUpdate()
+      .executeTakeFirst();
+    const grant = await trx
+      .selectFrom("ee_usage_limit_voice_grants")
+      .select(["seconds", "refunded_seconds", "reversed_seconds"])
+      .where("account_id", "=", accountId)
+      .where("reference", "=", reference)
+      .executeTakeFirst();
+    if (!grant) return { found: false };
+
+    const grants = await trx
+      .selectFrom("ee_usage_limit_voice_grants")
+      .select(["reference", "seconds", "reversed_seconds"])
+      .where("account_id", "=", accountId)
+      .orderBy("created_at", "desc")
+      .orderBy("reference", "desc")
+      .execute();
+    const newestFirst = grants.map((row) => ({ reference: row.reference, held: row.seconds - row.reversed_seconds }));
+    const balanceSeconds = balance?.balance_seconds ?? 0;
+    const returnedSeconds = newlyReturned(grant.seconds, input.share, grant.refunded_seconds);
+    const reversedSeconds = Math.min(returnedSeconds, unspentOfGrant(reference, balanceSeconds, newestFirst));
+
+    if (returnedSeconds > 0) {
+      await trx
+        .updateTable("ee_usage_limit_voice_grants")
+        .set({
+          refunded_seconds: grant.refunded_seconds + returnedSeconds,
+          reversed_seconds: grant.reversed_seconds + reversedSeconds,
+        })
+        .where("account_id", "=", accountId)
+        .where("reference", "=", reference)
+        .execute();
+    }
+    if (reversedSeconds > 0) {
+      const after = balanceSeconds - reversedSeconds;
+      await trx
+        .updateTable("ee_usage_limit_voice_balances")
+        .set({
+          balance_seconds: after,
+          ...(after < PLATFORM_CALL_MIN_SECONDS ? { ran_out_at: sql<Date>`COALESCE(ran_out_at, now())` } : {}),
+          updated_at: sql<Date>`now()`,
+        })
+        .where("account_id", "=", accountId)
+        .execute();
+    }
+    return { found: true, reversedSeconds, unrecoverableSeconds: returnedSeconds - reversedSeconds };
+  });

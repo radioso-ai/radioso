@@ -5,56 +5,10 @@ import { PLAN_CATALOG } from "@radioso/plan-catalog";
 import type { EeDb } from "../db/eeSchema.js";
 import type { AccountUsageSummary } from "./accountUsageSummary.js";
 import { conversationUsageLevel, TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
+import { clampCreditBalance } from "./creditLedger.js";
 import { nextPeriodStart } from "./period.js";
 import type { UsageLimitProfile } from "./usageLimitProfile.js";
 import { tenthsFor, USAGE_KINDS, type UsageKind } from "./usageWeight.js";
-
-/** How long a prepaid credit grant stays spendable. */
-const CREDIT_GRANT_LIFETIME_MONTHS = 12;
-
-/** The credits the account's unexpired grants still cover, in tenths: the most its balance may be. */
-const validGrantTenths = async (db: EeDb, accountId: string, now: Date): Promise<number> => {
-  const grants = await db
-    .selectFrom("ee_usage_limit_credit_grants")
-    .select(sql<number>`coalesce(sum(conversations), 0)`.as("valid_conversations"))
-    .where("account_id", "=", accountId)
-    .where(sql<boolean>`created_at + ${CREDIT_GRANT_LIFETIME_MONTHS} * interval '1 month' > ${now}`)
-    .executeTakeFirstOrThrow();
-  return Number(grants.valid_conversations) * TENTHS_PER_CONVERSATION;
-};
-
-/**
- * Reconcile the aggregate counter with grants that have not reached their exact
- * 12-month boundary. Consumption is oldest-first, so any balance above the sum
- * of unexpired grants belongs to expired grants and can be dropped. A negative
- * balance is grace debt, not credit, and must survive unchanged for the next
- * grant to repay.
- */
-export const clampCreditBalance = async (trx: EeDb, accountId: string, now: Date): Promise<number> => {
-  await trx
-    .insertInto("ee_usage_limit_credits")
-    .values({ account_id: accountId, balance_tenths: 0 })
-    .onConflict((oc) => oc.column("account_id").doNothing())
-    .execute();
-
-  const credits = await trx
-    .selectFrom("ee_usage_limit_credits")
-    .select("balance_tenths")
-    .where("account_id", "=", accountId)
-    .forUpdate()
-    .executeTakeFirstOrThrow();
-  const balanceTenths = Math.min(credits.balance_tenths, await validGrantTenths(trx, accountId, now));
-
-  if (balanceTenths !== credits.balance_tenths) {
-    await trx
-      .updateTable("ee_usage_limit_credits")
-      .set({ balance_tenths: balanceTenths, updated_at: sql<Date>`now()` })
-      .where("account_id", "=", accountId)
-      .execute();
-  }
-
-  return balanceTenths;
-};
 
 /**
  * The account's conversation usage this period, as `/me`, the staff console and Ray's tool report

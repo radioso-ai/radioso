@@ -86,7 +86,7 @@ const themeFor = (spec: TopicSpec, totalQuestions: number): AudiencePulseTheme =
     title: spec.title,
     description: spec.description,
     memberCount: spec.questions,
-    previousMemberCount: spec.emerged ? null : spec.questions,
+    previousMemberCount: spec.emerged ? null : Math.round(spec.questions / (1 + (spec.delta ?? 0) * 0.06)),
     previousShare: spec.emerged || spec.delta === undefined ? null : share - spec.delta / 100,
     transition: spec.emerged
       ? { kind: "emerged", parentTopicIds: [], viaCentroidFallback: false }
@@ -104,6 +104,7 @@ const themeFor = (spec: TopicSpec, totalQuestions: number): AudiencePulseTheme =
       questionPhotoCount: 0,
       occurrenceCount: asked,
       answerStatus: status,
+      contentGapEligible: status === "unanswered",
     })),
   };
 };
@@ -449,5 +450,6 @@ export const topicQuestionList = (count: number, lastAskedAt = "2026-04-30T09:00
       questionPhotoCount: 0,
       askedAt: new Date(Date.parse(lastAskedAt) - index * DAY_MS).toISOString(),
       answerStatus: LIST_STATUSES[index % LIST_STATUSES.length],
+      contentGapEligible: LIST_STATUSES[index % LIST_STATUSES.length] === "unanswered",
     };
   });

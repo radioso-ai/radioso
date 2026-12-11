@@ -1,7 +1,7 @@
 'use client'
 
 import * as Popover from '@radix-ui/react-popover'
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -20,12 +20,14 @@ export function PulsePopover({
   children: ReactNode
   className?: string
 }) {
+  const titleId = useId()
   return (
     <Popover.Root>
       <Popover.Trigger asChild>{trigger}</Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
           align="start"
+          aria-labelledby={titleId}
           sideOffset={6}
           collisionPadding={16}
           className={cn(
@@ -34,7 +36,7 @@ export function PulsePopover({
             className,
           )}
         >
-          <p className="mb-1 text-sm font-semibold text-foreground">{title}</p>
+          <p id={titleId} className="mb-1 text-sm font-semibold text-foreground">{title}</p>
           {children}
         </Popover.Content>
       </Popover.Portal>

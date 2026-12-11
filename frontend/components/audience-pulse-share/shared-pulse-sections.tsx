@@ -1,12 +1,10 @@
 import { Badge } from '@/components/ui/badge'
-import { TopicTrend } from '@/components/dashboard/audience-pulse/topic-trend'
 import type { AudiencePulseShareSnapshot } from '@/lib/api-audience-pulse-shares'
 import {
   formatCount,
-  formatPoints,
-  isAboveSampleFloor,
+  formatSignedCount,
   topicComparison,
-  type TopicComparison,
+  topicCountChange,
 } from '@/lib/audience-pulse-figures'
 import { sharedContentToWrite } from '@/lib/audience-pulse-share'
 
@@ -15,13 +13,15 @@ const TOP_TOPIC_LIMIT = 10
 const SECTION = 'space-y-3 break-inside-avoid'
 const HEADING = 'text-base font-semibold text-foreground'
 
-function Comparison({ comparison }: { comparison: TopicComparison }) {
+/** The New badge, or the questions gained or lost since the earlier report, as the dashboard shows them. */
+function Change({ theme, markEmergedAsNew }: { theme: AudiencePulseShareSnapshot['themes'][number]; markEmergedAsNew: boolean }) {
+  const comparison = topicComparison(theme, markEmergedAsNew)
   if (comparison.kind === 'new') return <Badge variant="outline" className="rounded-full font-normal">New</Badge>
-  if (comparison.kind === 'none') return <span className="text-muted-foreground">—</span>
-  return <>{formatPoints(comparison.points)}</>
+  const change = topicCountChange(theme, comparison)
+  return change ? <span className="text-muted-foreground">{formatSignedCount(change)}</span> : null
 }
 
-/** The largest topics: question count, share of the window, change, and weekly trend. */
+/** The largest topics: question count, share of the window, and change. */
 export function SharedTopTopics({ report }: { report: AudiencePulseShareSnapshot }) {
   const themes = [...report.themes].sort((left, right) => right.memberCount - left.memberCount).slice(0, TOP_TOPIC_LIMIT)
   const largest = themes[0]?.memberCount ?? 0
@@ -39,7 +39,6 @@ export function SharedTopTopics({ report }: { report: AudiencePulseShareSnapshot
               <th scope="col" className="px-3 py-2 text-right font-normal">Questions</th>
               <th scope="col" className="px-3 py-2 text-right font-normal">Share</th>
               <th scope="col" className="px-3 py-2 text-right font-normal">Change</th>
-              <th scope="col" className="py-2 pl-3 text-left font-normal"><span className="sr-only">Trend</span></th>
             </tr>
           </thead>
           <tbody>
@@ -57,10 +56,7 @@ export function SharedTopTopics({ report }: { report: AudiencePulseShareSnapshot
                 <td className="px-3 py-2.5 text-right tabular-nums">{formatCount(theme.memberCount)}</td>
                 <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{Math.round(theme.share * 100)}%</td>
                 <td className="px-3 py-2.5 text-right tabular-nums">
-                  <Comparison comparison={topicComparison(theme, !report.isFirstCensus)} />
-                </td>
-                <td className="py-2.5 pl-3">
-                  {isAboveSampleFloor(theme.memberCount) ? <TopicTrend title={theme.title} weeks={theme.weeklyPulse} /> : null}
+                  <Change theme={theme} markEmergedAsNew={!report.isFirstCensus} />
                 </td>
               </tr>
             ))}

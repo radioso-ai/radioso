@@ -1220,7 +1220,7 @@ test.describe("Audience Pulse dashboard", () => {
     const sampledReport = {
       ...completedReport,
       coverage: { populationSize: 240, sampleSize: 80, sampled: true, facetReadyQuestionCount: 80 },
-      unclassifiedQuestionCount: 150,
+      unclassifiedQuestionCount: 60,
     };
 
     await page.route("**/backend/api/v1/quality/audience-pulse", async (route) => {
@@ -1235,7 +1235,7 @@ test.describe("Audience Pulse dashboard", () => {
 
     await expect(page.getByText(/Read 80 of 240 questions\./)).toBeVisible();
     await expect(page.getByText(/questions so far/)).toHaveCount(0);
-    await expect(topicsSection(page)).toContainText("150 of 80 questions not grouped");
+    await expect(topicsSection(page)).toContainText("60 of 80 questions not grouped");
   });
 
   test("a seed keyed to a different workspace is discarded and never leaks into the composer", async ({ page }) => {

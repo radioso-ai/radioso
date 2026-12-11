@@ -104,6 +104,13 @@ describe('answerSplit', () => {
 })
 
 describe('answerStatusLegendLabel', () => {
+  it('follows the legend line a shortfall is counted in, not its status', () => {
+    expect(answerStatusLegendLabel('partial', true)).toBe('No answer')
+    expect(answerStatusLegendLabel('unanswered', false)).toBe('Partly answered or unclear')
+    expect(answerStatusLegendLabel('unanswered', true)).toBe('No answer')
+    expect(answerStatusLegendLabel('answered', true)).toBe('Answered')
+  })
+
   it('names a question\'s status in the words of the legend, joining partly answered and unclear', () => {
     expect(['answered', 'unanswered', 'partial', 'unclear', 'out_of_scope', 'not_assessed'].map((status) =>
       answerStatusLegendLabel(status as Parameters<typeof answerStatusLegendLabel>[0]))).toEqual([
@@ -229,6 +236,37 @@ describe('pulseTiles', () => {
       noAnswerDelta: null,
     })
     expect(channelRows(window)?.overallAnsweredPercent).toBe(88)
+  })
+
+  it('shows no rate and no base when nothing was assessed, and keeps the not-assessed count', () => {
+    const tiles = pulseTiles(report({
+      totals: totals({ questionCount: 30, answers: answers({ notAssessed: 30 }), contentGapEligibleCount: 0 }),
+    }))
+
+    expect(tiles?.answered).toMatchObject({ value: '—', base: null, assessedCount: 0, notAssessedCount: 30, questionCount: 30 })
+  })
+
+  it('keeps showing the no-answer change when the share fell to zero questions', () => {
+    const tiles = pulseTiles(report({
+      totals: totals({ questionCount: 300, answers: answers({ answered: 300 }), contentGapEligibleCount: 0 }),
+      previousPeriod: {
+        period: { start: '2026-09-20T00:00:00.000Z', end: '2026-10-20T00:00:00.000Z' },
+        questionCount: 300,
+        conversationCount: 100,
+        answeredCount: 285,
+        contentGapEligibleCount: 15,
+        notAssessedCount: 0,
+      },
+    }))
+
+    expect(tiles?.answered.noAnswerDelta).toMatchObject({ text: '−5 pts', trend: 'down', tone: 'good' })
+  })
+
+  it('shares only above the sample floor, where the headline shows a rate', () => {
+    expect(pulseTiles(report({ totals: totals() }))?.answered.showShares).toBe(true)
+    expect(pulseTiles(report({
+      totals: totals({ questionCount: 60, answers: answers({ answered: 30, unanswered: 5, notAssessed: 25 }), contentGapEligibleCount: 5 }),
+    }))?.answered.showShares).toBe(false)
   })
 
   it('shows a count, not a rate, when too few questions were assessed', () => {
@@ -380,8 +418,8 @@ describe('topic rows', () => {
   it('counts and filters new, rising and content-to-write topics', () => {
     const rows = topicRows(report({
       themes: [
-        theme({ id: 'rising', share: 0.3, previousShare: 0.27 }),
-        theme({ id: 'flat', share: 0.2, previousShare: 0.19 }),
+        theme({ id: 'rising', share: 0.3, previousShare: 0.27, previousMemberCount: 80 }),
+        theme({ id: 'flat', share: 0.2, previousShare: 0.19, previousMemberCount: 98 }),
         theme({ id: 'small-rising', memberCount: 20, share: 0.3, previousShare: 0.1 }),
         theme({
           id: 'new',
@@ -428,6 +466,40 @@ describe('topic rows', () => {
     ])
     expect(sortTopicRows(rows, { key: 'answered', direction: 'desc' }).map((row) => row.theme.id))
       .toEqual(['mostly-unassessed', 'all-assessed'])
+  })
+
+  it('calls a topic rising by the questions it gained, the number the Change column shows', () => {
+    const rows = topicRows(report({
+      themes: [
+        // Its share grew ten points while it lost ten questions: the column reads −10, so it is not rising.
+        theme({ id: 'shrinking', memberCount: 90, previousMemberCount: 100, share: 0.3, previousShare: 0.2 }),
+        theme({ id: 'growing', memberCount: 120, previousMemberCount: 100, share: 0.2, previousShare: 0.2 }),
+        theme({ id: 'steady', memberCount: 102, previousMemberCount: 100, share: 0.2, previousShare: 0.2 }),
+      ],
+    }), new Set())
+
+    expect(rows.find((row) => row.theme.id === 'shrinking')?.countChange).toBe(-10)
+    expect(filterTopicRows(rows, 'rising').map((row) => row.theme.id)).toEqual(['growing'])
+  })
+
+  it('sorts the Change column by the questions gained, not the share points, and a blank change as none', () => {
+    const rows = topicRows(report({
+      themes: [
+        theme({ id: 'points-only', memberCount: 100, previousMemberCount: 99, share: 0.3, previousShare: 0.2 }),
+        theme({ id: 'questions', memberCount: 200, previousMemberCount: 150, share: 0.25, previousShare: 0.249 }),
+        theme({ id: 'unknown-before', memberCount: 150, previousMemberCount: null, share: 0.9, previousShare: 0.1 }),
+        theme({
+          id: 'emerged',
+          memberCount: 60,
+          previousMemberCount: null,
+          previousShare: null,
+          transition: { kind: 'emerged', parentTopicIds: [], viaCentroidFallback: false },
+        }),
+      ],
+    }), new Set())
+
+    expect(sortTopicRows(rows, { key: 'comparison', direction: 'desc' }).map((row) => row.theme.id))
+      .toEqual(['emerged', 'questions', 'points-only', 'unknown-before'])
   })
 
   it('sorts by any column and breaks ties by questions', () => {

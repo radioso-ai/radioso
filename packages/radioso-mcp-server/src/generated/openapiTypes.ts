@@ -11691,6 +11691,8 @@ export interface components {
             occurrenceCount: number;
             answerCoverage?: components["schemas"]["AnswerCoverage"];
             answerStatus?: components["schemas"]["AudiencePulseAnswerStatus"];
+            /** @description Whether the example counts under "No answer in your content" rather than "Partly answered or unclear". Present with `answerStatus`. */
+            contentGapEligible?: boolean;
         };
         AudiencePulseTopicQuestion: {
             /** Format: uuid */
@@ -11704,6 +11706,8 @@ export interface components {
             /** Format: date-time */
             askedAt: string;
             answerStatus: components["schemas"]["AudiencePulseAnswerStatus"];
+            /** @description Whether the question counts under "No answer in your content" rather than "Partly answered or unclear". */
+            contentGapEligible: boolean;
         };
         AudiencePulseTopicQuestionPage: {
             /** @description The topic's questions on this page, the newest first. A question its conversation no longer shows to a report is left out, so a page can hold fewer than `limit`, or none. */

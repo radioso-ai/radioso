@@ -23,11 +23,11 @@ const STATUS_DOT: Record<AnswerStatus, string> = {
   not_assessed: 'bg-muted-foreground/15',
 }
 
-export function AnswerStatusLabel({ status }: { status: AnswerStatus }) {
+export function AnswerStatusLabel({ status, contentGapEligible }: { status: AnswerStatus; contentGapEligible?: boolean }) {
   return (
     <>
       <span className={cn('size-2 rounded-full', STATUS_DOT[status])} aria-hidden />
-      {answerStatusLegendLabel(status)}
+      {answerStatusLegendLabel(status, contentGapEligible)}
     </>
   )
 }
@@ -73,7 +73,7 @@ export function TopicQuestionList({
               details={(
                 <>
                   {formatDay(question.askedAt)} ·
-                  <AnswerStatusLabel status={question.answerStatus} />
+                  <AnswerStatusLabel status={question.answerStatus} contentGapEligible={question.contentGapEligible} />
                 </>
               )}
             />

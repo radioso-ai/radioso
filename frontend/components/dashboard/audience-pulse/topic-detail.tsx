@@ -29,7 +29,7 @@ function Example({
         <>
           {repeated ? `asked ${formatCount(evidence.occurrenceCount)}×` : null}
           {repeated && evidence.answerStatus ? ' · ' : null}
-          {evidence.answerStatus ? <AnswerStatusLabel status={evidence.answerStatus} /> : null}
+          {evidence.answerStatus ? <AnswerStatusLabel status={evidence.answerStatus} contentGapEligible={evidence.contentGapEligible} /> : null}
         </>
       ) : null}
     />
@@ -65,7 +65,7 @@ export function TopicDetail({
         {breakdown ? (
           <div className="space-y-2.5">
             <p className="text-xs tabular-nums text-muted-foreground">
-              {formatCount(breakdown.parts[0].count)} of {formatCount(breakdown.assessedCount)} assessed questions answered
+              {formatCount(breakdown.parts.find((part) => part.key === 'answered')?.count ?? 0)} of {formatCount(breakdown.assessedCount)} assessed questions answered
             </p>
             <AnswerBreakdown parts={breakdown.parts} assessed={breakdown.assessedCount} />
             <NotAssessedNote notAssessedCount={breakdown.notAssessedCount} questionCount={breakdown.questionCount} />

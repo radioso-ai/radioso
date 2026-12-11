@@ -127,7 +127,8 @@ test.describe("Audience Pulse share link", () => {
     await expect(page.getByRole("button", { name: /draft|not for us/i })).toHaveCount(0);
     expect(await page.locator('meta[name="robots"]').getAttribute("content")).toContain("noindex");
     expect(await page.locator('meta[name="referrer"]').getAttribute("content")).toBe("no-referrer");
-    await expect(page.getByRole("img", { name: /questions per week/ }).first()).toBeVisible();
+    await expect(page.getByTestId("shared-pulse-topic-row").first()).toContainText("−118");
+    await expect(page.getByRole("img", { name: /questions per week/ })).toHaveCount(0);
     await shot(page, "shared-page-light", { fullPage: true });
 
     await page.emulateMedia({ colorScheme: "dark" });

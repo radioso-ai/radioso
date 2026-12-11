@@ -15,8 +15,8 @@ import type { SparklinePoint, StatDelta } from '@/lib/stat-tile'
  */
 export const PULSE_MIN_SAMPLE = 50
 
-/** A topic whose share grew by at least this many points reads as rising. */
-const RISING_POINTS = 2
+/** A topic that gained at least this share of its earlier question count reads as rising. */
+const RISING_GROWTH = 0.1
 
 /** A channel answering this many points below the whole window gets flagged. */
 const CHANNEL_FLAG_POINTS = 8
@@ -53,7 +53,7 @@ const signed = (value: number): string => `${value > 0 ? '+' : value < 0 ? '−'
 export const formatSignedCount = (value: number): string => signed(value)
 
 /** "+3 pts", "−1 pt", "0 pts". */
-export const formatPoints = (points: number): string =>
+const formatPoints = (points: number): string =>
   `${signed(points)} ${Math.abs(points) === 1 ? 'pt' : 'pts'}`
 
 /**
@@ -77,8 +77,8 @@ export interface AnswerSplitPart {
 /**
  * How a set of questions was answered, in four parts that add up to its assessed questions: the
  * content gap comes out of the partial, unanswered and unclear questions, since those are where
- * the documents fell short. Not-assessed questions are no part of it; `notAssessedLine` carries
- * them. The one rule for the whole window and for each topic.
+ * the documents fell short. Not-assessed questions are no part of it; the not-assessed line under
+ * the bar carries them. The one rule for the whole window and for each topic.
  */
 export const answerSplit = (
   answers: AudiencePulseAnswerSummary,
@@ -126,7 +126,17 @@ const STATUS_LEGEND_LABEL: Record<AnswerStatus, string> = {
   not_assessed: 'Not assessed',
 }
 
-export const answerStatusLegendLabel = (status: AnswerStatus): string => STATUS_LEGEND_LABEL[status]
+/**
+ * A shortfall reads as "No answer" when the legend counts it there, whatever its status: the
+ * server's `contentGapEligible` is the flag the bar counts by. Without it (an API that predates the
+ * flag) the status alone decides.
+ */
+export const answerStatusLegendLabel = (status: AnswerStatus, contentGapEligible?: boolean): string => {
+  if (contentGapEligible !== undefined && (status === 'partial' || status === 'unanswered')) {
+    return contentGapEligible ? STATUS_LEGEND_LABEL.unanswered : STATUS_LEGEND_LABEL.partial
+  }
+  return STATUS_LEGEND_LABEL[status]
+}
 
 // ── Tiles ───────────────────────────────────────────────────────────────────
 
@@ -144,8 +154,8 @@ export interface PulseTile {
 /** The answered rate, its base, and the split of the assessed questions it is taken over. */
 export interface AnsweredCard {
   value: string
-  /** "132 of 181 assessed questions". */
-  base: string
+  /** "132 of 181 assessed questions"; null when nothing was assessed. */
+  base: string | null
   /** Null when there is nothing to compare against. */
   delta: StatDelta | null
   /** The no-answer share's change in points; null when there is nothing to compare or it did not move. */
@@ -154,6 +164,8 @@ export interface AnsweredCard {
   series: SparklinePoint[]
   parts: AnswerSplitPart[]
   assessedCount: number
+  /** False below the sample floor, where the headline shows a count and the legend must too. */
+  showShares: boolean
   notAssessedCount: number
   questionCount: number
 }
@@ -257,13 +269,14 @@ export const pulseTiles = (
       series: days.map((day) => ({ date: day.day, value: day.questionCount })),
     },
     answered: {
-      value: rateValue(answered, assessed),
-      base: `${formatCount(answered)} of ${formatCount(assessed)} assessed questions`,
+      value: assessed > 0 ? rateValue(answered, assessed) : '—',
+      base: assessed > 0 ? `${formatCount(answered)} of ${formatCount(assessed)} assessed questions` : null,
       delta: previousRates ? rateDelta(answered / assessed, previousRates.answered, label, true) : null,
       noAnswerDelta: noAnswerPoints === 0 ? null : deltaOf(noAnswerPoints, formatPoints(noAnswerPoints), '', false),
       series: days.map((day) => ({ date: day.day, value: dailyRate(day.answeredCount, dailyAssessed(day)) })),
       parts: answerSplit(totals.answers, noAnswer),
       assessedCount: assessed,
+      showShares: isAboveSampleFloor(assessed),
       notAssessedCount: totals.answers.notAssessed,
       questionCount: questions,
     },
@@ -321,6 +334,19 @@ export const topicComparison = (theme: TopicComparisonSource, markEmergedAsNew: 
   return { kind: 'points', points: Math.round((theme.share - theme.previousShare) * 100) }
 }
 
+/**
+ * The questions a topic gained or lost since the earlier report: the number the Change column
+ * shows and Rising and the sort read. Null where the comparison does not hold or the earlier count
+ * is unknown.
+ */
+export const topicCountChange = (
+  theme: Pick<AudiencePulseTheme, 'memberCount' | 'previousMemberCount'>,
+  comparison: TopicComparison,
+): number | null =>
+  comparison.kind === 'points' && theme.previousMemberCount !== null
+    ? theme.memberCount - theme.previousMemberCount
+    : null
+
 export interface TopicRow {
   theme: AudiencePulseTheme
   comparison: TopicComparison
@@ -344,17 +370,17 @@ export const topicRows = (
 ): TopicRow[] =>
   report.themes.map((theme) => {
     const comparison = topicComparison(theme, !report.isFirstCensus)
+    const countChange = topicCountChange(theme, comparison)
     return {
       theme,
       comparison,
       noAnswerCount: theme.grounding.contentGapEligible,
-      countChange: comparison.kind === 'points' && theme.previousMemberCount !== null
-        ? theme.memberCount - theme.previousMemberCount
-        : null,
+      countChange,
       answeredCount: theme.answers?.answered ?? null,
       assessedCount: theme.answers ? assessedAnswerCount(theme.answers) : null,
       inQueue: queueTopicIds.has(theme.id),
-      rising: comparison.kind === 'points' && comparison.points >= RISING_POINTS,
+      rising: countChange !== null && (theme.previousMemberCount ?? 0) > 0
+        && countChange / (theme.previousMemberCount ?? 1) >= RISING_GROWTH,
     }
   })
 
@@ -382,11 +408,9 @@ export interface TopicSort {
   direction: 'asc' | 'desc'
 }
 
-/** New topics first, then by the change the table shows: questions gained, else the share's points. */
+/** New topics first, then by the questions gained or lost; a blank Change counts as no change. */
 const comparisonRank = (row: TopicRow): number =>
-  row.comparison.kind === 'new'
-    ? Number.POSITIVE_INFINITY
-    : row.comparison.kind === 'points' ? row.countChange ?? row.comparison.points : Number.NEGATIVE_INFINITY
+  row.comparison.kind === 'new' ? Number.POSITIVE_INFINITY : row.countChange ?? 0
 
 const SORT_VALUE: Record<TopicSortKey, (row: TopicRow) => number> = {
   questions: (row) => row.theme.memberCount,

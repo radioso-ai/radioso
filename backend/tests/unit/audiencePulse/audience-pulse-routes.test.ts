@@ -44,6 +44,7 @@ class CapturingService implements AudiencePulsePort {
         questionPhotoCount: 0,
         askedAt: "2026-07-15T10:00:00.000Z",
         answerStatus: "answered",
+        contentGapEligible: false,
       }],
       total: 1,
       nextOffset: null,

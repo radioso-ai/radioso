@@ -43,8 +43,8 @@ function AnsweredCard({ card }: { card: PulseTilesFigures['answered'] }) {
           <p className="text-sm text-muted-foreground">Questions answered</p>
           <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <p className="text-2xl font-semibold tracking-tight text-foreground">{card.value}</p>
-            <p className="text-xs text-muted-foreground">{card.base}</p>
-            <DeltaChip delta={card.delta} />
+            {card.base ? <p className="text-xs text-muted-foreground">{card.base}</p> : null}
+            {card.base ? <DeltaChip delta={card.delta} /> : null}
           </div>
         </div>
         <div className="hidden w-32 shrink-0 sm:block">
@@ -56,11 +56,14 @@ function AnsweredCard({ card }: { card: PulseTilesFigures['answered'] }) {
           />
         </div>
       </div>
-      <AnswerBreakdown
-        parts={card.parts}
-        assessed={card.assessedCount}
-        extras={card.noAnswerDelta ? { noAnswer: <DeltaChip delta={card.noAnswerDelta} /> } : undefined}
-      />
+      {card.assessedCount > 0 ? (
+        <AnswerBreakdown
+          parts={card.parts}
+          assessed={card.assessedCount}
+          showShares={card.showShares}
+          extras={card.noAnswerDelta ? { noAnswer: <DeltaChip delta={card.noAnswerDelta} /> } : undefined}
+        />
+      ) : null}
       <NotAssessedNote notAssessedCount={card.notAssessedCount} questionCount={card.questionCount} />
     </div>
   )

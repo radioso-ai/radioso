@@ -26,6 +26,8 @@ const presentQuestion = (record: AudiencePulseQuestionRecord): AudiencePulseTopi
   askedAt: record.askedAt.toISOString(),
   // The rule behind the topic's answer counts and its examples' labels.
   answerStatus: answerStatus(record),
+  // The flag the bar counts "No answer in your content" by, so a label can follow it.
+  contentGapEligible: record.contentGapEligible,
 });
 
 /**

@@ -1,6 +1,9 @@
 import type { AnswerCoverageAssessment } from "@radioso/conversation-contract";
 
-import type { AudiencePulseGroundingSignal } from "../../../shared/domain/audiencePulseContentGap.js";
+import {
+  audiencePulseCoverageGapEligible,
+  type AudiencePulseGroundingSignal,
+} from "../../../shared/domain/audiencePulseContentGap.js";
 
 /**
  * What happened to one visitor question, as Audience Pulse reports it. This is the
@@ -58,6 +61,19 @@ export const answerStatus = (item: AudiencePulseAnswerStatusInput): AudiencePuls
 /** A question the agent fell short on: partly answered or unanswered. */
 export const isShortfallStatus = (status: AudiencePulseAnswerStatus): boolean =>
   status === "partial" || status === "unanswered";
+
+/**
+ * Whether an example counts under "No answer in your content", the bar's red part, rather than
+ * "Partly answered or unclear". A shortfall counts there when its assessment says the content fell
+ * short; with no assessment record a shortfall exists only because the content-gap rule found it.
+ */
+export const exampleContentGapEligible = (
+  assessment: AnswerCoverageAssessment | undefined,
+  status: AudiencePulseAnswerStatus | undefined,
+): boolean => {
+  if (!status || !isShortfallStatus(status)) return false;
+  return assessment ? audiencePulseCoverageGapEligible(assessment) : true;
+};
 
 export interface AudiencePulseAnswerSummary {
   answered: number;

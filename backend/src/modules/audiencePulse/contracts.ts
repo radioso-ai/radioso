@@ -222,6 +222,7 @@ export const audiencePulseReportResponseSchema = z.object({
         reason: z.enum(["sufficient_evidence", "insufficient_evidence", "conflicting_evidence", "ambiguous_request", "intentional_scope_boundary"]).optional(),
       }).optional(),
       answerStatus: z.enum(AUDIENCE_PULSE_ANSWER_STATUSES).optional(),
+      contentGapEligible: z.boolean().optional(),
     })),
   })),
   contentGaps: z.array(z.object({
@@ -334,6 +335,8 @@ export interface AudiencePulseTopicQuestion {
   questionPhotoCount: number;
   askedAt: string;
   answerStatus: AudiencePulseAnswerStatus;
+  /** Whether the question counts under "No answer in your content" rather than "Partly answered or unclear". */
+  contentGapEligible: boolean;
 }
 
 /**

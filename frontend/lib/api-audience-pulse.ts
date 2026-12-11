@@ -63,6 +63,8 @@ export interface AudiencePulseThemeEvidence {
   answerCoverage?: ApiSchemas['AnswerCoverage']
   /** Absent only for an example from a report saved before answer coverage was recorded. */
   answerStatus?: ApiSchemas['AudiencePulseAnswerStatus']
+  /** Whether the example counts under "No answer in your content"; absent from an API that predates the flag. */
+  contentGapEligible?: boolean
 }
 
 /** The visitor question a conversation opens on: an example, or a row of a topic's full list. */

@@ -73,21 +73,28 @@ describe("rewrite continuity state: the period the latest request resolved to", 
     expect(state?.requestedDateRange).toBeUndefined();
   });
 
-  it("keeps the earlier period when the turn rewrote nothing", () => {
+  it("clears the period when the turn rewrote nothing, so it is always the latest request's own", () => {
     const skipped = buildRewriteContinuityState({
       previousState,
       diagnostics: diagnostics({ rewriteStatus: "skipped", rewriteRan: false }),
       citations: [],
     });
-    // A direct reply's diagnostics carry a placeholder proposal, but no rewrite ran.
+    // A direct reply's or a routine step's diagnostics carry a placeholder proposal, but no rewrite ran.
     const direct = buildRewriteContinuityState({
       previousState,
       diagnostics: diagnostics({ rewriteStatus: "skipped", retrievalSkipped: true, rewriteRan: false, rewriteProposal: rewrite() }),
       citations: [],
     });
+    const failed = buildRewriteContinuityState({
+      previousState,
+      diagnostics: diagnostics({ rewriteStatus: "fallback", rewriteRan: true }),
+      citations: [],
+    });
 
-    expect(skipped?.requestedDateRange).toEqual(MARCH);
-    expect(direct?.requestedDateRange).toEqual(MARCH);
+    for (const state of [skipped, direct, failed]) {
+      expect(state).toBeDefined();
+      expect(state?.requestedDateRange).toBeUndefined();
+    }
   });
 
   it("keeps a state that holds only a period", () => {

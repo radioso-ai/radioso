@@ -83,12 +83,11 @@ export const buildRewriteContinuityState = (input: {
       ?? input.previousState?.activeSubject,
     groundedTitles,
   );
-  // A turn that rewrote its request sets the period, or clears it when the request named none;
-  // a turn that rewrote nothing (a direct reply, a skipped or failed rewrite) leaves it as it was.
+  // Always this turn's own period, so the next turn reads it as the previous request's: none when
+  // the request named none or nothing was rewritten (a direct reply, a routine step, a skipped or
+  // failed rewrite). A period only the conversation holds is the prompt rule's to read.
   const rewrite = input.diagnostics.rewriteRan ? input.diagnostics.rewriteProposal : undefined;
-  const requestedDateRange = rewrite
-    ? readRequestedDateRange(rewrite.requestedDateRange).range
-    : readRequestedDateRange(input.previousState?.requestedDateRange).range;
+  const requestedDateRange = readRequestedDateRange(rewrite?.requestedDateRange).range;
 
   return continuityState({ activeSubject, groundedTitles, requestedDateRange });
 };

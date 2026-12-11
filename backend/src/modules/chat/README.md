@@ -1096,20 +1096,23 @@ imports from `services/`.
   for live-vs-replay comparison. Replay is hermetic — it never regenerates or persists the summary.
 - Previous request's period: the rewrite continuity state each answered turn saves in its
   `chat.answer` audit metadata (`rewriteContinuityState`, built and read back by
-  `services/rewriteContinuityState.ts`) carries `requestedDateRange`, the period the latest
-  rewritten request resolved to. A turn whose rewrite ran sets it, or clears it when that request
-  named no period; a turn that rewrote nothing (a direct reply, a skipped or failed rewrite)
-  keeps the earlier one, and a stored value that is not a usable range is dropped on read.
+  `services/rewriteContinuityState.ts`) carries `requestedDateRange`, the period that turn's own
+  rewrite resolved to, so the next turn always reads it as the previous request's. It is absent
+  when the request named no period or the turn rewrote nothing (a direct reply, a routine step,
+  an approval resume, a skipped or failed rewrite), and a stored value that is not a usable range
+  is dropped on read.
   `chatSessionPreparer` loads it into `PreparedSession.priorRewriteContinuityState`, and
   `preparedTurnInterpretationInput` (`conversationTurnInterpreter.ts`) hands it, with the
   agent's skill settings and the summary, to the fused planner and the staged interpreter as
   `priorRequestedDateRange`. `services/priorRequestPeriodSection.ts` renders it after today's
   date in `prompts/chat/turn-planning-request.md` and `prompts/chat/turn-interpretation.md`
   (`prompts/chat/prior-request-period-section.md`), never in the planner's reusable system
-  prefix, and renders nothing when there is none. The `requestedDateRange` rule decides whether a
-  follow-up keeps it: one that continues or narrows the earlier request and names no period keeps
-  it, a period it names replaces it, and a fresh subject does not inherit it. Workbench replay
-  and eval start from history alone, so there the rule reads the period from the conversation.
+  prefix, and renders nothing when there is none. The `requestedDateRange` rule decides what a
+  follow-up keeps: one that continues or narrows the earlier request and names no period keeps
+  the period the conversation last fixed for that request, which the previous request's period
+  shows when that request resolved one; a period it names replaces it, a fresh subject does not
+  inherit it, and an open question about what is coming up takes none. Workbench replay and eval
+  start from history alone, so there the rule reads the period from the conversation.
 - Attribute classification (#1884): beside the summary refresh, `services/turnBackgroundJobs.ts`
   writes a `context.classification` job (owned by `modules/contextClassification`) in the turn's
   commit when the conversation's revision has an enabled `classified` enablement and the turn is a

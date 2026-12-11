@@ -4708,6 +4708,7 @@ CREATE TABLE public.voice_sessions (
     vendor_conversation_id text,
     test_execution_id uuid,
     started_account_id uuid,
+    vendor_credential text DEFAULT 'workspace'::text NOT NULL,
     CONSTRAINT voice_sessions_session_key_check CHECK (((length(session_key) >= 1) AND (length(session_key) <= 256))),
     CONSTRAINT voice_sessions_started_account_is_test_chat CHECK (((started_account_id IS NULL) OR (test_execution_id IS NOT NULL))),
     CONSTRAINT voice_sessions_started_public_session_id_check CHECK (((started_public_session_id IS NULL) OR ((length(started_public_session_id) >= 1) AND (length(started_public_session_id) <= 256)))),
@@ -4717,6 +4718,7 @@ CREATE TABLE public.voice_sessions (
     CONSTRAINT voice_sessions_vendor_check CHECK (((length(vendor) >= 1) AND (length(vendor) <= 64))),
     CONSTRAINT voice_sessions_vendor_conversation_has_origin CHECK (((vendor_conversation_id IS NULL) OR ((vendor_region IS NOT NULL) AND (vendor_agent_id IS NOT NULL)))),
     CONSTRAINT voice_sessions_vendor_conversation_id_check CHECK (((vendor_conversation_id IS NULL) OR ((length(vendor_conversation_id) >= 1) AND (length(vendor_conversation_id) <= 128)))),
+    CONSTRAINT voice_sessions_vendor_credential_check CHECK ((vendor_credential = ANY (ARRAY['workspace'::text, 'platform'::text]))),
     CONSTRAINT voice_sessions_vendor_region_check CHECK (((vendor_region IS NULL) OR ((length(vendor_region) >= 1) AND (length(vendor_region) <= 16))))
 );
 

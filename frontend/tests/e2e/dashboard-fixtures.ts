@@ -1034,14 +1034,25 @@ export const baseAccountUsageSummary = () => ({
     capacity: 1000,
     grace: { limit: 100, borrowed: 0 },
     level: "ok" as const,
-    byKind: { conversation: 380, copilot: 15, test_run: 5, pulse_report: 0, page_read: 0, voice_minute: 0 },
+    byKind: { conversation: 380, copilot: 15, test_run: 5, pulse_report: 0, page_read: 0 },
   },
   monthlyVoice: {
     periodStart: "2026-04-01",
     resetAt: "2026-05-01T00:00:00.000Z",
     seconds: 0,
     platformSeconds: 0,
+    balanceSeconds: 0,
   },
+});
+
+const baseAutoTopUp = () => ({
+  available: true,
+  enabled: false,
+  maxPacksPerMonth: 3,
+  maxPacksPerMonthLimit: 10,
+  packsThisPeriod: 0,
+  disabledReason: null as "payment_failed" | null,
+  disabledAt: null as string | null,
 });
 
 export const baseBillingSummary = () => ({
@@ -1054,27 +1065,21 @@ export const baseBillingSummary = () => ({
   currentPeriodEnd: "2026-05-01T00:00:00.000Z",
   upgradePlanId: "planet",
   topUpAvailable: true,
-  autoTopUp: {
-    available: true,
-    enabled: false,
-    maxPacksPerMonth: 3,
-    maxPacksPerMonthLimit: 10,
-    packsThisPeriod: 0,
-    disabledReason: null as "payment_failed" | null,
-    disabledAt: null as string | null,
-  },
+  autoTopUp: baseAutoTopUp(),
+  voiceMinutes: { available: true, autoTopUp: baseAutoTopUp() },
 });
 
 export const basePlanCatalog = () => ({
   currency: "EUR",
   plans: [
-    { id: "comet", name: "Comet", priceCents: 0, annualPriceCents: null, interval: "month" as const, monthlyConversations: 50, storedBytes: 10485760, monthlyIndexedBytes: 20971520, documents: 2000, models: "managed" as const, support: "community" as const, stripe: null },
-    { id: "satellite", name: "Satellite", priceCents: 14900, annualPriceCents: 149000, interval: "month" as const, monthlyConversations: 1000, storedBytes: 20971520, monthlyIndexedBytes: 41943040, documents: 10000, models: "managed" as const, support: "email" as const, stripe: { monthLookupKey: "satellite_month", yearLookupKey: "satellite_year" } },
-    { id: "planet", name: "Planet", priceCents: 57900, annualPriceCents: 579000, interval: "month" as const, monthlyConversations: 5000, storedBytes: 104857600, monthlyIndexedBytes: 209715200, documents: 50000, models: "byok" as const, support: "priority" as const, stripe: { monthLookupKey: "planet_month", yearLookupKey: "planet_year" } },
+    { id: "comet", name: "Comet", priceCents: 0, annualPriceCents: null, interval: "month" as const, monthlyConversations: 50, storedBytes: 10485760, monthlyIndexedBytes: 20971520, documents: 2000, models: "managed" as const, support: "community" as const, stripe: null, voiceMinutes: false },
+    { id: "satellite", name: "Satellite", priceCents: 14900, annualPriceCents: 149000, interval: "month" as const, monthlyConversations: 1000, storedBytes: 20971520, monthlyIndexedBytes: 41943040, documents: 10000, models: "managed" as const, support: "email" as const, stripe: { monthLookupKey: "satellite_month", yearLookupKey: "satellite_year" }, voiceMinutes: true },
+    { id: "planet", name: "Planet", priceCents: 57900, annualPriceCents: 579000, interval: "month" as const, monthlyConversations: 5000, storedBytes: 104857600, monthlyIndexedBytes: 209715200, documents: 50000, models: "byok" as const, support: "priority" as const, stripe: { monthLookupKey: "planet_month", yearLookupKey: "planet_year" }, voiceMinutes: true },
   ],
   defaultPlanId: "comet",
   selfServeCeilingPlanId: "planet",
   topUp: { conversations: 300, priceCents: 5000, stripeLookupKey: "topup_300" },
+  voiceMinutes: { packMinutes: 250, packPriceCents: 5000, stripeLookupKey: "voice_minutes_250" },
 });
 
 export const installDashboardApiMocks = async (
@@ -1737,7 +1742,8 @@ export const installDashboardApiMocks = async (
     if (request.method() === "PUT" && path === "/ee/billing/auto-top-up") {
       const body = request.postDataJSON();
       billingRequests?.push({ method: "PUT", path, body });
-      const currentAutoTopUp = (billingSummary as ReturnType<typeof baseBillingSummary>).autoTopUp;
+      const summary = billingSummary as ReturnType<typeof baseBillingSummary>;
+      const currentAutoTopUp = body.pack === "voice_minutes" ? summary.voiceMinutes.autoTopUp : summary.autoTopUp;
       await json(route, {
         autoTopUp: {
           ...currentAutoTopUp,

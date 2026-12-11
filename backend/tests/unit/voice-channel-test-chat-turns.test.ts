@@ -197,7 +197,7 @@ describe("a Test Chat voice call's minutes (#1526)", () => {
   });
 
   it("logs and counts a turn the account refused as refused, speaking nothing", async () => {
-    const refusal = Object.assign(new Error("Usage limit exceeded"), { code: "usage_limit_exceeded", statusCode: 429, details: { resource: "monthly_voice_minutes" } });
+    const refusal = Object.assign(new Error("Usage limit exceeded"), { code: "usage_limit_exceeded", statusCode: 429, details: { resource: "voice_minutes" } });
     const turns = testAnswering({ type: "answered", answer: "We open at nine." });
     const logger = { info: vi.fn(), warn: vi.fn() };
     const metrics = { incrementCounter: vi.fn(), observeHistogram: vi.fn() };
@@ -208,10 +208,10 @@ describe("a Test Chat voice call's minutes (#1526)", () => {
     expect(turns.streamTurn).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledWith(
-      expect.objectContaining({ event: "voice.test_chat_turn", result: "refused", usageRefusedResource: "monthly_voice_minutes" }),
+      expect.objectContaining({ event: "voice.test_chat_turn", result: "refused", usageRefusedResource: "voice_minutes" }),
       "Test Chat voice turn refused by the account's usage limit",
     );
-    expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_turn_usage_refused_total", expect.objectContaining({ labels: { resource: "monthly_voice_minutes" } }));
+    expect(metrics.incrementCounter).toHaveBeenCalledWith("voice_turn_usage_refused_total", expect.objectContaining({ labels: { resource: "voice_minutes" } }));
   });
 
   it("logs the test's own refusal of its answer as refused", async () => {

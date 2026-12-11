@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import express from "express";
+import request from "supertest";
 import { describe, expect, it } from "vitest";
 
 import { createEnterpriseBackendModule } from "./index.js";
@@ -12,19 +14,23 @@ import type {
   ApplicationOrganizationCreationGuardRegistration,
   ApplicationRouteMount,
   ApplicationUsageLimitPolicyRegistration,
+  ApplicationVoicePlatformPolicyRegistration,
   PeriodicTaskRegistration,
 } from "./radiosoModuleTypes.js";
 
-const createCaptureContext = () => {
+/** `voicePlatformOffered`: whether the host's stack runs voice calls on Radioso's own account. */
+const createCaptureContext = (voicePlatformOffered = false) => {
   const databaseMigrators: ApplicationDatabaseMigrator[] = [];
   const routeMounts: ApplicationRouteMount[] = [];
   const accountCreatedHandlers: ApplicationAccountCreatedHandler[] = [];
   const periodicTasks: PeriodicTaskRegistration[] = [];
   let usageLimitPolicy: ApplicationUsageLimitPolicyRegistration | undefined;
   let managedModelPolicy: ApplicationManagedModelPolicyRegistration | undefined;
+  let voicePlatformPolicy: ApplicationVoicePlatformPolicyRegistration | undefined;
   let organizationCreationGuard: ApplicationOrganizationCreationGuardRegistration | undefined;
 
   const context: ApplicationModuleRegistrationContext = {
+    voicePlatform: { offered: voicePlatformOffered },
     registerDatabaseMigrator(migrator) {
       databaseMigrators.push(migrator);
     },
@@ -39,6 +45,9 @@ const createCaptureContext = () => {
     },
     registerManagedModelPolicy(policy) {
       managedModelPolicy = policy;
+    },
+    registerVoicePlatformPolicy(policy) {
+      voicePlatformPolicy = policy;
     },
     registerOrganizationCreationGuard(guard) {
       organizationCreationGuard = guard;
@@ -63,6 +72,9 @@ const createCaptureContext = () => {
     get managedModelPolicy() {
       return managedModelPolicy;
     },
+    get voicePlatformPolicy() {
+      return voicePlatformPolicy;
+    },
     get organizationCreationGuard() {
       return organizationCreationGuard;
     },
@@ -70,7 +82,26 @@ const createCaptureContext = () => {
   };
 };
 
+/** `GET /api/v1/plans` as the module mounts it for the context it registered with. */
+const readPlans = async (capture: ReturnType<typeof createCaptureContext>) => {
+  const mount = capture.routeMounts.find((candidate) => candidate.path === "/api/v1/plans");
+  if (!mount) throw new Error("No plans route mounted");
+  const app = express();
+  app.use(mount.path, mount.createRouter({} as never));
+  return (await request(app).get(mount.path).expect(200)).body as Record<string, unknown>;
+};
+
 describe("Enterprise backend module aggregation", () => {
+  it("advertises the voice-minute pack only where the host's stack runs voice calls on Radioso's own account", async () => {
+    const offered = createCaptureContext(true);
+    createEnterpriseBackendModule().register?.(offered.context);
+    const notOffered = createCaptureContext(false);
+    createEnterpriseBackendModule().register?.(notOffered.context);
+
+    expect(await readPlans(offered)).toHaveProperty("voiceMinutes");
+    expect(await readPlans(notOffered)).not.toHaveProperty("voiceMinutes");
+  });
+
   it("registers existing Enterprise contributions through feature modules", () => {
     const capture = createCaptureContext();
     const module = createEnterpriseBackendModule();
@@ -93,6 +124,7 @@ describe("Enterprise backend module aggregation", () => {
     expect(capture.accountCreatedHandlers).toHaveLength(1);
     expect(capture.usageLimitPolicy).toBeTypeOf("function");
     expect(capture.managedModelPolicy).toBeTypeOf("function");
+    expect(capture.voicePlatformPolicy).toBeTypeOf("function");
     expect(capture.organizationCreationGuard).toBeTypeOf("function");
     expect(capture.periodicTasks.map((task) => task.id).sort()).toEqual([
       "ee-billing-auto-top-up",

@@ -14,6 +14,7 @@ import { PostgresBillingCustomerRepository } from "./billingCustomerRepository.j
 import type { AutoTopUpRepository, AutoTopUpSettingsRow } from "./autoTopUpRepository.js";
 import { PostgresAutoTopUpRepository } from "./autoTopUpRepository.js";
 import { isAutoTopUpAvailable, isTopUpEligible, lookupKeyFor, upgradePlanIdFor } from "./planPricing.js";
+import { topUpPackLookupKey, type TopUpPackKind, type TopUpPackSales } from "./topUpPacks.js";
 import { handleBillingWebhookEvent } from "./billingWebhookHandler.js";
 import { StripeSignatureVerificationError, type StripeGateway } from "./stripeGateway.js";
 
@@ -51,8 +52,9 @@ const checkoutSubscriptionBodySchema = z.object({
   returnPath: returnPathSchema,
 });
 
+/** `pack: true` buys the conversation top-up pack; `"voice_minutes"` a voice-minute pack. */
 const checkoutPackBodySchema = z.object({
-  pack: z.literal(true),
+  pack: z.union([z.literal(true), z.literal("voice_minutes")]),
   returnPath: returnPathSchema,
 });
 
@@ -63,6 +65,7 @@ const portalBodySchema = z.object({
 });
 
 const autoTopUpBodySchema = z.object({
+  pack: z.enum(["conversations", "voice_minutes"]).default("conversations"),
   enabled: z.boolean(),
   maxPacksPerMonth: z.number().int().min(1).max(PLAN_CATALOG.autoTopUp.maxPacksPerMonthLimit),
 });
@@ -87,8 +90,8 @@ const buildReturnUrl = (appBaseUrl: string, returnPath: string, query: string): 
 interface BillingRouteOverrides {
   gateway?: StripeGateway;
   repository?: BillingCustomerRepository;
-  autoTopUpRepository?: AutoTopUpRepository;
-  usageService?: Pick<EnterpriseUsageLimitService, "getAccountUsage" | "assignProfile" | "addCredits">;
+  autoTopUpRepositories?: Partial<Record<TopUpPackKind, AutoTopUpRepository>>;
+  usageService?: Pick<EnterpriseUsageLimitService, "getAccountUsage" | "assignProfile" | "addCredits" | "addVoiceSeconds">;
 }
 
 /** The `autoTopUp` block on `GET /me`, also returned by `PUT /auto-top-up` so a caller sees the
@@ -144,9 +147,14 @@ const ensureCustomer = async (
   });
 };
 
+/**
+ * `sales` says which packs this stack sells (no voice-minute pack where it runs no voice call on
+ * Radioso's account), for the `/me` summary, auto top-up and checkout alike.
+ */
 export const createBillingRoutes = (
   dependencies: RouteDependencies,
   config: BillingConfig,
+  sales: Pick<TopUpPackSales, "sells">,
   overrides: BillingRouteOverrides = {},
 ): ExpressRouter => {
   const router = Router();
@@ -159,10 +167,22 @@ export const createBillingRoutes = (
 
   const repository =
     overrides.repository ?? new PostgresBillingCustomerRepository(createEeKysely(dependencies.connectorDb.pool));
-  const autoTopUpRepository =
-    overrides.autoTopUpRepository ?? new PostgresAutoTopUpRepository(createEeKysely(dependencies.connectorDb.pool));
+  const autoTopUpRepositories: Record<TopUpPackKind, AutoTopUpRepository> = {
+    conversations:
+      overrides.autoTopUpRepositories?.conversations ??
+      new PostgresAutoTopUpRepository(createEeKysely(dependencies.connectorDb.pool), "conversations"),
+    voice_minutes:
+      overrides.autoTopUpRepositories?.voice_minutes ??
+      new PostgresAutoTopUpRepository(createEeKysely(dependencies.connectorDb.pool), "voice_minutes"),
+  };
   const usageService = overrides.usageService ?? new EnterpriseUsageLimitService(dependencies.connectorDb);
   const gateway = overrides.gateway ?? null;
+
+  /** Auto top-up for a pack: this stack sells the pack, and the plan and subscription allow it. */
+  const autoTopUpAvailable = (
+    subscription: Omit<Parameters<typeof isAutoTopUpAvailable>[0], "pack">,
+    pack: TopUpPackKind,
+  ): boolean => sales.sells(subscription.planId, pack) && isAutoTopUpAvailable({ ...subscription, pack });
 
   const requireGateway = (): StripeGateway => {
     requireConfigured(config);
@@ -184,13 +204,14 @@ export const createBillingRoutes = (
       const planId = usage.profile?.key ?? PLAN_CATALOG.defaultPlanId;
       const plan = findPlan(planId) ?? findPlan(PLAN_CATALOG.defaultPlanId)!;
       const row = await repository.findByAccount(accountId);
-      const autoTopUp = await buildAutoTopUpSummary(autoTopUpRepository, {
+      const subscription = { planId, subscriptionStatus: row?.status ?? "none", hasSubscription: Boolean(row?.stripeSubscriptionId) };
+      const autoTopUp = await buildAutoTopUpSummary(autoTopUpRepositories.conversations, {
         accountId,
-        available: isAutoTopUpAvailable({
-          planId,
-          subscriptionStatus: row?.status ?? "none",
-          hasSubscription: Boolean(row?.stripeSubscriptionId),
-        }),
+        available: autoTopUpAvailable(subscription, "conversations"),
+      });
+      const voiceAutoTopUp = await buildAutoTopUpSummary(autoTopUpRepositories.voice_minutes, {
+        accountId,
+        available: autoTopUpAvailable(subscription, "voice_minutes"),
       });
 
       res.status(200).json({
@@ -207,6 +228,9 @@ export const createBillingRoutes = (
         // than inheriting the free plan's display fallback.
         topUpAvailable: isTopUpEligible(planId),
         autoTopUp,
+        // Voice minutes on Radioso's voice account: whether they are on sale to this plan here, and
+        // their own auto top-up. The balance itself is on the usage summary (`monthlyVoice.balanceSeconds`).
+        voiceMinutes: { available: sales.sells(planId, "voice_minutes"), autoTopUp: voiceAutoTopUp },
       });
     } catch (error) {
       next(error);
@@ -221,15 +245,17 @@ export const createBillingRoutes = (
       const usage = await usageService.getAccountUsage(accountId);
       const planId = usage.profile?.key ?? PLAN_CATALOG.defaultPlanId;
       const row = await repository.findByAccount(accountId);
-      const available = isAutoTopUpAvailable({
-        planId,
-        subscriptionStatus: row?.status ?? "none",
-        hasSubscription: Boolean(row?.stripeSubscriptionId),
-      });
-      if (!available) {
+      const available = autoTopUpAvailable(
+        { planId, subscriptionStatus: row?.status ?? "none", hasSubscription: Boolean(row?.stripeSubscriptionId) },
+        body.pack,
+      );
+      // Turning it off always goes through, so an account left with it on after its plan or the
+      // stack stopped selling the pack can still stop it.
+      if (body.enabled && !available) {
         throw new HttpError(409, "auto_top_up_unavailable", "Auto top-up is not available for this account.");
       }
 
+      const autoTopUpRepository = autoTopUpRepositories[body.pack];
       await autoTopUpRepository.upsertSettings({
         accountId,
         enabled: body.enabled,
@@ -244,7 +270,7 @@ export const createBillingRoutes = (
         workspaceId: null,
         eventType: "billing.auto_top_up_updated",
         eventStatus: "success",
-        metadata: { enabled: body.enabled, maxPacksPerMonth: body.maxPacksPerMonth },
+        metadata: { pack: body.pack, enabled: body.enabled, maxPacksPerMonth: body.maxPacksPerMonth },
       });
 
       const autoTopUp = await buildAutoTopUpSummary(autoTopUpRepository, { accountId, available });
@@ -262,19 +288,18 @@ export const createBillingRoutes = (
       const user = await dependencies.userRepository.findById(userId);
 
       if ("pack" in body) {
+        const pack: TopUpPackKind = body.pack === "voice_minutes" ? "voice_minutes" : "conversations";
         const usage = await usageService.getAccountUsage(accountId);
         const planId = usage.profile?.key ?? PLAN_CATALOG.defaultPlanId;
-        if (!isTopUpEligible(planId)) {
-          throw new HttpError(
-            409,
-            "top_up_unavailable",
-            "Prepaid top-up packs are only available on a paid plan.",
-          );
+        if (!sales.sells(planId, pack)) {
+          throw pack === "voice_minutes"
+            ? new HttpError(409, "voice_minutes_unavailable", "Voice minutes are not on sale for this account.")
+            : new HttpError(409, "top_up_unavailable", "Prepaid top-up packs are only available on a paid plan.");
         }
 
-        const priceRef = await activeGateway.findPriceByLookupKey(PLAN_CATALOG.topUp.stripeLookupKey);
+        const priceRef = await activeGateway.findPriceByLookupKey(topUpPackLookupKey(pack));
         if (!priceRef) {
-          throw new HttpError(503, "billing_not_configured", "The top-up price is not configured in Stripe.");
+          throw new HttpError(503, "billing_not_configured", "The pack's price is not configured in Stripe.");
         }
         const customer = await ensureCustomer(activeGateway, repository, {
           accountId,
@@ -285,7 +310,7 @@ export const createBillingRoutes = (
           customerId: customer.stripeCustomerId,
           clientReferenceId: accountId,
           lineItems: [{ price: priceRef.id, quantity: 1 }],
-          paymentMetadata: { accountId, kind: "topup" },
+          paymentMetadata: { accountId, kind: pack === "voice_minutes" ? "voice_minutes" : "topup" },
           successUrl: buildReturnUrl(appBaseUrl, body.returnPath, "success"),
           cancelUrl: buildReturnUrl(appBaseUrl, body.returnPath, "canceled"),
         });
@@ -378,7 +403,7 @@ export const createBillingRoutes = (
         repository,
         usage: usageService,
         gateway: activeGateway,
-        autoTopUps: autoTopUpRepository,
+        autoTopUps: autoTopUpRepositories,
         noticeMail: dependencies.noticeMail,
         accountAdministrators: dependencies.accountAdministrators,
         audit: dependencies.auditService,

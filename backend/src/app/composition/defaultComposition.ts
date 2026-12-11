@@ -81,6 +81,7 @@ import { createContactRoutineApplicationModule } from "./builtIn/contactRoutineM
 import { createWebhookSendApplicationModule } from "./builtIn/webhookSendModule.js";
 import { createConversationTransferNoticeApplicationModule } from "./builtIn/conversationTransferNoticeModule.js";
 import { createEmailChannelApplicationModule, type EmailChannelOptions } from "./emailChannel/index.js";
+import { voicePlatformOffer } from "./voiceChannel.js";
 import { createCustomerEmailApplicationModule } from "../../modules/customerEmail/composition.js";
 import { createSlackApplicationModule } from "../../modules/slack/composition.js";
 import { createOssOrganizationCreationApplicationModule } from "../../modules/auth/composition.js";
@@ -122,6 +123,7 @@ export interface ApplicationComposition {
   usageLimitPolicyRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["usageLimitPolicyRegistration"];
   documentCapacityReaderRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["documentCapacityReaderRegistration"];
   managedModelPolicyRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["managedModelPolicyRegistration"];
+  voicePlatformPolicyRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["voicePlatformPolicyRegistration"];
   organizationCreationGuardRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["organizationCreationGuardRegistration"];
   usageEventRecorderRegistration?: ReturnType<typeof createApplicationExtensionRegistry>["usageEventRecorderRegistration"];
   publicChatActionAdvertiserRegistrations: ReturnType<typeof createApplicationExtensionRegistry>["publicChatActionAdvertiserRegistrations"];
@@ -175,6 +177,7 @@ export const createDefaultApplicationComposition = (options: {
   const coordinator = new ApplicationModuleCoordinator({
     logger: options.logger,
     registry,
+    voicePlatform: voicePlatformOffer,
   });
   // Built-in OSS modules first; user-supplied modules can override their
   // registrations (e.g. a custom website-embed integration provider).
@@ -225,6 +228,7 @@ export const createDefaultApplicationComposition = (options: {
     usageLimitPolicyRegistration: registry.usageLimitPolicyRegistration,
     documentCapacityReaderRegistration: registry.documentCapacityReaderRegistration,
     managedModelPolicyRegistration: registry.managedModelPolicyRegistration,
+    voicePlatformPolicyRegistration: registry.voicePlatformPolicyRegistration,
     organizationCreationGuardRegistration: registry.organizationCreationGuardRegistration,
     usageEventRecorderRegistration: registry.usageEventRecorderRegistration,
     publicChatActionAdvertiserRegistrations: registry.publicChatActionAdvertiserRegistrations,

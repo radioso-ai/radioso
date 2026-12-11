@@ -113,6 +113,7 @@ jobs:
         run: node --env-file=./.env.evals --import tsx ./scripts/migrate.ts
 
       - name: Run email behaviour suite
+        id: suite
         working-directory: backend
         env:
           CASE_ID: ${{ github.event.inputs.case }}
@@ -126,7 +127,13 @@ jobs:
           fi
           # The results table goes to stderr and stays in the job log; application logs go to
           # stdout, which is debug-level outside production, so they go to the artifact instead.
-          node --env-file=./.env.evals --import tsx "${args[@]}" > "$results_dir/app.log"
+          # Exit code 75 is the runner's infrastructure verdict (the model provider is out of
+          # credit): the step records it and passes, and the "Infrastructure failure" step below
+          # fails the job under a name Failure Issues reads, so no agent is started for it.
+          code=0
+          node --env-file=./.env.evals --import tsx "${args[@]}" > "$results_dir/app.log" || code=$?
+          if [ "$code" -eq 75 ]; then echo "infrastructure=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          exit "$code"
 
       # The runner writes the results before it exits non-zero on a failed assert, so a red run
       # still uploads the evidence: the JSON results, the table, the outbound spool, and the log.
@@ -137,3 +144,10 @@ jobs:
           name: email-behaviour-results
           path: ${{ runner.temp }}/email-behaviour/
           if-no-files-found: warn
+
+      - name: "Infrastructure failure: model provider quota exhausted"
+        # Named for scripts/automation/failure-issues.mjs, which files this run without an agent.
+        if: ${{ !cancelled() && steps.suite.outputs.infrastructure == 'true' }}
+        run: |
+          echo "::error::The model provider reported its quota exhausted, so the run measured nothing about the product. Add credit and rerun."
+          exit 1

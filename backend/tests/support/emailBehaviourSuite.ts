@@ -1,4 +1,5 @@
 import type { EngagementMode } from "../../src/modules/emailChannel/public.js";
+import { describeErrorWithCause } from "../../src/shared/infra/llm/failureCause.js";
 import type {
   EmailAttentionKind,
   EmailBusinessOutcome,
@@ -260,7 +261,7 @@ export const runEmailBehaviourCase = async (testCase: EmailBehaviourCase, option
     }
     return result(failed ? "fail" : "pass", null, null);
   } catch (error) {
-    return result("error", error instanceof Error ? error.message : String(error), null);
+    return result("error", error instanceof Error ? describeErrorWithCause(error) : String(error), null);
   }
 };
 

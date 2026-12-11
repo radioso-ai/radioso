@@ -104,7 +104,7 @@ describe("the conversation-quality suite", () => {
 
 describe("runPartsKeepingFinished", () => {
   const part = (id: string) => async () => ({
-    reports: [{ caseId: id, name: id, status: "pass" as const }],
+    reports: [{ caseId: id, name: id, status: "pass" as const, reason: "ok", verdicts: [] }],
     outcomes: [{ caseId: id, name: id, status: "pass" as const }],
   });
 
@@ -119,7 +119,7 @@ describe("runPartsKeepingFinished", () => {
   it("keeps the cases a part finished before quota ran out, and returns the verdict", async () => {
     const quota = async () => {
       throw new EvalProviderQuotaExhaustedError().withPartial({
-        reports: [{ caseId: "b1", name: "b1", status: "fail" }],
+        reports: [{ caseId: "b1", name: "b1", status: "fail", reason: "no", verdicts: [] }],
         outcomes: [{ caseId: "b1", name: "b1", status: "fail" }],
       });
     };

@@ -268,7 +268,7 @@ const grantCheckoutPack = async (
   }
   const { reversal } = settled;
   const facts = reversal?.found
-    ? await auditReversal(deps, { event, pack, accountId, reference, chargeId: session.payment?.id ?? null, share, reversal })
+    ? { pack, ...(await auditReversal(deps, { event, pack, accountId, reference, chargeId: session.payment?.id ?? null, share, reversal })) }
     : undefined;
   return { outcome: granted ? outcome : "already_granted", accountId, facts };
 };

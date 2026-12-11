@@ -399,10 +399,12 @@ test("an operator sees the prepaid voice minutes left and this month's calls, an
 
   await page.goto(`/w/${workspaceKey}/usage`)
 
+  const callMinutes = page.locator('[data-slot="card"]', { has: page.getByText('Voice minutes', { exact: true }) })
+  await expect(callMinutes).toContainText('13')
+  await expect(callMinutes).toContainText("Call minutes this month, 2 on Radioso's voice account.")
   const voiceMinutes = page.getByTestId('voice-minutes-card')
   await expect(voiceMinutes).toContainText('24')
   await expect(voiceMinutes).toContainText('minutes left')
-  await expect(voiceMinutes).toContainText("13 call minutes this month, 2 on Radioso's account.")
   await expect(voiceMinutes).toContainText('250 minutes for €50')
   await expect(page.getByTestId('plan-card').getByText(/Voice/)).toHaveCount(0)
 
@@ -441,6 +443,34 @@ test('voice auto top-up switches on by itself, leaving conversation auto top-up 
     })
   await expect(voiceMinutes.getByRole('switch', { name: 'Voice auto top-up' })).toBeChecked()
   await expect(page.getByTestId('plan-card').getByRole('switch', { name: 'Auto top-up', exact: true })).not.toBeChecked()
+})
+
+test("a stack that sells no voice minutes shows this month's call minutes on the workspace's own key, and nothing to buy or top up", async ({ page }) => {
+  const catalog = basePlanCatalog()
+  await seedDashboardStorage(page)
+  await installDashboardApiMocks(page, {
+    accountUsageSummary: {
+      ...baseAccountUsageSummary(),
+      // 12 minutes 34 seconds of calls, all on the workspace's own voice key.
+      monthlyVoice: { periodStart: '2026-04-01', resetAt: '2026-05-01T00:00:00.000Z', seconds: 754, platformSeconds: 0, balanceSeconds: 0 },
+    },
+    billingSummary: {
+      ...baseBillingSummary(),
+      voiceMinutes: { available: false, autoTopUp: { ...baseBillingSummary().voiceMinutes.autoTopUp, available: false } },
+    },
+    // The pack left out, the way a stack that sells none publishes its catalog.
+    planCatalog: { ...catalog, voiceMinutes: undefined, plans: catalog.plans.map((plan) => ({ ...plan, voiceMinutes: false })) },
+  })
+
+  await page.goto(`/w/${workspaceKey}/usage`)
+
+  const callMinutes = page.locator('[data-slot="card"]', { has: page.getByText('Voice minutes', { exact: true }) })
+  await expect(callMinutes).toContainText('13')
+  await expect(callMinutes).toContainText('Call minutes this month.')
+  await expect(page.getByTestId('plan-card')).toBeVisible()
+  await expect(page.getByTestId('voice-minutes-card')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Buy voice minutes' })).toHaveCount(0)
+  await expect(page.getByRole('switch', { name: 'Voice auto top-up' })).toHaveCount(0)
 })
 
 test('the free plan shows no voice minutes card before any call or purchase', async ({ page }) => {

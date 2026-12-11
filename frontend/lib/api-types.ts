@@ -880,8 +880,9 @@ export interface EnterpriseBillingSummary {
    *  the frontend never re-derives this from plan id, since it has no catalog of its own to check it against. */
   topUpAvailable: boolean
   autoTopUp: EnterpriseAutoTopUpSummary
-  /** Voice minutes on Radioso's voice account: whether the plan sells them (paid plans), and their
-   *  own auto top-up. Server-computed, like `topUpAvailable`. */
+  /** Voice minutes on Radioso's voice account: whether they are on sale to the account (paid plans,
+   *  on a stack that runs calls on Radioso's voice account), and their own auto top-up.
+   *  Server-computed, like `topUpAvailable`. */
   voiceMinutes: { available: boolean; autoTopUp: EnterpriseAutoTopUpSummary }
 }
 
@@ -960,5 +961,6 @@ export interface PlanCatalogResponse {
   defaultPlanId: string
   selfServeCeilingPlanId: string
   topUp: PlanCatalogTopUp
-  voiceMinutes: { packMinutes: number; packPriceCents: number; stripeLookupKey: string }
+  /** The voice-minute pack; absent where the stack sells none, as it runs no voice call on Radioso's voice account. */
+  voiceMinutes?: { packMinutes: number; packPriceCents: number; stripeLookupKey: string }
 }

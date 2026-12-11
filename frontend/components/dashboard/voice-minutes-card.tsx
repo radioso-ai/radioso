@@ -10,24 +10,23 @@ import { Switch } from '@/components/ui/switch'
 import {
   enterpriseBillingApi,
   plansApi,
-  type AccountUsageSummary,
   type EnterpriseBillingSummary,
   type PlanCatalogResponse,
 } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/api-error'
-import { formatPlanPriceCents, formatResetDate, voiceBalanceMinutes, voiceMinutesUsed } from '@/lib/plan-card-usage'
+import { formatPlanPriceCents, formatResetDate, voiceBalanceMinutes } from '@/lib/plan-card-usage'
 
-type MonthlyVoice = NonNullable<AccountUsageSummary['monthlyVoice']>
 type VoiceMinutes = EnterpriseBillingSummary['voiceMinutes']
 
 const numberFormatter = new Intl.NumberFormat()
 
 /**
- * Prepaid voice minutes for calls on Radioso's voice account: the balance, the month's call
- * minutes, a pack to buy, and voice auto top-up. Shown while the plan sells voice minutes, the
- * balance holds some, or calls ran this month.
+ * Prepaid voice minutes for calls on Radioso's voice account: the balance, a pack to buy, and voice
+ * auto top-up. Shown while voice minutes are on sale to the account (the server says, and the plan
+ * catalog prices the pack) or the balance holds some; the month's call minutes are the Usage page's
+ * own row.
  */
-export function VoiceMinutesCard({ monthlyVoice }: { monthlyVoice: MonthlyVoice }) {
+export function VoiceMinutesCard({ balanceSeconds }: { balanceSeconds: number }) {
   const pathname = usePathname()
   const [voice, setVoice] = useState<VoiceMinutes | null>(null)
   const [plans, setPlans] = useState<PlanCatalogResponse | null>(null)
@@ -53,9 +52,9 @@ export function VoiceMinutesCard({ monthlyVoice }: { monthlyVoice: MonthlyVoice 
     }
   }, [])
 
-  const used = voiceMinutesUsed(monthlyVoice)
-  const sells = voice?.available === true && plans !== null
-  if (!sells && monthlyVoice.balanceSeconds === 0 && !used) {
+  const pack = plans?.voiceMinutes ?? null
+  const sells = voice?.available === true && pack !== null
+  if (!sells && balanceSeconds === 0) {
     return null
   }
 
@@ -93,34 +92,29 @@ export function VoiceMinutesCard({ monthlyVoice }: { monthlyVoice: MonthlyVoice 
   return (
     <Card data-testid="voice-minutes-card">
       <CardHeader>
-        <CardTitle>Voice minutes</CardTitle>
+        <CardTitle>Prepaid voice minutes</CardTitle>
         <CardDescription>Prepaid for calls on Radioso&apos;s voice account.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <div className="text-3xl font-semibold tracking-normal text-foreground">
-            {numberFormatter.format(voiceBalanceMinutes(monthlyVoice.balanceSeconds))}
+            {numberFormatter.format(voiceBalanceMinutes(balanceSeconds))}
           </div>
           <div className="text-sm text-muted-foreground">minutes left</div>
         </div>
-        {used ? (
-          <p className="text-sm text-muted-foreground">
-            {numberFormatter.format(used.minutes)} call minutes this month, {numberFormatter.format(used.platformMinutes)} on Radioso&apos;s account.
-          </p>
-        ) : null}
-        {sells && plans ? (
+        {sells && pack && plans ? (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={() => void buy()} disabled={buying}>
               Buy voice minutes
             </Button>
             <span className="text-sm text-muted-foreground">
-              {numberFormatter.format(plans.voiceMinutes.packMinutes)} minutes for{' '}
-              {formatPlanPriceCents(plans.voiceMinutes.packPriceCents, plans.currency)}
+              {numberFormatter.format(pack.packMinutes)} minutes for{' '}
+              {formatPlanPriceCents(pack.packPriceCents, plans.currency)}
             </span>
           </div>
         ) : null}
-        {sells && plans && voice?.autoTopUp.available ? (
+        {sells && pack && voice?.autoTopUp.available ? (
           <div className="space-y-2 border-t pt-4">
             <div className="flex items-center gap-2">
               <Switch
@@ -132,7 +126,7 @@ export function VoiceMinutesCard({ monthlyVoice }: { monthlyVoice: MonthlyVoice 
               <span className="text-sm font-medium">Voice auto top-up</span>
             </div>
             <p className="text-sm text-muted-foreground">
-              Buy {numberFormatter.format(plans.voiceMinutes.packMinutes)} minutes when the balance runs low, up to{' '}
+              Buy {numberFormatter.format(pack.packMinutes)} minutes when the balance runs low, up to{' '}
               <Select
                 value={String(voice.autoTopUp.maxPacksPerMonth)}
                 onValueChange={(value) => void updateAutoTopUp({ maxPacksPerMonth: Number(value) })}

@@ -56,6 +56,9 @@
     "typescript": "^5.9.2",
     "vitest": "^4.1.12"
   },
+  "overrides": {
+    "rimraf": "^6.1.4"
+  },
   "peerDependencies": {
     "n8n-workflow": "*"
   }

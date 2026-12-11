@@ -1,7 +1,7 @@
 ---
 title: "Billing setup"
 description: "Connect Stripe to Radioso Enterprise: sync the plan catalog into Stripe products, prices, customer portal, tax defaults, and webhook, then set the environment variables that turn billing on."
-last_updated: 2026-10-18
+last_updated: 2026-12-11
 ---
 
 # Billing setup
@@ -24,7 +24,7 @@ A self-hosted install that never sets `STRIPE_SECRET_KEY` runs with billing off 
 
 ## Sync the catalog into Stripe
 
-`@radioso/plan-catalog` (`ee/packages/plan-catalog/src/plans.json`) holds every number Radioso sells: plan prices, the conversation top-up, and the managed service. The `stripe:sync` command reads it and makes the Stripe account behind `STRIPE_SECRET_KEY` match it. It creates or corrects the products, the lookup-keyed prices, the account's tax defaults, the customer portal configuration, and, when you pass a URL, the webhook endpoint. Run it as often as you like: once the account matches, it plans nothing.
+`@radioso/plan-catalog` (`ee/packages/plan-catalog/src/plans.json`) holds every number Radioso sells: plan prices, the conversation top-up, the voice-minute pack, and the managed service. The `stripe:sync` command reads it and makes the Stripe account behind `STRIPE_SECRET_KEY` match it. It creates or corrects the products, the lookup-keyed prices, the account's tax defaults, the customer portal configuration, and, when you pass a URL, the webhook endpoint. Run it as often as you like: once the account matches, it plans nothing.
 
 Start with a dry run. It prints the mode, the account, and every change it would make, and changes nothing:
 
@@ -110,6 +110,7 @@ Radioso looks up every Stripe price by its **lookup key**, never by price ID. Th
 | `radioso_plan_satellite` | Radioso Satellite | `plan = satellite` |
 | `radioso_plan_planet` | Radioso Planet | `plan = planet` |
 | `radioso_topup` | Radioso conversation top-up (300 conversations) | none |
+| `radioso_voice_minutes` | Radioso voice minutes (250 minutes) | none |
 | `radioso_managed_service` | Radioso managed service | none |
 
 The sync owns the products at these ids: it creates them where they're missing and keeps their name, tax code, and plan metadata matching the catalog. On an account where one of the lookup keys below already sits on a different, hand-created product, the dry run lists that key moving to the sync's product, naming the price it replaces — review that line before you `--apply`.
@@ -121,13 +122,14 @@ The sync owns the products at these ids: it creates them where they're missing a
 | `planet_month` | `radioso_plan_planet` | Monthly |
 | `planet_year` | `radioso_plan_planet` | Annual |
 | `topup_300` | `radioso_topup` | One-time |
+| `voice_minutes_250` | `radioso_voice_minutes` | One-time |
 | `managed_month` | `radioso_managed_service` | Monthly |
 
 The amount behind each key comes from the catalog, in EUR and excluding VAT, so what a customer pays lines up with what Radioso grants.
 
 ## Product metadata
 
-Radioso resolves a Stripe price back to a plan through the price's **product**, not the price itself — every price on a product, current or grandfathered, maps to the same plan. The sync sets `plan = satellite` on `radioso_plan_satellite` and `plan = planet` on `radioso_plan_planet`, and puts the value back if it drifts. The top-up and managed-service products carry no `plan` key, because buying them changes no plan. The free plan has no Stripe product, since nothing is purchased to get it.
+Radioso resolves a Stripe price back to a plan through the price's **product**, not the price itself — every price on a product, current or grandfathered, maps to the same plan. The sync sets `plan = satellite` on `radioso_plan_satellite` and `plan = planet` on `radioso_plan_planet`, and puts the value back if it drifts. The top-up, voice-minute, and managed-service products carry no `plan` key, because buying them changes no plan. The free plan has no Stripe product, since nothing is purchased to get it.
 
 The sync manages only the `plan` key (or your `STRIPE_PLAN_METADATA_KEY`); any other metadata you add to these products stays as you set it.
 
@@ -178,17 +180,17 @@ If you run more than one region (for example a separate EU stack) on one Stripe 
 
 ## Top-up packs
 
-A top-up pack adds its conversations once the money is in. A card payment settles at checkout, so `checkout.session.completed` grants the pack straight away. A delayed method such as SEPA Direct Debit completes checkout with the payment still processing: Radioso grants nothing yet, and grants the pack when `checkout.session.async_payment_succeeded` arrives, anywhere from a few days to two weeks later. If the debit fails instead, `checkout.session.async_payment_failed` arrives and the account never gets the pack.
+A prepaid pack, either a conversation top-up or a voice-minute pack, adds what it buys once the money is in. A card payment settles at checkout, so `checkout.session.completed` grants the pack straight away. A delayed method such as SEPA Direct Debit completes checkout with the payment still processing: Radioso grants nothing yet, and grants the pack when `checkout.session.async_payment_succeeded` arrives, anywhere from a few days to two weeks later. If the debit fails instead, `checkout.session.async_payment_failed` arrives and the account never gets the pack.
 
-Pack checkouts don't take promotion codes; subscription checkouts do. A pack checkout that completes with nothing to pay is never granted, and the webhook logs it as a `free_pack_refused` warning.
+Radioso tells the two packs apart by the `kind` each checkout carries in its metadata (`topup` or `voice_minutes`), never by the price's lookup key, so a price change can't hide a pack. Pack checkouts don't take promotion codes; subscription checkouts do. A pack checkout that completes with nothing to pay is never granted, and the webhook logs it as a `free_pack_refused` warning.
 
-Refunding a pack's payment in Stripe, or a customer disputing it, takes back the part of the pack that's still unspent. A full refund takes back everything left of that pack. A partial refund takes back the same share of the pack as the share of the price refunded, so refunding half of a 300-conversation pack takes back up to 150 conversations. Packs are spent oldest first, so a newer pack keeps its conversations until the older ones run out. Conversations already spent stay spent, and Radioso never takes the balance below zero. The same rules cover a pack bought through auto top-up.
+Refunding a pack's payment in Stripe, or a customer disputing it, takes back the part of the pack that's still unspent. A full refund takes back everything left of that pack. A partial refund takes back the same share of the pack as the share of the price refunded, so refunding half of a 300-conversation pack takes back up to 150 conversations. Packs are spent oldest first, so a newer pack keeps its conversations until the older ones run out. Conversations already spent stay spent, and Radioso never takes the balance below zero. A voice-minute pack follows the same rules on the prepaid voice balance, in seconds; a reversal that leaves less than a minute marks the balance run out, the same as a call that spends it. The same rules cover a pack bought through auto top-up.
 
-A dispute counts once Stripe withdraws its funds (`charge.dispute.funds_withdrawn`), and its amount adds to anything already refunded. An inquiry withdraws no funds, so it takes nothing back, and neither does a dispute you've already won. A pack dispute also turns auto top-up off for the account, so the next sweep doesn't charge the card that disputed: the settings read `disabledReason: "payment_disputed"`, and the change is audited as `billing.auto_top_up_disabled`.
+A dispute counts once Stripe withdraws its funds (`charge.dispute.funds_withdrawn`), and its amount adds to anything already refunded. An inquiry withdraws no funds, so it takes nothing back, and neither does a dispute you've already won. A dispute on either pack also turns off every auto top-up the account has on, conversations and voice minutes alike, because each one charges the card that disputed. Each pack's settings read `disabledReason: "payment_disputed"`, and each change is audited as `billing.auto_top_up_disabled` with its `pack`.
 
 Stripe can deliver a refund before the event that grants its pack. The refund then finds no pack to reverse, and the grant reverses it instead: it reads how much of the payment has come back so far and takes back that share as it adds the pack.
 
-Each reversal is written to the audit log as `billing.pack_reversed` with the conversations it took back (`reversedConversations`) and the conversations its refund or dispute paid for that were already spent (`unrecoverableConversations`). Both counts belong to that one refund or dispute, so adding up a pack's entries gives its totals. The event's status is `failure` whenever `unrecoverableConversations` is above zero, so you can find the accounts to follow up with.
+Each reversal is written to the audit log as `billing.pack_reversed`, naming its `pack`, with what it took back and what its refund or dispute paid for that was already spent: `reversedConversations` and `unrecoverableConversations` for a conversation pack, `reversedVoiceSeconds` and `unrecoverableVoiceSeconds` for a voice-minute pack. Both counts belong to that one refund or dispute, so adding up a pack's entries gives its totals. The event's status is `failure` whenever the unrecoverable count is above zero, so you can find the accounts to follow up with.
 
 Two more audit events, both with status `failure`, flag money Radioso couldn't match to a pack. `billing.pack_grant_unmatched` is a paid one-off checkout that names no pack or no account, so nothing was granted. `billing.pack_reversal_unmatched` is a refund or dispute on such a payment, or on a pack Radioso holds no grant for yet; its `reason` is `no_account`, `unrecognised_checkout`, or `no_grant`. A `no_grant` entry followed by a `billing.pack_reversed` entry for the same `chargeId` is a refund that arrived early and was settled at grant time.
 
@@ -204,7 +206,7 @@ Turn on Stripe's own payment receipt emails too (Dashboard → Settings → Cust
 
 ## Billing notices
 
-Radioso emails an account's active owners and admins on four events: a plan change (from checkout or a subscription update), a subscription ending (back to the catalog's default plan), a failed subscription payment, and a failed auto top-up charge. Owners and admins only, by design — never the Stripe customer's billing email, which can outlive its owner's membership on the account. Each notice carries a link back to the account's usage page and goes out once the triggering webhook event has committed, as a best-effort send that never blocks or fails the webhook response.
+Radioso emails an account's active owners and admins on five events: a plan change (from checkout or a subscription update), a subscription ending (back to the catalog's default plan), a failed subscription payment, a failed auto top-up charge, and a prepaid voice balance running out. Owners and admins only, by design — never the Stripe customer's billing email, which can outlive its owner's membership on the account. Each notice carries a link back to the account's usage page and is a best-effort send. The first four go out once the triggering webhook event has committed, and never block or fail the webhook response; the billing sweep sends the last, once per run-out.
 
 Stripe's own receipt and payment-failure emails, configured in the customer-emails setting above, cover the payment side; Radioso's notices cover what changed on the account.
 

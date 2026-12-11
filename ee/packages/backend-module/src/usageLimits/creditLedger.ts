@@ -2,6 +2,7 @@ import { sql } from "kysely";
 
 import type { EeDb } from "../db/eeSchema.js";
 import { TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
+import { newlyReturned, unspentOfGrant } from "./grantReversal.js";
 
 /** How long a prepaid credit grant stays spendable after it is created. */
 const CREDIT_GRANT_LIFETIME_MONTHS = 12;
@@ -73,28 +74,6 @@ export type CreditGrantReversal =
   | { found: false }
   | { found: true; reversedConversations: number; unrecoverableConversations: number };
 
-interface GrantNet {
-  reference: string;
-  netTenths: number;
-}
-
-/**
- * What is left of one grant under oldest-first spending: the balance belongs to the newest grants
- * first, so walking from newest to oldest hands each grant its share of what remains. A negative
- * balance (grace debt) leaves nothing in any grant.
- */
-const unspentTenthsOf = (reference: string, balanceTenths: number, newestFirst: readonly GrantNet[]): number => {
-  let remaining = Math.max(0, balanceTenths);
-  for (const grant of newestFirst) {
-    const held = Math.min(remaining, grant.netTenths);
-    if (grant.reference === reference) {
-      return held;
-    }
-    remaining -= held;
-  }
-  return 0;
-};
-
 /**
  * Takes back the unspent part of one grant after its payment was refunded or disputed. `share` is
  * absolute, and the grant remembers how much of itself it has already accounted for as returned
@@ -130,13 +109,11 @@ export const reverseCreditGrant = async (
     .execute();
   const newestFirst = validGrants.map((row) => ({
     reference: row.reference,
-    netTenths: row.conversations * TENTHS_PER_CONVERSATION - row.reversed_tenths,
+    held: row.conversations * TENTHS_PER_CONVERSATION - row.reversed_tenths,
   }));
 
-  const share = Math.min(1, Math.max(0, input.share));
-  const returnedTenths = Math.round(grant.conversations * TENTHS_PER_CONVERSATION * share);
-  const newlyReturnedTenths = Math.max(0, returnedTenths - grant.refunded_tenths);
-  const reversedTenths = Math.min(newlyReturnedTenths, unspentTenthsOf(reference, balanceTenths, newestFirst));
+  const newlyReturnedTenths = newlyReturned(grant.conversations * TENTHS_PER_CONVERSATION, input.share, grant.refunded_tenths);
+  const reversedTenths = Math.min(newlyReturnedTenths, unspentOfGrant(reference, balanceTenths, newestFirst));
 
   if (newlyReturnedTenths > 0) {
     await trx

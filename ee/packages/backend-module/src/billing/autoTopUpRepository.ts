@@ -3,15 +3,17 @@ import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 
 import type { EeDb } from "../db/eeSchema.js";
+import type { TopUpPackKind } from "./topUpPacks.js";
 
 /** Why the webhook turned auto top-up off: a declined charge, or a disputed pack payment (the
  *  next pack would charge the same card). */
 export type AutoTopUpDisabledReason = "payment_failed" | "payment_disputed";
 
 /**
- * The account-level opt-in: whether auto top-up is on, and the monthly pack cap the account
- * chose (1..catalog limit). `disabledReason`/`disabledAt` are set only by the webhook, when a
- * charge fails or a pack payment is disputed -- never by an operator turning it off themselves.
+ * The account-level opt-in for one pack: whether auto top-up is on, and the monthly pack cap the
+ * account chose (1..catalog limit). `disabledReason`/`disabledAt` are set only by the webhook, when a
+ * charge fails or a payment for that pack is disputed -- never by an operator turning it off
+ * themselves.
  */
 export interface AutoTopUpSettingsRow {
   accountId: string;
@@ -172,18 +174,19 @@ const mapAutoTopUpRow = (row: {
   updatedAt: row.updated_at,
 });
 
+/** Auto top-up for one pack: every read and write here is scoped to `pack`. */
 export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
-  private readonly db: EeDb;
-
-  constructor(db: EeDb) {
-    this.db = db;
-  }
+  constructor(
+    private readonly db: EeDb,
+    private readonly pack: TopUpPackKind,
+  ) {}
 
   async getSettings(accountId: string): Promise<AutoTopUpSettingsRow | null> {
     const row = await this.db
       .selectFrom("ee_billing_auto_top_up_settings")
       .selectAll()
       .where("account_id", "=", accountId)
+      .where("pack", "=", this.pack)
       .executeTakeFirst();
     return row ? mapSettingsRow(row) : null;
   }
@@ -196,6 +199,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
       .insertInto("ee_billing_auto_top_up_settings")
       .values({
         account_id: patch.accountId,
+        pack: this.pack,
         enabled: patch.enabled ?? false,
         // A bare insert always names a cap -- the route resolves one from the catalog default
         // before calling this -- so there is no catalog dependency here.
@@ -205,7 +209,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
         updated_by_user_id: patch.updatedByUserId ?? null,
       })
       .onConflict((oc) =>
-        oc.column("account_id").doUpdateSet({
+        oc.columns(["account_id", "pack"]).doUpdateSet({
           ...(hasOwn("enabled") ? { enabled: (eb) => eb.ref("excluded.enabled") } : {}),
           ...(hasOwn("maxPacksPerMonth")
             ? { max_packs_per_month: (eb) => eb.ref("excluded.max_packs_per_month") }
@@ -231,6 +235,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
     let query = this.db
       .selectFrom("ee_billing_auto_top_up_settings")
       .select("account_id")
+      .where("pack", "=", this.pack)
       .where("enabled", "=", true)
       .orderBy("account_id", "asc")
       .limit(input.limit);
@@ -246,6 +251,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
       .selectFrom("ee_billing_auto_top_ups")
       .select(sql<string>`count(*)`.as("count"))
       .where("account_id", "=", accountId)
+      .where("pack", "=", this.pack)
       .where("period_start", "=", sql<string>`${periodStart}::date`)
       .where("status", "in", ["pending", "paid"])
       .executeTakeFirst();
@@ -257,6 +263,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
       .selectFrom("ee_billing_auto_top_ups")
       .select(sql<string>`count(*)`.as("count"))
       .where("account_id", "=", accountId)
+      .where("pack", "=", this.pack)
       .where("status", "=", "paid")
       .executeTakeFirst();
     return Number(row?.count ?? 0);
@@ -289,6 +296,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
         .values({
           id,
           account_id: input.accountId,
+          pack: this.pack,
           period_start: sql<string>`${input.periodStart}::date`,
           status: "pending",
         })
@@ -324,7 +332,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
           false
         ) AS has_recent_failure
       FROM ee_billing_auto_top_ups
-      WHERE account_id = ${input.accountId}
+      WHERE account_id = ${input.accountId} AND pack = ${this.pack}
     `.execute(trx);
     const row = result.rows[0];
     if (!row) {
@@ -343,6 +351,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
       .selectFrom("ee_billing_auto_top_ups")
       .selectAll()
       .where("id", "=", id)
+      .where("pack", "=", this.pack)
       .executeTakeFirst();
     return row ? mapAutoTopUpRow(row) : null;
   }
@@ -352,6 +361,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
       .updateTable("ee_billing_auto_top_ups")
       .set({ stripe_invoice_id: input.stripeInvoiceId, updated_at: sql<Date>`now()` })
       .where("id", "=", input.id)
+      .where("pack", "=", this.pack)
       .execute();
   }
 
@@ -360,6 +370,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
       .updateTable("ee_billing_auto_top_ups")
       .set({ status: "failed", failure_code: input.failureCode, updated_at: sql<Date>`now()` })
       .where("id", "=", input.id)
+      .where("pack", "=", this.pack)
       .where("status", "=", "pending")
       .returning("id")
       .executeTakeFirst();
@@ -371,6 +382,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
       .updateTable("ee_billing_auto_top_ups")
       .set({ status: "paid", updated_at: sql<Date>`now()` })
       .where("id", "=", id)
+      .where("pack", "=", this.pack)
       .where("status", "in", ["pending", "failed"])
       .execute();
   }
@@ -388,6 +400,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
           select id
           from ee_billing_auto_top_ups
           where status = 'pending'
+            and pack = ${this.pack}
             and updated_at < now() - (${input.leaseMs} * interval '1 millisecond')
             and created_at > now() - (${input.maxAgeMs} * interval '1 millisecond')
           order by updated_at asc
@@ -411,6 +424,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
     const rows = await this.db
       .selectFrom("ee_billing_auto_top_ups")
       .select(["id", "account_id", "stripe_invoice_id"])
+      .where("pack", "=", this.pack)
       .where("status", "=", "pending")
       .where("created_at", "<=", sql<Date>`now() - (${input.maxAgeMs} * interval '1 millisecond')`)
       .orderBy("created_at", "asc")
@@ -433,6 +447,7 @@ export class PostgresAutoTopUpRepository implements AutoTopUpRepository {
         updated_at: sql<Date>`now()`,
       })
       .where("account_id", "=", input.accountId)
+      .where("pack", "=", this.pack)
       .execute();
   }
 }

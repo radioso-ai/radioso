@@ -80,6 +80,26 @@ interface EeUsageLimitVoiceSecondsTable {
   updated_at: Generated<Date>;
 }
 
+interface EeUsageLimitVoiceBalancesTable {
+  account_id: string;
+  balance_seconds: Generated<number>;
+  ran_out_at: Date | null;
+  ran_out_notified_at: Date | null;
+  updated_at: Generated<Date>;
+}
+
+interface EeUsageLimitVoiceGrantsTable {
+  account_id: string;
+  reference: string;
+  seconds: number;
+  source: "purchase" | "auto_top_up" | "staff" | "refund";
+  /** Seconds of the grant its payment has had back through refunds and disputes, as accounted so far. */
+  refunded_seconds: Generated<number>;
+  /** Seconds of the grant actually taken back: the refunded part that was still unspent. */
+  reversed_seconds: Generated<number>;
+  created_at: Generated<Date>;
+}
+
 interface EeUsageLimitCreditsTable {
   account_id: string;
   balance_tenths: Generated<number>;
@@ -186,6 +206,7 @@ interface EeBillingProcessedEventsTable {
 
 interface EeBillingAutoTopUpSettingsTable {
   account_id: string;
+  pack: "conversations" | "voice_minutes";
   enabled: Generated<boolean>;
   max_packs_per_month: number;
   disabled_reason: "payment_failed" | "payment_disputed" | null;
@@ -197,6 +218,7 @@ interface EeBillingAutoTopUpSettingsTable {
 interface EeBillingAutoTopUpsTable {
   id: string;
   account_id: string;
+  pack: "conversations" | "voice_minutes";
   period_start: string;
   status: "pending" | "paid" | "failed";
   stripe_invoice_id: string | null;
@@ -301,6 +323,8 @@ export interface EeDatabase {
   ee_usage_limit_unit_counters: EeUsageLimitUnitCountersTable;
   ee_usage_limit_unit_kind_counters: EeUsageLimitUnitKindCountersTable;
   ee_usage_limit_voice_seconds: EeUsageLimitVoiceSecondsTable;
+  ee_usage_limit_voice_balances: EeUsageLimitVoiceBalancesTable;
+  ee_usage_limit_voice_grants: EeUsageLimitVoiceGrantsTable;
   ee_usage_limit_credits: EeUsageLimitCreditsTable;
   ee_usage_limit_credit_grants: EeUsageLimitCreditGrantsTable;
   ee_usage_limit_alerts: EeUsageLimitAlertsTable;

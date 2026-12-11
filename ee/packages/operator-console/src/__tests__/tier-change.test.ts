@@ -20,7 +20,7 @@ const tier = (overrides: Partial<Parameters<typeof overLimitResources>[1]> = {})
   ...overrides,
 });
 
-const conversationMeter = { periodStart: "2026-06-01", resetAt: "2026-07-01T00:00:00.000Z", credits: 0, byKind: { conversation: 0, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0, voice_minute: 0 } };
+const conversationMeter = { periodStart: "2026-06-01", resetAt: "2026-07-01T00:00:00.000Z", credits: 0, byKind: { conversation: 0, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 } };
 
 describe("overLimitResources", () => {
   it("warns on the answer cap when a conversation-metered account moves to an answer-metered tier", () => {

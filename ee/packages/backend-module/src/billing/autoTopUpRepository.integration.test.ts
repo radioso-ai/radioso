@@ -132,9 +132,94 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
     ]);
   });
 
+  it("upgrades tables from before packs: every existing row buys conversations, and a voice row fits beside it", async () => {
+    const legacy = `ee_auto_top_up_legacy_${randomUUID().replace(/-/g, "")}`;
+    const legacyPool = new pg.Pool({ connectionString: integrationDatabaseUrl!, options: `-c search_path=${legacy}` });
+    const legacyDatabase = new PgDatabase(legacyPool);
+    try {
+      await legacyDatabase.query(`CREATE SCHEMA "${legacy}"`);
+      await legacyDatabase.query(`CREATE TABLE accounts (id UUID PRIMARY KEY)`);
+      await legacyDatabase.query(`
+        CREATE TABLE ee_billing_auto_top_up_settings (
+          account_id UUID PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+          enabled BOOLEAN NOT NULL DEFAULT false,
+          max_packs_per_month INTEGER NOT NULL,
+          disabled_reason TEXT,
+          disabled_at TIMESTAMPTZ,
+          updated_by_user_id UUID,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await legacyDatabase.query(`
+        CREATE TABLE ee_billing_auto_top_ups (
+          id UUID PRIMARY KEY,
+          account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          period_start DATE NOT NULL,
+          status TEXT NOT NULL,
+          stripe_invoice_id TEXT,
+          failure_code TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      const accountId = randomUUID();
+      await legacyDatabase.query(`INSERT INTO accounts (id) VALUES ($1)`, [accountId]);
+      await legacyDatabase.query(`INSERT INTO ee_billing_auto_top_up_settings (account_id, enabled, max_packs_per_month) VALUES ($1, true, 2)`, [accountId]);
+      await legacyDatabase.query(`INSERT INTO ee_billing_auto_top_ups (id, account_id, period_start, status) VALUES ($1, $2, $3::date, 'pending')`, [randomUUID(), accountId, periodStart]);
+
+      await billingMigrator.migrate(legacyDatabase);
+      await billingMigrator.migrate(legacyDatabase);
+
+      const conversations = new PostgresAutoTopUpRepository(createEeKysely(legacyPool), "conversations");
+      const voice = new PostgresAutoTopUpRepository(createEeKysely(legacyPool), "voice_minutes");
+      expect(await conversations.getSettings(accountId)).toMatchObject({ enabled: true, maxPacksPerMonth: 2 });
+      expect(await conversations.countForPeriod(accountId, periodStart)).toBe(1);
+      await voice.upsertSettings({ accountId, enabled: true, maxPacksPerMonth: 1 });
+      expect(await voice.getSettings(accountId)).toMatchObject({ enabled: true, maxPacksPerMonth: 1 });
+      await expect(claimPending(voice, { accountId, periodStart, maxPacksPerMonth: 1, cooldownMs: 0 })).resolves.not.toBeNull();
+    } finally {
+      await legacyPool.end();
+      const admin = new pg.Pool({ connectionString: integrationDatabaseUrl! });
+      await admin.query(`DROP SCHEMA IF EXISTS "${legacy}" CASCADE`).finally(() => admin.end());
+    }
+  });
+
+  it("keeps each pack's settings, in-flight claim, monthly cap, and re-drive apart", async () => {
+    const accountId = await seedAccount();
+    const conversations = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
+    const voice = new PostgresAutoTopUpRepository(createEeKysely(pool), "voice_minutes");
+    await conversations.upsertSettings({ accountId, enabled: true, maxPacksPerMonth: 1 });
+    await voice.upsertSettings({ accountId, enabled: false, maxPacksPerMonth: 3 });
+
+    expect(await conversations.getSettings(accountId)).toMatchObject({ enabled: true, maxPacksPerMonth: 1 });
+    expect(await voice.getSettings(accountId)).toMatchObject({ enabled: false, maxPacksPerMonth: 3 });
+    expect(await conversations.listEnabledAccountIds({ after: null, limit: 10 })).toEqual([accountId]);
+    expect(await voice.listEnabledAccountIds({ after: null, limit: 10 })).toEqual([]);
+
+    const conversationClaim = await claimPending(conversations, { accountId, periodStart, maxPacksPerMonth: 1, cooldownMs: 0 });
+    const voiceClaim = await claimPending(voice, { accountId, periodStart, maxPacksPerMonth: 1, cooldownMs: 0 });
+    expect(conversationClaim).not.toBeNull();
+    expect(voiceClaim).not.toBeNull();
+    await voice.markPaid(voiceClaim!);
+    expect(await voice.getPaidPackRevision(accountId)).toBe(1);
+    expect(await conversations.getPaidPackRevision(accountId)).toBe(0);
+    expect(await voice.countForPeriod(accountId, periodStart)).toBe(1);
+    await expect(claimPending(voice, { accountId, periodStart, maxPacksPerMonth: 1, cooldownMs: 0 })).resolves.toBeNull();
+
+    await voice.disable({ accountId, reason: "payment_failed" });
+    expect((await conversations.getSettings(accountId))?.enabled).toBe(true);
+
+    await database.query(`UPDATE ee_billing_auto_top_ups SET updated_at = now() - interval '1 hour'`);
+    await expect(voice.claimStalePending({ leaseMs: 60_000, maxAgeMs: 86_400_000, limit: 10 })).resolves.toEqual([]);
+    expect((await conversations.claimStalePending({ leaseMs: 60_000, maxAgeMs: 86_400_000, limit: 10 })).map((row) => row.id)).toEqual([conversationClaim]);
+    await database.query(`UPDATE ee_billing_auto_top_ups SET created_at = now() - interval '2 days'`);
+    await expect(voice.listExpiredPending({ maxAgeMs: 86_400_000, limit: 10 })).resolves.toEqual([]);
+    expect((await conversations.listExpiredPending({ maxAgeMs: 86_400_000, limit: 10 })).map((row) => row.id)).toEqual([conversationClaim]);
+  });
+
   it("upsertSettings inserts, then patches only the fields explicitly named", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
 
     const created = await repository.upsertSettings({ accountId, enabled: true, maxPacksPerMonth: 3 });
     expect(created.enabled).toBe(true);
@@ -162,12 +247,12 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
   });
 
   it("getSettings returns null for an account with no row", async () => {
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     expect(await repository.getSettings(randomUUID())).toBeNull();
   });
 
   it("listEnabledAccountIds returns only enabled accounts, bounded by limit", async () => {
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     const enabledA = await seedAccount();
     const enabledB = await seedAccount();
     const disabled = await seedAccount();
@@ -185,7 +270,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
   });
 
   it("listEnabledAccountIds pages through every enabled account with a keyset cursor, in a stable order", async () => {
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     const accountIds: string[] = [];
     for (let i = 0; i < 25; i += 1) {
       const accountId = await seedAccount();
@@ -213,7 +298,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
   it("countForPeriod counts pending and paid rows, not failed, scoped to the period", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     await insertFailedAt(accountId, new Date());
 
     expect(await repository.countForPeriod(accountId, periodStart)).toBe(0);
@@ -233,7 +318,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
   it("claimPending returns null when a pending row already exists (the pending guard)", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
 
     const first = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
     expect(first).not.toBeNull();
@@ -244,7 +329,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
   it("claimPending rejects usage eligibility captured before another pack settled", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     const paidPackRevision = await repository.getPaidPackRevision(accountId);
     const first = await repository.claimPending({
       accountId,
@@ -269,7 +354,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
   it("claimPending returns null once pending+paid rows reach the monthly cap", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
 
     const first = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 1, cooldownMs: 0 });
     expect(first).not.toBeNull();
@@ -281,7 +366,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
   it("claimPending returns null inside the failure cooldown, and an id once it elapses", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     await insertFailedAt(accountId, new Date());
 
     const withinCooldown = await claimPending(repository, {
@@ -303,7 +388,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
   it("never lets two concurrent claims for the same account both succeed", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
 
     const [first, second] = await Promise.all([
       claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 }),
@@ -316,7 +401,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
   it("markInvoiceCreated, markFailed, and findById round-trip the row", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     const id = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
     expect(id).not.toBeNull();
 
@@ -334,7 +419,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
   it("markFailed on an already-paid or already-failed row returns false and changes nothing", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     const paidId = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
     await repository.markPaid(paidId!);
 
@@ -349,7 +434,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
   it("markPaid transitions a failed row to paid -- a retried charge can still succeed", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     const id = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
     await repository.markFailed({ id: id!, failureCode: "card_declined" });
 
@@ -362,7 +447,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
   it("markPaid on an already-paid row is a no-op", async () => {
     const accountId = await seedAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     const id = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
     await repository.markPaid(id!);
 
@@ -379,7 +464,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
     it("claims a pending row whose updated_at is older than the lease, and bumps it immediately", async () => {
       const accountId = await seedAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       const id = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
       await repository.markInvoiceCreated({ id: id!, stripeInvoiceId: "in_stale_1" });
       await ageRow(id!, "10 minutes");
@@ -394,7 +479,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
     it("does not claim a pending row still inside the lease", async () => {
       const accountId = await seedAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
 
       const claimed = await repository.claimStalePending({ leaseMs: 5 * 60_000, maxAgeMs: DAY_MS, limit: 10 });
@@ -404,7 +489,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
     it("never lets two concurrent claims take the same stale row", async () => {
       const accountId = await seedAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       const id = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
       await ageRow(id!, "10 minutes");
 
@@ -420,7 +505,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
     it("does not claim a paid or failed row", async () => {
       const accountId = await seedAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       const id = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
       await repository.markPaid(id!);
       await ageRow(id!, "10 minutes");
@@ -430,7 +515,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
     it("excludes a row older than maxAgeMs since creation, even if its lease has also expired", async () => {
       const accountId = await seedAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       const id = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
       await ageRow(id!, "21 hours", "created_at");
       await ageRow(id!, "21 hours", "updated_at");
@@ -446,7 +531,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
     it("lists a pending row older than maxAgeMs since creation", async () => {
       const accountId = await seedAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       const id = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
       await repository.markInvoiceCreated({ id: id!, stripeInvoiceId: "in_expired_1" });
       await ageCreatedAt(id!, "21 hours");
@@ -458,7 +543,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
     it("does not list a pending row still inside the window", async () => {
       const accountId = await seedAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
 
       expect(await repository.listExpiredPending({ maxAgeMs: 20 * 60 * 60_000, limit: 10 })).toEqual([]);
@@ -466,7 +551,7 @@ describeIfDatabase("EE auto top-up repository + migrator integration", () => {
 
     it("does not list a paid or failed row", async () => {
       const accountId = await seedAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       const id = await claimPending(repository, { accountId, periodStart, maxPacksPerMonth: 5, cooldownMs: 0 });
       await repository.markPaid(id!);
       await ageCreatedAt(id!, "21 hours");

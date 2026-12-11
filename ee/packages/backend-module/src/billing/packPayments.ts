@@ -3,7 +3,8 @@
  * enough to grant the pack, which grant a later refund or dispute points back to, and how much of
  * that grant the money returned takes back. Pure: knows Radioso's pack rules and the narrow Stripe
  * shapes from `stripeGateway.ts`, never the SDK, the database, or the ledger that holds the grant.
- * A new pack kind adds its own matcher, grant, and reversal; the decisions here apply unchanged.
+ * Which pack a purchase bought comes from `topUpPacks.ts`, as does each pack's own grant and
+ * reversal; the decisions here apply to every pack unchanged.
  */
 import type {
   StripeChargeAmounts,
@@ -11,10 +12,7 @@ import type {
   StripeCheckoutPaymentStatus,
   StripeCheckoutSessionEventData,
 } from "./stripeGateway.js";
-
-/** The `kind` a top-up pack checkout carries in its session metadata, set when the session is
- *  created. It names the pack for good, while the price's lookup key moves with each price change. */
-export const TOP_UP_CHECKOUT_KIND = "topup";
+import { topUpPackForCheckoutKind, topUpPackOf, type TopUpPackKind } from "./topUpPacks.js";
 
 type PackGrantDecision = { grant: true } | { grant: false; reason: "unpaid" | "no_payment_required" };
 
@@ -26,9 +24,10 @@ type PackGrantDecision = { grant: true } | { grant: false; reason: "unpaid" | "n
 export const packGrantDecision = (status: StripeCheckoutPaymentStatus): PackGrantDecision =>
   status === "paid" ? { grant: true } : { grant: false, reason: status };
 
-/** Whether a checkout session sold a top-up pack: a one-off payment Radioso created as one. */
-export const isPackCheckout = (session: StripeCheckoutSessionEventData): boolean =>
-  session.mode === "payment" && session.metadata.kind === TOP_UP_CHECKOUT_KIND;
+/** The pack a checkout session sold: a one-off payment Radioso created as one, named by its
+ *  metadata `kind`. Null for any other checkout. */
+export const checkoutPack = (session: StripeCheckoutSessionEventData): TopUpPackKind | null =>
+  session.mode === "payment" ? topUpPackForCheckoutKind(session.metadata.kind) : null;
 
 /**
  * One grant per checkout session, whichever event settles it -- `completed` for a card,
@@ -46,33 +45,35 @@ export const autoTopUpPackReference = (invoiceId: string): string => `auto_top_u
  * no pack or no account, so staff must look at it by hand.
  */
 type PackPurchaseMatch =
-  | { kind: "pack"; accountId: string; reference: string }
-  | { kind: "unresolved"; accountId: string | null; reason: "no_account" | "unrecognised_checkout" }
-  | { kind: "not_a_pack" };
+  | { match: "pack"; pack: TopUpPackKind; accountId: string; reference: string }
+  | { match: "unresolved"; accountId: string | null; reason: "no_account" | "unrecognised_checkout" }
+  | { match: "not_a_pack" };
 
 export const packGrantForPurchase = (purchase: StripeChargePurchase | null): PackPurchaseMatch => {
   if (purchase?.kind === "checkout_session") {
     const { session } = purchase;
     if (session.mode !== "payment") {
-      return { kind: "not_a_pack" };
+      return { match: "not_a_pack" };
     }
-    if (!isPackCheckout(session)) {
-      return { kind: "unresolved", accountId: session.clientReferenceId, reason: "unrecognised_checkout" };
+    const pack = checkoutPack(session);
+    if (!pack) {
+      return { match: "unresolved", accountId: session.clientReferenceId, reason: "unrecognised_checkout" };
     }
     return session.clientReferenceId
-      ? { kind: "pack", accountId: session.clientReferenceId, reference: checkoutPackReference(session.id) }
-      : { kind: "unresolved", accountId: null, reason: "no_account" };
+      ? { match: "pack", pack, accountId: session.clientReferenceId, reference: checkoutPackReference(session.id) }
+      : { match: "unresolved", accountId: null, reason: "no_account" };
   }
   if (purchase?.kind === "invoice") {
     const { id, metadata } = purchase.invoice;
     if (metadata.radioso_kind !== "auto_top_up") {
-      return { kind: "not_a_pack" };
+      return { match: "not_a_pack" };
     }
+    const pack = topUpPackOf(metadata.radioso_pack);
     return metadata.account_id
-      ? { kind: "pack", accountId: metadata.account_id, reference: autoTopUpPackReference(id) }
-      : { kind: "unresolved", accountId: null, reason: "no_account" };
+      ? { match: "pack", pack, accountId: metadata.account_id, reference: autoTopUpPackReference(id) }
+      : { match: "unresolved", accountId: null, reason: "no_account" };
   }
-  return { kind: "not_a_pack" };
+  return { match: "not_a_pack" };
 };
 
 /**

@@ -200,7 +200,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
   };
 
   const enableAutoTopUp = async (accountId: string, maxPacksPerMonth = 3): Promise<void> => {
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     await repository.upsertSettings({ accountId, enabled: true, maxPacksPerMonth });
   };
 
@@ -237,6 +237,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
     const logger = { warn: vi.fn(), error: vi.fn() };
     const dispatcher = new AutoTopUpDispatcher({
       database,
+      pack: "conversations",
       gateway,
       audit: { record: auditRecord },
       logger,
@@ -265,20 +266,29 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
     overrides: Partial<BillingWebhookHandlerDeps> = {},
   ): Promise<{ addCredits: ReturnType<typeof vi.fn>; disableSpy: ReturnType<typeof vi.fn>; noticeMailSend: ReturnType<typeof vi.fn> }> => {
     const billingRepository = new PostgresBillingCustomerRepository(createEeKysely(pool));
-    const autoTopUpRepository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const autoTopUpRepository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     const addCredits = vi.fn(async () => ({ credits: 300, applied: true }));
     const disableSpy = vi.fn(autoTopUpRepository.disable.bind(autoTopUpRepository));
     const noticeMailSend = vi.fn(async () => ({ dispatched: true }));
     await handleBillingWebhookEvent(event, {
       repository: billingRepository,
-      usage: { assignProfile: vi.fn(async () => undefined), addCredits, reverseCreditGrant: vi.fn(async () => ({ found: false as const })) },
+      usage: {
+        assignProfile: vi.fn(async () => undefined),
+        addCredits,
+        addVoiceSeconds: vi.fn(async () => ({ balanceSeconds: 0, applied: true })),
+        reverseCreditGrant: vi.fn(async () => ({ found: false as const })),
+        reverseVoiceGrant: vi.fn(async () => ({ found: false as const })),
+      },
       gateway,
       autoTopUps: {
-        findById: autoTopUpRepository.findById.bind(autoTopUpRepository),
-        markPaid: autoTopUpRepository.markPaid.bind(autoTopUpRepository),
-        markFailed: autoTopUpRepository.markFailed.bind(autoTopUpRepository),
-        disable: disableSpy,
-        getSettings: autoTopUpRepository.getSettings.bind(autoTopUpRepository),
+        conversations: {
+          findById: autoTopUpRepository.findById.bind(autoTopUpRepository),
+          markPaid: autoTopUpRepository.markPaid.bind(autoTopUpRepository),
+          markFailed: autoTopUpRepository.markFailed.bind(autoTopUpRepository),
+          disable: disableSpy,
+          getSettings: autoTopUpRepository.getSettings.bind(autoTopUpRepository),
+        },
+        voice_minutes: new PostgresAutoTopUpRepository(createEeKysely(pool), "voice_minutes"),
       },
       noticeMail: { send: noticeMailSend },
       accountAdministrators: { list: vi.fn(async () => [{ email: "owner@example.com", displayName: "Owner" }]) },
@@ -401,7 +411,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
     await setUsageState(accountId, 10000, 0);
     await seedBillingCustomer(accountId);
     await enableAutoTopUp(accountId, 1);
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     const existing = await repository.claimPending({
       accountId,
       periodStart: currentPeriodStart(),
@@ -472,7 +482,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
 
   it("rejects a claim when a recently failed pack settles after its claim-state snapshot", async () => {
     const accountId = await seedEligibleAccount();
-    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+    const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
     const paidPackRevision = await repository.getPaidPackRevision(accountId);
     const failedId = await repository.claimPending({
       accountId,
@@ -614,7 +624,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
       // it is a brand-new webhook event id (so `applyIdempotently`'s own event-id claim alone
       // would not catch it -- the guard here is `addCredits`'s reference-level dedup).
       const billingRepository = new PostgresBillingCustomerRepository(createEeKysely(pool));
-      const autoTopUpRepository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const autoTopUpRepository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       const auditRecord = vi.fn(async () => undefined);
       const result = await handleBillingWebhookEvent(
         {
@@ -631,7 +641,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
           repository: billingRepository,
           usage: usageService,
           gateway,
-          autoTopUps: autoTopUpRepository,
+          autoTopUps: { conversations: autoTopUpRepository, voice_minutes: new PostgresAutoTopUpRepository(createEeKysely(pool), "voice_minutes") },
           noticeMail: { send: vi.fn(async () => ({ dispatched: true })) },
           accountAdministrators: { list: vi.fn(async () => []) },
           audit: { record: auditRecord },
@@ -650,7 +660,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
 
     it("settles a pending pack whose invoice Stripe already reports paid, instead of re-attempting the charge", async () => {
       const accountId = await seedEligibleAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       const id = await repository.claimPending({
         accountId,
         periodStart: currentPeriodStart(),
@@ -675,7 +685,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
 
     it("re-drives a row that crashed right after the claim, before any Stripe call", async () => {
       const accountId = await seedEligibleAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       // Simulates the process crashing immediately after `claimPending`, before `chargeClaim`
       // ever ran -- no invoice id was ever persisted.
       const id = await repository.claimPending({
@@ -722,7 +732,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
       );
       // The dispatcher itself disables on a definitive decline -- it does not wait for the
       // asynchronous webhook, since no further charge should be attempted either way.
-      const settingsRepository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const settingsRepository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       expect((await settingsRepository.getSettings(accountId))?.enabled).toBe(false);
 
       // Stripe's own `invoice.payment_failed` webhook still arrives after the row is already
@@ -817,13 +827,13 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
         }),
       );
       // Giving up is us, not Stripe, declining -- auto top-up stays on.
-      const settingsRepository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const settingsRepository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       expect((await settingsRepository.getSettings(accountId))?.enabled).toBe(true);
     });
 
     it("a pack past the 20h window whose invoice Stripe reports paid is settled, not voided or failed", async () => {
       const accountId = await seedEligibleAccount();
-      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const repository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       const id = await repository.claimPending({
         accountId,
         periodStart: currentPeriodStart(),
@@ -873,7 +883,7 @@ describeIfDatabase("AutoTopUpDispatcher integration", () => {
       expect(auditRecord).toHaveBeenCalledWith(
         expect.objectContaining({ accountId, eventType: "billing.auto_top_up_invoice_error", eventStatus: "failure" }),
       );
-      const settingsRepository = new PostgresAutoTopUpRepository(createEeKysely(pool));
+      const settingsRepository = new PostgresAutoTopUpRepository(createEeKysely(pool), "conversations");
       expect((await settingsRepository.getSettings(accountId))?.enabled).toBe(false);
     });
   });

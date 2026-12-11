@@ -60,19 +60,50 @@ export const billingMigrator: ApplicationDatabaseMigrator = {
         ON ee_billing_processed_events (account_id)
     `);
 
-    // Opt-in auto top-up. One settings row per account (upserted, never inserted bare), and a
-    // ledger row per attempted pack purchase -- `status` tracks it from the sweep's `pending`
+    // Opt-in auto top-up. One settings row per account and pack (upserted, never inserted bare),
+    // and a ledger row per attempted pack purchase -- `status` tracks it from the sweep's `pending`
     // through the webhook's `paid`/`failed`, the same two-table split as the usage-alert claims.
+    // `pack` is what the purchase buys: conversations, or voice minutes on Radioso's account.
     await database.query(`
       CREATE TABLE IF NOT EXISTS ee_billing_auto_top_up_settings (
-        account_id UUID PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        pack TEXT NOT NULL DEFAULT 'conversations',
         enabled BOOLEAN NOT NULL DEFAULT false,
         max_packs_per_month INTEGER NOT NULL,
         disabled_reason TEXT,
         disabled_at TIMESTAMPTZ,
         updated_by_user_id UUID,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (account_id, pack)
       )
+    `);
+
+    // Settings from before packs bought conversations, keyed on the account alone.
+    await database.query(`
+      ALTER TABLE ee_billing_auto_top_up_settings
+      ADD COLUMN IF NOT EXISTS pack TEXT NOT NULL DEFAULT 'conversations'
+    `);
+    await database.query(`
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM pg_index
+          WHERE indrelid = to_regclass('ee_billing_auto_top_up_settings') AND indisprimary AND indnatts = 1
+        ) THEN
+          ALTER TABLE ee_billing_auto_top_up_settings DROP CONSTRAINT ee_billing_auto_top_up_settings_pkey;
+          ALTER TABLE ee_billing_auto_top_up_settings ADD CONSTRAINT ee_billing_auto_top_up_settings_pkey PRIMARY KEY (account_id, pack);
+        END IF;
+      END
+      $$
+    `);
+    await database.query(`
+      ALTER TABLE ee_billing_auto_top_up_settings
+      DROP CONSTRAINT IF EXISTS ee_billing_auto_top_up_settings_pack_check
+    `);
+    await database.query(`
+      ALTER TABLE ee_billing_auto_top_up_settings
+      ADD CONSTRAINT ee_billing_auto_top_up_settings_pack_check
+      CHECK (pack IN ('conversations', 'voice_minutes'))
     `);
 
     await database.query(`
@@ -99,6 +130,7 @@ export const billingMigrator: ApplicationDatabaseMigrator = {
       CREATE TABLE IF NOT EXISTS ee_billing_auto_top_ups (
         id UUID PRIMARY KEY,
         account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        pack TEXT NOT NULL DEFAULT 'conversations',
         period_start DATE NOT NULL,
         status TEXT NOT NULL,
         stripe_invoice_id TEXT,
@@ -106,6 +138,20 @@ export const billingMigrator: ApplicationDatabaseMigrator = {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
+    `);
+
+    await database.query(`
+      ALTER TABLE ee_billing_auto_top_ups
+      ADD COLUMN IF NOT EXISTS pack TEXT NOT NULL DEFAULT 'conversations'
+    `);
+    await database.query(`
+      ALTER TABLE ee_billing_auto_top_ups
+      DROP CONSTRAINT IF EXISTS ee_billing_auto_top_ups_pack_check
+    `);
+    await database.query(`
+      ALTER TABLE ee_billing_auto_top_ups
+      ADD CONSTRAINT ee_billing_auto_top_ups_pack_check
+      CHECK (pack IN ('conversations', 'voice_minutes'))
     `);
 
     await database.query(`
@@ -128,14 +174,15 @@ export const billingMigrator: ApplicationDatabaseMigrator = {
       UNIQUE (stripe_invoice_id)
     `);
 
-    // The pending guard: at most one in-flight pack per account. Enforced by the database (not
-    // just the sweep's own read-before-write) so two API instances racing the same tick can
-    // insert at most one row between them -- the loser's insert simply fails this index.
+    // The pending guard: at most one in-flight purchase per account and pack. Enforced by the
+    // database (not just the sweep's own read-before-write) so two API instances racing the same
+    // tick can insert at most one row between them -- the loser's insert simply fails this index.
     await database.query(`
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_ee_billing_auto_top_ups_one_pending_per_account
-        ON ee_billing_auto_top_ups (account_id)
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_ee_billing_auto_top_ups_one_pending_per_pack
+        ON ee_billing_auto_top_ups (account_id, pack)
         WHERE status = 'pending'
     `);
+    await database.query(`DROP INDEX IF EXISTS idx_ee_billing_auto_top_ups_one_pending_per_account`);
 
     await database.query(`
       CREATE INDEX IF NOT EXISTS idx_ee_billing_auto_top_ups_account_period

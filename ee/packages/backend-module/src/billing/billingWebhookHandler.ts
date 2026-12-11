@@ -10,27 +10,24 @@ import {
   buildSubscriptionEndedEmail,
   resolveBillingNoticeRecipients,
 } from "./billingEmailContent.js";
-import type { CreditGrantReversal } from "../usageLimits/creditLedger.js";
-import {
-  autoTopUpPackReference,
-  checkoutPackReference,
-  isPackCheckout,
-  packGrantDecision,
-  packGrantForPurchase,
-  returnedShare,
-} from "./packPayments.js";
+import { autoTopUpPackReference, checkoutPack, checkoutPackReference, packGrantDecision, packGrantForPurchase, returnedShare } from "./packPayments.js";
 import { planIdForProduct, statusFromStripe } from "./planPricing.js";
 import type { StripeChargeEventData, StripeCheckoutSessionEventData, StripeGateway, StripeWebhookEvent } from "./stripeGateway.js";
+import {
+  grantTopUpPack,
+  reverseTopUpPack,
+  topUpPackGrantFacts,
+  topUpPackOf,
+  topUpPackReversalFacts,
+  type TopUpPackGrants,
+  type TopUpPackKind,
+  type TopUpPackReversal,
+} from "./topUpPacks.js";
 
 /** The subset of `EnterpriseUsageLimitService` this handler needs -- narrow enough that a fake
  *  satisfies it in tests without depending on the real service. */
-export interface BillingUsageLimitPort {
+export interface BillingUsageLimitPort extends TopUpPackGrants {
   assignProfile(accountId: string, profileKey: string): Promise<unknown>;
-  addCredits(input: { accountId: string; conversations: number; reference: string }): Promise<{
-    credits: number;
-    applied: boolean;
-  }>;
-  reverseCreditGrant(input: { accountId: string; reference: string; share: number }): Promise<CreditGrantReversal>;
 }
 
 export interface BillingAuditPort {
@@ -52,7 +49,8 @@ export interface BillingWebhookHandlerDeps {
   repository: BillingCustomerRepository;
   usage: BillingUsageLimitPort;
   gateway: Pick<StripeGateway, "getProduct" | "voidInvoice">;
-  autoTopUps: Pick<AutoTopUpRepository, "findById" | "markPaid" | "markFailed" | "disable" | "getSettings">;
+  /** Each pack's auto top-up rows and settings; an invoice's `radioso_pack` picks one. */
+  autoTopUps: Record<TopUpPackKind, Pick<AutoTopUpRepository, "findById" | "markPaid" | "markFailed" | "disable" | "getSettings">>;
   noticeMail: NoticeMailPort;
   accountAdministrators: AccountAdministratorDirectoryPort;
   audit: BillingAuditPort;
@@ -219,7 +217,8 @@ const grantCheckoutPack = async (
   deps: BillingWebhookHandlerDeps,
 ): Promise<EventOutcome> => {
   const accountId = session.clientReferenceId;
-  if (!accountId || !isPackCheckout(session)) {
+  const pack = checkoutPack(session);
+  if (!accountId || !pack) {
     if (session.paymentStatus === "paid") {
       // Every one-off checkout Radioso creates sells a pack, so paid money that names no pack or
       // no account needs a person, not just a log line.
@@ -236,21 +235,22 @@ const grantCheckoutPack = async (
   const decision = packGrantDecision(session.paymentStatus);
   if (!decision.grant) {
     const outcome = decision.reason === "no_payment_required" ? "free_pack_refused" : "pack_grant_skipped";
-    return { outcome, accountId, facts: { reason: decision.reason } };
+    return { outcome, accountId, facts: { reason: decision.reason, pack } };
   }
 
+  const outcome = pack === "voice_minutes" ? "voice_minutes_granted" : "credits_granted";
   const reference = checkoutPackReference(session.id);
   const share = session.payment ? returnedShare(session.payment) : 0;
   let granted = false;
-  const settled: { reversal: CreditGrantReversal | null } = { reversal: null };
+  const settled: { reversal: TopUpPackReversal | null } = { reversal: null };
   const result = await applyIdempotently(
     deps.repository,
-    { eventId: event.id, eventType: event.type, accountId, outcome: "credits_granted" },
+    { eventId: event.id, eventType: event.type, accountId, outcome },
     async () => {
-      const credit = await deps.usage.addCredits({ accountId, conversations: PLAN_CATALOG.topUp.conversations, reference });
-      granted = credit.applied;
+      const grant = await grantTopUpPack(deps.usage, pack, { accountId, reference, source: "purchase" });
+      granted = grant.applied;
       if (share > 0) {
-        settled.reversal = await deps.usage.reverseCreditGrant({ accountId, reference, share });
+        settled.reversal = await reverseTopUpPack(deps.usage, pack, { accountId, reference, share });
       }
     },
   );
@@ -261,16 +261,16 @@ const grantCheckoutPack = async (
     await recordAuditSafely(deps, {
       accountId,
       workspaceId: null,
-      eventType: "billing.credits_granted",
+      eventType: `billing.${outcome}`,
       eventStatus: "success",
-      metadata: { eventId: event.id, eventType: event.type, conversations: PLAN_CATALOG.topUp.conversations },
+      metadata: { eventId: event.id, eventType: event.type, ...topUpPackGrantFacts(pack) },
     });
   }
   const { reversal } = settled;
   const facts = reversal?.found
-    ? await auditReversal(deps, { event, accountId, reference, chargeId: session.payment?.id ?? null, share, reversal })
+    ? await auditReversal(deps, { event, pack, accountId, reference, chargeId: session.payment?.id ?? null, share, reversal })
     : undefined;
-  return { outcome: granted ? "credits_granted" : "already_granted", accountId, facts };
+  return { outcome: granted ? outcome : "already_granted", accountId, facts };
 };
 
 const handleCheckoutCompleted = async (
@@ -343,72 +343,74 @@ const handleAsyncPaymentFailed = (
   event: Extract<StripeWebhookEvent, { type: "checkout.session.async_payment_failed" }>,
 ): EventOutcome => {
   const { session } = event;
-  if (!isPackCheckout(session)) {
+  if (!checkoutPack(session)) {
     return { outcome: "not_a_pack", accountId: session.clientReferenceId };
   }
   return { outcome: "pack_grant_skipped", accountId: session.clientReferenceId, facts: { reason: "async_payment_failed" } };
 };
 
-const reversalOutcome = (reversal: CreditGrantReversal): string => {
-  if (!reversal.found) {
-    return "pack_reversal_unmatched";
+const reversalOutcome = (reversal: Extract<TopUpPackReversal, { found: true }>): string => {
+  if (reversal.unrecoverable > 0) {
+    return reversal.reversed > 0 ? "pack_reversal_partial" : "pack_reversal_nothing_left";
   }
-  if (reversal.unrecoverableConversations > 0) {
-    return reversal.reversedConversations > 0 ? "pack_reversal_partial" : "pack_reversal_nothing_left";
-  }
-  return reversal.reversedConversations > 0 ? "pack_reversed" : "pack_reversal_already_applied";
+  return reversal.reversed > 0 ? "pack_reversed" : "pack_reversal_already_applied";
 };
 
 /**
- * Audits what one reversal changed and returns its counts for the log line. Both counts are this
- * reversal's own, never a running total, so staff can sum the entries. A part the account already
- * spent is a failure for staff to follow up with the customer; a reversal that changed nothing (a
- * share an earlier one already covered) audits nothing.
+ * Audits what one reversal changed and returns its counts, named in the pack's unit, for the log
+ * line. Both counts are this reversal's own, never a running total, so staff can sum the entries.
+ * A part the account already spent is a failure for staff to follow up with the customer; a
+ * reversal that changed nothing (a share an earlier one already covered) audits nothing.
  */
 const auditReversal = async (
   deps: BillingWebhookHandlerDeps,
   input: {
     event: { id: string; type: string };
+    pack: TopUpPackKind;
     accountId: string;
     reference: string;
     chargeId: string | null;
     share: number;
-    reversal: Extract<CreditGrantReversal, { found: true }>;
+    reversal: Extract<TopUpPackReversal, { found: true }>;
   },
-): Promise<{ reversedConversations: number; unrecoverableConversations: number }> => {
-  const { event, accountId, reference, chargeId, share, reversal } = input;
-  const counts = {
-    reversedConversations: reversal.reversedConversations,
-    unrecoverableConversations: reversal.unrecoverableConversations,
-  };
+): Promise<Record<string, number>> => {
+  const { event, pack, accountId, reference, chargeId, share, reversal } = input;
+  const counts = topUpPackReversalFacts(pack, reversal);
   if (reversalOutcome(reversal) !== "pack_reversal_already_applied") {
     await recordAuditSafely(deps, {
       accountId,
       workspaceId: null,
       eventType: "billing.pack_reversed",
-      eventStatus: reversal.unrecoverableConversations > 0 ? "failure" : "success",
-      metadata: { eventId: event.id, eventType: event.type, chargeId, reference, share, ...counts },
+      eventStatus: reversal.unrecoverable > 0 ? "failure" : "success",
+      metadata: { eventId: event.id, eventType: event.type, pack, chargeId, reference, share, ...counts },
     });
   }
   return counts;
 };
 
-/** Turns auto top-up off after a pack dispute, so the next sweep does not charge the card that just
- *  disputed one. Reports whether it was on to turn off. */
-const disableAutoTopUpAfterDispute = async (deps: BillingWebhookHandlerDeps, accountId: string): Promise<boolean> => {
-  const settings = await deps.autoTopUps.getSettings(accountId);
-  if (!settings?.enabled) {
-    return false;
+/**
+ * Turns every auto top-up the account has on off after a pack dispute: each one charges the same
+ * card, the one that just disputed a pack. Reports the packs it turned off.
+ */
+const disableAutoTopUpsAfterDispute = async (deps: BillingWebhookHandlerDeps, accountId: string): Promise<TopUpPackKind[]> => {
+  const disabled: TopUpPackKind[] = [];
+  for (const pack of Object.keys(deps.autoTopUps) as TopUpPackKind[]) {
+    const autoTopUps = deps.autoTopUps[pack];
+    const settings = await autoTopUps.getSettings(accountId);
+    if (settings?.enabled) {
+      await autoTopUps.disable({ accountId, reason: "payment_disputed" });
+      disabled.push(pack);
+    }
   }
-  await deps.autoTopUps.disable({ accountId, reason: "payment_disputed" });
-  return true;
+  return disabled;
 };
 
 /**
- * A refund or dispute on a pack's payment: takes back the unspent part of that pack's grant, in
- * proportion to how much of the price the customer has had back so far. What was already spent
- * stays spent and is audited for staff. A dispute also turns auto top-up off. A charge for anything
- * but a pack is left alone; one that can only be a pack but names none is audited for staff.
+ * A refund or dispute on a pack's payment: takes back the unspent part of that pack's grant, on
+ * the pack's own ledger, in proportion to how much of the price the customer has had back so far.
+ * What was already spent stays spent and is audited for staff. A dispute also turns the account's
+ * auto top-ups off. A charge for anything but a pack is left alone; one that can only be a pack but
+ * names none is audited for staff.
  */
 const reversePackPayment = async (
   event: { id: string; type: string },
@@ -417,11 +419,11 @@ const reversePackPayment = async (
   options: { disputed: boolean },
 ): Promise<EventOutcome> => {
   const match = packGrantForPurchase(charge.purchase);
-  if (match.kind === "not_a_pack") {
+  if (match.match === "not_a_pack") {
     return { outcome: "not_a_pack", accountId: null };
   }
   const baseMetadata = { eventId: event.id, eventType: event.type, chargeId: charge.id };
-  if (match.kind === "unresolved") {
+  if (match.match === "unresolved") {
     await recordAuditSafely(deps, {
       accountId: match.accountId,
       workspaceId: null,
@@ -431,37 +433,37 @@ const reversePackPayment = async (
     });
     return { outcome: "pack_reversal_unmatched", accountId: match.accountId, facts: { reason: match.reason } };
   }
-  const { accountId, reference } = match;
+  const { pack, accountId, reference } = match;
   const share = returnedShare(charge);
 
   // Replaced inside the claimed transaction below, which always runs before it is read; a holder
   // keeps TypeScript from narrowing it to this placeholder across the callback.
-  const settled: { reversal: CreditGrantReversal; autoTopUpDisabled: boolean } = {
+  const settled: { reversal: TopUpPackReversal; autoTopUpsDisabled: TopUpPackKind[] } = {
     reversal: { found: false },
-    autoTopUpDisabled: false,
+    autoTopUpsDisabled: [],
   };
   const result = await applyIdempotently(
     deps.repository,
     { eventId: event.id, eventType: event.type, accountId, outcome: "pack_reversal" },
     async () => {
       // Safe to re-run on a retry: the ledger reverses toward an absolute share of the grant.
-      settled.reversal = await deps.usage.reverseCreditGrant({ accountId, reference, share });
+      settled.reversal = await reverseTopUpPack(deps.usage, pack, { accountId, reference, share });
       if (options.disputed) {
-        settled.autoTopUpDisabled = await disableAutoTopUpAfterDispute(deps, accountId);
+        settled.autoTopUpsDisabled = await disableAutoTopUpsAfterDispute(deps, accountId);
       }
     },
   );
   if (result === "duplicate") {
     return { outcome: "duplicate", accountId };
   }
-  const { reversal, autoTopUpDisabled } = settled;
-  if (autoTopUpDisabled) {
+  const { reversal, autoTopUpsDisabled } = settled;
+  for (const disabledPack of autoTopUpsDisabled) {
     await recordAuditSafely(deps, {
       accountId,
       workspaceId: null,
       eventType: "billing.auto_top_up_disabled",
       eventStatus: "success",
-      metadata: { ...baseMetadata, reason: "payment_disputed" },
+      metadata: { ...baseMetadata, pack: disabledPack, reason: "payment_disputed" },
     });
   }
   if (!reversal.found) {
@@ -471,12 +473,12 @@ const reversePackPayment = async (
       workspaceId: null,
       eventType: "billing.pack_reversal_unmatched",
       eventStatus: "failure",
-      metadata: { ...baseMetadata, reference, share, reason: "no_grant" },
+      metadata: { ...baseMetadata, pack, reference, share, reason: "no_grant" },
     });
-    return { outcome: "pack_reversal_unmatched", accountId, facts: { reason: "no_grant" } };
+    return { outcome: "pack_reversal_unmatched", accountId, facts: { reason: "no_grant", pack } };
   }
-  const counts = await auditReversal(deps, { event, accountId, reference, chargeId: charge.id, share, reversal });
-  return { outcome: reversalOutcome(reversal), accountId, facts: counts };
+  const counts = await auditReversal(deps, { event, pack, accountId, reference, chargeId: charge.id, share, reversal });
+  return { outcome: reversalOutcome(reversal), accountId, facts: { pack, ...counts } };
 };
 
 const handleSubscriptionUpdated = async (
@@ -607,14 +609,14 @@ const handleInvoicePaid = async (
 
 /**
  * `invoice.paid` for a pack created by the auto-top-up sweep (`radioso_kind: auto_top_up` in the
- * invoice's own metadata, read before any customer lookup). Always attempts to grant the
- * catalog's top-up credits -- `addCredits` dedupes on `reference` and repays any grace debt
- * first, same as a one-off top-up purchase -- and resolves the row to `paid` from either
+ * invoice's own metadata, read before any customer lookup; `radioso_pack` names the pack). Always
+ * attempts to grant the pack -- the grant dedupes on `reference`, and a conversation pack repays
+ * any grace debt first, same as a one-off top-up purchase -- and resolves the row to `paid` from either
  * `pending` or `failed`: an out-of-order `invoice.payment_failed` for the same charge may have
  * already marked it failed before this event arrived (a retried attempt that ultimately
  * succeeded, or plain out-of-order delivery), and this still counts it toward the monthly cap
  * once resolved. The dispatcher may already have settled this same pack synchronously from its
- * own charge call -- `addCredits.applied` is `false` when that already happened, under the exact
+ * own charge call -- the grant's `applied` is `false` when that already happened, under the exact
  * same reference this uses, and this webhook is then a pure backup: it still confirms the grant
  * and the row, but audits nothing, since nothing new happened here. Leaves the subscription's
  * status row untouched: this invoice is out of band from the subscription's own billing cycle.
@@ -629,19 +631,20 @@ const handleAutoTopUpInvoicePaid = async (
   if (!accountId || !autoTopUpId) {
     return { outcome: "unmapped_price", accountId: accountId ?? null };
   }
+  const pack = topUpPackOf(invoice.metadata.radioso_pack);
 
   let granted = false;
   const result = await applyIdempotently(
     deps.repository,
     { eventId: event.id, eventType: event.type, accountId, outcome: "auto_top_up_paid" },
     async () => {
-      const creditResult = await deps.usage.addCredits({
+      const grant = await grantTopUpPack(deps.usage, pack, {
         accountId,
-        conversations: PLAN_CATALOG.topUp.conversations,
         reference: autoTopUpPackReference(invoice.id),
+        source: "auto_top_up",
       });
-      granted = creditResult.applied;
-      await deps.autoTopUps.markPaid(autoTopUpId);
+      granted = grant.applied;
+      await deps.autoTopUps[pack].markPaid(autoTopUpId);
     },
   );
   if (result === "duplicate") {
@@ -649,7 +652,7 @@ const handleAutoTopUpInvoicePaid = async (
   }
   if (!granted) {
     // Already settled -- most likely the dispatcher's own charge call saw "paid" and granted
-    // the credits synchronously, before this webhook ever arrived. Confirmed, not reported.
+    // the pack synchronously, before this webhook ever arrived. Confirmed, not reported.
     return { outcome: "already_settled", accountId };
   }
   await deps.audit.record({
@@ -657,7 +660,7 @@ const handleAutoTopUpInvoicePaid = async (
     workspaceId: null,
     eventType: "billing.auto_top_up_paid",
     eventStatus: "success",
-    metadata: { eventId: event.id, autoTopUpId, conversations: PLAN_CATALOG.topUp.conversations },
+    metadata: { eventId: event.id, autoTopUpId, pack, ...topUpPackGrantFacts(pack) },
   });
   return { outcome: "auto_top_up_paid", accountId };
 };
@@ -727,8 +730,10 @@ const handleAutoTopUpInvoicePaymentFailed = async (
   if (!accountId || !autoTopUpId) {
     return { outcome: "unmapped_price", accountId: accountId ?? null };
   }
+  const pack = topUpPackOf(invoice.metadata.radioso_pack);
+  const autoTopUps = deps.autoTopUps[pack];
 
-  const existing = await deps.autoTopUps.findById(autoTopUpId);
+  const existing = await autoTopUps.findById(autoTopUpId);
   if (existing?.status === "paid") {
     return { outcome: "superseded", accountId };
   }
@@ -738,9 +743,9 @@ const handleAutoTopUpInvoicePaymentFailed = async (
     deps.repository,
     { eventId: event.id, eventType: event.type, accountId, outcome: "auto_top_up_failed" },
     async () => {
-      changed = await deps.autoTopUps.markFailed({ id: autoTopUpId, failureCode: "payment_failed" });
+      changed = await autoTopUps.markFailed({ id: autoTopUpId, failureCode: "payment_failed" });
       if (changed) {
-        await deps.autoTopUps.disable({ accountId, reason: "payment_failed" });
+        await autoTopUps.disable({ accountId, reason: "payment_failed" });
       }
     },
   );
@@ -763,12 +768,12 @@ const handleAutoTopUpInvoicePaymentFailed = async (
     workspaceId: null,
     eventType: "billing.auto_top_up_failed",
     eventStatus: "success",
-    metadata: { eventId: event.id, autoTopUpId },
+    metadata: { eventId: event.id, autoTopUpId, pack },
   });
   await sendBillingNotice(deps, {
     accountId,
     eventId: event.id,
-    build: () => buildAutoTopUpFailedEmail({ accountId, appBaseUrl: deps.appBaseUrl }),
+    build: () => buildAutoTopUpFailedEmail({ accountId, appBaseUrl: deps.appBaseUrl, pack }),
   });
   return { outcome: "auto_top_up_failed", accountId };
 };

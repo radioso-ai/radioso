@@ -92,20 +92,26 @@ describe("isTopUpEligible", () => {
 
 describe("isAutoTopUpAvailable", () => {
   it("is true for a top-up-eligible plan with an active subscription", () => {
-    expect(isAutoTopUpAvailable({ planId: "satellite", subscriptionStatus: "active", hasSubscription: true })).toBe(true);
+    expect(isAutoTopUpAvailable({ planId: "satellite", subscriptionStatus: "active", hasSubscription: true, pack: "conversations" })).toBe(true);
   });
 
   it("is false for the free plan even with an active subscription", () => {
-    expect(isAutoTopUpAvailable({ planId: PLAN_CATALOG.defaultPlanId, subscriptionStatus: "active", hasSubscription: true })).toBe(false);
+    expect(isAutoTopUpAvailable({ planId: PLAN_CATALOG.defaultPlanId, subscriptionStatus: "active", hasSubscription: true, pack: "conversations" })).toBe(false);
   });
 
   it("is false without a subscription", () => {
-    expect(isAutoTopUpAvailable({ planId: "satellite", subscriptionStatus: "none", hasSubscription: false })).toBe(false);
+    expect(isAutoTopUpAvailable({ planId: "satellite", subscriptionStatus: "none", hasSubscription: false, pack: "conversations" })).toBe(false);
+  });
+
+  it("follows the pack's own plan flag: voice minutes on the paid plans, never on the free plan", () => {
+    expect(isAutoTopUpAvailable({ planId: "satellite", subscriptionStatus: "active", hasSubscription: true, pack: "voice_minutes" })).toBe(true);
+    expect(isAutoTopUpAvailable({ planId: "comet", subscriptionStatus: "active", hasSubscription: true, pack: "voice_minutes" })).toBe(false);
+    expect(isAutoTopUpAvailable({ planId: "planet", subscriptionStatus: "past_due", hasSubscription: true, pack: "voice_minutes" })).toBe(false);
   });
 
   it("is false for a past_due or canceled subscription", () => {
-    expect(isAutoTopUpAvailable({ planId: "satellite", subscriptionStatus: "past_due", hasSubscription: true })).toBe(false);
-    expect(isAutoTopUpAvailable({ planId: "satellite", subscriptionStatus: "canceled", hasSubscription: true })).toBe(false);
+    expect(isAutoTopUpAvailable({ planId: "satellite", subscriptionStatus: "past_due", hasSubscription: true, pack: "conversations" })).toBe(false);
+    expect(isAutoTopUpAvailable({ planId: "satellite", subscriptionStatus: "canceled", hasSubscription: true, pack: "conversations" })).toBe(false);
   });
 });
 

@@ -2274,6 +2274,7 @@ export interface VoiceSessions {
   vendor: string;
   vendor_agent_id: string | null;
   vendor_conversation_id: string | null;
+  vendor_credential: Generated<string>;
   vendor_region: string | null;
   workspace_id: string;
 }

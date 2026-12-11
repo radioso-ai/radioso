@@ -62,7 +62,7 @@ import type { AgentPublicationReader, AgentRecord, AgentService } from "../../mo
 import type { AuditEventInput, AuditPort } from "../../modules/audit/contracts/index.js";
 import type { BackgroundJobHandlerRegistration, BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 import type { ErrorReporter } from "../../shared/errors/errorReporter.js";
-import type { ApplicationPeriodicTaskHandle } from "./applicationModule.js";
+import type { ApplicationPeriodicTaskHandle, VoicePlatformOffer } from "./applicationModule.js";
 import { isHumanOwned, type ConversationOwnershipReader } from "../../modules/handoff/public.js";
 import type { AppLogger } from "../../shared/observability/logger.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
@@ -497,6 +497,13 @@ export const refreshEmbedConfigsOnVoiceReadinessChange = (deps: {
 const voiceGreetingSource = (greetings: AgentGreetingReader): VoiceGreetingSource => ({
   greetingFor: ({ workspaceId, agentId, locale }) => greetings.readGreeting({ workspaceId, agentId, locale, surface: "voice" }),
 });
+
+/**
+ * Whether this stack runs voice calls on Radioso's own vendor account. Every runtime wired here
+ * starts its calls with the workspace's own vendor key, so none does, and no module sells the
+ * prepaid voice minutes such calls would spend.
+ */
+export const voicePlatformOffer: VoicePlatformOffer = { offered: false };
 
 /**
  * Each vendor's adapter for the vendor agents Radioso maintains, built once: Connect sets them up

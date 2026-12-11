@@ -20,7 +20,11 @@ composition calls them and assembles the result.
 
 - `defaultComposition.ts`: baseline OSS application wiring.
 - `abuseControl.ts`: selects the Postgres counter or the Redis counter with Postgres failover.
-- `applicationModule.ts`: module registration shape.
+- `applicationModule.ts`: module registration shape. Besides its `register*`
+  calls, the registration context carries `voicePlatform`, whether any voice
+  runtime this stack wires runs calls on Radioso's own vendor account;
+  `voicePlatformOffer` in `voiceChannel.ts` decides it, and Enterprise billing
+  sells voice minutes only where it is offered.
 - `builtIn/`: built-in module registrations for optional surfaces that ship
   with the default app.
 - `workspaceLlmCapabilityResolver.ts`: workspace-scoped LLM capability wiring. Precedence is agent override → workspace preference → env default, then a registered `ManagedModelPolicy` (`shared/domain/managedModelPolicy.ts`, `registerManagedModelPolicy`) may replace the candidate for a workspace that holds no key of its own for the candidate provider; a workspace key for that provider keeps the candidate, and removing the key restores the managed selection. A chat, rewrite, or rerank selection the workspace cannot run (on an Azure platform endpoint, a model with no deployment) runs the capability's env default instead; `resolve` logs one warning per call, `resolveSelection` reports the substitute without warning. Embeddings never swap. `resolvedBy` on the result names the winning model-selection step.

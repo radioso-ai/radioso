@@ -71,6 +71,7 @@ import { TestExecutionRepository } from "../../../db/repositories/testExecutionR
 import { ProductAnalyticsService } from "../../../shared/analytics/productAnalyticsService.js";
 import { NoopDocumentCapacityReadPort, NoopUsageLimitPolicy } from "../../../shared/domain/usageLimitPolicy.js";
 import { NoopManagedModelPolicy } from "../../../shared/domain/managedModelPolicy.js";
+import { NoopVoicePlatformPolicy } from "../../../shared/domain/voicePlatformPolicy.js";
 import { DurableUsageEventRecorder } from "../../../shared/infra/usage/durableUsageEventRecorder.js";
 import { ErrorReportingService } from "../../../shared/errors/errorReportingService.js";
 import { Database } from "../../../shared/infra/database.js";
@@ -157,7 +158,7 @@ export const buildInfrastructure = (input: {
   const usageLimitPolicy = !composition.usageLimitPolicyRegistration
     ? new NoopUsageLimitPolicy()
     : typeof composition.usageLimitPolicyRegistration === "function"
-      ? composition.usageLimitPolicyRegistration({ database, logger })
+      ? composition.usageLimitPolicyRegistration({ database, logger, audit: auditService })
       : composition.usageLimitPolicyRegistration;
   const documentCapacityReader = !composition.documentCapacityReaderRegistration
     ? new NoopDocumentCapacityReadPort()
@@ -169,6 +170,11 @@ export const buildInfrastructure = (input: {
     : typeof composition.managedModelPolicyRegistration === "function"
       ? composition.managedModelPolicyRegistration({ database, logger })
       : composition.managedModelPolicyRegistration;
+  const voicePlatformPolicy = !composition.voicePlatformPolicyRegistration
+    ? new NoopVoicePlatformPolicy()
+    : typeof composition.voicePlatformPolicyRegistration === "function"
+      ? composition.voicePlatformPolicyRegistration({ database, logger })
+      : composition.voicePlatformPolicyRegistration;
   // OSS default: durable usage accounting out of the box (FR-027). A module may
   // still override the recorder by registering its own.
   const usageEventRecorder = !composition.usageEventRecorderRegistration
@@ -191,6 +197,7 @@ export const buildInfrastructure = (input: {
     usageLimitPolicy,
     documentCapacityReader,
     managedModelPolicy,
+    voicePlatformPolicy,
     usageEventRecorder,
     // The workspace event log: the recorder every owning module is handed, and its read side.
     workspaceEvents: workspaceEventRecorder,

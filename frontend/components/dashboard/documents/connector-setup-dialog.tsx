@@ -18,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { usePollFailure } from '@/hooks/use-poll-failure'
 import {
   ConnectorConflictError,
   ConnectorValidationError,
@@ -25,11 +26,12 @@ import {
   type ConnectorConfigFieldDefinition,
   type ConnectorDetail,
 } from '@/lib/api-connectors'
-import { getApiErrorMessage } from '@/lib/api-error'
+import { getApiErrorMessage, getApiErrorStatus } from '@/lib/api-error'
 
 type FieldValueMap = Record<string, string>
 type FieldErrorMap = Record<string, string>
 
+const DETAIL_POLL_MS = 15_000
 const SECRET_REMEDIATION_PLACEHOLDER = '[re-enter secret]'
 const WORDPRESS_PLUGIN_DOWNLOAD_PATH = '/radioso-sync.zip'
 
@@ -260,6 +262,8 @@ export function ConnectorSetupDialog({
     }
   }, [])
 
+  const pollFailure = usePollFailure(DETAIL_POLL_MS)
+
   const loadDetail = useCallback(async (options?: { resetForm?: boolean; autoExpand?: boolean }) => {
     const next = await connectorsApi.get(connectorId)
     applyDetail(next, options)
@@ -287,12 +291,36 @@ export function ConnectorSetupDialog({
 
   useEffect(() => {
     if (!open) return
-    const interval = window.setInterval(() => {
-      if (document.hidden) return
-      void loadDetail({ resetForm: false, autoExpand: false }).catch(() => {})
-    }, 15000)
-    return () => window.clearInterval(interval)
-  }, [loadDetail, open])
+    let stopped = false
+    pollFailure.onSuccess()
+    let timer: number | undefined
+    const scheduleNext = (delayMs: number) => {
+      timer = window.setTimeout(() => {
+        if (document.hidden) {
+          scheduleNext(DETAIL_POLL_MS)
+          return
+        }
+        loadDetail({ resetForm: false, autoExpand: false }).then(
+          () => {
+            pollFailure.onSuccess()
+            if (!stopped) scheduleNext(DETAIL_POLL_MS)
+          },
+          (error: unknown) => {
+            if (stopped) return
+            // The connector was deleted elsewhere; there is nothing left to refresh.
+            if (getApiErrorStatus(error) === 404) return
+            const delayMs = pollFailure.onFailure(error)
+            if (delayMs !== null) scheduleNext(delayMs)
+          },
+        )
+      }, delayMs)
+    }
+    scheduleNext(DETAIL_POLL_MS)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [loadDetail, open, pollFailure])
 
   const setFieldValue = useCallback((key: string, value: string) => {
     setValues((current) => ({ ...current, [key]: value }))

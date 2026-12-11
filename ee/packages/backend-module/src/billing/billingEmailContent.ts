@@ -1,5 +1,6 @@
 import { PLAN_CATALOG } from "@radioso/plan-catalog";
 import type { AccountAdministratorContact, NoticeEmailContent } from "../radiosoModuleTypes.js";
+import type { TopUpPackKind } from "./topUpPacks.js";
 
 /**
  * Pure branded billing-notice builders, mirroring `usageLimits/alerts/alertContent.ts`'s split
@@ -68,16 +69,42 @@ export const buildPaymentFailedEmail = (input: { accountId: string; appBaseUrl: 
   };
 };
 
-export const buildAutoTopUpFailedEmail = (input: { accountId: string; appBaseUrl: string | null }): BillingEmail => {
+export const buildAutoTopUpFailedEmail = (input: {
+  accountId: string;
+  appBaseUrl: string | null;
+  pack: TopUpPackKind;
+}): BillingEmail => {
+  const cta = usageCta(input.accountId, input.appBaseUrl);
+  const voice = input.pack === "voice_minutes";
+  const packName = voice
+    ? `${PLAN_CATALOG.voiceMinutes.packMinutes}-minute voice pack`
+    : `${PLAN_CATALOG.topUp.conversations}-conversation top-up pack`;
+  const feature = voice ? "voice auto top-up" : "auto top-up";
+  return {
+    subject: voice ? "Voice auto top-up is off" : "Auto top-up is off",
+    content: {
+      preheader: `Your payment for a ${voice ? "voice pack" : "top-up pack"} didn't go through.`,
+      heading: `${voice ? "Voice auto top-up" : "Auto top-up"} is off — your payment didn't go through`,
+      paragraphs: [
+        `We couldn't charge your payment method for a ${packName}, so we turned ${feature} off.`,
+        `Update your payment method under Manage billing, then turn ${feature} back on.`,
+      ],
+      ...(cta ? { cta } : {}),
+    },
+  };
+};
+
+/** Once per run-out of the prepaid voice balance on Radioso's voice account. */
+export const buildVoiceMinutesRanOutEmail = (input: { accountId: string; appBaseUrl: string | null }): BillingEmail => {
   const cta = usageCta(input.accountId, input.appBaseUrl);
   return {
-    subject: "Auto top-up is off",
+    subject: "Voice minutes ran out",
     content: {
-      preheader: "Your payment for a top-up pack didn't go through.",
-      heading: "Auto top-up is off — your payment didn't go through",
+      preheader: "Calls on Radioso's voice account are paused.",
+      heading: "Your voice minutes ran out",
       paragraphs: [
-        `We couldn't charge your payment method for a ${PLAN_CATALOG.topUp.conversations}-conversation top-up pack, so we turned auto top-up off.`,
-        "Update your payment method under Manage billing, then turn auto top-up back on.",
+        "Calls on Radioso's voice account stop until the balance holds a minute again. Calls on your own voice vendor key keep running.",
+        "Buy voice minutes under Plan & usage, or turn on voice auto top-up.",
       ],
       ...(cta ? { cta } : {}),
     },

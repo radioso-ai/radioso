@@ -121,14 +121,29 @@ const createDeps = (overrides: Partial<BillingWebhookHandlerDeps> = {}): {
 
   const deps: BillingWebhookHandlerDeps = {
     repository,
-    usage: { assignProfile, addCredits, reverseCreditGrant },
+    usage: {
+      assignProfile,
+      addCredits,
+      addVoiceSeconds: vi.fn(async () => ({ balanceSeconds: 0, applied: true })),
+      reverseCreditGrant,
+      reverseVoiceGrant: vi.fn(async () => ({ found: false as const })),
+    },
     gateway: { getProduct, voidInvoice },
     autoTopUps: {
-      findById: findAutoTopUpById,
-      markPaid,
-      markFailed,
-      disable: disableAutoTopUp,
-      getSettings: getAutoTopUpSettings as unknown as AutoTopUpRepository["getSettings"],
+      conversations: {
+        findById: findAutoTopUpById,
+        markPaid,
+        markFailed,
+        disable: disableAutoTopUp,
+        getSettings: getAutoTopUpSettings as unknown as AutoTopUpRepository["getSettings"],
+      },
+      voice_minutes: {
+        findById: vi.fn(async () => null),
+        markPaid: vi.fn(),
+        markFailed: vi.fn(async () => false),
+        disable: vi.fn(),
+        getSettings: vi.fn(async () => null),
+      },
     },
     noticeMail: { send: noticeMailSend },
     accountAdministrators: { list: accountAdministratorsList },
@@ -1147,7 +1162,9 @@ describe("handleBillingWebhookEvent", () => {
         usage: {
           assignProfile: vi.fn(async () => undefined),
           addCredits: alreadySettledAddCredits,
+          addVoiceSeconds: vi.fn(async () => ({ balanceSeconds: 0, applied: false })),
           reverseCreditGrant: vi.fn(async () => ({ found: false as const })),
+          reverseVoiceGrant: vi.fn(async () => ({ found: false as const })),
         },
       });
       repository.rows.set(accountId, {

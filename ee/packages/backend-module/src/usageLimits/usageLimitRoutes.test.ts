@@ -226,6 +226,18 @@ describe("usage limit admin route auth", () => {
       .expect(400);
   });
 
+  it("rejects an invalid voice-seconds payload", async () => {
+    process.env.EE_USAGE_ADMIN_TOKEN = "secret-admin-token";
+
+    for (const body of [{ seconds: 0, reference: "grant-1" }, { seconds: 60, reference: "" }, { seconds: 60, reference: "grant-1", source: "purchase" }]) {
+      await request(createApp())
+        .post(`/api/v1/ee/usage-limits/accounts/${randomUUID()}/voice-seconds`)
+        .set("Authorization", "Bearer secret-admin-token")
+        .send(body)
+        .expect(400);
+    }
+  });
+
   it("requires a signed-in account session", async () => {
     await request(createSessionApp(inertDatabase))
       .get("/api/v1/ee/usage-limits/me")
@@ -439,6 +451,32 @@ describeIfDatabase("usage limit routes (database-backed)", () => {
       [sessionUserId],
     );
     expect(rows[0].count).toBe("0");
+  });
+
+  it("grants voice minutes once per reference, as a staff grant or a refund, and audits the grant", async () => {
+    process.env.EE_USAGE_ADMIN_TOKEN = "secret-admin-token";
+    const auditRecord = vi.fn(async () => undefined);
+    const reference = `voice-refund-${randomUUID()}`;
+    const grant = () =>
+      request(createSessionApp(database, { auditRecord }))
+        .post(`/api/v1/ee/usage-limits/accounts/${sessionAccountId}/voice-seconds`)
+        .set("Authorization", "Bearer secret-admin-token")
+        .send({ seconds: 90, reference, source: "refund" })
+        .expect(200);
+
+    const first = await grant();
+    const replay = await grant();
+
+    expect(first.body).toEqual(expect.objectContaining({ applied: true }));
+    expect(first.body.usage.monthlyVoice.balanceSeconds).toBe(first.body.balanceSeconds);
+    expect(replay.body).toEqual(expect.objectContaining({ applied: false, balanceSeconds: first.body.balanceSeconds }));
+    expect(auditRecord).toHaveBeenCalledWith({
+      accountId: sessionAccountId,
+      workspaceId: null,
+      eventType: "usage_limits.voice_seconds_added",
+      eventStatus: "success",
+      metadata: { seconds: 90, source: "refund", reference, applied: true, balanceSeconds: first.body.balanceSeconds },
+    });
   });
 
   it("grants prepaid credits once per reference and audits the grant", async () => {

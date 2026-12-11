@@ -19,11 +19,10 @@ import {
 } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/api-error'
 import {
+  autoTopUpOffNote,
   formatPlanPriceCents,
-  formatResetDate,
   largestPlanUsageKind,
   planUsageLevelHasActions,
-  planUsageKindsShown,
   planUsageLevelMessage,
   planUsagePercent,
   PLAN_USAGE_KIND_LABELS,
@@ -31,6 +30,8 @@ import {
 
 type MonthlyConversations = NonNullable<AccountUsageSummary['monthlyConversations']>
 type PendingAction = 'upgrade' | 'pack' | 'portal' | null
+
+const usageKinds = Object.keys(PLAN_USAGE_KIND_LABELS) as Array<keyof typeof PLAN_USAGE_KIND_LABELS>
 
 const INTERVAL_OPTIONS: readonly SegmentedControlOption<BillingInterval>[] = [
   { value: 'month', label: 'Monthly' },
@@ -238,7 +239,7 @@ export function PlanCard({ monthlyConversations }: { monthlyConversations: Month
           </div>
         </div>
         <div className="grid gap-2 text-sm text-muted-foreground sm:grid-cols-2">
-          {planUsageKindsShown(monthlyConversations.byKind).map((kind) => (
+          {usageKinds.map((kind) => (
             <div key={kind} className="flex items-center justify-between">
               <span>{PLAN_USAGE_KIND_LABELS[kind]}</span>
               <span className="text-foreground">{monthlyConversations.byKind[kind]}</span>
@@ -294,13 +295,8 @@ export function PlanCard({ monthlyConversations }: { monthlyConversations: Month
               </Select>{' '}
               times a month.
             </p>
-            {billing.autoTopUp.disabledReason && billing.autoTopUp.disabledAt ? (
-              <p className="text-sm text-muted-foreground">
-                {billing.autoTopUp.disabledReason === 'payment_disputed'
-                  ? 'Turned off after a payment was disputed on'
-                  : 'Turned off after a payment failed on'}{' '}
-                {formatResetDate(billing.autoTopUp.disabledAt)}.
-              </p>
+            {autoTopUpOffNote(billing.autoTopUp) ? (
+              <p className="text-sm text-muted-foreground">{autoTopUpOffNote(billing.autoTopUp)}</p>
             ) : null}
           </div>
         ) : null}

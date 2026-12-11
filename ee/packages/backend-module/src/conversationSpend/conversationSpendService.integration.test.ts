@@ -150,7 +150,7 @@ describeIfDatabase("conversation spend service", () => {
   });
 
   // The real conversation meter, pinned to a month, so meter rows are the ones production writes.
-  const meterAt = (instant: string) => new EnterpriseUsageLimitService(database, () => new Date(instant));
+  const meterAt = (instant: string) => new EnterpriseUsageLimitService(database, { now: () => new Date(instant) });
   const juneMeter = () => meterAt(juneMidMonth);
 
   const seedAccount = async (profileKey: string | null): Promise<SeededAccount> => {

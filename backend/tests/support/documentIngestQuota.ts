@@ -4,7 +4,7 @@
  * failed job (`document_processing_jobs.last_error_code`); this reads that code, never the failure text.
  */
 import { EvalProviderQuotaExhaustedError } from "../../src/modules/eval/suite/index.js";
-import { PROVIDER_QUOTA_EXHAUSTED_CODE } from "../../src/modules/documents/services/documentProcessingWorker.js";
+import { PROVIDER_QUOTA_EXHAUSTED_CODE } from "../../src/modules/documents/services/documentJobFailureCode.js";
 import type { Db } from "../../src/shared/infra/kysely/types.js";
 
 /** The error codes of a document's failed jobs. */

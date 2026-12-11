@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import {
+  INFRASTRUCTURE_STEP_PREFIX,
   WATCHED_WORKFLOWS,
   decideFailureAction,
   reportWorkflowFailure,
@@ -176,6 +177,62 @@ test('a CI failure that fails again on retry opens one issue and hands it to the
     ref: 'main',
     inputs: { issue_number: '500' },
   })
+})
+
+const infrastructureJob = (suiteConclusion) => ({
+  ...failedJob,
+  name: 'evals',
+  steps: [
+    { name: 'Run conversation-quality suite', conclusion: suiteConclusion },
+    { name: `${INFRASTRUCTURE_STEP_PREFIX} model provider quota exhausted`, conclusion: 'failure' },
+  ],
+})
+
+test('a nightly eval run that ended on a provider-quota infrastructure step is filed without starting the agent', async () => {
+  const github = fakeGitHub({ jobs: [infrastructureJob('success')] })
+
+  const result = await report(github, evalRun())
+
+  assert.deepEqual(result, { outcome: 'opened', issue: 500 })
+  const [created] = callsTo(github, 'create')
+  assert.equal(created.params.title, 'Infrastructure failure on main: Conversation Quality Evals')
+  assert.deepEqual(created.params.labels, ['bug', 'ci-failure'])
+  assert.match(created.params.body, /infrastructure failure, not a product regression/)
+  assert.equal(callsTo(github, 'createWorkflowDispatch').length, 0)
+})
+
+test('a code failure the night after an infrastructure failure opens its own issue and starts the agent', async () => {
+  const github = fakeGitHub({
+    openIssues: [{ number: 40, title: 'Infrastructure failure on main: Conversation Quality Evals', body: '' }],
+    jobs: [{ ...failedJob, name: 'evals' }],
+  })
+
+  const result = await report(github, evalRun())
+
+  assert.deepEqual(result, { outcome: 'opened', issue: 500 })
+  assert.equal(callsTo(github, 'create')[0].params.title, 'Failing on main: Conversation Quality Evals')
+  assert.equal(callsTo(github, 'createWorkflowDispatch').length, 1)
+})
+
+test('a later infrastructure failure comments on the open infrastructure issue', async () => {
+  const github = fakeGitHub({
+    openIssues: [{ number: 40, title: 'Infrastructure failure on main: Conversation Quality Evals', body: '' }],
+    jobs: [infrastructureJob('success')],
+  })
+
+  const result = await report(github, evalRun())
+
+  assert.deepEqual(result, { outcome: 'commented', issue: 40 })
+  assert.equal(callsTo(github, 'create').length, 0)
+})
+
+test('an infrastructure step next to a real failed step is still handed to the agent', async () => {
+  const github = fakeGitHub({ jobs: [infrastructureJob('failure')] })
+
+  await report(github, evalRun())
+
+  assert.deepEqual(callsTo(github, 'create')[0].params.labels, ['bug', 'ci-failure', 'agent:fix'])
+  assert.equal(callsTo(github, 'createWorkflowDispatch').length, 1)
 })
 
 test('a nightly eval failure is filed at once, without spending a retry', async () => {

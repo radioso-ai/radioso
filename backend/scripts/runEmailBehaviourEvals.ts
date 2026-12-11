@@ -41,11 +41,12 @@ import { EMAIL_BEHAVIOUR_AGENT, EMAIL_BEHAVIOUR_COMPANY, emailBehaviourCases } f
 import {
   formatResultsTable,
   gateFailures,
-  runEmailBehaviourCase,
   type CaseResult,
+  runEmailBehaviourCase,
   type ReplyJudge,
 } from "../tests/support/emailBehaviourSuite.js";
 import { EmailMailboxHarness } from "../tests/support/emailMailboxHarness.js";
+import { evalInfrastructureFailureOf, reportEvalInfrastructureFailure } from "../tests/support/evalInfrastructureFailure.js";
 
 const CORPUS_DIR = fileURLToPath(new URL("../tests/fixtures/email-behaviour/corpus/", import.meta.url));
 const DEFAULT_OUT_DIR = fileURLToPath(new URL("../../.context/email-behaviour/", import.meta.url));
@@ -213,6 +214,10 @@ const main = async (): Promise<void> => {
 };
 
 main().catch((error: unknown) => {
+  const infrastructure = evalInfrastructureFailureOf(error);
+  if (infrastructure) {
+    process.exit(reportEvalInfrastructureFailure(infrastructure, print));
+  }
   print(error instanceof Error ? error.stack ?? error.message : String(error));
   process.exit(1);
 });

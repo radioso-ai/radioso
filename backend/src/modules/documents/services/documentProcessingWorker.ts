@@ -18,7 +18,7 @@ import type {
 } from "../../../db/repositories/documentProcessingJobRepository.js";
 import { DocumentProcessingService } from "./documentProcessingService.js";
 import { getProviderFailureReason, isPermanentProviderFailure } from "../../../shared/infra/llm/providerErrors.js";
-import { AppError } from "../../../shared/domain/errors.js";
+import { jobFailureCode } from "./documentJobFailureCode.js";
 import { NoopDocumentJobDispatcher, type DocumentJobDispatcherPort } from "./documentJobDispatcher.js";
 import { documentFailedEvent, documentProcessedEvent } from "./documentWorkspaceEvents.js";
 import type {
@@ -575,7 +575,7 @@ export class DocumentProcessingWorker {
       : undefined;
     await this.failJobTerminally(job, {
       reason: message,
-      errorCode: error instanceof AppError ? error.code : null,
+      errorCode: jobFailureCode(error),
       isPermanent,
       terminalProfileFailureKind,
       durationMs,

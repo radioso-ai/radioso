@@ -78,3 +78,26 @@ export function getApiErrorMessage(error: unknown, fallback: string): string {
 
   return fallback
 }
+
+/**
+ * Seconds the server asked the caller to wait before retrying: the `Retry-After` header the API
+ * client keeps on the error, else the `retryAfterSeconds` the error body carries (top level or in
+ * `details`). Undefined when the server named none.
+ */
+export function getApiErrorRetryAfterSeconds(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') return undefined
+  const positive = (value: unknown): number | undefined => (
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+  )
+  const header = 'responseRetryAfterSeconds' in error ? positive(error.responseRetryAfterSeconds) : undefined
+  if (header !== undefined) return header
+  const details = getApiErrorDetails(error)
+  if (details && typeof details === 'object' && 'retryAfterSeconds' in details) {
+    const fromDetails = positive(details.retryAfterSeconds)
+    if (fromDetails !== undefined) return fromDetails
+  }
+  if ('error' in error && error.error && typeof error.error === 'object' && 'retryAfterSeconds' in error.error) {
+    return positive(error.error.retryAfterSeconds)
+  }
+  return undefined
+}

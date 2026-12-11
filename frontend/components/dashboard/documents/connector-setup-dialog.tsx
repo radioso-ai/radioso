@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Download, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -18,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { usePollFailure } from '@/hooks/use-poll-failure'
 import {
   ConnectorConflictError,
   ConnectorValidationError,
@@ -25,9 +26,7 @@ import {
   type ConnectorConfigFieldDefinition,
   type ConnectorDetail,
 } from '@/lib/api-connectors'
-import { getApiErrorMessage } from '@/lib/api-error'
-import { useAuth } from '@/lib/auth-context'
-import { decidePollRetry } from '@/lib/poll-retry-policy'
+import { getApiErrorMessage, getApiErrorStatus } from '@/lib/api-error'
 
 type FieldValueMap = Record<string, string>
 type FieldErrorMap = Record<string, string>
@@ -263,11 +262,7 @@ export function ConnectorSetupDialog({
     }
   }, [])
 
-  const { discardSession } = useAuth()
-  const discardSessionRef = useRef(discardSession)
-  useEffect(() => {
-    discardSessionRef.current = discardSession
-  }, [discardSession])
+  const pollFailure = usePollFailure(DETAIL_POLL_MS)
 
   const loadDetail = useCallback(async (options?: { resetForm?: boolean; autoExpand?: boolean }) => {
     const next = await connectorsApi.get(connectorId)
@@ -297,7 +292,7 @@ export function ConnectorSetupDialog({
   useEffect(() => {
     if (!open) return
     let stopped = false
-    let consecutiveFailures = 0
+    pollFailure.onSuccess()
     let timer: number | undefined
     const scheduleNext = (delayMs: number) => {
       timer = window.setTimeout(() => {
@@ -307,18 +302,15 @@ export function ConnectorSetupDialog({
         }
         loadDetail({ resetForm: false, autoExpand: false }).then(
           () => {
-            consecutiveFailures = 0
+            pollFailure.onSuccess()
             if (!stopped) scheduleNext(DETAIL_POLL_MS)
           },
           (error: unknown) => {
             if (stopped) return
-            consecutiveFailures += 1
-            const decision = decidePollRetry({ error, consecutiveFailures, intervalMs: DETAIL_POLL_MS })
-            if (decision.action === 'stop') {
-              if (decision.reason === 'unauthenticated') discardSessionRef.current()
-              return
-            }
-            scheduleNext(decision.delayMs)
+            // The connector was deleted elsewhere; there is nothing left to refresh.
+            if (getApiErrorStatus(error) === 404) return
+            const delayMs = pollFailure.onFailure(error)
+            if (delayMs !== null) scheduleNext(delayMs)
           },
         )
       }, delayMs)
@@ -328,7 +320,7 @@ export function ConnectorSetupDialog({
       stopped = true
       window.clearTimeout(timer)
     }
-  }, [loadDetail, open])
+  }, [loadDetail, open, pollFailure])
 
   const setFieldValue = useCallback((key: string, value: string) => {
     setValues((current) => ({ ...current, [key]: value }))

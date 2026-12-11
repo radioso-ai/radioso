@@ -37,4 +37,19 @@ describe('decidePollRetry', () => {
     expect(decidePollRetry({ error: httpError(429, 1), consecutiveFailures: 3, intervalMs: 1000 }))
       .toEqual({ action: 'retry', delayMs: 4000 })
   })
+
+  it('does not let the cap shorten a Retry-After', () => {
+    expect(decidePollRetry({ error: httpError(429, 120), consecutiveFailures: 1, intervalMs: 1000 }))
+      .toEqual({ action: 'retry', delayMs: 120_000 })
+  })
+
+  it('never retries sooner than the loop interval, even above the cap', () => {
+    expect(decidePollRetry({ error: httpError(503), consecutiveFailures: 1, intervalMs: 45_000 }))
+      .toEqual({ action: 'retry', delayMs: 45_000 })
+  })
+
+  it('applies a caller-supplied cap to the backoff', () => {
+    expect(decidePollRetry({ error: httpError(503), consecutiveFailures: 6, intervalMs: 1000, maxDelayMs: 10_000 }))
+      .toEqual({ action: 'retry', delayMs: 10_000 })
+  })
 })

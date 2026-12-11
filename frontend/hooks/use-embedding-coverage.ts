@@ -1,35 +1,31 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
+import { usePollFailure } from '@/hooks/use-poll-failure'
 import { settingsApi } from '@/lib/api'
 import type { EmbeddingCoverage } from '@/lib/api-types'
-import { useAuth } from '@/lib/auth-context'
-import { decidePollRetry } from '@/lib/poll-retry-policy'
 
 const DEFAULT_POLL_INTERVAL_MS = 20_000
 
 /**
  * Refreshes canonical embedding coverage while indexing may still be moving.
- * Failed supplementary reads stay hidden, but retry because a transient outage
- * must not permanently remove operator visibility.
+ * Failed supplementary reads stay hidden, but retry with a growing delay because a
+ * transient outage must not permanently remove operator visibility. A 401 (the session
+ * ended) or 403 stops the poll, and a 401 hands off to the session-ended handling.
  */
 export function useEmbeddingCoverage(
   embeddingModel: string,
   intervalMs = DEFAULT_POLL_INTERVAL_MS,
 ): EmbeddingCoverage | null {
-  const { discardSession } = useAuth()
-  const discardSessionRef = useRef(discardSession)
-  useEffect(() => {
-    discardSessionRef.current = discardSession
-  }, [discardSession])
+  const pollFailure = usePollFailure(intervalMs)
   const [coverage, setCoverage] = useState<EmbeddingCoverage | null>(null)
 
   useEffect(() => {
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
 
-    let consecutiveFailures = 0
+    pollFailure.onSuccess()
 
     const scheduleNext = (delayMs: number) => {
       if (active) {
@@ -42,18 +38,13 @@ export function useEmbeddingCoverage(
         const next = await settingsApi.getEmbeddingCoverage()
         if (!active) return
         setCoverage(next)
-        consecutiveFailures = 0
+        pollFailure.onSuccess()
         if (next.missingChunks > 0) scheduleNext(intervalMs)
       } catch (error) {
         if (!active) return
         setCoverage(null)
-        consecutiveFailures += 1
-        const decision = decidePollRetry({ error, consecutiveFailures, intervalMs })
-        if (decision.action === 'stop') {
-          if (decision.reason === 'unauthenticated') discardSessionRef.current()
-          return
-        }
-        scheduleNext(decision.delayMs)
+        const delayMs = pollFailure.onFailure(error)
+        if (delayMs !== null) scheduleNext(delayMs)
       }
     }
 
@@ -62,7 +53,7 @@ export function useEmbeddingCoverage(
       active = false
       if (timer) clearTimeout(timer)
     }
-  }, [embeddingModel, intervalMs])
+  }, [embeddingModel, intervalMs, pollFailure])
 
   return coverage
 }

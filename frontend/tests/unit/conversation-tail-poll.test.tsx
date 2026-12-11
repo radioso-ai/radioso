@@ -14,8 +14,8 @@ import { useConversationTail } from '@/hooks/use-conversation-tail'
 const tail = { messages: [], cursor: 'c1', ownership: undefined, activity: undefined, activityCursor: null }
 const httpError = (status: number) => Object.assign(new Error(`status ${status}`), { status, error: { code: 'HTTP_ERROR', message: 'x' } })
 
-function Probe() {
-  useConversationTail({ conversationId: 'c', enabled: true, intervalMs: 1000 })
+function Probe({ onNotFound }: { onNotFound?: () => void }) {
+  useConversationTail({ conversationId: 'c', enabled: true, intervalMs: 1000, onNotFound })
   return null
 }
 
@@ -40,9 +40,9 @@ describe('useConversationTail polling', () => {
   })
 
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
-  const mountAndAdvance = async (ms: number) => {
+  const mountAndAdvance = async (ms: number, onNotFound?: () => void) => {
     await act(async () => {
-      root.render(<Probe />)
+      root.render(<Probe onNotFound={onNotFound} />)
       await vi.advanceTimersByTimeAsync(ms)
     })
   }
@@ -91,5 +91,37 @@ describe('useConversationTail polling', () => {
     expect(tailConversation).toHaveBeenCalledTimes(4)
     await advance(1000)
     expect(tailConversation).toHaveBeenCalledTimes(5)
+  })
+
+  it('caps the backoff at ten seconds so a live inbox catches up quickly', async () => {
+    tailConversation.mockRejectedValue(httpError(503))
+    await mountAndAdvance(0)
+    await advance(1000 + 2000 + 4000 + 8000)
+    expect(tailConversation).toHaveBeenCalledTimes(5)
+    await advance(9999)
+    expect(tailConversation).toHaveBeenCalledTimes(5)
+    await advance(1)
+    expect(tailConversation).toHaveBeenCalledTimes(6)
+  })
+
+  it('still stops and reports when the conversation is gone', async () => {
+    const onNotFound = vi.fn()
+    tailConversation.mockRejectedValue(Object.assign(httpError(404), { error: { code: 'not_found', message: 'x' } }))
+    await mountAndAdvance(60_000, onNotFound)
+    expect(tailConversation).toHaveBeenCalledTimes(1)
+    expect(onNotFound).toHaveBeenCalledTimes(1)
+    expect(discardSession).not.toHaveBeenCalled()
+  })
+
+  it('does not end the session when the poll was unmounted during an in-flight 401', async () => {
+    let rejectTail: (error: unknown) => void = () => {}
+    tailConversation.mockImplementation(() => new Promise((_, reject) => { rejectTail = reject }))
+    await mountAndAdvance(0)
+    expect(tailConversation).toHaveBeenCalledTimes(1)
+    act(() => root.render(<div />))
+    await act(async () => { rejectTail(httpError(401)) })
+    await advance(60_000)
+    expect(discardSession).not.toHaveBeenCalled()
+    expect(tailConversation).toHaveBeenCalledTimes(1)
   })
 })

@@ -2,12 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react'
 
+import { usePollFailure } from '@/hooks/use-poll-failure'
 import { getApiErrorCode } from '@/lib/api-error'
 import { hitlApi } from '@/lib/api-hitl'
 import type { ChatConversationMessage, ConversationActivityEntry, ConversationOwnership } from '@/lib/api-types'
-import { useAuth } from '@/lib/auth-context'
 import { mergeTailMessages } from '@/lib/conversation-tail'
-import { decidePollRetry } from '@/lib/poll-retry-policy'
 
 interface UseConversationTailInput {
   conversationId: string
@@ -49,6 +48,9 @@ interface ConversationTailState {
   hasPolled: boolean
 }
 
+// A live inbox must not lag long behind once an outage clears.
+const MAX_FAILURE_DELAY_MS = 10_000
+
 export const useConversationTail = ({
   conversationId,
   enabled,
@@ -57,13 +59,11 @@ export const useConversationTail = ({
   onNotFound,
   restartKey = 0,
 }: UseConversationTailInput): ConversationTailState => {
-  const { discardSession } = useAuth()
+  const pollFailure = usePollFailure(intervalMs, MAX_FAILURE_DELAY_MS)
   const onNotFoundRef = useRef(onNotFound)
-  const discardSessionRef = useRef(discardSession)
   useEffect(() => {
     onNotFoundRef.current = onNotFound
-    discardSessionRef.current = discardSession
-  }, [onNotFound, discardSession])
+  }, [onNotFound])
   const [messages, setMessages] = useState<ChatConversationMessage[]>([])
   const [ownership, setOwnership] = useState<ConversationOwnership | undefined>()
   const [activity, setActivity] = useState<ConversationActivityEntry[] | undefined>()
@@ -76,7 +76,7 @@ export const useConversationTail = ({
     let timeoutId: ReturnType<typeof setTimeout> | undefined
     let currentCursor: string | undefined = initialCursor
     let currentActivityCursor: string | undefined
-    let consecutiveFailures = 0
+    pollFailure.onSuccess()
 
     queueMicrotask(() => {
       if (cancelled) {
@@ -123,7 +123,7 @@ export const useConversationTail = ({
         setHasPolled(true)
         currentCursor = tail.cursor ?? undefined
         currentActivityCursor = tail.activityCursor ?? undefined
-        consecutiveFailures = 0
+        pollFailure.onSuccess()
       } catch (caught) {
         if (cancelled) {
           return
@@ -135,15 +135,8 @@ export const useConversationTail = ({
           return
         }
 
-        consecutiveFailures += 1
-        const decision = decidePollRetry({ error: caught, consecutiveFailures, intervalMs })
-        if (decision.action === 'stop') {
-          if (decision.reason === 'unauthenticated') {
-            discardSessionRef.current()
-          }
-          return
-        }
-        scheduleNextPoll(decision.delayMs)
+        const delayMs = pollFailure.onFailure(caught)
+        if (delayMs !== null) scheduleNextPoll(delayMs)
         return
       }
 
@@ -159,7 +152,7 @@ export const useConversationTail = ({
       }
     }
     // restartKey only has to re-run the effect; the effect body reads nothing from it.
-  }, [conversationId, enabled, initialCursor, intervalMs, restartKey])
+  }, [conversationId, enabled, initialCursor, intervalMs, restartKey, pollFailure])
 
   return {
     messages: enabled ? messages : [],

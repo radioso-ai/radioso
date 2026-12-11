@@ -1,4 +1,4 @@
-import { getApiErrorStatus } from '@/lib/api-error'
+import { getApiErrorRetryAfterSeconds, getApiErrorStatus } from '@/lib/api-error'
 
 type PollRetryDecision =
   | { action: 'stop'; reason: 'unauthenticated' | 'forbidden' }
@@ -13,13 +13,6 @@ interface PollRetryInput {
   /** The poll's normal interval, which the first retry keeps. */
   intervalMs: number
   maxDelayMs?: number
-}
-
-const retryAfterMs = (error: unknown): number => {
-  const seconds = error && typeof error === 'object' && 'responseRetryAfterSeconds' in error
-    ? error.responseRetryAfterSeconds
-    : undefined
-  return typeof seconds === 'number' && seconds > 0 ? seconds * 1000 : 0
 }
 
 /**
@@ -40,5 +33,7 @@ export const decidePollRetry = ({
 
   const exponent = Math.min(Math.max(consecutiveFailures - 1, 0), 16)
   const backoff = intervalMs * 2 ** exponent
-  return { action: 'retry', delayMs: Math.min(maxDelayMs, Math.max(backoff, retryAfterMs(error))) }
+  // The cap bounds the backoff only: a server's Retry-After and the loop's own interval are floors.
+  const retryAfterMs = (getApiErrorRetryAfterSeconds(error) ?? 0) * 1000
+  return { action: 'retry', delayMs: Math.max(Math.min(maxDelayMs, backoff), retryAfterMs, intervalMs) }
 }

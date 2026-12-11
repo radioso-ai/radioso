@@ -120,6 +120,19 @@ describe("TurnPlanCoordinator.plan", () => {
     }), expect.anything(), expect.anything());
   });
 
+  it("passes the period the previous request resolved to on to the planner", async () => {
+    const service = serviceReturning(plan());
+    const priorRequestedDateRange = { dateFrom: "2027-03-01", dateTo: "2027-03-31" };
+
+    await new TurnPlanCoordinator(service).plan(inputs({ priorRequestedDateRange }));
+
+    expect(service.plan).toHaveBeenCalledWith(
+      expect.objectContaining({ priorRequestedDateRange }),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
   it("bypasses when routine candidates exceed the bound", async () => {
     const many: RankableRoutineCandidates = {
       kind: "rank",

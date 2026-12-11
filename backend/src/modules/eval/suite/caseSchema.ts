@@ -115,6 +115,7 @@ export type VoiceEvalTurnScript =
     };
 
 const answerMatchMode = z.enum(["substring", "regex"]);
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const metadataValue = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const pageContextSchema = z.object({
   pageUrl: z.string().trim().max(2048).nullable().optional(),
@@ -169,6 +170,7 @@ const suiteAssertionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("turn_directive_committed"), directive: z.string().min(1) }),
   z.object({ type: z.literal("turn_withhold_unrevised") }),
   z.object({ type: z.literal("turn_queries_exclude"), term: z.string().min(1) }),
+  z.object({ type: z.literal("turn_requested_date_range"), dateFrom: isoDate, dateTo: isoDate }),
   z.object({ type: z.literal("voice_bridge_emitted"), expected: z.boolean(), deterministicOnly: z.boolean().optional() }),
   z.object({ type: z.literal("voice_turn_limit_reached"), expected: z.boolean(), deterministicOnly: z.boolean().optional() }),
   z.object({

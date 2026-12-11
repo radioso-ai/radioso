@@ -25,6 +25,7 @@ import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import { setTraceAttributes } from "../../../shared/observability/tracing/operations.js";
+import type { RequestedDateRange } from "../../retrieval/public.js";
 import type { PageReadCapability } from "./pageRead/pageReadDecision.js";
 import { traceTurnResponseLanguage } from "./turnResponseLanguage.js";
 import {
@@ -205,6 +206,8 @@ export interface TurnPlanInputs {
   semanticRewriteInstructions?: string;
   lexicalRewriteInstructions?: string;
   conversationSummary?: string;
+  /** The period the conversation's previous request resolved to. */
+  priorRequestedDateRange?: RequestedDateRange;
   pageReadCapability?: PageReadCapability | null;
   /**
    * The owning module's prepared routine candidates for this turn (already
@@ -296,6 +299,7 @@ export class TurnPlanCoordinator {
       semanticRewriteInstructions: input.semanticRewriteInstructions,
       lexicalRewriteInstructions: input.lexicalRewriteInstructions,
       conversationSummary: input.conversationSummary,
+      priorRequestedDateRange: input.priorRequestedDateRange,
       pageReadCapability: input.pageReadCapability,
       routineCandidates: prepared ? prepared.candidates : [],
       directiveCandidates: input.directiveCandidates,

@@ -84,6 +84,7 @@ import type { RoutineConsentSessionState, SessionRoutineConsentStore } from "./r
 import { buildTurnTraceForPresentation } from "./chatTurnLifecycle.js";
 import { observeReplayFirstAnswerChunkLatency } from "./streamPerformanceMetrics.js";
 import {
+  preparedTurnInterpretationInput,
   resolveConversationTurnInterpretationContext,
   type ChatConversationTurnInterpreter,
   type TurnInterpretationContextSettings,
@@ -768,11 +769,8 @@ export class WorkbenchReplayRunner {
       plan: () => ({
         query,
         history: session.history,
-        ...resolveConversationTurnInterpretationContext({
-          workspaceId: session.agent.workspaceId,
-          agentSkillSettings: session.agent.skillSettings,
-          conversationSummary: session.conversationSummary,
-        }, this.options.turnPlanInterpretationContextSettings),
+        ...resolveConversationTurnInterpretationContext(
+          preparedTurnInterpretationInput(session), this.options.turnPlanInterpretationContextSettings),
         pageReadCapability: session.pageReadCapability,
         directiveCandidates: contextualDirectiveCandidates({
           routes: [session.turnRoute, CHAT_TURN_ROUTE.DIRECT, CHAT_TURN_ROUTE.RETRIEVAL],

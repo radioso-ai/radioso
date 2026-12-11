@@ -15,7 +15,7 @@ repo-committed regression suite you run from the CLI.
 | `corpus.ts` | 8 seed documents with quotable facts (30-day refund, $49 Pro plan, SOC 2 Type II, two residential courses priced differently, and a mountain yoga course whose page lists its fees in euro) |
 | `replyBlockCases.ts` | the `reply-blocks` cases and their own corpus: five bookshop product pages with covers, the bookshop's returns page with a picture, and a guest house page with photos in its text, and the images the runner seeds for them |
 | `sectionedPageCases.ts` | the sectioned page cases and their own corpus: invented products' markdown pricing pages with one heading per plan, in English and Italian, help pages that name the plans in passing, and the pages the counter-cases search past (see [Sectioned page cases](#sectioned-page-cases)) |
-| `refinementCases.ts` | the narrowing follow-up cases and their own corpus: an invented product's help centre in English, Italian, and German, with general pages about sensitive data, pages about building routines and their fields, two plan pages, two shipping pages, and two add-on pages per language (see [Narrowing follow-up cases](#narrowing-follow-up-cases)) |
+| `refinementCases.ts` | the narrowing follow-up cases and their own corpus: an invented product's help centre in English, Italian, and German, with general pages about sensitive data, pages about building routines and their fields, two plan pages, two shipping pages, two add-on pages per language, and Italian workshop pages, four dated in March and April 2027 and one undated list (see [Narrowing follow-up cases](#narrowing-follow-up-cases)) |
 | `pdfFigureCases.ts` | the PDF figure cases and their own corpus: two uploaded PDFs, imported as files (see [PDF figure case](#pdf-figure-case)); `lumenManualPdf.ts` and `lumenScheduleManualPdf.ts` build their bytes |
 | `lumenManualPdf.ts` | builds the invented Lumen-7 serial setup manual as a PDF Buffer: a settings-dialog screenshot on page 1, plain text on page 2, a ruled table on page 3 |
 | `lumenScheduleManualPdf.ts` | builds the invented Lumen-7 lamp schedule manual as a PDF Buffer: a settings screen with marked options on page 1, a poster with a sparse table on page 2, a retrofit diagram whose lines join each vessel class to its update on page 3 |
@@ -35,7 +35,8 @@ Two layers (see `src/modules/eval/suite/`):
   `routine_slots_unfilled`, `routine_slots_returned`, `routine_slots_not_returned`,
   `routine_yielded`, `turn_asks_clarification`,
   `turn_grounding_verdict`, `turn_answer_coverage`, `turn_persists_no_reply`, `turn_reply_source`,
-  `turn_asks_to_write_user_message`, `turn_directive_committed`, `turn_withhold_unrevised`, `turn_queries_exclude`, `reply_block`, `no_reply_block`, `answer_excludes_image_url`,
+  `turn_asks_to_write_user_message`, `turn_directive_committed`, `turn_withhold_unrevised`, `turn_queries_exclude`,
+  `turn_requested_date_range`, `reply_block`, `no_reply_block`, `answer_excludes_image_url`,
   `retrieval_lexical_top_k_includes_passage`, `retrieval_lexical_full_matches_exclude_passage`,
   `retrieval_answer_top_k_includes_passage`, plus the product
   `retrieval_*`, `answer_cites_document`, `answer_contains` / `answer_does_not_contain`.
@@ -337,6 +338,17 @@ the price?") and `-it` ("Parlami del componente aggiuntivo Traduzione.", then "E
 other add-on's page names its price with the request's own word, so a turn that drops the earlier
 subject finds it first. Each requires the earlier add-on's page cited, its price in the answer, and
 the other add-on's price absent.
+
+`refinement-follow-up-keeps-period-it` holds a period across a follow-up. The visitor asks "Vorrei
+fare un workshop a marzo 2027, cosa posso fare?", gets the two March workshops, then asks "Quali
+sono per principianti?" (which are for beginners?). The follow-up names no period, so it keeps the
+month the earlier request resolved to. The help centre holds a beginners' and an experienced users'
+workshop page for March 2027 and for April 2027, each dated with its day, and an undated list of
+every workshop that also names «Partenza rapida per negozi online», a beginners' workshop with no
+date. The case requires `turn_requested_date_range` of 2027-03-01 to 2027-03-31, read from the
+retrieval interpretation, the March beginners' page cited, and no «Partenza rapida» in the answer.
+The case replays the first exchange as history, so the planner reads the period from the
+conversation; a live chat turn is also given the period the previous request resolved to.
 
 The pages describe an invented product, and the shared corpus's security page answers "sensitive
 data" too, so the cases run in a workspace beside the target named `Conversation-quality

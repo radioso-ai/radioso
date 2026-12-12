@@ -515,11 +515,49 @@ export const routinesSection: AudiencePulseRoutinesSection = {
 /** The busy report with how its routines did. */
 export const routinesReport: AudiencePulseHydratedReport = { ...busyReport, routines: routinesSection };
 
-/** Class booking's dropped and stuck runs, the latest to end first: one a day back from the period's end. */
-export const classBookingStoppedRuns = (count: number): AudiencePulseRoutineStoppedRun[] =>
-  Array.from({ length: count }, (_, index) => ({
-    conversationId: `cccccccc-cccc-4ccc-8ccc-${String(index + 1).padStart(12, "0")}`,
-    stepId: index % 3 === 2 ? "pick_class" : "ask_email",
-    outcome: index % 4 === 3 ? "stuck" : "dropped",
-    endedAt: new Date(Date.parse(period.end) - (index + 1) * DAY_MS).toISOString(),
-  }));
+/** Where Class booking's 30 dropped and stuck runs stopped, as its steps count them. */
+const CLASS_BOOKING_STOPS: ReadonlyArray<readonly [stepId: string, count: number]> = [
+  ["ask_email", 19],
+  ["pick_class", 6],
+  ["ask_name", 3],
+  ["ask_phone", 2],
+];
+
+/** The three runs that got stuck, by position in the list: each falls on the email step. The rest dropped. */
+const CLASS_BOOKING_STUCK_RUNS = new Set([3, 13, 23]);
+
+/**
+ * Class booking's dropped and stuck runs, the latest to end first, one a day back from the period's
+ * end: as many at each step as the routine's steps say stopped there, spread through the list.
+ */
+export const classBookingStoppedRuns = (): AudiencePulseRoutineStoppedRun[] =>
+  CLASS_BOOKING_STOPS
+    .flatMap(([stepId, count]) => Array.from({ length: count }, (_, nth) => ({ stepId, at: (nth + 0.5) / count })))
+    .sort((left, right) => left.at - right.at || left.stepId.localeCompare(right.stepId))
+    .map(({ stepId }, index) => ({
+      conversationId: `cccccccc-cccc-4ccc-8ccc-${String(index + 1).padStart(12, "0")}`,
+      stepId,
+      outcome: CLASS_BOOKING_STUCK_RUNS.has(index) ? "stuck" : "dropped",
+      endedAt: new Date(Date.parse(period.end) - (index + 1) * DAY_MS).toISOString(),
+    }));
+
+const noAnswers: AudiencePulseAnswerSummary = { answered: 0, partial: 0, unanswered: 0, unclear: 0, outOfScope: 0, notAssessed: 0 };
+
+/**
+ * A period whose visitors ran routines and asked nothing: the routines section beside empty question
+ * figures, and no summary, as a refresh saves it.
+ */
+export const routinesOnlyReport: AudiencePulseHydratedReport = (() => {
+  const { summary: _summary, ...report } = reportFor({
+    summary: "",
+    topics: [],
+    unclassified: { questions: 0, answers: noAnswers, noAnswer: 0 },
+    conversations: 0,
+    previous: { questions: 0, conversations: 0, answered: 0, noAnswer: 0, notAssessed: 0 },
+    channels: [],
+    gaps: [],
+    recommendations: [],
+    dissolved: [],
+  });
+  return { ...report, previousPeriod: null, previousGeneratedAt: null, caveats: [], routines: routinesSection };
+})();

@@ -3544,6 +3544,65 @@ describe("AudiencePulseService routines (#2032)", () => {
     });
   });
 
+  it("saves a report of how routines did when visitors ran them but asked nothing, without a summary or quota", async () => {
+    let saved: AudiencePulseStoredReport | null = null;
+    const noQuestions: AudiencePulseServiceDependencies["historySource"] = {
+      async read() { return { ...history(), coverage: { populationSize: 0, sampleSize: 0, sampled: false }, evidence: [] }; },
+      async listEligibleQuestionIds() { return []; },
+      async readPeriodOutcomes() { return []; },
+      async rehydrate() { return new Map(); },
+      async readEvidenceAnchor() { return null; },
+    };
+    const { service, calls } = createService({
+      historySource: noQuestions,
+      routineRuns: bookingRuns(3, 1),
+      routineCatalog: bookingCatalog,
+      snapshotStore: {
+        ...snapshotStoreFor(null),
+        async replace(input) { saved = input.report; return { ...input, revision: "revision-1" }; },
+      },
+    });
+
+    const result = await service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+
+    expect(result).toMatchObject({
+      kind: "completed",
+      report: {
+        coverage: { populationSize: 0, facetReadyQuestionCount: 0 },
+        themes: [],
+        totals: { questionCount: 0 },
+        routines: { totals: { started: 4, completed: 3 }, routines: [{ name: "Table booking" }] },
+      },
+    });
+    expect(result.kind === "completed" ? result.report.summary : "unread").toBeUndefined();
+    expect(saved).toMatchObject({ routines: { totals: { started: 4 } }, routineDrillDown: { entrySteps: [{ routineId: "booking" }] } });
+    expect(calls).toMatchObject({ inference: 0, reserve: 0, censusRun: 0, leaseRelease: 1 });
+    expect(calls.auditEvents.at(-1)).toMatchObject({
+      eventType: "audience_pulse.refresh_completed",
+      metadata: { populationSize: 0, routineRunCount: 4 },
+    });
+  });
+
+  it("finds no traffic when visitors asked nothing and ran no routine", async () => {
+    const { service, calls } = createService({
+      historySource: {
+        async read() { return { ...history(), coverage: { populationSize: 0, sampleSize: 0, sampled: false }, evidence: [] }; },
+        async listEligibleQuestionIds() { return []; },
+        async readPeriodOutcomes() { return []; },
+        async rehydrate() { return new Map(); },
+        async readEvidenceAnchor() { return null; },
+      },
+      // Runs in the previous period only: nothing started in this one.
+      routineRuns: { ...bookingRuns(0, 0), async readPeriod() { return []; } },
+      routineCatalog: bookingCatalog,
+    });
+
+    const result = await service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+
+    expect(result.kind).toBe("no_traffic");
+    expect(calls).toMatchObject({ inference: 0, reserve: 0, replace: 0 });
+  });
+
   it("tells the summary call nothing about routines when none ran", async () => {
     const prompts: string[] = [];
     const { service } = createService({

@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import type { AudiencePulseHydratedReport } from "@/lib/api-audience-pulse";
 
-import { classBookingStoppedRuns, routinesReport, routinesSection, sharedSnapshot } from "./audience-pulse-fixtures";
+import { classBookingStoppedRuns, routinesOnlyReport, routinesReport, routinesSection, sharedSnapshot } from "./audience-pulse-fixtures";
 import { installDashboardApiMocks, nowIso, seedDashboardStorage, workspaceId, workspaceKey } from "./dashboard-fixtures";
 
 const TOKEN = "Rt5Ux8_kQ2mZe7LpA3vB9nWc4HdJ1uSgF6oIiKaM0Pz";
@@ -32,7 +32,7 @@ const installRole = async (page: Page) => {
 /** Serves the saved report and Class booking's stopped runs, and records the path and query of every run page read. */
 const installReport = async (page: Page, report: AudiencePulseHydratedReport) => {
   const runPageReads: string[] = [];
-  const runs = classBookingStoppedRuns(30);
+  const runs = classBookingStoppedRuns();
   await page.route("**/backend/api/v1/quality/audience-pulse", async (route) => {
     await route.fulfill({ json: { kind: "completed", report } });
   });
@@ -110,7 +110,7 @@ test.describe("Audience Pulse routines", () => {
     await installDashboardApiMocks(page);
     await installRole(page);
     const runPageReads = await installReport(page, routinesReport);
-    const opened = classBookingStoppedRuns(30)[0];
+    const opened = classBookingStoppedRuns()[0];
     const detailCursors = await installConversation(page, opened.conversationId, "I'd like the Saturday vinyasa class");
 
     await page.goto(`/w/${workspaceKey}/quality?view=audience-pulse`);
@@ -153,7 +153,7 @@ test.describe("Audience Pulse routines", () => {
 
     await steps.nth(2).getByRole("button", { name: "19 stopped here" }).click();
     await expect(detail).toContainText("Stopped at Ask for email");
-    await expect(runs).toHaveCount(20);
+    await expect(runs).toHaveCount(19);
     expect(runPageReads.at(-1)).toBe(`/routines/class-booking/stopped-runs?${reportQuery}&offset=0&stepId=ask_email`);
     await shot(section, "routine-opened");
 
@@ -170,6 +170,19 @@ test.describe("Audience Pulse routines", () => {
 
     await detail.getByRole("button", { name: "All steps" }).click();
     await expect(detail).toContainText("Dropped or stuck · 30");
+  });
+
+  test("a period whose visitors ran routines and asked nothing shows the routines beside empty question figures", async ({ page }) => {
+    await seedDashboardStorage(page);
+    await installDashboardApiMocks(page);
+    await installRole(page);
+    await installReport(page, routinesOnlyReport);
+
+    await page.goto(`/w/${workspaceKey}/quality?view=audience-pulse`);
+    await expect(page.getByTestId("audience-pulse-tile-routines")).toContainText("118 of 168 started");
+    await expect(page.getByText("No recurring topics in this period.")).toBeVisible();
+    await expect(routinesSectionOf(page).getByTestId("audience-pulse-routine-row")).toHaveCount(3);
+    await shot(page.locator("body"), "routines-only-report");
   });
 
   test("a report with no routine runs, or saved before routines, shows no routines", async ({ page }) => {

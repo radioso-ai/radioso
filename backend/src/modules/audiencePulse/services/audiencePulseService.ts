@@ -462,6 +462,36 @@ export class AudiencePulseService implements AudiencePulsePort {
         analysisEnd,
       });
       if (history.coverage.populationSize === 0 || history.evidence.length === 0) {
+        // Visitors who ran routines and asked nothing still get a report of how the routines did:
+        // with no question to cluster or narrate it makes no summary call and reserves no quota.
+        const routines = await readAudiencePulseRoutines(
+          { ...this.deps, now: this.now },
+          { workspaceId: input.workspaceId, period: { start: analysisStart, end: analysisEnd } },
+        );
+        if (routines && routines.section.totals.started > 0) {
+          const generatedAt = this.now();
+          const report = withRoutines(buildAudiencePulseComputingReport({
+            period: { start: analysisStart, end: analysisEnd },
+            generatedAt,
+            isFirstCensus: false,
+            coverage: { ...history.coverage, facetReadyQuestionCount: 0 },
+            weeklyVolume: history.weeklyVolume,
+            population: [],
+          }), routines);
+          await this.deps.snapshotStore.replace({
+            workspaceId: input.workspaceId,
+            period: { start: analysisStart, end: analysisEnd },
+            generatedAt,
+            report,
+            promptEvidenceRefs: [],
+          });
+          await this.recordOutcome(input, "completed", startedAt, {
+            populationSize: 0,
+            topicCount: 0,
+            routineRunCount: routines.section.totals.started,
+          });
+          return { kind: "completed", report: hydrateReport(report, new Map(), new Map()) };
+        }
         await this.recordOutcome(input, "no_traffic", startedAt, {
           populationSize: history.coverage.populationSize,
         });

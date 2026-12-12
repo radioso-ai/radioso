@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT,
   AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS,
   AUDIENCE_PULSE_ROUTINE_LIMIT,
+  AUDIENCE_PULSE_ROUTINE_STEP_BUDGET,
   AUDIENCE_PULSE_ROUTINE_STEP_LIMIT,
   AUDIENCE_PULSE_SUMMARY_MAX_ROUTINES,
   audiencePulseRoutinesSectionSchema,
@@ -121,10 +121,7 @@ describe("buildAudiencePulseRoutinesSection", () => {
   });
 
   it("lists a step the current version no longer has after the current ones, by how many runs reached it", () => {
-    const formerSteps = Array.from({ length: AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT + 2 }, (_, index) => ({
-      stepId: `old_${index}`,
-      label: `Old ${index}`,
-    }));
+    const formerSteps = Array.from({ length: 4 }, (_, index) => ({ stepId: `old_${index}`, label: `Old ${index}` }));
     const section = buildAudiencePulseRoutinesSection({
       current: [tally("booking", {
         steps: formerSteps.map((step, index) => ({ stepId: step.stepId, reachedCount: index + 1, stoppedCount: 0 })),
@@ -134,16 +131,77 @@ describe("buildAudiencePulseRoutinesSection", () => {
       entryCounts: [],
     });
 
-    const former = section.routines[0].steps.filter((step) => !step.inCurrentVersion);
-    expect(former).toHaveLength(AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT);
-    expect(former[0]).toEqual({
-      stepId: `old_${AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT + 1}`,
-      label: `Old ${AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT + 1}`,
-      inCurrentVersion: false,
-      reachedCount: AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT + 2,
-      stoppedCount: 0,
+    const steps = section.routines[0].steps;
+    expect(steps.map((step) => step.stepId)).toEqual(["ask_guests", "ask_email", "confirm", "old_3", "old_2", "old_1", "old_0"]);
+    expect(steps[3]).toEqual({ stepId: "old_3", label: "Old 3", inCurrentVersion: false, reachedCount: 4, stoppedCount: 0 });
+  });
+
+  it("lists at most a routine's first steps, but always the ones runs stopped at, in its order", () => {
+    const many: AudiencePulseRoutineDescription = {
+      ...booking,
+      steps: Array.from({ length: AUDIENCE_PULSE_ROUTINE_STEP_LIMIT + 10 }, (_, index) => ({ stepId: `step_${index}`, label: `Step ${index}` })),
+      formerSteps: [{ stepId: "old_reached", label: "Old reached" }, { stepId: "old_stopped", label: "Old stopped" }],
+    };
+    const late = `step_${AUDIENCE_PULSE_ROUTINE_STEP_LIMIT + 5}`;
+
+    const section = buildAudiencePulseRoutinesSection({
+      current: [tally("booking", {
+        outcomes: outcomes({ abandoned: 5 }),
+        steps: [
+          { stepId: late, reachedCount: 5, stoppedCount: 3 },
+          { stepId: "old_stopped", reachedCount: 2, stoppedCount: 2 },
+          { stepId: "old_reached", reachedCount: 9, stoppedCount: 0 },
+        ],
+      })],
+      previous: null,
+      descriptions: new Map([["booking", many]]),
+      entryCounts: [],
     });
-    expect(former.map((step) => step.stepId)).not.toContain("never_run");
+
+    const listed = section.routines[0].steps.map((step) => step.stepId);
+    expect(listed).toHaveLength(AUDIENCE_PULSE_ROUTINE_STEP_LIMIT);
+    expect(listed.slice(0, 3)).toEqual(["step_0", "step_1", "step_2"]);
+    // The steps runs stopped at displace the last of the first ones, and keep their place in the order.
+    expect(listed.slice(-3)).toEqual([`step_${AUDIENCE_PULSE_ROUTINE_STEP_LIMIT - 3}`, late, "old_stopped"]);
+    expect(listed).not.toContain("old_reached");
+    expect(section.routines[0].mostStoppedStepId).toBe(late);
+  });
+
+  it("keeps the section's steps within one budget: where most runs stopped, then other stops, then the busiest routines' steps", () => {
+    const routineIds = Array.from({ length: AUDIENCE_PULSE_ROUTINE_LIMIT }, (_, index) => `routine-${String(index).padStart(2, "0")}`);
+    const current = routineIds.map((routineId, index) => tally(routineId, {
+      // routine-00 is the busiest.
+      outcomes: outcomes({ complete: 100 - index, abandoned: 6 }),
+      steps: [
+        { stepId: "step_30", reachedCount: 10, stoppedCount: 3 },
+        { stepId: "step_20", reachedCount: 10, stoppedCount: 2 },
+        { stepId: "step_10", reachedCount: 10, stoppedCount: 1 },
+      ],
+    }));
+    const description: AudiencePulseRoutineDescription = {
+      ...booking,
+      steps: Array.from({ length: AUDIENCE_PULSE_ROUTINE_STEP_LIMIT }, (_, index) => ({ stepId: `step_${index}`, label: `Step ${index}` })),
+      formerSteps: [],
+    };
+
+    const section = buildAudiencePulseRoutinesSection({
+      current,
+      previous: null,
+      descriptions: new Map(routineIds.map((routineId) => [routineId, description])),
+      entryCounts: [],
+    });
+
+    const listed = section.routines.map((routine) => routine.steps.map((step) => step.stepId));
+    expect(listed.flat()).toHaveLength(AUDIENCE_PULSE_ROUTINE_STEP_BUDGET);
+    // Every routine keeps the steps its runs stopped at, in authored order.
+    for (const steps of listed) expect(steps.filter((stepId) => ["step_10", "step_20", "step_30"].includes(stepId))).toEqual(["step_10", "step_20", "step_30"]);
+    // What is left goes to the busiest routines' steps in authored order.
+    const spare = AUDIENCE_PULSE_ROUTINE_STEP_BUDGET - 3 * AUDIENCE_PULSE_ROUTINE_LIMIT;
+    expect(listed[0]).toEqual(description.steps.slice(0, AUDIENCE_PULSE_ROUTINE_STEP_LIMIT).map((step) => step.stepId));
+    expect(listed.at(-1)).toEqual(["step_10", "step_20", "step_30"]);
+    expect(listed.flat()).toHaveLength(3 * AUDIENCE_PULSE_ROUTINE_LIMIT + spare);
+    expect(section.routines.every((routine) => routine.mostStoppedStepId === "step_30")).toBe(true);
+    expect(audiencePulseRoutinesSectionSchema.parse(section)).toEqual(section);
   });
 
   it("marks every step of a routine the current version no longer has", () => {
@@ -238,6 +296,7 @@ describe("buildAudiencePulseRoutinesSection", () => {
     expect(routine.name).toHaveLength(AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS);
     expect(routine.name.endsWith("…")).toBe(true);
     expect(routine.steps).toHaveLength(AUDIENCE_PULSE_ROUTINE_STEP_LIMIT);
+    expect(routine.steps.at(-1)?.stepId).toBe(`step_${AUDIENCE_PULSE_ROUTINE_STEP_LIMIT - 1}`);
     expect(routine.steps[0].label).toHaveLength(AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS);
     expect(audiencePulseRoutinesSectionSchema.parse(section)).toEqual(section);
   });

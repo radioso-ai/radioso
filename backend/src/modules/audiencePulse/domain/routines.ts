@@ -9,10 +9,13 @@ import { z } from "zod";
 
 /** The busiest routines a report lists, by runs started; its totals still count every routine. */
 export const AUDIENCE_PULSE_ROUTINE_LIMIT = 20;
-/** Steps a routine's current version no longer has, kept by how many runs reached them. */
-export const AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT = 20;
-/** A routine's current steps a report lists, in authored order. */
-export const AUDIENCE_PULSE_ROUTINE_STEP_LIMIT = 60;
+/** The steps a report lists of one routine: no more than Ray reads of a list whole, so it reads the same routine. */
+export const AUDIENCE_PULSE_ROUTINE_STEP_LIMIT = 40;
+/**
+ * The steps a report lists across its routines, so the section stays a small part of what one
+ * read of the report carries, however many long-named steps its routines have.
+ */
+export const AUDIENCE_PULSE_ROUTINE_STEP_BUDGET = 100;
 /** A routine name or step label, as a report keeps it. */
 export const AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS = 200;
 /** The busiest routines the summary call sees by name. */
@@ -126,7 +129,7 @@ export const audiencePulseRoutineSchema = z.object({
   previous: audiencePulseRoutineCountsSchema.nullable(),
   /** The step most dropped or stuck runs stopped at; null when none stopped. */
   mostStoppedStepId: z.string().nullable(),
-  steps: z.array(audiencePulseRoutineStepSchema).max(AUDIENCE_PULSE_ROUTINE_STEP_LIMIT + AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT),
+  steps: z.array(audiencePulseRoutineStepSchema).max(AUDIENCE_PULSE_ROUTINE_STEP_LIMIT),
 }).strict();
 
 export const audiencePulseRoutinesSectionSchema = z.object({
@@ -193,12 +196,11 @@ const clipped = (text: string): string => text.length <= AUDIENCE_PULSE_ROUTINE_
   : `${text.slice(0, AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS - 1)}…`;
 
 /**
- * A routine's steps with their counts: the described version's first `AUDIENCE_PULSE_ROUTINE_STEP_LIMIT`
- * steps in its order, then the former steps runs reached, the most reached first and at most
- * `AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT`.
+ * The steps a routine could list, with their counts, in the order it lists them: the described
+ * version's steps in authored order, then the former steps runs reached, the most reached first.
  * An id the description does not list is an ending, which the outcome counts already report.
  */
-const routineSteps = (
+const candidateSteps = (
   description: AudiencePulseRoutineDescription,
   countsById: ReadonlyMap<string, { reachedCount: number; stoppedCount: number }>,
 ): AudiencePulseRoutineStep[] => {
@@ -212,10 +214,37 @@ const routineSteps = (
   const former = description.formerSteps
     .map((step) => withCounts(step, false))
     .filter((step) => step.reachedCount > 0)
-    .sort((left, right) => right.reachedCount - left.reachedCount || left.stepId.localeCompare(right.stepId))
-    .slice(0, AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT);
-  const current = description.steps.slice(0, AUDIENCE_PULSE_ROUTINE_STEP_LIMIT);
-  return [...current.map((step) => withCounts(step, description.inCurrentVersion)), ...former];
+    .sort((left, right) => right.reachedCount - left.reachedCount || left.stepId.localeCompare(right.stepId));
+  return [...description.steps.map((step) => withCounts(step, description.inCurrentVersion)), ...former];
+};
+
+/**
+ * The steps each listed routine keeps, within `AUDIENCE_PULSE_ROUTINE_STEP_BUDGET` across them
+ * and `AUDIENCE_PULSE_ROUTINE_STEP_LIMIT` each: first the step most of each routine's runs stopped
+ * at, then its other steps runs stopped at, the most first, then its steps in order, every pass
+ * taking the busiest routine first. A routine lists what it keeps in its own order.
+ */
+const withinStepBudget = (
+  routines: ReadonlyArray<{ steps: readonly AudiencePulseRoutineStep[]; mostStoppedStepId: string | null }>,
+): AudiencePulseRoutineStep[][] => {
+  const kept = routines.map(() => new Set<string>());
+  let budget = AUDIENCE_PULSE_ROUTINE_STEP_BUDGET;
+  const passes: ReadonlyArray<(routine: (typeof routines)[number]) => readonly AudiencePulseRoutineStep[]> = [
+    (routine) => routine.steps.filter((step) => step.stepId === routine.mostStoppedStepId),
+    (routine) => routine.steps.filter((step) => step.stoppedCount > 0).sort((left, right) => right.stoppedCount - left.stoppedCount),
+    (routine) => routine.steps,
+  ];
+  for (const pass of passes) {
+    routines.forEach((routine, index) => {
+      for (const step of pass(routine)) {
+        if (budget === 0 || kept[index].size >= AUDIENCE_PULSE_ROUTINE_STEP_LIMIT) return;
+        if (kept[index].has(step.stepId)) continue;
+        kept[index].add(step.stepId);
+        budget -= 1;
+      }
+    });
+  }
+  return routines.map((routine, index) => routine.steps.filter((step) => kept[index].has(step.stepId)));
 };
 
 /** What a routine's paths hold of each step, with the entry steps they leave out added back. */
@@ -262,21 +291,23 @@ export const buildAudiencePulseRoutinesSection = (input: {
   const currentById = new Map(input.current.map((tally) => [tally.routineId, tally]));
   const previousById = new Map((input.previous?.routines ?? []).map((tally) => [tally.routineId, tally.outcomes]));
   const ids = busiestRoutineIds({ current: input.current, previous: input.previous?.routines ?? [] });
-  const routines = ids.slice(0, AUDIENCE_PULSE_ROUTINE_LIMIT).map((routineId): AudiencePulseRoutine => {
+  const listed = ids.slice(0, AUDIENCE_PULSE_ROUTINE_LIMIT).map((routineId) => {
     const tally = currentById.get(routineId);
     const description = input.descriptions.get(routineId)
       ?? { name: routineId, inCurrentVersion: false, steps: [], formerSteps: [], entrySteps: { stepId: null, versions: [] } };
-    const steps = routineSteps(description, stepCountsOf(tally, input.entryCounts.filter((entry) => entry.routineId === routineId)));
-    return {
-      routineId,
-      name: clipped(description.name),
-      inCurrentVersion: description.inCurrentVersion,
-      counts: routineRunCounts(tally?.outcomes ?? NO_OUTCOMES),
-      previous: input.previous ? routineRunCounts(previousById.get(routineId) ?? NO_OUTCOMES) : null,
-      mostStoppedStepId: mostStoppedStepId(steps),
-      steps,
-    };
+    const steps = candidateSteps(description, stepCountsOf(tally, input.entryCounts.filter((entry) => entry.routineId === routineId)));
+    return { routineId, tally, description, steps, mostStoppedStepId: mostStoppedStepId(steps) };
   });
+  const keptSteps = withinStepBudget(listed);
+  const routines = listed.map(({ routineId, tally, description, mostStoppedStepId: mostStopped }, index): AudiencePulseRoutine => ({
+    routineId,
+    name: clipped(description.name),
+    inCurrentVersion: description.inCurrentVersion,
+    counts: routineRunCounts(tally?.outcomes ?? NO_OUTCOMES),
+    previous: input.previous ? routineRunCounts(previousById.get(routineId) ?? NO_OUTCOMES) : null,
+    mostStoppedStepId: mostStopped,
+    steps: keptSteps[index],
+  }));
   return {
     totals: sumCounts(input.current.map((tally) => routineRunCounts(tally.outcomes))),
     previousPeriod: input.previous

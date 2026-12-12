@@ -3071,7 +3071,7 @@ Primary internals:
 - `backend/src/modules/audiencePulse/services/audiencePulseService.ts` (refresh orchestration, the previous-period read, and the topic queue actions) and `topicQuestions.ts` (a topic's full list: the saved report's census run, `TopicRepository.listTopicMembers`, then chat's `readQuestions`)
 - `backend/src/modules/audiencePulse/services/reportHydration.ts` (stored report plus rehydrated evidence plus topic state into the response) and `narrativeReuse.ts`
 - `backend/src/modules/audiencePulse/domain/report.ts` and `domain/periodTotals.ts` (pure report aggregation: totals with the unclassified remainder, daily volume, channels, previous period)
-- `backend/src/modules/audiencePulse/domain/routines.ts` (the routines section: run buckets, the 20 busiest routines, current and former steps, the summary input) and `services/routineRuns.ts` (the read beside the census, the previous period once run history covers it, and the stopped-run page)
+- `backend/src/modules/audiencePulse/domain/routines.ts` (the routines section: run buckets, the 20 busiest routines, current and former steps within one step budget across them, the summary input) and `services/routineRuns.ts` (the read beside the census, the previous period once run history covers it, and the stopped-run page)
 - `backend/src/modules/audiencePulse/services/censusService.ts` (orchestrates one census run: population, facets, clustering, naming, identity matching, persistence)
 - `backend/src/modules/audiencePulse/infra/censusServiceFactory.ts`, `modelTopicNamingGateway.ts`, `modelTopicLabelPrivacyAuditGateway.ts`
 - `backend/src/modules/audiencePulse/services/topicLabelPrivacyAudit.ts` (regenerate-once-then-neutral-fallback privacy pass over a generated label)

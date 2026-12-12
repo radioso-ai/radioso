@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  AUDIENCE_PULSE_ROUTINE_LIMIT,
+  AUDIENCE_PULSE_ROUTINE_STEP_LIMIT,
+  buildAudiencePulseRoutinesSection,
+} from "../../../src/modules/audiencePulse/domain/routines.js";
+import { OPERATOR_MCP_MAX_RESULT_BYTES } from "../../../src/modules/operatorCopilot/payloadCompaction.js";
 import { createAudiencePulseCopilotTools } from "../../../src/modules/operatorCopilot/tools/audiencePulse.js";
 import { createEvalCopilotTools } from "../../../src/modules/operatorCopilot/tools/eval.js";
 import { createQualityCopilotTools } from "../../../src/modules/operatorCopilot/tools/quality.js";
@@ -71,5 +77,82 @@ describe("copilot analytics readers", () => {
     expect(JSON.stringify(evalResult)).not.toContain("x".repeat(1_000));
     expect(qualityResult).toMatchObject({ summary: { backlog: { grounding_gaps: 1 }, voice } });
     expect(audienceResult).toMatchObject({ result: { kind: "completed" }, preparation: { pending: true } });
+  });
+});
+
+describe("audience_topics result size", () => {
+  const uuid = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+  // Three UTF-8 bytes a character: the most a report's text can cost.
+  const wide = (length: number) => "語".repeat(length);
+
+  /** Topics with as many examples as a report shows; at forty of `wide` 1,200-character questions, the most a report holds. */
+  const topics = (count: number, questionLength: number, unit: (length: number) => string = wide) => Array.from({ length: count }, (_, topic) => ({
+    id: uuid(topic),
+    title: unit(80),
+    description: unit(300),
+    memberCount: 100_000,
+    share: 0.5,
+    weeklyPulse: Array.from({ length: 5 }, (_, week) => ({ weekStart: "2026-11-02T00:00:00.000Z", count: 10_000 + week })),
+    answers: { answered: 10_000, partial: 10_000, unanswered: 10_000, unclear: 10_000, outOfScope: 10_000, notAssessed: 10_000 },
+    evidence: Array.from({ length: 12 }, (_, example) => ({
+      reference: `ev-${topic}-${example}`,
+      conversationId: uuid(example),
+      messageId: uuid(example),
+      question: unit(questionLength),
+      occurrenceCount: 10_000,
+      answerStatus: "unanswered",
+    })),
+  }));
+
+  /** Twenty routines whose steps all stopped runs, every name and label as long as a report keeps it. */
+  const maximalRoutines = () => {
+    const routineIds = Array.from({ length: AUDIENCE_PULSE_ROUTINE_LIMIT }, (_, index) => `${"r".repeat(190)}${String(index).padStart(10, "0")}`);
+    const stepId = (index: number) => `${"s".repeat(110)}${String(index).padStart(10, "0")}`;
+    const steps = Array.from({ length: AUDIENCE_PULSE_ROUTINE_STEP_LIMIT + 20 }, (_, index) => ({ stepId: stepId(index), label: wide(400) }));
+    const outcomes = { complete: 1_000_000, handoff: 1_000_000, action: 0, stuck: 1_000_000, consentDeclined: 1_000_000, abandoned: 1_000_000, open: 1_000_000, noAnswerStarts: 1_000_000 };
+    return buildAudiencePulseRoutinesSection({
+      current: routineIds.map((routineId) => ({
+        routineId,
+        agentId: "agent-1",
+        outcomes,
+        revisionIds: [],
+        ranWithoutRevision: false,
+        steps: steps.map((step) => ({ stepId: step.stepId, reachedCount: 1_000_000, stoppedCount: 1_000 })),
+      })),
+      previous: { period: { start: new Date("2026-10-01T00:00:00.000Z"), end: new Date("2026-11-01T00:00:00.000Z") }, routines: routineIds.map((routineId) => ({ routineId, outcomes })) },
+      descriptions: new Map(routineIds.map((routineId) => [routineId, {
+        name: wide(400),
+        inCurrentVersion: true,
+        steps,
+        formerSteps: [],
+        entrySteps: { stepId: stepId(0), versions: [] },
+      }])),
+      entryCounts: [],
+    });
+  };
+
+  const readWith = async (report: Record<string, unknown>) => {
+    const [descriptor] = createAudiencePulseCopilotTools({
+      audiencePulseService: { read: async () => ({ kind: "completed", report }), refreshStatus: async () => ({ pending: false }) },
+    });
+    return descriptor.createTool(context).invoke({}, {} as never) as Promise<Record<string, unknown>>;
+  };
+
+  it("reads a report's routines whole, at their largest, beside a busy report's topics", async () => {
+    const routines = maximalRoutines();
+
+    const result = await readWith({ themes: topics(20, 200, (length) => "q".repeat(length)), routines });
+
+    expect(result).toMatchObject({ result: { report: { routines } } });
+    expect(result).not.toHaveProperty("truncation");
+    expect(Buffer.byteLength(JSON.stringify(result), "utf8")).toBeLessThanOrEqual(OPERATOR_MCP_MAX_RESULT_BYTES);
+  });
+
+  it("stays within what one operator MCP result carries at the largest topics and routines a report holds", async () => {
+    const result = await readWith({ themes: topics(40, 1_200), routines: maximalRoutines() });
+
+    expect(Buffer.byteLength(JSON.stringify(result), "utf8")).toBeLessThanOrEqual(OPERATOR_MCP_MAX_RESULT_BYTES);
+    // Cut to fit, and saying so, rather than failing the call.
+    expect(result).toMatchObject({ truncation: { truncated: true } });
   });
 });

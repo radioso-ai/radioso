@@ -28,8 +28,8 @@ import { AppError } from "../../shared/domain/errors.js";
 import { toolRejectionDetail, type OperatorMcpRejectionDetail } from "./invalidArgumentDetails.js";
 import { REVIEWED_APPROVAL_ACCEPT_WAIT_MS } from "./reviewedOperation.js";
 import { refusalMayPinKey, replayKeyFor } from "./operatorMcpDisposition.js";
+import { OPERATOR_MCP_MAX_RESULT_BYTES } from "./payloadCompaction.js";
 
-const MAX_RESULT_BYTES = 256 * 1024;
 const PROOF_TTL_MS = 15_000;
 const PROPOSAL_RECOVERY_LEASE_MS = 120_000;
 const MAX_PREPARE_ATTEMPTS = 2;
@@ -519,7 +519,7 @@ export class OperatorMcpApplicationService {
           });
           if (reconciliation.status === "recovered" || reconciliation.status === "unconfirmed") {
             const serialized = JSON.stringify(reconciliation.output);
-            if (Buffer.byteLength(serialized, "utf8") > MAX_RESULT_BYTES) throw new OperatorMcpApplicationError("result_too_large");
+            if (Buffer.byteLength(serialized, "utf8") > OPERATOR_MCP_MAX_RESULT_BYTES) throw new OperatorMcpApplicationError("result_too_large");
             if (!reconciliation.output || typeof reconciliation.output !== "object" || Array.isArray(reconciliation.output)) {
               throw new OperatorMcpApplicationError("invalid_result");
             }
@@ -616,7 +616,7 @@ export class OperatorMcpApplicationService {
         signal,
       });
       const serialized = JSON.stringify(output);
-      if (Buffer.byteLength(serialized, "utf8") > MAX_RESULT_BYTES) throw new OperatorMcpApplicationError("result_too_large");
+      if (Buffer.byteLength(serialized, "utf8") > OPERATOR_MCP_MAX_RESULT_BYTES) throw new OperatorMcpApplicationError("result_too_large");
       if (!output || typeof output !== "object" || Array.isArray(output)) throw new OperatorMcpApplicationError("invalid_result");
       const reference = resultReference(output, disposition.retry.effect === "act");
       const recorded = await this.dependencies.invocations.recordOutcome({

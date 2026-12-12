@@ -2,6 +2,10 @@ import { z } from "zod";
 
 export const MAX_STRING_CHARS = 500;
 export const MAX_ARRAY_ITEMS = 40;
+/** What one operator MCP tool result may carry, in UTF-8 bytes; a larger one fails the call as `result_too_large`. */
+export const OPERATOR_MCP_MAX_RESULT_BYTES = 256 * 1024;
+/** UTF-8 spends at most three bytes on a UTF-16 code unit, so a result serialized to this many characters always fits. */
+const OPERATOR_MCP_MAX_RESULT_CHARS = Math.floor(OPERATOR_MCP_MAX_RESULT_BYTES / 3);
 
 export type TruncationReason = "string_length" | "array_length" | "budget_omitted";
 
@@ -225,6 +229,22 @@ export const boundPayload = <T extends Record<string, unknown>>(
     [],
     fullStringPaths,
     fullArrayPaths,
+  );
+  return withTruncation(value, truncation);
+};
+
+/**
+ * `boundPayload` for a reader whose payload has no total bound: when the bounded result still
+ * serializes past {@link OPERATOR_MCP_MAX_RESULT_BYTES}, it is tightened until it fits and marked
+ * truncated, rather than failing the call. A result that fits is the `boundPayload` one, unchanged.
+ */
+export const boundPayloadWithinResultCap = <T extends Record<string, unknown>>(payload: T): T => {
+  const bounded = boundPayload(payload);
+  if (Buffer.byteLength(JSON.stringify(bounded), "utf8") <= OPERATOR_MCP_MAX_RESULT_BYTES) return bounded;
+  const { value, truncation } = compactForBudget(
+    payload,
+    [{ maxStringChars: MAX_STRING_CHARS, maxArrayItems: MAX_ARRAY_ITEMS }],
+    OPERATOR_MCP_MAX_RESULT_CHARS,
   );
   return withTruncation(value, truncation);
 };

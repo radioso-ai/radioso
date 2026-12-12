@@ -174,6 +174,8 @@ describe("semantic chunking reads offsets in the source", () => {
     expect(chunks.length).toBeGreaterThan(2);
     expect(embedded.length).toBeGreaterThan(0);
     expect(embedded.every((text) => !text.includes("xxx") && text.includes("Caf\u00e9"))).toBe(true);
+    // Each embedded sentence starts where a source sentence starts; byte-offset slicing would not.
+    expect(embedded.every((text) => text.trimStart().startsWith("Caf\u00e9 number"))).toBe(true);
     const asOutput = chunks.map((chunk, chunkIndex) => ({ ...chunk, chunkIndex }));
     expectTiling(source, asOutput);
     expect(midWordCuts(source, asOutput)).toEqual([]);

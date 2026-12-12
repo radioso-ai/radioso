@@ -90,7 +90,6 @@ export const AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT = 'AUDIENCE_PULSE_TOPIC_NOT_IN_R
 export type AudiencePulseRoutinesSection = ApiSchemas['AudiencePulseRoutinesSection']
 export type AudiencePulseRoutine = ApiSchemas['AudiencePulseRoutine']
 export type AudiencePulseRoutineCounts = ApiSchemas['AudiencePulseRoutineCounts']
-export type AudiencePulseRoutineStep = ApiSchemas['AudiencePulseRoutineStep']
 /** A page of a routine's dropped and stuck runs, the latest to end first. */
 export type AudiencePulseRoutineStoppedRunPage = ApiSchemas['AudiencePulseRoutineStoppedRunPage']
 export type AudiencePulseRoutineStoppedRun = AudiencePulseRoutineStoppedRunPage['runs'][number]

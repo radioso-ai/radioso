@@ -22,7 +22,7 @@ interface SafeLogger {
   warn?(context: Record<string, unknown>, message: string): void;
 }
 
-export interface AudiencePulseRoutineReadDependencies {
+interface AudiencePulseRoutineReadDependencies {
   routineRuns: AudiencePulseRoutineRunSource;
   routineCatalog: AudiencePulseRoutineCatalog;
   historyHorizon: AudiencePulseHistoryHorizonSource;

@@ -20,7 +20,7 @@ export interface RoutineReleaseReader {
 }
 
 /** The routine as its author last saved it, for runs pinned to no release. */
-export interface LiveRoutineReader {
+interface LiveRoutineReader {
   findById(agentId: string, id: string): Promise<DescribedRoutine | null>;
 }
 

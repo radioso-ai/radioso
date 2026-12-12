@@ -108,8 +108,8 @@ export const audiencePulseRoutinesSectionSchema = z.object({
 }).strict();
 
 export type AudiencePulseRoutineCounts = z.infer<typeof audiencePulseRoutineCountsSchema>;
-export type AudiencePulseRoutineStep = z.infer<typeof audiencePulseRoutineStepSchema>;
-export type AudiencePulseRoutine = z.infer<typeof audiencePulseRoutineSchema>;
+type AudiencePulseRoutineStep = z.infer<typeof audiencePulseRoutineStepSchema>;
+type AudiencePulseRoutine = z.infer<typeof audiencePulseRoutineSchema>;
 export type AudiencePulseRoutinesSection = z.infer<typeof audiencePulseRoutinesSectionSchema>;
 
 const NO_OUTCOMES: AudiencePulseRoutineRunOutcomes = {

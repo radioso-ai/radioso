@@ -53,7 +53,7 @@ export const routinesTile = (section: AudiencePulseRoutinesSection | null | unde
   }
 }
 
-export type RoutineOutcomeKey = 'completed' | 'dropped' | 'stuck' | 'declined' | 'inProgress'
+type RoutineOutcomeKey = 'completed' | 'dropped' | 'stuck' | 'declined' | 'inProgress'
 
 export interface RoutineOutcomePart {
   key: RoutineOutcomeKey

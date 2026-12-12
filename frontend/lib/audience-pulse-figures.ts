@@ -200,7 +200,7 @@ const deltaOf = (change: number, text: string, label: string, upIsGood: boolean 
 }
 
 /** A count's change in percent of the previous window. Volume is neither good nor bad. */
-export const countDelta = (current: number, previous: number, label: string): StatDelta | null => {
+const countDelta = (current: number, previous: number, label: string): StatDelta | null => {
   if (previous <= 0) return null
   const percent = Math.round((current / previous - 1) * 100)
   return deltaOf(percent, `${signed(percent)}%`, label, null)

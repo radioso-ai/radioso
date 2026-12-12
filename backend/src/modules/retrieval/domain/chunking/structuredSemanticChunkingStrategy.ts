@@ -5,7 +5,7 @@ import {
   normalizeMarkdown,
 } from "./chunkingStrategy.js";
 import type { TextChunkingProviderPort } from "./chunkingProvider.js";
-import { keepLinksWhole } from "./linkBoundaries.js";
+import { settleChunkBoundaries } from "./settleChunkBoundaries.js";
 import { normalizeProviderChunks } from "./providerChunkAdapter.js";
 
 export class StructuredSemanticChunkingStrategy implements ChunkingStrategy {
@@ -34,7 +34,7 @@ export class StructuredSemanticChunkingStrategy implements ChunkingStrategy {
         : undefined,
     });
 
-    return keepLinksWhole(
+    return settleChunkBoundaries(
       normalized,
       normalizeProviderChunks(normalized, chunks),
       request.config.structuredMaxChunkSize,

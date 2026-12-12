@@ -5,6 +5,8 @@ import type {
   TextChunkingProviderRequest,
 } from "../domain/chunking/chunkingProvider.js";
 
+import { toChunkerSafeText } from "./chunkerSafeText.js";
+
 const PROVIDER_NAME = "chonkiejs";
 const SOURCE_CODE_EXTENSIONS = new Set([
   "bash",
@@ -148,8 +150,12 @@ export class ChonkieChunkingProvider implements TextChunkingProviderPort {
     }
 
     const chunker = await this.getChunker(request);
-    const chunks = await Promise.resolve(chunker.chunk(content));
-    return offsetChunks(chunks, offset);
+    const chunks = await Promise.resolve(chunker.chunk(toChunkerSafeText(content)));
+    // The chunker saw a same-length stand-in, so its offsets are valid in `content`; its text is not.
+    return offsetChunks(chunks, offset).map((chunk) => ({
+      ...chunk,
+      content: content.slice(chunk.startOffset - offset, chunk.endOffset - offset),
+    }));
   }
 
   private async chunkSemanticBaseText(

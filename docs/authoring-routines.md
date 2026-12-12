@@ -1053,15 +1053,33 @@ bucket by how it ended:
 
 The **Routines completed** tile gives completed runs as a share of runs started,
 with the change against the 30 days before once at least 20 runs started in both
-periods and run history covers all of them. The **Routines** section lists the 20
-busiest routines by runs started; its totals count every routine. Opening a
-routine shows each step in authored order, named from the published release, with
-how many runs reached it and how many dropped or stuck runs stopped there. A
-consent check counts under the step it guards. Steps the published release no
-longer has, which runs in the period still walked, follow the current ones,
-marked "no longer in the routine".
+periods and run history covers all of them. Run history starts when the
+installation applies the migration that records it, so the change first appears
+60 days after that. The **Routines** section lists the 20 busiest routines by
+runs started; its totals count every routine that ran in the period. A routine
+none of whose versions can be read any more, one deleted with its agent, say,
+shows as **Unnamed routine** when it ran in the period and is left out when it
+did not.
 
-The dropped and stuck runs list a page at a time, the latest to end first:
+Opening a routine shows each step in authored order, named from the published
+release, with how many runs reached it and how many dropped or stuck runs stopped
+there. Every run reached the step its version starts on, the step with the lowest
+ordinal, and a dropped or stuck run that never moved on stopped there. A consent
+check counts under the step it guards. Steps the published release no longer
+has, which runs in the period still walked, follow the current ones, marked "no
+longer in the routine". A routine lists up to 40 steps, and the section up to 100
+across routines: each routine's most-stopped step, then its other stopped steps,
+then the rest, the busiest routine first at each pass. Runs that stopped at a
+step left out count under "stopped at steps not listed".
+
+A workspace whose visitors ran routines but asked no questions in the 30 days
+still gets a report when it refreshes: the routines section, empty question
+figures, and no summary. That report makes no model call and takes nothing from
+the Audience Pulse quota.
+
+The dropped and stuck runs list a page at a time, the latest to end first. The
+list holds the runs the report counted: a run that ends after the report was
+saved waits for the next refresh.
 
 ```http
 GET /api/v1/quality/audience-pulse/routines/{routineId}/stopped-runs?reportGeneratedAt=2026-11-19T06:00:00.000Z&stepId=ask_order_number

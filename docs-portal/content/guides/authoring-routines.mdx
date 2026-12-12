@@ -869,10 +869,17 @@ report's 30 days, so you can see where visitors give up and fix that step.
 The **Routines completed** tile, under **Questions answered**, gives the share of
 runs that reached an ending you wrote, hand-offs included: for example "70%, 118
 of 168 started". Once at least 20 runs started in both periods, it shows the
-change against the 30 days before. Below the topics, **Routines** lists your 20
-busiest routines by runs started, each with how many started, how many
-completed, the change, and the step most runs stop at. When more routines ran,
-the heading says how many; the totals count every routine.
+change against the 30 days before. That comparison needs run history for all 60
+days, so it first appears 60 days after your installation began keeping run
+history. Below the topics, **Routines** lists your 20 busiest routines by runs
+started, each with how many started, how many completed, the change, and the
+step most runs stop at. When more routines ran in the period, the heading says
+how many; the totals count every routine. A routine none of whose versions can
+be read any more, one deleted with its agent, say, shows as **Unnamed routine**.
+
+When visitors ran routines but asked no questions in the 30 days, the refresh
+still saves a report: the Routines tile and section, with the question figures
+empty and no summary.
 
 Choose a routine to open it. You see:
 
@@ -881,12 +888,17 @@ Choose a routine to open it. You see:
   **Declined consent**, and **In progress**;
 - how often the agent started it right after it found no answer in your content;
 - each step in the order you wrote it, with how many runs reached it and how many
-  stopped there. A consent check counts under the step it guards, and a step the
-  published version no longer has, which earlier runs still walked, is marked
-  "no longer in the routine";
-- the runs that dropped or got stuck, the latest first. Choose a step's
-  **stopped here** count to list only the runs that stopped at that step, and
-  choose a run to read its conversation.
+  stopped there. Every run reached the step the routine starts on, and a run
+  that dropped or got stuck before moving on stopped there. A consent check
+  counts under the step it guards, and a step the published version no longer
+  has, which earlier runs still walked, is marked "no longer in the routine". A
+  routine lists up to 40 steps, and the section up to 100 across all routines,
+  the steps where runs stopped first; runs that stopped at a step left out count
+  under "stopped at steps not listed";
+- the runs that dropped or got stuck, the latest first: the same runs the
+  figures counted, so a run that ends after the refresh waits for the next one.
+  Choose a step's **stopped here** count to list only the runs that stopped at
+  that step, and choose a run to read its conversation.
 
 If **Damaged delivery intake** shows most runs stopping at the step that asks
 for the order number, that step is the one to rewrite: a clearer question, or a

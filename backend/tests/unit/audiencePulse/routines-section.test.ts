@@ -310,7 +310,7 @@ describe("buildAudiencePulseRoutinesSection", () => {
     const routine = section.routines[0];
 
     expect(routine.name).toHaveLength(AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS);
-    expect(routine.name.endsWith("…")).toBe(true);
+    expect(routine.name?.endsWith("…")).toBe(true);
     expect(routine.steps).toHaveLength(AUDIENCE_PULSE_ROUTINE_STEP_LIMIT);
     expect(routine.steps.at(-1)?.stepId).toBe(`step_${AUDIENCE_PULSE_ROUTINE_STEP_LIMIT - 1}`);
     expect(routine.steps[0].label).toHaveLength(AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS);

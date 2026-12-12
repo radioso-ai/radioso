@@ -3489,12 +3489,31 @@ describe("AudiencePulseService routines (#2032)", () => {
       }]]);
     },
   };
-  const routinesOf = (started: number, completed: number): AudiencePulseRoutinesSection => ({
-    totals: { started, completed, handedOff: 0, stuck: 0, declined: 0, dropped: started - completed, inProgress: 0, startedAfterNoAnswer: 0 },
-    previousPeriod: null,
-    routines: [],
-    unlistedRoutineCount: 0,
-  });
+  const routinesOf = (
+    started: number,
+    completed: number,
+    named: Array<{ routineId: string; mostStoppedStepId: string | null }> = [],
+  ): AudiencePulseRoutinesSection => {
+    const totals = { started, completed, handedOff: 0, stuck: 0, declined: 0, dropped: started - completed, inProgress: 0, startedAfterNoAnswer: 0 };
+    return {
+      totals,
+      previousPeriod: null,
+      routines: named.map(({ routineId, mostStoppedStepId }) => ({
+        routineId,
+        name: routineId,
+        inCurrentVersion: true,
+        counts: totals,
+        previous: null,
+        steps: [{ stepId: "ask_email", label: "Ask for email", inCurrentVersion: true, reachedCount: started, stoppedCount: started - completed }],
+        mostStoppedStepId,
+      })),
+      unlistedRoutineCount: 0,
+    };
+  };
+  const priorWithRoutines = (routines: AudiencePulseRoutinesSection) => {
+    const snapshot = priorNarrativeSnapshot();
+    return { ...snapshot, report: { ...snapshot.report, routines } };
+  };
 
   it("saves how routines did with the report, and hands the summary call their figures", async () => {
     const prompts: string[] = [];
@@ -3667,17 +3686,15 @@ describe("AudiencePulseService routines (#2032)", () => {
   });
 
   it("keeps the narrative while routine figures hold steady, and writes it afresh once they move", async () => {
-    const prior = (routines: AudiencePulseRoutinesSection) => {
-      const snapshot = priorNarrativeSnapshot();
-      return { ...snapshot, report: { ...snapshot.report, routines } };
-    };
+    const prior = (routines: AudiencePulseRoutinesSection) => priorWithRoutines(routines);
+    const booking = [{ routineId: "booking", mostStoppedStepId: "ask_email" }];
     const steady = createService({
-      snapshotStore: snapshotStoreFor(prior(routinesOf(12, 10))),
+      snapshotStore: snapshotStoreFor(prior(routinesOf(12, 10, booking))),
       routineRuns: bookingRuns(10, 2),
       routineCatalog: bookingCatalog,
     });
     const moved = createService({
-      snapshotStore: snapshotStoreFor(prior(routinesOf(12, 10))),
+      snapshotStore: snapshotStoreFor(prior(routinesOf(12, 10, booking))),
       routineRuns: bookingRuns(5, 7),
       routineCatalog: bookingCatalog,
     });
@@ -3687,6 +3704,30 @@ describe("AudiencePulseService routines (#2032)", () => {
 
     expect(steady.calls.inference).toBe(0);
     expect(moved.calls.inference).toBe(1);
+  });
+
+  it("writes the narrative afresh when the summary would name another routine, though the totals hold", async () => {
+    const { service, calls } = createService({
+      snapshotStore: snapshotStoreFor(priorWithRoutines(routinesOf(12, 10, [{ routineId: "class-booking", mostStoppedStepId: "ask_email" }]))),
+      routineRuns: bookingRuns(10, 2),
+      routineCatalog: bookingCatalog,
+    });
+
+    await service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+
+    expect(calls.inference).toBe(1);
+  });
+
+  it("writes the narrative afresh when the step most runs stop at moves, though the totals hold", async () => {
+    const { service, calls } = createService({
+      snapshotStore: snapshotStoreFor(priorWithRoutines(routinesOf(12, 10, [{ routineId: "booking", mostStoppedStepId: "ask_name" }]))),
+      routineRuns: bookingRuns(10, 2),
+      routineCatalog: bookingCatalog,
+    });
+
+    await service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+
+    expect(calls.inference).toBe(1);
   });
 
   it("lists a saved routine's stopped runs from the report's period", async () => {

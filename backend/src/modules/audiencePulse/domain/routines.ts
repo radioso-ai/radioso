@@ -332,19 +332,23 @@ export interface AudiencePulseSummaryRoutines {
   routines: Array<{ name: string; counts: AudiencePulseRoutineCounts; mostStoppedStep: string | null }>;
 }
 
+/** The routines the summary call names, in order: the busiest named ones that started in the period. */
+export const summarizedRoutines = (
+  section: AudiencePulseRoutinesSection | null | undefined,
+): Array<AudiencePulseRoutine & { name: string }> => (section?.routines ?? [])
+  .flatMap((routine) => routine.counts.started > 0 && routine.name !== null ? [{ ...routine, name: routine.name }] : [])
+  .slice(0, AUDIENCE_PULSE_SUMMARY_MAX_ROUTINES);
+
 export const summaryRoutines = (
   section: AudiencePulseRoutinesSection | null | undefined,
 ): AudiencePulseSummaryRoutines | undefined => {
   if (!section || section.totals.started === 0) return undefined;
   return {
     totals: section.totals,
-    routines: section.routines
-      .flatMap((routine) => routine.counts.started > 0 && routine.name !== null ? [{ ...routine, name: routine.name }] : [])
-      .slice(0, AUDIENCE_PULSE_SUMMARY_MAX_ROUTINES)
-      .map((routine) => ({
-        name: routine.name,
-        counts: routine.counts,
-        mostStoppedStep: routine.steps.find((step) => step.stepId === routine.mostStoppedStepId)?.label ?? null,
-      })),
+    routines: summarizedRoutines(section).map((routine) => ({
+      name: routine.name,
+      counts: routine.counts,
+      mostStoppedStep: routine.steps.find((step) => step.stepId === routine.mostStoppedStepId)?.label ?? null,
+    })),
   };
 };

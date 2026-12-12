@@ -1,6 +1,7 @@
 import type { AudiencePulseEvidence, AudiencePulseStoredReport } from "../domain/report.js";
 import { AUDIENCE_PULSE_NARRATIVE_REUSE_MAX_DRIFT } from "../domain/report.js";
 import type { AudiencePulseSnapshotRecord } from "../contracts.js";
+import { summarizedRoutines, type AudiencePulseRoutinesSection } from "../domain/routines.js";
 import type { CensusRunResult, CensusRunTopicResult } from "./censusService.js";
 import { AUDIENCE_PULSE_SUMMARY_MAX_TOPICS } from "./prompt.js";
 import type { LegacyAudiencePulseStoredReport } from "./reportHydration.js";
@@ -61,7 +62,7 @@ export const reusableNarrativeSnapshot = (input: {
   contentGapThemeIds: readonly string[];
   recommendationEvidenceIdsByThemeId: ReadonlyMap<string, readonly string[]>;
   /** How routines did this period, which the summary may speak of; null when they could not be read. */
-  routineTotals: { started: number; completed: number } | null;
+  routines: AudiencePulseRoutinesSection | null;
 }): AudiencePulseNarrativeSnapshot | null => {
   const {
     snapshot,
@@ -71,7 +72,7 @@ export const reusableNarrativeSnapshot = (input: {
     unclassifiedQuestionCount,
     contentGapThemeIds,
     recommendationEvidenceIdsByThemeId,
-    routineTotals,
+    routines,
   } = input;
   if (!snapshot || typeof snapshot.report.summary !== "string" || snapshot.report.summary.trim().length === 0) {
     return null;
@@ -201,7 +202,7 @@ export const reusableNarrativeSnapshot = (input: {
     return null;
   }
 
-  if (routinesMoved(snapshot.report.routines?.totals ?? null, routineTotals)) {
+  if (routinesMoved(snapshot.report.routines ?? null, routines)) {
     return null;
   }
 
@@ -210,18 +211,23 @@ export const reusableNarrativeSnapshot = (input: {
 
 /**
  * Whether the summary's routine sentence may no longer hold: routines ran in one period and not
- * the other, or the runs started or completed moved past the drift gate. A snapshot from before
- * routines were reported, or a period whose routines could not be read, counts as none ran.
+ * the other, the runs started or completed moved past the drift gate, or the routines the summary
+ * names, or the step most runs of one stop at, changed. A snapshot from before routines were
+ * reported, or a period whose routines could not be read, counts as none ran.
  */
 const routinesMoved = (
-  prior: { started: number; completed: number } | null,
-  current: { started: number; completed: number } | null,
+  prior: AudiencePulseRoutinesSection | null,
+  current: AudiencePulseRoutinesSection | null,
 ): boolean => {
-  const before = prior ?? { started: 0, completed: 0 };
-  const now = current ?? { started: 0, completed: 0 };
+  const before = prior?.totals ?? { started: 0, completed: 0 };
+  const now = current?.totals ?? { started: 0, completed: 0 };
   if ((before.started > 0) !== (now.started > 0)) return true;
-  return (["started", "completed"] as const).some((figure) => {
+  const figuresMoved = (["started", "completed"] as const).some((figure) => {
     const movement = Math.abs(now[figure] - before[figure]);
     return reachesNarrativeDriftGate(movement, movement / Math.max(before[figure], 1));
   });
+  return figuresMoved || summarizedRoutineKey(prior) !== summarizedRoutineKey(current);
 };
+
+const summarizedRoutineKey = (section: AudiencePulseRoutinesSection | null): string =>
+  JSON.stringify(summarizedRoutines(section).map((routine) => [routine.routineId, routine.mostStoppedStepId]));

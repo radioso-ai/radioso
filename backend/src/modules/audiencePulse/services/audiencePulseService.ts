@@ -662,7 +662,7 @@ export class AudiencePulseService implements AudiencePulsePort {
         unclassifiedQuestionCount: censusReport.report.unclassifiedQuestionCount,
         contentGapThemeIds: censusReport.report.contentGaps.map((gap) => gap.themeId),
         recommendationEvidenceIdsByThemeId: censusReport.recommendationEvidenceIdsByThemeId,
-        routineTotals: routines?.section.totals ?? null,
+        routines: routines?.section ?? null,
       });
       narrativeReused = reusableSnapshot !== null;
 

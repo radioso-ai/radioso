@@ -104,6 +104,31 @@ export function slugifyVariableKey(name: string): string {
   return /^[a-z_]/.test(safe) ? safe : `_${safe}`
 }
 
+// A step's heading: its authored outline label, when it has one.
+function stepOutlineLabel(step: { metadata?: Record<string, unknown> | null }): string | null {
+  const label = step.metadata?.outlineLabel
+  return typeof label === 'string' && label.trim() ? label.trim() : null
+}
+
+// A readable heading synthesized from a step id (`resolve_billing` -> "Resolve Billing").
+// A jump targets the step by id, so the synthesized title must slugify back to the exact
+// id or it can't be used; null when neither the title nor the id itself does.
+function stepTitleFromId(id: string): string | null {
+  const humanized = id.split('_').filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
+  if (humanized && slugifyVariableKey(humanized) === id) return humanized
+  if (slugifyVariableKey(id) === id) return id
+  return null
+}
+
+/**
+ * A step's name as the editor shows it: its heading, otherwise a title made from its id. Null for
+ * an id no title slugs back to.
+ */
+export function routineStepTitle(step: { stableStepId: string; metadata?: Record<string, unknown> | null }): string | null {
+  return stepOutlineLabel(step) ?? stepTitleFromId(step.stableStepId)
+}
+
 export const SLOT_REFERENCE = /\{\{\s*slot\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g
 
 // One block of the chip document = one line/paragraph: its readable text plus the chips
@@ -380,33 +405,19 @@ export function routineToChipDoc(routine: RoutineDraftSource): ProseDoc | null {
     outgoing.set(transition.fromStep, list)
   }
 
-  const titleOf = (step: RoutineDraftSourceStep): string | null => {
-    const label = (step.metadata)?.outlineLabel
-    return typeof label === 'string' && label.trim() ? label.trim() : null
-  }
-
   // Steps a non-default edge points at (a jump, a conditional/outcome branch, an approval
   // option) need a stable name so the prose `step` chip and its heading can target them.
   const jumpTargetIds = new Set<string>()
   for (const transition of transitions) {
     if (transition.guardKind !== 'default' && stepIds.has(transition.toRef)) jumpTargetIds.add(transition.toRef)
   }
-  // A readable heading synthesized from a step id (`resolve_billing` -> "Resolve Billing").
-  // The jump targets the step by id, so the synthesized title must slugify back to the exact
-  // id or it can't be used — this lets a Form step (no author label) become targetable when
-  // its id is a clean slug, and falls back to Form otherwise.
-  const titleFromId = (id: string): string | null => {
-    const humanized = id.split('_').filter(Boolean)
-      .map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
-    if (humanized && slugifyVariableKey(humanized) === id) return humanized
-    if (slugifyVariableKey(id) === id) return id
-    return null
-  }
+  // A jump target with no author label still becomes targetable when its id is a clean slug
+  // (`stepTitleFromId`), and the routine falls back to Form otherwise.
   const titleByStepId = new Map(steps.map((step) => {
-    const label = titleOf(step)
+    const label = stepOutlineLabel(step)
     if (label) return [step.stableStepId, label] as const
     // Only jump targets get a synthesized title; other untitled steps stay one-line.
-    return [step.stableStepId, jumpTargetIds.has(step.stableStepId) ? titleFromId(step.stableStepId) : null] as const
+    return [step.stableStepId, jumpTargetIds.has(step.stableStepId) ? stepTitleFromId(step.stableStepId) : null] as const
   }))
 
   // Map an approval option's branch target (a step/terminal id) to the id the chip carries:

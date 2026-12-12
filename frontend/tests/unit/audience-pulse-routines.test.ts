@@ -117,6 +117,12 @@ describe('routineRows', () => {
     ])
   })
 
+  it('calls a routine no version of which could be read an unnamed routine, never by its id', () => {
+    const [row] = routineRows(section({ routines: [routine({ routineId: '4f1c2b9e-0000-4000-8000-000000000001', name: null, steps: [] })] }))
+
+    expect(row.name).toBe('Unnamed routine')
+  })
+
   it('counts the dropped and stuck runs that stopped at a step the routine does not list', () => {
     const [all] = routineRows(section())
     const [cut] = routineRows(section({ routines: [routine({ steps: routine().steps.slice(0, 2) })] }))

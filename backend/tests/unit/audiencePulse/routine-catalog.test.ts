@@ -181,7 +181,7 @@ describe("Audience Pulse routine catalog", () => {
     expect(described.get("lead")?.name).toBe("Lead capture");
   });
 
-  it("names a routine no agent ran by its id, with its steps titled from their ids", async () => {
+  it("leaves unnamed a routine no agent ran, with its steps titled from their ids", async () => {
     const catalog = createAudiencePulseRoutineCatalog({ releases: releasesOf(null, {}), liveRoutines: noLiveRoutines });
 
     const described = await catalog.describe({
@@ -190,7 +190,7 @@ describe("Audience Pulse routine catalog", () => {
     });
 
     expect(described.get("booking")).toEqual({
-      name: "booking",
+      name: null,
       inCurrentVersion: false,
       steps: [],
       formerSteps: [{ stepId: "ask_guests", label: "Ask Guests" }],

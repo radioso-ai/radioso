@@ -53,6 +53,9 @@ export const routinesTile = (section: AudiencePulseRoutinesSection | null | unde
   }
 }
 
+/** A routine no version of which could be read, deleted with its agent, say: never named by its id. */
+const UNNAMED_ROUTINE = 'Unnamed routine'
+
 type RoutineOutcomeKey = 'completed' | 'dropped' | 'stuck' | 'declined' | 'inProgress'
 
 export interface RoutineOutcomePart {
@@ -109,7 +112,7 @@ const routineRow = (routine: AudiencePulseRoutine): RoutineRow => {
   const { counts } = routine
   return {
     routineId: routine.routineId,
-    name: routine.name,
+    name: routine.name ?? UNNAMED_ROUTINE,
     inCurrentVersion: routine.inCurrentVersion,
     started: counts.started,
     completed: counts.started > 0 ? `${formatCount(counts.completed)} of ${formatCount(counts.started)}` : '—',

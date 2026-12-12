@@ -81,7 +81,8 @@ export interface AudiencePulseRoutineEntryTally {
 
 /** A routine as its versions name it: the current version's steps in authored order, then the ones it no longer has. */
 export interface AudiencePulseRoutineDescription {
-  name: string;
+  /** Null when no version of the routine could be read. */
+  name: string | null;
   inCurrentVersion: boolean;
   steps: Array<{ stepId: string; label: string }>;
   /**
@@ -122,7 +123,8 @@ export const audiencePulseRoutineStepSchema = z.object({
 
 export const audiencePulseRoutineSchema = z.object({
   routineId: z.string(),
-  name: label,
+  /** Null for a routine no version of which could be read, deleted with its agent, say. */
+  name: label.nullable(),
   inCurrentVersion: z.boolean(),
   counts: audiencePulseRoutineCountsSchema,
   /** Null when the previous period is out of sight. */
@@ -291,17 +293,19 @@ export const buildAudiencePulseRoutinesSection = (input: {
   const currentById = new Map(input.current.map((tally) => [tally.routineId, tally]));
   const previousById = new Map((input.previous?.routines ?? []).map((tally) => [tally.routineId, tally.outcomes]));
   const ids = busiestRoutineIds({ current: input.current, previous: input.previous?.routines ?? [] });
-  const listed = ids.slice(0, AUDIENCE_PULSE_ROUTINE_LIMIT).map((routineId) => {
+  const listed = ids.slice(0, AUDIENCE_PULSE_ROUTINE_LIMIT).flatMap((routineId) => {
     const tally = currentById.get(routineId);
     const description = input.descriptions.get(routineId)
-      ?? { name: routineId, inCurrentVersion: false, steps: [], formerSteps: [], entrySteps: { stepId: null, versions: [] } };
+      ?? { name: null, inCurrentVersion: false, steps: [], formerSteps: [], entrySteps: { stepId: null, versions: [] } };
+    // One no version of which could be read is listed only while it runs: there is nothing to name it by.
+    if (description.name === null && routineRunCounts(tally?.outcomes ?? NO_OUTCOMES).started === 0) return [];
     const steps = candidateSteps(description, stepCountsOf(tally, input.entryCounts.filter((entry) => entry.routineId === routineId)));
-    return { routineId, tally, description, steps, mostStoppedStepId: mostStoppedStepId(steps) };
+    return [{ routineId, tally, description, steps, mostStoppedStepId: mostStoppedStepId(steps) }];
   });
   const keptSteps = withinStepBudget(listed);
   const routines = listed.map(({ routineId, tally, description, mostStoppedStepId: mostStopped }, index): AudiencePulseRoutine => ({
     routineId,
-    name: clipped(description.name),
+    name: description.name === null ? null : clipped(description.name),
     inCurrentVersion: description.inCurrentVersion,
     counts: routineRunCounts(tally?.outcomes ?? NO_OUTCOMES),
     previous: input.previous ? routineRunCounts(previousById.get(routineId) ?? NO_OUTCOMES) : null,
@@ -335,7 +339,7 @@ export const summaryRoutines = (
   return {
     totals: section.totals,
     routines: section.routines
-      .filter((routine) => routine.counts.started > 0)
+      .flatMap((routine) => routine.counts.started > 0 && routine.name !== null ? [{ ...routine, name: routine.name }] : [])
       .slice(0, AUDIENCE_PULSE_SUMMARY_MAX_ROUTINES)
       .map((routine) => ({
         name: routine.name,

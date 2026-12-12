@@ -252,7 +252,7 @@ describe("buildAudiencePulseRoutinesSection", () => {
           { routineId: "retired", outcomes: outcomes({ complete: 3 }) },
         ],
       },
-      descriptions: new Map(),
+      descriptions: new Map(["booking", "lead", "retired"].map((routineId) => [routineId, booking])),
       entryCounts: [],
     });
 
@@ -317,10 +317,35 @@ describe("buildAudiencePulseRoutinesSection", () => {
     expect(audiencePulseRoutinesSectionSchema.parse(section)).toEqual(section);
   });
 
-  it("names a routine it has no description for by its id", () => {
-    const section = buildAudiencePulseRoutinesSection({ current: [tally("booking")], previous: null, descriptions: new Map(), entryCounts: [] });
+  it("lists a routine no version of which could be read unnamed while it ran, and not at all once it stopped running", () => {
+    const unnamed: AudiencePulseRoutineDescription = {
+      name: null,
+      inCurrentVersion: false,
+      steps: [],
+      formerSteps: [],
+      entrySteps: { stepId: null, versions: [] },
+    };
+    const section = buildAudiencePulseRoutinesSection({
+      current: [tally("ran-unnamed")],
+      previous: {
+        period: previousPeriod,
+        routines: [
+          { routineId: "gone-unnamed", outcomes: outcomes({ complete: 4 }) },
+          { routineId: "gone-named", outcomes: outcomes({ complete: 2 }) },
+        ],
+      },
+      descriptions: new Map([["ran-unnamed", unnamed], ["gone-unnamed", unnamed], ["gone-named", booking]]),
+      entryCounts: [],
+    });
 
-    expect(section.routines[0]).toMatchObject({ routineId: "booking", name: "booking", inCurrentVersion: false, steps: [] });
+    expect(section.routines.map((routine) => [routine.routineId, routine.name])).toEqual([
+      ["ran-unnamed", null],
+      ["gone-named", "Booking"],
+    ]);
+    expect(section.routines[0]).toMatchObject({ inCurrentVersion: false, steps: [] });
+    // A routine with no description at all is one no version of which could be read.
+    expect(buildAudiencePulseRoutinesSection({ current: [tally("booking")], previous: null, descriptions: new Map(), entryCounts: [] })
+      .routines[0]).toMatchObject({ routineId: "booking", name: null });
   });
 });
 
@@ -340,6 +365,18 @@ describe("summaryRoutines", () => {
     expect(input?.routines).toHaveLength(AUDIENCE_PULSE_SUMMARY_MAX_ROUTINES);
     expect(input?.routines[0]).toEqual({ name: "Routine routine-0", counts: section.routines[0].counts, mostStoppedStep: "Ask for email" });
     expect(input?.totals).toEqual(section.totals);
+  });
+
+  it("names to the summary call only the routines it can name", () => {
+    const section = buildAudiencePulseRoutinesSection({
+      current: [tally("unnamed", { outcomes: outcomes({ complete: 9 }) }), tally("booking")],
+      previous: null,
+      descriptions: new Map([["booking", booking]]),
+      entryCounts: [],
+    });
+
+    expect(summaryRoutines(section)?.routines.map((routine) => routine.name)).toEqual(["Booking"]);
+    expect(summaryRoutines(section)?.totals.started).toBe(10);
   });
 
   it("gives nothing when no routine started in the period", () => {

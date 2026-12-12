@@ -11907,7 +11907,7 @@ export interface components {
         };
         AudiencePulseRoutine: {
             routineId: string;
-            name: string;
+            name: string | null;
             inCurrentVersion: boolean;
             counts: components["schemas"]["AudiencePulseRoutineCounts"];
             previous: components["schemas"]["AudiencePulseRoutineCounts"] | null;

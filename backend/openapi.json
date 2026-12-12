@@ -24654,7 +24654,10 @@
             "type": "string"
           },
           "name": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "maxLength": 200
           },
           "inCurrentVersion": {

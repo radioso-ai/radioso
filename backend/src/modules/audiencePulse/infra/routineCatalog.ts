@@ -66,7 +66,7 @@ const describeRoutine = (input: {
       return { stepId, label: stepLabel(step ?? { stableStepId: stepId }) };
     });
   return {
-    name: reference?.name ?? input.routineId,
+    name: reference?.name ?? null,
     inCurrentVersion: input.current !== null,
     steps,
     formerSteps,

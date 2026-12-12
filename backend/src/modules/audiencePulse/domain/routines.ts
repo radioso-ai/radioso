@@ -140,7 +140,7 @@ export const audiencePulseRoutinesSectionSchema = z.object({
     totals: audiencePulseRoutineCountsSchema,
   }).strict().nullable(),
   routines: z.array(audiencePulseRoutineSchema).max(AUDIENCE_PULSE_ROUTINE_LIMIT),
-  /** Routines that ran but are not listed. */
+  /** Routines that ran in the period but are not listed: the totals count them. */
   unlistedRoutineCount: count,
 }).strict();
 
@@ -317,7 +317,8 @@ export const buildAudiencePulseRoutinesSection = (input: {
         }
       : null,
     routines,
-    unlistedRoutineCount: Math.max(0, ids.length - routines.length),
+    unlistedRoutineCount: ids.slice(AUDIENCE_PULSE_ROUTINE_LIMIT)
+      .filter((routineId) => routineRunCounts(currentById.get(routineId)?.outcomes ?? NO_OUTCOMES).started > 0).length,
   };
 };
 

@@ -281,6 +281,22 @@ describe("buildAudiencePulseRoutinesSection", () => {
     expect(audiencePulseRoutinesSectionSchema.parse(section)).toEqual(section);
   });
 
+  it("counts as unlisted only the routines that ran in the period, the ones its totals count", () => {
+    const current = Array.from({ length: AUDIENCE_PULSE_ROUTINE_LIMIT + 2 }, (_, index) =>
+      tally(`routine-${String(index).padStart(2, "0")}`, { outcomes: outcomes({ complete: index + 1 }) }));
+
+    const section = buildAudiencePulseRoutinesSection({
+      current,
+      // Two more that ran only in the period before, and so sort after every one that ran in this one.
+      previous: { period: previousPeriod, routines: [{ routineId: "retired-a", outcomes: outcomes({ complete: 3 }) }, { routineId: "retired-b", outcomes: outcomes({ complete: 1 }) }] },
+      descriptions: new Map(),
+      entryCounts: [],
+    });
+
+    expect(section.routines).toHaveLength(AUDIENCE_PULSE_ROUTINE_LIMIT);
+    expect(section.unlistedRoutineCount).toBe(2);
+  });
+
   it("keeps a routine's names and steps bounded however long its author made them", () => {
     const long: AudiencePulseRoutineDescription = {
       name: "R".repeat(500),

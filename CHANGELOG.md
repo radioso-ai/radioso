@@ -9,6 +9,26 @@ Cut a release with the **Cut Release** workflow. It reads the commits since the 
 tag, writes the entry above this line, tags the commit, and publishes a GitHub Release. A
 deploy then ships a release that already exists; it never mints one.
 
+## [1.44.0] - 2026-12-12
+
+### Added
+
+- **routines:** keep a durable history of routine runs ([#2039](https://github.com/radioso-ai/radioso/pull/2039))
+
+### Fixed
+
+- **chat:** keep the earlier request's period on a follow-up ([#2038](https://github.com/radioso-ai/radioso/pull/2038))
+- **retrieval:** keep links whole across chunk boundaries ([#2037](https://github.com/radioso-ai/radioso/pull/2037))
+- **routines:** keep a routine waiting for an approval when the coverage pass would start another ([#2036](https://github.com/radioso-ai/radioso/pull/2036))
+
+### Database migrations
+
+This release adds 1 migration. They run at service startup, so deploy one stack at a time; overlapping deploys contend on the same DDL lock and stall until one gives up.
+
+- `291_routine_runs.sql`
+
+[1.44.0]: https://github.com/radioso-ai/radioso/compare/v1.43.0...v1.44.0
+
 ## [1.43.0] - 2026-12-11
 
 ### Added

@@ -1,7 +1,7 @@
 import type { Routine, RoutineState } from "@radioso/conversation-contract";
 
 import { consentKeyOfGateStepId } from "./consentGates.js";
-import { declaredSlotVariables, sensitiveSlotKeys, type RoutineDefinition } from "./domain.js";
+import { declaredSlotVariables, routineEntryStepId, sensitiveSlotKeys, type RoutineDefinition } from "./domain.js";
 import { collectedSlotsByStep } from "./slotCollection.js";
 
 /**
@@ -32,7 +32,7 @@ export const sensitiveSlotsAwaited = (
   const definition = definitions.find((candidate) => candidate.id === state.routineId);
   if (!definition) return [];
   // The path records real advances only, so an empty one is still on the root step.
-  const rootStepId = [...definition.steps].sort((left, right) => left.ordinal - right.ordinal)[0]?.stableStepId;
+  const rootStepId = routineEntryStepId(definition.steps);
   const currentStepId = state.path.at(-1) ?? rootStepId;
   // A consent step waits on the answer to a consent, which may already state a value it covers.
   const consentKey = currentStepId ? consentKeyOfGateStepId(currentStepId) : null;

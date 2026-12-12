@@ -11892,7 +11892,7 @@ export interface components {
             inProgress: number;
             startedAfterNoAnswer: number;
         };
-        /** @description A step of the routine's current version, or a former step runs still walked. Consent checks count under the step they guard; endings are not steps. */
+        /** @description A step of the routine's current version, or a former step runs still reached. Every run reached the step its version starts on, and a dropped or stuck run that never moved stopped there. Consent checks count under the step they guard; endings are not steps. */
         AudiencePulseRoutineStep: {
             stepId: string;
             label: string;
@@ -11929,8 +11929,8 @@ export interface components {
             runs: {
                 /** Format: uuid */
                 conversationId: string;
-                /** @description The step the run stopped at. */
-                stepId: string;
+                /** @description The step the run stopped at: the last it moved to, or the step its version starts on when it never moved. Null for a run that never moved when no version of the routine could be read. */
+                stepId: string | null;
                 /**
                  * @description `dropped`: the visitor left before an ending. `stuck`: the run could not go on.
                  * @enum {string}

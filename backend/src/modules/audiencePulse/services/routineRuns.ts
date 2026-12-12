@@ -14,6 +14,7 @@ import {
   AUDIENCE_PULSE_ROUTINE_LIMIT,
   buildAudiencePulseRoutinesSection,
   busiestRoutineIds,
+  type AudiencePulseRoutineEntrySteps,
   type AudiencePulseRoutinesSection,
 } from "../domain/routines.js";
 
@@ -46,6 +47,12 @@ const previousPeriodInSight = (
   return previousStart >= audiencePulseVisibleFrom({ ...horizon, now }) && previousStart >= horizon.routineRunsRecordedFrom;
 };
 
+/** The routines section a refresh saves, and where its routines' runs start, which the drill-down reads. */
+export interface AudiencePulseRoutinesRead {
+  section: AudiencePulseRoutinesSection;
+  entrySteps: Array<{ routineId: string } & AudiencePulseRoutineEntrySteps>;
+}
+
 /**
  * The report's routines section (#2032), read beside the census. Like the previous-period
  * comparison it is a nicety: a failed read saves the report without it and is logged.
@@ -53,7 +60,7 @@ const previousPeriodInSight = (
 export const readAudiencePulseRoutines = async (
   deps: AudiencePulseRoutineReadDependencies,
   input: { workspaceId: string; period: { start: Date; end: Date } },
-): Promise<AudiencePulseRoutinesSection | null> => {
+): Promise<AudiencePulseRoutinesRead | null> => {
   const startedAt = deps.now();
   const durationMs = () => Math.max(0, deps.now().getTime() - startedAt.getTime());
   const previousPeriod = { start: new Date(input.period.start.getTime() - ANALYSIS_WINDOW_MS), end: input.period.start };
@@ -84,10 +91,21 @@ export const readAudiencePulseRoutines = async (
         };
       }),
     });
+    const entrySteps = listed.flatMap((routineId) => {
+      const described = descriptions.get(routineId)?.entrySteps;
+      return described ? [{ routineId, ...described }] : [];
+    });
+    const entryCounts = await deps.routineRuns.readEntryStepCounts({
+      workspaceId: input.workspaceId,
+      analysisStart: input.period.start,
+      analysisEnd: input.period.end,
+      routines: entrySteps,
+    });
     const section = buildAudiencePulseRoutinesSection({
       current,
       previous: previous ? { period: previousPeriod, routines: previous } : null,
       descriptions,
+      entryCounts,
     });
     deps.logger?.info?.({
       workspaceId: input.workspaceId,
@@ -96,7 +114,7 @@ export const readAudiencePulseRoutines = async (
       previousPeriodCompared: previous !== null,
       durationMs: durationMs(),
     }, "audience_pulse_routines_read");
-    return section;
+    return { section, entrySteps };
   } catch (error) {
     deps.logger?.warn?.({
       workspaceId: input.workspaceId,
@@ -105,6 +123,14 @@ export const readAudiencePulseRoutines = async (
     }, "audience_pulse_routines_read_failed");
     return null;
   }
+};
+
+const entryStepsOf = (
+  kept: AudiencePulseRoutinesRead["entrySteps"] | undefined,
+  routineId: string,
+): AudiencePulseRoutineEntrySteps | null => {
+  const routine = kept?.find((candidate) => candidate.routineId === routineId);
+  return routine ? { stepId: routine.stepId, versions: routine.versions } : null;
 };
 
 /**
@@ -135,6 +161,7 @@ export const listAudiencePulseRoutineStoppedRuns = async (
   const { runs, total } = await deps.routineRuns.listStoppedRuns({
     workspaceId: input.workspaceId,
     routineId: input.routineId,
+    entrySteps: entryStepsOf(snapshot.report.routineEntrySteps, input.routineId),
     stepId: input.stepId ?? null,
     analysisStart: snapshot.period.start,
     analysisEnd: snapshot.period.end,

@@ -38,6 +38,7 @@ const booking: AudiencePulseRoutineDescription = {
     { stepId: "confirm", label: "Confirm" },
   ],
   formerSteps: [{ stepId: "ask_phone", label: "Ask for phone" }],
+  entrySteps: { stepId: "ask_guests", versions: [] },
 };
 
 const previousPeriod = { start: new Date("2026-06-01T00:00:00.000Z"), end: new Date("2026-07-01T00:00:00.000Z") };
@@ -75,6 +76,7 @@ describe("buildAudiencePulseRoutinesSection", () => {
       })],
       previous: null,
       descriptions: new Map([["booking", booking]]),
+      entryCounts: [],
     });
 
     const routine = section.routines[0];
@@ -88,6 +90,36 @@ describe("buildAudiencePulseRoutinesSection", () => {
     expect(section.previousPeriod).toBeNull();
   });
 
+  it("counts every run on the entry step its version starts on, and a run that never moved as stopped there", () => {
+    const section = buildAudiencePulseRoutinesSection({
+      current: [tally("booking", {
+        outcomes: outcomes({ complete: 2, abandoned: 4, stuck: 1 }),
+        steps: [
+          { stepId: "ask_email", reachedCount: 3, stoppedCount: 1 },
+          // A run that came back to the entry step: its path holds it.
+          { stepId: "ask_guests", reachedCount: 1, stoppedCount: 0 },
+          { stepId: "done", reachedCount: 2, stoppedCount: 0 },
+        ],
+      })],
+      previous: null,
+      descriptions: new Map([["booking", { ...booking, formerSteps: [{ stepId: "welcome", label: "Say hello" }] }]]),
+      entryCounts: [
+        { routineId: "booking", stepId: "ask_guests", reachedCount: 6, stoppedCount: 3 },
+        // The entry of an older release, which the current version no longer has.
+        { routineId: "booking", stepId: "welcome", reachedCount: 1, stoppedCount: 1 },
+      ],
+    });
+
+    const routine = section.routines[0];
+    expect(routine.steps).toEqual([
+      { stepId: "ask_guests", label: "Ask for guests", inCurrentVersion: true, reachedCount: 7, stoppedCount: 3 },
+      { stepId: "ask_email", label: "Ask for email", inCurrentVersion: true, reachedCount: 3, stoppedCount: 1 },
+      { stepId: "confirm", label: "Confirm", inCurrentVersion: true, reachedCount: 0, stoppedCount: 0 },
+      { stepId: "welcome", label: "Say hello", inCurrentVersion: false, reachedCount: 1, stoppedCount: 1 },
+    ]);
+    expect(routine.mostStoppedStepId).toBe("ask_guests");
+  });
+
   it("lists a step the current version no longer has after the current ones, by how many runs reached it", () => {
     const formerSteps = Array.from({ length: AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT + 2 }, (_, index) => ({
       stepId: `old_${index}`,
@@ -99,6 +131,7 @@ describe("buildAudiencePulseRoutinesSection", () => {
       })],
       previous: null,
       descriptions: new Map([["booking", { ...booking, formerSteps: [...formerSteps, { stepId: "never_run", label: "Never run" }] }]]),
+      entryCounts: [],
     });
 
     const former = section.routines[0].steps.filter((step) => !step.inCurrentVersion);
@@ -118,6 +151,7 @@ describe("buildAudiencePulseRoutinesSection", () => {
       current: [tally("booking")],
       previous: null,
       descriptions: new Map([["booking", { ...booking, inCurrentVersion: false }]]),
+      entryCounts: [],
     });
 
     expect(section.routines[0].inCurrentVersion).toBe(false);
@@ -134,11 +168,13 @@ describe("buildAudiencePulseRoutinesSection", () => {
       })],
       previous: null,
       descriptions: new Map([["booking", booking]]),
+      entryCounts: [],
     });
     const none = buildAudiencePulseRoutinesSection({
       current: [tally("booking", { steps: [{ stepId: "ask_guests", reachedCount: 4, stoppedCount: 0 }] })],
       previous: null,
       descriptions: new Map([["booking", booking]]),
+      entryCounts: [],
     });
 
     expect(tied.routines[0].mostStoppedStepId).toBe("ask_guests");
@@ -159,6 +195,7 @@ describe("buildAudiencePulseRoutinesSection", () => {
         ],
       },
       descriptions: new Map(),
+      entryCounts: [],
     });
 
     expect(section.routines.map((routine) => [routine.routineId, routine.counts.started, routine.previous?.started])).toEqual([
@@ -177,7 +214,7 @@ describe("buildAudiencePulseRoutinesSection", () => {
     const current = Array.from({ length: AUDIENCE_PULSE_ROUTINE_LIMIT + 3 }, (_, index) =>
       tally(`routine-${String(index).padStart(2, "0")}`, { outcomes: outcomes({ complete: index + 1 }) }));
 
-    const section = buildAudiencePulseRoutinesSection({ current, previous: null, descriptions: new Map() });
+    const section = buildAudiencePulseRoutinesSection({ current, previous: null, descriptions: new Map(), entryCounts: [] });
 
     expect(section.routines).toHaveLength(AUDIENCE_PULSE_ROUTINE_LIMIT);
     expect(section.routines[0].routineId).toBe(`routine-${AUDIENCE_PULSE_ROUTINE_LIMIT + 2}`);
@@ -192,9 +229,10 @@ describe("buildAudiencePulseRoutinesSection", () => {
       inCurrentVersion: true,
       steps: Array.from({ length: AUDIENCE_PULSE_ROUTINE_STEP_LIMIT + 5 }, (_, index) => ({ stepId: `step_${index}`, label: "L".repeat(500) })),
       formerSteps: [],
+      entrySteps: { stepId: "step_0", versions: [] },
     };
 
-    const section = buildAudiencePulseRoutinesSection({ current: [tally("long")], previous: null, descriptions: new Map([["long", long]]) });
+    const section = buildAudiencePulseRoutinesSection({ current: [tally("long")], previous: null, descriptions: new Map([["long", long]]), entryCounts: [] });
     const routine = section.routines[0];
 
     expect(routine.name).toHaveLength(AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS);
@@ -205,7 +243,7 @@ describe("buildAudiencePulseRoutinesSection", () => {
   });
 
   it("names a routine it has no description for by its id", () => {
-    const section = buildAudiencePulseRoutinesSection({ current: [tally("booking")], previous: null, descriptions: new Map() });
+    const section = buildAudiencePulseRoutinesSection({ current: [tally("booking")], previous: null, descriptions: new Map(), entryCounts: [] });
 
     expect(section.routines[0]).toMatchObject({ routineId: "booking", name: "booking", inCurrentVersion: false, steps: [] });
   });
@@ -219,6 +257,7 @@ describe("summaryRoutines", () => {
       current,
       previous: null,
       descriptions: new Map(current.map((item) => [item.routineId, { ...booking, name: `Routine ${item.routineId}` }])),
+      entryCounts: [],
     });
 
     const input = summaryRoutines(section);
@@ -233,6 +272,7 @@ describe("summaryRoutines", () => {
       current: [],
       previous: { period: previousPeriod, routines: [{ routineId: "booking", outcomes: outcomes({ complete: 3 }) }] },
       descriptions: new Map(),
+      entryCounts: [],
     });
 
     expect(summaryRoutines(section)).toBeUndefined();

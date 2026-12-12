@@ -69,6 +69,7 @@ const longHistory = () => ({
 const noRoutineRuns = (): AudiencePulseRoutineRunSource => ({
   async readPeriod() { return []; },
   async readPeriodOutcomes() { return []; },
+  async readEntryStepCounts() { return []; },
   async listStoppedRuns() { return { runs: [], total: 0 }; },
 });
 
@@ -3484,6 +3485,7 @@ describe("AudiencePulseService routines (#2032)", () => {
         inCurrentVersion: true,
         steps: [{ stepId: "ask_email", label: "Ask for email" }],
         formerSteps: [],
+        entrySteps: { stepId: "ask_email", versions: [] },
       }]]);
     },
   };
@@ -3526,7 +3528,9 @@ describe("AudiencePulseService routines (#2032)", () => {
       routines: [{ name: "Table booking", mostStoppedStepId: "ask_email", previous: { started: 0 } }],
     };
     expect(result).toMatchObject({ kind: "completed", report: { routines: expected } });
-    expect(saved).toMatchObject({ routines: expected });
+    expect(saved).toMatchObject({ routines: expected, routineEntrySteps: [{ routineId: "booking", stepId: "ask_email", versions: [] }] });
+    // Kept for the drill-down, never served.
+    expect(result.kind === "completed" ? result.report : null).not.toHaveProperty("routineEntrySteps");
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("\"routines\"");
     expect(prompts[0]).toContain("Table booking");

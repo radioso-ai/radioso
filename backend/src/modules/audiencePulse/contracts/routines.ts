@@ -2,12 +2,16 @@ import { z } from "zod";
 
 import type {
   AudiencePulseRoutineDescription,
+  AudiencePulseRoutineEntrySteps,
+  AudiencePulseRoutineEntryTally,
   AudiencePulseRoutineRunOutcomes,
   AudiencePulseRoutineRunTally,
 } from "../domain/routines.js";
 
 export type {
   AudiencePulseRoutineDescription,
+  AudiencePulseRoutineEntrySteps,
+  AudiencePulseRoutineEntryTally,
   AudiencePulseRoutineRunOutcomes,
   AudiencePulseRoutineRunTally,
 } from "../domain/routines.js";
@@ -18,28 +22,40 @@ interface AudiencePulseRoutinePeriod {
   analysisEnd: Date;
 }
 
-/** A dropped or stuck run, as the drill-down lists it: the conversation it ran in and the step it stopped at. */
+/**
+ * A dropped or stuck run, as the drill-down lists it: the conversation it ran in and the step it
+ * stopped at, null for a run that never moved when no version of its routine was read.
+ */
 export interface AudiencePulseRoutineStoppedRun {
   conversationId: string;
-  stepId: string;
+  stepId: string | null;
   outcome: "dropped" | "stuck";
   endedAt: Date;
 }
 
 /**
  * Routine run history (#2031) as Pulse reads it: runs started in a period on end-user channels, by
- * the question rule's test-traffic filter. Counts and step ids only, never a slot value.
+ * the question rule's test-traffic filter. Counts and step ids only, never a slot value. A run's
+ * path holds the steps it moved to after its version's entry step, which it leaves implicit.
  */
 export interface AudiencePulseRoutineRunSource {
-  /** Each routine's runs, their outcomes and the steps they walked, consent checks folded into the step they guard. */
+  /** Each routine's runs, their outcomes and the steps their paths hold, consent checks folded into the step they guard. */
   readPeriod(input: AudiencePulseRoutinePeriod): Promise<AudiencePulseRoutineRunTally[]>;
+  /** What the paths of the named routines' runs leave out: the entry step each run's version starts on. */
+  readEntryStepCounts(input: AudiencePulseRoutinePeriod & {
+    routines: ReadonlyArray<{ routineId: string } & AudiencePulseRoutineEntrySteps>;
+  }): Promise<AudiencePulseRoutineEntryTally[]>;
   /** Each routine's runs by outcome, for the period a report compares with. */
   readPeriodOutcomes(
     input: AudiencePulseRoutinePeriod,
   ): Promise<Array<{ routineId: string; agentId: string | null; outcomes: AudiencePulseRoutineRunOutcomes }>>;
-  /** A routine's dropped and stuck runs, the latest to end first; `stepId` keeps those that stopped at that step. */
+  /**
+   * A routine's dropped and stuck runs, the latest to end first; `stepId` keeps those that stopped
+   * at that step, a run that never moved at its version's entry.
+   */
   listStoppedRuns(input: AudiencePulseRoutinePeriod & {
     routineId: string;
+    entrySteps: AudiencePulseRoutineEntrySteps | null;
     stepId: string | null;
     offset: number;
     limit: number;
@@ -47,9 +63,9 @@ export interface AudiencePulseRoutineRunSource {
 }
 
 /**
- * Names a routine and its steps from the versions its runs used: what Pulse needs of the routine
- * author's world, and nothing about how a run is counted. `stepIds` are the ids the runs walked;
- * endings among them are left out.
+ * Names a routine and its steps from the versions its runs used, and says where each of those
+ * versions starts: what Pulse needs of the routine author's world, and nothing about how a run is
+ * counted. `stepIds` are the ids the runs walked; endings among them are left out.
  */
 export interface AudiencePulseRoutineCatalog {
   describe(input: {
@@ -82,7 +98,7 @@ export const audiencePulseRoutineStoppedRunsQuerySchema = z.object({
 }).strict();
 
 export interface AudiencePulseRoutineStoppedRunPage {
-  runs: Array<{ conversationId: string; stepId: string; outcome: "dropped" | "stuck"; endedAt: string }>;
+  runs: Array<{ conversationId: string; stepId: string | null; outcome: "dropped" | "stuck"; endedAt: string }>;
   total: number;
   nextOffset: number | null;
 }

@@ -226,7 +226,7 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
   // The domain schemas, each part registered once so the section refers to them rather than inlining four copies.
   const AudiencePulseRoutineCountsSchema = registry.register("AudiencePulseRoutineCounts", audiencePulseRoutineCountsSchema);
   const AudiencePulseRoutineStepSchema = registry.register("AudiencePulseRoutineStep", audiencePulseRoutineStepSchema.openapi({
-    description: "A step of the routine's current version, or a former step runs still walked. Consent checks count under the step they guard; endings are not steps.",
+    description: "A step of the routine's current version, or a former step runs still reached. Every run reached the step its version starts on, and a dropped or stuck run that never moved stopped there. Consent checks count under the step they guard; endings are not steps.",
   }));
   const AudiencePulseRoutineSchema = registry.register("AudiencePulseRoutine", audiencePulseRoutineSchema.extend({
     counts: AudiencePulseRoutineCountsSchema,
@@ -249,7 +249,9 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
   const AudiencePulseRoutineStoppedRunPageSchema = registry.register("AudiencePulseRoutineStoppedRunPage", z.object({
     runs: z.array(z.object({
       conversationId: z.string().uuid(),
-      stepId: z.string().openapi({ description: "The step the run stopped at." }),
+      stepId: z.union([z.string(), z.null()]).openapi({
+        description: "The step the run stopped at: the last it moved to, or the step its version starts on when it never moved. Null for a run that never moved when no version of the routine could be read.",
+      }),
       outcome: z.enum(["dropped", "stuck"]).openapi({
         description: "`dropped`: the visitor left before an ending. `stuck`: the run could not go on.",
       }),

@@ -76,7 +76,37 @@ describe("Audience Pulse routine catalog", () => {
         { stepId: "confirm", label: "Confirm" },
       ],
       formerSteps: [],
+      entrySteps: { stepId: "ask_guests", versions: [{ revisionId: "rev-old", stepId: "ask_guests" }] },
     });
+  });
+
+  it("says where each version its runs used starts, and names an entry the published release no longer has", async () => {
+    const before = routine({ name: "Booking", steps: [{ id: "ask_guests", ordinal: 1 }, { id: "welcome", label: "Say hello", ordinal: 0 }] });
+    const live = routine({ name: "Booking (draft)", steps: [{ id: "ask_dates", ordinal: 0 }, { id: "ask_guests", ordinal: 1 }] });
+    const catalog = createAudiencePulseRoutineCatalog({
+      releases: releasesOf("rev-now", { "rev-now": [current], "rev-before": [before], "rev-gone": [] }),
+      liveRoutines: { async findById() { return live; } },
+    });
+
+    const described = await catalog.describe({
+      workspaceId: WORKSPACE_ID,
+      routines: [request({ revisionIds: ["rev-now", "rev-before", "rev-gone"], ranWithoutRevision: true, stepIds: ["ask_email"] })],
+    });
+
+    expect(described.get("booking")?.entrySteps).toEqual({
+      // The published release's entry: a run on a release that no longer holds the routine started there too.
+      stepId: "ask_guests",
+      versions: [
+        { revisionId: "rev-now", stepId: "ask_guests" },
+        { revisionId: "rev-before", stepId: "welcome" },
+        { revisionId: null, stepId: "ask_dates" },
+      ],
+    });
+    // Every run reached its version's entry, so one the published release lacks is a former step without a walk.
+    expect(described.get("booking")?.formerSteps).toEqual([
+      { stepId: "welcome", label: "Say hello" },
+      { stepId: "ask_dates", label: "Ask Dates" },
+    ]);
   });
 
   it("names a step the published release no longer has from the release its runs used, and leaves endings out", async () => {
@@ -164,6 +194,7 @@ describe("Audience Pulse routine catalog", () => {
       inCurrentVersion: false,
       steps: [],
       formerSteps: [{ stepId: "ask_guests", label: "Ask Guests" }],
+      entrySteps: { stepId: null, versions: [] },
     });
   });
 });

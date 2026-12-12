@@ -147,6 +147,12 @@ describe('stoppedRunLabel', () => {
 
     expect(stoppedRunLabel({ outcome: 'dropped', stepId: 'ask_email' }, steps)).toBe('Dropped at Ask for email')
     expect(stoppedRunLabel({ outcome: 'stuck', stepId: 'ask_phone' }, steps)).toBe('Stuck at Ask for phone')
-    expect(stoppedRunLabel({ outcome: 'stuck', stepId: 'ask_fax' }, steps)).toBe('Stuck at ask_fax')
+  })
+
+  it('names only how the run stopped when its step is not listed or not known', () => {
+    const steps = routineRows(section())[0].steps
+
+    expect(stoppedRunLabel({ outcome: 'stuck', stepId: 'ask_fax' }, steps)).toBe('Stuck')
+    expect(stoppedRunLabel({ outcome: 'dropped', stepId: null }, steps)).toBe('Dropped')
   })
 })

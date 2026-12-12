@@ -52,12 +52,16 @@ import type {
   AudiencePulseRoutineRunSource,
   AudiencePulseRoutineStoppedRunsResult,
 } from "../contracts/routines.js";
-import { summaryRoutines, type AudiencePulseRoutinesSection } from "../domain/routines.js";
+import { summaryRoutines } from "../domain/routines.js";
 import type { CensusServiceFactory } from "../infra/censusServiceFactory.js";
 import type { CensusRunResult, CensusRunTopicResult } from "./censusService.js";
 import { createHydratedEvidence } from "./themeEvidence.js";
 import { listAudiencePulseTopicQuestions, type AudiencePulseTopicQuestionDependencies } from "./topicQuestions.js";
-import { listAudiencePulseRoutineStoppedRuns, readAudiencePulseRoutines } from "./routineRuns.js";
+import {
+  listAudiencePulseRoutineStoppedRuns,
+  readAudiencePulseRoutines,
+  type AudiencePulseRoutinesRead,
+} from "./routineRuns.js";
 import { hydrateReport } from "./reportHydration.js";
 import {
   previousThemeMemberCounts,
@@ -122,9 +126,9 @@ const ANALYSIS_WINDOW_MS = AUDIENCE_PULSE_ANALYSIS_DAYS * 24 * 60 * 60 * 1000;
 
 type AudiencePulseTopicActionInput = { accountId: string; userId: string; workspaceId: string; topicId: string };
 
-/** A report with its routines section, when they could be read. */
-const withRoutines = <T extends AudiencePulseStoredReport>(report: T, routines: AudiencePulseRoutinesSection | null): T =>
-  routines ? { ...report, routines } : report;
+/** A report with its routines section and where their runs start, when they could be read. */
+const withRoutines = <T extends AudiencePulseStoredReport>(report: T, routines: AudiencePulseRoutinesRead | null): T =>
+  routines ? { ...report, routines: routines.section, routineEntrySteps: routines.entrySteps } : report;
 
 const isAbortError = (error: unknown): boolean =>
   Boolean(error && typeof error === "object" && "name" in error && (error as { name?: unknown }).name === "AbortError");
@@ -501,7 +505,7 @@ export class AudiencePulseService implements AudiencePulsePort {
       const census = this.deps.censusServiceFactory.create({ workspaceId: input.workspaceId });
       let censusResult: CensusRunResult;
       let previousPeriod: AudiencePulsePreviousPeriod | null;
-      let routines: AudiencePulseRoutinesSection | null;
+      let routines: AudiencePulseRoutinesRead | null;
       try {
         [censusResult, previousPeriod, routines] = await Promise.all([
           census.run({
@@ -580,7 +584,7 @@ export class AudiencePulseService implements AudiencePulsePort {
           unclassifiedCount: report.unclassifiedQuestionCount,
           topicCount: 0,
           facetReadyQuestionCount: 0,
-          routineRunCount: routines?.totals.started ?? 0,
+          routineRunCount: routines?.section.totals.started ?? 0,
         });
         return { kind: "completed", report: hydrated };
       }
@@ -628,7 +632,7 @@ export class AudiencePulseService implements AudiencePulsePort {
         unclassifiedQuestionCount: censusReport.report.unclassifiedQuestionCount,
         contentGapThemeIds: censusReport.report.contentGaps.map((gap) => gap.themeId),
         recommendationEvidenceIdsByThemeId: censusReport.recommendationEvidenceIdsByThemeId,
-        routineTotals: routines?.totals ?? null,
+        routineTotals: routines?.section.totals ?? null,
       });
       narrativeReused = reusableSnapshot !== null;
 
@@ -669,7 +673,7 @@ export class AudiencePulseService implements AudiencePulsePort {
           weeklyVolume: history.weeklyVolume,
           topics: shown,
           additionalTopics,
-          routines: summaryRoutines(routines),
+          routines: summaryRoutines(routines?.section),
         };
         const boundedSummaryInput = boundAudiencePulseSummaryInputForPrompt(summaryInput);
         const prompt = buildAudiencePulsePrompt(boundedSummaryInput);
@@ -793,7 +797,7 @@ export class AudiencePulseService implements AudiencePulsePort {
         unclassifiedCount: censusResult.unclassifiedCount,
         topicCount: censusTopics.length,
         narrativeReused,
-        routineRunCount: routines?.totals.started ?? 0,
+        routineRunCount: routines?.section.totals.started ?? 0,
       });
       return { kind: "completed", report: hydrated };
     } catch (error) {

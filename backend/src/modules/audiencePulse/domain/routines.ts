@@ -46,13 +46,38 @@ export interface AudiencePulseRoutineRunTally {
   steps: Array<{ stepId: string; reachedCount: number; stoppedCount: number }>;
 }
 
+/**
+ * Where a routine's runs start: each version's entry step, which a run's path leaves implicit.
+ * `stepId` is the entry of the version the report's steps come from, for a run on a version not
+ * listed; null when no version was read.
+ */
+export interface AudiencePulseRoutineEntrySteps {
+  stepId: string | null;
+  /** By the release a run was pinned to; `revisionId` is null for the runs pinned to none. */
+  versions: Array<{ revisionId: string | null; stepId: string }>;
+}
+
+/** The runs a routine's paths leave on their entry step, by the entry their version starts on. */
+export interface AudiencePulseRoutineEntryTally {
+  routineId: string;
+  stepId: string;
+  /** Runs whose path does not hold the step: every run reached its entry. */
+  reachedCount: number;
+  /** Dropped and stuck runs that never moved past it. */
+  stoppedCount: number;
+}
+
 /** A routine as its versions name it: the current version's steps in authored order, then the ones it no longer has. */
 export interface AudiencePulseRoutineDescription {
   name: string;
   inCurrentVersion: boolean;
   steps: Array<{ stepId: string; label: string }>;
-  /** Step ids its runs walked that the version `steps` come from does not have, named from the version that did. */
+  /**
+   * Step ids its runs walked or started on that the version `steps` come from does not have,
+   * named from the version that did.
+   */
   formerSteps: Array<{ stepId: string; label: string }>;
+  entrySteps: AudiencePulseRoutineEntrySteps;
 }
 
 const count = z.number().int().min(0);
@@ -166,9 +191,8 @@ const clipped = (text: string): string => text.length <= AUDIENCE_PULSE_ROUTINE_
  */
 const routineSteps = (
   description: AudiencePulseRoutineDescription,
-  tally: AudiencePulseRoutineRunTally | undefined,
+  countsById: ReadonlyMap<string, { reachedCount: number; stoppedCount: number }>,
 ): AudiencePulseRoutineStep[] => {
-  const countsById = new Map((tally?.steps ?? []).map((step) => [step.stepId, step]));
   const withCounts = (step: { stepId: string; label: string }, inCurrentVersion: boolean): AudiencePulseRoutineStep => ({
     stepId: step.stepId,
     label: clipped(step.label),
@@ -183,6 +207,22 @@ const routineSteps = (
     .slice(0, AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT);
   const current = description.steps.slice(0, AUDIENCE_PULSE_ROUTINE_STEP_LIMIT);
   return [...current.map((step) => withCounts(step, description.inCurrentVersion)), ...former];
+};
+
+/** What a routine's paths hold of each step, with the entry steps they leave out added back. */
+const stepCountsOf = (
+  tally: AudiencePulseRoutineRunTally | undefined,
+  entryCounts: readonly AudiencePulseRoutineEntryTally[],
+): Map<string, { reachedCount: number; stoppedCount: number }> => {
+  const counts = new Map((tally?.steps ?? []).map((step) => [step.stepId, { reachedCount: step.reachedCount, stoppedCount: step.stoppedCount }]));
+  for (const entry of entryCounts) {
+    const walked = counts.get(entry.stepId) ?? { reachedCount: 0, stoppedCount: 0 };
+    counts.set(entry.stepId, {
+      reachedCount: walked.reachedCount + entry.reachedCount,
+      stoppedCount: walked.stoppedCount + entry.stoppedCount,
+    });
+  }
+  return counts;
 };
 
 /** The step most runs stopped at, the earlier listed on a tie; null when none stopped. */
@@ -207,6 +247,8 @@ export const buildAudiencePulseRoutinesSection = (input: {
   } | null;
   /** Names and steps for the listed routines, by routine id. */
   descriptions: ReadonlyMap<string, AudiencePulseRoutineDescription>;
+  /** The listed routines' runs on the entry steps their paths leave out. */
+  entryCounts: readonly AudiencePulseRoutineEntryTally[];
 }): AudiencePulseRoutinesSection => {
   const currentById = new Map(input.current.map((tally) => [tally.routineId, tally]));
   const previousById = new Map((input.previous?.routines ?? []).map((tally) => [tally.routineId, tally.outcomes]));
@@ -214,8 +256,8 @@ export const buildAudiencePulseRoutinesSection = (input: {
   const routines = ids.slice(0, AUDIENCE_PULSE_ROUTINE_LIMIT).map((routineId): AudiencePulseRoutine => {
     const tally = currentById.get(routineId);
     const description = input.descriptions.get(routineId)
-      ?? { name: routineId, inCurrentVersion: false, steps: [], formerSteps: [] };
-    const steps = routineSteps(description, tally);
+      ?? { name: routineId, inCurrentVersion: false, steps: [], formerSteps: [], entrySteps: { stepId: null, versions: [] } };
+    const steps = routineSteps(description, stepCountsOf(tally, input.entryCounts.filter((entry) => entry.routineId === routineId)));
     return {
       routineId,
       name: clipped(description.name),

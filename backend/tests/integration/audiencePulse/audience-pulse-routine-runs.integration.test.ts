@@ -136,7 +136,7 @@ describeIntegration("Audience Pulse routine run reads (Postgres, #2032)", () => 
         agentId,
         workspaceId,
         snapshotWith([
-          routineSnapshot({ id: "booking", agentId, name: "Booking", steps: [{ id: "ask_guests" }, { id: "ask_phone", label: "Ask for phone" }] }),
+          routineSnapshot({ id: "booking", agentId, name: "Booking", steps: [{ id: "welcome" }, { id: "ask_guests" }, { id: "ask_email" }] }),
           routineSnapshot({ id: "lead", agentId, name: "Lead capture", steps: [{ id: "ask_name" }] }),
         ]),
         snapshotWith([
@@ -153,11 +153,13 @@ describeIntegration("Audience Pulse routine run reads (Postgres, #2032)", () => 
     await seedConversation({ key: "replay", workspaceId, sourceChannel: "workbench_replay", revisionId: newerRevisionId, agentId });
     await seedConversation({ key: "elsewhere", workspaceId: otherWorkspaceId, sourceChannel: "website_embed", revisionId: null });
 
+    // A run's path holds the steps it moved to after its version's entry step, which it leaves
+    // implicit: `ask_guests` on the newer release, `welcome` on the older one.
     // In the period: a completed run through a consent check, from a no-answer.
     await seedRun({
       conversation: "embed",
       startSource: "no_answer",
-      path: ["ask_guests", "consent:email_ok:ask_email", "ask_email", "done"],
+      path: ["consent:email_ok:ask_email", "ask_email", "done"],
       outcome: "complete",
       lastStepId: "done",
       startedAt: "2026-11-01T00:00:00.000Z",
@@ -172,35 +174,48 @@ describeIntegration("Audience Pulse routine run reads (Postgres, #2032)", () => 
       startedAt: "2026-11-05T00:00:00.000Z",
       endedAt: "2026-11-05T01:00:00.000Z",
     });
+    // A visitor who left the older release's greeting before moving on.
+    await seedRun({
+      conversation: "signedIn",
+      revisionId: olderRevisionId,
+      path: [],
+      outcome: "abandoned",
+      startedAt: "2026-11-06T00:00:00.000Z",
+      endedAt: "2026-11-06T01:00:00.000Z",
+    });
+    // A visitor who came back to the entry step and left there: the path holds it once.
+    await seedRun({
+      conversation: "embed",
+      path: ["ask_email", "ask_guests"],
+      outcome: "abandoned",
+      lastStepId: "ask_guests",
+      startedAt: "2026-11-08T00:00:00.000Z",
+      endedAt: "2026-11-08T01:00:00.000Z",
+    });
     // A visitor who left while asked for consent, which counts against the step it guards.
     await seedRun({
       conversation: "embed",
-      path: ["ask_guests", "consent:email_ok:ask_email"],
+      path: ["consent:email_ok:ask_email"],
       outcome: "abandoned",
       lastStepId: "consent:email_ok:ask_email",
       startedAt: "2026-11-20T00:00:00.000Z",
       endedAt: "2026-11-20T02:00:00.000Z",
     });
-    await seedRun({
-      conversation: "embed",
-      path: ["ask_guests"],
-      outcome: "stuck",
-      lastStepId: "ask_guests",
-      startedAt: "2026-11-12T00:00:00.000Z",
-      endedAt: "2026-11-12T03:00:00.000Z",
-    });
-    // Still open, pinned to no release.
-    await seedRun({ conversation: "legacy", revisionId: null, startSource: "no_answer", path: ["ask_guests"], startedAt: "2026-11-25T00:00:00.000Z" });
+    // Stuck and dropped on the entry step, before any move.
+    await seedRun({ conversation: "embed", path: [], outcome: "stuck", startedAt: "2026-11-12T00:00:00.000Z", endedAt: "2026-11-12T03:00:00.000Z" });
+    await seedRun({ conversation: "embed", path: [], outcome: "abandoned", startedAt: "2026-11-21T00:00:00.000Z", endedAt: "2026-11-22T00:00:00.000Z" });
+    // Still open on its entry step, pinned to no release.
+    await seedRun({ conversation: "legacy", revisionId: null, startSource: "no_answer", path: [], startedAt: "2026-11-25T00:00:00.000Z" });
     for (const outcome of ["handoff", "consent_declined", "action"]) {
-      await seedRun({ conversation: "embed", routineId: "lead", path: ["ask_name", "done"], outcome, lastStepId: "done", startedAt: "2026-11-15T00:00:00.000Z" });
+      await seedRun({ conversation: "embed", routineId: "lead", path: ["done"], outcome, lastStepId: "done", startedAt: "2026-11-15T00:00:00.000Z" });
     }
 
     // Left out: operator test traffic, the runs either side of the period, another workspace.
-    await seedRun({ conversation: "testChat", path: ["ask_guests"], outcome: "abandoned", lastStepId: "ask_guests", startedAt: "2026-11-15T00:00:00.000Z" });
-    await seedRun({ conversation: "replay", path: ["ask_guests"], outcome: "abandoned", lastStepId: "ask_guests", startedAt: "2026-11-15T00:00:00.000Z" });
-    await seedRun({ conversation: "embed", path: ["ask_guests"], outcome: "abandoned", lastStepId: "ask_guests", startedAt: "2026-10-31T23:59:59.000Z" });
-    await seedRun({ conversation: "embed", path: ["ask_guests"], outcome: "abandoned", lastStepId: "ask_guests", startedAt: "2026-12-01T00:00:00.000Z" });
-    await seedRun({ conversation: "elsewhere", workspaceId: otherWorkspaceId, revisionId: null, path: ["ask_guests"], startedAt: "2026-11-15T00:00:00.000Z" });
+    await seedRun({ conversation: "testChat", path: [], outcome: "abandoned", startedAt: "2026-11-15T00:00:00.000Z" });
+    await seedRun({ conversation: "replay", path: [], outcome: "abandoned", startedAt: "2026-11-15T00:00:00.000Z" });
+    await seedRun({ conversation: "embed", path: [], outcome: "abandoned", startedAt: "2026-10-31T23:59:59.000Z" });
+    await seedRun({ conversation: "embed", path: [], outcome: "abandoned", startedAt: "2026-12-01T00:00:00.000Z" });
+    await seedRun({ conversation: "elsewhere", workspaceId: otherWorkspaceId, revisionId: null, path: [], startedAt: "2026-11-15T00:00:00.000Z" });
 
     // The previous period.
     await seedRun({ conversation: "embed", revisionId: olderRevisionId, path: ["ask_guests", "done"], outcome: "complete", lastStepId: "done", startedAt: "2026-10-10T00:00:00.000Z" });
@@ -223,14 +238,15 @@ describeIntegration("Audience Pulse routine run reads (Postgres, #2032)", () => 
       const booking = byId.get("booking")!;
       expect(booking.agentId).toBe(agentId);
       expect(booking.outcomes).toEqual({
-        complete: 1, handoff: 0, action: 0, stuck: 1, consentDeclined: 0, abandoned: 2, open: 1, noAnswerStarts: 2,
+        complete: 1, handoff: 0, action: 0, stuck: 1, consentDeclined: 0, abandoned: 5, open: 1, noAnswerStarts: 2,
       });
       expect(booking.revisionIds).toEqual([newerRevisionId, olderRevisionId]);
       expect(booking.ranWithoutRevision).toBe(true);
       expect([...booking.steps].sort((left, right) => left.stepId.localeCompare(right.stepId))).toEqual([
         // The loop's second visit is the same run; the consent check folds into the step it guards.
-        { stepId: "ask_email", reachedCount: 3, stoppedCount: 2 },
-        { stepId: "ask_guests", reachedCount: 5, stoppedCount: 1 },
+        // The entry steps count only where a path holds them: `readEntryStepCounts` adds the rest.
+        { stepId: "ask_email", reachedCount: 4, stoppedCount: 2 },
+        { stepId: "ask_guests", reachedCount: 2, stoppedCount: 1 },
         { stepId: "done", reachedCount: 1, stoppedCount: 0 },
       ]);
       expect(byId.get("lead")!.outcomes).toMatchObject({ handoff: 1, consentDeclined: 1, action: 1, complete: 0 });
@@ -251,17 +267,52 @@ describeIntegration("Audience Pulse routine run reads (Postgres, #2032)", () => 
       }]);
     });
 
+    const bookingEntrySteps = () => ({
+      stepId: "ask_guests",
+      versions: [{ revisionId: newerRevisionId, stepId: "ask_guests" }, { revisionId: olderRevisionId, stepId: "welcome" }],
+    });
+
+    it("counts the runs each version's entry step holds that their paths leave out", async () => {
+      const entries = await runs.readEntryStepCounts({
+        workspaceId,
+        analysisStart: PERIOD_START,
+        analysisEnd: PERIOD_END,
+        routines: [
+          // A run pinned to no release starts where the routine's listed version does.
+          { routineId: "booking", ...bookingEntrySteps() },
+          { routineId: "lead", stepId: "ask_name", versions: [] },
+        ],
+      });
+
+      expect([...entries].sort((left, right) => `${left.routineId}${left.stepId}`.localeCompare(`${right.routineId}${right.stepId}`))).toEqual([
+        // Every run on the newer release or none, but the one whose path came back to it; two stopped there.
+        { routineId: "booking", stepId: "ask_guests", reachedCount: 5, stoppedCount: 2 },
+        { routineId: "booking", stepId: "welcome", reachedCount: 2, stoppedCount: 1 },
+        { routineId: "lead", stepId: "ask_name", reachedCount: 3, stoppedCount: 0 },
+      ]);
+      await expect(runs.readEntryStepCounts({ workspaceId, analysisStart: PERIOD_START, analysisEnd: PERIOD_END, routines: [] }))
+        .resolves.toEqual([]);
+    });
+
     it("lists a routine's dropped and stuck runs, the latest to end first, by the step they stopped at", async () => {
-      const period = { workspaceId, analysisStart: PERIOD_START, analysisEnd: PERIOD_END, routineId: "booking" };
+      const period = { workspaceId, analysisStart: PERIOD_START, analysisEnd: PERIOD_END, routineId: "booking", entrySteps: bookingEntrySteps() };
 
       const all = await runs.listStoppedRuns({ ...period, stepId: null, offset: 0, limit: 10 });
+      const atEntry = await runs.listStoppedRuns({ ...period, stepId: "ask_guests", offset: 0, limit: 10 });
       const atEmail = await runs.listStoppedRuns({ ...period, stepId: "ask_email", offset: 1, limit: 1 });
 
-      expect(all.total).toBe(3);
+      expect(all.total).toBe(6);
       expect(all.runs).toEqual([
+        { conversationId: conversationIds.embed, stepId: "ask_guests", outcome: "dropped", endedAt: at("2026-11-22T00:00:00.000Z") },
         { conversationId: conversationIds.embed, stepId: "ask_email", outcome: "dropped", endedAt: at("2026-11-20T02:00:00.000Z") },
         { conversationId: conversationIds.embed, stepId: "ask_guests", outcome: "stuck", endedAt: at("2026-11-12T03:00:00.000Z") },
+        { conversationId: conversationIds.embed, stepId: "ask_guests", outcome: "dropped", endedAt: at("2026-11-08T01:00:00.000Z") },
+        { conversationId: conversationIds.signedIn, stepId: "welcome", outcome: "dropped", endedAt: at("2026-11-06T01:00:00.000Z") },
         { conversationId: conversationIds.signedIn, stepId: "ask_email", outcome: "dropped", endedAt: at("2026-11-05T01:00:00.000Z") },
+      ]);
+      expect(atEntry.total).toBe(3);
+      expect(atEntry.runs.map((run) => run.endedAt)).toEqual([
+        at("2026-11-22T00:00:00.000Z"), at("2026-11-12T03:00:00.000Z"), at("2026-11-08T01:00:00.000Z"),
       ]);
       expect(atEmail).toEqual({
         total: 2,
@@ -269,6 +320,24 @@ describeIntegration("Audience Pulse routine run reads (Postgres, #2032)", () => 
       });
       await expect(runs.listStoppedRuns({ ...period, workspaceId: otherWorkspaceId, stepId: null, offset: 0, limit: 10 }))
         .resolves.toEqual({ runs: [], total: 0 });
+    });
+
+    it("lists a run that never moved without a step when no version of its routine was read", async () => {
+      const unread = await runs.listStoppedRuns({
+        workspaceId,
+        analysisStart: PERIOD_START,
+        analysisEnd: PERIOD_END,
+        routineId: "booking",
+        entrySteps: null,
+        stepId: null,
+        offset: 0,
+        limit: 1,
+      });
+
+      expect(unread).toEqual({
+        total: 6,
+        runs: [{ conversationId: conversationIds.embed, stepId: null, outcome: "dropped", endedAt: at("2026-11-22T00:00:00.000Z") }],
+      });
     });
   });
 

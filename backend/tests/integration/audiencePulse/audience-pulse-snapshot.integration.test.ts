@@ -105,6 +105,7 @@ const unreachableReadDependencies = (input: {
   routineRuns: {
     async readPeriod() { throw new Error("read does not read routine runs"); },
     async readPeriodOutcomes() { throw new Error("read does not read routine runs"); },
+    async readEntryStepCounts() { throw new Error("read does not read routine runs"); },
     async listStoppedRuns() { throw new Error("read does not list a routine's runs"); },
   },
   routineCatalog: { async describe() { throw new Error("read does not name routines"); } },

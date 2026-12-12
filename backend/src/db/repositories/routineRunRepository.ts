@@ -7,6 +7,8 @@ import {
   type DataSubjectExportScope,
 } from "../../shared/domain/dataSubjectAccess.js";
 import type {
+  AudiencePulseRoutineEntrySteps,
+  AudiencePulseRoutineEntryTally,
   AudiencePulseRoutineRunOutcomes,
   AudiencePulseRoutineRunSource,
   AudiencePulseRoutineRunTally,
@@ -22,6 +24,11 @@ import type { Db } from "../../shared/infra/kysely/types.js";
  * that saves the run's routine state, so a run is recorded exactly when its state is. Bound to that
  * transaction. The retention sweep closes the runs of the rows it deletes itself
  * (`RoutineStateRetention`). Every write is scoped to the conversation the turn runs in.
+ *
+ * `path` mirrors the routine state's path: the steps the run moved to after the entry step its
+ * version starts on (`routineEntryStepId`), which it leaves implicit. A run that never moved has an
+ * empty path, and when it ends `last_step_id` is null: it stopped on the entry step. Readers that
+ * count steps add the entry back, as `RoutineRunReportRepository` does.
  */
 export class RoutineRunRepository {
   constructor(private readonly db: Db) {}
@@ -187,8 +194,40 @@ const outcomesOf = (row: OutcomeRow): AudiencePulseRoutineRunOutcomes => ({
   noAnswerStarts: row.no_answer_starts,
 });
 
-/** A dropped or stuck run's last step, folded, for runs that stopped somewhere. */
-const stoppedFilter = sql`outcome IN ('abandoned', 'stuck') AND last_step_id IS NOT NULL`;
+/** A dropped or stuck run: its last step, or its entry step when it never moved, is where it stopped. */
+const stoppedOutcome = sql`outcome IN ('abandoned', 'stuck')`;
+
+type RoutineEntrySteps = { routineId: string } & AudiencePulseRoutineEntrySteps;
+
+/**
+ * The entry step of each version of the given routines, as a relation: `revision_key` is the
+ * release a run was pinned to, '' for the runs pinned to none, and NULL for the version a run on
+ * any other falls back on.
+ */
+const entryStepsRelation = (routines: readonly RoutineEntrySteps[]) => {
+  const rows = routines.flatMap((routine) => [
+    ...(routine.stepId === null ? [] : [{ routineId: routine.routineId, revisionKey: null, stepId: routine.stepId }]),
+    ...[...new Map(routine.versions.map((version) => [version.revisionId ?? "", version.stepId]))]
+      .map(([revisionKey, stepId]) => ({ routineId: routine.routineId, revisionKey, stepId })),
+  ]);
+  return sql`
+    SELECT * FROM unnest(
+      ${sql.val(rows.map((row) => row.routineId))}::text[],
+      ${sql.val(rows.map((row) => row.revisionKey))}::text[],
+      ${sql.val(rows.map((row) => row.stepId))}::text[]
+    ) AS entry(routine_id, revision_key, step_id)
+  `;
+};
+
+/** `runs` with the entry step of each run's version as `entry_step_id`; null when no version of its routine was read. */
+const runsWithEntryStep = sql`
+  SELECT runs.*, COALESCE(own_entry.step_id, fallback_entry.step_id) AS entry_step_id
+    FROM runs
+    LEFT JOIN entry_steps AS own_entry
+      ON own_entry.routine_id = runs.routine_id AND own_entry.revision_key = COALESCE(runs.agent_revision_id::text, '')
+    LEFT JOIN entry_steps AS fallback_entry
+      ON fallback_entry.routine_id = runs.routine_id AND fallback_entry.revision_key IS NULL
+`;
 
 /**
  * Audience Pulse's read of routine run history (#2032): counts and step ids of the runs started in a
@@ -222,7 +261,7 @@ export class RoutineRunReportRepository implements AudiencePulseRoutineRunSource
       ),
       stopped AS (
         SELECT routine_id, ${foldedStep(sql.ref("last_step_id"))} AS step_id, count(*)::int AS stopped
-          FROM runs WHERE ${stoppedFilter}
+          FROM runs WHERE ${stoppedOutcome} AND last_step_id IS NOT NULL
          GROUP BY 1, 2
       ),
       step_lists AS (
@@ -275,24 +314,58 @@ export class RoutineRunReportRepository implements AudiencePulseRoutineRunSource
     return result.rows.map((row) => ({ routineId: row.routine_id, agentId: row.agent_id, outcomes: outcomesOf(row) }));
   }
 
+  async readEntryStepCounts(input: {
+    workspaceId: string;
+    analysisStart: Date;
+    analysisEnd: Date;
+    routines: readonly RoutineEntrySteps[];
+  }): Promise<AudiencePulseRoutineEntryTally[]> {
+    if (input.routines.length === 0) return [];
+    const result = await sql<{ routine_id: string; step_id: string; reached: number; stopped: number }>`
+      WITH entry_steps AS (${entryStepsRelation(input.routines)}),
+      runs AS (${periodRuns(input)}),
+      entered AS (${runsWithEntryStep})
+      SELECT routine_id, entry_step_id AS step_id,
+             count(*) FILTER (WHERE NOT EXISTS (
+               SELECT 1 FROM unnest(entered.path) AS walked(id) WHERE ${foldedStep(sql.ref("walked.id"))} = entered.entry_step_id
+             ))::int AS reached,
+             count(*) FILTER (WHERE ${stoppedOutcome} AND last_step_id IS NULL)::int AS stopped
+        FROM entered
+       WHERE routine_id = ANY(${sql.val(input.routines.map((routine) => routine.routineId))}::text[])
+         AND entry_step_id IS NOT NULL
+       GROUP BY 1, 2
+       ORDER BY 1, 2
+    `.execute(this.db);
+    return result.rows.map((row) => ({
+      routineId: row.routine_id,
+      stepId: row.step_id,
+      reachedCount: row.reached,
+      stoppedCount: row.stopped,
+    }));
+  }
+
   async listStoppedRuns(input: {
     workspaceId: string;
     analysisStart: Date;
     analysisEnd: Date;
     routineId: string;
+    entrySteps: AudiencePulseRoutineEntrySteps | null;
     stepId: string | null;
     offset: number;
     limit: number;
   }): Promise<{ runs: AudiencePulseRoutineStoppedRun[]; total: number }> {
+    const entrySteps = input.entrySteps ? [{ routineId: input.routineId, ...input.entrySteps }] : [];
     const stopped = sql`
-      WITH runs AS (${periodRuns(input)})
-      SELECT conversation_id, ${foldedStep(sql.ref("last_step_id"))} AS step_id, outcome, ended_at, execution_id
-        FROM runs
-       WHERE routine_id = ${input.routineId} AND ${stoppedFilter}
+      WITH entry_steps AS (${entryStepsRelation(entrySteps)}),
+      runs AS (${periodRuns(input)})
+      SELECT conversation_id, COALESCE(${foldedStep(sql.ref("last_step_id"))}, entry_step_id) AS step_id,
+             outcome, ended_at, execution_id
+        FROM (${runsWithEntryStep}) AS entered
+       WHERE routine_id = ${input.routineId} AND ${stoppedOutcome}
     `;
     const atStep = input.stepId === null ? sql`TRUE` : sql`step_id = ${input.stepId}`;
     const [page, total] = await Promise.all([
-      sql<{ conversation_id: string; step_id: string; outcome: string; ended_at: Date }>`
+      sql<{ conversation_id: string; step_id: string | null; outcome: string; ended_at: Date }>`
         SELECT conversation_id, step_id, outcome, ended_at FROM (${stopped}) AS stopped
          WHERE ${atStep}
          ORDER BY ended_at DESC, execution_id

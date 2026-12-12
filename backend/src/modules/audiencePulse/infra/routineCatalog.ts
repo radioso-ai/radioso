@@ -1,4 +1,4 @@
-import type { RoutineDefinition } from "@radioso/routine-definition";
+import { routineEntryStepId, type RoutineDefinition } from "@radioso/routine-definition";
 import { routineStepTitle } from "@radioso/routine-document";
 
 import type {
@@ -32,23 +32,34 @@ const stepLabel = (step: { stableStepId: string; metadata?: Record<string, unkno
 /**
  * One routine named from its versions. The version its steps come from is the published one, else
  * the latest release its runs used, else the live routine. A walked id that version lacks is a
- * former step, named from the first version that has it, unless some version ends on it.
+ * former step, named from the first version that has it, unless some version ends on it; so is
+ * the entry of a version its runs used, which every one of those runs reached.
  */
 const describeRoutine = (input: {
   routineId: string;
   current: DescribedRoutine | null;
-  released: readonly DescribedRoutine[];
-  live: DescribedRoutine | null;
+  released: ReadonlyArray<{ revisionId: string; routine: DescribedRoutine }>;
+  /** Read for the runs pinned to no release, or when no release holds the routine. */
+  live: { routine: DescribedRoutine; ranWithoutRevision: boolean } | null;
   stepIds: readonly string[];
 }): AudiencePulseRoutineDescription => {
-  const versions = [input.current, ...input.released, input.live].filter((version): version is DescribedRoutine => version !== null);
+  const versions = [input.current, ...input.released.map((release) => release.routine), input.live?.routine ?? null]
+    .filter((version): version is DescribedRoutine => version !== null);
   const reference = versions[0] ?? null;
   const steps = [...(reference?.steps ?? [])]
     .sort((left, right) => left.ordinal - right.ordinal)
     .map((step) => ({ stepId: step.stableStepId, label: stepLabel(step) }));
+  const entryVersions = [
+    ...input.released.flatMap(({ revisionId, routine }) => {
+      const stepId = routineEntryStepId(routine.steps);
+      return stepId === null ? [] : [{ revisionId, stepId }];
+    }),
+    ...(input.live?.ranWithoutRevision ? [routineEntryStepId(input.live.routine.steps)] : [])
+      .flatMap((stepId) => stepId === null ? [] : [{ revisionId: null, stepId }]),
+  ];
   const listed = new Set(steps.map((step) => step.stepId));
   const endings = new Set(versions.flatMap((version) => version.terminals.map((terminal) => terminal.stableStepId)));
-  const formerSteps = input.stepIds
+  const formerSteps = [...new Set([...input.stepIds, ...entryVersions.map((entry) => entry.stepId)])]
     .filter((stepId) => !listed.has(stepId) && !endings.has(stepId))
     .map((stepId) => {
       const step = versions.flatMap((version) => version.steps).find((candidate) => candidate.stableStepId === stepId);
@@ -59,6 +70,7 @@ const describeRoutine = (input: {
     inCurrentVersion: input.current !== null,
     steps,
     formerSteps,
+    entrySteps: { stepId: reference ? routineEntryStepId(reference.steps) : null, versions: entryVersions },
   };
 };
 
@@ -94,10 +106,18 @@ export const createAudiencePulseRoutineCatalog = (deps: {
         (revisionId ? routinesByRevision.get(revisionId) : undefined)?.find((routine) => routine.id === routineId) ?? null;
       for (const request of requests) {
         const current = inRelease(currentRevisionId, request.routineId);
-        const released = request.revisionIds.flatMap((revisionId) => inRelease(revisionId, request.routineId) ?? []);
+        const released = request.revisionIds.flatMap((revisionId) => {
+          const routine = inRelease(revisionId, request.routineId);
+          return routine ? [{ revisionId, routine }] : [];
+        });
         const needsLive = request.ranWithoutRevision || (current === null && released.length === 0);
         const live = needsLive ? await deps.liveRoutines.findById(agentId, request.routineId) : null;
-        described.set(request.routineId, describeRoutine({ ...request, current, released, live }));
+        described.set(request.routineId, describeRoutine({
+          ...request,
+          current,
+          released,
+          live: live ? { routine: live, ranWithoutRevision: request.ranWithoutRevision } : null,
+        }));
       }
     }
     return described;

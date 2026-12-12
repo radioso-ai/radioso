@@ -45,6 +45,10 @@ const runSource = (overrides: Partial<AudiencePulseRoutineRunSource> = {}, reads
     reads.push(`previous ${input.analysisStart.toISOString()}`);
     return [{ routineId: "booking", agentId: "agent-1", outcomes: outcomes({ complete: 1 }) }];
   },
+  async readEntryStepCounts(input) {
+    reads.push(`entries ${input.routines.map((routine) => routine.routineId).join(",")}`);
+    return input.routines.length === 0 ? [] : [{ routineId: "booking", stepId: "ask_guests", reachedCount: 4, stoppedCount: 0 }];
+  },
   async listStoppedRuns() { return { runs: [], total: 0 }; },
   ...overrides,
 });
@@ -55,8 +59,9 @@ const catalog = (requests: unknown[] = []): AudiencePulseRoutineCatalog => ({
     return new Map([["booking", {
       name: "Booking",
       inCurrentVersion: true,
-      steps: [{ stepId: "ask_email", label: "Ask for email" }],
+      steps: [{ stepId: "ask_guests", label: "Ask for guests" }, { stepId: "ask_email", label: "Ask for email" }],
       formerSteps: [],
+      entrySteps: { stepId: "ask_guests", versions: [{ revisionId: "rev-1", stepId: "ask_guests" }] },
     }]]);
   },
 });
@@ -78,7 +83,7 @@ describe("readAudiencePulseRoutines", () => {
     const requests: unknown[] = [];
     const { entries, logger } = logs();
 
-    const section = await readAudiencePulseRoutines({
+    const read = await readAudiencePulseRoutines({
       routineRuns: runSource({}, reads),
       routineCatalog: catalog(requests),
       historyHorizon: { async read() { return horizon(); } },
@@ -86,18 +91,28 @@ describe("readAudiencePulseRoutines", () => {
       now: () => NOW,
     }, { workspaceId: WORKSPACE_ID, period: PERIOD });
 
-    expect(reads.sort()).toEqual(["current 2026-12-01T00:00:00.000Z", "previous 2026-11-01T00:00:00.000Z"]);
+    expect(reads.sort()).toEqual(["current 2026-12-01T00:00:00.000Z", "entries booking", "previous 2026-11-01T00:00:00.000Z"]);
     expect(requests).toEqual([{
       workspaceId: WORKSPACE_ID,
       routines: [{ routineId: "booking", agentId: "agent-1", revisionIds: ["rev-1"], ranWithoutRevision: false, stepIds: ["ask_email"] }],
     }]);
+    const section = read?.section;
     expect(section?.routines[0]).toMatchObject({
       name: "Booking",
       counts: { started: 4, completed: 3, dropped: 1 },
       previous: { started: 1, completed: 1 },
       mostStoppedStepId: "ask_email",
+      // Every run reached the entry step, which their paths leave out.
+      steps: [
+        { stepId: "ask_guests", reachedCount: 4, stoppedCount: 0 },
+        { stepId: "ask_email", reachedCount: 4, stoppedCount: 1 },
+      ],
     });
     expect(section?.previousPeriod?.period).toEqual({ start: "2026-11-01T00:00:00.000Z", end: "2026-12-01T00:00:00.000Z" });
+    // Kept with the report, so its drill-down puts a run that never moved where the counts did.
+    expect(read?.entrySteps).toEqual([
+      { routineId: "booking", stepId: "ask_guests", versions: [{ revisionId: "rev-1", stepId: "ask_guests" }] },
+    ]);
     expect(entries).toEqual([{
       level: "info",
       message: "audience_pulse_routines_read",
@@ -113,14 +128,14 @@ describe("readAudiencePulseRoutines", () => {
   ])("makes no comparison when %s", async (_, read) => {
     const reads: string[] = [];
 
-    const section = await readAudiencePulseRoutines({
+    const section = (await readAudiencePulseRoutines({
       routineRuns: runSource({}, reads),
       routineCatalog: catalog(),
       historyHorizon: { async read() { return read; } },
       now: () => NOW,
-    }, { workspaceId: WORKSPACE_ID, period: PERIOD });
+    }, { workspaceId: WORKSPACE_ID, period: PERIOD }))?.section;
 
-    expect(reads).toEqual(["current 2026-12-01T00:00:00.000Z"]);
+    expect(reads).toEqual(["current 2026-12-01T00:00:00.000Z", "entries booking"]);
     expect(section?.previousPeriod).toBeNull();
     expect(section?.routines[0]?.previous).toBeNull();
   });
@@ -136,12 +151,12 @@ describe("readAudiencePulseRoutines", () => {
       steps: [],
     }));
 
-    const section = await readAudiencePulseRoutines({
+    const section = (await readAudiencePulseRoutines({
       routineRuns: runSource({ async readPeriod() { return many; }, async readPeriodOutcomes() { return []; } }),
       routineCatalog: { async describe(input) { requests.push(input); return new Map(); } },
       historyHorizon: { async read() { return horizon(); } },
       now: () => NOW,
-    }, { workspaceId: WORKSPACE_ID, period: PERIOD });
+    }, { workspaceId: WORKSPACE_ID, period: PERIOD }))?.section;
 
     expect(requests[0]?.routines).toHaveLength(20);
     expect(requests[0]?.routines[0]?.routineId).toBe("routine-24");
@@ -151,7 +166,7 @@ describe("readAudiencePulseRoutines", () => {
   it("saves the report without routines when they cannot be read, and says so", async () => {
     const { entries, logger } = logs();
 
-    const section = await readAudiencePulseRoutines({
+    const read = await readAudiencePulseRoutines({
       routineRuns: runSource({ async readPeriod() { throw new TypeError("connection reset"); } }),
       routineCatalog: catalog(),
       historyHorizon: { async read() { return horizon(); } },
@@ -159,7 +174,7 @@ describe("readAudiencePulseRoutines", () => {
       now: () => NOW,
     }, { workspaceId: WORKSPACE_ID, period: PERIOD });
 
-    expect(section).toBeNull();
+    expect(read).toBeNull();
     expect(entries).toEqual([{
       level: "warn",
       message: "audience_pulse_routines_read_failed",
@@ -183,12 +198,16 @@ describe("listAudiencePulseRoutineStoppedRuns", () => {
     }],
     unlistedRoutineCount: 0,
   };
-  const snapshot = (routines: AudiencePulseRoutinesSection | undefined): AudiencePulseSnapshotRecord => ({
+  const entrySteps = { stepId: "ask_guests", versions: [{ revisionId: "rev-1", stepId: "welcome" }] };
+  const snapshot = (
+    routines: AudiencePulseRoutinesSection | undefined,
+    routineEntrySteps: AudiencePulseSnapshotRecord["report"]["routineEntrySteps"] = [{ routineId: "booking", ...entrySteps }],
+  ): AudiencePulseSnapshotRecord => ({
     workspaceId: WORKSPACE_ID,
     revision: "revision-1",
     period: PERIOD,
     generatedAt: NOW,
-    report: { generatedAt: NOW.toISOString(), routines } as AudiencePulseSnapshotRecord["report"],
+    report: { generatedAt: NOW.toISOString(), routines, routineEntrySteps } as AudiencePulseSnapshotRecord["report"],
     promptEvidenceRefs: [],
   });
   const input = { workspaceId: WORKSPACE_ID, routineId: "booking", reportGeneratedAt: NOW.toISOString(), offset: 0, limit: 2 };
@@ -214,6 +233,8 @@ describe("listAudiencePulseRoutineStoppedRuns", () => {
     expect(reads).toEqual([{
       workspaceId: WORKSPACE_ID,
       routineId: "booking",
+      // Where the report put the runs that never moved.
+      entrySteps,
       stepId: "ask_email",
       analysisStart: PERIOD.start,
       analysisEnd: PERIOD.end,
@@ -250,6 +271,17 @@ describe("listAudiencePulseRoutineStoppedRuns", () => {
       { snapshotStore: { async find() { return snapshot(undefined); } }, routineRuns: neverRead },
       input,
     )).resolves.toEqual({ kind: "routine_not_in_report" });
+  });
+
+  it("reads a report that kept no entry steps with none", async () => {
+    const reads: Array<{ entrySteps: unknown }> = [];
+
+    await listAudiencePulseRoutineStoppedRuns({
+      snapshotStore: { async find() { return snapshot(section, []); } },
+      routineRuns: { async listStoppedRuns(read) { reads.push(read); return { runs: [], total: 0 }; } },
+    }, input);
+
+    expect(reads[0]?.entrySteps).toBeNull();
   });
 
   it("ends the pages after the last run", async () => {

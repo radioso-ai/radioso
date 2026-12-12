@@ -28,6 +28,7 @@ const coverage: Record<string, ExportCoverage> = {
   messages: { kind: "exported", section: "conversations" },
   visitors: { kind: "exported", section: "visitors" },
   routine_states: { kind: "exported", section: "routine_values" },
+  routine_runs: { kind: "exported", section: "routine_runs" },
   routine_action_requests: { kind: "exported", section: "routine_actions" },
   conversation_summaries: { kind: "exported", section: "conversation_summaries" },
   context_variable_values: { kind: "exported", section: "context_values" },

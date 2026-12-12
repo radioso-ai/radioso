@@ -85,7 +85,7 @@ describe("conversation kit routine ports", () => {
       sessionId,
       routineId: "signup",
       status: "completed",
-    }));
+    }), undefined);
     expect(defaultLoadActive).not.toHaveBeenCalled();
     expect(defaultSave).not.toHaveBeenCalled();
   });

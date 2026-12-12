@@ -1,5 +1,6 @@
-import type { ConversationRoutineStore, Routine, RoutineState } from "@radioso/conversation-contract";
+import type { ConversationRoutineStore, Routine, RoutineRunStart, RoutineState } from "@radioso/conversation-contract";
 
+import type { RoutineRunStartSource } from "../../../../shared/domain/routineRun.js";
 import type { RoutineSlotSave } from "../../../routines/public.js";
 import { routineRunEventFields, type EndedRoutineRun } from "./routineRunEvents.js";
 
@@ -12,6 +13,8 @@ import { routineRunEventFields, type EndedRoutineRun } from "./routineRunEvents.
  * `declaredSlotKeys` the routine's slots, which an action the run queued reaches the log with.
  * `slotSaves` are the slot values the ended run saves to attributes (#1884), in the turn's
  * transaction; they hold the run's own values, sensitive ones too, and go nowhere else.
+ * `runStartSource` says how the run started when the save starts (or reopens) it (#2031); absent on
+ * any other save and on a turn that records no runs.
  */
 export type CapturedRoutineTransition =
   | {
@@ -22,6 +25,7 @@ export type CapturedRoutineTransition =
     ending?: EndedRoutineRun;
     declaredSlotKeys?: string[];
     slotSaves?: RoutineSlotSave[];
+    runStartSource?: RoutineRunStartSource;
   }
   | { kind: "clear"; sessionId: string; startedFrom?: RoutineState };
 
@@ -57,6 +61,8 @@ export class DeferredRoutineStore implements ConversationRoutineStore {
     private readonly startedMessageId?: string,
     /** The routines the turn runs, which tell persistence whether a saved routine asks consent. */
     private readonly routines?: readonly Routine[],
+    /** How a run this turn starts started, from the pass that handed in the activator; none records no run. */
+    private readonly runStartSource?: RoutineRunStartSource,
   ) {}
 
   async loadActive(input: { sessionId: string }): Promise<RoutineState | null> {
@@ -84,13 +90,15 @@ export class DeferredRoutineStore implements ConversationRoutineStore {
       : this.endedRuns.find((ended) => ended.routineId === state.routineId && ended.executionId === state.executionId);
   }
 
-  async save(state: RoutineState): Promise<void> {
+  /** `start` is the engine's word that this save starts the run, which then records under the turn's source. */
+  async save(state: RoutineState, start?: RoutineRunStart): Promise<void> {
     this.transition = {
       kind: "save",
       state: state.startedMessageId || !this.startedMessageId ? state : { ...state, startedMessageId: this.startedMessageId },
       ...this.startedFromField(),
       ...asksConsentField(this.routines, state.routineId),
       ...routineRunEventFields(this.routines, state, this.endedBefore(state)),
+      ...(start && this.runStartSource ? { runStartSource: this.runStartSource } : {}),
     };
   }
 

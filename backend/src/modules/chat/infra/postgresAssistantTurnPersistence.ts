@@ -9,6 +9,7 @@ import { MessageRepository } from "../../../db/repositories/messageRepository.js
 import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import { ConversationOwnershipRepository } from "../../../db/repositories/conversationOwnershipRepository.js";
 import { RoutineConsentRepository } from "../../../db/repositories/routineConsentRepository.js";
+import { RoutineRunRepository } from "../../../db/repositories/routineRunRepository.js";
 import type { ConversationActivityRecorder } from "../../conversationActivity/contracts/index.js";
 import { toJsonb, toSanitizedJsonb } from "../../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
@@ -19,12 +20,14 @@ import { enqueueActions, recordTurnWorkspaceEvents, savePendingDecision } from "
 import { saveRoutineSlotValues, turnRoutineValueWriterRef } from "./routineSlotSaveWrites.js";
 import type { CutReplyStore, CutReplyStoreInput } from "../services/cutReplyMessage.js";
 import type { CapturedRoutineTransition } from "../services/routines/deferredRoutineStore.js";
+import { routineRunWrite } from "../services/routines/routineRunWrite.js";
 import type { CapturedClarificationTransition } from "../services/clarification/deferredClarificationStore.js";
 import type { GroundingDiagnosticSnapshot } from "../../../shared/domain/groundingDiagnostic.js";
 import { withholdMessagesWithCopies, type MessageWithholdingScope } from "../../../shared/domain/messageWithholding.js";
 import { matchableValueTexts, SENSITIVE_SLOT_KEYS_METADATA_KEY, sensitiveTurnMetadata } from "../../../shared/domain/sensitiveTranscript.js";
 import { routineStepReplyMetadata } from "../../../shared/domain/routineStepReply.js";
 import type { RoutineConsentCommitted, RoutineConsentWritten } from "../../../shared/domain/routineConsentTurn.js";
+import type { RoutineRunClose, RoutineRunCloseObserver, RoutineRunCloser } from "../../../shared/domain/routineRun.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { BackgroundJobQueue, BackgroundJobRequest, BackgroundJobWakePort } from "../../../shared/background-jobs/index.js";
 import type { ToolImageRowWriter } from "../../toolImages/contracts/index.js";
@@ -121,25 +124,40 @@ const saveRoutineState = async (
   `.execute(db);
 };
 
+/**
+ * Applies the turn's routine-state transition and records it on the runs of its conversation
+ * (#2031): once the state row is written, which locks it against a concurrent turn, every other open
+ * run closes as abandoned (a save keeps its own run open, a clear keeps none), then the run the save
+ * starts, walks or ends takes it. Resolves the runs it closed.
+ */
 const applyRoutineStateTransition = async (
   db: Db,
   transition: CapturedRoutineTransition | null | undefined,
   ttlMs: number,
-): Promise<void> => {
+): Promise<RoutineRunClose[]> => {
   if (!transition) {
-    return;
+    return [];
   }
-  if (transition.kind === "save") {
-    await saveRoutineState(db, transition.state, ttlMs);
-    // A consent withdrawn while this turn ran never leaves its covered values in the state it saved
-    // (#1544). Only a routine that asks consent can hold one, so no other pays for the guard.
-    if (transition.asksConsent !== false) {
-      await new RoutineConsentRepository(db).stripWithdrawnSlots({ conversationId: transition.state.sessionId });
-    }
-    return;
+  const runs = new RoutineRunRepository(db);
+  if (transition.kind === "clear") {
+    await sql`DELETE FROM routine_states WHERE session_id = ${transition.sessionId}`.execute(db);
+    const cleared = await runs.abandonOpen({ conversationId: transition.sessionId });
+    return abandonedBy("clear", cleared);
   }
-  await sql`DELETE FROM routine_states WHERE session_id = ${transition.sessionId}`.execute(db);
+  await saveRoutineState(db, transition.state, ttlMs);
+  // A consent withdrawn while this turn ran never leaves its covered values in the state it saved
+  // (#1544). Only a routine that asks consent can hold one, so no other pays for the guard.
+  if (transition.asksConsent !== false) {
+    await new RoutineConsentRepository(db).stripWithdrawnSlots({ conversationId: transition.state.sessionId });
+  }
+  const replaced = await runs.abandonOpen({ conversationId: transition.state.sessionId, keepExecutionId: transition.state.executionId ?? null });
+  const write = routineRunWrite(transition);
+  const ended = write && (await runs.record(write)) ? write.outcome : undefined;
+  return [...abandonedBy("replacement", replaced), ...(ended ? [{ outcome: ended, closedBy: "ending" as const, count: 1 }] : [])];
 };
+
+const abandonedBy = (closedBy: RoutineRunCloser, count: number): RoutineRunClose[] =>
+  count > 0 ? [{ outcome: "abandoned", closedBy, count }] : [];
 
 const saveClarificationState = async (
   db: Db,
@@ -331,15 +349,18 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
     private readonly eventDeliveryWake?: WorkspaceEventDeliveryWake,
     // Saves the slot values an ending routine saves to attributes, in the turn's transaction (#1884).
     private readonly routineValueSaves?: ContextValueSaver,
+    // Told, once a turn has committed, of the routine runs it closed (#2031).
+    private readonly routineRunCloses?: RoutineRunCloseObserver,
   ) {}
 
   async completeAssistantTurn(input: CompleteAssistantTurnInput): Promise<AssistantTurnPersistenceReceipt> {
     let insertedBackgroundJobs = 0;
     let consentWritten: RoutineConsentWritten[] = [];
+    let runCloses: RoutineRunClose[] = [];
     const run = async (db: Db): Promise<AssistantTurnPersistenceReceipt> => {
       const { insertedActionTypes, contactRequests } = await enqueueActions(db, input);
       insertedBackgroundJobs = await this.enqueueBackgroundJobs(db, input);
-      await applyRoutineStateTransition(db, input.routineStateTransition, this.routineStateTtlMs);
+      runCloses = await applyRoutineStateTransition(db, input.routineStateTransition, this.routineStateTtlMs);
       if (input.pendingDecisionTransition) {
         await savePendingDecision(db, input.pendingDecisionTransition);
       }
@@ -481,8 +502,9 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
     }
     const queue = insertedBackgroundJobs > 0 ? this.backgroundJobs : undefined;
     const consentReport = this.consentReport(input, consentWritten);
+    const runCloseReport = this.runCloseReport(runCloses);
     const eventDelivery = this.eventDeliveryWake;
-    if (!queue && !consentReport && !drainsAfterCommit && !eventDelivery) {
+    if (!queue && !consentReport && !runCloseReport && !drainsAfterCommit && !eventDelivery) {
       return result;
     }
     // Whoever owns the transaction fires this after commit (the lifecycle for its own, the caller
@@ -495,6 +517,7 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
         if (queue) void queue.wake();
         if (drainsAfterCommit) void this.requestActionDrain(input.actions);
         consentReport?.();
+        runCloseReport?.();
         eventDelivery?.requestDelivery(input.workspaceId);
       },
     };
@@ -562,6 +585,17 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
       } catch (error) {
         this.logger?.warn({ err: error, conversationId: input.conversationId }, "Routine consent report failed after the turn committed");
       }
+    };
+  }
+
+  /** Reports the runs the turn closed once committed, so a turn that rolled back counts none. */
+  private runCloseReport(closes: readonly RoutineRunClose[]): (() => void) | null {
+    const observer = this.routineRunCloses;
+    if (!observer || closes.length === 0) {
+      return null;
+    }
+    return () => {
+      for (const close of closes) observer.closed(close);
     };
   }
 

@@ -4,7 +4,7 @@ import type { RoutineRunTrace } from "./routineTrace.js";
 import type { ConversationRoutineSlotCorrection } from "./routineSlotCorrection.js";
 import type { RoutineConsentEvent } from "./routineConsent.js";
 import type { RoutineNextStepDecision, RoutineNextStepSelectInput } from "./routineNextStepSelect.js";
-import type { ConversationRoutineReentryGate } from "./routineReentry.js";
+import type { ConversationRoutineReentryGate, RoutineRunStart } from "./routineReentry.js";
 import type { RoutineActivationDeclined, RoutineCandidateSummary, RoutineTurnDecline } from "./routineRanking.js";
 import type {
   DecisionOption,
@@ -1104,12 +1104,12 @@ export interface ConversationRoutineSteeringResolver {
  * Durable, session-scoped store for the active Routine's position + variables.
  * `loadActive` returns only an in-flight (`status: "active"`) routine — the store
  * owns expiry/TTL (clearing or expiring stale rows), so the engine never resumes a
- * completed or expired routine.
+ * completed or expired routine. A save of a run this turn started says how ({@link RoutineRunStart}).
  */
 export interface ConversationRoutineStore {
   loadActive(input: { sessionId: string }): Promise<RoutineState | null>;
   loadCompleted?(input: { sessionId: string }): Promise<RoutineState[]>;
-  save(state: RoutineState): Promise<void>;
+  save(state: RoutineState, start?: RoutineRunStart): Promise<void>;
   clear(input: { sessionId: string }): Promise<void>;
 }
 
@@ -1126,7 +1126,7 @@ export type {
   RoutineSlotCorrectionSkipReason,
 } from "./routineSlotCorrection.js";
 
-export type { ConversationRoutineReentryGate, RoutineReentryDecision } from "./routineReentry.js";
+export type { ConversationRoutineReentryGate, RoutineReentryDecision, RoutineRunStart } from "./routineReentry.js";
 
 export interface RoutineDecisionInput {
   handle: string;

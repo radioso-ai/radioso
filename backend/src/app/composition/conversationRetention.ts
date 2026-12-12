@@ -11,6 +11,7 @@ import { A2aMessageReceiptRetention, A2aTaskRetention } from "../../modules/a2a/
 import { EmailRawMimeRetention } from "../../modules/emailChannel/public.js";
 import { UnboundToolImageRetention } from "../../modules/toolImages/composition.js";
 import { UnboundVisitorImageRetention } from "../../modules/visitorImages/composition.js";
+import { createRoutineRunCloseTelemetry } from "../../modules/routines/public.js";
 import {
   ConversationRetentionSweep,
   type ConversationRetentionBudget,
@@ -32,9 +33,11 @@ type ConversationDataRetentionRuleBinding = (db: Kysely<DB>) => ConversationData
  */
 const defaultConversationDataRetentionRules = (
   audit: RetentionAuditRecorder,
+  metrics: Pick<MetricsRegistry, "incrementCounter"> | null,
 ): readonly ConversationDataRetentionRuleBinding[] => [
   (db) => new ConversationSummaryRetention(db),
-  (db) => new RoutineStateRetention(db),
+  // A routine state it deletes closes the run it held open as abandoned, counted by closer.
+  (db) => new RoutineStateRetention(db, createRoutineRunCloseTelemetry(metrics)),
   // Consent proof follows the workspace's own window from its decision; a wording goes once no
   // record names it, so records come first.
   (db) => new ConsentRecordRetention(db),
@@ -68,7 +71,7 @@ export const createConversationRetentionSweep = (deps: {
 }): ConversationRetentionSweep => new ConversationRetentionSweep({
   policies: new WorkspacePrivacySettingsRepository(deps.db),
   erasure: deps.erasure,
-  rules: (deps.rules ?? defaultConversationDataRetentionRules(deps.audit)).map((bind) => bind(deps.db)),
+  rules: (deps.rules ?? defaultConversationDataRetentionRules(deps.audit, deps.metrics)).map((bind) => bind(deps.db)),
   clock: deps.clock ?? (() => new Date()),
   logger: deps.logger,
   metrics: deps.metrics,

@@ -1707,7 +1707,7 @@ describe("DefaultConversationEngine routines (resume-first substrate)", () => {
     expect(input.dispatcher.dispatch).not.toHaveBeenCalled();
     expect(input.composer.compose).not.toHaveBeenCalled();
     // Next state persisted; input + response events appended.
-    expect(input.routineStore!.save).toHaveBeenCalledWith(nextState);
+    expect(input.routineStore!.save).toHaveBeenCalledWith(nextState, undefined);
     expect(input.routineStore!.clear).not.toHaveBeenCalled();
     expect(input.stores.appendEvent).toHaveBeenCalledTimes(2);
     expect(result.response.answer).toBe("What's your message?");
@@ -1758,7 +1758,7 @@ describe("DefaultConversationEngine routines (resume-first substrate)", () => {
       routineId: "contact",
       status: "completed",
       metadata: expect.objectContaining({ terminalKind: "complete", terminalStepId: "done" }),
-    }));
+    }), undefined);
     expect(input.routineStore!.clear).not.toHaveBeenCalled();
   });
 
@@ -1971,7 +1971,7 @@ describe("DefaultConversationEngine routines (resume-first substrate)", () => {
       state: expect.objectContaining({ routineId: "contact", path: [], status: "active" }),
       steeringResolver: expect.objectContaining({ resolve: expect.any(Function) }),
     }));
-    expect(input.routineStore!.save).toHaveBeenCalledWith(started);
+    expect(input.routineStore!.save).toHaveBeenCalledWith(started, "activator");
     expect(input.selector.select).not.toHaveBeenCalled();
     expect(result.trace.stages.map((stage) => stage.kind)).toEqual([
       "message",
@@ -2021,7 +2021,7 @@ describe("DefaultConversationEngine routines (resume-first substrate)", () => {
       routineId: "contact",
       path: [],
       status: "active",
-    }));
+    }), "activator");
     expect(input.selector.select).not.toHaveBeenCalled();
   });
 

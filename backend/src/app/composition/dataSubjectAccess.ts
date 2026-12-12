@@ -8,6 +8,7 @@ import {
   DataSubjectConversationRepository,
 } from "../../db/repositories/dataSubjectConversationRepository.js";
 import { ConsentRecordExporter } from "../../db/repositories/routineConsentRepository.js";
+import { RoutineRunExporter } from "../../db/repositories/routineRunRepository.js";
 import { RoutineValueExporter } from "../../db/repositories/routineStateRepository.js";
 import { A2aTaskExporter } from "../../modules/a2a/public.js";
 import {
@@ -45,6 +46,7 @@ export const defaultDataSubjectDataExporters: readonly DataSubjectDataExporterBi
   (trx) => new DataSubjectConversationRepository(trx),
   (trx) => new VisitorRecordExporter(trx),
   (trx) => new RoutineValueExporter(trx),
+  (trx) => new RoutineRunExporter(trx),
   (trx) => new ConsentRecordExporter(trx),
   (trx) => new ActionRequestExporter(trx),
   (trx) => new ConversationSummaryExporter(trx),

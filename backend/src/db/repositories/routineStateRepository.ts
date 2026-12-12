@@ -1,4 +1,5 @@
 import type { ConversationRoutineStore, RoutineState } from "@radioso/conversation-contract";
+import { sql } from "kysely";
 
 import type { ConversationDataRetentionRule } from "../../shared/domain/conversationDataRetention.js";
 import {
@@ -8,6 +9,7 @@ import {
   type DataSubjectExportRecord,
   type DataSubjectExportScope,
 } from "../../shared/domain/dataSubjectAccess.js";
+import type { RoutineRunCloseObserver } from "../../shared/domain/routineRun.js";
 import { anyOf, currentTimestamp, toJsonb } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 
@@ -166,40 +168,52 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
  * Deletes routine states nothing will resume: those past their expiry, which `loadActive` and
  * `loadCompleted` already hide, and a suspended one left {@link ABANDONED_ROUTINE_STATE_DAYS} days
  * without an update while its conversation saw no update and no message either. A state carries the
- * values the routine collected, so neither waits for its conversation to go.
+ * values the routine collected, so neither waits for its conversation to go. The run a deleted state
+ * still held open closes as `abandoned` at the state's last update, in the same statement (#2031).
  */
 export class RoutineStateRetention implements ConversationDataRetentionRule {
   readonly table = "routine_states";
 
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly runCloses?: RoutineRunCloseObserver,
+  ) {}
 
   async enforce(input: { now: Date; limit: number }): Promise<number> {
     const abandonedBefore = new Date(input.now.getTime() - ABANDONED_ROUTINE_STATE_DAYS * DAY_MS);
-    const deleted = await this.db
-      .deleteFrom("routine_states")
-      .where("session_id", "in", (eb) => eb
-        .selectFrom("routine_states as state")
-        .select("state.session_id")
-        .where(({ and, or, not, exists, selectFrom, eb: cmp }) => or([
-          and([cmp("state.expires_at", "is not", null), cmp("state.expires_at", "<=", input.now)]),
-          and([
-            cmp("state.expires_at", "is", null),
-            cmp("state.updated_at", "<", abandonedBefore),
-            not(exists(selectFrom("conversations as conversation")
-              .select("conversation.id")
-              .whereRef("conversation.id", "=", "state.session_id")
-              .where("conversation.updated_at", ">=", abandonedBefore))),
-            not(exists(selectFrom("messages as message")
-              .select("message.id")
-              .whereRef("message.conversation_id", "=", "state.session_id")
-              .where("message.created_at", ">=", abandonedBefore))),
-          ]),
-        ]))
-        .limit(input.limit)
-        .forUpdate()
-        .skipLocked())
-      .executeTakeFirst();
-    return Number(deleted.numDeletedRows);
+    const result = await sql<{ deleted: number; abandoned: number }>`
+      WITH swept AS (
+        SELECT state.session_id, state.execution_id, state.updated_at
+          FROM routine_states AS state
+         WHERE (state.expires_at IS NOT NULL AND state.expires_at <= ${input.now})
+            OR (state.expires_at IS NULL
+                AND state.updated_at < ${abandonedBefore}
+                AND NOT EXISTS (SELECT 1 FROM conversations AS conversation
+                                 WHERE conversation.id = state.session_id AND conversation.updated_at >= ${abandonedBefore})
+                AND NOT EXISTS (SELECT 1 FROM messages AS message
+                                 WHERE message.conversation_id = state.session_id AND message.created_at >= ${abandonedBefore}))
+         LIMIT ${input.limit}
+         FOR UPDATE SKIP LOCKED
+      ), abandoned AS (
+        UPDATE routine_runs AS run
+           SET ended_at = swept.updated_at,
+               outcome = 'abandoned',
+               last_step_id = run.path[cardinality(run.path)],
+               updated_at = now()
+          FROM swept
+         WHERE run.execution_id = swept.execution_id AND run.conversation_id = swept.session_id AND run.ended_at IS NULL
+        RETURNING run.execution_id
+      ), deleted AS (
+        DELETE FROM routine_states AS state USING swept WHERE state.session_id = swept.session_id
+        RETURNING state.session_id
+      )
+      SELECT (SELECT count(*) FROM deleted)::int AS deleted, (SELECT count(*) FROM abandoned)::int AS abandoned
+    `.execute(this.db);
+    const counts = result.rows[0] ?? { deleted: 0, abandoned: 0 };
+    if (counts.abandoned > 0) {
+      this.runCloses?.closed({ outcome: "abandoned", closedBy: "sweep", count: counts.abandoned });
+    }
+    return counts.deleted;
   }
 }
 

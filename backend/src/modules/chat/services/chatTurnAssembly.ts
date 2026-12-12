@@ -62,6 +62,7 @@ import { RoutineChatModelGateway, type RoutineChatGateway } from "./routines/rou
 import { pageReadAwareRoutineRunner, type CommittedPageRead } from "./routines/pageReadAwareRoutineRunner.js";
 import { routineAwaitingDecisionEffects } from "./routines/routinePendingDecision.js";
 import { routineTurnRequest } from "./routines/routineTurnRequest.js";
+import { coveragePassRunStartSource, routinePassActivation } from "./routines/routineRunStartSource.js";
 import {
   createRoutineGroundedAnswerRenderer,
   presentRoutineRenderableAnswer,
@@ -450,15 +451,13 @@ export class ChatTurnAssembly {
     if (!routineTurnPorts) {
       return null;
     }
-    const activator = input.clarification?.resolution?.kind === "routine_activation"
-      ? input.clarification.resolution.activator
-      : routineTurnPorts.activator;
+    const { activator, runStartSource } = routinePassActivation(session, input.clarification?.resolution, routineTurnPorts.activator);
     // An active state from before anchors were persisted cannot be retroactively anchored
     // to this turn: that would incorrectly narrow its summary transcript on a rolling deploy.
     session.routineStartMessageId = input.activeRoutine
       ? input.activeRoutine.startedMessageId
       : session.userMessage.id;
-    const deferredStore = new DeferredRoutineStore(this.options.routineStore, session.routineStartMessageId, routineTurnPorts.routines);
+    const deferredStore = new DeferredRoutineStore(this.options.routineStore, session.routineStartMessageId, routineTurnPorts.routines, runStartSource);
     const deferredClarificationStore = input.clarification?.store;
     input.coordination?.checkpoint("routing");
     const routineRunner = pageReadAwareRoutineRunner({
@@ -666,7 +665,7 @@ export class ChatTurnAssembly {
     }
     const routineStartMessageId = getSession().userMessage.id;
     getSession().routineStartMessageId = routineStartMessageId;
-    const deferredStore = new DeferredRoutineStore(this.options.routineStore, routineStartMessageId, routineTurnPorts.routines);
+    const deferredStore = new DeferredRoutineStore(this.options.routineStore, routineStartMessageId, routineTurnPorts.routines, coveragePassRunStartSource(getSession()));
     const deferredClarificationStore = input.clarification?.store;
     return {
       coverageRoutineActivator: routineTurnPorts.coverageActivator,

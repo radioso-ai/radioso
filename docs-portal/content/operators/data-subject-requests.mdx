@@ -1,7 +1,7 @@
 ---
 title: "Answering a data subject request"
 description: "How to find one person's conversations across the website, email, Slack and WhatsApp, export what Radioso holds about them as JSON, and erase it."
-last_updated: 2026-11-24
+last_updated: 2026-12-12
 ---
 
 # Answering a data subject request
@@ -148,6 +148,7 @@ The answer is one JSON document. Save it and send it to the person:
       }
     ],
     "routine_values": [],
+    "routine_runs": [],
     "routine_actions": [],
     "conversation_summaries": [],
     "context_values": [],
@@ -166,6 +167,7 @@ Each section is a list of records, and every section is present even when it hol
 | `conversations` | Each conversation with its channel, title, the page it started on, the request facts observed when it opened (IP address, country, user agent), the channel's own ids (mailbox, Slack workspace and thread), and every message in order. |
 | `visitors` | Each website visitor record: the verified customer id, the visitor key the browser kept, first and last seen, and the country, language and user agent last observed. |
 | `routine_values` | What the routine a conversation last ran collected, such as a booking's date or a phone number. |
+| `routine_runs` | Each routine run in their conversations: the routine, the channel it ran on, when it started and how (from their message, after a question the agent could not answer, from a choice they picked, or named by the caller), whether it repeated an earlier run of the same routine, the ids of the steps it walked, and when and how it ended. What a run collected is in `routine_values`. |
 | `routine_actions` | What routines handed on about the person: each contact request as it was queued, with every value the routine had collected by then, and the values a routine's ending sent to your team or to a webhook. |
 | `conversation_summaries` | The rolling summary the agent keeps of a long conversation. |
 | `context_values` | The [attribute](/operators/context-variables) values kept about the person: on each of their conversations, in those conversations' chat sessions, under their verified customer id, and under their WhatsApp number. Each record names the attribute, the `scope` it was kept under (`conversation`, `session`, `customer` or `whatsapp_contact`), the value, when it last changed, and `writtenBy`, the kind of writer that last set it: `api`, `operator`, `routine` or `classifier`. |

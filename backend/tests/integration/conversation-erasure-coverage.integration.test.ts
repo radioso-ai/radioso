@@ -285,6 +285,8 @@ describeIntegration("conversation erasure schema coverage", () => {
     // Ray's messages cascade from Ray's own conversation table, which no erasure deletes.
     expect(cascades("copilot_messages.conversation_id")).toBe(false);
     expect(cascades("messages.conversation_id")).toBe(true);
+    // A routine's run history goes with its conversation (#2031).
+    expect(cascades("routine_runs.conversation_id")).toBe(true);
   });
 
   it("gives every conversation, session, visitor and message reference a cascade, an eraser, or a reason", () => {

@@ -23,6 +23,8 @@ import { BackgroundJobRepository } from "../../../src/db/repositories/background
 import type { AgentContextVariableEnablement } from "../../../src/modules/context-variables/public.js";
 import { DefaultBackgroundJobQueue, NoopBackgroundJobWake } from "../../../src/shared/background-jobs/index.js";
 import { ChatService, type ChatGateway } from "../../../src/modules/chat/services/chatService.js";
+import { AnswerCoverageHeadRecorder } from "../../../src/modules/chat/services/answerCoverageHeadRecorder.js";
+import type { TurnSkill } from "../../../src/modules/chat/services/turnOutcome.js";
 import { createRoutineValueSaves } from "../../../src/app/composition/routineValueSaves.js";
 import { buildChatTurnRuntime } from "../../../src/modules/chat/services/chatTurnRuntime.js";
 import { MissingFallbackReplyComposer } from "../../../src/modules/chat/services/fallbackReplyComposer.js";
@@ -81,6 +83,9 @@ export const classBooking = (onDecline: "continue" | "handoff", options: { askTi
   updatedAt: new Date("2026-11-01T00:00:00.000Z"),
 });
 
+const withAnsweringSkill = <Runtime extends { turnSkills: TurnSkill[] }>(runtime: Runtime, skill: TurnSkill | undefined): Runtime =>
+  skill ? { ...runtime, turnSkills: [skill, ...runtime.turnSkills] } : runtime;
+
 /**
  * Chat turns through the production ChatService, routine provider and turn persistence, on a
  * scripted model, for one published agent per conversation that runs `definition`. With `logger`,
@@ -94,13 +99,16 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
   /**
    * A workspace whose published agent runs `definition`, and one conversation with it on
    * `sourceChannel`. `contextVariableEnablements` go into the release; with `backgroundJobs`, a
-   * turn writes the jobs it hands the worker in its own transaction, as production does.
+   * turn writes the jobs it hands the worker in its own transaction, as production does. An
+   * `answeringSkill` answers a turn no routine takes, ahead of the runtime's own, and the turn
+   * reacts to the coverage verdict it reports, as a grounded answer's does.
    */
   const startConversation = async (input: {
     definition: RoutineDefinition;
     sourceChannel?: string;
     contextVariableEnablements?: (agentId: string) => AgentContextVariableEnablement[];
     backgroundJobs?: boolean;
+    answeringSkill?: TurnSkill;
   }) => {
     const { definition } = input;
     const account = await new AccountRepository(database.kysely).create({
@@ -187,12 +195,13 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
       },
       chatGateway: model,
       auditService: createAuditService(new InMemoryAuditEventRepository()),
-      turnRuntime: buildChatTurnRuntime({
+      turnRuntime: withAnsweringSkill(buildChatTurnRuntime({
         chatGateway: model,
         fallbackReplyComposer: new MissingFallbackReplyComposer(),
         skillOutcomeCapabilities: { supportsGroundedAnswer: () => true },
         metrics,
-      }),
+      }), input.answeringSkill),
+      ...(input.answeringSkill ? { coverageHeadRecorder: new AnswerCoverageHeadRecorder() } : {}),
       agentService: {
         // No retrieval, so a turn no routine takes answers from the model alone.
         resolve: async () => ({ ...legacyAgentWithoutWorkspace(workspace.id, new Date()), id: agentId, assistantDefaultLocale: "en", retrievalEnabled: false }),

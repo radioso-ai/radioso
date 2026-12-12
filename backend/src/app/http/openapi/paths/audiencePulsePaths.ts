@@ -79,6 +79,27 @@ export const registerAudiencePulsePaths = (
     },
   });
   registry.registerPath({
+    method: "get",
+    path: "/api/v1/quality/audience-pulse/routines/{routineId}/stopped-runs",
+    tags: ["Audience Pulse"],
+    summary: "List the runs of a saved report's routine that dropped or got stuck",
+    description: "Pages through the routine's dropped and stuck runs started in the saved report's period, the latest to end first, each with the conversation it ran in and the step it stopped at. stepId keeps the runs that stopped at that step. reportGeneratedAt names the report the caller shows, by its generatedAt. Requires a browser dashboard session, workspace.quality.read and workspace.history.read; bearer/API authentication is intentionally not accepted.",
+    operationId: "listAudiencePulseRoutineStoppedRuns",
+    security: security.workspaceAdminSecurity,
+    request: {
+      params: schemas.audiencePulseRoutineParamsSchema,
+      query: schemas.audiencePulseRoutineStoppedRunsQuerySchema,
+    },
+    responses: {
+      200: { description: "One page of the routine's stopped runs", content: { "application/json": { schema: schemas.AudiencePulseRoutineStoppedRunPageSchema } } },
+      400: { description: "Malformed routine id, step or page", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+      401: { description: "Browser dashboard session required", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+      403: { description: "Caller lacks workspace.quality.read or workspace.history.read", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+      404: { description: "AUDIENCE_PULSE_ROUTINE_NOT_IN_REPORT: the saved report is the one named and does not list this routine", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+      409: { description: "AUDIENCE_PULSE_REPORT_CHANGED: there is no saved report, or it is not the one reportGeneratedAt names", content: { "application/json": { schema: schemas.ErrorResponseSchema } } },
+    },
+  });
+  registry.registerPath({
     method: "post",
     path: "/api/v1/quality/audience-pulse",
     tags: ["Audience Pulse"],

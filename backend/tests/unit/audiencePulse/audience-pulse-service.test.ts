@@ -20,6 +20,11 @@ import type {
   AudiencePulseTopicStateStore,
 } from "../../../src/modules/audiencePulse/contracts.js";
 import type { AudiencePulseStoredReport } from "../../../src/modules/audiencePulse/domain/report.js";
+import type {
+  AudiencePulseRoutineCatalog,
+  AudiencePulseRoutineRunSource,
+} from "../../../src/modules/audiencePulse/contracts/routines.js";
+import type { AudiencePulseRoutinesSection } from "../../../src/modules/audiencePulse/domain/routines.js";
 import type { CensusRunResult, CensusService } from "../../../src/modules/audiencePulse/services/censusService.js";
 import type { CensusServiceFactory } from "../../../src/modules/audiencePulse/infra/censusServiceFactory.js";
 import { AUDIENCE_PULSE_SUMMARY_MAX_TOPICS } from "../../../src/modules/audiencePulse/services/prompt.js";
@@ -51,7 +56,20 @@ const previousWindowOutcomes = (): AudiencePulseQuestionOutcome[] => [
 
 /** A workspace old enough, and keeping conversations long enough, to compare against the 30 days before. */
 const longHistory = () => ({
-  async read() { return { workspaceCreatedAt: new Date("2025-01-01T00:00:00.000Z"), conversationRetentionDays: null }; },
+  async read() {
+    return {
+      workspaceCreatedAt: new Date("2025-01-01T00:00:00.000Z"),
+      conversationRetentionDays: null,
+      routineRunsRecordedFrom: new Date("2025-01-01T00:00:00.000Z"),
+    };
+  },
+});
+
+/** A workspace whose agent ran no routine. */
+const noRoutineRuns = (): AudiencePulseRoutineRunSource => ({
+  async readPeriod() { return []; },
+  async readPeriodOutcomes() { return []; },
+  async listStoppedRuns() { return { runs: [], total: 0 }; },
 });
 
 const history = (): AudiencePulseHistorySnapshot => ({
@@ -333,6 +351,8 @@ const createService = (overrides: Partial<AudiencePulseServiceDependencies> = {}
     },
     topicStateStore: topicStateStoreWith(),
     historyHorizon: longHistory(),
+    routineRuns: noRoutineRuns(),
+    routineCatalog: { async describe() { return new Map(); } },
     topicMembers: { async listTopicMembers() { throw new Error("not used"); } },
     questionSource: { async readQuestions() { throw new Error("not used"); } },
     now: () => new Date("2026-08-01T00:00:00.000Z"),
@@ -3089,8 +3109,8 @@ describe("whole-window counts and comparisons", () => {
   });
 
   it.each([
-    ["was created 40 days ago", { workspaceCreatedAt: new Date("2026-06-22T00:00:00.000Z"), conversationRetentionDays: null }],
-    ["keeps conversations 45 days", { workspaceCreatedAt: new Date("2025-01-01T00:00:00.000Z"), conversationRetentionDays: 45 }],
+    ["was created 40 days ago", { workspaceCreatedAt: new Date("2026-06-22T00:00:00.000Z"), conversationRetentionDays: null, routineRunsRecordedFrom: null }],
+    ["keeps conversations 45 days", { workspaceCreatedAt: new Date("2025-01-01T00:00:00.000Z"), conversationRetentionDays: 45, routineRunsRecordedFrom: null }],
   ])("compares against nothing when the workspace %s, so part of the 30 days before is out of sight", async (_label, horizon) => {
     let periodReads = 0;
     const { service } = createService({
@@ -3114,7 +3134,7 @@ describe("whole-window counts and comparisons", () => {
         async readPeriodOutcomes() { return previousWindowOutcomes(); },
       }),
       historyHorizon: {
-        async read() { return { workspaceCreatedAt: new Date("2025-01-01T00:00:00.000Z"), conversationRetentionDays: 60 }; },
+        async read() { return { workspaceCreatedAt: new Date("2025-01-01T00:00:00.000Z"), conversationRetentionDays: 60, routineRunsRecordedFrom: null }; },
       },
     });
 
@@ -3440,5 +3460,214 @@ describe("operator state on content gaps", () => {
       eventStatus: "success",
       metadata: { userId: USER_ID, topicId: TOPIC_ID, documentId: DOCUMENT_ID },
     }]);
+  });
+});
+
+describe("AudiencePulseService routines (#2032)", () => {
+  const bookingRuns = (complete: number, abandoned: number): AudiencePulseRoutineRunSource => ({
+    ...noRoutineRuns(),
+    async readPeriod() {
+      return [{
+        routineId: "booking",
+        agentId: "agent-1",
+        outcomes: { complete, handoff: 0, action: 0, stuck: 0, consentDeclined: 0, abandoned, open: 0, noAnswerStarts: 2 },
+        revisionIds: [],
+        ranWithoutRevision: false,
+        steps: [{ stepId: "ask_email", reachedCount: complete + abandoned, stoppedCount: abandoned }],
+      }];
+    },
+  });
+  const bookingCatalog: AudiencePulseRoutineCatalog = {
+    async describe() {
+      return new Map([["booking", {
+        name: "Table booking",
+        inCurrentVersion: true,
+        steps: [{ stepId: "ask_email", label: "Ask for email" }],
+        formerSteps: [],
+      }]]);
+    },
+  };
+  const routinesOf = (started: number, completed: number): AudiencePulseRoutinesSection => ({
+    totals: { started, completed, handedOff: 0, stuck: 0, declined: 0, dropped: started - completed, inProgress: 0, startedAfterNoAnswer: 0 },
+    previousPeriod: null,
+    routines: [],
+    unlistedRoutineCount: 0,
+  });
+
+  it("saves how routines did with the report, and hands the summary call their figures", async () => {
+    const prompts: string[] = [];
+    let saved: AudiencePulseStoredReport | null = null;
+    const { service, calls } = createService({
+      routineRuns: bookingRuns(31, 13),
+      routineCatalog: bookingCatalog,
+      snapshotStore: {
+        ...snapshotStoreFor(null),
+        async replace(input) { saved = input.report; return { ...input, revision: "revision-1" }; },
+      },
+      inferenceFactory: {
+        async create() {
+          return {
+            metadata: { capability: "chat", provider: "openai", model: "test" },
+            async complete(request: ModelInferenceRequest) {
+              prompts.push(request.prompt);
+              if (request.dispatchRecord) request.dispatchRecord.dispatched = true;
+              return { text: modelResponse };
+            },
+            stream() { throw new Error("not used"); },
+          };
+        },
+      },
+    });
+
+    const result = await service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+
+    const expected = {
+      totals: { started: 44, completed: 31, dropped: 13, startedAfterNoAnswer: 2 },
+      routines: [{ name: "Table booking", mostStoppedStepId: "ask_email", previous: { started: 0 } }],
+    };
+    expect(result).toMatchObject({ kind: "completed", report: { routines: expected } });
+    expect(saved).toMatchObject({ routines: expected });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("\"routines\"");
+    expect(prompts[0]).toContain("Table booking");
+    expect(prompts[0]).toContain("Ask for email");
+    expect(calls.auditEvents.at(-1)).toMatchObject({
+      eventType: "audience_pulse.refresh_completed",
+      metadata: { routineRunCount: 44 },
+    });
+  });
+
+  it("tells the summary call nothing about routines when none ran", async () => {
+    const prompts: string[] = [];
+    const { service } = createService({
+      inferenceFactory: {
+        async create() {
+          return {
+            metadata: { capability: "chat", provider: "openai", model: "test" },
+            async complete(request: ModelInferenceRequest) {
+              prompts.push(request.prompt);
+              if (request.dispatchRecord) request.dispatchRecord.dispatched = true;
+              return { text: modelResponse };
+            },
+            stream() { throw new Error("not used"); },
+          };
+        },
+      },
+    });
+
+    const result = await service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+
+    expect(result).toMatchObject({ kind: "completed", report: { routines: { totals: { started: 0 }, routines: [] } } });
+    expect(prompts[0]?.split("<audience-pulse-input>")[1]).not.toContain("\"routines\"");
+  });
+
+  it("saves the report without routines when run history cannot be read", async () => {
+    const { service } = createService({
+      routineRuns: { ...noRoutineRuns(), async readPeriod() { throw new Error("connection reset"); } },
+    });
+
+    const result = await service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+
+    expect(result.kind).toBe("completed");
+    expect(result.kind === "completed" && "routines" in result.report).toBe(false);
+  });
+
+  it("saves routines with a report whose topics are still being prepared", async () => {
+    const { service } = createService({
+      routineRuns: bookingRuns(2, 1),
+      routineCatalog: bookingCatalog,
+      censusServiceFactory: {
+        create: () => ({
+          run: async () => Object.assign(censusResult(), { facetReadyQuestionCount: 0, fullyFacetReady: false, topics: [], unclassifiedCount: 2 }),
+        } as unknown as CensusService),
+      } satisfies CensusServiceFactory,
+    });
+
+    const result = await service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+
+    expect(result).toMatchObject({ kind: "completed", report: { routines: { totals: { started: 3 } } } });
+  });
+
+  it("writes the narrative afresh when routines start running", async () => {
+    const { service, calls } = createService({
+      snapshotStore: snapshotStoreFor(priorNarrativeSnapshot()),
+      routineRuns: bookingRuns(10, 2),
+      routineCatalog: bookingCatalog,
+    });
+
+    await service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+
+    expect(calls.inference).toBe(1);
+  });
+
+  it("keeps the narrative while routine figures hold steady, and writes it afresh once they move", async () => {
+    const prior = (routines: AudiencePulseRoutinesSection) => {
+      const snapshot = priorNarrativeSnapshot();
+      return { ...snapshot, report: { ...snapshot.report, routines } };
+    };
+    const steady = createService({
+      snapshotStore: snapshotStoreFor(prior(routinesOf(12, 10))),
+      routineRuns: bookingRuns(10, 2),
+      routineCatalog: bookingCatalog,
+    });
+    const moved = createService({
+      snapshotStore: snapshotStoreFor(prior(routinesOf(12, 10))),
+      routineRuns: bookingRuns(5, 7),
+      routineCatalog: bookingCatalog,
+    });
+
+    await steady.service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+    await moved.service.refresh({ accountId: ACCOUNT_ID, userId: USER_ID, workspaceId: WORKSPACE_ID });
+
+    expect(steady.calls.inference).toBe(0);
+    expect(moved.calls.inference).toBe(1);
+  });
+
+  it("lists a saved routine's stopped runs from the report's period", async () => {
+    const generatedAt = new Date("2026-08-01T00:00:00.000Z");
+    const snapshot = priorNarrativeSnapshot();
+    const reads: unknown[] = [];
+    const { service } = createService({
+      snapshotStore: snapshotStoreFor({
+        ...snapshot,
+        generatedAt,
+        report: {
+          ...snapshot.report,
+          generatedAt: generatedAt.toISOString(),
+          routines: { ...routinesOf(1, 0), routines: [{
+            routineId: "booking",
+            name: "Table booking",
+            inCurrentVersion: true,
+            counts: routinesOf(1, 0).totals,
+            previous: null,
+            mostStoppedStepId: null,
+            steps: [],
+          }] },
+        },
+      }),
+      routineRuns: {
+        ...noRoutineRuns(),
+        async listStoppedRuns(input) {
+          reads.push(input);
+          return { runs: [{ conversationId: "c-1", stepId: "ask_email", outcome: "dropped", endedAt: generatedAt }], total: 1 };
+        },
+      },
+    });
+
+    const result = await service.listRoutineStoppedRuns({
+      accountId: ACCOUNT_ID,
+      userId: USER_ID,
+      workspaceId: WORKSPACE_ID,
+      routineId: "booking",
+      reportGeneratedAt: generatedAt.toISOString(),
+      offset: 0,
+      limit: 25,
+    });
+
+    expect(reads).toMatchObject([{ analysisStart: snapshot.period.start, analysisEnd: snapshot.period.end, stepId: null }]);
+    expect(result).toEqual({
+      kind: "completed",
+      page: { runs: [{ conversationId: "c-1", stepId: "ask_email", outcome: "dropped", endedAt: generatedAt.toISOString() }], total: 1, nextOffset: null },
+    });
   });
 });

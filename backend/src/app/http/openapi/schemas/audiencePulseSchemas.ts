@@ -4,7 +4,14 @@ import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import {
   AUDIENCE_PULSE_ANSWER_STATUSES,
   AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS,
+  AUDIENCE_PULSE_ROUTINE_LIMIT,
   audiencePulseEvidenceAnchorRequestSchema,
+  audiencePulseRoutineParamsSchema,
+  audiencePulseRoutineStoppedRunsQuerySchema,
+  audiencePulseRoutineCountsSchema,
+  audiencePulseRoutineSchema,
+  audiencePulseRoutineStepSchema,
+  audiencePulseRoutinesSectionSchema,
   audiencePulseTopicDraftRequestSchema,
   audiencePulseTopicParamsSchema,
   audiencePulseTopicQuestionsParamsSchema,
@@ -216,6 +223,41 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
     evidenceReferences: z.array(z.string()),
     startDraft: z.object({ title: z.string(), questions: z.array(z.string()) }),
   }));
+  // The domain schemas, each part registered once so the section refers to them rather than inlining four copies.
+  const AudiencePulseRoutineCountsSchema = registry.register("AudiencePulseRoutineCounts", audiencePulseRoutineCountsSchema);
+  const AudiencePulseRoutineStepSchema = registry.register("AudiencePulseRoutineStep", audiencePulseRoutineStepSchema.openapi({
+    description: "A step of the routine's current version, or a former step runs still walked. Consent checks count under the step they guard; endings are not steps.",
+  }));
+  const AudiencePulseRoutineSchema = registry.register("AudiencePulseRoutine", audiencePulseRoutineSchema.extend({
+    counts: AudiencePulseRoutineCountsSchema,
+    previous: z.union([AudiencePulseRoutineCountsSchema, z.null()]),
+    steps: z.array(AudiencePulseRoutineStepSchema),
+  }));
+  const AudiencePulseRoutinesSectionSchema = registry.register("AudiencePulseRoutinesSection", audiencePulseRoutinesSectionSchema.extend({
+    totals: AudiencePulseRoutineCountsSchema,
+    previousPeriod: z.union([
+      z.object({
+        period: z.object({ start: z.string().datetime(), end: z.string().datetime() }).strict(),
+        totals: AudiencePulseRoutineCountsSchema,
+      }).strict(),
+      z.null(),
+    ]),
+    routines: z.array(AudiencePulseRoutineSchema).max(AUDIENCE_PULSE_ROUTINE_LIMIT),
+  }).openapi({
+    description: "How routines did in the period: runs started on end-user channels and how they ended, the 20 busiest by runs started listed with their steps. Totals cover every routine that ran. A run counts as completed when it reached an ending its author wrote, hand-offs included; dropped when the visitor left before an ending; stuck when it could not go on. `startedAfterNoAnswer` counts runs started right after the agent found no answer in the workspace's content.",
+  }));
+  const AudiencePulseRoutineStoppedRunPageSchema = registry.register("AudiencePulseRoutineStoppedRunPage", z.object({
+    runs: z.array(z.object({
+      conversationId: z.string().uuid(),
+      stepId: z.string().openapi({ description: "The step the run stopped at." }),
+      outcome: z.enum(["dropped", "stuck"]).openapi({
+        description: "`dropped`: the visitor left before an ending. `stuck`: the run could not go on.",
+      }),
+      endedAt: z.string().datetime(),
+    })).openapi({ description: "The routine's dropped and stuck runs started in the report's period, the latest to end first." }),
+    total: z.number().int().min(0),
+    nextOffset: z.union([z.number().int().min(0), z.null()]).openapi({ description: "The `offset` of the next page; null after the last run." }),
+  }));
   const AudiencePulseReportSchema = registry.register("AudiencePulseReport", z.object({
     period: z.object({ start: z.string().datetime(), end: z.string().datetime() }),
     generatedAt: z.string().datetime(),
@@ -245,6 +287,9 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
     }),
     previousGeneratedAt: z.union([z.string().datetime(), z.null()]).optional().openapi({
       description: "generatedAt of the earlier report each topic's previousMemberCount and previousShare come from.",
+    }),
+    routines: AudiencePulseRoutinesSectionSchema.optional().openapi({
+      description: "Absent from a report saved before routines were reported, or when the routine runs could not be read.",
     }),
   }));
   const AudiencePulseReadResponseSchema = registry.register("AudiencePulseReadResponse", z.union([
@@ -276,4 +321,8 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
   schemas.AudiencePulseTopicQuestionPageSchema = AudiencePulseTopicQuestionPageSchema;
   schemas.audiencePulseTopicQuestionsParamsSchema = audiencePulseTopicQuestionsParamsSchema;
   schemas.audiencePulseTopicQuestionsQuerySchema = audiencePulseTopicQuestionsQuerySchema;
+  schemas.AudiencePulseRoutineStoppedRunPageSchema = AudiencePulseRoutineStoppedRunPageSchema;
+  schemas.AudiencePulseRoutinesSectionSchema = AudiencePulseRoutinesSectionSchema;
+  schemas.audiencePulseRoutineParamsSchema = audiencePulseRoutineParamsSchema;
+  schemas.audiencePulseRoutineStoppedRunsQuerySchema = audiencePulseRoutineStoppedRunsQuerySchema;
 };

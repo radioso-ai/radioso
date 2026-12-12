@@ -1,0 +1,241 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT,
+  AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS,
+  AUDIENCE_PULSE_ROUTINE_LIMIT,
+  AUDIENCE_PULSE_ROUTINE_STEP_LIMIT,
+  AUDIENCE_PULSE_SUMMARY_MAX_ROUTINES,
+  audiencePulseRoutinesSectionSchema,
+  buildAudiencePulseRoutinesSection,
+  routineRunCounts,
+  summaryRoutines,
+  type AudiencePulseRoutineDescription,
+  type AudiencePulseRoutineRunOutcomes,
+  type AudiencePulseRoutineRunTally,
+} from "../../../src/modules/audiencePulse/domain/routines.js";
+
+const outcomes = (overrides: Partial<AudiencePulseRoutineRunOutcomes> = {}): AudiencePulseRoutineRunOutcomes => ({
+  complete: 0, handoff: 0, action: 0, stuck: 0, consentDeclined: 0, abandoned: 0, open: 0, noAnswerStarts: 0, ...overrides,
+});
+
+const tally = (routineId: string, overrides: Partial<AudiencePulseRoutineRunTally> = {}): AudiencePulseRoutineRunTally => ({
+  routineId,
+  agentId: "agent-1",
+  outcomes: outcomes({ complete: 1 }),
+  revisionIds: [],
+  ranWithoutRevision: false,
+  steps: [],
+  ...overrides,
+});
+
+const booking: AudiencePulseRoutineDescription = {
+  name: "Booking",
+  inCurrentVersion: true,
+  steps: [
+    { stepId: "ask_guests", label: "Ask for guests" },
+    { stepId: "ask_email", label: "Ask for email" },
+    { stepId: "confirm", label: "Confirm" },
+  ],
+  formerSteps: [{ stepId: "ask_phone", label: "Ask for phone" }],
+};
+
+const previousPeriod = { start: new Date("2026-06-01T00:00:00.000Z"), end: new Date("2026-07-01T00:00:00.000Z") };
+
+describe("routine run buckets", () => {
+  it("puts every run started in exactly one bucket, so they add up to started", () => {
+    const counts = routineRunCounts(outcomes({
+      complete: 20, handoff: 6, action: 1, stuck: 2, consentDeclined: 3, abandoned: 9, open: 3, noAnswerStarts: 4,
+    }));
+
+    expect(counts).toEqual({
+      started: 44,
+      completed: 27,
+      handedOff: 6,
+      stuck: 2,
+      declined: 3,
+      dropped: 9,
+      inProgress: 3,
+      startedAfterNoAnswer: 4,
+    });
+    expect(counts.completed + counts.stuck + counts.declined + counts.dropped + counts.inProgress).toBe(counts.started);
+  });
+});
+
+describe("buildAudiencePulseRoutinesSection", () => {
+  it("lists a routine's current steps in authored order with how many runs reached and stopped at each", () => {
+    const section = buildAudiencePulseRoutinesSection({
+      current: [tally("booking", {
+        outcomes: outcomes({ complete: 5, abandoned: 3, stuck: 1 }),
+        steps: [
+          { stepId: "ask_email", reachedCount: 7, stoppedCount: 3 },
+          { stepId: "ask_guests", reachedCount: 9, stoppedCount: 1 },
+          { stepId: "done", reachedCount: 5, stoppedCount: 0 },
+        ],
+      })],
+      previous: null,
+      descriptions: new Map([["booking", booking]]),
+    });
+
+    const routine = section.routines[0];
+    expect(routine.steps).toEqual([
+      { stepId: "ask_guests", label: "Ask for guests", inCurrentVersion: true, reachedCount: 9, stoppedCount: 1 },
+      { stepId: "ask_email", label: "Ask for email", inCurrentVersion: true, reachedCount: 7, stoppedCount: 3 },
+      { stepId: "confirm", label: "Confirm", inCurrentVersion: true, reachedCount: 0, stoppedCount: 0 },
+    ]);
+    expect(routine.mostStoppedStepId).toBe("ask_email");
+    expect(routine.previous).toBeNull();
+    expect(section.previousPeriod).toBeNull();
+  });
+
+  it("lists a step the current version no longer has after the current ones, by how many runs reached it", () => {
+    const formerSteps = Array.from({ length: AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT + 2 }, (_, index) => ({
+      stepId: `old_${index}`,
+      label: `Old ${index}`,
+    }));
+    const section = buildAudiencePulseRoutinesSection({
+      current: [tally("booking", {
+        steps: formerSteps.map((step, index) => ({ stepId: step.stepId, reachedCount: index + 1, stoppedCount: 0 })),
+      })],
+      previous: null,
+      descriptions: new Map([["booking", { ...booking, formerSteps: [...formerSteps, { stepId: "never_run", label: "Never run" }] }]]),
+    });
+
+    const former = section.routines[0].steps.filter((step) => !step.inCurrentVersion);
+    expect(former).toHaveLength(AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT);
+    expect(former[0]).toEqual({
+      stepId: `old_${AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT + 1}`,
+      label: `Old ${AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT + 1}`,
+      inCurrentVersion: false,
+      reachedCount: AUDIENCE_PULSE_ROUTINE_FORMER_STEP_LIMIT + 2,
+      stoppedCount: 0,
+    });
+    expect(former.map((step) => step.stepId)).not.toContain("never_run");
+  });
+
+  it("marks every step of a routine the current version no longer has", () => {
+    const section = buildAudiencePulseRoutinesSection({
+      current: [tally("booking")],
+      previous: null,
+      descriptions: new Map([["booking", { ...booking, inCurrentVersion: false }]]),
+    });
+
+    expect(section.routines[0].inCurrentVersion).toBe(false);
+    expect(section.routines[0].steps.every((step) => !step.inCurrentVersion)).toBe(true);
+  });
+
+  it("names the step most runs stopped at, the earlier one on a tie, and none when no run stopped", () => {
+    const tied = buildAudiencePulseRoutinesSection({
+      current: [tally("booking", {
+        steps: [
+          { stepId: "ask_email", reachedCount: 4, stoppedCount: 2 },
+          { stepId: "ask_guests", reachedCount: 4, stoppedCount: 2 },
+        ],
+      })],
+      previous: null,
+      descriptions: new Map([["booking", booking]]),
+    });
+    const none = buildAudiencePulseRoutinesSection({
+      current: [tally("booking", { steps: [{ stepId: "ask_guests", reachedCount: 4, stoppedCount: 0 }] })],
+      previous: null,
+      descriptions: new Map([["booking", booking]]),
+    });
+
+    expect(tied.routines[0].mostStoppedStepId).toBe("ask_guests");
+    expect(none.routines[0].mostStoppedStepId).toBeNull();
+  });
+
+  it("compares with the previous period, counting zero for a routine that did not run in it", () => {
+    const section = buildAudiencePulseRoutinesSection({
+      current: [
+        tally("booking", { outcomes: outcomes({ complete: 4 }) }),
+        tally("lead", { outcomes: outcomes({ abandoned: 2, noAnswerStarts: 1 }) }),
+      ],
+      previous: {
+        period: previousPeriod,
+        routines: [
+          { routineId: "booking", outcomes: outcomes({ complete: 2, abandoned: 1 }) },
+          { routineId: "retired", outcomes: outcomes({ complete: 3 }) },
+        ],
+      },
+      descriptions: new Map(),
+    });
+
+    expect(section.routines.map((routine) => [routine.routineId, routine.counts.started, routine.previous?.started])).toEqual([
+      ["booking", 4, 3],
+      ["lead", 2, 0],
+      ["retired", 0, 3],
+    ]);
+    expect(section.totals).toMatchObject({ started: 6, completed: 4, dropped: 2, startedAfterNoAnswer: 1 });
+    expect(section.previousPeriod).toEqual({
+      period: { start: "2026-06-01T00:00:00.000Z", end: "2026-07-01T00:00:00.000Z" },
+      totals: expect.objectContaining({ started: 6, completed: 5, dropped: 1 }),
+    });
+  });
+
+  it("lists the busiest routines only, with totals over every routine that ran", () => {
+    const current = Array.from({ length: AUDIENCE_PULSE_ROUTINE_LIMIT + 3 }, (_, index) =>
+      tally(`routine-${String(index).padStart(2, "0")}`, { outcomes: outcomes({ complete: index + 1 }) }));
+
+    const section = buildAudiencePulseRoutinesSection({ current, previous: null, descriptions: new Map() });
+
+    expect(section.routines).toHaveLength(AUDIENCE_PULSE_ROUTINE_LIMIT);
+    expect(section.routines[0].routineId).toBe(`routine-${AUDIENCE_PULSE_ROUTINE_LIMIT + 2}`);
+    expect(section.unlistedRoutineCount).toBe(3);
+    expect(section.totals.started).toBe(current.reduce((sum, _, index) => sum + index + 1, 0));
+    expect(audiencePulseRoutinesSectionSchema.parse(section)).toEqual(section);
+  });
+
+  it("keeps a routine's names and steps bounded however long its author made them", () => {
+    const long: AudiencePulseRoutineDescription = {
+      name: "R".repeat(500),
+      inCurrentVersion: true,
+      steps: Array.from({ length: AUDIENCE_PULSE_ROUTINE_STEP_LIMIT + 5 }, (_, index) => ({ stepId: `step_${index}`, label: "L".repeat(500) })),
+      formerSteps: [],
+    };
+
+    const section = buildAudiencePulseRoutinesSection({ current: [tally("long")], previous: null, descriptions: new Map([["long", long]]) });
+    const routine = section.routines[0];
+
+    expect(routine.name).toHaveLength(AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS);
+    expect(routine.name.endsWith("…")).toBe(true);
+    expect(routine.steps).toHaveLength(AUDIENCE_PULSE_ROUTINE_STEP_LIMIT);
+    expect(routine.steps[0].label).toHaveLength(AUDIENCE_PULSE_ROUTINE_LABEL_MAX_CHARACTERS);
+    expect(audiencePulseRoutinesSectionSchema.parse(section)).toEqual(section);
+  });
+
+  it("names a routine it has no description for by its id", () => {
+    const section = buildAudiencePulseRoutinesSection({ current: [tally("booking")], previous: null, descriptions: new Map() });
+
+    expect(section.routines[0]).toMatchObject({ routineId: "booking", name: "booking", inCurrentVersion: false, steps: [] });
+  });
+});
+
+describe("summaryRoutines", () => {
+  it("gives the summary call the busiest routines that ran, with the step most runs stopped at", () => {
+    const current = Array.from({ length: AUDIENCE_PULSE_SUMMARY_MAX_ROUTINES + 1 }, (_, index) =>
+      tally(`routine-${index}`, { outcomes: outcomes({ complete: 10 - index, abandoned: 1 }), steps: [{ stepId: "ask_email", reachedCount: 1, stoppedCount: 1 }] }));
+    const section = buildAudiencePulseRoutinesSection({
+      current,
+      previous: null,
+      descriptions: new Map(current.map((item) => [item.routineId, { ...booking, name: `Routine ${item.routineId}` }])),
+    });
+
+    const input = summaryRoutines(section);
+
+    expect(input?.routines).toHaveLength(AUDIENCE_PULSE_SUMMARY_MAX_ROUTINES);
+    expect(input?.routines[0]).toEqual({ name: "Routine routine-0", counts: section.routines[0].counts, mostStoppedStep: "Ask for email" });
+    expect(input?.totals).toEqual(section.totals);
+  });
+
+  it("gives nothing when no routine started in the period", () => {
+    const section = buildAudiencePulseRoutinesSection({
+      current: [],
+      previous: { period: previousPeriod, routines: [{ routineId: "booking", outcomes: outcomes({ complete: 3 }) }] },
+      descriptions: new Map(),
+    });
+
+    expect(summaryRoutines(section)).toBeUndefined();
+    expect(summaryRoutines(null)).toBeUndefined();
+  });
+});

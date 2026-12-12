@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AnswerCoverageAssessment } from "@radioso/conversation-contract";
 
 import type { TopicTransition } from "../contracts/topicCensus.js";
+import type { AudiencePulseRoutinesSection } from "./routines.js";
 import {
   summarizeAudiencePulsePopulation,
   type AudiencePulseChannelVolume,
@@ -245,10 +246,12 @@ export interface AudiencePulseStoredReport {
   channels?: SavedCounts<AudiencePulseChannelVolume>[];
   /** `generatedAt` of the snapshot each theme's `previousMemberCount` and `previousShare` come from. */
   previousGeneratedAt?: string | null;
+  /** How routines did (#2032); absent from a snapshot saved before it, or when run history could not be read. */
+  routines?: AudiencePulseRoutinesSection;
 }
 
 export const AUDIENCE_PULSE_MODEL_TEXT_LIMITS = {
-  summary: 300,
+  summary: 420,
   themeTitle: 120,
   themeDescription: 250,
   recommendationTitle: 160,

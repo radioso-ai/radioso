@@ -1,8 +1,11 @@
 import { z } from "zod";
 
+import { audiencePulseRoutinesSectionSchema, type AudiencePulseRoutinesSection } from "./routines.js";
+
 /**
  * What a shared Audience Pulse link may show: an allow-list projection of one saved report. It
- * holds counts, topic titles the census already privacy-audited, and at most one audited summary.
+ * holds counts, topic titles the census already privacy-audited, the operator's own routine and
+ * step names, and at most one audited summary.
  * No visitor text, no conversation or message ids, no model-written recommendations or caveats.
  * Every object is strict so a field added to the report can never reach the public page by accident.
  */
@@ -107,6 +110,7 @@ export const audiencePulseShareSnapshotSchema = z.object({
     notAssessedCount,
   }).strict()).optional(),
   previousGeneratedAt: z.union([dateTime, z.null()]).optional(),
+  routines: audiencePulseRoutinesSectionSchema.optional(),
 }).strict();
 
 export type AudiencePulseShareSnapshot = z.infer<typeof audiencePulseShareSnapshotSchema>;
@@ -121,7 +125,7 @@ type ShareSourceReport =
   & Pick<
     AudiencePulseShareSnapshot,
     | "period" | "generatedAt" | "isFirstCensus" | "coverage" | "weeklyVolume" | "unclassifiedQuestionCount"
-    | "totals" | "dailyVolume" | "previousPeriod" | "channels" | "previousGeneratedAt"
+    | "totals" | "dailyVolume" | "previousPeriod" | "channels" | "previousGeneratedAt" | "routines"
   >
   & {
     summary?: string;
@@ -212,6 +216,7 @@ export const projectShareSnapshot = (input: {
         }
       : {}),
     ...(report.previousGeneratedAt !== undefined ? { previousGeneratedAt: report.previousGeneratedAt } : {}),
+    ...(report.routines ? { routines: pickRoutines(report.routines) } : {}),
   });
 };
 
@@ -264,4 +269,43 @@ const pickTotals = (totals: Totals): Totals => ({
     answers: pickAnswers(totals.unclassified.answers),
     contentGapEligibleCount: totals.unclassified.contentGapEligibleCount,
   },
+});
+
+type RoutineCounts = AudiencePulseRoutinesSection["totals"];
+
+const pickRoutineCounts = (counts: RoutineCounts): RoutineCounts => ({
+  started: counts.started,
+  completed: counts.completed,
+  handedOff: counts.handedOff,
+  stuck: counts.stuck,
+  declined: counts.declined,
+  dropped: counts.dropped,
+  inProgress: counts.inProgress,
+  startedAfterNoAnswer: counts.startedAfterNoAnswer,
+});
+
+const pickRoutines = (section: AudiencePulseRoutinesSection): AudiencePulseRoutinesSection => ({
+  totals: pickRoutineCounts(section.totals),
+  previousPeriod: section.previousPeriod
+    ? {
+        period: { start: section.previousPeriod.period.start, end: section.previousPeriod.period.end },
+        totals: pickRoutineCounts(section.previousPeriod.totals),
+      }
+    : null,
+  routines: section.routines.map((routine) => ({
+    routineId: routine.routineId,
+    name: routine.name,
+    inCurrentVersion: routine.inCurrentVersion,
+    counts: pickRoutineCounts(routine.counts),
+    previous: routine.previous ? pickRoutineCounts(routine.previous) : null,
+    mostStoppedStepId: routine.mostStoppedStepId,
+    steps: routine.steps.map((step) => ({
+      stepId: step.stepId,
+      label: step.label,
+      inCurrentVersion: step.inCurrentVersion,
+      reachedCount: step.reachedCount,
+      stoppedCount: step.stoppedCount,
+    })),
+  })),
+  unlistedRoutineCount: section.unlistedRoutineCount,
 });

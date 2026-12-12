@@ -1,10 +1,12 @@
 import { sql } from "kysely";
 
 import {
+  parseAgentRevisionRoutineSnapshot,
   parseAgentRevisionSnapshot,
   parseContextVariableEnablementSnapshots,
   type AgentPublicationReader,
   type AgentRevision,
+  type AgentRevisionRoutineSnapshot,
   type AgentRevisionEnablementReader,
   type AgentRevisionRuntimeReaderPort,
   type ContextVariableEnablementSnapshot,
@@ -116,5 +118,40 @@ export class AgentRevisionRuntimeRepository implements AgentRevisionRuntimeReade
     if (!row) return null;
     const { agentSkills } = parseAgentRevisionSnapshot(row.snapshot);
     return agentSkills ? { agentSkills } : {};
+  }
+
+  /**
+   * The named routines as the agent's releases froze them: those `revisionIds` name and the one
+   * published now, which `currentRevisionId` names (null when none is). Postgres hands back only
+   * those routines of each snapshot. A frozen routine that no longer parses is left out, so its
+   * names fall back to what the other releases hold.
+   */
+  async readRoutineReleases(input: {
+    workspaceId: string;
+    agentId: string;
+    revisionIds: readonly string[];
+    routineIds: readonly string[];
+  }): Promise<{ currentRevisionId: string | null; routinesByRevision: Map<string, AgentRevisionRoutineSnapshot[]> }> {
+    const rows = await sql<{ id: string; is_current: boolean; routines: unknown[] }>`
+      SELECT r.id::text AS id, r.id = a.published_revision_id AS is_current,
+             CASE WHEN jsonb_typeof(r.snapshot -> 'routines') = 'array' THEN COALESCE((
+               SELECT jsonb_agg(routine)
+                 FROM jsonb_array_elements(r.snapshot -> 'routines') AS routine
+                WHERE routine ->> 'id' = ANY(${sql.val([...input.routineIds])}::text[])
+             ), '[]'::jsonb) ELSE '[]'::jsonb END AS routines
+        FROM agents AS a
+        JOIN agent_revisions AS r ON r.agent_id = a.id AND r.workspace_id = a.workspace_id
+       WHERE a.workspace_id = ${input.workspaceId}
+         AND a.id = ${input.agentId}
+         AND (r.id = ANY(${sql.val([...input.revisionIds])}::uuid[]) OR r.id = a.published_revision_id)
+    `.execute(this.db);
+    const routinesByRevision = new Map(rows.rows.map((row) => [row.id, row.routines.flatMap((routine) => {
+      try {
+        return [parseAgentRevisionRoutineSnapshot(routine)];
+      } catch {
+        return [];
+      }
+    })]));
+    return { currentRevisionId: rows.rows.find((row) => row.is_current)?.id ?? null, routinesByRevision };
   }
 }

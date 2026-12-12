@@ -17457,6 +17457,186 @@ components:
         - questions
         - evidenceReferences
         - startDraft
+    AudiencePulseRoutineCounts:
+      type: object
+      properties:
+        started:
+          type: integer
+          minimum: 0
+        completed:
+          type: integer
+          minimum: 0
+        handedOff:
+          type: integer
+          minimum: 0
+        stuck:
+          type: integer
+          minimum: 0
+        declined:
+          type: integer
+          minimum: 0
+        dropped:
+          type: integer
+          minimum: 0
+        inProgress:
+          type: integer
+          minimum: 0
+        startedAfterNoAnswer:
+          type: integer
+          minimum: 0
+      required:
+        - started
+        - completed
+        - handedOff
+        - stuck
+        - declined
+        - dropped
+        - inProgress
+        - startedAfterNoAnswer
+      additionalProperties: false
+    AudiencePulseRoutineStep:
+      type: object
+      properties:
+        stepId:
+          type: string
+        label:
+          type: string
+          maxLength: 200
+        inCurrentVersion:
+          type: boolean
+        reachedCount:
+          type: integer
+          minimum: 0
+        stoppedCount:
+          type: integer
+          minimum: 0
+      required:
+        - stepId
+        - label
+        - inCurrentVersion
+        - reachedCount
+        - stoppedCount
+      additionalProperties: false
+      description: A step of the routine's current version, or a former step runs still walked. Consent checks count under the step they guard; endings are not steps.
+    AudiencePulseRoutine:
+      type: object
+      properties:
+        routineId:
+          type: string
+        name:
+          type: string
+          maxLength: 200
+        inCurrentVersion:
+          type: boolean
+        counts:
+          $ref: "#/components/schemas/AudiencePulseRoutineCounts"
+        previous:
+          anyOf:
+            - $ref: "#/components/schemas/AudiencePulseRoutineCounts"
+            - type: "null"
+        mostStoppedStepId:
+          type:
+            - string
+            - "null"
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/AudiencePulseRoutineStep"
+      required:
+        - routineId
+        - name
+        - inCurrentVersion
+        - counts
+        - previous
+        - mostStoppedStepId
+        - steps
+      additionalProperties: false
+    AudiencePulseRoutinesSection:
+      type: object
+      properties:
+        totals:
+          $ref: "#/components/schemas/AudiencePulseRoutineCounts"
+        previousPeriod:
+          anyOf:
+            - type: object
+              properties:
+                period:
+                  type: object
+                  properties:
+                    start:
+                      type: string
+                      format: date-time
+                    end:
+                      type: string
+                      format: date-time
+                  required:
+                    - start
+                    - end
+                  additionalProperties: false
+                totals:
+                  $ref: "#/components/schemas/AudiencePulseRoutineCounts"
+              required:
+                - period
+                - totals
+              additionalProperties: false
+            - type: "null"
+        routines:
+          type: array
+          items:
+            $ref: "#/components/schemas/AudiencePulseRoutine"
+          maxItems: 20
+        unlistedRoutineCount:
+          type: integer
+          minimum: 0
+      required:
+        - totals
+        - previousPeriod
+        - routines
+        - unlistedRoutineCount
+      additionalProperties: false
+      description: "How routines did in the period: runs started on end-user channels and how they ended, the 20 busiest by runs started listed with their steps. Totals cover every routine that ran. A run counts as completed when it reached an ending its author wrote, hand-offs included; dropped when the visitor left before an ending; stuck when it could not go on. `startedAfterNoAnswer` counts runs started right after the agent found no answer in the workspace's content."
+    AudiencePulseRoutineStoppedRunPage:
+      type: object
+      properties:
+        runs:
+          type: array
+          items:
+            type: object
+            properties:
+              conversationId:
+                type: string
+                format: uuid
+              stepId:
+                type: string
+                description: The step the run stopped at.
+              outcome:
+                type: string
+                enum:
+                  - dropped
+                  - stuck
+                description: "`dropped`: the visitor left before an ending. `stuck`: the run could not go on."
+              endedAt:
+                type: string
+                format: date-time
+            required:
+              - conversationId
+              - stepId
+              - outcome
+              - endedAt
+          description: The routine's dropped and stuck runs started in the report's period, the latest to end first.
+        total:
+          type: integer
+          minimum: 0
+        nextOffset:
+          anyOf:
+            - type: integer
+              minimum: 0
+            - type: "null"
+          description: The `offset` of the next page; null after the last run.
+      required:
+        - runs
+        - total
+        - nextOffset
     AudiencePulseReport:
       type: object
       properties:
@@ -17541,6 +17721,10 @@ components:
               format: date-time
             - type: "null"
           description: generatedAt of the earlier report each topic's previousMemberCount and previousShare come from.
+        routines:
+          allOf:
+            - $ref: "#/components/schemas/AudiencePulseRoutinesSection"
+            - description: Absent from a report saved before routines were reported, or when the routine runs could not be read.
       required:
         - period
         - generatedAt
@@ -18071,6 +18255,8 @@ components:
             - type: string
               format: date-time
             - type: "null"
+        routines:
+          $ref: "#/components/schemas/AudiencePulseRoutinesSection"
       required:
         - version
         - brand
@@ -18083,7 +18269,7 @@ components:
         - themes
         - contentGaps
       additionalProperties: false
-      description: "A sanitised copy of one saved Audience Pulse report: counts, audited topic titles and at most one audited summary. It carries no visitor text, no evidence, no recommendations and no conversation identifiers."
+      description: "A sanitised copy of one saved Audience Pulse report: counts, audited topic titles, the workspace's own routine and step names, and at most one audited summary. It carries no visitor text, no evidence, no recommendations and no conversation identifiers."
     AudiencePulseShareSummary:
       type: object
       properties:
@@ -44221,6 +44407,89 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: "AUDIENCE_PULSE_REPORT_CHANGED: there is no saved report, or it is not the one reportGeneratedAt names. AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS: the saved report shows the topic but keeps no list of its questions; a refresh writes one"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /api/v1/quality/audience-pulse/routines/{routineId}/stopped-runs:
+    get:
+      tags:
+        - Audience Pulse
+      summary: List the runs of a saved report's routine that dropped or got stuck
+      description: Pages through the routine's dropped and stuck runs started in the saved report's period, the latest to end first, each with the conversation it ran in and the step it stopped at. stepId keeps the runs that stopped at that step. reportGeneratedAt names the report the caller shows, by its generatedAt. Requires a browser dashboard session, workspace.quality.read and workspace.history.read; bearer/API authentication is intentionally not accepted.
+      operationId: listAudiencePulseRoutineStoppedRuns
+      security: *a3
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+          required: true
+          name: routineId
+          in: path
+        - schema:
+            type: string
+            format: date-time
+          required: true
+          name: reportGeneratedAt
+          in: query
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+          required: false
+          name: stepId
+          in: query
+        - schema:
+            type:
+              - integer
+              - "null"
+            minimum: 0
+            default: 0
+          required: false
+          name: offset
+          in: query
+        - schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 25
+          required: false
+          name: limit
+          in: query
+      responses:
+        "200":
+          description: One page of the routine's stopped runs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AudiencePulseRoutineStoppedRunPage"
+        "400":
+          description: Malformed routine id, step or page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Browser dashboard session required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Caller lacks workspace.quality.read or workspace.history.read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: "AUDIENCE_PULSE_ROUTINE_NOT_IN_REPORT: the saved report is the one named and does not list this routine"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: "AUDIENCE_PULSE_REPORT_CHANGED: there is no saved report, or it is not the one reportGeneratedAt names"
           content:
             application/json:
               schema:

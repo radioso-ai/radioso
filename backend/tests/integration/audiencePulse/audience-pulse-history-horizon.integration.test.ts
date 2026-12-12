@@ -38,10 +38,13 @@ describeIntegration("AudiencePulseHistoryHorizonRepository (Postgres)", () => {
     await expect(repository.read(keepingId)).resolves.toEqual({
       workspaceCreatedAt: new Date("2026-05-01T00:00:00Z"),
       conversationRetentionDays: 45,
+      // A test database is built without the installation's migration record.
+      routineRunsRecordedFrom: null,
     });
     await expect(repository.read(keepingForeverId)).resolves.toEqual({
       workspaceCreatedAt: new Date("2026-06-01T00:00:00Z"),
       conversationRetentionDays: null,
+      routineRunsRecordedFrom: null,
     });
     await expect(repository.read(randomUUID())).resolves.toBeNull();
   });

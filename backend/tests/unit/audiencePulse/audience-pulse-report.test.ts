@@ -323,7 +323,7 @@ describe("Audience Pulse report domain", () => {
     };
 
     for (const output of [
-      { ...validOutput, summary: "s".repeat(301) },
+      { ...validOutput, summary: "s".repeat(421) },
       { ...validOutput, themes: [{ ...validOutput.themes[0], description: "d".repeat(251) }] },
       { ...validOutput, recommendations: [{ ...validOutput.recommendations[0], rationale: "r".repeat(251) }] },
       { ...validOutput, caveats: ["c".repeat(161)] },

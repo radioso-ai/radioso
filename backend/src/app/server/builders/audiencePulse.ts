@@ -5,11 +5,15 @@ import {
   AudiencePulseService,
   AudiencePulseRefreshRateLimiter,
   ContextualCensusServiceFactory,
+  createAudiencePulseRoutineCatalog,
   PostgresAudiencePulseRunGate,
 } from "../../../modules/audiencePulse/composition.js";
 import { AudiencePulseSnapshotRepository } from "../../../db/repositories/audiencePulseSnapshotRepository.js";
 import { AudiencePulseTopicStateRepository } from "../../../db/repositories/audiencePulseTopicStateRepository.js";
 import { AudiencePulseHistoryHorizonRepository } from "../../../db/repositories/audiencePulseHistoryHorizonRepository.js";
+import { AgentRevisionRuntimeRepository } from "../../../db/repositories/agentRevisionRuntimeRepository.js";
+import { RoutineDefinitionRepository } from "../../../db/repositories/routineDefinitionRepository.js";
+import { RoutineRunReportRepository } from "../../../db/repositories/routineRunRepository.js";
 import { MessageFacetRepository } from "../../../db/repositories/messageFacetRepository.js";
 import { TopicRepository } from "../../../db/repositories/topicRepository.js";
 import { AnswerCoverageRepository } from "../../../db/repositories/answerCoverageRepository.js";
@@ -61,6 +65,11 @@ export const buildAudiencePulseService = (input: AudiencePulseBuilderInput): Aud
     topicMembers: topicRepository,
     questionSource: historySource,
     historyHorizon: new AudiencePulseHistoryHorizonRepository(input.kysely),
+    routineRuns: new RoutineRunReportRepository(input.kysely),
+    routineCatalog: createAudiencePulseRoutineCatalog({
+      releases: new AgentRevisionRuntimeRepository(input.kysely),
+      liveRoutines: new RoutineDefinitionRepository(input.kysely),
+    }),
     logger: input.logger,
     censusServiceFactory: new ContextualCensusServiceFactory({
       historySource,

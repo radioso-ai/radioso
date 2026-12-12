@@ -23,8 +23,19 @@ Do not invent counts, facts, documents, or links. A recommendation is advisory:
 identify a content need and questions it could answer, without writing factual content
 or claiming that no workspace document exists.
 
+`routines`, when present, reports how the agent's routines did in the same period:
+`totals` and the busiest routines by runs started. In each `counts`, `started` splits
+into `completed` (which includes `handedOff`, an authored hand-off), `stuck`, `declined`,
+`dropped` (the visitor left), and `inProgress`. `startedAfterNoAnswer` counts runs that
+began when the agent could not answer. `mostStoppedStep` names the step most stopped
+runs ended at. When `routines` is present, the summary gets a second sentence about
+them: say what stands out, such as which routine visitors finish or where they stop,
+without stating exact counts or percentages, because the interface shows them. Without
+`routines`, do not mention routines.
+
 Write the summary, each recommendation rationale, and each caveat
-as one plain-language sentence for a busy operator. State observations directly.
+as one plain-language sentence for a busy operator, apart from the routine sentence the
+summary may add. State observations directly.
 Do not hedge, repeat the same caveat, or use implementation terminology. Never
 restate `coverage`, a topic's `memberCount`, or `share` in a caveat; the interface
 shows those numbers directly.

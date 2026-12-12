@@ -8,6 +8,8 @@ import {
 import { requireWorkspacePermission } from "../../app/http/middleware/requirePermission.js";
 import {
   audiencePulseEvidenceAnchorRequestSchema,
+  audiencePulseRoutineParamsSchema,
+  audiencePulseRoutineStoppedRunsQuerySchema,
   audiencePulseTopicDraftRequestSchema,
   audiencePulseTopicParamsSchema,
   audiencePulseTopicQuestionsParamsSchema,
@@ -114,6 +116,35 @@ export const createAudiencePulseRoutes = (
             code: "AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS",
             message: "Refresh Audience Pulse to list every question in a topic",
           },
+        });
+        return;
+      }
+      res.status(200).json(result.page);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // The conversations a routine's runs stopped in, so the history permission rides beside the report's own.
+  router.get("/routines/:routineId/stopped-runs", dashboardSession, qualityRead, historyRead, async (req, res, next) => {
+    try {
+      const params = audiencePulseRoutineParamsSchema.safeParse(req.params);
+      const query = audiencePulseRoutineStoppedRunsQuerySchema.safeParse(req.query);
+      if (!params.success || !query.success) {
+        next(badRequest("Invalid Audience Pulse routine stopped-run page", (params.error ?? query.error)?.flatten()));
+        return;
+      }
+      const { accountId, userId, workspaceId } = res.locals as SessionLocals;
+      const result = await service.listRoutineStoppedRuns({ accountId, userId, workspaceId, ...params.data, ...query.data });
+      if (result.kind === "report_changed") {
+        res.status(409).json({
+          error: { code: "AUDIENCE_PULSE_REPORT_CHANGED", message: "The saved Audience Pulse report has changed" },
+        });
+        return;
+      }
+      if (result.kind === "routine_not_in_report") {
+        res.status(404).json({
+          error: { code: "AUDIENCE_PULSE_ROUTINE_NOT_IN_REPORT", message: "The saved Audience Pulse report lists no such routine" },
         });
         return;
       }

@@ -6,6 +6,7 @@ import {
   type AudiencePulseGroundingSignal,
   type AudiencePulseWeeklyVolume,
 } from "../domain/report.js";
+import type { AudiencePulseSummaryRoutines } from "../domain/routines.js";
 import { AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS } from "../contracts/history.js";
 import { serializeUntrustedInput } from "./untrustedJson.js";
 
@@ -116,6 +117,8 @@ export interface AudiencePulseSummaryInput {
   topics: AudiencePulseSummaryTopic[];
   /** The topics beyond `topics`, summarized so the model's prose can still be honest about total coverage. */
   additionalTopics: { count: number; share: number };
+  /** How routines did in the period; absent when none started. */
+  routines?: AudiencePulseSummaryRoutines;
 }
 
 const toPromptInput = (input: AudiencePulseSummaryInput) => ({
@@ -135,6 +138,7 @@ const toPromptInput = (input: AudiencePulseSummaryInput) => ({
     exemplars: topic.exemplars,
   })),
   additionalTopics: input.additionalTopics,
+  ...(input.routines ? { routines: input.routines } : {}),
 });
 
 const promptFor = (input: AudiencePulseSummaryInput): string => {

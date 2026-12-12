@@ -60,6 +60,8 @@ export const reusableNarrativeSnapshot = (input: {
   unclassifiedQuestionCount: number;
   contentGapThemeIds: readonly string[];
   recommendationEvidenceIdsByThemeId: ReadonlyMap<string, readonly string[]>;
+  /** How routines did this period, which the summary may speak of; null when they could not be read. */
+  routineTotals: { started: number; completed: number } | null;
 }): AudiencePulseNarrativeSnapshot | null => {
   const {
     snapshot,
@@ -69,6 +71,7 @@ export const reusableNarrativeSnapshot = (input: {
     unclassifiedQuestionCount,
     contentGapThemeIds,
     recommendationEvidenceIdsByThemeId,
+    routineTotals,
   } = input;
   if (!snapshot || typeof snapshot.report.summary !== "string" || snapshot.report.summary.trim().length === 0) {
     return null;
@@ -198,5 +201,27 @@ export const reusableNarrativeSnapshot = (input: {
     return null;
   }
 
+  if (routinesMoved(snapshot.report.routines?.totals ?? null, routineTotals)) {
+    return null;
+  }
+
   return snapshot as AudiencePulseNarrativeSnapshot;
+};
+
+/**
+ * Whether the summary's routine sentence may no longer hold: routines ran in one period and not
+ * the other, or the runs started or completed moved past the drift gate. A snapshot from before
+ * routines were reported, or a period whose routines could not be read, counts as none ran.
+ */
+const routinesMoved = (
+  prior: { started: number; completed: number } | null,
+  current: { started: number; completed: number } | null,
+): boolean => {
+  const before = prior ?? { started: 0, completed: 0 };
+  const now = current ?? { started: 0, completed: 0 };
+  if ((before.started > 0) !== (now.started > 0)) return true;
+  return (["started", "completed"] as const).some((figure) => {
+    const movement = Math.abs(now[figure] - before[figure]);
+    return reachesNarrativeDriftGate(movement, movement / Math.max(before[figure], 1));
+  });
 };

@@ -140,6 +140,11 @@ const audiencePulseSharePublishing = permanent(
 const audiencePulseTopicDrillDown = permanent(
   "Permanent exclusion: a dashboard drill-down behind a report topic. Ray reads the topics, their counts and examples through audience_topics, and any one conversation through conversation_history_search and conversation_transcript; paging a topic's visitor questions gives it no fact to act on that those leave out.",
 );
+// Paging a routine's stopped runs is the same drill-down behind a report routine: each run is one
+// conversation, which Ray reads through its own transcript and search tools.
+const audiencePulseRoutineDrillDown = permanent(
+  "Permanent exclusion: a dashboard drill-down behind a report routine. Ray reads each listed routine's runs, outcomes and the steps they stopped at through audience_topics, and any one conversation through conversation_history_search and conversation_transcript; paging the conversations a routine stopped in gives it no fact to act on that those leave out.",
+);
 // `replay_eval_case` reaches this operation only through a case: it derives the snapshot from one
 // and never attaches the run. Replaying a bare snapshot, and replaying one *into* a case's record,
 // are still uncovered, so the operation stays on the ratchet rather than reading as done.
@@ -619,6 +624,7 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
     "revokeAudiencePulseShare",
   ], audiencePulseSharePublishing),
   ...coverage(["listAudiencePulseTopicQuestions"], audiencePulseTopicDrillDown),
+  ...coverage(["listAudiencePulseRoutineStoppedRuns"], audiencePulseRoutineDrillDown),
   // Who is answerable to a waiting customer is the operator's decision. Ray reads the queue and
   // drafts a reply; the person holding the conversation claims and releases it.
   ...coverage([

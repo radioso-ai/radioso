@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 
 import { AudiencePulseSnapshotRepository } from "../../../src/db/repositories/audiencePulseSnapshotRepository.js";
 import { AudiencePulseTopicStateRepository } from "../../../src/db/repositories/audiencePulseTopicStateRepository.js";
+import { RoutineRunReportRepository } from "../../../src/db/repositories/routineRunRepository.js";
 import { AudiencePulseHistoryHorizonRepository } from "../../../src/db/repositories/audiencePulseHistoryHorizonRepository.js";
 import { MessageFacetRepository } from "../../../src/db/repositories/messageFacetRepository.js";
 import { TopicRepository } from "../../../src/db/repositories/topicRepository.js";
@@ -93,6 +94,8 @@ describeIntegration("AudiencePulseService.refresh() (Postgres, real census)", ()
       historyHorizon: new AudiencePulseHistoryHorizonRepository(database.kysely),
       topicMembers: { async listTopicMembers() { throw new Error("refresh does not list a topic's questions"); } },
       questionSource: { async readQuestions() { throw new Error("refresh does not list a topic's questions"); } },
+      routineRuns: new RoutineRunReportRepository(database.kysely),
+      routineCatalog: { async describe() { return new Map(); } },
       now: () => REFRESH_NOW,
     };
     return new AudiencePulseService(deps);

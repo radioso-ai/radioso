@@ -24686,7 +24686,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AudiencePulseRoutineStep"
-            }
+            },
+            "maxItems": 40
           }
         },
         "required": [

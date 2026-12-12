@@ -5,6 +5,7 @@ import {
   AUDIENCE_PULSE_ANSWER_STATUSES,
   AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS,
   AUDIENCE_PULSE_ROUTINE_LIMIT,
+  AUDIENCE_PULSE_ROUTINE_STEP_LIMIT,
   audiencePulseEvidenceAnchorRequestSchema,
   audiencePulseRoutineParamsSchema,
   audiencePulseRoutineStoppedRunsQuerySchema,
@@ -231,7 +232,7 @@ export const registerAudiencePulseSchemas = (registry: OpenAPIRegistry, schemas:
   const AudiencePulseRoutineSchema = registry.register("AudiencePulseRoutine", audiencePulseRoutineSchema.extend({
     counts: AudiencePulseRoutineCountsSchema,
     previous: z.union([AudiencePulseRoutineCountsSchema, z.null()]),
-    steps: z.array(AudiencePulseRoutineStepSchema),
+    steps: z.array(AudiencePulseRoutineStepSchema).max(AUDIENCE_PULSE_ROUTINE_STEP_LIMIT),
   }));
   const AudiencePulseRoutinesSectionSchema = registry.register("AudiencePulseRoutinesSection", audiencePulseRoutinesSectionSchema.extend({
     totals: AudiencePulseRoutineCountsSchema,

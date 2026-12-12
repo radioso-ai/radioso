@@ -9,6 +9,7 @@ import type {
 import { AUDIENCE_PULSE_ANSWER_STATUSES, type AudiencePulseAnswerStatus } from "./domain/answerStatus.js";
 import {
   AUDIENCE_PULSE_ROUTINE_LIMIT,
+  AUDIENCE_PULSE_ROUTINE_STEP_LIMIT,
   audiencePulseRoutineCountsSchema,
   audiencePulseRoutineSchema,
   audiencePulseRoutineStepSchema,
@@ -41,6 +42,7 @@ export { AUDIENCE_PULSE_ANSWER_STATUSES };
 
 export {
   AUDIENCE_PULSE_ROUTINE_LIMIT,
+  AUDIENCE_PULSE_ROUTINE_STEP_LIMIT,
   audiencePulseRoutineCountsSchema,
   audiencePulseRoutineParamsSchema,
   audiencePulseRoutineSchema,

@@ -145,14 +145,21 @@ describe('stoppedRunLabel', () => {
   it('names how the run stopped and the step, by its label when the routine lists it', () => {
     const steps = routineRows(section())[0].steps
 
-    expect(stoppedRunLabel({ outcome: 'dropped', stepId: 'ask_email' }, steps)).toBe('Dropped at Ask for email')
-    expect(stoppedRunLabel({ outcome: 'stuck', stepId: 'ask_phone' }, steps)).toBe('Stuck at Ask for phone')
+    expect(stoppedRunLabel({ outcome: 'dropped', stepId: 'ask_email' }, steps, null)).toBe('Dropped at Ask for email')
+    expect(stoppedRunLabel({ outcome: 'stuck', stepId: 'ask_phone' }, steps, null)).toBe('Stuck at Ask for phone')
+  })
+
+  it('names only how the run stopped in a list of one step, which its header names', () => {
+    const steps = routineRows(section())[0].steps
+
+    expect(stoppedRunLabel({ outcome: 'dropped', stepId: 'ask_email' }, steps, 'ask_email')).toBe('Dropped')
+    expect(stoppedRunLabel({ outcome: 'stuck', stepId: 'ask_email' }, steps, 'ask_email')).toBe('Stuck')
   })
 
   it('names only how the run stopped when its step is not listed or not known', () => {
     const steps = routineRows(section())[0].steps
 
-    expect(stoppedRunLabel({ outcome: 'stuck', stepId: 'ask_fax' }, steps)).toBe('Stuck')
-    expect(stoppedRunLabel({ outcome: 'dropped', stepId: null }, steps)).toBe('Dropped')
+    expect(stoppedRunLabel({ outcome: 'stuck', stepId: 'ask_fax' }, steps, null)).toBe('Stuck')
+    expect(stoppedRunLabel({ outcome: 'dropped', stepId: null }, steps, null)).toBe('Dropped')
   })
 })

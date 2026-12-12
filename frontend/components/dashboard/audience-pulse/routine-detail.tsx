@@ -102,7 +102,7 @@ function StoppedRunList({
             <QuestionButton
               // Pages only append, and one conversation can end two runs at the same moment.
               key={`${index}-${run.conversationId}`}
-              label={stoppedRunLabel(run, steps)}
+              label={stoppedRunLabel(run, steps, stepId)}
               quoted={false}
               onOpen={() => drillDown.onOpenRun(run.conversationId)}
               details={formatDay(run.endedAt)}

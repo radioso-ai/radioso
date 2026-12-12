@@ -141,12 +141,16 @@ export const unlistedRoutinesNote = (section: AudiencePulseRoutinesSection): str
     : `${formatCount(count)} more routines ran; the totals count them`
 }
 
-/** "Dropped at Ask for email": how a run stopped, at the step when the routine lists it. */
+/**
+ * "Dropped at Ask for email": how a run stopped, at the step when the routine lists it. In a list
+ * of the runs that stopped at one step, `listedStepId`, the list's header names the step instead.
+ */
 export const stoppedRunLabel = (
   run: Pick<AudiencePulseRoutineStoppedRun, 'outcome' | 'stepId'>,
   steps: ReadonlyArray<Pick<RoutineStepRow, 'stepId' | 'label'>>,
+  listedStepId: string | null,
 ): string => {
   const outcome = run.outcome === 'stuck' ? 'Stuck' : 'Dropped'
-  const step = steps.find((candidate) => candidate.stepId === run.stepId)?.label
+  const step = listedStepId === null ? steps.find((candidate) => candidate.stepId === run.stepId)?.label : undefined
   return step === undefined ? outcome : `${outcome} at ${step}`
 }

@@ -141,7 +141,7 @@ test.describe("Audience Pulse routines", () => {
     await expect(steps.nth(2)).toContainText(/Ask for email.*106 reached \(90%\).*19 stopped here/);
     await expect(steps.nth(4)).toContainText("Ask for phone · no longer in the routine");
 
-    const runs = detail.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^(Dropped|Stuck) at / }) });
+    const runs = detail.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^(Dropped|Stuck)( at |\b)/ }) });
     await expect(runs).toHaveCount(25);
     await expect(runs.first()).toContainText("Dropped at Ask for email");
     await expect(runs.nth(3)).toContainText("Stuck at Ask for email");
@@ -154,6 +154,10 @@ test.describe("Audience Pulse routines", () => {
     await steps.nth(2).getByRole("button", { name: "19 stopped here" }).click();
     await expect(detail).toContainText("Stopped at Ask for email");
     await expect(runs).toHaveCount(19);
+    // The header names the step, so each run says only how it stopped.
+    await expect(runs.first()).toContainText("Dropped");
+    await expect(runs.first()).not.toContainText(" at ");
+    await expect(runs.nth(2)).toContainText("Stuck");
     expect(runPageReads.at(-1)).toBe(`/routines/class-booking/stopped-runs?${reportQuery}&offset=0&stepId=ask_email`);
     await shot(section, "routine-opened");
 

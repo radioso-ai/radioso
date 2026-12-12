@@ -102,6 +102,13 @@ const unreachableReadDependencies = (input: {
   historyHorizon: { async read() { throw new Error("read does not compare periods"); } },
   topicMembers: { async listTopicMembers() { throw new Error("read does not list a topic's questions"); } },
   questionSource: { async readQuestions() { throw new Error("read does not list a topic's questions"); } },
+  routineRuns: {
+    async readPeriod() { throw new Error("read does not read routine runs"); },
+    async readPeriodOutcomes() { throw new Error("read does not read routine runs"); },
+    async readEntryStepCounts() { throw new Error("read does not read routine runs"); },
+    async listStoppedRuns() { throw new Error("read does not list a routine's runs"); },
+  },
+  routineCatalog: { async describe() { throw new Error("read does not name routines"); } },
 });
 
 describeIntegration("Audience Pulse snapshot persistence", () => {

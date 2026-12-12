@@ -10,6 +10,7 @@ import type { AudiencePulseEvidenceAnchor, AudiencePulsePort } from "../../../sr
 import type {
   AudiencePulseReadResult,
   AudiencePulseRefreshResult,
+  AudiencePulseRoutineStoppedRunsResult,
   AudiencePulseTopicDraftLink,
   AudiencePulseTopicQuestionsResult,
   AudiencePulseTopicStateWrite,
@@ -23,6 +24,7 @@ const DOCUMENT_ID = "77777777-7777-4777-8777-777777777777";
 
 type TopicAction = { accountId: string; userId: string; workspaceId: string; topicId: string; documentId?: string };
 type TopicQuestionsRead = Parameters<AudiencePulsePort["listTopicQuestions"]>[0];
+type StoppedRunsRead = Parameters<AudiencePulsePort["listRoutineStoppedRuns"]>[0];
 
 class CapturingService implements AudiencePulsePort {
   reads = 0;
@@ -54,6 +56,26 @@ class CapturingService implements AudiencePulsePort {
   async listTopicQuestions(input: TopicQuestionsRead): Promise<AudiencePulseTopicQuestionsResult> {
     this.questionReads.push(input);
     return this.topicQuestions;
+  }
+
+  stoppedRunReads: StoppedRunsRead[] = [];
+  stoppedRuns: AudiencePulseRoutineStoppedRunsResult = {
+    kind: "completed",
+    page: {
+      runs: [{
+        conversationId: "44444444-4444-4444-8444-444444444444",
+        stepId: "ask_email",
+        outcome: "dropped",
+        endedAt: "2026-07-15T10:00:00.000Z",
+      }],
+      total: 1,
+      nextOffset: null,
+    },
+  };
+
+  async listRoutineStoppedRuns(input: StoppedRunsRead): Promise<AudiencePulseRoutineStoppedRunsResult> {
+    this.stoppedRunReads.push(input);
+    return this.stoppedRuns;
   }
 
   async dismissTopic(input: TopicAction): Promise<AudiencePulseTopicStateWrite> {
@@ -553,6 +575,88 @@ describe("Audience Pulse routes", () => {
       expect(response.status).toBe(401);
       expect(calls).toEqual({ bearer: 0, permission: 0, rate: 0, permissions: [] });
       expect(service.questionReads).toEqual([]);
+    });
+  });
+
+  describe("a routine's stopped runs", () => {
+    const REPORT_GENERATED_AT = "2026-07-31T00:00:05.000Z";
+    const stoppedRunsPath = (routineId: string, query = `?reportGeneratedAt=${REPORT_GENERATED_AT}`) =>
+      `/api/v1/quality/audience-pulse/routines/${routineId}/stopped-runs${query}`;
+    const read = (service: CapturingService, calls: { bearer: number; permission: number; rate: number; permissions: string[] }, path: string) =>
+      request(createApp(service, calls))
+        .get(path)
+        .set("Cookie", "radioso_session=valid-session")
+        .set("X-Workspace-Id", WORKSPACE_ID);
+    const newCalls = () => ({ bearer: 0, permission: 0, rate: 0, permissions: [] as string[] });
+
+    it("reads the first page under the report and history read permissions", async () => {
+      const calls = newCalls();
+      const service = new CapturingService();
+
+      const response = await read(service, calls, stoppedRunsPath("booking"));
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual(service.stoppedRuns.kind === "completed" ? service.stoppedRuns.page : null);
+      expect(calls.permissions).toEqual(["workspace.quality.read", "workspace.history.read"]);
+      expect(service.stoppedRunReads).toEqual([{
+        accountId: ACCOUNT_ID,
+        userId: USER_ID,
+        workspaceId: WORKSPACE_ID,
+        routineId: "booking",
+        reportGeneratedAt: REPORT_GENERATED_AT,
+        offset: 0,
+        limit: 25,
+      }]);
+    });
+
+    it("passes a step and the requested page through", async () => {
+      const service = new CapturingService();
+
+      const response = await read(service, newCalls(), stoppedRunsPath("booking", `?reportGeneratedAt=${REPORT_GENERATED_AT}&stepId=ask_email&offset=25&limit=50`));
+
+      expect(response.status).toBe(200);
+      expect(service.stoppedRunReads).toEqual([expect.objectContaining({ stepId: "ask_email", offset: 25, limit: 50 })]);
+    });
+
+    it.each([
+      ["a limit above the cap", `?reportGeneratedAt=${REPORT_GENERATED_AT}&limit=51`],
+      ["a negative offset", `?reportGeneratedAt=${REPORT_GENERATED_AT}&offset=-1`],
+      ["an empty step", `?reportGeneratedAt=${REPORT_GENERATED_AT}&stepId=`],
+      ["an unknown parameter", `?reportGeneratedAt=${REPORT_GENERATED_AT}&cursor=abc`],
+      ["no report to read from", "?offset=0"],
+    ])("answers %s with 400 before any service work", async (_label, query) => {
+      const service = new CapturingService();
+
+      const response = await read(service, newCalls(), stoppedRunsPath("booking", query));
+
+      expect(response.status).toBe(400);
+      expect(service.stoppedRunReads).toEqual([]);
+    });
+
+    it("answers a page rendered from a report saved over since with 409, and a routine the report does not list with 404", async () => {
+      const service = new CapturingService();
+      service.stoppedRuns = { kind: "report_changed" };
+      const changed = await read(service, newCalls(), stoppedRunsPath("booking"));
+      service.stoppedRuns = { kind: "routine_not_in_report" };
+      const unlisted = await read(service, newCalls(), stoppedRunsPath("booking"));
+
+      expect(changed.status).toBe(409);
+      expect(changed.body.error.code).toBe("AUDIENCE_PULSE_REPORT_CHANGED");
+      expect(unlisted.status).toBe(404);
+      expect(unlisted.body.error.code).toBe("AUDIENCE_PULSE_ROUTINE_NOT_IN_REPORT");
+    });
+
+    it("rejects bearer access before authorization or service work", async () => {
+      const calls = newCalls();
+      const service = new CapturingService();
+
+      const response = await request(createApp(service, calls))
+        .get(stoppedRunsPath("booking"))
+        .set("Authorization", "Bearer api-token");
+
+      expect(response.status).toBe(401);
+      expect(calls).toEqual({ bearer: 0, permission: 0, rate: 0, permissions: [] });
+      expect(service.stoppedRunReads).toEqual([]);
     });
   });
 });

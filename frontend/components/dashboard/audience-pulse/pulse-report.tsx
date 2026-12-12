@@ -15,6 +15,7 @@ import {
   ungroupedNote,
 } from '@/lib/audience-pulse-figures'
 import { contentQueue, type ContentQueueItem } from '@/lib/audience-pulse-queue'
+import { routinesTile } from '@/lib/audience-pulse-routines'
 import { useWorkspaceCanManage } from '@/lib/use-workspace-can-manage'
 
 import { ChannelsSection } from './channels-section'
@@ -22,6 +23,7 @@ import { ContentQueueSection } from './content-queue-section'
 import { DraftControl } from './draft-control'
 import { formatDay } from './pulse-dates'
 import { PulseTiles } from './pulse-tiles'
+import { RoutinesSection } from './routines-section'
 import { topicRowElementId, TopicsTable, type TopicsTableState } from './topics-table'
 import { useTopicDismissals } from './use-topic-dismissals'
 
@@ -54,15 +56,18 @@ function Footer({ caveats }: { caveats: readonly string[] }) {
   )
 }
 
-/** A saved report: summary, headline tiles, how questions were answered, topics, channels, and what to write. */
+/** A saved report: summary, headline tiles, how questions were answered, topics, routines, channels, and what to write. */
 export function PulseReport({
   report,
   onOpenConversation,
+  onOpenRun,
   onStartDraft,
   canStartDraft,
 }: {
   report: AudiencePulseHydratedReport
   onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
+  /** Opens the conversation a routine run stopped in. */
+  onOpenRun: (conversationId: string) => void
   onStartDraft: (seed: AudiencePulseDraftSeed) => void
   canStartDraft: boolean
 }) {
@@ -84,6 +89,7 @@ export function PulseReport({
   const queueByTopic = useMemo(() => new Map(queue.items.map((item) => [item.topicId, item])), [queue])
   const rows = useMemo(() => topicRows(report, new Set(queueByTopic.keys())), [report, queueByTopic])
   const tiles = useMemo(() => pulseTiles(report), [report])
+  const routineTile = useMemo(() => routinesTile(report.routines), [report])
   const channels = useMemo(() => channelRows(report), [report])
   const notice = coverageNotice(report)
 
@@ -126,7 +132,7 @@ export function PulseReport({
           ) : null}
         </div>
         {notice ? <CoverageNotice message={notice} /> : null}
-        {tiles ? <PulseTiles tiles={tiles} /> : null}
+        {tiles ? <PulseTiles tiles={tiles} routines={routineTile} /> : null}
       </div>
 
       <TopicsTable
@@ -148,6 +154,13 @@ export function PulseReport({
           ? 'Topics appear here once the questions in this period have been processed.'
           : 'No recurring topics in this period.'}
       />
+
+      {report.routines ? (
+        <RoutinesSection
+          section={report.routines}
+          drillDown={{ reportGeneratedAt: report.generatedAt, onOpenRun }}
+        />
+      ) : null}
 
       {channels ? <ChannelsSection rows={channels.rows} overallAnsweredPercent={channels.overallAnsweredPercent} /> : null}
 

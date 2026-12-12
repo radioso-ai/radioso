@@ -16,6 +16,12 @@ export const openOnQuestion = (question: AudiencePulseQuestionAnchor): PulseDraw
   anchorMessageId: question.messageId,
 })
 
+/** A routine run's conversation, whole and live: the run is not anchored on one of its messages. */
+export const openOnConversation = (conversationId: string): PulseDrawerConversation => ({
+  conversationId,
+  anchorMessageId: null,
+})
+
 /**
  * Follows the drawer's own selection: clearing it closes the drawer, and another conversation (one
  * of the visitor's previous ones) replaces the open one without the question's anchor.

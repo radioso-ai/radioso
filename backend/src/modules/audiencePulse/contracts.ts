@@ -7,6 +7,19 @@ import type {
   AudiencePulseWeeklyVolume,
 } from "./domain/report.js";
 import { AUDIENCE_PULSE_ANSWER_STATUSES, type AudiencePulseAnswerStatus } from "./domain/answerStatus.js";
+import {
+  AUDIENCE_PULSE_ROUTINE_LIMIT,
+  AUDIENCE_PULSE_ROUTINE_STEP_LIMIT,
+  audiencePulseRoutineCountsSchema,
+  audiencePulseRoutineSchema,
+  audiencePulseRoutineStepSchema,
+  audiencePulseRoutinesSectionSchema,
+} from "./domain/routines.js";
+import {
+  audiencePulseRoutineParamsSchema,
+  audiencePulseRoutineStoppedRunsQuerySchema,
+  type AudiencePulseRoutineStoppedRunsResult,
+} from "./contracts/routines.js";
 import { AUDIENCE_PULSE_EVIDENCE_EXCERPT_MAX_CHARACTERS } from "./contracts/history.js";
 import type {
   AudiencePulseEvidenceAnchor,
@@ -26,6 +39,18 @@ export {
 } from "./contracts/history.js";
 
 export { AUDIENCE_PULSE_ANSWER_STATUSES };
+
+export {
+  AUDIENCE_PULSE_ROUTINE_LIMIT,
+  AUDIENCE_PULSE_ROUTINE_STEP_LIMIT,
+  audiencePulseRoutineCountsSchema,
+  audiencePulseRoutineParamsSchema,
+  audiencePulseRoutineSchema,
+  audiencePulseRoutineStepSchema,
+  audiencePulseRoutineStoppedRunsQuerySchema,
+  audiencePulseRoutinesSectionSchema,
+  type AudiencePulseRoutineStoppedRunsResult,
+};
 
 export const AUDIENCE_PULSE_ANALYSIS_DAYS = 30;
 
@@ -77,9 +102,16 @@ export interface AudiencePulseInferenceFactory {
  * How far back a workspace's history reaches: it has nothing from before it was created, and with
  * conversation retention set, older conversations are being swept away.
  */
+export interface AudiencePulseHistoryHorizon {
+  workspaceCreatedAt: Date;
+  conversationRetentionDays: number | null;
+  /** When routine run history began to be kept; null when that is not known, so none of it is assumed whole. */
+  routineRunsRecordedFrom: Date | null;
+}
+
 export interface AudiencePulseHistoryHorizonSource {
   /** Null for a workspace that does not exist. */
-  read(workspaceId: string): Promise<{ workspaceCreatedAt: Date; conversationRetentionDays: number | null } | null>;
+  read(workspaceId: string): Promise<AudiencePulseHistoryHorizon | null>;
 }
 
 /** An operator's state on one topic, read beside the snapshot rather than stored in it. */
@@ -259,6 +291,8 @@ export const audiencePulseReportResponseSchema = z.object({
     notAssessedCount,
   })).optional(),
   previousGeneratedAt: dateTime.nullable().optional(),
+  // How routines did in the period (#2032); absent from a report saved before it, or when the runs could not be read.
+  routines: audiencePulseRoutinesSectionSchema.optional(),
 });
 
 export type AudiencePulseHydratedReport = z.infer<typeof audiencePulseReportResponseSchema>;
@@ -359,6 +393,11 @@ export type AudiencePulseTopicQuestionsResult =
   | { kind: "report_predates_question_lists" }
   | { kind: "completed"; page: AudiencePulseTopicQuestionPage };
 
+const audiencePulseRoutineStoppedRunsInputSchema = audiencePulseReadInputSchema
+  .extend(audiencePulseRoutineParamsSchema.shape)
+  .extend(audiencePulseRoutineStoppedRunsQuerySchema.shape)
+  .strict();
+
 const audiencePulseTopicDraftInputSchema = audiencePulseTopicInputSchema.extend(
   audiencePulseTopicDraftRequestSchema.shape,
 ).strict();
@@ -379,4 +418,8 @@ export interface AudiencePulsePort {
   listTopicQuestions(
     input: z.infer<typeof audiencePulseTopicQuestionsInputSchema>,
   ): Promise<AudiencePulseTopicQuestionsResult>;
+  /** A listed routine's dropped and stuck runs in the saved report's period, a page at a time. */
+  listRoutineStoppedRuns(
+    input: z.infer<typeof audiencePulseRoutineStoppedRunsInputSchema>,
+  ): Promise<AudiencePulseRoutineStoppedRunsResult>;
 }

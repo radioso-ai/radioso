@@ -4754,6 +4754,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/quality/audience-pulse/routines/{routineId}/stopped-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the runs of a saved report's routine that dropped or got stuck
+         * @description Pages through the routine's dropped and stuck runs started in the saved report's period, the latest to end first, each with the conversation it ran in and the step it stopped at. stepId keeps the runs that stopped at that step. reportGeneratedAt names the report the caller shows, by its generatedAt. Requires a browser dashboard session, workspace.quality.read and workspace.history.read; bearer/API authentication is intentionally not accepted.
+         */
+        get: operations["listAudiencePulseRoutineStoppedRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/quality/audience-pulse/topics/{topicId}/dismissal": {
         parameters: {
             query?: never;
@@ -11867,6 +11887,67 @@ export interface components {
                 questions: string[];
             };
         };
+        AudiencePulseRoutineCounts: {
+            started: number;
+            completed: number;
+            handedOff: number;
+            stuck: number;
+            declined: number;
+            dropped: number;
+            inProgress: number;
+            startedAfterNoAnswer: number;
+        };
+        /** @description A step of the routine's current version, or a former step runs still reached. Every run reached the step its version starts on, and a dropped or stuck run that never moved stopped there. Consent checks count under the step they guard; endings are not steps. */
+        AudiencePulseRoutineStep: {
+            stepId: string;
+            label: string;
+            inCurrentVersion: boolean;
+            reachedCount: number;
+            stoppedCount: number;
+        };
+        AudiencePulseRoutine: {
+            routineId: string;
+            name: string | null;
+            inCurrentVersion: boolean;
+            counts: components["schemas"]["AudiencePulseRoutineCounts"];
+            previous: components["schemas"]["AudiencePulseRoutineCounts"] | null;
+            mostStoppedStepId: string | null;
+            steps: components["schemas"]["AudiencePulseRoutineStep"][];
+        };
+        /** @description How routines did in the period: runs started on end-user channels and how they ended, the 20 busiest by runs started listed with their steps. Totals cover every routine that ran. A run counts as completed when it reached an ending its author wrote, hand-offs included; dropped when the visitor left before an ending; stuck when it could not go on. `startedAfterNoAnswer` counts runs started right after the agent found no answer in the workspace's content. */
+        AudiencePulseRoutinesSection: {
+            totals: components["schemas"]["AudiencePulseRoutineCounts"];
+            previousPeriod: {
+                period: {
+                    /** Format: date-time */
+                    start: string;
+                    /** Format: date-time */
+                    end: string;
+                };
+                totals: components["schemas"]["AudiencePulseRoutineCounts"];
+            } | null;
+            routines: components["schemas"]["AudiencePulseRoutine"][];
+            unlistedRoutineCount: number;
+        };
+        AudiencePulseRoutineStoppedRunPage: {
+            /** @description The routine's dropped and stuck runs started in the report's period, the latest to end first. */
+            runs: {
+                /** Format: uuid */
+                conversationId: string;
+                /** @description The step the run stopped at: the last it moved to, or the step its version starts on when it never moved. Null for a run that never moved when no version of the routine could be read. */
+                stepId: string | null;
+                /**
+                 * @description `dropped`: the visitor left before an ending. `stuck`: the run could not go on.
+                 * @enum {string}
+                 */
+                outcome: "dropped" | "stuck";
+                /** Format: date-time */
+                endedAt: string;
+            }[];
+            total: number;
+            /** @description The `offset` of the next page; null after the last run. */
+            nextOffset: number | null;
+        };
         AudiencePulseReport: {
             period: {
                 /** Format: date-time */
@@ -11899,6 +11980,7 @@ export interface components {
             channels?: components["schemas"]["AudiencePulseChannelVolume"][];
             /** @description generatedAt of the earlier report each topic's previousMemberCount and previousShare come from. */
             previousGeneratedAt?: string | null;
+            routines?: components["schemas"]["AudiencePulseRoutinesSection"] & unknown;
         };
         AudiencePulseReadResponse: {
             /** @enum {string} */
@@ -11934,7 +12016,7 @@ export interface components {
         AudiencePulseRefreshStatusResponse: {
             pending: boolean;
         };
-        /** @description A sanitised copy of one saved Audience Pulse report: counts, audited topic titles and at most one audited summary. It carries no visitor text, no evidence, no recommendations and no conversation identifiers. */
+        /** @description A sanitised copy of one saved Audience Pulse report: counts, audited topic titles, the workspace's own routine and step names, and at most one audited summary. It carries no visitor text, no evidence, no recommendations and no conversation identifiers. */
         AudiencePulseShareSnapshot: {
             /** @enum {number} */
             version: 1;
@@ -12059,6 +12141,7 @@ export interface components {
                 notAssessedCount?: number;
             }[];
             previousGeneratedAt?: string | null;
+            routines?: components["schemas"]["AudiencePulseRoutinesSection"];
         };
         AudiencePulseShareSummary: {
             /** Format: uuid */
@@ -34020,6 +34103,78 @@ export interface operations {
                 };
             };
             /** @description AUDIENCE_PULSE_REPORT_CHANGED: there is no saved report, or it is not the one reportGeneratedAt names. AUDIENCE_PULSE_REPORT_PREDATES_QUESTION_LISTS: the saved report shows the topic but keeps no list of its questions; a refresh writes one */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listAudiencePulseRoutineStoppedRuns: {
+        parameters: {
+            query: {
+                reportGeneratedAt: string;
+                stepId?: string;
+                offset?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                routineId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the routine's stopped runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudiencePulseRoutineStoppedRunPage"];
+                };
+            };
+            /** @description Malformed routine id, step or page */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Browser dashboard session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks workspace.quality.read or workspace.history.read */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description AUDIENCE_PULSE_ROUTINE_NOT_IN_REPORT: the saved report is the one named and does not list this routine */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description AUDIENCE_PULSE_REPORT_CHANGED: there is no saved report, or it is not the one reportGeneratedAt names */
             409: {
                 headers: {
                     [name: string]: unknown;

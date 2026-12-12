@@ -4,6 +4,9 @@ import type {
   AudiencePulseContentGap,
   AudiencePulseHydratedReport,
   AudiencePulseRecommendation,
+  AudiencePulseRoutineCounts,
+  AudiencePulseRoutinesSection,
+  AudiencePulseRoutineStoppedRun,
   AudiencePulseTheme,
   AudiencePulseThemeEvidence,
   AudiencePulseTopicQuestion,
@@ -144,7 +147,8 @@ const dailyVolumeFor = (questions: number, conversations: number, answered: numb
 };
 
 interface ReportSpec {
-  summary: string;
+  /** Absent for a report saved without a summary. */
+  summary?: string;
   topics: TopicSpec[];
   unclassified: { questions: number; answers: AudiencePulseAnswerSummary; noAnswer: number };
   conversations: number;
@@ -200,7 +204,7 @@ const reportFor = (spec: ReportSpec): AudiencePulseHydratedReport => {
     narrativeReuseMaxDrift: 0.2,
     coverage: { populationSize: questionCount, sampleSize: questionCount, sampled: false, facetReadyQuestionCount: questionCount },
     weeklyVolume: [],
-    summary: spec.summary,
+    ...(spec.summary === undefined ? {} : { summary: spec.summary }),
     dissolvedTopics: spec.dissolved.map((title, index) => ({ id: `dissolved-${index + 1}`, title })),
     themes,
     contentGaps,
@@ -453,3 +457,107 @@ export const topicQuestionList = (count: number, lastAskedAt = "2026-04-30T09:00
       contentGapEligible: LIST_STATUSES[index % LIST_STATUSES.length] === "unanswered",
     };
   });
+
+const routineCounts = (counts: Omit<AudiencePulseRoutineCounts, "started">): AudiencePulseRoutineCounts => ({
+  ...counts,
+  started: counts.completed + counts.stuck + counts.declined + counts.dropped + counts.inProgress,
+});
+
+/** How the studio's routines did over the busy report's period: three listed, two more that ran little. */
+export const routinesSection: AudiencePulseRoutinesSection = {
+  totals: routineCounts({ completed: 118, handedOff: 9, stuck: 4, declined: 3, dropped: 41, inProgress: 2, startedAfterNoAnswer: 22 }),
+  previousPeriod: {
+    period: previousPeriod,
+    totals: routineCounts({ completed: 96, handedOff: 7, stuck: 6, declined: 2, dropped: 48, inProgress: 0, startedAfterNoAnswer: 15 }),
+  },
+  routines: [
+    {
+      routineId: "class-booking",
+      name: "Class booking",
+      inCurrentVersion: true,
+      counts: routineCounts({ completed: 84, handedOff: 3, stuck: 3, declined: 2, dropped: 27, inProgress: 2, startedAfterNoAnswer: 14 }),
+      previous: routineCounts({ completed: 70, handedOff: 2, stuck: 5, declined: 1, dropped: 34, inProgress: 0, startedAfterNoAnswer: 9 }),
+      mostStoppedStepId: "ask_email",
+      steps: [
+        { stepId: "pick_class", label: "Pick a class", inCurrentVersion: true, reachedCount: 118, stoppedCount: 6 },
+        { stepId: "ask_name", label: "Ask for name", inCurrentVersion: true, reachedCount: 110, stoppedCount: 3 },
+        { stepId: "ask_email", label: "Ask for email", inCurrentVersion: true, reachedCount: 106, stoppedCount: 19 },
+        { stepId: "confirm", label: "Confirm the booking", inCurrentVersion: true, reachedCount: 86, stoppedCount: 0 },
+        { stepId: "ask_phone", label: "Ask for phone", inCurrentVersion: false, reachedCount: 9, stoppedCount: 2 },
+      ],
+    },
+    {
+      routineId: "retreat-enquiry",
+      name: "Retreat enquiry",
+      inCurrentVersion: true,
+      counts: routineCounts({ completed: 26, handedOff: 6, stuck: 1, declined: 1, dropped: 10, inProgress: 0, startedAfterNoAnswer: 8 }),
+      previous: routineCounts({ completed: 20, handedOff: 5, stuck: 1, declined: 1, dropped: 12, inProgress: 0, startedAfterNoAnswer: 6 }),
+      mostStoppedStepId: "ask_dates",
+      steps: [
+        { stepId: "ask_dates", label: "Ask for dates", inCurrentVersion: true, reachedCount: 38, stoppedCount: 8 },
+        { stepId: "ask_room", label: "Ask for a room type", inCurrentVersion: true, reachedCount: 29, stoppedCount: 3 },
+      ],
+    },
+    {
+      routineId: "membership-freeze",
+      name: "Membership freeze",
+      inCurrentVersion: true,
+      counts: routineCounts({ completed: 6, handedOff: 0, stuck: 0, declined: 0, dropped: 2, inProgress: 0, startedAfterNoAnswer: 0 }),
+      previous: routineCounts({ completed: 4, handedOff: 0, stuck: 0, declined: 0, dropped: 1, inProgress: 0, startedAfterNoAnswer: 0 }),
+      mostStoppedStepId: "ask_reason",
+      steps: [
+        { stepId: "ask_reason", label: "Ask why", inCurrentVersion: true, reachedCount: 8, stoppedCount: 2 },
+      ],
+    },
+  ],
+  unlistedRoutineCount: 2,
+};
+
+/** The busy report with how its routines did. */
+export const routinesReport: AudiencePulseHydratedReport = { ...busyReport, routines: routinesSection };
+
+/** Where Class booking's 30 dropped and stuck runs stopped, as its steps count them. */
+const CLASS_BOOKING_STOPS: ReadonlyArray<readonly [stepId: string, count: number]> = [
+  ["ask_email", 19],
+  ["pick_class", 6],
+  ["ask_name", 3],
+  ["ask_phone", 2],
+];
+
+/** The three runs that got stuck, by position in the list: each falls on the email step. The rest dropped. */
+const CLASS_BOOKING_STUCK_RUNS = new Set([3, 13, 23]);
+
+/**
+ * Class booking's dropped and stuck runs, the latest to end first, one a day back from the period's
+ * end: as many at each step as the routine's steps say stopped there, spread through the list.
+ */
+export const classBookingStoppedRuns = (): AudiencePulseRoutineStoppedRun[] =>
+  CLASS_BOOKING_STOPS
+    .flatMap(([stepId, count]) => Array.from({ length: count }, (_, nth) => ({ stepId, at: (nth + 0.5) / count })))
+    .sort((left, right) => left.at - right.at || left.stepId.localeCompare(right.stepId))
+    .map(({ stepId }, index) => ({
+      conversationId: `cccccccc-cccc-4ccc-8ccc-${String(index + 1).padStart(12, "0")}`,
+      stepId,
+      outcome: CLASS_BOOKING_STUCK_RUNS.has(index) ? "stuck" : "dropped",
+      endedAt: new Date(Date.parse(period.end) - (index + 1) * DAY_MS).toISOString(),
+    }));
+
+const noAnswers: AudiencePulseAnswerSummary = { answered: 0, partial: 0, unanswered: 0, unclear: 0, outOfScope: 0, notAssessed: 0 };
+
+/**
+ * A period whose visitors ran routines and asked nothing: the routines section beside empty question
+ * figures, and no summary, as a refresh saves it.
+ */
+export const routinesOnlyReport: AudiencePulseHydratedReport = (() => {
+  const report = reportFor({
+    topics: [],
+    unclassified: { questions: 0, answers: noAnswers, noAnswer: 0 },
+    conversations: 0,
+    previous: { questions: 0, conversations: 0, answered: 0, noAnswer: 0, notAssessed: 0 },
+    channels: [],
+    gaps: [],
+    recommendations: [],
+    dissolved: [],
+  });
+  return { ...report, previousPeriod: null, previousGeneratedAt: null, caveats: [], routines: routinesSection };
+})();

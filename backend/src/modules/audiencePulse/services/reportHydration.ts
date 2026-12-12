@@ -100,13 +100,14 @@ const themeAnswers = (theme: LegacyAudiencePulseStoredTheme): ThemeAnswers => {
 /** The whole-window counts, copied when the snapshot has them and left absent when it predates them. */
 const hydrateWholeWindowCounts = (report: AudiencePulseStoredReport): Pick<
   AudiencePulseHydratedReport,
-  "totals" | "dailyVolume" | "previousPeriod" | "channels" | "previousGeneratedAt"
+  "totals" | "dailyVolume" | "previousPeriod" | "channels" | "previousGeneratedAt" | "routines"
 > => ({
   ...(report.totals ? { totals: report.totals } : {}),
   ...(report.dailyVolume ? { dailyVolume: report.dailyVolume } : {}),
   ...(report.previousPeriod !== undefined ? { previousPeriod: report.previousPeriod } : {}),
   ...(report.channels ? { channels: report.channels } : {}),
   ...(report.previousGeneratedAt !== undefined ? { previousGeneratedAt: report.previousGeneratedAt } : {}),
+  ...(report.routines ? { routines: report.routines } : {}),
 });
 
 const hydrateContentGaps = (

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { createOpenApiDocument } from "../../../src/app/http/openapi/openApiDocument.js";
+import {
+  AUDIENCE_PULSE_ROUTINE_LIMIT,
+  AUDIENCE_PULSE_ROUTINE_STEP_LIMIT,
+} from "../../../src/modules/audiencePulse/domain/routines.js";
 
 describe("Audience Pulse OpenAPI contract", () => {
   it("publishes the session-only saved-read and explicit-refresh endpoints", () => {
@@ -101,6 +105,19 @@ describe("Audience Pulse OpenAPI contract", () => {
             { type: "null" },
           ]),
         },
+      },
+    });
+  });
+
+  it("publishes how many routines a report lists and how many steps each routine lists", () => {
+    const document = createOpenApiDocument();
+
+    expect(document.components?.schemas?.AudiencePulseRoutinesSection).toMatchObject({
+      properties: { routines: { type: "array", maxItems: AUDIENCE_PULSE_ROUTINE_LIMIT } },
+    });
+    expect(document.components?.schemas?.AudiencePulseRoutine).toMatchObject({
+      properties: {
+        steps: { type: "array", items: { $ref: "#/components/schemas/AudiencePulseRoutineStep" }, maxItems: AUDIENCE_PULSE_ROUTINE_STEP_LIMIT },
       },
     });
   });

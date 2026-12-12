@@ -47,10 +47,21 @@ import type {
   AudiencePulseTopicStateWrite,
 } from "../contracts.js";
 import { AUDIENCE_PULSE_ANALYSIS_DAYS } from "../contracts.js";
+import type {
+  AudiencePulseRoutineCatalog,
+  AudiencePulseRoutineRunSource,
+  AudiencePulseRoutineStoppedRunsResult,
+} from "../contracts/routines.js";
+import { summaryRoutines } from "../domain/routines.js";
 import type { CensusServiceFactory } from "../infra/censusServiceFactory.js";
 import type { CensusRunResult, CensusRunTopicResult } from "./censusService.js";
 import { createHydratedEvidence } from "./themeEvidence.js";
 import { listAudiencePulseTopicQuestions, type AudiencePulseTopicQuestionDependencies } from "./topicQuestions.js";
+import {
+  listAudiencePulseRoutineStoppedRuns,
+  readAudiencePulseRoutines,
+  type AudiencePulseRoutinesRead,
+} from "./routineRuns.js";
 import { hydrateReport } from "./reportHydration.js";
 import {
   previousThemeMemberCounts,
@@ -91,6 +102,9 @@ export interface AudiencePulseServiceDependencies {
   questionSource: AudiencePulseTopicQuestionDependencies["questionSource"];
   /** How far back the workspace's history is whole, which bounds the previous-period comparison. */
   historyHorizon: AudiencePulseHistoryHorizonSource;
+  /** Routine run history and the names of its routines and steps, for the routines section (#2032). */
+  routineRuns: AudiencePulseRoutineRunSource;
+  routineCatalog: AudiencePulseRoutineCatalog;
   logger?: SafeLogger;
   now?: () => Date;
   /**
@@ -111,6 +125,10 @@ const safeAudit = async (
 const ANALYSIS_WINDOW_MS = AUDIENCE_PULSE_ANALYSIS_DAYS * 24 * 60 * 60 * 1000;
 
 type AudiencePulseTopicActionInput = { accountId: string; userId: string; workspaceId: string; topicId: string };
+
+/** A report with its routines section and what their drill-down reads, when they could be read. */
+const withRoutines = <T extends AudiencePulseStoredReport>(report: T, routines: AudiencePulseRoutinesRead | null): T =>
+  routines ? { ...report, routines: routines.section, routineDrillDown: routines.drillDown } : report;
 
 const isAbortError = (error: unknown): boolean =>
   Boolean(error && typeof error === "object" && "name" in error && (error as { name?: unknown }).name === "AbortError");
@@ -345,6 +363,19 @@ export class AudiencePulseService implements AudiencePulsePort {
     return listAudiencePulseTopicQuestions(this.deps, input);
   }
 
+  async listRoutineStoppedRuns(input: {
+    accountId: string;
+    userId: string;
+    workspaceId: string;
+    routineId: string;
+    reportGeneratedAt: string;
+    stepId?: string;
+    offset: number;
+    limit: number;
+  }): Promise<AudiencePulseRoutineStoppedRunsResult> {
+    return listAudiencePulseRoutineStoppedRuns({ snapshotStore: this.deps.snapshotStore, routineRuns: this.deps.routineRuns }, input);
+  }
+
   async dismissTopic(input: AudiencePulseTopicActionInput): Promise<AudiencePulseTopicStateWrite> {
     const result = await this.deps.topicStateStore.dismiss({
       workspaceId: input.workspaceId,
@@ -431,6 +462,36 @@ export class AudiencePulseService implements AudiencePulsePort {
         analysisEnd,
       });
       if (history.coverage.populationSize === 0 || history.evidence.length === 0) {
+        // Visitors who ran routines and asked nothing still get a report of how the routines did:
+        // with no question to cluster or narrate it makes no summary call and reserves no quota.
+        const routines = await readAudiencePulseRoutines(
+          { ...this.deps, now: this.now },
+          { workspaceId: input.workspaceId, period: { start: analysisStart, end: analysisEnd } },
+        );
+        if (routines && routines.section.totals.started > 0) {
+          const generatedAt = this.now();
+          const report = withRoutines(buildAudiencePulseComputingReport({
+            period: { start: analysisStart, end: analysisEnd },
+            generatedAt,
+            isFirstCensus: false,
+            coverage: { ...history.coverage, facetReadyQuestionCount: 0 },
+            weeklyVolume: history.weeklyVolume,
+            population: [],
+          }), routines);
+          await this.deps.snapshotStore.replace({
+            workspaceId: input.workspaceId,
+            period: { start: analysisStart, end: analysisEnd },
+            generatedAt,
+            report,
+            promptEvidenceRefs: [],
+          });
+          await this.recordOutcome(input, "completed", startedAt, {
+            populationSize: 0,
+            topicCount: 0,
+            routineRunCount: routines.section.totals.started,
+          });
+          return { kind: "completed", report: hydrateReport(report, new Map(), new Map()) };
+        }
         await this.recordOutcome(input, "no_traffic", startedAt, {
           populationSize: history.coverage.populationSize,
         });
@@ -474,8 +535,9 @@ export class AudiencePulseService implements AudiencePulsePort {
       const census = this.deps.censusServiceFactory.create({ workspaceId: input.workspaceId });
       let censusResult: CensusRunResult;
       let previousPeriod: AudiencePulsePreviousPeriod | null;
+      let routines: AudiencePulseRoutinesRead | null;
       try {
-        [censusResult, previousPeriod] = await Promise.all([
+        [censusResult, previousPeriod, routines] = await Promise.all([
           census.run({
             workspaceId: input.workspaceId,
             windowStart: analysisStart,
@@ -491,6 +553,10 @@ export class AudiencePulseService implements AudiencePulsePort {
             now: analysisEnd,
             signal: input.signal,
           }),
+          readAudiencePulseRoutines(
+            { ...this.deps, now: this.now },
+            { workspaceId: input.workspaceId, period: { start: analysisStart, end: analysisEnd } },
+          ),
         ]);
       } catch (error) {
         if (errorStatusCode(error) !== undefined) throw error;
@@ -521,7 +587,7 @@ export class AudiencePulseService implements AudiencePulsePort {
         // rather than ask a model to narrate zero computed data, the same precedent
         // an empty population already sets for `no_traffic`.
         const generatedAt = this.now();
-        const report = {
+        const report = withRoutines({
           ...buildAudiencePulseComputingReport({
             period: { start: analysisStart, end: analysisEnd },
             generatedAt,
@@ -532,7 +598,7 @@ export class AudiencePulseService implements AudiencePulsePort {
             previousPeriod,
           }),
           censusRunId: censusResult.runId,
-        };
+        }, routines);
         await this.deps.snapshotStore.replace({
           workspaceId: input.workspaceId,
           period: { start: analysisStart, end: analysisEnd },
@@ -548,6 +614,7 @@ export class AudiencePulseService implements AudiencePulsePort {
           unclassifiedCount: report.unclassifiedQuestionCount,
           topicCount: 0,
           facetReadyQuestionCount: 0,
+          routineRunCount: routines?.section.totals.started ?? 0,
         });
         return { kind: "completed", report: hydrated };
       }
@@ -579,7 +646,7 @@ export class AudiencePulseService implements AudiencePulsePort {
         });
         censusReport = {
           ...computedCensusReport,
-          report: { ...computedCensusReport.report, censusRunId: censusResult.runId },
+          report: withRoutines({ ...computedCensusReport.report, censusRunId: censusResult.runId }, routines),
         };
       } catch (error) {
         if (!isAbortError(error) && !(error instanceof AudiencePulseReportValidationError)) throw error;
@@ -595,6 +662,7 @@ export class AudiencePulseService implements AudiencePulsePort {
         unclassifiedQuestionCount: censusReport.report.unclassifiedQuestionCount,
         contentGapThemeIds: censusReport.report.contentGaps.map((gap) => gap.themeId),
         recommendationEvidenceIdsByThemeId: censusReport.recommendationEvidenceIdsByThemeId,
+        routines: routines?.section ?? null,
       });
       narrativeReused = reusableSnapshot !== null;
 
@@ -635,6 +703,7 @@ export class AudiencePulseService implements AudiencePulsePort {
           weeklyVolume: history.weeklyVolume,
           topics: shown,
           additionalTopics,
+          routines: summaryRoutines(routines?.section),
         };
         const boundedSummaryInput = boundAudiencePulseSummaryInputForPrompt(summaryInput);
         const prompt = buildAudiencePulsePrompt(boundedSummaryInput);
@@ -758,6 +827,7 @@ export class AudiencePulseService implements AudiencePulsePort {
         unclassifiedCount: censusResult.unclassifiedCount,
         topicCount: censusTopics.length,
         narrativeReused,
+        routineRunCount: routines?.section.totals.started ?? 0,
       });
       return { kind: "completed", report: hydrated };
     } catch (error) {

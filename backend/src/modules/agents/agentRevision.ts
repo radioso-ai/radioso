@@ -138,6 +138,10 @@ export { visitorImagesSwitchChanged } from "./agentRevisionVisitorImages.js";
 export type AgentGreetingSnapshot = z.infer<typeof agentGreetingSnapshotSchema>;
 export const parseAgentRevisionSnapshot = (value: unknown): AgentRevisionSnapshot => agentRevisionSnapshotSchema.parse(value);
 export type ContextVariableEnablementSnapshot = AgentRevisionSnapshot["contextVariableEnablements"][number];
+/** One routine as a release froze it. */
+export type AgentRevisionRoutineSnapshot = AgentRevisionSnapshot["routines"][number];
+/** One of a release's `routines`, read without the rest of its snapshot and checked the same way. */
+export const parseAgentRevisionRoutineSnapshot = (value: unknown): AgentRevisionRoutineSnapshot => routineSnapshotSchema.parse(value);
 /** A release's `contextVariableEnablements`, read without the rest of its snapshot and checked the same way. */
 export const parseContextVariableEnablementSnapshots = (value: unknown): ContextVariableEnablementSnapshot[] =>
   agentRevisionSnapshotSchema.shape.contextVariableEnablements.parse(value);

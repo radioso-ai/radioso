@@ -1,5 +1,5 @@
 import type { Routine, RoutineGuard, RoutineOperatorNoticeTemplate, RoutineSlotSchema, RoutineStep, RoutineTransition } from "@radioso/conversation-contract";
-import { collectContextVariableRefs, endingNotifiesOperators } from "@radioso/routine-definition";
+import { collectContextVariableRefs, endingNotifiesOperators, routineEntryStepId } from "@radioso/routine-definition";
 
 import { consentWordingMetadata } from "./consent/consentWording.js";
 import { withConsentGates } from "./consentGates.js";
@@ -255,8 +255,10 @@ export const compileRoutineDefinition = (definition: RoutineDefinition): Routine
       };
     });
   // A consent is asked immediately before each step that collects a slot it covers (#1544).
+  const rootStepId = routineEntryStepId(definition.steps);
+  if (rootStepId === null) throw new Error("routine_definition_invalid:steps: a routine needs a step");
   const graph = withConsentGates(
-    { rootStepId: sortedSteps[0].stableStepId, steps, transitions },
+    { rootStepId, steps, transitions },
     definition.consents ?? [],
     slotsCollectedByStep,
   );

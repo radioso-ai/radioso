@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 
 import { AudiencePulseSnapshotRepository } from "../../../src/db/repositories/audiencePulseSnapshotRepository.js";
 import { AudiencePulseTopicStateRepository } from "../../../src/db/repositories/audiencePulseTopicStateRepository.js";
+import { RoutineRunReportRepository } from "../../../src/db/repositories/routineRunRepository.js";
 import { AudiencePulseHistoryHorizonRepository } from "../../../src/db/repositories/audiencePulseHistoryHorizonRepository.js";
 import { MessageFacetRepository } from "../../../src/db/repositories/messageFacetRepository.js";
 import { TopicRepository } from "../../../src/db/repositories/topicRepository.js";
@@ -63,7 +64,7 @@ describeIntegration("AudiencePulseService.refresh() (Postgres, real census)", ()
     caveats: [],
   });
 
-  const buildService = (): AudiencePulseService => {
+  const buildService = (overrides: Partial<AudiencePulseServiceDependencies> = {}): AudiencePulseService => {
     const deps: AudiencePulseServiceDependencies = {
       historySource,
       snapshotStore,
@@ -93,7 +94,10 @@ describeIntegration("AudiencePulseService.refresh() (Postgres, real census)", ()
       historyHorizon: new AudiencePulseHistoryHorizonRepository(database.kysely),
       topicMembers: { async listTopicMembers() { throw new Error("refresh does not list a topic's questions"); } },
       questionSource: { async readQuestions() { throw new Error("refresh does not list a topic's questions"); } },
+      routineRuns: new RoutineRunReportRepository(database.kysely),
+      routineCatalog: { async describe() { return new Map(); } },
       now: () => REFRESH_NOW,
+      ...overrides,
     };
     return new AudiencePulseService(deps);
   };
@@ -218,5 +222,43 @@ describeIntegration("AudiencePulseService.refresh() (Postgres, real census)", ()
     expect(runRow).toHaveLength(1);
     expect(runRow[0].question_count).toBe(populationSize);
     expect(runRow[0].unclassified_count).toBe(result.report.unclassifiedQuestionCount);
+  });
+
+  it("saves how routines did for a workspace whose visitors ran routines and asked nothing", async () => {
+    const conversationId = await createConversation();
+    for (const [outcome, day] of [["complete", "05"], ["complete", "12"], ["abandoned", "20"]] as const) {
+      await database.query(
+        `INSERT INTO routine_runs (execution_id, workspace_id, conversation_id, routine_id, start_source, path, last_step_id,
+                                   outcome, started_at, ended_at)
+         VALUES ($1, $2, $3, 'booking', 'visitor_request', '{}'::text[], NULL, $4, $5, $5)`,
+        [randomUUID(), workspaceId, conversationId, outcome, `2026-07-${day}T10:00:00.000Z`],
+      );
+    }
+    const used = { inference: 0, reserved: 0 };
+    const service = buildService({
+      inferenceFactory: { async create() { used.inference += 1; throw new Error("a routines-only report has no summary call"); } },
+      usageLimitPolicy: {
+        async reserveAnswer() { used.reserved += 1; throw new Error("a routines-only report reserves no quota"); },
+        async reserveDocument() { throw new Error("not used"); },
+        async reserveIndexedStorage() { throw new Error("not used"); },
+        async reserveMonthlyIndexedContent() { throw new Error("not used"); },
+        async recordVoiceTime() { throw new Error("not used"); },
+      },
+    });
+
+    const result = await service.refresh({ accountId, userId: randomUUID(), workspaceId });
+
+    if (result.kind !== "completed") throw new Error(`expected a completed refresh, got ${result.kind}`);
+    expect(result.report).toMatchObject({
+      coverage: { populationSize: 0 },
+      themes: [],
+      routines: { totals: { started: 3, completed: 2, dropped: 1 }, routines: [{ routineId: "booking" }] },
+    });
+    expect(result.report.summary).toBeUndefined();
+    expect(used).toEqual({ inference: 0, reserved: 0 });
+    const read = await service.read({ accountId, userId: randomUUID(), workspaceId });
+    if (read.kind !== "completed") throw new Error(`expected a completed saved read, got ${read.kind}`);
+    expect(read.report.routines?.totals.started).toBe(3);
+    expect(await database.query("SELECT 1 FROM topic_census_runs WHERE workspace_id = $1", [workspaceId])).toHaveLength(0);
   });
 });

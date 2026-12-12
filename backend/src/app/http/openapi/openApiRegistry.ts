@@ -290,6 +290,10 @@ export interface OpenApiSchemaCatalog {
   AudiencePulseTopicQuestionPageSchema: z.ZodTypeAny;
   audiencePulseTopicQuestionsParamsSchema: RouteParameterSchema;
   audiencePulseTopicQuestionsQuerySchema: RouteParameterSchema;
+  AudiencePulseRoutineStoppedRunPageSchema: z.ZodTypeAny;
+  AudiencePulseRoutinesSectionSchema: z.ZodTypeAny;
+  audiencePulseRoutineParamsSchema: RouteParameterSchema;
+  audiencePulseRoutineStoppedRunsQuerySchema: RouteParameterSchema;
   UsageTrendBucketSchema: z.ZodTypeAny;
   UsageTrendGranularitySchema: z.ZodTypeAny;
   UsageTrendsQuerySchema: RouteParameterSchema;

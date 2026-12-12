@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   followDrawerSelection,
+  openOnConversation,
   openOnQuestion,
 } from '@/components/dashboard/audience-pulse/drawer-selection'
 
@@ -10,6 +11,10 @@ const question = { conversationId: 'conversation-a', messageId: 'question-a' }
 describe('Audience Pulse drawer selection', () => {
   it('opens a report question anchored on that question', () => {
     expect(openOnQuestion(question)).toEqual({ conversationId: 'conversation-a', anchorMessageId: 'question-a' })
+  })
+
+  it('opens a routine run on its whole, live conversation, anchored on no question', () => {
+    expect(openOnConversation('conversation-r')).toEqual({ conversationId: 'conversation-r', anchorMessageId: null })
   })
 
   it('closes when the drawer clears its selection', () => {

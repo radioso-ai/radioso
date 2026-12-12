@@ -34,6 +34,7 @@ export {
   readProseCompletionExport,
   readProseTerminals,
   ROUTINE_SLOT_TYPES,
+  routineStepTitle,
   routineToChipDoc,
   slugifyVariableKey,
 } from "./document.js";

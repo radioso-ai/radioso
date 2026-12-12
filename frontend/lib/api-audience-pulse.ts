@@ -86,6 +86,17 @@ export const AUDIENCE_PULSE_REPORT_CHANGED = 'AUDIENCE_PULSE_REPORT_CHANGED'
 /** The saved report has no such topic: the page's report and the saved one no longer agree. */
 export const AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT = 'AUDIENCE_PULSE_TOPIC_NOT_IN_REPORT'
 
+/** How routines did in the period: the 20 busiest by runs started, with totals over every routine that ran. */
+export type AudiencePulseRoutinesSection = ApiSchemas['AudiencePulseRoutinesSection']
+export type AudiencePulseRoutine = ApiSchemas['AudiencePulseRoutine']
+export type AudiencePulseRoutineCounts = ApiSchemas['AudiencePulseRoutineCounts']
+/** A page of a routine's dropped and stuck runs, the latest to end first. */
+export type AudiencePulseRoutineStoppedRunPage = ApiSchemas['AudiencePulseRoutineStoppedRunPage']
+export type AudiencePulseRoutineStoppedRun = AudiencePulseRoutineStoppedRunPage['runs'][number]
+
+/** The saved report lists no such routine: the page's report and the saved one no longer agree. */
+export const AUDIENCE_PULSE_ROUTINE_NOT_IN_REPORT = 'AUDIENCE_PULSE_ROUTINE_NOT_IN_REPORT'
+
 export interface AudiencePulseTheme {
   id: string
   title: string
@@ -158,6 +169,8 @@ export interface AudiencePulseHydratedReport {
   channels?: ApiSchemas['AudiencePulseChannelVolume'][]
   /** `generatedAt` of the earlier report each topic's previous count comes from. */
   previousGeneratedAt?: string | null
+  /** Absent from a report saved before routines were reported, or when their runs could not be read. */
+  routines?: AudiencePulseRoutinesSection
 }
 
 type AudiencePulseMessageSource =
@@ -339,6 +352,25 @@ export const audiencePulseApi = {
     if (input.limit !== undefined) query.set('limit', String(input.limit))
     return request<AudiencePulseTopicQuestionPage>(
       `${BASE_PATH}/topics/${encodeURIComponent(input.topicId)}/questions?${query.toString()}`,
+      { method: 'GET', signal: input.signal },
+      { withSession: true },
+    )
+  },
+
+  /** A page of a routine's dropped and stuck runs, read from the shown report's period. */
+  async listRoutineStoppedRuns(input: {
+    routineId: string
+    reportGeneratedAt: string
+    stepId?: string
+    offset: number
+    limit?: number
+    signal?: AbortSignal
+  }): Promise<AudiencePulseRoutineStoppedRunPage> {
+    const query = new URLSearchParams({ reportGeneratedAt: input.reportGeneratedAt, offset: String(input.offset) })
+    if (input.stepId !== undefined) query.set('stepId', input.stepId)
+    if (input.limit !== undefined) query.set('limit', String(input.limit))
+    return request<AudiencePulseRoutineStoppedRunPage>(
+      `${BASE_PATH}/routines/${encodeURIComponent(input.routineId)}/stopped-runs?${query.toString()}`,
       { method: 'GET', signal: input.signal },
       { withSession: true },
     )

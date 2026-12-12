@@ -605,6 +605,21 @@ export const collectContextVariableRefs = (instruction: string): string[] => {
   return [...names];
 };
 
+/**
+ * The step a run of the routine starts on: the lowest ordinal, the first listed on a tie. The
+ * compiler roots the routine's graph here, and a run's path records only the steps it moved to
+ * after it, so a run that never moved is still on this one.
+ */
+export const routineEntryStepId = (
+  steps: ReadonlyArray<{ readonly stableStepId: string; readonly ordinal: number }>,
+): string | null => {
+  let entry: { readonly stableStepId: string; readonly ordinal: number } | null = null;
+  for (const step of steps) {
+    if (entry === null || step.ordinal < entry.ordinal) entry = step;
+  }
+  return entry?.stableStepId ?? null;
+};
+
 /** The minimum a step must expose for slot-collection ownership to be decided. */
 export interface SlotCollectionStep {
   stableStepId: string;

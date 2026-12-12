@@ -13,8 +13,10 @@ import {
 import type { OpenApiSchemaCatalog } from "../openApiRegistry.js";
 
 export const registerAudiencePulseShareSchemas = (registry: OpenAPIRegistry, schemas: OpenApiSchemaCatalog) => {
-  const AudiencePulseShareSnapshotSchema = registry.register("AudiencePulseShareSnapshot", audiencePulseShareSnapshotSchema.openapi({
-    description: "A sanitised copy of one saved Audience Pulse report: counts, audited topic titles and at most one audited summary. It carries no visitor text, no evidence, no recommendations and no conversation identifiers.",
+  const AudiencePulseShareSnapshotSchema = registry.register("AudiencePulseShareSnapshot", audiencePulseShareSnapshotSchema.extend({
+    routines: schemas.AudiencePulseRoutinesSectionSchema.optional(),
+  }).openapi({
+    description: "A sanitised copy of one saved Audience Pulse report: counts, audited topic titles, the workspace's own routine and step names, and at most one audited summary. It carries no visitor text, no evidence, no recommendations and no conversation identifiers.",
   }));
   const AudiencePulseShareSummarySchema = registry.register("AudiencePulseShareSummary", audiencePulseShareSummarySchema);
   const AudiencePulseShareCreateRequestSchema = registry.register(

@@ -17,6 +17,25 @@ const MESSAGE_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const answers = { answered: 3, partial: 1, unanswered: 1, unclear: 0, outOfScope: 0, notAssessed: 0 };
 const grounding = { grounded: 3, degraded: 0, noSupport: 1, unknown: 1, contentGapEligible: 1 };
 
+const routineCounts = (started: number) => ({
+  started, completed: started - 2, handedOff: 1, stuck: 1, declined: 0, dropped: 1, inProgress: 0, startedAfterNoAnswer: 2,
+});
+
+const routinesSection = () => ({
+  totals: routineCounts(12),
+  previousPeriod: { period: { start: "2026-10-02T00:00:00.000Z", end: "2026-11-01T00:00:00.000Z" }, totals: routineCounts(8) },
+  routines: [{
+    routineId: "booking",
+    name: "Table booking",
+    inCurrentVersion: true,
+    counts: routineCounts(12),
+    previous: routineCounts(8),
+    mostStoppedStepId: "ask_email",
+    steps: [{ stepId: "ask_email", label: "Ask for email", inCurrentVersion: true, reachedCount: 11, stoppedCount: 2 }],
+  }],
+  unlistedRoutineCount: 0,
+});
+
 const sourceReport = () => ({
   period: { start: "2026-11-01T00:00:00.000Z", end: "2026-12-01T00:00:00.000Z" },
   generatedAt: "2026-12-01T08:00:00.000Z",
@@ -81,6 +100,7 @@ const sourceReport = () => ({
   },
   channels: [{ channel: "web", questionCount: 50, answeredCount: 40, contentGapEligibleCount: 6, notAssessedCount: 2 }],
   previousGeneratedAt: "2026-11-01T08:00:00.000Z",
+  routines: routinesSection(),
 });
 
 const BRAND = { name: "Acme Helper", hasLogo: true };
@@ -104,7 +124,7 @@ describe("share snapshot projection", () => {
 
     expect(Object.keys(snapshot).sort()).toEqual([
       "brand", "channels", "contentGaps", "coverage", "dailyVolume", "generatedAt",
-      "isFirstCensus", "period", "previousGeneratedAt", "previousPeriod", "summary", "themes", "totals",
+      "isFirstCensus", "period", "previousGeneratedAt", "previousPeriod", "routines", "summary", "themes", "totals",
       "unclassifiedQuestionCount", "version", "weeklyVolume",
     ]);
     expect(Object.keys(snapshot.themes[0]).sort()).toEqual([
@@ -133,10 +153,13 @@ describe("share snapshot projection", () => {
   });
 
   it("omits optional whole-window fields that the report lacks", () => {
-    const { totals: _totals, dailyVolume: _daily, channels: _channels, previousPeriod: _previous, previousGeneratedAt: _at, ...older } = sourceReport();
+    const {
+      totals: _totals, dailyVolume: _daily, channels: _channels, previousPeriod: _previous, previousGeneratedAt: _at, routines: _routines,
+      ...older
+    } = sourceReport();
     const snapshot = projectShareSnapshot({ report: older, brand: null, summaryCleared: false });
 
-    for (const key of ["totals", "dailyVolume", "channels", "previousPeriod", "previousGeneratedAt"]) {
+    for (const key of ["totals", "dailyVolume", "channels", "previousPeriod", "previousGeneratedAt", "routines"]) {
       expect(snapshot).not.toHaveProperty(key);
     }
   });
@@ -165,6 +188,22 @@ describe("share snapshot projection", () => {
     expect(snapshot.previousPeriod).not.toHaveProperty("notAssessedCount");
     expect(snapshot.channels?.[0]).not.toHaveProperty("notAssessedCount");
     expect(audiencePulseShareSnapshotSchema.safeParse(JSON.parse(JSON.stringify(snapshot))).success).toBe(true);
+  });
+
+  it("shares how routines did: counts, routine names and step labels, and nothing a run said", () => {
+    const report = sourceReport();
+    const routine = report.routines.routines[0];
+    const withRunDetail = {
+      ...report,
+      routines: {
+        ...report.routines,
+        routines: [{ ...routine, steps: [{ ...routine.steps[0], slotValue: "visitor@example.com" }] }],
+      },
+    };
+    const snapshot = projectShareSnapshot({ report: withRunDetail, brand: null, summaryCleared: false });
+
+    expect(snapshot.routines).toEqual(routinesSection());
+    expect(JSON.stringify(snapshot)).not.toContain("visitor@example.com");
   });
 
   it("carries a null previous period through", () => {

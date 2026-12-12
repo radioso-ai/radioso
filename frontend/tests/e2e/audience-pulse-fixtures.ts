@@ -147,7 +147,8 @@ const dailyVolumeFor = (questions: number, conversations: number, answered: numb
 };
 
 interface ReportSpec {
-  summary: string;
+  /** Absent for a report saved without a summary. */
+  summary?: string;
   topics: TopicSpec[];
   unclassified: { questions: number; answers: AudiencePulseAnswerSummary; noAnswer: number };
   conversations: number;
@@ -203,7 +204,7 @@ const reportFor = (spec: ReportSpec): AudiencePulseHydratedReport => {
     narrativeReuseMaxDrift: 0.2,
     coverage: { populationSize: questionCount, sampleSize: questionCount, sampled: false, facetReadyQuestionCount: questionCount },
     weeklyVolume: [],
-    summary: spec.summary,
+    ...(spec.summary === undefined ? {} : { summary: spec.summary }),
     dissolvedTopics: spec.dissolved.map((title, index) => ({ id: `dissolved-${index + 1}`, title })),
     themes,
     contentGaps,
@@ -548,8 +549,7 @@ const noAnswers: AudiencePulseAnswerSummary = { answered: 0, partial: 0, unanswe
  * figures, and no summary, as a refresh saves it.
  */
 export const routinesOnlyReport: AudiencePulseHydratedReport = (() => {
-  const { summary: _summary, ...report } = reportFor({
-    summary: "",
+  const report = reportFor({
     topics: [],
     unclassified: { questions: 0, answers: noAnswers, noAnswer: 0 },
     conversations: 0,

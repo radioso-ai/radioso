@@ -360,10 +360,10 @@ describeIntegration("Audience Pulse routine run reads (Postgres, #2032)", () => 
         path: ["ask_email"],
         startedAt: "2026-11-15T00:00:00.000Z",
       });
-      const databaseNow = async () => (await sql<{ now: Date }>`SELECT clock_timestamp() AS now`.execute(database.kysely)).rows[0]!.now;
+      const databaseNow = async () => (await sql<{ now: Date }>`SELECT clock_timestamp() AS now`.execute(database.kysely)).rows[0].now;
       const countsReadAt = await databaseNow();
 
-      await expect(new RoutineRunRepository(database.kysely).abandonOpen({ conversationId: conversationIds.late! })).resolves.toBe(1);
+      await expect(new RoutineRunRepository(database.kysely).abandonOpen({ conversationId: conversationIds.late })).resolves.toBe(1);
       const list = (asOf: Date) => runs.listStoppedRuns({
         workspaceId: otherWorkspaceId,
         analysisStart: PERIOD_START,

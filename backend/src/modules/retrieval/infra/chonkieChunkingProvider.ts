@@ -5,6 +5,8 @@ import type {
   TextChunkingProviderRequest,
 } from "../domain/chunking/chunkingProvider.js";
 
+import { realignChunks, toChunkerSafeText } from "./chunkerSafeText.js";
+
 const PROVIDER_NAME = "chonkiejs";
 const SOURCE_CODE_EXTENSIONS = new Set([
   "bash",
@@ -63,6 +65,9 @@ type ChunkLike = {
 type ChunkerInstance = {
   chunk(text: string): Promise<ChunkLike[]> | ChunkLike[];
 };
+
+type SentenceLike = ChunkLike & { tokenCount?: number };
+type SentencePreparer = { prepareSentences?: (text: string) => Promise<SentenceLike[]> };
 
 type RecursiveChunkerInstance = ChunkerInstance;
 type SemanticChunkerInstance = ChunkerInstance;
@@ -148,8 +153,9 @@ export class ChonkieChunkingProvider implements TextChunkingProviderPort {
     }
 
     const chunker = await this.getChunker(request);
-    const chunks = await Promise.resolve(chunker.chunk(content));
-    return offsetChunks(chunks, offset);
+    const safe = toChunkerSafeText(content);
+    const chunks = await Promise.resolve(chunker.chunk(safe));
+    return sourceChunks(content, offset, realignChunks(content, safe, chunks));
   }
 
   private async chunkSemanticBaseText(
@@ -158,8 +164,11 @@ export class ChonkieChunkingProvider implements TextChunkingProviderPort {
     offset: number,
   ): Promise<TextChunkingProviderChunk[]> {
     const chunker = await this.getSemanticChunker(request);
-    const chunks = await Promise.resolve(chunker.chunk(content));
-    const providerChunks = offsetChunks(chunks, offset);
+    // Sentences are split on a same-length stand-in so their offsets are right, then given their
+    // real text, which is what gets embedded.
+    const restored = restoreSentenceText(chunker, content);
+    const chunks = await Promise.resolve(chunker.chunk(restored ? toChunkerSafeText(content) : content));
+    const providerChunks = sourceChunks(content, offset, realignChunks(content, content, chunks));
 
     if (providerChunks.length !== 1) {
       return providerChunks;
@@ -301,6 +310,34 @@ export class ChonkieChunkingProvider implements TextChunkingProviderPort {
     return created;
   }
 }
+
+const sourceChunks = (
+  content: string,
+  offset: number,
+  ranges: Array<{ start: number; end: number }>,
+): TextChunkingProviderChunk[] =>
+  ranges.map((range) => ({
+    content: content.slice(range.start, range.end),
+    startOffset: offset + range.start,
+    endOffset: offset + range.end,
+  }));
+
+/**
+ * Makes the semantic chunker's sentences carry the source text between their offsets. It is asked
+ * to split a same-length stand-in, so the text it would slice is the stand-in; embeddings need the
+ * real words. Returns false when the chunker has no such hook, in which case it is used unchanged.
+ */
+const restoreSentenceText = (chunker: SemanticChunkerInstance, source: string): boolean => {
+  const target = chunker as SemanticChunkerInstance & SentencePreparer;
+  const prepare = target.prepareSentences?.bind(chunker);
+  if (!prepare) return false;
+  target.prepareSentences = async (text: string) =>
+    (await prepare(text)).map((sentence) => ({
+      ...sentence,
+      text: source.slice(sentence.startIndex, sentence.endIndex),
+    }));
+  return true;
+};
 
 const offsetChunks = (chunks: ChunkLike[], offset: number): TextChunkingProviderChunk[] =>
   chunks.map((chunk) => ({

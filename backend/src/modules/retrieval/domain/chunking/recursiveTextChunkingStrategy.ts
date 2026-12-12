@@ -5,7 +5,7 @@ import {
   normalizeMarkdown,
 } from "./chunkingStrategy.js";
 import type { TextChunkingProviderPort } from "./chunkingProvider.js";
-import { keepLinksWhole } from "./linkBoundaries.js";
+import { settleChunkBoundaries } from "./settleChunkBoundaries.js";
 import { normalizeProviderChunks } from "./providerChunkAdapter.js";
 
 export class RecursiveTextChunkingStrategy implements ChunkingStrategy {
@@ -28,7 +28,7 @@ export class RecursiveTextChunkingStrategy implements ChunkingStrategy {
       minCharactersPerChunk: request.config.structuredMinChunkSize,
     });
 
-    return keepLinksWhole(
+    return settleChunkBoundaries(
       normalized,
       normalizeProviderChunks(normalized, chunks),
       request.config.fixedWindowChunkSize,

@@ -171,6 +171,9 @@ export function RoutineDetail({
           selectedStepId={selectedStepId}
           onSelectStep={listsRuns ? (stepId) => setSelectedStepId((current) => (current === stepId ? null : stepId)) : undefined}
         />
+        {row.stoppedAtUnlistedSteps > 0 ? (
+          <p className="text-xs text-muted-foreground">{formatCount(row.stoppedAtUnlistedSteps)} stopped at steps not listed</p>
+        ) : null}
       </div>
       {listsRuns ? (
         <div className="space-y-2">

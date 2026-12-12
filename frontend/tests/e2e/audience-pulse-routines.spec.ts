@@ -140,6 +140,9 @@ test.describe("Audience Pulse routines", () => {
     await expect(steps).toHaveCount(5);
     await expect(steps.nth(2)).toContainText(/Ask for email.*106 reached \(90%\).*19 stopped here/);
     await expect(steps.nth(4)).toContainText("Ask for phone · no longer in the routine");
+    // Its steps account for every dropped and stuck run, the 30 its list holds.
+    await expect(detail).not.toContainText("steps not listed");
+    await expect(detail).toContainText("Dropped or stuck · 30");
 
     const runs = detail.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^(Dropped|Stuck)( at |\b)/ }) });
     await expect(runs).toHaveCount(25);

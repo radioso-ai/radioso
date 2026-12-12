@@ -97,6 +97,8 @@ export interface RoutineRow {
   handedOff: number
   /** Dropped and stuck runs, the ones the drill-down lists. */
   stoppedCount: number
+  /** Of those, the ones that stopped at a step `steps` does not list. */
+  stoppedAtUnlistedSteps: number
   noAnswerStarts: number
   /** The label of the step most dropped or stuck runs stopped at; null when none stopped. */
   mostStoppedStep: string | null
@@ -116,6 +118,10 @@ const routineRow = (routine: AudiencePulseRoutine): RoutineRow => {
     outcomes: OUTCOMES.map(({ key, label }) => ({ key, label, count: counts[key] })).filter((part) => part.count > 0),
     handedOff: counts.handedOff,
     stoppedCount: counts.dropped + counts.stuck,
+    stoppedAtUnlistedSteps: Math.max(
+      0,
+      counts.dropped + counts.stuck - routine.steps.reduce((sum, step) => sum + step.stoppedCount, 0),
+    ),
     noAnswerStarts: counts.startedAfterNoAnswer,
     mostStoppedStep: routine.steps.find((step) => step.stepId === routine.mostStoppedStepId)?.label ?? null,
     steps: routine.steps.map((step) => ({

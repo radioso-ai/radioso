@@ -117,6 +117,14 @@ describe('routineRows', () => {
     ])
   })
 
+  it('counts the dropped and stuck runs that stopped at a step the routine does not list', () => {
+    const [all] = routineRows(section())
+    const [cut] = routineRows(section({ routines: [routine({ steps: routine().steps.slice(0, 2) })] }))
+
+    expect(all.stoppedAtUnlistedSteps).toBe(0)
+    expect(cut).toMatchObject({ stoppedCount: 11, stoppedAtUnlistedSteps: 1 })
+  })
+
   it('leaves out outcomes no run had, and the change and rate below the floor', () => {
     const [row] = routineRows(section({
       routines: [routine({ counts: counts({ started: 6, completed: 6 }), previous: counts({ started: 30, completed: 15 }), mostStoppedStepId: null })],

@@ -1,7 +1,7 @@
 ---
 title: "Author a routine"
 description: "Build a multi-step flow your agent runs across turns in the dashboard routine editor, then test it and ship it with the agent."
-last_updated: 2026-12-09
+last_updated: 2026-12-12
 ---
 
 # Author a routine
@@ -861,6 +861,43 @@ the turn, so a skill the first attempt already fired fires again. **Run
 evals** always replays with skills off, and you can only capture an eval case
 from a test that kept skills off.
 
+## See how a routine does
+
+Once a routine is live, **Audience Pulse** shows how its runs went over the
+report's 30 days, so you can see where visitors give up and fix that step.
+
+The **Routines completed** tile, under **Questions answered**, gives the share of
+runs that reached an ending you wrote, hand-offs included: for example "70%, 118
+of 168 started". Once at least 20 runs started in both periods, it shows the
+change against the 30 days before. Below the topics, **Routines** lists your 20
+busiest routines by runs started, each with how many started, how many
+completed, the change, and the step most runs stop at. When more routines ran,
+the heading says how many; the totals count every routine.
+
+Choose a routine to open it. You see:
+
+- how its runs ended: **Completed** (with how many handed off), **Dropped** (the
+  visitor left or moved on before an ending), **Stuck** (the run could not go on),
+  **Declined consent**, and **In progress**;
+- how often the agent started it right after it found no answer in your content;
+- each step in the order you wrote it, with how many runs reached it and how many
+  stopped there. A consent check counts under the step it guards, and a step the
+  published version no longer has, which earlier runs still walked, is marked
+  "no longer in the routine";
+- the runs that dropped or got stuck, the latest first. Choose a step's
+  **stopped here** count to list only the runs that stopped at that step, and
+  choose a run to read its conversation.
+
+If **Damaged delivery intake** shows most runs stopping at the step that asks
+for the order number, that step is the one to rewrite: a clearer question, or a
+hint about where the order number is printed.
+
+A run counts in the period it started. Test chats and eval replays are left out.
+The figures are those of the last refresh, so refresh Audience Pulse to update
+them. Listing the runs reads conversations, so it needs permission to read
+conversation history; a shared Audience Pulse link shows the figures and steps
+without the runs.
+
 ## Common failure modes
 
 - A routine fails to start: the trigger describes the wrong situation, a
@@ -949,3 +986,5 @@ from a test that kept skills off.
   and inspect a turn.
 - [Human takeover](/operators/human-takeover) — what happens when a routine
   hands off to a person.
+- [Share an Audience Pulse report](/operators/audience-pulse-sharing) — send the
+  report, routines included, to someone without a Radioso account.

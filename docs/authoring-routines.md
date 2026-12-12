@@ -1,7 +1,7 @@
 ---
 title: "Authoring Routines"
 description: "Create and edit dashboard routines in the Document view, read the Map, connect skills, and try a change in a test chat before it ships."
-last_updated: 2026-11-24
+last_updated: 2026-12-12
 ---
 
 # Authoring Routines
@@ -1035,6 +1035,47 @@ webhook body is documented under
 Test Chat never sends a notice. A test turn that reaches an ending that notifies
 shows what the notice would say — its kind, subject, and body, and the address
 replies would go to — in the turn's trace instead.
+
+## See how a routine does
+
+Once a routine is live, **Audience Pulse** shows how its runs went over the
+report's 30 days. The report counts every run started in the period on a
+visitor channel; test chats and eval replays are left out. A run lands in one
+bucket by how it ended:
+
+| Bucket | The run |
+|---|---|
+| Completed | reached an ending you wrote; **handed off** counts the hand-offs among them |
+| Dropped | ended before an ending: the visitor left or moved on |
+| Stuck | could not go on |
+| Declined consent | ended when the visitor declined a consent check |
+| In progress | had not ended when the report was saved |
+
+The **Routines completed** tile gives completed runs as a share of runs started,
+with the change against the 30 days before once at least 20 runs started in both
+periods and run history covers all of them. The **Routines** section lists the 20
+busiest routines by runs started; its totals count every routine. Opening a
+routine shows each step in authored order, named from the published release, with
+how many runs reached it and how many dropped or stuck runs stopped there. A
+consent check counts under the step it guards. Steps the published release no
+longer has, which runs in the period still walked, follow the current ones,
+marked "no longer in the routine".
+
+The dropped and stuck runs list a page at a time, the latest to end first:
+
+```http
+GET /api/v1/quality/audience-pulse/routines/{routineId}/stopped-runs?reportGeneratedAt=2026-11-19T06:00:00.000Z&stepId=ask_order_number
+```
+
+`reportGeneratedAt` is the `generatedAt` of the report on screen, and the runs are
+read from its period. `stepId` is optional. The route takes a dashboard session
+with `workspace.quality.read` and `workspace.history.read`; it answers 409
+`AUDIENCE_PULSE_REPORT_CHANGED` once a newer report is saved, and 404
+`AUDIENCE_PULSE_ROUTINE_NOT_IN_REPORT` for a routine the report does not list.
+
+The same figures are on `GET /api/v1/quality/audience-pulse` under `routines`, in
+a shared Audience Pulse link (without the runs), and in Ray's `audience_topics`
+tool.
 
 ## How a routine goes live
 

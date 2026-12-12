@@ -3029,7 +3029,9 @@ content to write, and opens bounded evidence or a seeded document draft in the
 existing dashboard surfaces. The report also counts the whole window by answer
 status, by UTC day, and by channel, against the 30 days before it, and keeps the
 operator's state on its content queue: topics marked "not for us" and documents
-drafted from a topic. It also owns the topic census: an exact
+drafted from a topic. It reports how routines did in the window from routine run
+history: runs started and how they ended, the steps runs reached and stopped at,
+and the runs started after a no-answer. It also owns the topic census: an exact
 clustering of every eligible visitor question in an analysis window into
 topics, with topic identity (survived, split, merged, emerged, dissolved)
 tracked across analyses so growth and decline are attributable rather than
@@ -3049,9 +3051,11 @@ Public surfaces and contracts:
 - `backend/src/modules/audiencePulse/contracts/topicLabel.ts` (`TopicNamingPort`, `TopicLabelPrivacyAuditPort`)
 - `backend/src/modules/audiencePulse/composition.ts`
 - `backend/src/modules/audiencePulse/contracts/history.ts` (`AudiencePulseHistorySource`, including `readPeriodOutcomes`, the text-free per-question outcomes of the previous window; `AudiencePulseQuestionSource.readQuestions`, a topic's listed questions by id under the same eligibility)
-- `backend/src/modules/audiencePulse/routes.ts` (`GET|POST /api/v1/quality/audience-pulse`, `GET /api/v1/quality/audience-pulse/refresh-status`, `POST /api/v1/quality/audience-pulse/evidence-anchor`, `GET /api/v1/quality/audience-pulse/topics/:topicId/questions`, `PUT|DELETE /api/v1/quality/audience-pulse/topics/:topicId/dismissal`, and `POST /api/v1/quality/audience-pulse/topics/:topicId/drafts`)
-- `frontend/components/dashboard/audience-pulse-view.tsx` (read, refresh, the conversation drawer it opens in place on a question, with `audience-pulse/drawer-selection.ts` following the drawer to a visitor's other conversations, and the draft handoff) over `frontend/components/dashboard/audience-pulse/` (`pulse-report.tsx` composes tiles, the answer split, the topics table, By channel, Content to write, and the footer; `topic-question-list.tsx` and `use-topic-questions.ts` page a topic's full list; `use-topic-dismissals.ts` saves "not for us" behind an optimistic choice)
-- `frontend/lib/api-audience-pulse.ts` (including `listTopicQuestions`, `dismissTopic`, `restoreTopic`, and `linkTopicDraft`)
+- `backend/src/modules/audiencePulse/contracts/routines.ts` (`AudiencePulseRoutineRunSource`, run counts by step id and the stopped-run page, implemented by `RoutineRunReportRepository` in `db/repositories/routineRunRepository.ts`; `AudiencePulseRoutineCatalog`, routine and step names from the releases runs used, implemented by `infra/routineCatalog.ts` over `AgentRevisionRuntimeRepository.readRoutineReleases` and the live routine)
+- `backend/src/modules/audiencePulse/routes.ts` (`GET|POST /api/v1/quality/audience-pulse`, `GET /api/v1/quality/audience-pulse/refresh-status`, `POST /api/v1/quality/audience-pulse/evidence-anchor`, `GET /api/v1/quality/audience-pulse/topics/:topicId/questions`, `GET /api/v1/quality/audience-pulse/routines/:routineId/stopped-runs`, `PUT|DELETE /api/v1/quality/audience-pulse/topics/:topicId/dismissal`, and `POST /api/v1/quality/audience-pulse/topics/:topicId/drafts`)
+- `frontend/components/dashboard/audience-pulse-view.tsx` (read, refresh, the conversation drawer it opens in place on a question, with `audience-pulse/drawer-selection.ts` following the drawer to a visitor's other conversations, and the draft handoff) over `frontend/components/dashboard/audience-pulse/` (`pulse-report.tsx` composes tiles, the answer split, the topics table, Routines, By channel, Content to write, and the footer; `routines-section.tsx`, `routine-detail.tsx`, and `use-routine-stopped-runs.ts` list routines, open one onto its steps, and page its stopped runs; `topic-question-list.tsx` and `use-topic-questions.ts` page a topic's full list; `use-topic-dismissals.ts` saves "not for us" behind an optimistic choice)
+- `frontend/lib/api-audience-pulse.ts` (including `listTopicQuestions`, `listRoutineStoppedRuns`, `dismissTopic`, `restoreTopic`, and `linkTopicDraft`)
+- `frontend/lib/audience-pulse-routines.ts` (pure routine figures: the tile, the rows, step reach, and the 20-run floor on a completion change)
 - `frontend/lib/audience-pulse-figures.ts` (pure figures: the answer split shared by the window and each topic, tile deltas, the 50-question sample floor, topic comparison, filters and sorting, the Other row, the channel flag) and `frontend/lib/audience-pulse-queue.ts` (Content to write: ranking, titles and questions with their fallbacks, dismissals)
 - `frontend/lib/audience-pulse-draft-seed.ts` (the seed carries its `topicId`; `linkAudiencePulseDraft` records the saved document, best-effort)
 - `frontend/components/dashboard/shared/stat-tile.tsx`, `delta-chip.tsx`, and `sparkline.tsx`, the tile anatomy Quality's health row shares
@@ -3067,6 +3071,7 @@ Primary internals:
 - `backend/src/modules/audiencePulse/services/audiencePulseService.ts` (refresh orchestration, the previous-period read, and the topic queue actions) and `topicQuestions.ts` (a topic's full list: the saved report's census run, `TopicRepository.listTopicMembers`, then chat's `readQuestions`)
 - `backend/src/modules/audiencePulse/services/reportHydration.ts` (stored report plus rehydrated evidence plus topic state into the response) and `narrativeReuse.ts`
 - `backend/src/modules/audiencePulse/domain/report.ts` and `domain/periodTotals.ts` (pure report aggregation: totals with the unclassified remainder, daily volume, channels, previous period)
+- `backend/src/modules/audiencePulse/domain/routines.ts` (the routines section: run buckets, the 20 busiest routines, current and former steps, the summary input) and `services/routineRuns.ts` (the read beside the census, the previous period once run history covers it, and the stopped-run page)
 - `backend/src/modules/audiencePulse/services/censusService.ts` (orchestrates one census run: population, facets, clustering, naming, identity matching, persistence)
 - `backend/src/modules/audiencePulse/infra/censusServiceFactory.ts`, `modelTopicNamingGateway.ts`, `modelTopicLabelPrivacyAuditGateway.ts`
 - `backend/src/modules/audiencePulse/services/topicLabelPrivacyAudit.ts` (regenerate-once-then-neutral-fallback privacy pass over a generated label)
@@ -3075,7 +3080,7 @@ Primary internals:
 - `backend/src/modules/chat/audiencePulseHistorySource.ts` (what counts as a question: the eligible-question query and its twin for a message already read, `isAudiencePulseQuestion`; a routine step reply, `routineStepReplySql` in `shared/infra/kysely/sqlHelpers.ts`, is left out)
 - `backend/src/db/repositories/audiencePulseSnapshotRepository.ts`
 - `backend/src/db/repositories/audiencePulseTopicStateRepository.ts` (`audience_pulse_topic_dismissals`, `audience_pulse_topic_drafts`)
-- `backend/src/db/repositories/audiencePulseHistoryHorizonRepository.ts` (workspace creation and conversation retention, which bound the previous-period comparison)
+- `backend/src/db/repositories/audiencePulseHistoryHorizonRepository.ts` (workspace creation, conversation retention, and when routine run history began, which bound the previous-period comparison)
 - `backend/src/db/repositories/topicRepository.ts` (`topics`, `topic_census_runs`, `topic_memberships`, `topic_transitions`)
 - `backend/src/db/migrations/135_audience_pulse_snapshots.sql`, `137_topic_census.sql`, `138_topic_transition_centroid_fallback.sql`, `263_audience_pulse_topic_state.sql`
 - `backend/prompts/audience-pulse.md`, `audience-pulse-topic-naming.md`, `audience-pulse-topic-fallback.md`, `audience-pulse-topic-audit.md`
@@ -3087,11 +3092,11 @@ Useful searches:
 Focused checks:
 
 - `cd backend && pnpm exec vitest run tests/unit/audiencePulse tests/integration/audiencePulse tests/contract/audiencePulse`
-- `cd frontend && pnpm exec vitest run tests/unit/audience-pulse-figures.test.ts tests/unit/audience-pulse-queue.test.ts`
+- `cd frontend && pnpm exec vitest run tests/unit/audience-pulse-figures.test.ts tests/unit/audience-pulse-queue.test.ts tests/unit/audience-pulse-routines.test.ts`
 - `cd frontend && pnpm exec vitest run tests/unit/audience-pulse-share.test.ts tests/unit/api-audience-pulse-shares.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/public-audience-pulse-share-routes.test.ts` (the share service, routes, snapshot, and audit gateway tests sit in `tests/unit/audiencePulse/`; the repository test in `tests/integration/audiencePulse/`)
 - `cd frontend && pnpm exec playwright test tests/e2e/audience-pulse-share.spec.ts`
-- `cd frontend && pnpm exec playwright test tests/e2e/audience-pulse.spec.ts` (busy and quiet reports in `tests/e2e/audience-pulse-fixtures.ts`)
+- `cd frontend && pnpm exec playwright test tests/e2e/audience-pulse.spec.ts tests/e2e/audience-pulse-routines.spec.ts` (busy, quiet, and routines reports in `tests/e2e/audience-pulse-fixtures.ts`)
 
 Related specs:
 

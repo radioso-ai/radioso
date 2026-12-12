@@ -42,13 +42,13 @@ export const toChunkerSafeText = (text: string): string => {
   return out.join("");
 };
 
-export interface ChunkerChunk {
+interface ChunkerChunk {
   text: string;
   startIndex: number;
   endIndex: number;
 }
 
-export interface SourceRange {
+interface SourceRange {
   start: number;
   end: number;
 }

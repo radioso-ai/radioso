@@ -51,11 +51,13 @@ export interface AudiencePulseRoutineRunSource {
   ): Promise<Array<{ routineId: string; agentId: string | null; outcomes: AudiencePulseRoutineRunOutcomes }>>;
   /**
    * A routine's dropped and stuck runs, the latest to end first; `stepId` keeps those that stopped
-   * at that step, a run that never moved at its version's entry.
+   * at that step, a run that never moved at its version's entry. `asOf` is when the report's counts
+   * were read: a run that changed after is left out, as the counts do not hold how it ended.
    */
   listStoppedRuns(input: AudiencePulseRoutinePeriod & {
     routineId: string;
     entrySteps: AudiencePulseRoutineEntrySteps | null;
+    asOf: Date;
     stepId: string | null;
     offset: number;
     limit: number;

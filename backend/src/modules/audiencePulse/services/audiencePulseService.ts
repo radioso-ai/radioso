@@ -126,9 +126,9 @@ const ANALYSIS_WINDOW_MS = AUDIENCE_PULSE_ANALYSIS_DAYS * 24 * 60 * 60 * 1000;
 
 type AudiencePulseTopicActionInput = { accountId: string; userId: string; workspaceId: string; topicId: string };
 
-/** A report with its routines section and where their runs start, when they could be read. */
+/** A report with its routines section and what their drill-down reads, when they could be read. */
 const withRoutines = <T extends AudiencePulseStoredReport>(report: T, routines: AudiencePulseRoutinesRead | null): T =>
-  routines ? { ...report, routines: routines.section, routineEntrySteps: routines.entrySteps } : report;
+  routines ? { ...report, routines: routines.section, routineDrillDown: routines.drillDown } : report;
 
 const isAbortError = (error: unknown): boolean =>
   Boolean(error && typeof error === "object" && "name" in error && (error as { name?: unknown }).name === "AbortError");

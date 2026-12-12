@@ -109,10 +109,11 @@ describe("readAudiencePulseRoutines", () => {
       ],
     });
     expect(section?.previousPeriod?.period).toEqual({ start: "2026-11-01T00:00:00.000Z", end: "2026-12-01T00:00:00.000Z" });
-    // Kept with the report, so its drill-down puts a run that never moved where the counts did.
-    expect(read?.entrySteps).toEqual([
-      { routineId: "booking", stepId: "ask_guests", versions: [{ revisionId: "rev-1", stepId: "ask_guests" }] },
-    ]);
+    // Kept with the report, so its drill-down lists the runs the counts counted, where they counted them.
+    expect(read?.drillDown).toEqual({
+      asOf: NOW.toISOString(),
+      entrySteps: [{ routineId: "booking", stepId: "ask_guests", versions: [{ revisionId: "rev-1", stepId: "ask_guests" }] }],
+    });
     expect(entries).toEqual([{
       level: "info",
       message: "audience_pulse_routines_read",
@@ -199,15 +200,19 @@ describe("listAudiencePulseRoutineStoppedRuns", () => {
     unlistedRoutineCount: 0,
   };
   const entrySteps = { stepId: "ask_guests", versions: [{ revisionId: "rev-1", stepId: "welcome" }] };
+  const COUNTS_READ_AT = "2026-12-30T23:59:00.000Z";
   const snapshot = (
     routines: AudiencePulseRoutinesSection | undefined,
-    routineEntrySteps: AudiencePulseSnapshotRecord["report"]["routineEntrySteps"] = [{ routineId: "booking", ...entrySteps }],
+    routineDrillDown: AudiencePulseSnapshotRecord["report"]["routineDrillDown"] | null = {
+      asOf: COUNTS_READ_AT,
+      entrySteps: [{ routineId: "booking", ...entrySteps }],
+    },
   ): AudiencePulseSnapshotRecord => ({
     workspaceId: WORKSPACE_ID,
     revision: "revision-1",
     period: PERIOD,
     generatedAt: NOW,
-    report: { generatedAt: NOW.toISOString(), routines, routineEntrySteps } as AudiencePulseSnapshotRecord["report"],
+    report: { generatedAt: NOW.toISOString(), routines, ...(routineDrillDown ? { routineDrillDown } : {}) } as AudiencePulseSnapshotRecord["report"],
     promptEvidenceRefs: [],
   });
   const input = { workspaceId: WORKSPACE_ID, routineId: "booking", reportGeneratedAt: NOW.toISOString(), offset: 0, limit: 2 };
@@ -233,8 +238,9 @@ describe("listAudiencePulseRoutineStoppedRuns", () => {
     expect(reads).toEqual([{
       workspaceId: WORKSPACE_ID,
       routineId: "booking",
-      // Where the report put the runs that never moved.
+      // Where the report put the runs that never moved, and when it counted them.
       entrySteps,
+      asOf: new Date(COUNTS_READ_AT),
       stepId: "ask_email",
       analysisStart: PERIOD.start,
       analysisEnd: PERIOD.end,
@@ -273,15 +279,15 @@ describe("listAudiencePulseRoutineStoppedRuns", () => {
     )).resolves.toEqual({ kind: "routine_not_in_report" });
   });
 
-  it("reads a report that kept no entry steps with none", async () => {
-    const reads: Array<{ entrySteps: unknown }> = [];
+  it("reads a report that kept no drill-down basis with no entry steps, as of when it was saved", async () => {
+    const reads: Array<{ entrySteps: unknown; asOf: Date }> = [];
 
     await listAudiencePulseRoutineStoppedRuns({
-      snapshotStore: { async find() { return snapshot(section, []); } },
+      snapshotStore: { async find() { return snapshot(section, null); } },
       routineRuns: { async listStoppedRuns(read) { reads.push(read); return { runs: [], total: 0 }; } },
     }, input);
 
-    expect(reads[0]?.entrySteps).toBeNull();
+    expect(reads[0]).toMatchObject({ entrySteps: null, asOf: NOW });
   });
 
   it("ends the pages after the last run", async () => {

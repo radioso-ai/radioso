@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AnswerCoverageAssessment } from "@radioso/conversation-contract";
 
 import type { TopicTransition } from "../contracts/topicCensus.js";
-import type { AudiencePulseRoutineEntrySteps, AudiencePulseRoutinesSection } from "./routines.js";
+import type { AudiencePulseRoutineDrillDownBasis, AudiencePulseRoutinesSection } from "./routines.js";
 import {
   summarizeAudiencePulsePopulation,
   type AudiencePulseChannelVolume,
@@ -248,11 +248,8 @@ export interface AudiencePulseStoredReport {
   previousGeneratedAt?: string | null;
   /** How routines did (#2032); absent from a snapshot saved before it, or when run history could not be read. */
   routines?: AudiencePulseRoutinesSection;
-  /**
-   * Kept, never served: where the listed routines' runs start, so the drill-down puts a run that
-   * never moved on the step the counts did.
-   */
-  routineEntrySteps?: Array<{ routineId: string } & AudiencePulseRoutineEntrySteps>;
+  /** Kept with `routines`, never served: what the drill-down reads to list the runs they counted. */
+  routineDrillDown?: AudiencePulseRoutineDrillDownBasis;
 }
 
 export const AUDIENCE_PULSE_MODEL_TEXT_LIMITS = {

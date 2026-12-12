@@ -3528,9 +3528,12 @@ describe("AudiencePulseService routines (#2032)", () => {
       routines: [{ name: "Table booking", mostStoppedStepId: "ask_email", previous: { started: 0 } }],
     };
     expect(result).toMatchObject({ kind: "completed", report: { routines: expected } });
-    expect(saved).toMatchObject({ routines: expected, routineEntrySteps: [{ routineId: "booking", stepId: "ask_email", versions: [] }] });
+    expect(saved).toMatchObject({
+      routines: expected,
+      routineDrillDown: { asOf: expect.any(String), entrySteps: [{ routineId: "booking", stepId: "ask_email", versions: [] }] },
+    });
     // Kept for the drill-down, never served.
-    expect(result.kind === "completed" ? result.report : null).not.toHaveProperty("routineEntrySteps");
+    expect(result.kind === "completed" ? result.report : null).not.toHaveProperty("routineDrillDown");
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("\"routines\"");
     expect(prompts[0]).toContain("Table booking");

@@ -57,6 +57,15 @@ export interface AudiencePulseRoutineEntrySteps {
   versions: Array<{ revisionId: string | null; stepId: string }>;
 }
 
+/**
+ * What the routines drill-down needs to list the runs a report counted, where it counted them:
+ * when the counts were read, and where each listed routine's runs start.
+ */
+export interface AudiencePulseRoutineDrillDownBasis {
+  asOf: string;
+  entrySteps: Array<{ routineId: string } & AudiencePulseRoutineEntrySteps>;
+}
+
 /** The runs a routine's paths leave on their entry step, by the entry their version starts on. */
 export interface AudiencePulseRoutineEntryTally {
   routineId: string;

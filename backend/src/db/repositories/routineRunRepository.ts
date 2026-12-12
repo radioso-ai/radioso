@@ -150,7 +150,7 @@ const foldedStep = (entry: RawBuilder<unknown>) => sql<string>`regexp_replace(${
  */
 const periodRuns = (input: { workspaceId: string; analysisStart: Date; analysisEnd: Date }) => sql`
   SELECT r.execution_id, r.routine_id, r.agent_revision_id, r.path, r.outcome, r.last_step_id, r.start_source,
-         r.started_at, r.ended_at, r.conversation_id, c.agent_id
+         r.started_at, r.ended_at, r.updated_at, r.conversation_id, c.agent_id
     FROM routine_runs AS r
     JOIN conversations AS c ON c.id = r.conversation_id
    WHERE r.workspace_id = ${input.workspaceId}
@@ -350,6 +350,7 @@ export class RoutineRunReportRepository implements AudiencePulseRoutineRunSource
     analysisEnd: Date;
     routineId: string;
     entrySteps: AudiencePulseRoutineEntrySteps | null;
+    asOf: Date;
     stepId: string | null;
     offset: number;
     limit: number;
@@ -362,6 +363,7 @@ export class RoutineRunReportRepository implements AudiencePulseRoutineRunSource
              outcome, ended_at, execution_id
         FROM (${runsWithEntryStep}) AS entered
        WHERE routine_id = ${input.routineId} AND ${stoppedOutcome}
+         AND updated_at <= ${input.asOf}
     `;
     const atStep = input.stepId === null ? sql`TRUE` : sql`step_id = ${input.stepId}`;
     const [page, total] = await Promise.all([

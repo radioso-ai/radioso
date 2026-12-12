@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AccountRepository } from "../../../src/db/repositories/accountRepository.js";
 import { AgentRevisionRuntimeRepository } from "../../../src/db/repositories/agentRevisionRuntimeRepository.js";
 import { AudiencePulseHistoryHorizonRepository } from "../../../src/db/repositories/audiencePulseHistoryHorizonRepository.js";
-import { RoutineRunReportRepository } from "../../../src/db/repositories/routineRunRepository.js";
+import { RoutineRunReportRepository, RoutineRunRepository } from "../../../src/db/repositories/routineRunRepository.js";
 import { WorkspaceRepository } from "../../../src/db/repositories/workspaceRepository.js";
 import { Database } from "../../../src/shared/infra/database.js";
 import type { DB } from "../../../src/shared/infra/kysely/schema.js";
@@ -295,7 +295,14 @@ describeIntegration("Audience Pulse routine run reads (Postgres, #2032)", () => 
     });
 
     it("lists a routine's dropped and stuck runs, the latest to end first, by the step they stopped at", async () => {
-      const period = { workspaceId, analysisStart: PERIOD_START, analysisEnd: PERIOD_END, routineId: "booking", entrySteps: bookingEntrySteps() };
+      const period = {
+      workspaceId,
+      analysisStart: PERIOD_START,
+      analysisEnd: PERIOD_END,
+      routineId: "booking",
+      entrySteps: bookingEntrySteps(),
+      asOf: new Date("2100-01-01T00:00:00.000Z"),
+    };
 
       const all = await runs.listStoppedRuns({ ...period, stepId: null, offset: 0, limit: 10 });
       const atEntry = await runs.listStoppedRuns({ ...period, stepId: "ask_guests", offset: 0, limit: 10 });
@@ -329,6 +336,7 @@ describeIntegration("Audience Pulse routine run reads (Postgres, #2032)", () => 
         analysisEnd: PERIOD_END,
         routineId: "booking",
         entrySteps: null,
+        asOf: new Date("2100-01-01T00:00:00.000Z"),
         stepId: null,
         offset: 0,
         limit: 1,
@@ -338,6 +346,38 @@ describeIntegration("Audience Pulse routine run reads (Postgres, #2032)", () => 
         total: 6,
         runs: [{ conversationId: conversationIds.embed, stepId: null, outcome: "dropped", endedAt: at("2026-11-22T00:00:00.000Z") }],
       });
+    });
+  });
+
+  describe("RoutineRunReportRepository drill-down as of the report", () => {
+    it("leaves out a run that was open when the counts were read and closed after", async () => {
+      await seedConversation({ key: "late", workspaceId: otherWorkspaceId, sourceChannel: "website_embed", revisionId: null });
+      await seedRun({
+        conversation: "late",
+        workspaceId: otherWorkspaceId,
+        routineId: "waitlist",
+        revisionId: null,
+        path: ["ask_email"],
+        startedAt: "2026-11-15T00:00:00.000Z",
+      });
+      const databaseNow = async () => (await sql<{ now: Date }>`SELECT clock_timestamp() AS now`.execute(database.kysely)).rows[0]!.now;
+      const countsReadAt = await databaseNow();
+
+      await expect(new RoutineRunRepository(database.kysely).abandonOpen({ conversationId: conversationIds.late! })).resolves.toBe(1);
+      const list = (asOf: Date) => runs.listStoppedRuns({
+        workspaceId: otherWorkspaceId,
+        analysisStart: PERIOD_START,
+        analysisEnd: PERIOD_END,
+        routineId: "waitlist",
+        entrySteps: null,
+        asOf,
+        stepId: null,
+        offset: 0,
+        limit: 10,
+      });
+
+      await expect(list(countsReadAt)).resolves.toEqual({ runs: [], total: 0 });
+      await expect(list(await databaseNow())).resolves.toMatchObject({ total: 1, runs: [{ stepId: "ask_email", outcome: "dropped" }] });
     });
   });
 

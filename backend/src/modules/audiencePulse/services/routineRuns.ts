@@ -14,6 +14,7 @@ import {
   AUDIENCE_PULSE_ROUTINE_LIMIT,
   buildAudiencePulseRoutinesSection,
   busiestRoutineIds,
+  type AudiencePulseRoutineDrillDownBasis,
   type AudiencePulseRoutineEntrySteps,
   type AudiencePulseRoutinesSection,
 } from "../domain/routines.js";
@@ -47,10 +48,10 @@ const previousPeriodInSight = (
   return previousStart >= audiencePulseVisibleFrom({ ...horizon, now }) && previousStart >= horizon.routineRunsRecordedFrom;
 };
 
-/** The routines section a refresh saves, and where its routines' runs start, which the drill-down reads. */
+/** The routines section a refresh saves, and what its drill-down reads to list the runs it counted. */
 export interface AudiencePulseRoutinesRead {
   section: AudiencePulseRoutinesSection;
-  entrySteps: Array<{ routineId: string } & AudiencePulseRoutineEntrySteps>;
+  drillDown: AudiencePulseRoutineDrillDownBasis;
 }
 
 /**
@@ -114,7 +115,8 @@ export const readAudiencePulseRoutines = async (
       previousPeriodCompared: previous !== null,
       durationMs: durationMs(),
     }, "audience_pulse_routines_read");
-    return { section, entrySteps };
+    // When the reads began: a run that changes later is not in these counts, so the drill-down leaves it out.
+    return { section, drillDown: { asOf: startedAt.toISOString(), entrySteps } };
   } catch (error) {
     deps.logger?.warn?.({
       workspaceId: input.workspaceId,
@@ -126,16 +128,16 @@ export const readAudiencePulseRoutines = async (
 };
 
 const entryStepsOf = (
-  kept: AudiencePulseRoutinesRead["entrySteps"] | undefined,
+  basis: AudiencePulseRoutineDrillDownBasis | undefined,
   routineId: string,
 ): AudiencePulseRoutineEntrySteps | null => {
-  const routine = kept?.find((candidate) => candidate.routineId === routineId);
+  const routine = basis?.entrySteps.find((candidate) => candidate.routineId === routineId);
   return routine ? { stepId: routine.stepId, versions: routine.versions } : null;
 };
 
 /**
- * One page of a saved report's routine: its dropped and stuck runs started in the report's period,
- * read now, so a run whose conversation is gone is not listed.
+ * One page of a saved report's routine: its dropped and stuck runs started in the report's period
+ * as the report counted them, read now, so a run whose conversation is gone is not listed.
  */
 export const listAudiencePulseRoutineStoppedRuns = async (
   deps: {
@@ -161,7 +163,8 @@ export const listAudiencePulseRoutineStoppedRuns = async (
   const { runs, total } = await deps.routineRuns.listStoppedRuns({
     workspaceId: input.workspaceId,
     routineId: input.routineId,
-    entrySteps: entryStepsOf(snapshot.report.routineEntrySteps, input.routineId),
+    entrySteps: entryStepsOf(snapshot.report.routineDrillDown, input.routineId),
+    asOf: snapshot.report.routineDrillDown ? new Date(snapshot.report.routineDrillDown.asOf) : snapshot.generatedAt,
     stepId: input.stepId ?? null,
     analysisStart: snapshot.period.start,
     analysisEnd: snapshot.period.end,

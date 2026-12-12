@@ -98,9 +98,10 @@ function StoppedRunList({
     <div className="space-y-1">
       {list.runs.length > 0 ? (
         <ul className="-mx-2 space-y-0.5">
-          {list.runs.map((run) => (
+          {list.runs.map((run, index) => (
             <QuestionButton
-              key={`${run.conversationId}-${run.endedAt}`}
+              // Pages only append, and one conversation can end two runs at the same moment.
+              key={`${index}-${run.conversationId}`}
               label={stoppedRunLabel(run, steps)}
               quoted={false}
               onOpen={() => drillDown.onOpenRun(run.conversationId)}

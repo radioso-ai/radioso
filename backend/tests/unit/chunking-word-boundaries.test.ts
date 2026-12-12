@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ChonkieChunkingProvider } from "../../src/modules/retrieval/infra/chonkieChunkingProvider.js";
 import { RecursiveTextChunkingStrategy } from "../../src/modules/retrieval/domain/chunking/recursiveTextChunkingStrategy.js";
 import { toChunkerSafeText } from "../../src/modules/retrieval/infra/chunkerSafeText.js";
+import { StructuredSemanticChunkingStrategy } from "../../src/modules/retrieval/domain/chunking/structuredSemanticChunkingStrategy.js";
+import type { TextChunkingProviderPort } from "../../src/modules/retrieval/domain/chunking/chunkingProvider.js";
 import type { ChunkOutput } from "../../src/modules/retrieval/domain/chunking/chunkingStrategy.js";
 
 const config = {
@@ -77,5 +79,132 @@ describe("toChunkerSafeText", () => {
 
     expect(safe).toHaveLength(source.length);
     expect(safe).toBe("cittx-x _pix perchx xxx y\r\nend");
+  });
+});
+
+/** Every non-whitespace character is in exactly one chunk, and chunks are plain source slices. */
+const expectTiling = (source: string, chunks: ChunkOutput[]): void => {
+  const covered = new Uint8Array(source.length);
+  for (const chunk of chunks) {
+    expect(chunk.content).toBe(source.slice(chunk.startOffset, chunk.endOffset));
+    for (let i = chunk.startOffset; i < chunk.endOffset; i += 1) covered[i] += 1;
+  }
+  const bad: number[] = [];
+  for (let i = 0; i < source.length; i += 1) {
+    if (/\s/.test(source[i])) continue;
+    if (covered[i] !== 1) bad.push(i);
+  }
+  expect(bad).toEqual([]);
+};
+
+const expectNoLoneSurrogateEdges = (chunks: ChunkOutput[]): void => {
+  for (const chunk of chunks) {
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(chunk.content)).toBe(false);
+  }
+};
+
+const seededRandom = (seed: number) => () => {
+  seed = (seed * 1664525 + 1013904223) % 4294967296;
+  return seed / 4294967296;
+};
+
+describe("chunk ranges tile the source", () => {
+  const strategy = new RecursiveTextChunkingStrategy(new ChonkieChunkingProvider());
+
+  it("keeps the last character of a piece that starts with a space", async () => {
+    for (let prefix = 0; prefix < 120; prefix += 3) {
+      for (const repeats of [100, 130, 160]) {
+        const source = `${"Alpha beta gamma. ".repeat(prefix % 7)}${"x".repeat(prefix % 40)} sentence ends here. Then ${"word ".repeat(repeats)}finalX; and more text follows. Last bit.`.trim();
+        const chunks = await strategy.chunk({ title: "doc.md", content: source, config });
+
+        expectTiling(source, chunks);
+      }
+    }
+  });
+
+  it("never leaves a chunk edge between the halves of an emoji", async () => {
+    const source = `a${"\u{1F600}".repeat(500)}`;
+    const chunks = await strategy.chunk({ title: "doc.md", content: source, config });
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expectNoLoneSurrogateEdges(chunks);
+    expectTiling(source, chunks);
+  });
+
+  it("holds for random accented, spaced, tabbed and emoji text", async () => {
+    const pieces = [...words, ...accented, "\u{1F600}", "\u{1F469}\u200d\u{1F4BB}", "end.", "so;", "(x)", "\u201cq\u201d", "\u2014"];
+    const separators = [" ", " ", " ", "  ", "\t", "\n", "\n\n", ". ", ", "];
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const random = seededRandom(seed);
+      let source = "";
+      const target = 1500 + Math.floor(random() * 4000);
+      while (source.length < target) {
+        source += pieces[Math.floor(random() * pieces.length)] + separators[Math.floor(random() * separators.length)];
+      }
+      source = source.trim();
+      const chunks = await strategy.chunk({ title: "doc.md", content: source, config });
+
+      expectTiling(source, chunks);
+      expectNoLoneSurrogateEdges(chunks);
+      expect(midWordCuts(source, chunks)).toEqual([]);
+    }
+  });
+});
+
+describe("semantic chunking reads offsets in the source", () => {
+  it("splits accented text by sentence on source offsets and embeds the real words", async () => {
+    const sentences = Array.from({ length: 24 }, (_, i) => `Caf\u00e9 number ${i} opens at nine, the na\u00efve visitor waits. `);
+    const source = sentences.join("").trim();
+    const embedded: string[] = [];
+    const provider = new ChonkieChunkingProvider({
+      embedForClustering: vi.fn(async (request: { texts: readonly string[] }) => {
+        embedded.push(...request.texts);
+        return { vectors: request.texts.map((text) => [text.length % 7, 1]) };
+      }),
+    });
+
+    const chunks = await provider.chunkText({
+      method: "semantic",
+      content: source,
+      chunkSize: 160,
+      minCharactersPerChunk: 8,
+      embeddingUsageContext: { workspaceId: "w", requestId: "r", surface: "documents", operation: "semantic_chunking_embedding", attemptKey: "a" },
+    });
+
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(embedded.length).toBeGreaterThan(0);
+    expect(embedded.every((text) => !text.includes("xxx") && text.includes("Caf\u00e9"))).toBe(true);
+    const asOutput = chunks.map((chunk, chunkIndex) => ({ ...chunk, chunkIndex }));
+    expectTiling(source, asOutput);
+    expect(midWordCuts(source, asOutput)).toEqual([]);
+  });
+});
+
+describe("a mid-word cut inside a URL keeps the URL with its label", () => {
+  const url = "https://courses.example/edition/spring-session-2027/";
+  const source = [
+    "Spring pottery session for adults. ".repeat(6).trim(),
+    `Course page: ${url}`,
+    "Autumn weaving session for adults. ".repeat(6).trim(),
+  ].join("\n");
+  const cut = source.indexOf(url) + url.indexOf("edition") + 4;
+  const stub: TextChunkingProviderPort = {
+    name: "stub",
+    chunkText: async (request) => [
+      { content: request.content.slice(0, cut), startOffset: 0, endOffset: cut },
+      { content: request.content.slice(cut), startOffset: cut, endOffset: request.content.length },
+    ],
+  };
+
+  it.each([
+    ["recursive", new RecursiveTextChunkingStrategy(stub)],
+    ["semantic", new StructuredSemanticChunkingStrategy(stub)],
+  ])("on the %s path", async (_name, chunker) => {
+    const chunks = await chunker.chunk({ title: "doc.md", content: source, config });
+
+    const holder = chunks.filter((chunk) => chunk.content.includes(url));
+    expect(holder).toHaveLength(1);
+    expect(holder[0].content).toContain("Course page:");
+    expectTiling(source, chunks);
   });
 });

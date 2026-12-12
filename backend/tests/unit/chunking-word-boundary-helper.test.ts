@@ -172,4 +172,24 @@ describe("settleChunkBoundaries", () => {
     expect(cutsInsideLink(source, chunks)).toEqual([]);
     expectWellFormed(source, chunks);
   });
+
+  it("does not move a word cut into a link or across one", () => {
+    const source = "Read more at https://docs.example/guide/start-here and also the extraordinary notes";
+    const url = "https://docs.example/guide/start-here";
+    // The cut sits mid-word just after the link; backing up would cross the link.
+    const cut = source.indexOf("extraordinary") + 5;
+    const chunks = keepWordsWhole(source, cutAt(source, cut));
+    expect(chunks.map((chunk) => chunk.content).join(" ")).toContain(url);
+    for (const chunk of chunks.slice(0, -1)) {
+      expect(chunk.endOffset).toBeGreaterThanOrEqual(source.indexOf(url) + url.length);
+    }
+  });
+
+  it("leaves a cut inside a link to the link pass", () => {
+    const source = "Course page: https://courses.example/edition/spring/ and more";
+    const cut = source.indexOf("edition") + 3;
+    const chunks = cutAt(source, cut);
+    expect(keepWordsWhole(source, chunks)).toBe(chunks);
+  });
 });
+

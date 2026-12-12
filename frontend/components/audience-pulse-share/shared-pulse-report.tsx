@@ -6,6 +6,7 @@ import { Printer } from 'lucide-react'
 import { ChannelsSection } from '@/components/dashboard/audience-pulse/channels-section'
 import { formatDay, formatPeriod } from '@/components/dashboard/audience-pulse/pulse-dates'
 import { PulseTiles } from '@/components/dashboard/audience-pulse/pulse-tiles'
+import { RoutinesSection } from '@/components/dashboard/audience-pulse/routines-section'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -15,6 +16,7 @@ import {
 } from '@/lib/api-audience-pulse-shares'
 import { getApiErrorStatus } from '@/lib/api-error'
 import { channelRows, pulseTiles } from '@/lib/audience-pulse-figures'
+import { routinesTile } from '@/lib/audience-pulse-routines'
 import { SHARED_REPORT_POWERED_BY_URL } from '@/lib/audience-pulse-share'
 import { POWERED_BY_HOST } from '@/lib/powered-by'
 
@@ -61,6 +63,7 @@ function Report({ token, share }: { token: string; share: AudiencePulsePublicSha
   const { report } = share
   const tiles = useMemo(() => pulseTiles(report), [report])
   const channels = useMemo(() => channelRows(report), [report])
+  const routineTile = useMemo(() => routinesTile(report.routines), [report])
   const [logoFailed, setLogoFailed] = useState(false)
 
   return (
@@ -94,10 +97,15 @@ function Report({ token, share }: { token: string; share: AudiencePulsePublicSha
         {report.summary ? (
           <p className="max-w-3xl text-lg leading-relaxed text-foreground break-inside-avoid">{report.summary}</p>
         ) : null}
-        {tiles ? <div className="break-inside-avoid"><PulseTiles tiles={tiles} /></div> : null}
+        {tiles ? <div className="break-inside-avoid"><PulseTiles tiles={tiles} routines={routineTile} /></div> : null}
       </div>
 
       <SharedTopTopics report={report} />
+      {report.routines ? (
+        <div className="break-inside-avoid">
+          <RoutinesSection section={report.routines} />
+        </div>
+      ) : null}
       {channels ? (
         <div className="break-inside-avoid">
           <ChannelsSection rows={channels.rows} overallAnsweredPercent={channels.overallAnsweredPercent} />

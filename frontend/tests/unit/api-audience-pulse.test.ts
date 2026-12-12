@@ -233,6 +233,22 @@ describe('audiencePulseApi', () => {
     ])
   })
 
+  it("pages a routine's stopped runs through a session-authorized GET that names the routine, its report, a step, and the page", async () => {
+    const page = { runs: [], total: 0, nextOffset: null }
+    requestMock.mockResolvedValue(page)
+
+    const { audiencePulseApi } = await import('@/lib/api-audience-pulse')
+    const reportGeneratedAt = '2026-07-31T00:00:05.000Z'
+    await expect(audiencePulseApi.listRoutineStoppedRuns({ routineId: 'routine/1', reportGeneratedAt, stepId: 'ask_email', offset: 25, limit: 25 }))
+      .resolves.toEqual(page)
+    await audiencePulseApi.listRoutineStoppedRuns({ routineId: 'booking', reportGeneratedAt, offset: 0 })
+
+    expect(requestMock.mock.calls).toEqual([
+      ['/quality/audience-pulse/routines/routine%2F1/stopped-runs?reportGeneratedAt=2026-07-31T00%3A00%3A05.000Z&offset=25&stepId=ask_email&limit=25', { method: 'GET', signal: undefined }, { withSession: true }],
+      ['/quality/audience-pulse/routines/booking/stopped-runs?reportGeneratedAt=2026-07-31T00%3A00%3A05.000Z&offset=0', { method: 'GET', signal: undefined }, { withSession: true }],
+    ])
+  })
+
   it('exposes error codes from ErrorResponse-shaped throws', async () => {
     const { getAudiencePulseErrorCode } = await import('@/lib/api-audience-pulse')
 

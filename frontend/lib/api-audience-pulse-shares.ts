@@ -53,6 +53,7 @@ export interface AudiencePulseShareSnapshot extends Pick<
   | 'previousPeriod'
   | 'channels'
   | 'previousGeneratedAt'
+  | 'routines'
 > {
   version: 1
   /** The workspace's default agent; null when it has none. */

@@ -3,6 +3,7 @@
 import { DeltaChip } from '@/components/dashboard/shared/delta-chip'
 import { Sparkline } from '@/components/dashboard/shared/sparkline'
 import { formatCount, type PulseTile, type PulseTiles as PulseTilesFigures } from '@/lib/audience-pulse-figures'
+import type { RoutinesTile as RoutinesTileFigures } from '@/lib/audience-pulse-routines'
 
 import { AnswerBreakdown } from './answer-split-bar'
 import { NotAssessedNote } from './not-assessed-note'
@@ -69,14 +70,34 @@ function AnsweredCard({ card }: { card: PulseTilesFigures['answered'] }) {
   )
 }
 
-export function PulseTiles({ tiles }: { tiles: PulseTilesFigures }) {
+/** How many routine runs reached an ending their author wrote, of those started. */
+function RoutinesTile({ tile }: { tile: RoutinesTileFigures }) {
+  return (
+    <div className="rounded-lg border border-border bg-card p-4" data-testid="audience-pulse-tile-routines">
+      <p className="text-sm text-muted-foreground">Routines completed</p>
+      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <p className="text-2xl font-semibold tracking-tight text-foreground">{tile.value}</p>
+        {tile.base ? <p className="text-xs text-muted-foreground">{tile.base}</p> : null}
+        <DeltaChip delta={tile.delta} />
+      </div>
+      {tile.noAnswerStarts > 0 ? (
+        <p className="mt-1 text-xs text-muted-foreground">{formatCount(tile.noAnswerStarts)} started after a no-answer</p>
+      ) : null}
+    </div>
+  )
+}
+
+export function PulseTiles({ tiles, routines }: { tiles: PulseTilesFigures; routines?: RoutinesTileFigures | null }) {
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]" data-testid="audience-pulse-tiles">
       <div className="grid gap-4">
         <VolumeTile tile={tiles.conversations} />
         <VolumeTile tile={tiles.questions} />
       </div>
-      <AnsweredCard card={tiles.answered} />
+      <div className="grid gap-4">
+        <AnsweredCard card={tiles.answered} />
+        {routines ? <RoutinesTile tile={routines} /> : null}
+      </div>
     </div>
   )
 }

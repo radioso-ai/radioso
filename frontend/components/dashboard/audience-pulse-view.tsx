@@ -16,6 +16,7 @@ import { ShareDialog } from '@/components/dashboard/audience-pulse/share-dialog'
 import { RefreshBanner, type RefreshState } from '@/components/dashboard/audience-pulse/refresh-banner'
 import {
   followDrawerSelection,
+  openOnConversation,
   openOnQuestion,
   type PulseDrawerConversation,
 } from '@/components/dashboard/audience-pulse/drawer-selection'
@@ -201,6 +202,10 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
     setDrawerConversation(openOnQuestion(question))
   }, [])
 
+  const openRun = useCallback((conversationId: string) => {
+    setDrawerConversation(openOnConversation(conversationId))
+  }, [])
+
   const buildRoutineHref = useCallback(
     (agentId: string, routineId: string) =>
       buildDashboardHref(accountId, {
@@ -279,6 +284,7 @@ export function AudiencePulseView({ accountId, routeState }: AudiencePulseViewPr
           onAnalyze={handleRefresh}
           isRefreshing={isRefreshing}
           onOpenConversation={openConversation}
+          onOpenRun={openRun}
           onStartDraft={openDraft}
           canStartDraft={Boolean(workspaceId)}
         />
@@ -305,6 +311,7 @@ function SnapshotBody({
   onAnalyze,
   isRefreshing,
   onOpenConversation,
+  onOpenRun,
   onStartDraft,
   canStartDraft,
 }: {
@@ -312,6 +319,7 @@ function SnapshotBody({
   onAnalyze: () => Promise<void> | void
   isRefreshing: boolean
   onOpenConversation: (question: AudiencePulseQuestionAnchor) => void
+  onOpenRun: (conversationId: string) => void
   onStartDraft: (seed: AudiencePulseDraftSeed) => void
   canStartDraft: boolean
 }) {
@@ -371,6 +379,7 @@ function SnapshotBody({
     <PulseReport
       report={snapshot.report}
       onOpenConversation={onOpenConversation}
+      onOpenRun={onOpenRun}
       onStartDraft={onStartDraft}
       canStartDraft={canStartDraft}
     />

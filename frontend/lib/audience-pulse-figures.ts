@@ -194,20 +194,20 @@ const wholeDays = (report: Pick<AudiencePulseHydratedReport, 'dailyVolume' | 'pe
 }
 
 const deltaOf = (change: number, text: string, label: string, upIsGood: boolean | null): StatDelta => {
-  if (change === 0) return { text: `No change ${label}`, trend: 'flat', tone: 'neutral' }
+  if (change === 0) return { text: `No change ${label}`.trim(), trend: 'flat', tone: 'neutral' }
   const tone: StatDelta['tone'] = upIsGood === null ? 'neutral' : (change > 0) === upIsGood ? 'good' : 'bad'
   return { text: `${text} ${label}`.trim(), trend: change > 0 ? 'up' : 'down', tone }
 }
 
 /** A count's change in percent of the previous window. Volume is neither good nor bad. */
-const countDelta = (current: number, previous: number, label: string): StatDelta | null => {
+export const countDelta = (current: number, previous: number, label: string): StatDelta | null => {
   if (previous <= 0) return null
   const percent = Math.round((current / previous - 1) * 100)
   return deltaOf(percent, `${signed(percent)}%`, label, null)
 }
 
 /** A rate's change in percentage points. */
-const rateDelta = (current: number, previous: number, label: string, upIsGood: boolean): StatDelta => {
+export const rateDelta = (current: number, previous: number, label: string, upIsGood: boolean): StatDelta => {
   const points = Math.round((current - previous) * 100)
   return deltaOf(points, formatPoints(points), label, upIsGood)
 }

@@ -4,6 +4,9 @@ import type {
   AudiencePulseContentGap,
   AudiencePulseHydratedReport,
   AudiencePulseRecommendation,
+  AudiencePulseRoutineCounts,
+  AudiencePulseRoutinesSection,
+  AudiencePulseRoutineStoppedRun,
   AudiencePulseTheme,
   AudiencePulseThemeEvidence,
   AudiencePulseTopicQuestion,
@@ -453,3 +456,70 @@ export const topicQuestionList = (count: number, lastAskedAt = "2026-04-30T09:00
       contentGapEligible: LIST_STATUSES[index % LIST_STATUSES.length] === "unanswered",
     };
   });
+
+const routineCounts = (counts: Omit<AudiencePulseRoutineCounts, "started">): AudiencePulseRoutineCounts => ({
+  ...counts,
+  started: counts.completed + counts.stuck + counts.declined + counts.dropped + counts.inProgress,
+});
+
+/** How the studio's routines did over the busy report's period: three listed, two more that ran little. */
+export const routinesSection: AudiencePulseRoutinesSection = {
+  totals: routineCounts({ completed: 118, handedOff: 9, stuck: 4, declined: 3, dropped: 41, inProgress: 2, startedAfterNoAnswer: 22 }),
+  previousPeriod: {
+    period: previousPeriod,
+    totals: routineCounts({ completed: 96, handedOff: 7, stuck: 6, declined: 2, dropped: 48, inProgress: 0, startedAfterNoAnswer: 15 }),
+  },
+  routines: [
+    {
+      routineId: "class-booking",
+      name: "Class booking",
+      inCurrentVersion: true,
+      counts: routineCounts({ completed: 84, handedOff: 3, stuck: 3, declined: 2, dropped: 27, inProgress: 2, startedAfterNoAnswer: 14 }),
+      previous: routineCounts({ completed: 70, handedOff: 2, stuck: 5, declined: 1, dropped: 34, inProgress: 0, startedAfterNoAnswer: 9 }),
+      mostStoppedStepId: "ask_email",
+      steps: [
+        { stepId: "pick_class", label: "Pick a class", inCurrentVersion: true, reachedCount: 118, stoppedCount: 6 },
+        { stepId: "ask_name", label: "Ask for name", inCurrentVersion: true, reachedCount: 110, stoppedCount: 3 },
+        { stepId: "ask_email", label: "Ask for email", inCurrentVersion: true, reachedCount: 106, stoppedCount: 19 },
+        { stepId: "confirm", label: "Confirm the booking", inCurrentVersion: true, reachedCount: 86, stoppedCount: 0 },
+        { stepId: "ask_phone", label: "Ask for phone", inCurrentVersion: false, reachedCount: 9, stoppedCount: 2 },
+      ],
+    },
+    {
+      routineId: "retreat-enquiry",
+      name: "Retreat enquiry",
+      inCurrentVersion: true,
+      counts: routineCounts({ completed: 26, handedOff: 6, stuck: 1, declined: 1, dropped: 10, inProgress: 0, startedAfterNoAnswer: 8 }),
+      previous: routineCounts({ completed: 20, handedOff: 5, stuck: 1, declined: 1, dropped: 12, inProgress: 0, startedAfterNoAnswer: 6 }),
+      mostStoppedStepId: "ask_dates",
+      steps: [
+        { stepId: "ask_dates", label: "Ask for dates", inCurrentVersion: true, reachedCount: 38, stoppedCount: 8 },
+        { stepId: "ask_room", label: "Ask for a room type", inCurrentVersion: true, reachedCount: 29, stoppedCount: 3 },
+      ],
+    },
+    {
+      routineId: "membership-freeze",
+      name: "Membership freeze",
+      inCurrentVersion: true,
+      counts: routineCounts({ completed: 6, handedOff: 0, stuck: 0, declined: 0, dropped: 2, inProgress: 0, startedAfterNoAnswer: 0 }),
+      previous: routineCounts({ completed: 4, handedOff: 0, stuck: 0, declined: 0, dropped: 1, inProgress: 0, startedAfterNoAnswer: 0 }),
+      mostStoppedStepId: "ask_reason",
+      steps: [
+        { stepId: "ask_reason", label: "Ask why", inCurrentVersion: true, reachedCount: 8, stoppedCount: 2 },
+      ],
+    },
+  ],
+  unlistedRoutineCount: 2,
+};
+
+/** The busy report with how its routines did. */
+export const routinesReport: AudiencePulseHydratedReport = { ...busyReport, routines: routinesSection };
+
+/** Class booking's dropped and stuck runs, the latest to end first: one a day back from the period's end. */
+export const classBookingStoppedRuns = (count: number): AudiencePulseRoutineStoppedRun[] =>
+  Array.from({ length: count }, (_, index) => ({
+    conversationId: `cccccccc-cccc-4ccc-8ccc-${String(index + 1).padStart(12, "0")}`,
+    stepId: index % 3 === 2 ? "pick_class" : "ask_email",
+    outcome: index % 4 === 3 ? "stuck" : "dropped",
+    endedAt: new Date(Date.parse(period.end) - (index + 1) * DAY_MS).toISOString(),
+  }));

@@ -32,8 +32,18 @@ export function AnswerStatusLabel({ status, contentGapEligible }: { status: Answ
   )
 }
 
-/** A question as a line that opens its conversation in place. */
-export function QuestionButton({ label, details, onOpen }: { label: string; details: ReactNode; onOpen: () => void }) {
+/** A question, or a routine run, as a line that opens its conversation in place. A question is quoted. */
+export function QuestionButton({
+  label,
+  details,
+  onOpen,
+  quoted = true,
+}: {
+  label: string
+  details: ReactNode
+  onOpen: () => void
+  quoted?: boolean
+}) {
   return (
     <li>
       {/* The details sit inside the button so they are part of the question's accessible name. */}
@@ -42,7 +52,7 @@ export function QuestionButton({ label, details, onOpen }: { label: string; deta
         onClick={onOpen}
         className="group flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span className="text-sm text-foreground underline-offset-2 group-hover:underline">“{label}”</span>
+        <span className="text-sm text-foreground underline-offset-2 group-hover:underline">{quoted ? `“${label}”` : label}</span>
         {details ? <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">{details}</span> : null}
       </button>
     </li>

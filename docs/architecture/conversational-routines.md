@@ -389,7 +389,9 @@ reads as `[redacted]`.
   of the ended run, keeps it.
 - A tool step with no input bindings passes the routine's variables with the
   value masked (`resolveUntypedSkillArguments`); a binding that names the slot
-  passes it, because its author named it. The runner tells the dispatcher which
+  passes it, because its author named it. A `variableRefs` binding that joins it
+  with other slots names it too, so the whole joined input counts as sensitive
+  (#1821). The runner tells the dispatcher which
   slots are sensitive (`sensitiveSlotKeys`), so every executor gets the same
   arguments.
 - The host marks a visitor message as it is created when the active routine's

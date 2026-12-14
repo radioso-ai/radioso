@@ -92,10 +92,12 @@ const referencesSlot = (draft: RoutineDefinitionDraftAuthoringInput, slot: Routi
     && new RegExp(`\\{\\{\\s*slot\\.(?:${slot.key}|${slot.stableSlotId})\\s*\\}\\}`, "u").test(value);
   const fieldReference = (value: unknown): boolean => value === slot.key || value === slot.stableSlotId
     || value === `slot.${slot.key}` || value === `slot.${slot.stableSlotId}`;
-  const bindingReference = (step: RoutineStep): boolean => Object.values(step.metadata?.inputBindings ?? {}).some((binding) =>
-    binding && typeof binding === "object"
-    && (binding as { kind?: unknown }).kind === "variableRef"
-    && fieldReference((binding as { ref?: unknown }).ref));
+  const bindingReference = (step: RoutineStep): boolean => Object.values(step.metadata?.inputBindings ?? {}).some((binding) => {
+    if (!binding || typeof binding !== "object") return false;
+    const { kind, ref, refs } = binding as { kind?: unknown; ref?: unknown; refs?: unknown };
+    // A binding that joins several slots (#1821) references each of them.
+    return kind === "variableRef" ? fieldReference(ref) : kind === "variableRefs" && Array.isArray(refs) && refs.some(fieldReference);
+  });
   return [...draft.steps, ...draft.terminals].some((node) => template(node.instruction))
     || draft.terminals.some((terminal) => template(terminal.operatorNotice?.subject) || template(terminal.operatorNotice?.intro)
       || terminal.operatorNotice?.replyToSlot === slot.key)

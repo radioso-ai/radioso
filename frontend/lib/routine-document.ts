@@ -1,6 +1,6 @@
 import { formatConditionLabel, formatSlotFilledLabel, instructionToBlockSegments, type ProseParagraph, type RoutineBlockBranch, type RoutineBlockEnding, type RoutineBlockGuard, type RoutineBlockInstructionSegment, type RoutineInputBinding } from '@/lib/routine-prose'
 
-import { mapRoutineOperatorNoticeText } from '@radioso/routine-definition'
+import { mapRoutineOperatorNoticeText, ROUTINE_DEFINITION_LIMITS } from '@radioso/routine-definition'
 import type { RoutineDefinitionDraft, RoutineValidationDiagnostic } from '@/lib/api-types'
 import { contextVariableLabel } from '@/lib/routine-context-variables'
 
@@ -116,6 +116,7 @@ export function guardToSentence(guard: Pick<RoutineBlockGuard, 'kind' | 'guardTe
 const bindingValue = (binding: RoutineInputBinding): string => {
   if (binding.kind === 'literal') return String(binding.value)
   if (binding.kind === 'contextVariableRef') return `context.${binding.contextVariable}`
+  if (binding.kind === 'variableRefs') return binding.refs.join(' + ')
   return binding.ref
 }
 
@@ -135,6 +136,33 @@ export function formatBindingLine(
 export function defaultVariableBindingRef(availableVariables: readonly string[], sensitiveVariables: readonly string[]): string {
   const sensitive = new Set(sensitiveVariables)
   return availableVariables.find((variable) => !sensitive.has(variable)) ?? ''
+}
+
+// The fields an input switched to joining several fields starts with (#1821): the first two that
+// are not sensitive, for the same reason as above. Fewer when fewer exist, and then the picker does
+// not offer joining, since a joined binding needs two.
+export function defaultJoinedBindingRefs(availableVariables: readonly string[], sensitiveVariables: readonly string[]): string[] {
+  const sensitive = new Set(sensitiveVariables)
+  return availableVariables.filter((variable) => !sensitive.has(variable)).slice(0, 2)
+}
+
+/**
+ * Checks or unchecks one variable of a joined binding (#1821). A checked variable goes last and
+ * the others keep their places, so an order the author wrote (`@region @style`) survives an edit;
+ * unchecking and checking again is how a variable moves to the end.
+ */
+export function toggleJoinedBindingRef(refs: readonly string[], variable: string, checked: boolean): string[] {
+  const others = refs.filter((ref) => ref !== variable)
+  return checked ? [...others, variable] : others
+}
+
+/**
+ * Whether a variable's checkbox in a joined binding is locked (#1821). A joined binding holds two
+ * variables up to the schema's limit, so the last two stay checked until a third replaces one, and
+ * no more can be checked at the limit; one variable alone is a single-variable binding instead.
+ */
+export function joinedBindingRefLocked(refs: readonly string[], variable: string): boolean {
+  return refs.includes(variable) ? refs.length <= 2 : refs.length >= ROUTINE_DEFINITION_LIMITS.joinedSlotRefs
 }
 
 // The editing schema accepts empty strings for content still being written (an unnamed

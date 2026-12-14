@@ -10,6 +10,7 @@ import type {
   RetrievalPipelinePort,
   RetrievalPipelineResult,
 } from "../../src/modules/retrieval/services/retrievalPipelineService.js";
+import { resolveSkillArguments } from "../../src/modules/routines/skillArgumentResolver.js";
 import { noopSkillEmitPort, type SkillDefinition } from "../../src/modules/skills/public.js";
 
 const sampleResult = (): RetrievalPipelineResult =>
@@ -227,6 +228,44 @@ describe("RetrievalAnswerSkillExecutor", () => {
     }, { query: "the bound question" }));
 
     expect(controller.run).toHaveBeenCalledWith(expect.objectContaining({ query: "the bound question" }));
+  });
+
+  describe("a query joined from a brief's slots (#1821)", () => {
+    const turnContext = {
+      workspaceId: "w1",
+      turn: {
+        sessionId: "conversation-1",
+        inputEvent: { id: "message-2", kind: "message", content: "Something like this photo", locale: "en" },
+        agent: { id: "agent-1", metadata: {} },
+        history: [],
+        stagedContext: [],
+        steering: [],
+      },
+    };
+    const searchWith = async (slots: Record<string, unknown>) => {
+      const controller = stubController(sampleResult());
+      const { values } = resolveSkillArguments(
+        { query: { kind: "variableRefs", refs: ["style", "region", "property_type"] } },
+        slots,
+      );
+      await new RetrievalAnswerSkillExecutor(controller).dispatch(invocation(turnContext, values));
+      return controller.run;
+    };
+
+    it("searches on every filled slot, in order, with no slot of its own for the search line", async () => {
+      expect(await searchWith({ style: "baroque", region: "Tuscany", property_type: "palazzo" }))
+        .toHaveBeenCalledWith(expect.objectContaining({ query: "baroque Tuscany palazzo" }));
+    });
+
+    it("leaves out the slots the visitor has not filled", async () => {
+      expect(await searchWith({ style: " ", region: "Tuscany" }))
+        .toHaveBeenCalledWith(expect.objectContaining({ query: "Tuscany" }));
+    });
+
+    it("falls back to the visitor's message when none of the slots is filled", async () => {
+      expect(await searchWith({}))
+        .toHaveBeenCalledWith(expect.objectContaining({ query: "Something like this photo" }));
+    });
   });
 
   it("builds a retrieval request from a routine turn context", async () => {

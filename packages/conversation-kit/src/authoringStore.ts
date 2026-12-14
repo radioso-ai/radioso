@@ -271,6 +271,11 @@ const parseRoutineInputBinding: Parser<RoutineInputBinding> = (value) => {
       ? { kind: "contextVariableRef", contextVariable: value.contextVariable }
       : INVALID;
   }
+  if (value.kind === "variableRefs") {
+    return Array.isArray(value.refs) && value.refs.length > 0 && value.refs.every((ref) => typeof ref === "string")
+      ? { kind: "variableRefs", refs: [...value.refs] }
+      : INVALID;
+  }
   return INVALID;
 };
 

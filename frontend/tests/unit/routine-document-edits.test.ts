@@ -444,6 +444,15 @@ describe('routine document edits', () => {
     expect(slotReferences(renamed, 'customer_email')).toEqual(expect.arrayContaining(['instruction in ask_email', 'binding in ask_email', 'output in ask_email', 'guard in ask_email']))
   })
 
+  it('renames a slot inside a binding that joins several fields, and counts that binding as a use (#1821)', () => {
+    const withBindings = updateBindings(source(), 'ask_email', {
+      inputBindings: { query: { kind: 'variableRefs', refs: ['topic', 'email'] } },
+    })
+    const renamed = renameSlot(withBindings, 'email', 'Customer email')
+    expect(renamed.steps[0].inputBindings?.query).toEqual({ kind: 'variableRefs', refs: ['topic', 'customer_email'] })
+    expect(slotReferences(renamed, 'customer_email')).toContain('binding in ask_email')
+  })
+
   it('lets a field that collides with a Sets variable of the same name go, keeping the row and what reads the name', () => {
     // A draft from before Sets declared variables: the row also created a field of its name.
     const tool = addStep(source(), 'tool')

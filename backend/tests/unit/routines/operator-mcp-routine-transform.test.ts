@@ -208,6 +208,12 @@ describe("applyOperatorMcpRoutineTransform", () => {
     expect(() => applyOperatorMcpRoutineTransform(bound, {
       operations: [{ kind: "remove_slot", stableSlotId: "slot_email" }],
     })).toThrow(/slot_email.*referenced/u);
+    // A binding that joins several slots (#1821) references each of them.
+    const joined = routine();
+    joined.steps[0] = { ...joined.steps[0], instruction: "Send an email.", metadata: { inputBindings: { query: { kind: "variableRefs", refs: ["topic", "email"] } } } };
+    expect(() => applyOperatorMcpRoutineTransform(joined, {
+      operations: [{ kind: "remove_slot", stableSlotId: "slot_email" }],
+    })).toThrow(/slot_email.*referenced/u);
     const prose = routine();
     prose.steps[0] = { ...prose.steps[0], instruction: "Send an email." };
     expect(applyOperatorMcpRoutineTransform(prose, {

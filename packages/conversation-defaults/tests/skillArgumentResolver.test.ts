@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import type { RoutineInputBinding } from "@radioso/conversation-contract";
+
 import { resolveSkillArguments, resolveUntypedSkillArguments } from "../src/index.js";
 
 describe("resolveSkillArguments", () => {
@@ -57,6 +59,44 @@ describe("resolveSkillArguments", () => {
     );
 
     expect(resolved).toEqual({ values: { present: "yes" }, origins: { present: "slot" } });
+  });
+
+  describe("a binding that joins several slots (#1821)", () => {
+    const query: RoutineInputBinding = { kind: "variableRefs", refs: ["style", "region", "property_type"] };
+
+    it("joins the slots' values in order with one space, as a slot argument", () => {
+      const resolved = resolveSkillArguments(
+        { query },
+        { style: "baroque", region: "Tuscany", property_type: "palazzo" },
+      );
+
+      expect(resolved).toEqual({ values: { query: "baroque Tuscany palazzo" }, origins: { query: "slot" } });
+    });
+
+    it("skips unfilled, blank and non-scalar slots, trims each value, and reads numbers, booleans and a picked card", () => {
+      const resolved = resolveSkillArguments(
+        { query: { kind: "variableRefs", refs: ["style", "region", "rooms", "garden", "notes", "listing", "missing"] } },
+        {
+          style: "  baroque  ",
+          region: "   ",
+          rooms: 4,
+          garden: true,
+          notes: ["not", "a", "scalar"],
+          listing: { key: "villa-7", title: "Villa Sette" },
+        },
+      );
+
+      expect(resolved.values).toEqual({ query: "baroque 4 true Villa Sette" });
+    });
+
+    it("omits the argument when every slot is empty, so the skill keeps its own default", () => {
+      const resolved = resolveSkillArguments(
+        { query },
+        { style: "", region: undefined },
+      );
+
+      expect(resolved).toEqual({ values: {}, origins: {} });
+    });
   });
 
   it("resolves no bindings to empty values and origins", () => {

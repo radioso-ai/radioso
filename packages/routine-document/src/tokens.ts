@@ -125,7 +125,9 @@ const formatBinding = (binding: RoutineInputBinding): string =>
     ? `@${binding.ref}`
     : binding.kind === 'contextVariableRef'
       ? `ctx.${binding.contextVariable}`
-      : formatLiteral(binding.value)
+      : binding.kind === 'variableRefs'
+        ? binding.refs.map((ref) => `@${ref}`).join(' ')
+        : formatLiteral(binding.value)
 
 // A skill chip carries optional typed bindings (spec 090). They have no inline form in
 // prose, so they ride in a bracket suffix that only appears when non-default — an unbound
@@ -258,6 +260,7 @@ const referencedVariableIds = (paragraphs: ProseParagraph[]): Set<string> => {
       if (segment.chipKind === 'skill') {
         for (const binding of Object.values(segment.inputBindings ?? {})) {
           if (binding.kind === 'variableRef') ids.add(binding.ref)
+          if (binding.kind === 'variableRefs') for (const ref of binding.refs) ids.add(ref)
         }
         for (const ref of Object.values(segment.outputAssignments ?? {})) ids.add(ref)
       }
@@ -362,8 +365,11 @@ const coerceLiteral = (raw: string): RoutineFieldGuardValue => {
   return trimmed
 }
 
+// `@style @region` joins several slots into one input (#1821); one `@slot` is a single slot.
 const parseBinding = (raw: string): RoutineInputBinding => {
   const trimmed = raw.trim()
+  const refs = trimmed.split(/\s+/u)
+  if (refs.length > 1 && refs.every((ref) => ref.startsWith('@'))) return { kind: 'variableRefs', refs: refs.map((ref) => ref.slice(1)) }
   if (trimmed.startsWith('@')) return { kind: 'variableRef', ref: trimmed.slice(1) }
   if (trimmed.startsWith('ctx.')) return { kind: 'contextVariableRef', contextVariable: trimmed.slice(4) }
   return { kind: 'literal', value: coerceLiteral(trimmed) }

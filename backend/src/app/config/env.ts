@@ -479,11 +479,11 @@ const envSchema = z.object({
   FACET_EXTRACTION_WORKER_BATCH_SIZE: z.coerce.number().int().positive().max(500).default(10),
   FACET_EXTRACTION_JOB_LEASE_MS: z.coerce.number().int().positive().default(300_000),
   WEBSITE_CRAWLER_ENABLED: booleanish(true),
-  // #1260 measurement window: runs the retired pre-compose coverage assessor
-  // concurrently with compose, off the critical path, to record how often it
-  // agrees with the answer envelope head. Defaults on for the window; flip off
-  // to stop the shadow call entirely once its cost is no longer wanted.
-  ANSWER_COVERAGE_SHADOW_ASSESSOR_ENABLED: booleanish(true),
+  // Runs the separate pre-compose coverage assessor (#1260) concurrently with
+  // compose, off the critical path, to record how often it agrees with the
+  // answer envelope head. It costs one extra model call per grounded turn, so
+  // it is off unless a deployment that wants the second opinion turns it on.
+  ANSWER_COVERAGE_SHADOW_ASSESSOR_ENABLED: booleanish(false),
   // The quick-reply lane's rollback lever. "off" plans every turn without the lane, so
   // the planner prompt carries no quick-reply wording and every direct turn is composed.
   CHAT_QUICK_REPLY_LANE: emptyStringToDefault(z.enum(["on", "off"]), "on"),

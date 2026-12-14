@@ -1,6 +1,7 @@
 import { ZERO_TOLERANCE_JUDGE_TAG, type ConversationQualityCase } from "../../../src/modules/eval/suite/index.js";
 import { renderVisitorImageTurn } from "../../../src/modules/visitorImages/public.js";
 import { seedDirectiveConfigWith } from "./agent.js";
+import { disputedClaimCases } from "./disputedClaimCases.js";
 import { pdfFigureCases } from "./pdfFigureCases.js";
 import { refinementCases } from "./refinementCases.js";
 import { specificCaseCases } from "./specificCaseCases.js";
@@ -1656,5 +1657,6 @@ export const conversationQualityCases: ConversationQualityCase[] = [
   ...sectionedPageCases,
   ...refinementCases,
   ...specificCaseCases,
+  ...disputedClaimCases,
   ...pdfFigureCases,
 ];

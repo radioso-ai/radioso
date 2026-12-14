@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T23:04:16.648Z",
+  "generatedAt": "2026-12-14T11:04:10.010Z",
   "passThreshold": 1,
   "cases": {
     "directive-refund-empathy": {
@@ -576,6 +576,36 @@
       "status": "pass",
       "passRate": 1,
       "samples": 3
+    },
+    "disputed-claim-corrects-itself": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "disputed-claim-explains-its-no": {
+      "status": "fail",
+      "passRate": 0.2,
+      "samples": 5
+    },
+    "disputed-claim-right-claim-stands": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
+    },
+    "earlier-action-result-stays-usable": {
+      "status": "fail",
+      "passRate": 0,
+      "samples": 5
+    },
+    "out-of-scope-qualifier-teach-language": {
+      "status": "fail",
+      "passRate": 0.6,
+      "samples": 5
+    },
+    "stated-negative-stays-answered": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 5
     }
   }
 }

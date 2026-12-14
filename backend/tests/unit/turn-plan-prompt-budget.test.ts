@@ -143,8 +143,9 @@ const promptTokens = (prompt: { systemPrompt: string; prompt: string }): number 
 // rendered with every section at the eligibility bounds (about 7,550 tokens when this was
 // set). The budget no longer stops a rule from growing, so this does. A change that grows
 // the rules past it raises it in the same change, with a live eval run showing the fused
-// planner still holds at the larger prompt.
-const PLANNER_RULES_CEILING_TOKENS = 7_900;
+// planner still holds at the larger prompt. Raised from 7,900 with the rule that a message
+// disputing an earlier claim routes to retrieval.
+const PLANNER_RULES_CEILING_TOKENS = 7_950;
 
 const everySectionAtTheBounds: Parameters<typeof estimateTurnPlanningContentTokens>[0] = {
   query: "q",

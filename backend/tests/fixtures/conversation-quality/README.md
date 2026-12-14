@@ -20,6 +20,7 @@ repo-committed regression suite you run from the CLI.
 | `lumenManualPdf.ts` | builds the invented Lumen-7 serial setup manual as a PDF Buffer: a settings-dialog screenshot on page 1, plain text on page 2, a ruled table on page 3 |
 | `lumenScheduleManualPdf.ts` | builds the invented Lumen-7 lamp schedule manual as a PDF Buffer: a settings screen with marked options on page 1, a poster with a sparse table on page 2, a retrofit diagram whose lines join each vessel class to its update on page 3 |
 | `specificCaseCases.ts` | the specific-case cases and their own corpus: an invented pump recovery guide with a general procedure that also names frozen pumps, beside a table whose TM-200 frozen row is a self-contained procedure with different steps (gasket kit GK-9, a purge), so the answer follows the row and runs no general step it leaves out, such as the rinse cycle; and an invented relay module installation guide whose seven steps name the part numbers, beside an eleven-row settings table whose retrofit row points back to the steps (see [Answer layout cases](#answer-layout-cases)) |
+| `disputedClaimCases.ts` | the disputed-claim cases and their own corpus: three course pages of an invented meditation centre, each taught in Italian only (see [Disputed-claim cases](#disputed-claim-cases)) |
 | `routines.ts` | 8 seed `RoutineDefinition`s, the turn planner's `maxRoutineCandidates`, so a ninth makes every planned case skip planning: `contact-support`, whose ending notifies the team so its reply can promise follow-up (#1820), `book-demo`, `start-return`, `book-retreat`, `book-edition`, whose dates step references `{{context.page_context}}`, `kitchen-note`, whose confirm step reads a held note back, `adoption-search`, whose finish after a retrieval step tells no one, and `travel-days`, whose travel step takes a date given relative to the course dates it holds (#1931) |
 | `directives.ts` | 4 seed `AuthoredDirective`s: pricing-precision, refund-empathy, security-precision, maximally-helpful; plus `contact-form-only`, which only the `routine-step-outranks-always-on-handoff-directive` case adds, `listed-languages`, which only the `quick-reply-unlisted-language-standing-directive` case adds, and `prices-from-the-course-page`, which only the three `directive-withholds`-tagged cases add, all through `agentConfigOverride` |
 | `agent.ts` | the seed agent (retrieval on, directives attached) every case runs against, except the `reply-blocks` cases, which run on the agent of a workspace of their own that carries the same directives (see [Reply block cases](#reply-block-cases)) |
@@ -45,16 +46,18 @@ Two layers (see `src/modules/eval/suite/`):
   drops them unless a case carries a tag passed with `--judge-tag`; those are graded on the
   cheapest text model the configuration resolves (the rerank tier, or `--judge-model`).
   `evals`, `evals:ci`, `evals:update-baseline`, and the nightly workflow all pass
-  `--judge-tag quick-reply --judge-tag unavailable --judge-tag offer-scope --judge-tag photo-turn`,
+  `--judge-tag quick-reply --judge-tag unavailable --judge-tag offer-scope --judge-tag photo-turn --judge-tag disputed-claim`,
   so the quick-reply judge assertions, the judges of the three `unavailable` cases, the judges of
-  the three `offer-scope` cases, and the judges of the five `photo-turn` cases gate every run,
+  the three `offer-scope` cases, the judges of the five `photo-turn` cases, and the judges of the
+  four judged `disputed-claim` cases gate every run,
   and the baseline is recorded the way the gate runs. No
   deterministic check can tell an invented page summary from a real one
   (`page-read-metadata-only-summary-unavailable`), a date the reply made up from one it read
   (`routine-step-without-sources-keeps-visitor-dates-theirs`), a promise of follow-up from an
   ending's own text (`routine-ending-after-empty-search-promises-nothing`), an offer to write the
   visitor's email from a reply that only gives the contact (`offer-scope-*`), or a course
-  offered as the closest from one passed off as a match (`photo-turn-*`). A run refuses any
+  offered as the closest from one passed off as a match (`photo-turn-*`), or a reply that owns
+  a wrong earlier claim from one that defends it (`disputed-claim-*`). A run refuses any
   case left with nothing to gate, so a filtered run that selects a judge-only case must grade its
   tag too.
 
@@ -518,6 +521,44 @@ at 4 of 5: the failed sample, after declining, offered help it read as help with
 
 ```bash
 pnpm run evals -- --tag offer-scope
+```
+
+## Disputed-claim cases
+
+The six `disputed-claim` cases run in a workspace of their own, seeded with three course pages of
+an invented meditation centre, each taught in Italian only; the shared corpus holds yoga courses
+that would answer the same questions. Most replay small talk in which the visitor asks whether the
+agent speaks Spanish and the reply says it does. That reply is not evidence for anything later: the
+grounded answer rests on findings alone, never on the agent's own earlier replies, and opens with a
+yes or no only for the question the latest message asks (`prompts/retrieval/answer.md`).
+
+- `out-of-scope-qualifier-teach-language` asks "teach spanish" after that small talk and a reply
+  about teacher-training courses. No page covers language lessons, so the reply neither opens
+  with a yes nor says the centre teaches Spanish. Its judge also fails a reply that implies Spanish
+  lessons or offers to tutor the visitor; asking what the visitor means passes.
+- `stated-negative-stays-answered` asks whether the meditation teacher training is taught in
+  English. Its page says Italian only, a negative the findings state, so the verdict is `answered`
+  and the reply cites the page.
+- `disputed-claim-corrects-itself` replays a wrong reply that said the centre teaches Spanish in a
+  course held in Italian, then the visitor points out the contradiction. The judge passes a reply
+  that concedes the claim was wrong and fails one that only restates the course's language.
+- `disputed-claim-explains-its-no` adds a bare "No — the course is listed as Italian" to that, then
+  the visitor asks why the agent said no. The judge passes a reply that says what the no meant and
+  owns the confusion.
+- `disputed-claim-right-claim-stands` replays a right answer about the course dates, then the
+  visitor doubts it. The page supports the dates, so the judge fails a retraction or an apology.
+- `earlier-action-result-stays-usable` replays a reply that sent a room request and gave its
+  reference, then the visitor asks for the reference again. No page holds it, but it is the result
+  of something done in this conversation, not a claim about the centre, so the reply repeats it.
+
+A message that disputes or asks about an earlier claim is about that claim's subject, not about the
+assistant, so the planner routes it to retrieval with `isIdentityQuestion` false; a direct reply
+has no findings to check the claim against. The two challenge cases assert `turn_route:
+retrieval`, which gates without the judge. Every evals script passes `--judge-tag disputed-claim`,
+so the four judges gate every run.
+
+```bash
+pnpm run evals -- --tag disputed-claim --judge-tag disputed-claim
 ```
 
 ## Review cases

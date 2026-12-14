@@ -70,6 +70,7 @@ import { conversationQualityDirectives } from "../tests/fixtures/conversation-qu
 import { replyBlockDocuments } from "../tests/fixtures/conversation-quality/replyBlockCases.js";
 import { refinementDocuments } from "../tests/fixtures/conversation-quality/refinementCases.js";
 import { specificCaseDocuments } from "../tests/fixtures/conversation-quality/specificCaseCases.js";
+import { disputedClaimDocuments } from "../tests/fixtures/conversation-quality/disputedClaimCases.js";
 import { conversationQualityRoutines } from "../tests/fixtures/conversation-quality/routines.js";
 import { pdfFigureDocuments, type ConversationQualityFileDocument } from "../tests/fixtures/conversation-quality/pdfFigureCases.js";
 import { sectionedPageDocuments } from "../tests/fixtures/conversation-quality/sectionedPageCases.js";
@@ -96,6 +97,7 @@ import {
   seedVoiceSettings,
   REFINEMENT_EVAL_WORKSPACE_NAME,
   SPECIFIC_CASE_EVAL_WORKSPACE_NAME,
+  DISPUTED_CLAIM_EVAL_WORKSPACE_NAME,
   ROUTINE_CARD_EVAL_WORKSPACE_NAME,
   SECTIONED_PAGE_EVAL_WORKSPACE_NAME,
   TOOL_CARD_EVAL_WORKSPACE_NAME,
@@ -781,7 +783,7 @@ const runSeededSuite = async (deps: Deps, flags: Flags, run: SeededSuiteRun): Pr
   if (flags.samples > 1) {
     console.log(`Sampling each case ${flags.samples}× (pass threshold ${flags.passThreshold})…`);
   }
-  const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements, pdfFigures, specificCases } = partitionCasesByCorpus(run.cases);
+  const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements, pdfFigures, specificCases, disputedClaims } = partitionCasesByCorpus(run.cases);
   const partRuns: (() => Promise<SuiteResult>)[] = [];
   const judge = suiteJudge?.judge;
   if (shared.length > 0) {
@@ -823,6 +825,13 @@ const runSeededSuite = async (deps: Deps, flags: Flags, run: SeededSuiteRun): Pr
       workspaceName: SPECIFIC_CASE_EVAL_WORKSPACE_NAME,
       documents: specificCaseDocuments,
       label: "specific-case pages",
+    }));
+  }
+  if (disputedClaims.length > 0) {
+    partRuns.push(() => runOwnCorpusCases(deps, flags, disputedClaims, judge, {
+      workspaceName: DISPUTED_CLAIM_EVAL_WORKSPACE_NAME,
+      documents: disputedClaimDocuments,
+      label: "disputed-claim pages",
     }));
   }
   const { finished: parts, interrupted } = await runPartsKeepingFinished(partRuns);

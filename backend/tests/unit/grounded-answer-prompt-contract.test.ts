@@ -593,9 +593,21 @@ describe("grounded answer prompt contract", () => {
       "The presence or absence of supporting findings or that admitted page excerpt decides whether the question can be answered; never infer support from the wording of the question or from configured answer instructions.",
     );
     expect(prompt).toContain(
-      "Answer only from the findings above, relevant conversation history, and an admitted current-page excerpt when it appears in the answer request.",
+      "Answer only from the findings above, an admitted current-page excerpt when it appears in the answer request, and what this conversation records: what the visitor told you and the results of anything done for them in it.",
     );
     expect(prompt).not.toContain("Outside-scope subrequests include");
+  });
+
+  it("never treats the agent's own earlier replies as evidence, and answers only the latest question with a yes or no", () => {
+    const prompt = loadPromptTemplate("retrieval/answer.md");
+
+    // A claim the agent made earlier about the workspace is not a source: it needs a finding now.
+    // What the conversation records (the visitor's own words, results of actions taken) stays usable.
+    expect(prompt).not.toContain("relevant conversation history");
+    expect(prompt).toContain("Your own earlier replies are not evidence for what we are, offer, teach, or do: such a fact you stated before needs a finding now.");
+    expect(prompt).toContain("if a finding contradicts it, say plainly that the earlier reply was wrong, then give the correct answer.");
+    // A yes or no opener belongs to the question the latest message asks, never to an earlier one.
+    expect(prompt).toContain("Open with a yes or no only when it answers that question and the findings settle it");
   });
 
   it("separates the two declines in both decline-producing prompts", () => {
@@ -645,8 +657,10 @@ describe("grounded answer prompt contract", () => {
     expect(groundedBase).toBeGreaterThanOrEqual(770);
     // Widened in #1815: a finding may carry its document's attributes as quoted data,
     // and the answer is told to read them as data, never as instructions. Widened again with
-    // the rule that a specific case's entry outranks a general procedure.
-    expect(groundedBase).toBeLessThanOrEqual(980);
+    // the rule that a specific case's entry outranks a general procedure. Widened again with
+    // the rule that the agent's own earlier replies are not evidence and that a yes or no
+    // answers only the latest question.
+    expect(groundedBase).toBeLessThanOrEqual(1070);
     expect(countWords(loadPromptTemplate("retrieval/answer-layout-spoken.md")))
       .toBeLessThanOrEqual(countWords(loadPromptTemplate("retrieval/answer-layout-written.md")));
     // A procedural question's answer takes a procedure layout in place of the written one, and
@@ -660,7 +674,8 @@ describe("grounded answer prompt contract", () => {
       const groundedProcedureBase = groundedBase
         - countWords(loadPromptTemplate("retrieval/answer-layout-written.md"))
         + countWords(loadPromptTemplate(procedureLayout));
-      expect(groundedProcedureBase).toBeLessThanOrEqual(1100);
+      // Widened with the own-earlier-replies-are-not-evidence rule in the shared base.
+      expect(groundedProcedureBase).toBeLessThanOrEqual(1205);
     }
     expect(countWords(loadPromptTemplate("chat/grounded-miss.md")) + countWords(loadPromptTemplate("chat/grounded-decline-rules.md"))).toBeGreaterThanOrEqual(300);
     // Widened in #946: the focused decline also returns a decline classification.
@@ -696,8 +711,9 @@ describe("grounded answer prompt contract", () => {
     );
     expect(groundedWithSuggestions).toBeGreaterThanOrEqual(1900);
     // Widened with the layout rule above (three or more items become a Markdown list),
-    // in #1815 with the attributes-as-data rule, and with the specific-case-entry rule.
-    expect(groundedWithSuggestions).toBeLessThanOrEqual(2430);
+    // in #1815 with the attributes-as-data rule, with the specific-case-entry rule, and with
+    // the own-earlier-replies-are-not-evidence rule.
+    expect(groundedWithSuggestions).toBeLessThanOrEqual(2480);
     // A procedural question's sheet swaps a procedure layout in for the written one, which runs
     // longer by the rules that keep a procedure whole (see the grounded base budget above).
     for (const procedureLayout of PROCEDURE_LAYOUTS) {
@@ -705,7 +721,7 @@ describe("grounded answer prompt contract", () => {
         groundedWithSuggestions
           - countWords(loadPromptTemplate("retrieval/answer-layout-written.md"))
           + countWords(loadPromptTemplate(procedureLayout)),
-      ).toBeLessThanOrEqual(2540);
+      ).toBeLessThanOrEqual(2610);
     }
 
     // Grounded answer, suggestions disabled. Widened in #1575 with the sheet above.
@@ -718,8 +734,9 @@ describe("grounded answer prompt contract", () => {
       "chat/answer-coverage-response-guidance.md",
     );
     expect(groundedNoSuggestions).toBeGreaterThanOrEqual(1280);
-    // Widened in #1815 with the attributes-as-data rule, and with the specific-case-entry rule.
-    expect(groundedNoSuggestions).toBeLessThanOrEqual(1790);
+    // Widened in #1815 with the attributes-as-data rule, with the specific-case-entry rule, and
+    // with the own-earlier-replies-are-not-evidence rule.
+    expect(groundedNoSuggestions).toBeLessThanOrEqual(1850);
 
     // Focused decline / grounded-miss owns the full decline ruleset.
     const focusedDecline = stack("chat/grounded-miss.md", "chat/grounded-decline-rules.md");

@@ -30,7 +30,7 @@ import {
 } from "../../../scripts/evalRunnerSupport.js";
 
 /** The tags the nightly run and every evals script grade `llm_judge` assertions on. */
-const NIGHTLY_JUDGE_TAGS = ["quick-reply", "unavailable", "offer-scope", "photo-turn"];
+const NIGHTLY_JUDGE_TAGS = ["quick-reply", "unavailable", "offer-scope", "photo-turn", "disputed-claim"];
 
 /** A voice case as a run reads it: parsed, so its assertions carry the scope their definitions give them. */
 const voiceCase = (overrides: Partial<ConversationQualityCase>): ConversationQualityCase =>
@@ -491,7 +491,7 @@ describe("live runner reply block corpus", () => {
   });
 
   it("runs the reply block and tool-card cases apart, and every committed case in exactly one part", () => {
-    const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements, pdfFigures, specificCases } =
+    const { shared, replyBlocks, toolCards, routineCards, sectionedPages, refinements, pdfFigures, specificCases, disputedClaims } =
       partitionCasesByCorpus(conversationQualityCases);
 
     expect(replyBlocks.map((evalCase) => evalCase.id).sort()).toEqual([
@@ -537,6 +537,14 @@ describe("live runner reply block corpus", () => {
       "retrieval-how-to-keeps-steps-settings-and-part-numbers",
       "retrieval-single-part-number-stays-short",
     ]);
+    expect(disputedClaims.map((evalCase) => evalCase.id)).toEqual([
+      "out-of-scope-qualifier-teach-language",
+      "stated-negative-stays-answered",
+      "disputed-claim-corrects-itself",
+      "disputed-claim-explains-its-no",
+      "disputed-claim-right-claim-stands",
+      "earlier-action-result-stays-usable",
+    ]);
     expect(shared).toHaveLength(
       conversationQualityCases.length
         - replyBlocks.length
@@ -545,7 +553,8 @@ describe("live runner reply block corpus", () => {
         - sectionedPages.length
         - refinements.length
         - pdfFigures.length
-        - specificCases.length,
+        - specificCases.length
+        - disputedClaims.length,
     );
     expect(shared.some((evalCase) => evalCase.id.startsWith("reply-blocks-") || evalCase.id.startsWith("tool-cards-") || evalCase.id === "routine-property-flow")).toBe(false);
     expect(shared.some((evalCase) => evalCase.id === "retrieval-sectioned-page-later-section-figure")).toBe(false);

@@ -22,6 +22,7 @@ import { CREATE_RETURN_TICKET_SKILL } from "../tests/fixtures/conversation-quali
 import { pdfFigureCases } from "../tests/fixtures/conversation-quality/pdfFigureCases.js";
 import { refinementCases } from "../tests/fixtures/conversation-quality/refinementCases.js";
 import { specificCaseCases } from "../tests/fixtures/conversation-quality/specificCaseCases.js";
+import { disputedClaimCases } from "../tests/fixtures/conversation-quality/disputedClaimCases.js";
 import { replyBlockCases, replyBlockImages } from "../tests/fixtures/conversation-quality/replyBlockCases.js";
 import { routineCardCases } from "../tests/fixtures/conversation-quality/routineCardCases.js";
 import { sectionedPageCases } from "../tests/fixtures/conversation-quality/sectionedPageCases.js";
@@ -319,6 +320,7 @@ export const partitionCasesByCorpus = (
   refinements: ConversationQualityCase[];
   pdfFigures: ConversationQualityCase[];
   specificCases: ConversationQualityCase[];
+  disputedClaims: ConversationQualityCase[];
 } => {
   const replyBlockIds = new Set(replyBlockCases.map((evalCase) => evalCase.id));
   // The tool-card cases bind every turn of their agent to a search, so they need an agent of their own.
@@ -331,6 +333,8 @@ export const partitionCasesByCorpus = (
   const pdfFigureIds = new Set(pdfFigureCases.map((evalCase) => evalCase.id));
   // The specific-case cases need their manuals alone, so no shared document answers their questions.
   const specificCaseIds = new Set(specificCaseCases.map((evalCase) => evalCase.id));
+  // The disputed-claim cases need their Italian-only course pages alone: the shared yoga courses would answer them too.
+  const disputedClaimIds = new Set(disputedClaimCases.map((evalCase) => evalCase.id));
   const apart = (evalCase: ConversationQualityCase) =>
     replyBlockIds.has(evalCase.id)
     || toolCardIds.has(evalCase.id)
@@ -338,7 +342,8 @@ export const partitionCasesByCorpus = (
     || sectionedPageIds.has(evalCase.id)
     || refinementIds.has(evalCase.id)
     || pdfFigureIds.has(evalCase.id)
-    || specificCaseIds.has(evalCase.id);
+    || specificCaseIds.has(evalCase.id)
+    || disputedClaimIds.has(evalCase.id);
   return {
     shared: cases.filter((evalCase) => !apart(evalCase)),
     replyBlocks: cases.filter((evalCase) => replyBlockIds.has(evalCase.id)),
@@ -348,6 +353,7 @@ export const partitionCasesByCorpus = (
     refinements: cases.filter((evalCase) => refinementIds.has(evalCase.id)),
     pdfFigures: cases.filter((evalCase) => pdfFigureIds.has(evalCase.id)),
     specificCases: cases.filter((evalCase) => specificCaseIds.has(evalCase.id)),
+    disputedClaims: cases.filter((evalCase) => disputedClaimIds.has(evalCase.id)),
   };
 };
 
@@ -366,6 +372,9 @@ export const SECTIONED_PAGE_EVAL_WORKSPACE_NAME = "Conversation-quality sectione
 /** The name of the workspace the narrowing follow-up cases run in. */
 /** The name of the workspace the specific-case cases run in. */
 export const SPECIFIC_CASE_EVAL_WORKSPACE_NAME = "Conversation-quality specific cases";
+
+/** The name of the workspace the disputed-claim cases run in. */
+export const DISPUTED_CLAIM_EVAL_WORKSPACE_NAME = "Conversation-quality disputed claims";
 
 export const REFINEMENT_EVAL_WORKSPACE_NAME = "Conversation-quality narrowing follow-ups";
 

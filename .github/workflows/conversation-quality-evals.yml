@@ -110,11 +110,13 @@ jobs:
         # assertions, `--judge-tag unavailable` the judges of the metadata-only page case and
         # the routine step with no source for the dates it states, `--judge-tag offer-scope`
         # the judges of the replies that must not offer to write for the visitor, and
-        # `--judge-tag photo-turn` the judges of the replies to a turn carrying a photo, on the
-        # configuration's rerank-tier model; every other case scores its deterministic layer.
+        # `--judge-tag photo-turn` the judges of the replies to a turn carrying a photo, and
+        # `--judge-tag disputed-claim` the judges of the replies to a visitor disputing an earlier
+        # claim, on the configuration's rerank-tier model; every other case scores its
+        # deterministic layer.
         run: |
           code=0
-          node --env-file=./.env.evals --import tsx ./scripts/runEvals.ts --samples ${{ github.event.inputs.samples || '5' }} --judge-tag quick-reply --judge-tag unavailable --judge-tag offer-scope --judge-tag photo-turn || code=$?
+          node --env-file=./.env.evals --import tsx ./scripts/runEvals.ts --samples ${{ github.event.inputs.samples || '5' }} --judge-tag quick-reply --judge-tag unavailable --judge-tag offer-scope --judge-tag photo-turn --judge-tag disputed-claim || code=$?
           if [ "$code" -eq 75 ]; then echo "infrastructure=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           exit "$code"
 

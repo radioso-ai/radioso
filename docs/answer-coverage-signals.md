@@ -57,4 +57,4 @@ Selecting a question, from the examples or the full list, opens its conversation
 
 ## Shadow assessor
 
-A retrieval turn with admitted evidence also runs a second, off-path coverage call whose only job is comparing its verdict against the recorded one. The comparison never changes an answer, a directive, a routine, or the reaction trace, and it never runs against a draft test chat or an eval replay. Set `ANSWER_COVERAGE_SHADOW_ASSESSOR_ENABLED=false` in the backend environment to turn it off.
+Set `ANSWER_COVERAGE_SHADOW_ASSESSOR_ENABLED=true` in the backend environment when you want a second opinion on each coverage verdict. Every retrieval turn with admitted evidence then runs a second, off-path coverage call whose only job is comparing its verdict against the recorded one. It costs one extra model call per such turn, so it is off by default. The comparison never changes an answer, a directive, a routine, or the reaction trace, and it never runs against a draft test chat or an eval replay. Its result goes to the `answer_coverage_shadow_agreement_total` counter and the turn's trace attributes, so read it where metrics or traces are exported.

@@ -606,7 +606,7 @@ imports from `services/`.
   but nothing is written. `answerCoverageShadowAssessor.ts` runs
   `llmAnswerCoverageProducer.ts` concurrently with compose, off the critical
   path, for a measurement window
-  (`ANSWER_COVERAGE_SHADOW_ASSESSOR_ENABLED`, default on); it never
+  (`ANSWER_COVERAGE_SHADOW_ASSESSOR_ENABLED`, default off); it never
   influences the turn and only records agreement between the head and shadow
   classifications. The engine side of the port — directive applicability from
   the head, coverage routine candidate evaluation and ranked activation,

@@ -40,6 +40,24 @@ describe('inline chip tokens', () => {
       expect(token).toContain('work_email')
       expect(token).toContain('booking_id')
     })
+
+    it('writes an input that joins several slots as `@a @b` and reads it back, slots and all (#1821)', () => {
+      const token = tokenForChip(chipSegment({
+        kind: 'chip',
+        chipKind: 'skill',
+        refId: 'search_catalogue',
+        label: 'Search catalogue',
+        inputBindings: { query: { kind: 'variableRefs', refs: ['style', 'region'] }, note: { kind: 'variableRef', ref: 'mood' } },
+      }))
+      expect(token).toBe('#search_catalogue[in query=@style @region, note=@mood]')
+
+      const doc = parseProseDoc(`Then ${token}.`, (name) => name === 'search_catalogue')
+      const chip = doc.paragraphs[0]?.segments.find((segment) => segment.kind === 'chip')
+      expect(chip).toMatchObject({
+        inputBindings: { query: { kind: 'variableRefs', refs: ['style', 'region'] }, note: { kind: 'variableRef', ref: 'mood' } },
+      })
+      expect(doc.variables.map((variable) => variable.id)).toEqual(expect.arrayContaining(['style', 'region', 'mood']))
+    })
   })
 
   describe('parseProseDoc', () => {

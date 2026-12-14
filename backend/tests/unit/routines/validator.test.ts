@@ -228,6 +228,70 @@ describe("validateRoutineDefinition authoring catalog context", () => {
     expect(result).toEqual({ ok: true, diagnostics: [] });
   });
 
+  describe("an input that joins several slots (#1821)", () => {
+    const slots: RoutineDefinition["slots"] = [
+      { stableSlotId: "slot_style", key: "style", type: "text", required: true, description: null, ordinal: 0 },
+      { stableSlotId: "slot_region", key: "region", type: "text", required: false, description: null, ordinal: 1 },
+      { stableSlotId: "slot_rooms", key: "rooms", type: "number", required: false, description: null, ordinal: 2 },
+    ];
+    const searchStep = (ordinal: number, refs: string[]): RoutineDefinition["steps"][number] => ({
+      stableStepId: "search",
+      kind: "tool",
+      instruction: "Search the catalogue.",
+      toolRef: "catalogue.search",
+      actionType: null,
+      ordinal,
+      metadata: { inputBindings: { query: { kind: "variableRefs", refs } } },
+    });
+    const validate = (
+      steps: RoutineDefinition["steps"],
+      transitions: RoutineDefinition["transitions"],
+      inputType: "text" | "number" | "email" | "date" = "text",
+      extraSlots: RoutineDefinition["slots"] = [],
+    ) =>
+      validateRoutineDefinition(definitionWithSteps(steps, transitions, [...slots, ...extraSlots]), {
+        skillDescriptors: descriptors(descriptor("catalogue.search", [{ key: "query", type: inputType, required: true }])),
+      });
+    const collectThenSearch = (refs: string[], inputType: "text" | "number" | "email" | "date" = "text", extraSlots: RoutineDefinition["slots"] = []) => validate([
+      { stableStepId: "collect", kind: "chat", instruction: "Ask for {{slot.style}}, then {{slot.region}} and {{slot.rooms}} if they come up.", toolRef: null, actionType: null, ordinal: 0, metadata: {} },
+      searchStep(1, refs),
+    ], [
+      { fromStep: "collect", toRef: "search", guardKind: "default", guardText: null, ordinal: 0 },
+      { fromStep: "search", toRef: "done", guardKind: "default", guardText: null, ordinal: 1 },
+    ], inputType, extraSlots);
+
+    it("accepts text and number slots on a required text input once one of them is guaranteed", () => {
+      expect(collectThenSearch(["style", "region", "rooms"])).toEqual({ ok: true, diagnostics: [] });
+    });
+
+    it("flags an unknown slot and a picked card, each on its own", () => {
+      const pick = { stableSlotId: "slot_pick", key: "pick", type: "item" as const, required: false, description: null, ordinal: 3 };
+      const atQuery = collectThenSearch(["style", "typo", "pick"], "text", [pick]).diagnostics
+        .filter((diagnostic) => diagnostic.location === "step:search.inputBindings.query");
+      expect(atQuery).toEqual([
+        expect.objectContaining({ code: "unknown_variable_ref", location: "step:search.inputBindings.query", message: expect.stringContaining("\"typo\"") }),
+        expect.objectContaining({ code: "input_type_mismatch", location: "step:search.inputBindings.query", message: expect.stringContaining("\"pick\"") }),
+      ]);
+    });
+
+    it.each(["number", "email", "date"] as const)("flags a %s input, which a joined line of text cannot fill", (inputType) => {
+      expect(collectThenSearch(["style", "region"], inputType).diagnostics).toContainEqual(
+        expect.objectContaining({ code: "input_type_mismatch", location: "step:search.inputBindings.query" }),
+      );
+    });
+
+    it("flags a required input when none of its slots is guaranteed before the step", () => {
+      const result = validate([searchStep(0, ["style", "region"])], [
+        { fromStep: "search", toRef: "done", guardKind: "default", guardText: null, ordinal: 0 },
+      ]);
+
+      expect(result.diagnostics).toContainEqual(expect.objectContaining({
+        code: "unsatisfiable_required_input",
+        location: "step:search.inputBindings.query",
+      }));
+    });
+  });
+
   describe("slot types a skill input takes", () => {
     const slots = [
       { stableSlotId: "slot_count", key: "count", type: "number" as const, required: false, description: null, ordinal: 0 },

@@ -255,8 +255,12 @@ export class RoutineSkillExecutorDispatcher implements ConversationRoutineSkillD
       : resolveUntypedSkillArguments(state.variables ?? {}, input.sensitiveSlotKeys);
     // A binding that names a sensitive slot hands the skill the value itself; the executor masks it
     // in every copy it keeps beyond the delivery (the workspace event log's contact request).
+    // An input that joins several slots is sensitive when any one of them is (#1821).
+    const sensitiveSlots = new Set(input.sensitiveSlotKeys ?? []);
     const sensitiveInputKeys = Object.entries(inputBindings ?? {})
-      .filter(([, binding]) => binding.kind === "variableRef" && (input.sensitiveSlotKeys ?? []).includes(binding.ref))
+      .filter(([, binding]) => binding.kind === "variableRef"
+        ? sensitiveSlots.has(binding.ref)
+        : binding.kind === "variableRefs" && binding.refs.some((ref) => sensitiveSlots.has(ref)))
       .map(([inputKey]) => inputKey);
     const execute = async (): Promise<RoutineSkillResult> => {
       let result: SkillDispatchResult;

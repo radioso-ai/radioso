@@ -6417,6 +6417,33 @@
                               "contextVariable"
                             ],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "variableRefs"
+                                ]
+                              },
+                              "refs": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120,
+                                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                                },
+                                "minItems": 2,
+                                "maxItems": 6
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "refs"
+                            ],
+                            "additionalProperties": false
                           }
                         ]
                       }
@@ -7178,6 +7205,33 @@
                                 "required": [
                                   "kind",
                                   "contextVariable"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "variableRefs"
+                                    ]
+                                  },
+                                  "refs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 120,
+                                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                                    },
+                                    "minItems": 2,
+                                    "maxItems": 6
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "refs"
                                 ],
                                 "additionalProperties": false
                               }
@@ -8042,6 +8096,33 @@
                               "contextVariable"
                             ],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "variableRefs"
+                                ]
+                              },
+                              "refs": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120,
+                                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                                },
+                                "minItems": 2,
+                                "maxItems": 6
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "refs"
+                            ],
+                            "additionalProperties": false
                           }
                         ]
                       }
@@ -8875,6 +8956,33 @@
                                 "required": [
                                   "kind",
                                   "contextVariable"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "variableRefs"
+                                    ]
+                                  },
+                                  "refs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 120,
+                                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                                    },
+                                    "minItems": 2,
+                                    "maxItems": 6
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "refs"
                                 ],
                                 "additionalProperties": false
                               }
@@ -11109,6 +11217,33 @@
                                 "required": [
                                   "kind",
                                   "contextVariable"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "variableRefs"
+                                    ]
+                                  },
+                                  "refs": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 120,
+                                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                                    },
+                                    "minItems": 2,
+                                    "maxItems": 6
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "refs"
                                 ],
                                 "additionalProperties": false
                               }

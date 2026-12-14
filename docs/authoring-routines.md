@@ -646,6 +646,19 @@ Assign a skill output to an `@` value when another step or branch needs it.
 For example, a refund step can use `@order_id`, set `channel` to `support`, and
 store the result as `@refund_id` for its final message.
 
+A text input can also join several `@` values into one line: choose **Several
+variables** and tick two to six (a newly ticked value goes last), or write them
+space-separated in the step's token, as in `query=@style @region @property_type`.
+The skill receives their values in order with one space between them, empty ones
+left out; when all are empty, the input stays unset. A retrieve step bound this
+way searches on a brief's facts without a value of its own for the search line;
+its `query` is required, so at least one joined value must be collected before
+the step, as with a single value. Validation flags an
+undefined value (`unknown_variable_ref`), a card value or a non-text input
+(`input_type_mismatch`), and a required input with no value guaranteed before
+the step (`unsatisfiable_required_input`). The input counts as sensitive when
+any value it joins is sensitive.
+
 An `api_request` skill (see [API Request Skills](api-request-skills.md)) declares
 typed outputs, and the skill catalog lists them with their types and list
 fields. Assign a scalar output, such as `status`, to an `@` value, and use it in

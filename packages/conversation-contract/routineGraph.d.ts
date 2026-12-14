@@ -13,7 +13,9 @@ export interface DecisionOption {
 export type RoutineInputBinding =
   | { kind: "literal"; value: string | number | boolean }
   | { kind: "variableRef"; ref: string }
-  | { kind: "contextVariableRef"; contextVariable: string };
+  | { kind: "contextVariableRef"; contextVariable: string }
+  /** Several slots joined into one text input, in order, with empty ones skipped (#1821). */
+  | { kind: "variableRefs"; refs: string[] };
 
 export type RoutineStepMode = "typed" | "untyped";
 

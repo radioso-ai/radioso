@@ -277,6 +277,22 @@ describe("routine definition schemas", () => {
     }).success).toBe(false);
   });
 
+  it("accepts a binding that joins several slots, and only two up to the limit of well-formed keys (#1821)", () => {
+    expect(routineInputBindingSchema.safeParse({
+      kind: "variableRefs",
+      refs: ["style", "region", "property_type"],
+    }).success).toBe(true);
+    // One slot is a `variableRef`.
+    expect(routineInputBindingSchema.safeParse({ kind: "variableRefs", refs: ["style"] }).success).toBe(false);
+    expect(routineInputBindingSchema.safeParse({
+      kind: "variableRefs",
+      refs: Array.from({ length: ROUTINE_DEFINITION_LIMITS.joinedSlotRefs + 1 }, (_, index) => `slot_${index}`),
+    }).success).toBe(false);
+    expect(routineInputBindingSchema.safeParse({ kind: "variableRefs", refs: ["style", "bad key"] }).success).toBe(false);
+    expect(routineInputBindingSchema.safeParse({ kind: "variableRefs", refs: ["style", "region"], ref: "style" }).success).toBe(false);
+    expect(routineInputBindingSchema.safeParse({ kind: "variableRefs", refs: ["style", "region", "style"] }).success).toBe(false);
+  });
+
   it("rejects incomplete field guards", () => {
     expect(routineTransitionSchema.safeParse({
       fromStep: "lookup",

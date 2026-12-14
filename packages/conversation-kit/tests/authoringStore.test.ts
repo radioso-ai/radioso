@@ -185,6 +185,7 @@ describe("file authoring store round-trips the full authoring contract", () => {
           inputBindings: {
             orderId: { kind: "variableRef", ref: "slots.order_id" },
             locale: { kind: "contextVariableRef", contextVariable: "visitor.locale" },
+            query: { kind: "variableRefs", refs: ["slots.order_id", "slots.customer_name"] },
             includeArchived: { kind: "literal", value: true },
             limit: { kind: "literal", value: 10 },
             channel: { kind: "literal", value: "web" },

@@ -25,7 +25,7 @@ import { routineSkillCatalogApi, type SkillAuthoringDescriptor, type SkillAuthor
 import type { OperatorNoticeDestinations } from '@/lib/operator-notice-destinations'
 import { routineContextVariablesFromEnablements, type RoutineEditorContextVariable } from '@/lib/routine-context-variables'
 import { routineSaveTargetsFromEnablements, type RoutineSaveTarget } from '@/lib/routine-save-targets'
-import { defaultVariableBindingRef } from '@/lib/routine-document'
+import { defaultJoinedBindingRefs, defaultVariableBindingRef, joinedBindingRefLocked, toggleJoinedBindingRef } from '@/lib/routine-document'
 import type { RoutineInputBinding, RoutineSkillBindingState, RoutineStepMode } from '@/lib/routine-prose'
 
 // What the agent can reach from a routine: the skills a tool step may call, the context
@@ -127,11 +127,12 @@ function RequiredMarker({ required }: { required: boolean }) {
   )
 }
 
-type BindingMode = 'unset' | 'literal' | 'variable' | 'context'
+type BindingMode = 'unset' | 'literal' | 'variable' | 'joined' | 'context'
 
 const modeForBinding = (binding: RoutineInputBinding | undefined): BindingMode => {
   if (!binding) return 'unset'
   if (binding.kind === 'literal') return 'literal'
+  if (binding.kind === 'variableRefs') return 'joined'
   return binding.kind === 'contextVariableRef' ? 'context' : 'variable'
 }
 
@@ -208,6 +209,10 @@ function SkillCatalogDetails({
     updateState({ inputBindings: nextBindings, outputAssignments, mode: 'typed' })
   }
 
+  // A joined binding starts from two variables that are not sensitive (#1821, #1543); with fewer,
+  // joining is offered only to keep showing a binding that already joins.
+  const joinedDefaults = defaultJoinedBindingRefs(availableVariables, sensitiveVariables)
+
   return (
     <div className="space-y-4">
       <SkillCatalogIdentity descriptor={descriptor} />
@@ -252,6 +257,8 @@ function SkillCatalogDetails({
                             setInputBinding(input, { kind: 'literal', value: defaultLiteralValue(input) })
                           } else if (value === 'context') {
                             return
+                          } else if (value === 'joined') {
+                            setInputBinding(input, { kind: 'variableRefs', refs: joinedDefaults })
                           } else {
                             setInputBinding(input, { kind: 'variableRef', ref: defaultVariableBindingRef(availableVariables, sensitiveVariables) })
                           }
@@ -264,6 +271,10 @@ function SkillCatalogDetails({
                           <SelectItem value="unset">Unset</SelectItem>
                           <SelectItem value="literal">Literal</SelectItem>
                           <SelectItem value="variable">Variable</SelectItem>
+                          {/* Joined fields arrive as one line of text, so only a text input offers them (#1821). */}
+                          {input.type === 'text' && (binding?.kind === 'variableRefs' || joinedDefaults.length >= 2) ? (
+                            <SelectItem value="joined">Several variables</SelectItem>
+                          ) : null}
                           {binding?.kind === 'contextVariableRef' ? (
                             <SelectItem value="context">Attribute</SelectItem>
                           ) : null}
@@ -318,6 +329,35 @@ function SkillCatalogDetails({
                           ))}
                         </SelectContent>
                       </Select>
+                    ) : null}
+                    {binding?.kind === 'variableRefs' ? (
+                      <div className="space-y-1">
+                        {/* A newly checked field goes last; the runner joins the values in this order. The binding never
+                            drops below two fields, so the last two stay checked until a third replaces one. */}
+                        <div role="group" aria-label={`Variables for ${input.key}`} className="flex flex-wrap gap-2">
+                          {availableVariables.map((variable) => {
+                            const checked = binding.refs.includes(variable)
+                            return (
+                              <label key={variable} className="flex items-center gap-1 text-xs">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={joinedBindingRefLocked(binding.refs, variable)}
+                                  onChange={(event) => setInputBinding(input, {
+                                    kind: 'variableRefs',
+                                    refs: toggleJoinedBindingRef(binding.refs, variable, event.target.checked),
+                                  })}
+                                />
+                                {variable}
+                              </label>
+                            )
+                          })}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Joined in this order: {binding.refs.join(', ')}. Values are joined with spaces; empty ones are left out.
+                          {binding.refs.length <= 2 ? ' Check another variable to replace one, or choose Variable for a single one.' : null}
+                        </p>
+                      </div>
                     ) : null}
                     {binding?.kind === 'contextVariableRef' ? (
                       <div className="rounded-md border border-border bg-background px-2 py-1.5 text-xs text-muted-foreground">

@@ -104,7 +104,7 @@ The reading is text, so the tools you already use take it from there. For the pr
 
 Then run one of two lookups:
 
-- **A `retrieve` step** over a corpus with one document per property. Answers come with citations to the properties they matched.
+- **A `retrieve` step** over a corpus with one document per property. Bind its `query` input to **Several variables** — property type, style, region — so it searches on the brief itself, skipping whatever the photo and the visitor left empty; no extra slot for a search line is needed. Answers come with citations to the properties they matched.
 - **An `external_mcp` skill** whose exposed parameters bind to the slots, for a live property database.
 
 Two things to keep in mind on the second path: a routine skill's result reads best as text rather than a nested object, and a directive-bound MCP skill needs the tool to return a text answer. See [Author a routine](/guides/authoring-routines).

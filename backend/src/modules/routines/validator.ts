@@ -552,6 +552,32 @@ export const validateRoutineDefinition = (
               });
             }
           }
+        } else if (binding.kind === "variableRefs") {
+          // Joined slots arrive as one line of free text (#1821): only a text input takes them (an
+          // email or date input also expects a string, but no joined line is one), and each slot is
+          // checked as a single-slot binding would be, except that any scalar slot joins.
+          if (input.type !== "text") {
+            diagnostics.push({
+              code: "input_type_mismatch",
+              location: `step:${step.stableStepId}.inputBindings.${inputKey}`,
+              message: `input type mismatch: joined variables arrive as text, but skill "${step.toolRef}" input "${inputKey}" expects ${input.type}.`,
+            });
+          }
+          for (const ref of binding.refs) {
+            if (!knownVariableNames.has(ref)) {
+              diagnostics.push({
+                code: "unknown_variable_ref",
+                location: `step:${step.stableStepId}.inputBindings.${inputKey}`,
+                message: `unknown variable reference: binding for "${inputKey}" references variable "${ref}", which is not a declared slot or skill-output assignment.`,
+              });
+            } else if (slotByKey.get(ref)?.type === "item") {
+              diagnostics.push({
+                code: "input_type_mismatch",
+                location: `step:${step.stableStepId}.inputBindings.${inputKey}`,
+                message: `input type mismatch: variable "${ref}" holds a picked card, which skill "${step.toolRef}" input "${inputKey}" cannot take.`,
+              });
+            }
+          }
         } else if (!knownVariableNames.has(binding.ref)) {
           diagnostics.push({
             code: "unknown_variable_ref",
@@ -586,6 +612,18 @@ export const validateRoutineDefinition = (
             code: "unsatisfiable_required_input",
             location: `step:${step.stableStepId}.inputBindings.${input.key}`,
             message: `unsatisfiable required input: context variable "${binding.contextVariable}" is optional and is not guaranteed before step "${step.stableStepId}".`,
+          });
+        } else if (
+          binding.kind === "variableRefs" &&
+          binding.refs.some((ref) => knownVariableNames.has(ref)) &&
+          !binding.refs.some((ref) => guaranteed.has(ref))
+        ) {
+          // Empty slots are skipped and an all-empty join is omitted, so a required input needs
+          // one joined slot that is guaranteed; unknown refs are reported above.
+          diagnostics.push({
+            code: "unsatisfiable_required_input",
+            location: `step:${step.stableStepId}.inputBindings.${input.key}`,
+            message: `unsatisfiable required input: none of the variables ${binding.refs.map((ref) => `"${ref}"`).join(", ")} is guaranteed before step "${step.stableStepId}".`,
           });
         } else if (
           binding.kind === "variableRef" &&

@@ -366,7 +366,11 @@ export const renameSlot = (doc: RoutineBlockDoc, stableSlotId: string, key: stri
     ...step,
     instruction: replaceSlotReferences(step.instruction, previous.key, nextKey),
     inputBindings: Object.fromEntries(Object.entries(step.inputBindings ?? {}).map(([input, binding]) => [input,
-      binding.kind === 'variableRef' && binding.ref === previous.key ? { ...binding, ref: nextKey } : binding,
+      binding.kind === 'variableRef' && binding.ref === previous.key
+        ? { ...binding, ref: nextKey }
+        : binding.kind === 'variableRefs'
+          ? { ...binding, refs: binding.refs.map((ref) => ref === previous.key ? nextKey : ref) }
+          : binding,
     ])),
     outputAssignments: Object.fromEntries(Object.entries(step.outputAssignments ?? {}).map(([output, assignment]) => [output, assignment === previous.key ? nextKey : assignment])),
     branches: step.branches.map((branch) => ({ ...branch, guard: renameGuardRef(branch.guard, previous.key, nextKey) })),
@@ -528,7 +532,7 @@ const fieldNameUses = (doc: RoutineBlockDoc, key: string): FieldNameUse[] => {
   const record = (reference: string, readsAnyVariable: boolean) => uses.push({ reference, readsAnyVariable })
   for (const step of doc.steps) {
     if (step.instruction.some((segment) => segment.kind === 'slotReference' && segment.key === key)) record(`instruction in ${step.stableStepId}`, true)
-    if (Object.values(step.inputBindings ?? {}).some((binding) => binding.kind === 'variableRef' && binding.ref === key)) record(`binding in ${step.stableStepId}`, true)
+    if (Object.values(step.inputBindings ?? {}).some((binding) => binding.kind === 'variableRef' ? binding.ref === key : binding.kind === 'variableRefs' && binding.refs.includes(key))) record(`binding in ${step.stableStepId}`, true)
     if (Object.values(step.outputAssignments ?? {}).includes(key)) record(`output in ${step.stableStepId}`, true)
     // A field guard reads any variable; a slot-filled gate waits on a field the visitor gives.
     const gatesOnField = step.branches.some((branch) => branch.guard.kind === 'slot_filled' && branch.guard.slotKeys.includes(key))

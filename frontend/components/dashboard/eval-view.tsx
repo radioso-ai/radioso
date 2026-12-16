@@ -1491,7 +1491,7 @@ function EvalDetail({ accountId, routeState, caseId }: EvalDetailProps) {
               <ChatMessageThread
                 messages={conversationThreadMessages}
                 onOpenDocument={handleOpenCitation}
-                showCitations
+                linkUtm={currentAgent?.assistantLinkUtmEnabled ? { agentName: currentAgent.name } : null}
                 analyticsSurface="eval"
                 skillCatalog={skillCatalog}
                 visitorImages={snapshot.sourceConversationId ? operatorVisitorImages(snapshot.workspaceId, snapshot.sourceConversationId) : undefined}

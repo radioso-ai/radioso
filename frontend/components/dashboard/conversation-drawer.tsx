@@ -66,6 +66,7 @@ import {
 import { useSkillCatalog } from '@/lib/skill-catalog'
 import { computeRoutineThreadMarkers } from '@/lib/routine-thread-grouping'
 import { useRoutineCatalog } from '@/lib/routine-catalog'
+import { useAgentLinkUtm } from '@/lib/agent-link-utm'
 import { withheldMessageView } from '@/lib/conversation-consents'
 import { routineTurnSignalFromSpine } from '@/lib/turn-trace'
 
@@ -386,6 +387,7 @@ export function ConversationDrawer({
   // Only authored routines we can resolve a name for get a deep link — built-in
   // routines (and superseded versions no longer in the catalog) stay plain text.
   const conversationAgentId = conversationDetail?.agentId ?? null
+  const linkUtm = useAgentLinkUtm(conversationAgentId)
   const namedRoutineMarkers = useMemo(
     () =>
       routineMarkers?.map((marker) => {
@@ -621,6 +623,7 @@ export function ConversationDrawer({
                     skillCatalog={skillCatalog}
                     routineMarkers={namedRoutineMarkers}
                     visitorImages={operatorVisitorImages(conversationDetail.workspaceId, conversationDetail.conversationId)}
+                    linkUtm={linkUtm}
                   />
                 </div>
 

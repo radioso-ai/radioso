@@ -234,9 +234,8 @@ export function ChatPreview({
           onSuggestionSelect={noopSuggestionSelect}
           onAnswerFeedback={noopAnswerFeedback}
           assistantAvatarUrl={resolvedLogo}
-          assistantAvatarLabel={displayName}
           assistantIdentity={buildAssistantIdentity(copy, displayName, choosePrivacyNotice(branding?.privacyNotice, null))}
-          assistantLinkUtmEnabled={assistantLinkUtmEnabled}
+          linkUtm={assistantLinkUtmEnabled ? { agentName: displayName } : null}
           analyticsEnabled={false}
           theme={embedTheme}
           themedSuggestionButtons

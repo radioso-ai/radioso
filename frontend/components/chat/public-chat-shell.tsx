@@ -387,7 +387,6 @@ export function PublicChatThreadLoadingView({
             messages={[LOADING_FIRST_MESSAGE]}
             onOpenDocument={async () => 'unavailable'}
             assistantAvatarUrl={avatarUrl}
-            assistantAvatarLabel={workspaceName}
             assistantIdentity={buildAssistantIdentity(copy, workspaceName)}
             hideFeedbackEntries
             theme={theme}
@@ -1012,9 +1011,8 @@ function PublicChatContent({
                   onAnswerFeedback={editionController.canUseAssistantAnswerFeedback() ? handleAnswerFeedback : undefined}
                   onClearAnswerFeedback={editionController.canUseAssistantAnswerFeedback() ? handleClearAnswerFeedback : undefined}
                   assistantAvatarUrl={resolvedAvatarUrl}
-                  assistantAvatarLabel={resolvedWorkspaceName}
                   assistantIdentity={assistantIdentity}
-                  assistantLinkUtmEnabled={assistantLinkUtmEnabled}
+                  linkUtm={assistantLinkUtmEnabled ? { agentName: resolvedWorkspaceName } : null}
                   hideAssistantAvatar={surface === 'embed' && isNarrowLayout}
                   hideFeedbackEntries
                   theme={theme}

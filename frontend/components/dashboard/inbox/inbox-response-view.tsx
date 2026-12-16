@@ -58,6 +58,7 @@ import { withheldMessageView } from '@/lib/conversation-consents'
 import { InboxReadOnlyFooter } from './inbox-readonly-footer'
 import { InboxSituationCard } from './inbox-situation-card'
 import { useConversationOperators } from './use-conversation-operators'
+import { useAgentLinkUtm } from '@/lib/agent-link-utm'
 
 const noop = () => {}
 
@@ -322,6 +323,7 @@ export function InboxResponseView({
     () => new Map(isEmailConversation ? effectiveConversationMessages.map((message) => [message.id, message.content]) : []),
     [effectiveConversationMessages, isEmailConversation],
   )
+  const linkUtm = useAgentLinkUtm(conversationDetail?.agentId)
 
   if (!selection) {
     return (
@@ -488,6 +490,7 @@ export function InboxResponseView({
               activity={activity}
               hasOlderMessages={conversationDetail?.hasOlderMessages ?? false}
               visitorImages={visitorImages}
+              linkUtm={linkUtm}
             />
           </div>
         )}

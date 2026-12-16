@@ -1,5 +1,11 @@
 // Outbound links in an assistant reply: tag them with the assistant as the UTM
 // medium, and reduce a clicked destination to the origin and path analytics keeps.
+
+/** How a surface tags reply links: for the agent named, as its visitors saw them. Absent means untagged. */
+export interface AssistantLinkUtm {
+  agentName: string | null
+}
+
 const toAssistantUtmMedium = (assistantName?: string | null) => {
   const normalized = assistantName
     ?.trim()

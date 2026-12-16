@@ -141,7 +141,7 @@ describe('ChatMessageThread', () => {
           },
         ]}
         onOpenDocument={async () => 'opened'}
-        assistantAvatarLabel="Support Bot"
+        linkUtm={{ agentName: 'Support Bot' }}
       />,
     )
 
@@ -158,7 +158,7 @@ describe('ChatMessageThread', () => {
     expect(url.searchParams.get('utm_medium')).toBe('東京_サポート_agent')
   })
 
-  it('leaves assistant-authored answer links unchanged when UTM attribution is disabled', () => {
+  it('leaves assistant-authored answer links unchanged when the surface names no agent to attribute them to', () => {
     const html = renderToStaticMarkup(
       <ChatMessageThread
         messages={[
@@ -170,8 +170,6 @@ describe('ChatMessageThread', () => {
           },
         ]}
         onOpenDocument={async () => 'opened'}
-        assistantAvatarLabel="Support Bot"
-        assistantLinkUtmEnabled={false}
       />,
     )
 
@@ -212,7 +210,7 @@ describe('ChatMessageThread', () => {
         ]}
         onOpenDocument={async () => 'opened'}
         assistantAvatarUrl="https://cdn.example.com/avatar.png"
-        assistantAvatarLabel="Support assistant"
+        linkUtm={{ agentName: 'Support assistant' }}
         hideAssistantAvatar
       />,
     )

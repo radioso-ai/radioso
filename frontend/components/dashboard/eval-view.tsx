@@ -61,7 +61,7 @@ import {
 } from './workbench/use-workbench-state'
 import { evalsApi, documentsApi, agentsApi, directivesApi, routinesApi, type AgentSettings, type Directive } from '@/lib/api'
 import type { EvalRunRoutineStartStateInput } from '@/lib/api-eval'
-import type { RoutineDefinition } from '@/lib/api-types'
+import { assistantLinkUtmFor } from '@/lib/assistant-link-analytics'
 import type {
   AssertionVerdictStatus,
   AgentConfigOverrideInput,
@@ -85,7 +85,7 @@ import {
   presentActivityOutcome,
   presentRunParameters,
 } from '@/lib/activity-diagnostics'
-import type { ConversationTraceStage } from '@/lib/api-types'
+import type { ConversationTraceStage, RoutineDefinition } from '@/lib/api-types'
 import { buildDashboardHref, type DashboardRouteState } from '@/lib/dashboard-routes'
 import { useSkillCatalog } from '@/lib/skill-catalog'
 import { activityTraceToFlowGraph, envelopeToFlowGraph, leafTraceFor, type TurnFlowNode } from '@/lib/turn-flow'
@@ -1491,7 +1491,7 @@ function EvalDetail({ accountId, routeState, caseId }: EvalDetailProps) {
               <ChatMessageThread
                 messages={conversationThreadMessages}
                 onOpenDocument={handleOpenCitation}
-                showCitations
+                linkUtm={assistantLinkUtmFor(currentAgent)}
                 analyticsSurface="eval"
                 skillCatalog={skillCatalog}
                 visitorImages={snapshot.sourceConversationId ? operatorVisitorImages(snapshot.workspaceId, snapshot.sourceConversationId) : undefined}

@@ -118,6 +118,7 @@ import {
   type AgentRevisionTestChatSession,
 } from "@/lib/agent-revision-test-chat-session";
 import type { ContextVariable, TurnTraceEnvelope } from "@/lib/api-types";
+import { useAgentLinkUtm } from "@/lib/agent-link-utm";
 
 type Mode = "single" | "compare";
 
@@ -167,6 +168,7 @@ export function AgentRevisionTestChat({
   testExecutionHref?: (executionId: string) => string;
 }) {
   const sessionKey = agentRevisionTestChatSessionKey(workspaceId, agentId);
+  const linkUtm = useAgentLinkUtm(agentId);
   const cachedSession = readAgentRevisionTestChatSession(sessionKey);
   const [state, setState] = useState<AgentRevisionState | null>(cachedSession?.state ?? null);
   const [revisions, setRevisions] = useState<AgentRevisionSummary[]>(cachedSession?.revisions ?? []);
@@ -1628,9 +1630,7 @@ export function AgentRevisionTestChat({
                       ? `${revisionTriggerLabel(revisions.find((revision) => revision.id === selected[index]))} test results`
                       : undefined
                   }
-                  className={
-                    "flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-card/40"
-                  }
+                  className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-card/40"
                 >
                   <div
                     className={
@@ -1705,16 +1705,14 @@ export function AgentRevisionTestChat({
                             const container = event.currentTarget;
                             followLatestMessage.current[index] = container.scrollHeight - container.scrollTop - container.clientHeight < 48;
                           }}
-                          className={
-                            "radioso-themed-scrollbar min-h-0 flex-1 overflow-y-auto p-4"
-                          }
+                          className="radioso-themed-scrollbar min-h-0 flex-1 overflow-y-auto p-4"
                         >
                           {messages.length ? <ChatMessageThread
                             messages={messages}
                             visitorImages={execution ? testChatVisitorImages(workspaceId, agentId, execution.executionId, pendingReadingImageIds(side)) : undefined}
                             onOpenDocument={citedDocument.handleOpenCitation}
                             onItemSelect={canSend && !isSending ? (content, inputMetadata) => void submit(null, testChatPickOf(content, inputMetadata)) : undefined}
-                            assistantAvatarLabel={assistantName}
+                            linkUtm={linkUtm}
                             assistantIdentity={assistantIdentity}
                             conversationId={side?.conversationId}
                             evalCaptureEnabled={Boolean(side?.conversationId)}

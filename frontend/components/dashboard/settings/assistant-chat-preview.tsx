@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import type { AgentBrandingSettings, AnswerSegment, ChatSuggestion, Citation } from '@/lib/api'
 import { deriveThemeOverridesFromModel } from '@/lib/public-chat-theme'
 import type { WebsiteEmbedThemeSettings } from '@/lib/api'
+import { assistantLinkUtmFor } from '@/lib/assistant-link-analytics'
 import { contrastRatio } from '@/lib/color'
 import {
   buildWebsiteEmbedSurfaceCssVars,
@@ -234,9 +235,8 @@ export function ChatPreview({
           onSuggestionSelect={noopSuggestionSelect}
           onAnswerFeedback={noopAnswerFeedback}
           assistantAvatarUrl={resolvedLogo}
-          assistantAvatarLabel={displayName}
           assistantIdentity={buildAssistantIdentity(copy, displayName, choosePrivacyNotice(branding?.privacyNotice, null))}
-          assistantLinkUtmEnabled={assistantLinkUtmEnabled}
+          linkUtm={assistantLinkUtmFor({ name: displayName, assistantLinkUtmEnabled })}
           analyticsEnabled={false}
           theme={embedTheme}
           themedSuggestionButtons

@@ -15,7 +15,7 @@ import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
 import { TypingIndicator } from '@/components/ui/typing-indicator'
 import { Check, CircleCheckBig, Copy, PauseCircle, ThumbsDown, ThumbsUp, Workflow } from 'lucide-react'
-import { appendAssistantLinkUtm, sanitizeDestinationForAnalytics } from '@/lib/assistant-link-analytics'
+import { appendAssistantLinkUtm, sanitizeDestinationForAnalytics, type AssistantLinkUtm } from '@/lib/assistant-link-analytics'
 import { DEFAULT_WEBSITE_EMBED_COPY, type WebsiteEmbedCopy, type WebsiteEmbedTheme } from '@/lib/embed-widget'
 import { computeSkillGroupInfo } from '@/lib/skill-thread-grouping'
 import type { RoutineThreadMarker } from '@/lib/routine-thread-grouping'
@@ -278,9 +278,8 @@ export function ChatMessageThread({
   onItemSelect,
   onMessageSelect,
   selectedMessageId,
-  assistantAvatarLabel,
   assistantIdentity,
-  assistantLinkUtmEnabled = true,
+  linkUtm,
   theme,
   themedSuggestionButtons = false,
   onAnswerFeedback,
@@ -314,11 +313,10 @@ export function ChatMessageThread({
   onClearAnswerFeedback?: (assistantMessageId: string) => Promise<void> | void
   selectedMessageId?: string
   assistantAvatarUrl?: string | null
-  assistantAvatarLabel?: string
   // Visitor-facing surfaces name the assistant and mark it as software above its
   // first message. Operator surfaces omit it: the reader already knows.
   assistantIdentity?: AssistantIdentity | null
-  assistantLinkUtmEnabled?: boolean
+  linkUtm?: AssistantLinkUtm | null
   hideAssistantAvatar?: boolean
   theme?: WebsiteEmbedTheme | null
   themedSuggestionButtons?: boolean
@@ -355,6 +353,7 @@ export function ChatMessageThread({
 }) {
   const skillGroupInfo = useMemo(() => computeSkillGroupInfo(messages), [messages])
   const replyPicksByMessage = useMemo(() => replyPicks(messages), [messages])
+  const transformLinkHref = linkUtm ? (href: string) => appendAssistantLinkUtm(href, linkUtm.agentName) : undefined
   const activityPlacement = useMemo(
     () => placeActivity(messages, audience === 'operator' ? activity : NO_ACTIVITY, { hasOlderMessages }),
     [messages, activity, audience, hasOlderMessages],
@@ -692,11 +691,7 @@ export function ChatMessageThread({
                                   assistantMessageId: message.persistedAssistantMessageId ?? message.id,
                                 })
                               }}
-                              transformAssistantLinkHref={
-                                assistantLinkUtmEnabled
-                                  ? (href) => appendAssistantLinkUtm(href, assistantAvatarLabel)
-                                  : undefined
-                              }
+                              transformAssistantLinkHref={transformLinkHref}
                               theme={theme}
                               isStreaming={message.status === 'streaming'}
                               showCitations={showCitations}
@@ -710,7 +705,7 @@ export function ChatMessageThread({
                         <ItemListBlock
                           key={block.id}
                           block={block}
-                          transformHref={assistantLinkUtmEnabled ? (href) => appendAssistantLinkUtm(href, assistantAvatarLabel) : undefined}
+                          transformHref={transformLinkHref}
                           onOpen={(href) => trackAssistantLinkClick({
                             linkType: 'assistant_url',
                             destinationUrl: href,

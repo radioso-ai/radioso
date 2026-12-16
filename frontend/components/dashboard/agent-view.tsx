@@ -517,7 +517,6 @@ export function AgentView({
             agentId={selectedAgent.id}
             workspaceId={activeWorkspaceId ?? selectedAgent.workspaceId}
             assistantName={selectedAgent?.name}
-            linkUtm={selectedAgent.assistantLinkUtmEnabled ? { agentName: selectedAgent.name } : null}
             privacyNotice={choosePrivacyNotice(selectedAgent?.branding?.privacyNotice, selectedAgent?.assistantDefaultLocale)}
             evalsHref={evalsHref}
             usageHref={usageHref}

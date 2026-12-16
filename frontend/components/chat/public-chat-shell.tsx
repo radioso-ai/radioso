@@ -15,12 +15,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { TypingIndicator } from '@/components/ui/typing-indicator'
-import {
-  ChatMessageThread,
-  THEMED_SUGGESTION_BUTTON_CLASS,
-  getThemedSuggestionButtonStyle,
-  type ChatThreadMessage,
-} from '@/components/dashboard/chat-message-thread'
+import { ChatMessageThread, THEMED_SUGGESTION_BUTTON_CLASS, getThemedSuggestionButtonStyle, type ChatThreadMessage } from '@/components/dashboard/chat-message-thread'
 import { AssistantMessageContent } from '@/components/dashboard/chat-citations'
 import { AssistantAiChip, buildAssistantIdentity, PrivacyNoticeLine, type PrivacyNoticeDisplay } from '@/components/chat/assistant-identity'
 import { ScrollToBottomButton } from '@/components/chat/scroll-to-bottom-button'
@@ -28,6 +23,7 @@ import { VoiceCallBar, VoiceCallNotice, VoiceTalkButton } from '@/components/cha
 import { useChatScroll } from '@/hooks/use-chat-scroll'
 import { useElementHeight } from '@/hooks/use-element-height'
 import { AnonymousChatProvider, useAnonymousChat } from '@/lib/anonymous-chat-context'
+import { assistantLinkUtmFor } from '@/lib/assistant-link-analytics'
 import { visitorThreadMessages } from '@/lib/public-chat-messages'
 import { publicChatUnavailableMessage, type PublicChatUnavailableReason } from '@/lib/public-chat-unavailable'
 import { suggestionInputMetadata } from '@/lib/public-chat-suggestion'
@@ -1012,7 +1008,7 @@ function PublicChatContent({
                   onClearAnswerFeedback={editionController.canUseAssistantAnswerFeedback() ? handleClearAnswerFeedback : undefined}
                   assistantAvatarUrl={resolvedAvatarUrl}
                   assistantIdentity={assistantIdentity}
-                  linkUtm={assistantLinkUtmEnabled ? { agentName: resolvedWorkspaceName } : null}
+                  linkUtm={assistantLinkUtmFor({ name: resolvedWorkspaceName, assistantLinkUtmEnabled })}
                   hideAssistantAvatar={surface === 'embed' && isNarrowLayout}
                   hideFeedbackEntries
                   theme={theme}

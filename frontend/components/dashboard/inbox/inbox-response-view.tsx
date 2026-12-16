@@ -59,6 +59,7 @@ import { InboxReadOnlyFooter } from './inbox-readonly-footer'
 import { InboxSituationCard } from './inbox-situation-card'
 import { useConversationOperators } from './use-conversation-operators'
 import { useAgentLinkUtm } from '@/lib/agent-link-utm'
+import { webChatTagsReplyLinks } from '@/lib/assistant-link-analytics'
 
 const noop = () => {}
 
@@ -323,7 +324,7 @@ export function InboxResponseView({
     () => new Map(isEmailConversation ? effectiveConversationMessages.map((message) => [message.id, message.content]) : []),
     [effectiveConversationMessages, isEmailConversation],
   )
-  const linkUtm = useAgentLinkUtm(conversationDetail?.agentId)
+  const linkUtm = useAgentLinkUtm(webChatTagsReplyLinks(conversationDetail?.sourceChannel) ? conversationDetail?.agentId : null)
 
   if (!selection) {
     return (

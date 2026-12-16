@@ -118,7 +118,7 @@ import {
   type AgentRevisionTestChatSession,
 } from "@/lib/agent-revision-test-chat-session";
 import type { ContextVariable, TurnTraceEnvelope } from "@/lib/api-types";
-import type { AssistantLinkUtm } from "@/lib/assistant-link-analytics";
+import { useAgentLinkUtm } from "@/lib/agent-link-utm";
 
 type Mode = "single" | "compare";
 
@@ -137,7 +137,6 @@ export function AgentRevisionTestChat({
   agentId,
   workspaceId,
   assistantName,
-  linkUtm,
   privacyNotice = null,
   evalsHref,
   usageHref,
@@ -151,7 +150,6 @@ export function AgentRevisionTestChat({
   agentId: string;
   workspaceId: string;
   assistantName?: string;
-  linkUtm?: AssistantLinkUtm | null;
   /** The agent's privacy notice, shown before the first message as a visitor sees it. */
   privacyNotice?: ShownPrivacyNotice | null;
   evalsHref: string;
@@ -170,6 +168,7 @@ export function AgentRevisionTestChat({
   testExecutionHref?: (executionId: string) => string;
 }) {
   const sessionKey = agentRevisionTestChatSessionKey(workspaceId, agentId);
+  const linkUtm = useAgentLinkUtm(agentId);
   const cachedSession = readAgentRevisionTestChatSession(sessionKey);
   const [state, setState] = useState<AgentRevisionState | null>(cachedSession?.state ?? null);
   const [revisions, setRevisions] = useState<AgentRevisionSummary[]>(cachedSession?.revisions ?? []);

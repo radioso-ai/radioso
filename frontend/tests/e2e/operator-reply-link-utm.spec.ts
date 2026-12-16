@@ -52,7 +52,11 @@ const openReplyFrom = async (page: Page, agent: { id: string; name: string; assi
   });
 
   await page.goto(`/w/${workspaceKey}/activity?tab=all`);
+  // Links stay untagged until the agent is read, so wait for the read before judging an untagged link.
+  const agentRead = page.waitForResponse((response) =>
+    response.request().method() === "GET" && new URL(response.url()).pathname.endsWith(`/agents/${agent.id}`));
   await page.getByRole("button", { name: /Where are the opening hours\?/ }).click();
+  await agentRead;
   return page.getByLabel("Response", { exact: true }).getByRole("link", { name: "our hours" });
 };
 

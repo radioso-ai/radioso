@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 
 import { agentsApi } from './api'
-import type { AssistantLinkUtm } from './assistant-link-analytics'
+import { assistantLinkUtmFor, type AssistantLinkUtm } from './assistant-link-analytics'
 
 interface LoadedLinkUtm {
   agentId: string
@@ -11,10 +11,10 @@ interface LoadedLinkUtm {
 }
 
 /**
- * How a conversation's reply links were tagged for its visitors: the agent's own name, or untagged
- * when the agent's operator turned tagging off. Operator views read it so a link there is the link the
- * visitor got. Links stay untagged until the agent is read, when it cannot be read, and for a
- * conversation without an agent.
+ * How the agent tags reply links now: its current name, or untagged when its operator turned tagging
+ * off. Operator views read it so a reply link there matches the agent's web chat. Pass `null` to skip
+ * the read, such as for a channel that does not tag links. Links stay untagged until the agent is
+ * read, and when it cannot be read.
  */
 export const useAgentLinkUtm = (agentId: string | null | undefined): AssistantLinkUtm | null => {
   const [loaded, setLoaded] = useState<LoadedLinkUtm | null>(null)
@@ -28,7 +28,7 @@ export const useAgentLinkUtm = (agentId: string | null | undefined): AssistantLi
     void agentsApi.getAgent(agentId)
       .then((agent) => {
         if (!cancelled) {
-          setLoaded({ agentId, linkUtm: agent.assistantLinkUtmEnabled ? { agentName: agent.name } : null })
+          setLoaded({ agentId, linkUtm: assistantLinkUtmFor(agent) })
         }
       })
       .catch(() => {

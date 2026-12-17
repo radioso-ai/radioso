@@ -66,13 +66,14 @@ export const buildCopilotDashboardLink = (
 /**
  * Where an operator completes each setup outcome, relative to the workspace's own route.
  * `job_description_signed` has no entry on purpose: it is signed in Ray's thread, which has no
- * dashboard surface yet, so Ray has nowhere to send an operator for it.
+ * dashboard surface yet, so Ray has nowhere to send an operator for it. `hand_off_tested` has none
+ * either until a receipt can complete it (slice 2, #2050); until then it never holds setup open.
  */
 const SETUP_OUTCOME_ROUTES = {
   material_read: "/knowledge",
-  hand_off_tested: "/agents?tab=behavior&anchor=assistant-skills",
   live: "/agents?tab=channels&anchor=web-chat",
-  first_conversation: "/agents?tab=chat",
+  // Test Chat never completes this outcome; the web chat channel is where the link is shared.
+  first_conversation: "/agents?tab=channels&anchor=web-chat",
 } as const satisfies Partial<Record<SetupOutcomeId, string>>;
 
 type LinkedSetupOutcome = keyof typeof SETUP_OUTCOME_ROUTES;

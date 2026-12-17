@@ -25,8 +25,8 @@ const materialRead = ({ material }: SetupOutcomeFacts): SetupOutcome => {
   if (material.unfinishedDocumentId !== null) {
     return { id: "material_read", state: "in_progress", detail: { kind: "processing_file", documentId: material.unfinishedDocumentId } };
   }
-  if (material.readyDocuments > 0 || material.tellMyselfSettled) return { id: "material_read", state: "done", detail: null };
-  if (material.failedDocuments > 0 || material.sourceCount > 0) return { id: "material_read", state: "in_progress", detail: { kind: "nothing_readable" } };
+  if (material.hasReadyDocument || material.tellMyselfSettled) return { id: "material_read", state: "done", detail: null };
+  if (material.hasFailedDocument || material.sourceCount > 0) return { id: "material_read", state: "in_progress", detail: { kind: "nothing_readable" } };
   return { id: "material_read", state: "todo", detail: null };
 };
 
@@ -82,10 +82,22 @@ export class SetupOutcomesService implements SetupOutcomesReader {
       agentId: facts.agentId,
       briefId: facts.brief?.id ?? null,
       onboardingState: deriveOnboardingState(facts, input.dismissed),
+      hasProductionConversation: facts.hasProductionConversation,
       outcomes: deriveSetupOutcomes(facts, hasDestination),
     };
   }
 }
+
+const LEGACY_STEP_OUTCOMES: Readonly<Record<string, SetupOutcomeId>> = {
+  purpose: "job_description_signed",
+  documents: "material_read",
+  conversation: "first_conversation",
+  notify_destination: "hand_off_tested",
+};
+
+/** The outcomes an operator's skips of the six old steps stand for; `credential` stands for none. */
+export const legacySkippedOutcomes = (skippedSteps: ReadonlyArray<string>): SetupOutcomeId[] =>
+  setupOutcomeIds.filter((id) => skippedSteps.some((step) => LEGACY_STEP_OUTCOMES[step] === id));
 
 export type SetupOutcomeStatus = "done" | "in_progress" | "skipped" | "todo";
 
@@ -96,7 +108,10 @@ export type SetupOutcomeStatus = "done" | "in_progress" | "skipped" | "todo";
  */
 export interface SetupGuidance {
   readonly phase: "setup" | "open";
-  /** The only thing that licenses talking about what visitors asked or how the agent answered. */
+  /**
+   * The only thing that licenses talking about what visitors asked or how the agent answered. It
+   * is wider than the first-conversation outcome: any production conversation, on any channel.
+   */
   readonly firstConversationHappened: boolean;
   readonly outcomes: ReadonlyArray<{ readonly outcome: SetupOutcomeId; readonly status: SetupOutcomeStatus; readonly detail: SetupOutcomeDetail | null }>;
   /** Open outcomes the caller can send an operator to complete, in flow order. */
@@ -112,7 +127,7 @@ const NEXT_OUTCOME_LIMIT = 3;
  */
 export const deriveSetupGuidance = (
   snapshot: Pick<SetupOutcomesSnapshot, "outcomes">,
-  options: { readonly dismissed: boolean; readonly skippedOutcomes: ReadonlyArray<SetupOutcomeId>; readonly actionable: ReadonlyArray<SetupOutcomeId> },
+  options: { readonly dismissed: boolean; readonly skippedOutcomes: ReadonlyArray<SetupOutcomeId>; readonly actionable: ReadonlyArray<SetupOutcomeId>; readonly conversationsExist: boolean },
 ): SetupGuidance => {
   const outcomes = snapshot.outcomes.map(({ id, state, detail }) => ({
     outcome: id,
@@ -126,7 +141,7 @@ export const deriveSetupGuidance = (
   const phase = !options.dismissed && completable.length > 0 ? "setup" : "open";
   return {
     phase,
-    firstConversationHappened: snapshot.outcomes.some((entry) => entry.id === "first_conversation" && entry.state === "done"),
+    firstConversationHappened: options.conversationsExist,
     outcomes,
     nextOutcomes: phase === "setup" ? completable.slice(0, NEXT_OUTCOME_LIMIT) : [],
   };

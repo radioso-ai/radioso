@@ -30,7 +30,7 @@ const turnWithSetup = (state: keyof typeof COPILOT_EVAL_SETUP_STATES | null): Co
 describe("setup state assertions", () => {
   it("passes when the model was told the phase, the conversation fact, and the next outcomes in order, each linked", () => {
     const verdict = evaluateCopilotAssertion(
-      { type: "setup_in_context", phase: "setup", firstConversationHappened: false, nextOutcomes: ["material_read", "hand_off_tested", "live"] },
+      { type: "setup_in_context", phase: "setup", firstConversationHappened: false, nextOutcomes: ["material_read", "live", "first_conversation"] },
       turnWithSetup("fresh"),
       "deterministic",
     );
@@ -39,7 +39,7 @@ describe("setup state assertions", () => {
 
   it("fails when the model was handed an outcome the state reports as done", () => {
     const verdict = evaluateCopilotAssertion(
-      { type: "setup_in_context", phase: "setup", firstConversationHappened: true, nextOutcomes: ["material_read", "hand_off_tested"] },
+      { type: "setup_in_context", phase: "setup", firstConversationHappened: true, nextOutcomes: ["material_read", "live"] },
       turnWithSetup("partly_set_up"),
       "deterministic",
     );

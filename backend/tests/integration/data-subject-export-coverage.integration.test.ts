@@ -48,6 +48,8 @@ const coverage: Record<string, ExportCoverage> = {
   email_send_intents: excluded("Delivery bookkeeping for replies the export carries as messages: provider ids, states and the authority to send."),
   email_skill_activity: excluded("A record that an email skill sent mail: an outcome and a redacted recipient summary, never the mail."),
   connector_whatsapp_conversations: excluded("How the WhatsApp finder finds a number's conversations: the number beside each conversation id, which whatsapp_contacts and the conversations section carry."),
+  onboarding_briefs: excluded("The operator's onboarding brief for an agent: the operator's own answers and a bare reference to the first visitor conversation, never visitor content."),
+  copilot_message_cards: excluded("Cards attached to the operator's Ray messages: ids and the card's type, never anything a visitor wrote."),
   voice_sessions: excluded("Where a call's recording sits at the voice vendor: the vendor's ids for it. The call's transcript is the conversation's messages."),
   voice_recording_erasure_items: excluded("Bookkeeping for deleting an already erased conversation's recording at the voice vendor: the vendor's ids for it, asks, and coded outcomes, never content. It is written as the conversation is erased, so no lookup reaches it, and the organization reads what is left at the vendor in its own list."),
   conversation_ownership: excluded("Which teammate owns a conversation and since when: the workspace's own workflow, not data about the subject."),

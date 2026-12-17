@@ -17,17 +17,18 @@ const build = (state: { readyDocuments: boolean; conversations: number; firstCon
   }));
   const countByWorkspaceId = vi.fn(async () => state.conversations);
   const hasReadyDocuments = vi.fn(async () => state.readyDocuments);
+  const repository = new InMemoryWorkspaceSetupStateRepository();
   const service = new WorkspaceSummaryService(
     { summarizeWorkspace, hasReadyDocuments } as never,
     { countByWorkspaceId } as never,
-    new InMemoryWorkspaceSetupStateRepository(),
+    repository,
     {
       websiteCrawlerEnabled: true,
       chatReadiness: { isChatConfigured: async () => true },
       setupOutcomes: fixedSetupOutcomes({ readyDocuments: state.readyDocuments, firstConversation: state.firstConversation, published: state.published }),
     },
   );
-  return { service, summarizeWorkspace, countByWorkspaceId };
+  return { service, repository, summarizeWorkspace, countByWorkspaceId };
 };
 
 describe("first conversation in the summary", () => {
@@ -58,6 +59,16 @@ describe("first conversation in the summary", () => {
   });
 });
 
+describe("skips recorded against the six old steps", () => {
+  it("are reported as the outcomes that replace them, so an existing workspace does not flip to setup", async () => {
+    const { service, repository } = build({ readyDocuments: true, conversations: 1, firstConversation: true, published: true });
+    await repository.update(WORKSPACE_ID, { skippedSteps: ["notify_destination", "credential"] });
+    const { setup } = await service.getSummary(WORKSPACE_ID);
+    expect(setup.skippedOutcomes).toEqual(["hand_off_tested"]);
+    expect(setup.skippedSteps).toEqual(["notify_destination", "credential"]);
+  });
+});
+
 describe("workspace setup signals", () => {
   it.each([
     { name: "a workspace nothing has happened in", state: { readyDocuments: false, conversations: 0 } },
@@ -71,6 +82,7 @@ describe("workspace setup signals", () => {
     expect(signals).toEqual({
       hasReadyDocuments: summary.hasReadyDocuments,
       hasCompletedChat: summary.hasCompletedChat,
+      hasProductionConversation: summary.hasCompletedChat,
       setup: summary.setup,
     });
   });

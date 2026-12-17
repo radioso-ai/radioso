@@ -230,4 +230,76 @@ describeIntegration("setup outcomes (Postgres)", () => {
       expect(await nobody.hasDestination({ workspaceId, agentId })).toBe(false);
     });
   });
+
+  describe("production conversations and bounded reads (unrun locally: needs the integration database)", () => {
+    const busyWorkspaceId = randomUUID();
+    const busyAgentId = randomUUID();
+    const busyFacts = () => facts.read(busyWorkspaceId);
+
+    beforeAll(async () => {
+      await database.query("INSERT INTO workspaces (id, account_id, name, public_route_key) VALUES ($1,$2,$3,$4)", [busyWorkspaceId, accountId, "Busy", `busy-${busyWorkspaceId}`]);
+      await database.query("INSERT INTO workspace_setup_state (workspace_id) VALUES ($1)", [busyWorkspaceId]);
+      await database.query("INSERT INTO agents (id, workspace_id, name) VALUES ($1,$2,'Mira')", [busyAgentId, busyWorkspaceId]);
+      await database.query("UPDATE workspaces SET default_agent_id = $1 WHERE id = $2", [busyAgentId, busyWorkspaceId]);
+    });
+
+    const conversation = (channel: string | null, purpose = "production", agent: string | null = busyAgentId) => database.query(
+      "INSERT INTO conversations (id, workspace_id, agent_id, source_channel, purpose) VALUES ($1,$2,$3,$4,$5)",
+      [randomUUID(), busyWorkspaceId, agent, channel, purpose],
+    );
+
+    it("has no production conversation while only Ray probes, Test Chat and the dashboard chat exist", async () => {
+      await conversation("operator_copilot_probe");
+      await conversation("workbench_replay", "operator_test");
+      await conversation("authenticated_chat");
+      expect((await busyFacts()).hasProductionConversation).toBe(false);
+    });
+
+    it("counts a production conversation on any other channel or agent, yet not as the first conversation", async () => {
+      await conversation("whatsapp", "production", null);
+      const read = await busyFacts();
+      expect(read.hasProductionConversation).toBe(true);
+      expect(read.hasFirstConversation).toBe(false);
+    });
+
+    it("reads document status with probes, not rows", async () => {
+      const document = (status: string) => database.query(
+        "INSERT INTO documents (id, title, source_content, markdown_content, status, workspace_id) VALUES ($1,'Doc','body','body',$2,$3)",
+        [randomUUID(), status, busyWorkspaceId],
+      );
+      expect((await busyFacts()).material).toMatchObject({ hasReadyDocument: false, hasFailedDocument: false, unfinishedDocumentId: null });
+      await document("ready");
+      await document("failed");
+      await document("queued");
+      expect((await busyFacts()).material).toMatchObject({ hasReadyDocument: true, hasFailedDocument: true, unfinishedDocumentId: expect.any(String) });
+    });
+
+    it("counts a running crawl's pages in SQL from its checkpoint and ignores finished crawls", async () => {
+      const urls = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `https://stillwater.example/${prefix}${index}`);
+      const crawl = (status: string, checkpoint: unknown) => database.query(
+        "INSERT INTO website_crawl_jobs (id, workspace_id, requested_url, crawl_limit, status, checkpoint_json) VALUES ($1,$2,'https://stillwater.example',50,$3,$4::jsonb)",
+        [randomUUID(), busyWorkspaceId, status, JSON.stringify(checkpoint)],
+      );
+      await crawl("completed", { processedCanonicalUrls: urls("done", 9) });
+      expect((await busyFacts()).material.crawl).toBeNull();
+      await crawl("processing", { processedCanonicalUrls: urls("p", 2), queuedUrls: urls("q", 38), processingUrls: urls("w", 1), discoveredUrls: urls("d", 20) });
+      expect((await busyFacts()).material.crawl).toEqual({ pagesReady: 2, pagesKnown: 41 });
+      // A checkpoint with no lists reads as empty rather than failing the read.
+      await crawl("queued", {});
+      expect((await busyFacts()).material.crawl).toEqual({ pagesReady: 2, pagesKnown: 41 });
+    });
+
+    it("takes the delivery inserted last when two share a timestamp", async () => {
+      const visitor = await database.query<{ id: string }>("SELECT id FROM conversations WHERE workspace_id = $1 AND agent_id = $2 LIMIT 1", [busyWorkspaceId, busyAgentId]);
+      const conversationId = visitor[0].id;
+      const stamp = new Date();
+      for (const outcomeName of ["sent", "not_dispatched"]) {
+        await database.query(
+          "INSERT INTO notification_deliveries (id, workspace_id, agent_id, conversation_id, request_id, kind, recipient_email, outcome, created_at) VALUES ($1,$2,$3,$4,$5,'handoff','owner@stillwater.example',$6,$7)",
+          [outcomeName === "sent" ? "00000000-0000-4000-8000-000000000001" : "00000000-0000-4000-8000-000000000002", busyWorkspaceId, busyAgentId, conversationId, randomUUID(), outcomeName, stamp],
+        );
+      }
+      expect((await busyFacts()).latestHandOffDelivery).toBe("not_dispatched");
+    });
+  });
 });

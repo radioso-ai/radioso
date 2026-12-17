@@ -52,6 +52,8 @@ export interface SetupOutcomesSnapshot {
   readonly agentId: string | null;
   readonly briefId: string | null;
   readonly onboardingState: OnboardingState;
+  /** Whether the workspace has any production conversation: what licenses talking about real conversations. */
+  readonly hasProductionConversation: boolean;
   /** Always the five outcomes, in flow order. */
   readonly outcomes: ReadonlyArray<SetupOutcome>;
 }
@@ -77,8 +79,8 @@ export interface SetupMaterialFacts {
   /** A brief's own sources when the agent has a brief with sources, else every source in the workspace. */
   readonly scope: "brief" | "workspace";
   readonly sourceCount: number;
-  readonly readyDocuments: number;
-  readonly failedDocuments: number;
+  readonly hasReadyDocument: boolean;
+  readonly hasFailedDocument: boolean;
   /** A document that is still being read, if any. */
   readonly unfinishedDocumentId: string | null;
   readonly crawl: { readonly pagesReady: number; readonly pagesKnown: number } | null;
@@ -95,6 +97,8 @@ export interface SetupOutcomeFacts {
   readonly workspaceHasPublishedAgent: boolean;
   /** A production conversation on a visitor channel that got a reply from the agent itself. */
   readonly hasFirstConversation: boolean;
+  /** Any production conversation in the workspace on any channel, operator tests and Ray probes excluded. */
+  readonly hasProductionConversation: boolean;
 }
 
 /** The rows setup is read from. Every read is scoped to the workspace and, where it names one, the agent. */

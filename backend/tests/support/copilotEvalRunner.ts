@@ -72,7 +72,8 @@ export const copilotEvalWorkspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResol
 /** The summaries a case's `setupState` names. The context Ray receives is derived from them by the real contributor. */
 export const COPILOT_EVAL_SETUP_STATES: Record<CopilotEvalSetupState, CopilotWorkspaceSetupSignals> = {
   fresh: setupSignals(),
-  partly_set_up: setupSignals({ readyDocuments: true, firstConversation: true, published: true }),
+  // Conversations exist (say, on email) but no visitor has used the chat link and the agent is a draft.
+  partly_set_up: setupSignals({ readyDocuments: true, conversationsExist: true }),
   // A hand-off is never proven in this release, so a finished workspace is one whose operator skipped it.
   complete: setupSignals({
     signed: true, readyDocuments: true, firstConversation: true, published: true, handOffDestination: true,

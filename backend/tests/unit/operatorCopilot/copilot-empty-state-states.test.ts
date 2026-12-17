@@ -63,8 +63,8 @@ describe("Ray's empty panel by workspace state", () => {
     expect(state.firstConversationHappened).toBe(false);
     expect(state.suggestions).toEqual([
       { kind: "setup_outcome", outcome: "material_read", text: "Label for material_read", href: "/w/sunny-co/knowledge" },
-      { kind: "setup_outcome", outcome: "hand_off_tested", text: "Label for hand_off_tested", href: "/w/sunny-co/agents?tab=behavior&anchor=assistant-skills" },
       { kind: "setup_outcome", outcome: "live", text: "Label for live", href: "/w/sunny-co/agents?tab=channels&anchor=web-chat" },
+      { kind: "setup_outcome", outcome: "first_conversation", text: "Label for first_conversation", href: "/w/sunny-co/agents?tab=channels&anchor=web-chat" },
     ]);
     // The model was told the same facts the response states.
     expect(requests[0].systemPrompt).toContain('"firstConversationHappened":false');
@@ -90,9 +90,8 @@ describe("Ray's empty panel by workspace state", () => {
     expect(state.phase).toBe("setup");
     expect(state.firstConversationHappened).toBe(true);
     const offered = state.suggestions.map((suggestion) => "outcome" in suggestion ? suggestion.outcome : null);
-    expect(offered).toEqual(["hand_off_tested"]);
+    expect(offered).toEqual(["live", "first_conversation"]);
     expect(offered).not.toContain("material_read");
-    expect(offered).not.toContain("first_conversation");
   });
 
   it("complete: the open-ended tail, with no setup outcome offered and no setup context sent to the model", async () => {
@@ -115,7 +114,7 @@ describe("Ray's empty panel by workspace state", () => {
     },
   );
 
-  it.each(["fresh", "dismissed_before_first_conversation", "complete"] as const)(
+  it.each(["fresh", "partly_set_up", "dismissed_before_first_conversation", "complete"] as const)(
     "%s: a reply that labels only some of what was offered is unusable, not shown in part",
     async (name) => {
       const { get } = emptyStateFor(name, (offers) => labelsFor(offers.slice(0, 1)));
@@ -128,7 +127,7 @@ describe("Ray's empty panel by workspace state", () => {
   it("never shows an outcome the model labels that was not offered", async () => {
     const { get } = emptyStateFor("partly_set_up", (offers) => labelsFor([...offers, "material_read", "first_conversation", "invented_outcome"]));
     const state = await get();
-    expect(state.suggestions).toHaveLength(1);
+    expect(state.suggestions).toHaveLength(2);
     expect(state.suggestions.map((suggestion) => "outcome" in suggestion ? suggestion.outcome : null)).not.toContain("material_read");
   });
 });

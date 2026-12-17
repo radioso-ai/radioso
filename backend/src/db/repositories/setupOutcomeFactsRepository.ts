@@ -1,3 +1,5 @@
+import { sql } from "kysely";
+
 import type {
   HandOffDeliveryOutcome,
   SetupBriefFacts,
@@ -5,6 +7,7 @@ import type {
   SetupOutcomeFacts,
   SetupOutcomeFactsStore,
 } from "../../modules/onboarding/contracts/setupOutcomes.js";
+import { OPERATOR_TEST_SOURCE_CHANNELS } from "../../shared/domain/conversationSource.js";
 import { HUMAN_AUTHORED_MESSAGE_SOURCES } from "../../shared/domain/messageAuthorship.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import type { AgentRepositoryPort } from "./agentRepository.js";
@@ -13,9 +16,6 @@ import type { AgentRepositoryPort } from "./agentRepository.js";
 const VISITOR_SOURCE_CHANNELS = ["anonymous", "website_embed"];
 
 const HAND_OFF_DELIVERY_KINDS = ["handoff", "contact_request"];
-
-const asStringList = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 
 /**
  * The rows the five setup outcomes are read from. Each read names the workspace, and the agent where
@@ -39,15 +39,17 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
         live: { published: false, hasPublicDoor: false },
         workspaceHasPublishedAgent,
         hasFirstConversation: false,
+        hasProductionConversation: await this.hasProductionConversation(workspaceId),
       };
     }
-    const [material, latestHandOffDelivery, live, hasFirstConversation] = await Promise.all([
+    const [material, latestHandOffDelivery, live, hasFirstConversation, hasProductionConversation] = await Promise.all([
       this.material(workspaceId, brief?.id ?? null),
       this.latestHandOffDelivery(workspaceId, agentId),
       this.liveSurface(workspaceId, agentId),
       this.hasVisitorConversation(workspaceId, agentId),
+      this.hasProductionConversation(workspaceId),
     ]);
-    return { agentId, brief, material, latestHandOffDelivery, live, workspaceHasPublishedAgent, hasFirstConversation };
+    return { agentId, brief, material, latestHandOffDelivery, live, workspaceHasPublishedAgent, hasFirstConversation, hasProductionConversation };
   }
 
   /** The open brief's agent, else the workspace's default agent, else none. */
@@ -131,6 +133,7 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
       .where("c.workspace_id", "=", workspaceId)
       .where("c.purpose", "=", "production")
       .orderBy("nd.created_at", "desc")
+      .orderBy("nd.id", "desc")
       .limit(1)
       .executeTakeFirst();
     if (!row) return null;
@@ -165,6 +168,26 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
     return row !== undefined;
   }
 
+  /**
+   * Any production conversation in the workspace, on any channel, that is not operator-test
+   * traffic. It decides whether Ray may talk about conversations at all, so a workspace whose
+   * traffic is email, WhatsApp or a second agent is not treated as one nobody has talked to.
+   */
+  private async hasProductionConversation(workspaceId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom("conversations as c")
+      .select("c.id")
+      .where("c.workspace_id", "=", workspaceId)
+      .where("c.purpose", "=", "production")
+      .where((eb) => eb.or([
+        eb("c.source_channel", "is", null),
+        eb("c.source_channel", "not in", [...OPERATOR_TEST_SOURCE_CHANNELS]),
+      ]))
+      .limit(1)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
   /** The documents and crawl in scope: the brief's own sources when it has some, else everything in the workspace. */
   private async material(workspaceId: string, briefId: string | null): Promise<SetupMaterialFacts> {
     const sources = briefId === null ? [] : await this.db
@@ -173,34 +196,35 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
       .where("brief_id", "=", briefId)
       .execute();
     const scoped = sources.length > 0;
-
     const documentIds = sources.flatMap((source) => source.document_id ? [source.document_id] : []);
     const sourceIds = sources.flatMap((source) => source.document_source_id ? [source.document_source_id] : []);
-    let documents = this.db
-      .selectFrom("documents")
-      .select(["id", "status"])
-      .where("workspace_id", "=", workspaceId);
-    if (scoped) {
-      documents = documents.where((eb) => eb.or([
-        ...(documentIds.length > 0 ? [eb("id", "in", documentIds)] : []),
-        ...(sourceIds.length > 0 ? [eb("source_id", "in", sourceIds)] : []),
-      ]));
-    }
-    // A scoped read with no documents or document sources (a crawl or notes only) matches nothing.
-    const rows = scoped && documentIds.length === 0 && sourceIds.length === 0 ? [] : await documents.execute();
-    const unfinished = rows.find((row) => row.status === "queued" || row.status === "processing");
-
     const crawlJobIds = sources.flatMap((source) => source.crawl_job_id ? [source.crawl_job_id] : []);
-    let running: Array<{ checkpoint_json: unknown }> = [];
-    if (!scoped || crawlJobIds.length > 0) {
-      let crawls = this.db
-        .selectFrom("website_crawl_jobs")
-        .select(["checkpoint_json"])
+    // A scoped read with no documents or document sources (a crawl or notes only) matches no document.
+    const noDocumentsInScope = scoped && documentIds.length === 0 && sourceIds.length === 0;
+
+    // One LIMIT 1 probe per status: the outcome needs to know whether a document is ready, failed
+    // or unfinished, never how many, so a large workspace costs three index probes, not a scan.
+    const firstDocumentWhere = async (statuses: string[]): Promise<string | null> => {
+      if (noDocumentsInScope) return null;
+      let query = this.db
+        .selectFrom("documents")
+        .select("id")
         .where("workspace_id", "=", workspaceId)
-        .where("status", "in", ["queued", "processing", "paused"]);
-      if (scoped) crawls = crawls.where("id", "in", crawlJobIds);
-      running = await crawls.execute();
-    }
+        .where("status", "in", statuses);
+      if (scoped) {
+        query = query.where((eb) => eb.or([
+          ...(documentIds.length > 0 ? [eb("id", "in", documentIds)] : []),
+          ...(sourceIds.length > 0 ? [eb("source_id", "in", sourceIds)] : []),
+        ]));
+      }
+      return (await query.limit(1).executeTakeFirst())?.id ?? null;
+    };
+    const [ready, failed, unfinished, crawl] = await Promise.all([
+      firstDocumentWhere(["ready"]),
+      firstDocumentWhere(["failed"]),
+      firstDocumentWhere(["queued", "processing"]),
+      scoped && crawlJobIds.length === 0 ? Promise.resolve(null) : this.crawlProgress(workspaceId, scoped ? crawlJobIds : null),
+    ]);
 
     const tellMyselfSettled = briefId !== null && sources.some((source) => source.kind === "tell_myself")
       && (await this.db
@@ -214,25 +238,31 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
     return {
       scope: scoped ? "brief" : "workspace",
       sourceCount: sources.length,
-      readyDocuments: rows.filter((row) => row.status === "ready").length,
-      failedDocuments: rows.filter((row) => row.status === "failed").length,
-      unfinishedDocumentId: unfinished?.id ?? null,
-      crawl: running.length === 0 ? null : crawlProgress(running.map((job) => job.checkpoint_json)),
+      hasReadyDocument: ready !== null,
+      hasFailedDocument: failed !== null,
+      unfinishedDocumentId: unfinished,
+      crawl,
       tellMyselfSettled,
     };
   }
-}
 
-/** Pages read and pages known across the running crawls, from each checkpoint's URL lists. */
-const crawlProgress = (checkpoints: ReadonlyArray<unknown>): { pagesReady: number; pagesKnown: number } => {
-  let pagesReady = 0;
-  let pagesKnown = 0;
-  for (const checkpoint of checkpoints) {
-    const record = (checkpoint !== null && typeof checkpoint === "object" ? checkpoint : {}) as Record<string, unknown>;
-    const processed = asStringList(record.processedCanonicalUrls).length;
-    const outstanding = asStringList(record.queuedUrls).length + asStringList(record.processingUrls).length;
-    pagesReady += processed;
-    pagesKnown += Math.max(asStringList(record.discoveredUrls).length, processed + outstanding);
+  /**
+   * Pages read and pages known across the running crawls, counted in SQL from each checkpoint's
+   * URL lists so no checkpoint (up to thousands of URLs) crosses the wire. Null when none runs.
+   */
+  private async crawlProgress(workspaceId: string, jobIds: string[] | null): Promise<{ pagesReady: number; pagesKnown: number } | null> {
+    const length = (key: string) => sql<number>`COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(checkpoint_json -> ${key}) = 'array' THEN checkpoint_json -> ${key} ELSE '[]'::jsonb END), 0)`;
+    let query = this.db
+      .selectFrom("website_crawl_jobs")
+      .select(() => [
+        sql<string>`COUNT(*)`.as("running"),
+        sql<string>`COALESCE(SUM(${length("processedCanonicalUrls")}), 0)`.as("pages_ready"),
+        sql<string>`COALESCE(SUM(GREATEST(${length("discoveredUrls")}, ${length("processedCanonicalUrls")} + ${length("queuedUrls")} + ${length("processingUrls")})), 0)`.as("pages_known"),
+      ])
+      .where("workspace_id", "=", workspaceId)
+      .where("status", "in", ["queued", "processing", "paused"]);
+    if (jobIds !== null) query = query.where("id", "in", jobIds);
+    const row = await query.executeTakeFirstOrThrow();
+    return Number(row.running) === 0 ? null : { pagesReady: Number(row.pages_ready), pagesKnown: Number(row.pages_known) };
   }
-  return { pagesReady, pagesKnown };
-};
+}

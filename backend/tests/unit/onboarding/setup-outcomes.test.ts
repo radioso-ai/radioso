@@ -6,6 +6,7 @@ import {
   type HandOffDestinationPort,
   type SetupOutcomeFacts,
   type SetupOutcomeFactsStore,
+  legacySkippedOutcomes,
   type SetupOutcomesSnapshot,
 } from "../../../src/modules/onboarding/public.js";
 
@@ -17,11 +18,12 @@ const BRIEF_ID = "33333333-3333-4333-8333-333333333333";
 const freshFacts = (overrides: Partial<SetupOutcomeFacts> = {}): SetupOutcomeFacts => ({
   agentId: AGENT_ID,
   brief: null,
-  material: { scope: "workspace", sourceCount: 0, readyDocuments: 0, failedDocuments: 0, unfinishedDocumentId: null, crawl: null, tellMyselfSettled: false },
+  material: { scope: "workspace", sourceCount: 0, hasReadyDocument: false, hasFailedDocument: false, unfinishedDocumentId: null, crawl: null, tellMyselfSettled: false },
   latestHandOffDelivery: null,
   live: { published: false, hasPublicDoor: true },
   workspaceHasPublishedAgent: false,
   hasFirstConversation: false,
+  hasProductionConversation: false,
   ...overrides,
 });
 
@@ -77,21 +79,21 @@ describe("setup outcomes", () => {
     const material = (overrides: Partial<SetupOutcomeFacts["material"]>): SetupOutcomeFacts => freshFacts({ material: { ...freshFacts().material, ...overrides } });
 
     it("is done when every source is read and one produced a ready document", async () => {
-      expect(outcome(await read(material({ readyDocuments: 3 })), "material_read")).toMatchObject({ state: "done" });
+      expect(outcome(await read(material({ hasReadyDocument: true })), "material_read")).toMatchObject({ state: "done" });
     });
 
     it("reports the pages read so far while a crawl runs", async () => {
-      const snapshot = await read(material({ readyDocuments: 2, crawl: { pagesReady: 2, pagesKnown: 41 } }));
+      const snapshot = await read(material({ hasReadyDocument: true, crawl: { pagesReady: 2, pagesKnown: 41 } }));
       expect(outcome(snapshot, "material_read")).toEqual({ id: "material_read", state: "in_progress", detail: { kind: "reading", pagesReady: 2, pagesKnown: 41 } });
     });
 
     it("names the file still being processed", async () => {
-      const snapshot = await read(material({ unfinishedDocumentId: "doc-1", readyDocuments: 1 }));
+      const snapshot = await read(material({ unfinishedDocumentId: "doc-1", hasReadyDocument: true }));
       expect(outcome(snapshot, "material_read")).toMatchObject({ state: "in_progress", detail: { kind: "processing_file", documentId: "doc-1" } });
     });
 
     it("says nothing was readable when every source ended without a ready document", async () => {
-      expect(outcome(await read(material({ failedDocuments: 1 })), "material_read")).toMatchObject({ state: "in_progress", detail: { kind: "nothing_readable" } });
+      expect(outcome(await read(material({ hasFailedDocument: true })), "material_read")).toMatchObject({ state: "in_progress", detail: { kind: "nothing_readable" } });
       expect(outcome(await read(material({ scope: "brief", sourceCount: 1 })), "material_read")).toMatchObject({ detail: { kind: "nothing_readable" } });
     });
 
@@ -185,17 +187,17 @@ describe("setup outcomes", () => {
 describe("setup guidance", () => {
   const snapshotOf = async (facts: SetupOutcomeFacts, options: { destination?: boolean } = {}) => read(facts, options);
   const guide = (snapshot: SetupOutcomesSnapshot, overrides: Partial<Parameters<typeof deriveSetupGuidance>[1]> = {}) =>
-    deriveSetupGuidance(snapshot, { dismissed: false, skippedOutcomes: [], actionable: ["material_read", "hand_off_tested", "live", "first_conversation"], ...overrides });
+    deriveSetupGuidance(snapshot, { dismissed: false, skippedOutcomes: [], actionable: ["material_read", "live", "first_conversation"], conversationsExist: snapshot.hasProductionConversation, ...overrides });
 
   it("offers the actionable outcomes still open, in flow order, at most three", async () => {
     const guidance = guide(await snapshotOf(freshFacts()));
     expect(guidance.phase).toBe("setup");
-    expect(guidance.nextOutcomes).toEqual(["material_read", "hand_off_tested", "live"]);
+    expect(guidance.nextOutcomes).toEqual(["material_read", "live", "first_conversation"]);
     expect(guidance.firstConversationHappened).toBe(false);
   });
 
   it("never offers an outcome that is done or skipped", async () => {
-    const snapshot = await snapshotOf(freshFacts({ material: { ...freshFacts().material, readyDocuments: 1 } }));
+    const snapshot = await snapshotOf(freshFacts({ material: { ...freshFacts().material, hasReadyDocument: true } }));
     const guidance = guide(snapshot, { skippedOutcomes: ["hand_off_tested"] });
     expect(guidance.outcomes.find((entry) => entry.outcome === "material_read")?.status).toBe("done");
     expect(guidance.outcomes.find((entry) => entry.outcome === "hand_off_tested")?.status).toBe("skipped");
@@ -211,7 +213,7 @@ describe("setup guidance", () => {
     const snapshot = await snapshotOf(freshFacts({
       live: { published: true, hasPublicDoor: true },
       hasFirstConversation: true,
-      material: { ...freshFacts().material, readyDocuments: 1 },
+      material: { ...freshFacts().material, hasReadyDocument: true },
     }), { destination: true });
     const guidance = guide(snapshot, { skippedOutcomes: ["hand_off_tested"] });
     expect(guidance.outcomes.find((entry) => entry.outcome === "job_description_signed")?.status).toBe("todo");
@@ -222,5 +224,35 @@ describe("setup guidance", () => {
   it("is open without offers once the operator dismissed setup, and still reports the first conversation honestly", async () => {
     const guidance = guide(await snapshotOf(freshFacts()), { dismissed: true });
     expect(guidance).toMatchObject({ phase: "open", nextOutcomes: [], firstConversationHappened: false });
+  });
+
+  it("ends setup for a new workspace once the actionable outcomes are done, though the hand-off is still in progress", async () => {
+    const snapshot = await snapshotOf(freshFacts({
+      live: { published: true, hasPublicDoor: true },
+      hasFirstConversation: true,
+      material: { ...freshFacts().material, hasReadyDocument: true },
+    }), { destination: true });
+    expect(snapshot.outcomes.find((entry) => entry.id === "hand_off_tested")?.state).toBe("in_progress");
+    expect(guide(snapshot).phase).toBe("open");
+  });
+
+  it("keeps an existing workspace open when its old step skips are carried over to outcomes", async () => {
+    const snapshot = await snapshotOf(freshFacts({ live: { published: true, hasPublicDoor: true } }));
+    const skippedOutcomes = legacySkippedOutcomes(["documents", "conversation", "notify_destination", "purpose", "credential"]);
+    expect(skippedOutcomes).toEqual(["job_description_signed", "material_read", "hand_off_tested", "first_conversation"]);
+    expect(guide(snapshot, { skippedOutcomes }).phase).toBe("open");
+    expect(guide(snapshot, { skippedOutcomes: [] }).phase).toBe("setup");
+  });
+
+  describe("whether Ray may talk about conversations", () => {
+    it("is true when the workspace has production conversations on any channel, though no visitor used the link or embed", async () => {
+      const snapshot = await snapshotOf(freshFacts({ hasProductionConversation: true }));
+      expect(snapshot.outcomes.find((entry) => entry.id === "first_conversation")?.state).toBe("todo");
+      expect(guide(snapshot).firstConversationHappened).toBe(true);
+    });
+
+    it("is false for a workspace with no production conversation", async () => {
+      expect(guide(await snapshotOf(freshFacts())).firstConversationHappened).toBe(false);
+    });
   });
 });

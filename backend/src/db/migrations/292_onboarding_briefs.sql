@@ -41,6 +41,8 @@ CREATE TABLE onboarding_briefs (
 );
 
 CREATE INDEX onboarding_briefs_open_idx ON onboarding_briefs (workspace_id) WHERE setup_completed_at IS NULL;
+-- The SET NULL when a conversation is erased finds its brief by this column.
+CREATE INDEX onboarding_briefs_first_conversation_idx ON onboarding_briefs (first_conversation_id) WHERE first_conversation_id IS NOT NULL;
 
 CREATE TABLE onboarding_brief_sources (
   id UUID PRIMARY KEY,

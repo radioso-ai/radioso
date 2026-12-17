@@ -1,15 +1,18 @@
 import { z } from "zod";
 
-import { setupOutcomeIds, type OnboardingState, type SetupOutcome } from "../../onboarding/contracts/setupOutcomes.js";
+import { setupOutcomeDetailKinds, setupOutcomeIds, type OnboardingState, type SetupOutcome } from "../../onboarding/contracts/setupOutcomes.js";
 import type { CopilotToolDescriptor } from "../contracts.js";
 
 /** The setup facts Ray reads: outcomes the server observed, never a count of what the workspace holds. */
 export interface CopilotWorkspaceSetupSignals {
   hasReadyDocuments: boolean;
   hasCompletedChat: boolean;
+  /** Any production conversation on any channel: what licenses Ray to talk about conversations. */
+  hasProductionConversation: boolean;
   setup: {
-    purpose: string | null; dismissed: boolean; skippedOutcomes: readonly SetupOutcome["id"][];
-    shouldShowFirstRun: boolean; hasDirectivesOrRoutines: boolean; hasCredential: boolean;
+    purpose: string | null; dismissed: boolean; skippedSteps: readonly string[]; skippedOutcomes: readonly SetupOutcome["id"][];
+    shouldShowFirstRun: boolean; hasDirectivesOrRoutines: boolean; hasNotifyDestination: boolean;
+    hasNotifyDeliveryConfirmed: boolean; hasCredential: boolean;
     agentId: string | null;
     outcomes: ReadonlyArray<SetupOutcome>;
     onboarding: { readonly state: OnboardingState; readonly briefId: string | null };
@@ -32,7 +35,7 @@ const outcomeSchema = z.object({
   id: z.enum(setupOutcomeIds),
   state: z.enum(["todo", "in_progress", "done"]),
   detail: z.object({
-    kind: z.string(), pagesReady: z.number().int().optional(), pagesKnown: z.number().int().optional(), documentId: z.string().optional(),
+    kind: z.enum(setupOutcomeDetailKinds), pagesReady: z.number().int().optional(), pagesKnown: z.number().int().optional(), documentId: z.string().optional(),
   }).strict().nullable(),
 }).strict();
 
@@ -41,6 +44,8 @@ const outputSchema = z.object({
   agentId: z.string().nullable(),
   onboarding: z.object({ state: z.enum(["eligible", "open", "done", "ineligible"]), briefId: z.string().nullable() }).strict(),
   outcomes: z.array(outcomeSchema), skippedOutcomes: z.array(z.enum(setupOutcomeIds)),
+  // Computed from the outcomes and kept so structured clients that read the six steps keep working.
+  skippedSteps: z.array(z.string()), notifyDestinationConfigured: z.boolean(), notifyDeliveryConfirmed: z.boolean(),
   documentsReady: z.boolean(), firstConversationHappened: z.boolean(),
   directivesOrRoutinesExist: z.boolean(), credentialExists: z.boolean(),
 }).strict();
@@ -61,7 +66,10 @@ export const createWorkspaceSetupStateCopilotTools = (deps: { workspaceSetupStat
       outcomes: summary.setup.outcomes,
       skippedOutcomes: summary.setup.skippedOutcomes,
       documentsReady: summary.hasReadyDocuments,
-      firstConversationHappened: summary.hasCompletedChat,
+      firstConversationHappened: summary.hasProductionConversation,
+      skippedSteps: [...summary.setup.skippedSteps],
+      notifyDestinationConfigured: summary.setup.hasNotifyDestination,
+      notifyDeliveryConfirmed: summary.setup.hasNotifyDeliveryConfirmed,
       directivesOrRoutinesExist: summary.setup.hasDirectivesOrRoutines,
       credentialExists: summary.setup.hasCredential,
     };

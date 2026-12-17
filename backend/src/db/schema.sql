@@ -10224,6 +10224,13 @@ CREATE INDEX onboarding_brief_sources_document_source_idx ON public.onboarding_b
 
 
 --
+-- Name: onboarding_briefs_first_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX onboarding_briefs_first_conversation_idx ON public.onboarding_briefs USING btree (first_conversation_id) WHERE (first_conversation_id IS NOT NULL);
+
+
+--
 -- Name: onboarding_briefs_open_idx; Type: INDEX; Schema: public; Owner: -
 --
 

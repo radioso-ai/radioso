@@ -2,6 +2,7 @@ import type { ConversationRepositoryPort } from "../../../db/repositories/conver
 import type { ChatReadiness } from "../../../shared/infra/llm/chatReadiness.js";
 import type { DocumentRepositoryPort } from "../../documents/contracts/index.js";
 import type { WorkspaceSetupStateRepositoryPort, WorkspaceSetupStep } from "../../../db/repositories/workspaceSetupStateRepository.js";
+import { legacySkippedOutcomes } from "../../onboarding/public.js";
 import type { OnboardingState, SetupOutcome, SetupOutcomeId, SetupOutcomesReader, SetupOutcomesSnapshot } from "../../onboarding/contracts/setupOutcomes.js";
 
 interface WorkspaceSummary {
@@ -91,14 +92,19 @@ export class WorkspaceSummaryService {
    * the documents and conversations tables are answered with EXISTS: a workspace with a long
    * history must not pay a scan on each question to learn that one document is ready.
    */
-  async getSetupSignals(workspaceId: string): Promise<Pick<WorkspaceSummary, "hasReadyDocuments" | "hasCompletedChat" | "setup">> {
+  async getSetupSignals(workspaceId: string): Promise<Pick<WorkspaceSummary, "hasReadyDocuments" | "hasCompletedChat" | "setup"> & { hasProductionConversation: boolean }> {
     const setupState = await this.setupStateRepository.get(workspaceId);
     const [hasReadyDocuments, flags, outcomes] = await Promise.all([
       this.documentRepository.hasReadyDocuments(workspaceId),
       this.setupStateRepository.getOutcomeFlags(workspaceId),
       this.options.setupOutcomes.read({ workspaceId, dismissed: setupState.dismissedAt !== null }),
     ]);
-    return { hasReadyDocuments, hasCompletedChat: hasFirstConversation(outcomes), setup: projectSetup(setupState, flags, outcomes) };
+    return {
+      hasReadyDocuments,
+      hasCompletedChat: hasFirstConversation(outcomes),
+      hasProductionConversation: outcomes.hasProductionConversation,
+      setup: projectSetup(setupState, flags, outcomes),
+    };
   }
 }
 
@@ -116,7 +122,8 @@ const projectSetup = (
     purpose: setupState.purpose,
     dismissed: setupState.dismissedAt !== null,
     skippedSteps: setupState.skippedSteps,
-    skippedOutcomes: setupState.skippedOutcomes,
+    // The skips of the six old steps stand for the outcomes that replace them.
+    skippedOutcomes: [...new Set([...setupState.skippedOutcomes, ...legacySkippedOutcomes(setupState.skippedSteps)])],
     shouldShowFirstRun: snapshot.onboardingState === "eligible" || snapshot.onboardingState === "open",
     hasDirectivesOrRoutines: flags.hasDirectivesOrRoutines,
     hasNotifyDestination: handOff !== undefined && handOff.detail?.kind !== "no_hand_off",

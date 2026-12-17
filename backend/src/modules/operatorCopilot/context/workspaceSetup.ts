@@ -15,6 +15,7 @@ export const deriveWorkspaceSetupGuidance = (summary: CopilotWorkspaceSetupSigna
     dismissed: summary.setup.dismissed,
     skippedOutcomes: summary.setup.skippedOutcomes,
     actionable: copilotActionableSetupOutcomes,
+    conversationsExist: summary.hasProductionConversation,
   });
 
 /** What the empty state asks of the setup context; a narrower port than the contributor it is. */

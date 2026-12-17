@@ -10,9 +10,9 @@ Use workspace setup state to show an operator what is actually ready in a worksp
 
 | Outcome | Done when |
 |---|---|
-| `job_description_signed` | The operator has signed the agent's job description. |
-| `material_read` | Every source the operator gave is read and at least one produced a ready document. |
-| `hand_off_tested` | A receipt confirms a hand-off notice arrived. The outcome stays `in_progress` until then. |
+| `job_description_signed` | Read from the agent's onboarding brief. It is `todo` for an agent without one. |
+| `material_read` | Every source is read and at least one produced a ready document. |
+| `hand_off_tested` | Stays `in_progress` once a hand-off destination exists; the response reports what the latest notice did. |
 | `live` | The agent is published. |
 | `first_conversation` | A visitor used the hosted chat link or the website embed and the agent answered. |
 
@@ -47,12 +47,11 @@ For a workspace nothing has happened in, the setup state includes:
 `agentId` names the agent the outcomes describe: the agent of the workspace's open onboarding brief, otherwise its default agent. Every outcome is `todo` when the workspace has no agent. Each outcome has a `state` of `todo`, `in_progress`, or `done`, and a typed `detail` where the state alone does not say enough:
 
 - `material_read` reports `reading` with `pagesReady` and `pagesKnown` while a website is read, `processing_file` with a `documentId`, or `nothing_readable` when every source ended without a ready document.
-- `hand_off_tested` reports `no_hand_off` (state `todo`) when nobody would be told, `destination_only` when a destination exists, and `notice_sent`, `mail_not_sent`, or `notice_refused` after a notice for a visitor conversation. The workspace owner counts as a destination. `mail_not_sent` means the notice was recorded and the deployment's mail driver did not send it, as with the `log` driver in local development.
+- `hand_off_tested` reports `no_hand_off` (state `todo`) when nobody would be told, `destination_only` when a destination exists, and `notice_sent`, `mail_not_sent`, or `notice_refused` for the latest notice of a visitor conversation. The workspace owner counts as a destination. `mail_not_sent` means the notice was recorded and the deployment's mail driver did not send it, as with the `log` driver in local development.
 - `live` reports `no_public_door` when the agent is published and neither the hosted chat link nor the website embed is on.
-- `first_conversation` reports `by_operator` or `by_visitor` once the operator says who the first visitor was, and `unconfirmed` before.
-- `job_description_signed` reports `drafting` while the job description has settled answers and is not signed.
+- `first_conversation` reports `unconfirmed` once it is done.
 
-`onboarding.state` is `eligible` for a workspace nothing has happened in, `open` while an onboarding brief is in progress, `done` once its first conversation is confirmed, and `ineligible` once the workspace is live, has been talked to, or has dismissed setup. `shouldShowFirstRun` is true while the state is `eligible` or `open`. It is workspace state, so dismissing setup follows the operator to another browser or device.
+`onboarding.state` is `eligible` for a workspace nothing has happened in and `ineligible` once the workspace is live, has been talked to, or has dismissed setup. `shouldShowFirstRun` is true while the state is `eligible`. It is workspace state, so dismissing setup follows the operator to another browser or device.
 
 The step fields `skippedSteps`, `hasNotifyDestination`, and `hasNotifyDeliveryConfirmed` are computed from the outcomes and stay in the response for clients that read them. New code reads `outcomes`.
 
@@ -71,7 +70,7 @@ curl -sS -b cookies.txt -X PATCH \
   https://api.radioso.ai/api/v1/workspace/setup-state
 ```
 
-`skippedOutcomes` accepts `job_description_signed`, `material_read`, `hand_off_tested`, `live`, and `first_conversation`. A skip tells Ray and the dashboard to stop suggesting the outcome; it does not change the outcome's state, and an outcome that is done is never offered again whether or not it was skipped. `skippedSteps` accepts `purpose`, `documents`, `conversation`, `directives_or_routines`, `notify_destination`, and `credential`, and records the same kind of preference for the step fields.
+`skippedOutcomes` accepts `job_description_signed`, `material_read`, `hand_off_tested`, `live`, and `first_conversation`. A skip tells Ray and the dashboard to stop suggesting the outcome; it does not change the outcome's state, and an outcome that is done is never offered again whether or not it was skipped. `skippedSteps` accepts `purpose`, `documents`, `conversation`, `directives_or_routines`, `notify_destination`, and `credential`, and records the same kind of preference for the step fields. A skip of `purpose`, `documents`, `conversation`, or `notify_destination` is also reported in `skippedOutcomes` as `job_description_signed`, `material_read`, `first_conversation`, or `hand_off_tested`.
 
 ## Common failure modes
 

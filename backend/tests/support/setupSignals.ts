@@ -18,6 +18,8 @@ export interface SetupFixture {
   handOffDelivery?: HandOffDeliveryOutcome | null;
   published?: boolean;
   firstConversation?: boolean;
+  /** Production conversations on any channel; defaults to whether a first conversation happened. */
+  conversationsExist?: boolean;
   dismissed?: boolean;
   skippedOutcomes?: SetupOutcomeId[];
   hasDirectivesOrRoutines?: boolean;
@@ -30,13 +32,14 @@ export const setupFacts = (fixture: SetupFixture = {}): SetupOutcomeFacts => ({
   agentId: SETUP_FIXTURE_AGENT_ID,
   brief: fixture.signed ? { id: "99999999-9999-4999-8999-999999999999", signed: true, setupCompleted: false, settledSlotCount: 0, firstConversationBy: null } : null,
   material: {
-    scope: "workspace", sourceCount: 0, readyDocuments: fixture.readyDocuments ? 1 : 0, failedDocuments: 0,
+    scope: "workspace", sourceCount: 0, hasReadyDocument: fixture.readyDocuments ?? false, hasFailedDocument: false,
     unfinishedDocumentId: null, crawl: null, tellMyselfSettled: false,
   },
   latestHandOffDelivery: fixture.handOffDelivery ?? null,
   live: { published: fixture.published ?? false, hasPublicDoor: true },
   workspaceHasPublishedAgent: fixture.published ?? false,
   hasFirstConversation: fixture.firstConversation ?? false,
+  hasProductionConversation: fixture.conversationsExist ?? fixture.firstConversation ?? false,
 });
 
 /** The setup signals Ray and the workspace summary read, built from the real outcome derivation. */
@@ -47,12 +50,16 @@ export const setupSignals = (fixture: SetupFixture = {}): CopilotWorkspaceSetupS
   return {
     hasReadyDocuments: fixture.readyDocuments ?? false,
     hasCompletedChat: firstConversation,
+    hasProductionConversation: facts.hasProductionConversation,
     setup: {
       purpose: fixture.purpose ?? null,
       dismissed: fixture.dismissed ?? false,
+      skippedSteps: [],
       skippedOutcomes: fixture.skippedOutcomes ?? [],
       shouldShowFirstRun: !(fixture.dismissed ?? false) && !facts.workspaceHasPublishedAgent && !firstConversation,
       hasDirectivesOrRoutines: fixture.hasDirectivesOrRoutines ?? false,
+      hasNotifyDestination: fixture.handOffDestination ?? false,
+      hasNotifyDeliveryConfirmed: fixture.handOffDelivery === "sent",
       hasCredential: fixture.hasCredential ?? false,
       agentId: SETUP_FIXTURE_AGENT_ID,
       outcomes,

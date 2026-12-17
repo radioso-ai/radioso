@@ -52,6 +52,26 @@ const coverage: Record<string, ErasureCoverage> = {
   "a2a_tasks.status_message_id": { kind: "row_cascades_with", column: "conversation_id", reason: "The reply the task's status carries, in the same conversation." },
   "a2a_tasks.artifact_message_id": { kind: "row_cascades_with", column: "conversation_id", reason: "The reply the task's artifact carries, in the same conversation." },
   "routine_states.started_message_id": { kind: "row_cascades_with", column: "session_id", reason: "The visitor message that started the current routine execution, in the same conversation." },
+  "onboarding_briefs.copilot_conversation_id": {
+    kind: "not_a_conversation",
+    reason: "Names the operator's Ray thread, not a visitor conversation. A deleted thread leaves the brief (SET NULL).",
+  },
+  "onboarding_briefs.first_conversation_id": {
+    kind: "retained",
+    reason: "A bare reference to the visitor conversation the operator confirmed as the first one. The key is SET NULL, so erasing the conversation nulls it; the brief stores no visitor content.",
+  },
+  "copilot_message_cards.conversation_id": {
+    kind: "not_a_conversation",
+    reason: "Names the operator's Ray thread; the card goes with the thread.",
+  },
+  "copilot_message_cards.message_id": {
+    kind: "not_a_conversation",
+    reason: "Names a Ray message, not a visitor message; the card goes with it.",
+  },
+  "copilot_message_cards.answer_message_id": {
+    kind: "not_a_conversation",
+    reason: "Names the operator's Ray message that answered the card (SET NULL).",
+  },
   "voice_sessions.conversation_id": {
     kind: "eraser",
     owner: "voice-channel",

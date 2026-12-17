@@ -2,40 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 
 import { WorkspaceSetupContext } from "../../../src/modules/operatorCopilot/context/workspaceSetup.js";
 import { CopilotEmptyStateService } from "../../../src/modules/operatorCopilot/services/emptyStateService.js";
+import { setupSignals } from "../../support/setupSignals.js";
 import type { CopilotWorkspaceSetupStatePort } from "../../../src/modules/operatorCopilot/tools/workspaceSetupState.js";
 
 type Summary = Awaited<ReturnType<CopilotWorkspaceSetupStatePort["getSetupSignals"]>>;
 
-const summary = (overrides: Partial<Omit<Summary, "setup">> & { setup?: Partial<Summary["setup"]> } = {}): Summary => ({
-  hasReadyDocuments: false,
-  hasCompletedChat: false,
-  ...overrides,
-  setup: {
-    purpose: null,
-    dismissed: false,
-    skippedSteps: [],
-    shouldShowFirstRun: true,
-    hasDirectivesOrRoutines: false,
-    hasNotifyDestination: false,
-    hasNotifyDeliveryConfirmed: false,
-    hasCredential: false,
-    ...overrides.setup,
-  },
-});
-
-const FRESH = summary();
-const PARTLY_SET_UP = summary({ hasReadyDocuments: true, hasCompletedChat: true, setup: { shouldShowFirstRun: false } });
-const COMPLETE = summary({
-  hasReadyDocuments: true,
-  hasCompletedChat: true,
-  setup: { purpose: "Answer product questions", shouldShowFirstRun: false, hasDirectivesOrRoutines: true, hasNotifyDestination: true, hasNotifyDeliveryConfirmed: true, hasCredential: true },
+const FRESH = setupSignals();
+const PARTLY_SET_UP = setupSignals({ readyDocuments: true, firstConversation: true, published: true });
+const COMPLETE = setupSignals({
+  signed: true, readyDocuments: true, firstConversation: true, published: true, handOffDestination: true,
+  skippedOutcomes: ["hand_off_tested"], purpose: "Answer product questions", hasDirectivesOrRoutines: true, hasCredential: true,
 });
 
 const written = (greeting: string, suggestions: Array<{ id: string; text: string }>) => JSON.stringify({ greeting, suggestions });
 const FRESH_REPLY = written("Hello", [
-  { id: "documents", text: "Add your documents" },
-  { id: "conversation", text: "Ask a first question" },
-  { id: "directives_or_routines", text: "Give the agent a rule" },
+  { id: "material_read", text: "Add your material" },
+  { id: "hand_off_tested", text: "Test the hand-off" },
+  { id: "live", text: "Go live" },
 ]);
 
 const harness = (state: Summary, reply: string | null | (() => string) = FRESH_REPLY, options: { now?: () => Date; terminatedReason?: string } = {}) => {
@@ -72,23 +55,23 @@ const offeredIds = (request: { userMessage: string }): string[] => {
 };
 
 describe("Ray empty state", () => {
-  it("offers only the next incomplete steps on a fresh workspace, each deep-linked", async () => {
+  it("offers only the next open outcomes on a fresh workspace, each deep-linked", async () => {
     const { get, runStreaming } = harness(FRESH, written("Let's pick up your setup.", [
-      { id: "documents", text: "Add your documents" },
-      { id: "conversation", text: "Ask a first question" },
-      { id: "directives_or_routines", text: "Give the agent a rule" },
+      { id: "material_read", text: "Add your material" },
+      { id: "hand_off_tested", text: "Test the hand-off" },
+      { id: "live", text: "Go live" },
     ]));
     const state = await get();
 
-    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["documents", "conversation", "directives_or_routines"]);
+    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["material_read", "hand_off_tested", "live"]);
     expect(state).toEqual({
       phase: "setup",
       firstConversationHappened: false,
       greeting: "Let's pick up your setup.",
       suggestions: [
-        { kind: "setup_step", step: "documents", text: "Add your documents", href: "/w/acme/knowledge" },
-        { kind: "setup_step", step: "conversation", text: "Ask a first question", href: "/w/acme/agents?tab=chat" },
-        { kind: "setup_step", step: "directives_or_routines", text: "Give the agent a rule", href: "/w/acme/agents?tab=behavior&anchor=assistant-directives" },
+        { kind: "setup_outcome", outcome: "material_read", text: "Add your material", href: "/w/acme/knowledge" },
+        { kind: "setup_outcome", outcome: "hand_off_tested", text: "Test the hand-off", href: "/w/acme/agents?tab=behavior&anchor=assistant-skills" },
+        { kind: "setup_outcome", outcome: "live", text: "Go live", href: "/w/acme/agents?tab=channels&anchor=web-chat" },
       ],
     });
   });
@@ -101,24 +84,23 @@ describe("Ray empty state", () => {
     expect(request.userMessage).toContain('"firstConversationHappened":false');
   });
 
-  it("does not offer a step the state reports as done, and drops one the model suggests anyway", async () => {
+  it("does not offer an outcome the state reports as done, and drops one the model suggests anyway", async () => {
     const { get, runStreaming } = harness(PARTLY_SET_UP, written("Good progress.", [
-      { id: "documents", text: "Add your documents" },
-      { id: "conversation", text: "Ask a first question" },
-      { id: "directives_or_routines", text: "Give the agent a rule" },
-      { id: "notify_destination", text: "Connect a handoff destination" },
-      { id: "credential", text: "Create an API credential" },
+      { id: "material_read", text: "Add your material" },
+      { id: "hand_off_tested", text: "Test the hand-off" },
+      { id: "live", text: "Go live" },
+      { id: "first_conversation", text: "Ask a first question" },
     ]));
     const state = await get();
 
-    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["directives_or_routines", "notify_destination", "credential"]);
-    expect(state.suggestions.map((suggestion) => suggestion.kind === "setup_step" ? suggestion.step : suggestion.intent)).toEqual(["directives_or_routines", "notify_destination", "credential"]);
+    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["hand_off_tested"]);
+    expect(state.suggestions.map((suggestion) => suggestion.kind === "setup_outcome" ? suggestion.outcome : suggestion.intent)).toEqual(["hand_off_tested"]);
   });
 
-  it("does not offer a step the operator skipped", async () => {
-    const { get, runStreaming } = harness(summary({ hasReadyDocuments: true, setup: { skippedSteps: ["conversation", "directives_or_routines"] } }));
+  it("does not offer an outcome the operator skipped", async () => {
+    const { get, runStreaming } = harness(setupSignals({ readyDocuments: true, skippedOutcomes: ["hand_off_tested", "live"] }));
     await get();
-    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["notify_destination", "credential"]);
+    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["first_conversation"]);
   });
 
   it("moves to the open-ended tail once setup is complete, with no links and no setup step offered", async () => {
@@ -126,7 +108,7 @@ describe("Ray empty state", () => {
       { id: "crawl_more", text: "Crawl more of my website" },
       { id: "tighten_tone", text: "Tighten the tone" },
       { id: "draft_routine", text: "Draft a routine" },
-      { id: "documents", text: "Add your documents" },
+      { id: "material_read", text: "Add your material" },
     ]));
     const state = await get();
 
@@ -144,7 +126,7 @@ describe("Ray empty state", () => {
   });
 
   it("moves to the open-ended tail when the operator dismissed setup, still saying no conversation has happened", async () => {
-    const { get, runStreaming } = harness(summary({ setup: { dismissed: true } }), written("Where to?", [
+    const { get, runStreaming } = harness(setupSignals({ dismissed: true }), written("Where to?", [
       { id: "crawl_more", text: "Crawl more" },
       { id: "tighten_tone", text: "Tighten the tone" },
       { id: "draft_routine", text: "Draft a routine" },
@@ -215,9 +197,9 @@ describe("Ray empty state", () => {
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: "workspace-1", reason: "unusable_reply" }), "operator_copilot_empty_state_unavailable");
   });
 
-  it("treats a reply that leaves an offered step unlabelled as unusable, rather than showing some chips for hours", async () => {
+  it("treats a reply that leaves an offered outcome unlabelled as unusable, rather than showing some chips for hours", async () => {
     let clock = new Date("2026-11-11T10:00:00.000Z");
-    const replies = [written("Hello", [{ id: "documents", text: "Add your documents" }]), FRESH_REPLY];
+    const replies = [written("Hello", [{ id: "material_read", text: "Add your material" }]), FRESH_REPLY];
     const { get, runStreaming } = harness(FRESH, () => replies.shift() ?? FRESH_REPLY, { now: () => clock });
 
     expect(await get()).toMatchObject({ greeting: null, suggestions: [] });

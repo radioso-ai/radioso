@@ -2,6 +2,7 @@ import type { ConversationRepositoryPort } from "../../../db/repositories/conver
 import type { ChatReadiness } from "../../../shared/infra/llm/chatReadiness.js";
 import type { DocumentRepositoryPort } from "../../documents/contracts/index.js";
 import type { WorkspaceSetupStateRepositoryPort, WorkspaceSetupStep } from "../../../db/repositories/workspaceSetupStateRepository.js";
+import type { OnboardingState, SetupOutcome, SetupOutcomeId, SetupOutcomesReader, SetupOutcomesSnapshot } from "../../onboarding/contracts/setupOutcomes.js";
 
 interface WorkspaceSummary {
   documentCount: number;
@@ -19,12 +20,20 @@ interface WorkspaceSummary {
   setup: {
     purpose: string | null;
     dismissed: boolean;
+    /** @deprecated The six steps are computed from `outcomes`; read `skippedOutcomes`. */
     skippedSteps: WorkspaceSetupStep[];
+    skippedOutcomes: SetupOutcomeId[];
     shouldShowFirstRun: boolean;
     hasDirectivesOrRoutines: boolean;
+    /** @deprecated Computed from the `hand_off_tested` outcome. */
     hasNotifyDestination: boolean;
+    /** @deprecated Computed from the `hand_off_tested` outcome. */
     hasNotifyDeliveryConfirmed: boolean;
     hasCredential: boolean;
+    /** The agent the outcomes describe: the open brief's agent, else the default agent. */
+    agentId: string | null;
+    outcomes: SetupOutcome[];
+    onboarding: { state: OnboardingState; briefId: string | null };
   };
   /** Whether the workspace can make chat model calls, so callers can offer LLM features or a setup step. */
   llmConfigured: boolean;
@@ -38,6 +47,7 @@ export class WorkspaceSummaryService {
     private readonly options: {
       websiteCrawlerEnabled: boolean;
       chatReadiness: Pick<ChatReadiness, "isChatConfigured">;
+      setupOutcomes: SetupOutcomesReader;
     },
   ) {}
 
@@ -47,11 +57,12 @@ export class WorkspaceSummaryService {
   }
 
   async getSummary(workspaceId: string): Promise<WorkspaceSummary> {
-    const [documentSummary, conversationCount, setupState, outcomes, llmConfigured] = await Promise.all([
+    const setupState = await this.setupStateRepository.get(workspaceId);
+    const [documentSummary, conversationCount, flags, outcomes, llmConfigured] = await Promise.all([
       this.documentRepository.summarizeWorkspace(workspaceId),
       this.conversationRepository.countByWorkspaceId(workspaceId),
-      this.setupStateRepository.get(workspaceId),
       this.setupStateRepository.getOutcomeFlags(workspaceId),
+      this.options.setupOutcomes.read({ workspaceId, dismissed: setupState.dismissedAt !== null }),
       this.options.chatReadiness.isChatConfigured(workspaceId),
     ]);
 
@@ -67,41 +78,52 @@ export class WorkspaceSummaryService {
       hasDocuments: documentSummary.documentCount > 0,
       hasPendingDocuments: documentSummary.pendingDocumentCount > 0,
       hasReadyDocuments: documentSummary.readyDocumentCount > 0,
-      hasCompletedChat: conversationCount > 0,
+      hasCompletedChat: hasFirstConversation(outcomes),
       sampleDocumentsImported: documentSummary.sampleDocumentCount > 0,
       websiteCrawlerEnabled: this.options.websiteCrawlerEnabled,
-      setup: projectSetup(setupState, outcomes, conversationCount > 0),
+      setup: projectSetup(setupState, flags, outcomes),
       llmConfigured,
     };
   }
 
   /**
-   * The setup facts without the counts. Ray reads these on every turn, so the two booleans that
-   * need the documents and conversations tables are answered with EXISTS: a workspace with a long
+   * The setup facts without the counts. Ray reads these on every turn, so the booleans that need
+   * the documents and conversations tables are answered with EXISTS: a workspace with a long
    * history must not pay a scan on each question to learn that one document is ready.
    */
   async getSetupSignals(workspaceId: string): Promise<Pick<WorkspaceSummary, "hasReadyDocuments" | "hasCompletedChat" | "setup">> {
-    const [hasReadyDocuments, hasCompletedChat, setupState, outcomes] = await Promise.all([
+    const setupState = await this.setupStateRepository.get(workspaceId);
+    const [hasReadyDocuments, flags, outcomes] = await Promise.all([
       this.documentRepository.hasReadyDocuments(workspaceId),
-      this.conversationRepository.hasAnyForWorkspace(workspaceId),
-      this.setupStateRepository.get(workspaceId),
       this.setupStateRepository.getOutcomeFlags(workspaceId),
+      this.options.setupOutcomes.read({ workspaceId, dismissed: setupState.dismissedAt !== null }),
     ]);
-    return { hasReadyDocuments, hasCompletedChat, setup: projectSetup(setupState, outcomes, hasCompletedChat) };
+    return { hasReadyDocuments, hasCompletedChat: hasFirstConversation(outcomes), setup: projectSetup(setupState, flags, outcomes) };
   }
 }
 
+/** The first-conversation outcome: a visitor conversation on the link or the embed that the agent answered. */
+const hasFirstConversation = (snapshot: SetupOutcomesSnapshot): boolean =>
+  snapshot.outcomes.some((outcome) => outcome.id === "first_conversation" && outcome.state === "done");
+
 const projectSetup = (
   setupState: Awaited<ReturnType<WorkspaceSetupStateRepositoryPort["get"]>>,
-  outcomes: Awaited<ReturnType<WorkspaceSetupStateRepositoryPort["getOutcomeFlags"]>>,
-  hasConversation: boolean,
-): WorkspaceSummary["setup"] => ({
-  purpose: setupState.purpose,
-  dismissed: setupState.dismissedAt !== null,
-  skippedSteps: setupState.skippedSteps,
-  shouldShowFirstRun: setupState.dismissedAt === null && !hasConversation,
-  hasDirectivesOrRoutines: outcomes.hasDirectivesOrRoutines,
-  hasNotifyDestination: outcomes.hasNotifyDestination,
-  hasNotifyDeliveryConfirmed: outcomes.hasNotifyDeliveryConfirmed,
-  hasCredential: outcomes.hasCredential,
-});
+  flags: Awaited<ReturnType<WorkspaceSetupStateRepositoryPort["getOutcomeFlags"]>>,
+  snapshot: SetupOutcomesSnapshot,
+): WorkspaceSummary["setup"] => {
+  const handOff = snapshot.outcomes.find((outcome) => outcome.id === "hand_off_tested");
+  return {
+    purpose: setupState.purpose,
+    dismissed: setupState.dismissedAt !== null,
+    skippedSteps: setupState.skippedSteps,
+    skippedOutcomes: setupState.skippedOutcomes,
+    shouldShowFirstRun: snapshot.onboardingState === "eligible" || snapshot.onboardingState === "open",
+    hasDirectivesOrRoutines: flags.hasDirectivesOrRoutines,
+    hasNotifyDestination: handOff !== undefined && handOff.detail?.kind !== "no_hand_off",
+    hasNotifyDeliveryConfirmed: handOff?.detail?.kind === "notice_sent",
+    hasCredential: flags.hasCredential,
+    agentId: snapshot.agentId,
+    outcomes: [...snapshot.outcomes],
+    onboarding: { state: snapshot.onboardingState, briefId: snapshot.briefId },
+  };
+};

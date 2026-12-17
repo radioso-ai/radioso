@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { setupOutcomeDetailKinds, setupOutcomeIds, setupOutcomeStates } from "../../../../modules/onboarding/contracts/setupOutcomes.js";
 import {
   emailVerificationResendSchema,
   emailVerificationVerifySchema,
@@ -142,17 +143,39 @@ export const registerIdentitySchemas = (registry: OpenAPIRegistry, schemas: Open
     }),
   );
 
+  const legacyStep = (description: string) => ({ deprecated: true, description: `Deprecated: computed from the setup outcomes. ${description}` });
+  const SetupOutcomeSchema = registry.register(
+    "SetupOutcome",
+    z.object({
+      id: z.enum(setupOutcomeIds).openapi({ description: "job_description_signed, material_read, hand_off_tested, live, or first_conversation." }),
+      state: z.enum(setupOutcomeStates),
+      detail: z.object({
+        kind: z.enum(setupOutcomeDetailKinds),
+        pagesReady: z.number().int().min(0).optional().openapi({ description: "With kind reading: pages read so far." }),
+        pagesKnown: z.number().int().min(0).optional().openapi({ description: "With kind reading: pages found so far." }),
+        documentId: z.string().uuid().optional().openapi({ description: "With kind processing_file: the document still being read." }),
+      }).nullable().openapi({ description: "A typed description of what the outcome looks like now; null when the state says it all." }),
+    }),
+  );
+
   const WorkspaceSetupStateSchema = registry.register(
     "WorkspaceSetupState",
     z.object({
       purpose: z.string().nullable(),
       dismissed: z.boolean(),
-      skippedSteps: z.array(z.enum(["purpose", "documents", "conversation", "directives_or_routines", "notify_destination", "credential"])),
-      shouldShowFirstRun: z.boolean(),
+      skippedSteps: z.array(z.enum(["purpose", "documents", "conversation", "directives_or_routines", "notify_destination", "credential"])).openapi(legacyStep("Read skippedOutcomes.")),
+      skippedOutcomes: z.array(z.enum(setupOutcomeIds)).openapi({ description: "Outcomes the operator chose to skip. An outcome that is done is never offered, skipped or not." }),
+      shouldShowFirstRun: z.boolean().openapi({ description: "True while onboarding.state is eligible or open." }),
       hasDirectivesOrRoutines: z.boolean(),
-      hasNotifyDestination: z.boolean(),
-      hasNotifyDeliveryConfirmed: z.boolean(),
+      hasNotifyDestination: z.boolean().openapi(legacyStep("True when the hand_off_tested outcome has a destination, the workspace owner included.")),
+      hasNotifyDeliveryConfirmed: z.boolean().openapi(legacyStep("True when the latest hand-off notice was sent.")),
       hasCredential: z.boolean(),
+      agentId: z.string().uuid().nullable().openapi({ description: "The agent the outcomes describe: the agent of the workspace's open onboarding brief, else its default agent." }),
+      outcomes: z.array(SetupOutcomeSchema).openapi({ description: "The five setup outcomes in flow order." }),
+      onboarding: z.object({
+        state: z.enum(["eligible", "open", "done", "ineligible"]),
+        briefId: z.string().uuid().nullable(),
+      }).openapi({ description: "eligible: a workspace nothing has happened in. open: an onboarding brief is in progress. done: its first conversation was confirmed. ineligible: dismissed, already live, or already talked to." }),
     }),
   );
   const UpdateWorkspaceSetupStateRequestSchema = registry.register("UpdateWorkspaceSetupStateRequest", updateWorkspaceSetupStateSchema);
@@ -169,7 +192,7 @@ export const registerIdentitySchemas = (registry: OpenAPIRegistry, schemas: Open
       hasDocuments: z.boolean(),
       hasPendingDocuments: z.boolean(),
       hasReadyDocuments: z.boolean(),
-      hasCompletedChat: z.boolean(),
+      hasCompletedChat: z.boolean().openapi({ description: "True when a production conversation on the hosted link or the website embed got a reply from the agent. Test Chat, Ray's probe turns, API channels and a teammate's replies do not count." }),
       sampleDocumentsImported: z.boolean(),
       websiteCrawlerEnabled: z.boolean(),
       setup: WorkspaceSetupStateSchema,

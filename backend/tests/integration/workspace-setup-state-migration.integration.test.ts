@@ -10,6 +10,7 @@ import { documentEventEraser } from "../../src/app/composition/workspaceEventLog
 import { DocumentRepository } from "../../src/db/repositories/documentRepository.js";
 import { WorkspaceSetupStateRepository } from "../../src/db/repositories/workspaceSetupStateRepository.js";
 import { WorkspaceSummaryService } from "../../src/modules/workspace/services/workspaceSummaryService.js";
+import { fixedSetupOutcomes } from "../support/setupSignals.js";
 import { Database } from "../../src/shared/infra/database.js";
 import { testMigrationsPath } from "../support/databaseMigrations.js";
 import { postgresWorkspaceEventRecorder } from "../../src/db/repositories/workspaceEventLogRepository.js";
@@ -62,7 +63,7 @@ describeIfDatabase("migration 231 workspace setup state", () => {
       new DocumentRepository(database.kysely, documentEventEraser),
       new ConversationRepository(database.kysely, postgresWorkspaceEventRecorder),
       new WorkspaceSetupStateRepository(database.kysely),
-      { websiteCrawlerEnabled: true, chatReadiness: { isChatConfigured: async () => true } },
+      { websiteCrawlerEnabled: true, chatReadiness: { isChatConfigured: async () => true }, setupOutcomes: fixedSetupOutcomes() },
     );
 
     await expect(service.getSummary(workspaceId)).resolves.toMatchObject({

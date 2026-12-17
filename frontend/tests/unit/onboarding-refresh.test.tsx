@@ -155,11 +155,15 @@ describe('useWorkspaceOnboarding refresh', () => {
         purpose: null,
         dismissed: false,
         skippedSteps: [],
+        skippedOutcomes: [],
         shouldShowFirstRun: true,
         hasDirectivesOrRoutines: false,
         hasNotifyDestination: false,
         hasNotifyDeliveryConfirmed: false,
         hasCredential: false,
+        agentId: null,
+        outcomes: [],
+        onboarding: { state: 'eligible', briefId: null },
       },
     })
     vi.mocked(workspaceApi.updateSetupState)
@@ -168,11 +172,15 @@ describe('useWorkspaceOnboarding refresh', () => {
         purpose: null,
         dismissed: true,
         skippedSteps: [],
+        skippedOutcomes: [],
         shouldShowFirstRun: false,
         hasDirectivesOrRoutines: false,
         hasNotifyDestination: false,
         hasNotifyDeliveryConfirmed: false,
         hasCredential: false,
+        agentId: null,
+        outcomes: [],
+        onboarding: { state: 'ineligible', briefId: null },
       })
     const mounted = mountOnboarding()
     await mounted.render()
@@ -211,11 +219,15 @@ describe('useWorkspaceOnboarding refresh', () => {
         purpose: null,
         dismissed: false,
         skippedSteps: [],
+        skippedOutcomes: [],
         shouldShowFirstRun: true,
         hasDirectivesOrRoutines: false,
         hasNotifyDestination: false,
         hasNotifyDeliveryConfirmed: false,
         hasCredential: false,
+        agentId: null,
+        outcomes: [],
+        onboarding: { state: 'eligible', briefId: null },
       },
     })
 

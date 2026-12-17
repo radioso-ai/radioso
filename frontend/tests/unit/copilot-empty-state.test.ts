@@ -13,8 +13,8 @@ const setupState: CopilotEmptyState = {
   firstConversationHappened: false,
   greeting: "Let's pick up your setup.",
   suggestions: [
-    { kind: 'setup_step', step: 'documents', text: 'Add your documents', href: '/w/acme/knowledge' },
-    { kind: 'setup_step', step: 'conversation', text: 'Ask a first question', href: '/w/acme/agents?tab=chat' },
+    { kind: 'setup_outcome', outcome: 'material_read', text: 'Add your documents', href: '/w/acme/knowledge' },
+    { kind: 'setup_outcome', outcome: 'first_conversation', text: 'Ask a first question', href: '/w/acme/agents?tab=chat' },
   ],
 }
 
@@ -65,9 +65,9 @@ describe('resolveCopilotEmptyState', () => {
     const resolved = resolveCopilotEmptyState({
       status: 'ready',
       state: { phase: 'setup', firstConversationHappened: false, greeting: 'Hi', suggestions: [
-        { kind: 'setup_step', step: 'documents', text: 'Elsewhere', href: 'https://elsewhere.example/knowledge' },
-        { kind: 'setup_step', step: 'credential', text: 'Protocol relative', href: '//elsewhere.example/settings' },
-        { kind: 'setup_step', step: 'conversation', text: 'Ask a first question', href: '/w/acme/agents?tab=chat' },
+        { kind: 'setup_outcome', outcome: 'material_read', text: 'Elsewhere', href: 'https://elsewhere.example/knowledge' },
+        { kind: 'setup_outcome', outcome: 'live', text: 'Protocol relative', href: '//elsewhere.example/settings' },
+        { kind: 'setup_outcome', outcome: 'first_conversation', text: 'Ask a first question', href: '/w/acme/agents?tab=chat' },
       ] },
     }, 'other', [])
     expect(resolved.chips.map((chip) => chip.text)).toEqual(['Ask a first question'])

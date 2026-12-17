@@ -21,6 +21,8 @@ import {
   ProfileBoundEmbeddingPorts,
 } from "../../../modules/embeddingProfiles/public.js";
 import { resolveLlmConfig } from "../../../shared/infra/llm/providerConfig.js";
+import { buildContactDeliveryResolver } from "../../composition/contactDelivery.js";
+import { buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
 import { createDocumentPageReading } from "../../composition/documentPageReading.js";
 import { PlatformAwareWorkspaceModelAvailability } from "../../composition/workspaceModelAvailability.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
@@ -283,6 +285,11 @@ export const buildDocumentRetrievalGraph = (input: {
     personalCredentialTermination: input.personalCredentialTermination,
     personalCredentialLifecycle: input.personalCredentialLifecycle,
     chatReadiness,
+    setupOutcomes: buildSetupOutcomesReader({
+      database: infrastructure.database,
+      agentRepository: repositories.agentRepository,
+      contactDeliveryResolver: buildContactDeliveryResolver(infrastructure.database),
+    }),
   });
   return {
     agentRetrievalScope,

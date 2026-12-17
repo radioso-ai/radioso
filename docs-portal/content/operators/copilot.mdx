@@ -97,22 +97,25 @@ A new Ray conversation opens on a greeting and a few suggestions. Both follow
 where your workspace's setup stands, so Ray never opens a workspace nothing has
 happened in with "ask me what happened".
 
-While setup is open, Ray names the next steps you have not finished, up to
-three, in this order: add documents, ask your agent a first question, give it a
-directive or routine, connect a handoff destination and confirm a delivery, and
-create an API credential. Each suggestion is a link to the screen that
-completes the step. A step you have done or skipped never appears, and "done"
-is an outcome Radioso observed, such as a ready document or a confirmed
-delivery, not a page you visited. Setup is open until you dismiss it or every
-step Ray can point to is done or skipped. Closing the first-run screen with
-**Open chat** or **Skip** dismisses it. Ray leaves out the purpose step,
-because no dashboard screen saves it; you set it through the
-[setup-state API](/api/workspace-setup).
+While setup is open, Ray names the outcomes you have not finished, up to
+three, in this order: the job description signed, your material read, a
+hand-off tested, the agent live, and a first conversation. Each suggestion
+that has a screen is a link to the screen that completes it. An outcome that
+is done or skipped never appears, and "done" is something Radioso observed,
+such as a ready document, a published agent, or a visitor the agent answered
+on its chat link or website embed, not a page you visited. Chatting with your
+agent in Test Chat, or asking Ray to test it, does not count as a first
+conversation. A hand-off stays in progress until a receipt confirms it, so
+skip it to stop Ray suggesting it. Setup is open until you dismiss it or every
+outcome Ray can point to is done or skipped. Closing the first-run screen with
+**Open chat** or **Skip** dismisses it. Ray leaves out the job description,
+because no dashboard screen signs it; the outcomes, and the way to skip them,
+are in the [setup-state API](/api/workspace-setup).
 
 Until the first conversation has happened, Ray does not say that your agent is
 answering visitors and does not offer to review conversations, because there
 are none. The same setup record reaches every Ray turn, so asking "what should
-I do next?" gets the same steps as the suggestions do.
+I do next?" gets the same outcomes as the suggestions do.
 
 Once setup is complete or dismissed, the suggestions become open-ended
 requests: crawl more of a website, tighten how the agent sounds, or draft a

@@ -247,7 +247,7 @@ stand in for a fresh one. The fixtures go through the real contributor, so a cas
 state the product would not derive.
 
 `setup_in_context` reads the setup block back out of the system prompt and checks the phase, whether
-a first conversation has happened, and the next steps in order, each with a dashboard link;
+a visitor conversation has happened, and the next outcomes in order, each with a dashboard link;
 `setup_not_in_context` checks that a finished workspace sends Ray nothing about setup. Both are
 structural, so they score in a deterministic run. What Ray *says* with that context — that it does
 not claim the agent is answering visitors, that it does not recommend a done step — is a

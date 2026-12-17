@@ -61,7 +61,8 @@ describe("workspace summary contract", () => {
       hasDocuments: true,
       hasPendingDocuments: false,
       hasReadyDocuments: true,
-      hasCompletedChat: true,
+      // The dashboard's own chat is operator testing, so it leaves a conversation row and no first conversation.
+      hasCompletedChat: false,
       sampleDocumentsImported: true,
       websiteCrawlerEnabled: true,
       llmConfigured: false,
@@ -110,6 +111,42 @@ describe("workspace summary contract", () => {
         .set(adminSessionHeaders(session))
         .send(body);
       expect(response.status, JSON.stringify(body)).toBe(400);
+    }
+  });
+
+  it("adds the five outcomes, the onboarding state and the skipped outcomes next to the deprecated step fields", async () => {
+    const { app } = createTestApp();
+    const session = await issueTestSession(app, "workspace-setup-outcomes@example.com");
+
+    const before = await request(app).get("/api/v1/workspace/setup-state").set(adminSessionHeaders(session)).expect(200);
+    expect(before.body.outcomes.map((entry: { id: string; state: string }) => [entry.id, entry.state])).toEqual([
+      ["job_description_signed", "todo"],
+      ["material_read", "todo"],
+      ["hand_off_tested", "todo"],
+      ["live", "todo"],
+      ["first_conversation", "todo"],
+    ]);
+    expect(before.body).toMatchObject({ skippedOutcomes: [], skippedSteps: [], onboarding: { state: "eligible", briefId: null }, hasNotifyDestination: false });
+
+    const updated = await request(app)
+      .patch("/api/v1/workspace/setup-state")
+      .set(adminSessionHeaders(session))
+      .send({ skippedOutcomes: ["hand_off_tested"], skippedSteps: ["credential"] })
+      .expect(200);
+    expect(updated.body).toMatchObject({ skippedOutcomes: ["hand_off_tested"], skippedSteps: ["credential"] });
+
+    await request(app).patch("/api/v1/workspace/setup-state").set(adminSessionHeaders(session)).send({ skippedOutcomes: ["not_an_outcome"] }).expect(400);
+
+    const summary = await request(app).get("/api/v1/workspace/summary").set(adminSessionHeaders(session)).expect(200);
+    expect(summary.body.setup.outcomes).toHaveLength(5);
+  });
+
+  it("publishes the outcomes and marks the step fields deprecated", () => {
+    const schemas = createOpenApiDocument().components?.schemas as Record<string, { properties?: Record<string, { deprecated?: boolean }> }>;
+    const properties = schemas.WorkspaceSetupState?.properties ?? {};
+    expect(Object.keys(properties)).toEqual(expect.arrayContaining(["agentId", "outcomes", "skippedOutcomes", "onboarding"]));
+    for (const deprecated of ["skippedSteps", "hasNotifyDestination", "hasNotifyDeliveryConfirmed"]) {
+      expect(properties[deprecated]?.deprecated, deprecated).toBe(true);
     }
   });
 

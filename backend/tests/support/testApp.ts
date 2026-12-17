@@ -183,6 +183,7 @@ import type { VectorCandidateSearchPort } from "../../src/modules/retrieval/doma
 import type { ChunkCandidateHydratorPort } from "../../src/modules/retrieval/infra/chunkCandidateHydrator.js";
 import { WorkspaceService } from "../../src/modules/workspace/services/workspaceService.js";
 import { WorkspaceSummaryService } from "../../src/modules/workspace/services/workspaceSummaryService.js";
+import { fixedSetupOutcomes } from "./setupSignals.js";
 import { InMemoryWorkspaceSetupStateRepository } from "./inMemoryWorkspaceSetupState.js";
 import { WorkspaceSessionService } from "../../src/modules/auth/services/workspaceSessionService.js";
 import {
@@ -1821,6 +1822,7 @@ export const createTestDependencies = (overrides: {
   const workspaceSummaryService = new WorkspaceSummaryService(documentRepository, conversationRepository, new InMemoryWorkspaceSetupStateRepository(), {
     websiteCrawlerEnabled: env.WEBSITE_CRAWLER_ENABLED,
     chatReadiness,
+    setupOutcomes: fixedSetupOutcomes(),
   });
   const abuseControlService = new AbuseControlService(
     overrides.abuseControlRepository ?? new InMemoryAbuseControlRepository(),

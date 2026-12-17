@@ -26,11 +26,15 @@ const freshWorkspaceSummary = () => ({
     purpose: null,
     dismissed: false,
     skippedSteps: [],
+    skippedOutcomes: [],
     shouldShowFirstRun: true,
     hasDirectivesOrRoutines: false,
     hasNotifyDestination: false,
     hasNotifyDeliveryConfirmed: false,
     hasCredential: false,
+    agentId: null,
+    outcomes: [],
+    onboarding: { state: 'eligible', briefId: null },
   },
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { buildCopilotSetupStepLink } from "../../../src/modules/operatorCopilot/dashboardLinks.js";
+import { buildCopilotSetupOutcomeLink } from "../../../src/modules/operatorCopilot/dashboardLinks.js";
 import {
   WorkspaceSetupContext,
   deriveWorkspaceSetupGuidance,
@@ -9,128 +9,95 @@ import {
   collectCopilotContext,
   renderCopilotContextBlocks,
 } from "../../../src/modules/operatorCopilot/context/contributor.js";
+import { setupSignals, type SetupFixture } from "../../support/setupSignals.js";
 import type { CopilotWorkspaceSetupStatePort } from "../../../src/modules/operatorCopilot/tools/workspaceSetupState.js";
 
 type Summary = Awaited<ReturnType<CopilotWorkspaceSetupStatePort["getSetupSignals"]>>;
 
 /** A workspace where nothing has happened yet: the state Ray's empty state must be constructive about. */
-const freshSummary = (overrides: Partial<Omit<Summary, "setup">> & { setup?: Partial<Summary["setup"]> } = {}): Summary => ({
-  hasReadyDocuments: false,
-  hasCompletedChat: false,
-  ...overrides,
-  setup: {
-    purpose: null,
-    dismissed: false,
-    skippedSteps: [],
-    shouldShowFirstRun: true,
-    hasDirectivesOrRoutines: false,
-    hasNotifyDestination: false,
-    hasNotifyDeliveryConfirmed: false,
-    hasCredential: false,
-    ...overrides.setup,
-  },
+const freshSummary = (fixture: SetupFixture = {}): Summary => setupSignals(fixture);
+
+/** Every outcome is done or skipped: the hand-off is never proven in this release, so the operator skipped it. */
+const completeSummary = (): Summary => setupSignals({
+  signed: true, readyDocuments: true, firstConversation: true, published: true, handOffDestination: true,
+  skippedOutcomes: ["hand_off_tested"],
 });
 
-const completeSummary = (): Summary => freshSummary({
-  hasReadyDocuments: true,
-  hasCompletedChat: true,
-  setup: {
-    purpose: "Answer product questions",
-    shouldShowFirstRun: false,
-    hasDirectivesOrRoutines: true,
-    hasNotifyDestination: true,
-    hasNotifyDeliveryConfirmed: true,
-    hasCredential: true,
-  },
-});
-
-describe("setup step links", () => {
-  it("points each completable step at the dashboard surface that completes it", () => {
-    expect(buildCopilotSetupStepLink("acme", "documents")).toBe("/w/acme/knowledge");
-    expect(buildCopilotSetupStepLink("acme", "conversation")).toBe("/w/acme/agents?tab=chat");
-    expect(buildCopilotSetupStepLink("acme", "directives_or_routines")).toBe("/w/acme/agents?tab=behavior&anchor=assistant-directives");
-    expect(buildCopilotSetupStepLink("acme", "notify_destination")).toBe("/w/acme/settings?anchor=webhook-destinations");
-    expect(buildCopilotSetupStepLink("acme", "credential")).toBe("/w/acme/settings?tab=api-access");
+describe("setup outcome links", () => {
+  it("points each completable outcome at the dashboard surface that completes it", () => {
+    expect(buildCopilotSetupOutcomeLink("acme", "material_read")).toBe("/w/acme/knowledge");
+    expect(buildCopilotSetupOutcomeLink("acme", "hand_off_tested")).toBe("/w/acme/agents?tab=behavior&anchor=assistant-skills");
+    expect(buildCopilotSetupOutcomeLink("acme", "live")).toBe("/w/acme/agents?tab=channels&anchor=web-chat");
+    expect(buildCopilotSetupOutcomeLink("acme", "first_conversation")).toBe("/w/acme/agents?tab=chat");
   });
 
-  it("has no link for a step no dashboard surface completes", () => {
-    expect(buildCopilotSetupStepLink("acme", "purpose")).toBeNull();
+  it("has no link for an outcome no dashboard surface completes", () => {
+    expect(buildCopilotSetupOutcomeLink("acme", "job_description_signed")).toBeNull();
   });
 
   it("encodes the workspace key like every other handoff link", () => {
-    expect(buildCopilotSetupStepLink("a b", "documents")).toBe("/w/a%20b/knowledge");
+    expect(buildCopilotSetupOutcomeLink("a b", "material_read")).toBe("/w/a%20b/knowledge");
   });
 });
 
 describe("workspace setup guidance", () => {
-  it("names the next incomplete steps in flow order on a fresh workspace", () => {
+  const outcomeStatus = (guidance: ReturnType<typeof deriveWorkspaceSetupGuidance>, id: string) => guidance.outcomes.find((entry) => entry.outcome === id)?.status;
+
+  it("names the next open outcomes in flow order on a fresh workspace", () => {
     const guidance = deriveWorkspaceSetupGuidance(freshSummary());
     expect(guidance.phase).toBe("setup");
     expect(guidance.firstConversationHappened).toBe(false);
-    expect(guidance.nextSteps).toEqual(["documents", "conversation", "directives_or_routines"]);
-    expect(guidance.steps.find((entry) => entry.step === "documents")).toEqual({ step: "documents", status: "todo" });
+    expect(guidance.nextOutcomes).toEqual(["material_read", "hand_off_tested", "live"]);
+    expect(outcomeStatus(guidance, "material_read")).toBe("todo");
   });
 
-  it("never offers a step the state reports as done", () => {
-    const guidance = deriveWorkspaceSetupGuidance(freshSummary({ hasReadyDocuments: true }));
-    expect(guidance.steps.find((entry) => entry.step === "documents")?.status).toBe("done");
-    expect(guidance.nextSteps).toEqual(["conversation", "directives_or_routines", "notify_destination"]);
-    expect(guidance.nextSteps).not.toContain("documents");
+  it("never offers an outcome the state reports as done", () => {
+    const guidance = deriveWorkspaceSetupGuidance(freshSummary({ readyDocuments: true }));
+    expect(outcomeStatus(guidance, "material_read")).toBe("done");
+    expect(guidance.nextOutcomes).toEqual(["hand_off_tested", "live", "first_conversation"]);
   });
 
-  it("never offers a step the operator skipped", () => {
+  it("never offers an outcome the operator skipped", () => {
+    const guidance = deriveWorkspaceSetupGuidance(freshSummary({ readyDocuments: true, skippedOutcomes: ["live", "first_conversation"] }));
+    expect(outcomeStatus(guidance, "live")).toBe("skipped");
+    expect(guidance.nextOutcomes).toEqual(["hand_off_tested"]);
+  });
+
+  it("counts an outcome as done when it happened even if the operator also skipped it", () => {
+    const guidance = deriveWorkspaceSetupGuidance(freshSummary({ readyDocuments: true, skippedOutcomes: ["material_read"] }));
+    expect(outcomeStatus(guidance, "material_read")).toBe("done");
+  });
+
+  it("holds the hand-off outcome open until it is skipped, whatever was delivered", () => {
     const guidance = deriveWorkspaceSetupGuidance(freshSummary({
-      hasReadyDocuments: true,
-      setup: { skippedSteps: ["conversation", "directives_or_routines"] },
+      readyDocuments: true, firstConversation: true, published: true, handOffDestination: true, handOffDelivery: "sent",
     }));
-    expect(guidance.steps.find((entry) => entry.step === "conversation")?.status).toBe("skipped");
-    expect(guidance.nextSteps).toEqual(["notify_destination", "credential"]);
+    expect(outcomeStatus(guidance, "hand_off_tested")).toBe("in_progress");
+    expect(guidance.phase).toBe("setup");
+    expect(guidance.nextOutcomes).toEqual(["hand_off_tested"]);
   });
 
-  it("counts a step as done when its outcome exists even if the operator also skipped it", () => {
-    const guidance = deriveWorkspaceSetupGuidance(freshSummary({ hasReadyDocuments: true, setup: { skippedSteps: ["documents"] } }));
-    expect(guidance.steps.find((entry) => entry.step === "documents")?.status).toBe("done");
-  });
-
-  it("holds the handoff step open until delivery is confirmed, not merely configured", () => {
-    const guidance = deriveWorkspaceSetupGuidance(freshSummary({
-      hasReadyDocuments: true,
-      hasCompletedChat: true,
-      setup: { hasDirectivesOrRoutines: true, hasNotifyDestination: true, hasNotifyDeliveryConfirmed: false },
-    }));
-    expect(guidance.steps.find((entry) => entry.step === "notify_destination")?.status).toBe("todo");
-    expect(guidance.nextSteps).toEqual(["notify_destination", "credential"]);
-  });
-
-  it("opens the open-ended phase once every completable step is done or skipped", () => {
-    const skippedTail = deriveWorkspaceSetupGuidance(freshSummary({
-      hasReadyDocuments: true,
-      hasCompletedChat: true,
-      setup: { hasDirectivesOrRoutines: true, skippedSteps: ["notify_destination", "credential"] },
-    }));
-    expect(skippedTail.phase).toBe("open");
-    expect(skippedTail.nextSteps).toEqual([]);
-
+  it("opens the open-ended phase once every completable outcome is done or skipped", () => {
     const complete = deriveWorkspaceSetupGuidance(completeSummary());
     expect(complete.phase).toBe("open");
+    expect(complete.nextOutcomes).toEqual([]);
     expect(complete.firstConversationHappened).toBe(true);
   });
 
   it("opens the open-ended phase when the operator dismissed setup, without inventing a first conversation", () => {
-    const guidance = deriveWorkspaceSetupGuidance(freshSummary({ setup: { dismissed: true } }));
+    const guidance = deriveWorkspaceSetupGuidance(freshSummary({ dismissed: true }));
     expect(guidance.phase).toBe("open");
-    expect(guidance.nextSteps).toEqual([]);
+    expect(guidance.nextOutcomes).toEqual([]);
     expect(guidance.firstConversationHappened).toBe(false);
   });
 
-  it("does not hold setup open for a step no dashboard surface can complete", () => {
-    const guidance = deriveWorkspaceSetupGuidance({
-      ...completeSummary(),
-      setup: { ...completeSummary().setup, purpose: null },
-    });
-    expect(guidance.steps.find((entry) => entry.step === "purpose")?.status).toBe("todo");
+  it("does not hold setup open for an outcome no dashboard surface can complete", () => {
+    const guidance = deriveWorkspaceSetupGuidance(setupSignals({
+      readyDocuments: true, firstConversation: true, published: true, handOffDestination: true, skippedOutcomes: ["hand_off_tested"],
+    }));
+    expect(outcomeStatus(guidance, "job_description_signed")).toBe("todo");
     expect(guidance.phase).toBe("open");
-    expect(guidance.nextSteps).toEqual([]);
+    expect(guidance.nextOutcomes).toEqual([]);
   });
 });
 
@@ -144,7 +111,7 @@ describe("workspace setup context contributor", () => {
     permissions: new Set(permissions),
   });
 
-  it("contributes the fresh-workspace state with a deep link for every next step", async () => {
+  it("contributes the fresh-workspace state with a deep link for every next outcome", async () => {
     const context = new WorkspaceSetupContext({ workspaceSetupState: port(freshSummary()) });
     const block = await context.contribute(scope());
     expect(block).toEqual({
@@ -152,14 +119,20 @@ describe("workspace setup context contributor", () => {
       data: {
         phase: "setup",
         firstConversationHappened: false,
-        steps: expect.arrayContaining([{ step: "documents", status: "todo" }]),
-        nextSteps: [
-          { step: "documents", dashboardUrl: "/w/acme/knowledge" },
-          { step: "conversation", dashboardUrl: "/w/acme/agents?tab=chat" },
-          { step: "directives_or_routines", dashboardUrl: "/w/acme/agents?tab=behavior&anchor=assistant-directives" },
+        outcomes: expect.arrayContaining([{ outcome: "material_read", status: "todo", detail: null }]),
+        nextOutcomes: [
+          { outcome: "material_read", dashboardUrl: "/w/acme/knowledge" },
+          { outcome: "hand_off_tested", dashboardUrl: "/w/acme/agents?tab=behavior&anchor=assistant-skills" },
+          { outcome: "live", dashboardUrl: "/w/acme/agents?tab=channels&anchor=web-chat" },
         ],
       },
     });
+  });
+
+  it("reports the hand-off as a destination that has not been tested, as a typed detail", async () => {
+    const context = new WorkspaceSetupContext({ workspaceSetupState: port(freshSummary({ handOffDestination: true })) });
+    const block = await context.contribute(scope());
+    expect((block?.data as { outcomes: unknown[] }).outcomes).toContainEqual({ outcome: "hand_off_tested", status: "in_progress", detail: { kind: "destination_only" } });
   });
 
   it("contributes nothing once setup is complete and a conversation has happened", async () => {
@@ -168,9 +141,9 @@ describe("workspace setup context contributor", () => {
   });
 
   it("still tells Ray no conversation has happened after setup was dismissed", async () => {
-    const context = new WorkspaceSetupContext({ workspaceSetupState: port(freshSummary({ setup: { dismissed: true } })) });
+    const context = new WorkspaceSetupContext({ workspaceSetupState: port(freshSummary({ dismissed: true })) });
     const block = await context.contribute(scope());
-    expect(block?.data).toMatchObject({ phase: "open", firstConversationHappened: false, nextSteps: [] });
+    expect(block?.data).toMatchObject({ phase: "open", firstConversationHappened: false, nextOutcomes: [] });
   });
 
   it("reads nothing for an operator who cannot read the workspace summary", async () => {

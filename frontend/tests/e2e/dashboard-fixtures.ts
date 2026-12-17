@@ -905,11 +905,15 @@ const establishedWorkspaceSetupState = () => ({
   purpose: null,
   dismissed: true,
   skippedSteps: [],
+  skippedOutcomes: [],
   shouldShowFirstRun: false,
   hasDirectivesOrRoutines: true,
   hasNotifyDestination: false,
   hasNotifyDeliveryConfirmed: false,
   hasCredential: true,
+  agentId: null,
+  outcomes: [],
+  onboarding: { state: 'ineligible', briefId: null },
 });
 
 const buildWorkspaceSummary = (input: {

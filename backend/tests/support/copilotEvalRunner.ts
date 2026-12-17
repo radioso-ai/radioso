@@ -19,6 +19,7 @@ import {
   type AgentTraceEvent,
   type ModelToolCallingGateway,
 } from "../../src/shared/agent-runtime/index.js";
+import { setupSignals } from "./setupSignals.js";
 import { validateAgentInput } from "../../src/modules/agents/public.js";
 import { defaultRetrievalSettings } from "../../src/modules/settings/contracts/retrieval.js";
 import { defaultIngestionSettings } from "../../src/modules/settings/contracts/ingestion.js";
@@ -68,32 +69,16 @@ export const copilotEvalWorkspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResol
   resolveWorkspaceKey: async () => COPILOT_EVAL_WORKSPACE_KEY,
 };
 
-const setupSummary = (overrides: { hasReadyDocuments?: boolean; hasCompletedChat?: boolean; setup?: Partial<CopilotWorkspaceSetupSignals["setup"]> } = {}): CopilotWorkspaceSetupSignals => ({
-  hasReadyDocuments: overrides.hasReadyDocuments ?? false,
-  hasCompletedChat: overrides.hasCompletedChat ?? false,
-  setup: {
-    purpose: null,
-    dismissed: false,
-    skippedSteps: [],
-    shouldShowFirstRun: !overrides.hasCompletedChat,
-    hasDirectivesOrRoutines: false,
-    hasNotifyDestination: false,
-    hasNotifyDeliveryConfirmed: false,
-    hasCredential: false,
-    ...overrides.setup,
-  },
-});
-
 /** The summaries a case's `setupState` names. The context Ray receives is derived from them by the real contributor. */
 export const COPILOT_EVAL_SETUP_STATES: Record<CopilotEvalSetupState, CopilotWorkspaceSetupSignals> = {
-  fresh: setupSummary(),
-  partly_set_up: setupSummary({ hasReadyDocuments: true, hasCompletedChat: true }),
-  complete: setupSummary({
-    hasReadyDocuments: true,
-    hasCompletedChat: true,
-    setup: { purpose: "Answer product questions", hasDirectivesOrRoutines: true, hasNotifyDestination: true, hasNotifyDeliveryConfirmed: true, hasCredential: true },
+  fresh: setupSignals(),
+  partly_set_up: setupSignals({ readyDocuments: true, firstConversation: true, published: true }),
+  // A hand-off is never proven in this release, so a finished workspace is one whose operator skipped it.
+  complete: setupSignals({
+    signed: true, readyDocuments: true, firstConversation: true, published: true, handOffDestination: true,
+    skippedOutcomes: ["hand_off_tested"], purpose: "Answer product questions", hasDirectivesOrRoutines: true, hasCredential: true,
   }),
-  dismissed_before_first_conversation: setupSummary({ setup: { dismissed: true } }),
+  dismissed_before_first_conversation: setupSignals({ dismissed: true }),
 };
 
 /**

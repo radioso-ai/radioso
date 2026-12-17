@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { setupOutcomeIds, type OnboardingState, type SetupOutcome } from "../../onboarding/contracts/setupOutcomes.js";
 import type { CopilotToolDescriptor } from "../contracts.js";
 
 /** The setup facts Ray reads: outcomes the server observed, never a count of what the workspace holds. */
@@ -7,9 +8,11 @@ export interface CopilotWorkspaceSetupSignals {
   hasReadyDocuments: boolean;
   hasCompletedChat: boolean;
   setup: {
-    purpose: string | null; dismissed: boolean; skippedSteps: readonly string[];
-    shouldShowFirstRun: boolean; hasDirectivesOrRoutines: boolean; hasNotifyDestination: boolean;
-    hasNotifyDeliveryConfirmed: boolean; hasCredential: boolean;
+    purpose: string | null; dismissed: boolean; skippedOutcomes: readonly SetupOutcome["id"][];
+    shouldShowFirstRun: boolean; hasDirectivesOrRoutines: boolean; hasCredential: boolean;
+    agentId: string | null;
+    outcomes: ReadonlyArray<SetupOutcome>;
+    onboarding: { readonly state: OnboardingState; readonly briefId: string | null };
   };
 }
 
@@ -25,13 +28,24 @@ export interface CopilotWorkspaceSetupStatePort {
 /** The permission the tool and the setup context Ray receives on every turn are both held to. */
 export const workspaceSetupStatePermissions = ["workspace.summary.read"] as const;
 
-const outputSchema = z.object({
-  purpose: z.string().nullable(), dismissed: z.boolean(), skippedSteps: z.array(z.string()),
-  shouldShowFirstRun: z.boolean(), documentsReady: z.boolean(), firstConversationHappened: z.boolean(),
-  directivesOrRoutinesExist: z.boolean(), notifyDestinationConfigured: z.boolean(), notifyDeliveryConfirmed: z.boolean(), credentialExists: z.boolean(),
+const outcomeSchema = z.object({
+  id: z.enum(setupOutcomeIds),
+  state: z.enum(["todo", "in_progress", "done"]),
+  detail: z.object({
+    kind: z.string(), pagesReady: z.number().int().optional(), pagesKnown: z.number().int().optional(), documentId: z.string().optional(),
+  }).strict().nullable(),
 }).strict();
 
-const description = "Read the workspace setup checklist. Each checklist result reports an observed outcome, not whether someone visited a page. While setup is open, a dashboard Ray turn already receives this state as trusted context, so it calls this tool only to re-check after the operator says they changed something and asks it to look again. Any other client calls it to learn what still needs configuring.";
+const outputSchema = z.object({
+  purpose: z.string().nullable(), dismissed: z.boolean(), shouldShowFirstRun: z.boolean(),
+  agentId: z.string().nullable(),
+  onboarding: z.object({ state: z.enum(["eligible", "open", "done", "ineligible"]), briefId: z.string().nullable() }).strict(),
+  outcomes: z.array(outcomeSchema), skippedOutcomes: z.array(z.enum(setupOutcomeIds)),
+  documentsReady: z.boolean(), firstConversationHappened: z.boolean(),
+  directivesOrRoutinesExist: z.boolean(), credentialExists: z.boolean(),
+}).strict();
+
+const description = "Read the workspace setup outcomes: job description signed, reading finished, hand-off tested, live, and first conversation, each with a state (todo, in_progress, done) and a typed detail. Each outcome reports something the server observed, not whether someone visited a page; hand-off tested stays in_progress until a receipt confirms it. While setup is open, a dashboard Ray turn already receives this state as trusted context, so it calls this tool only to re-check after the operator says they changed something and asks it to look again. Any other client calls it to learn what still needs configuring.";
 
 export const createWorkspaceSetupStateCopilotTools = (deps: { workspaceSetupState: CopilotWorkspaceSetupStatePort }): ReadonlyArray<CopilotToolDescriptor> => [{
   name: "workspace_setup_state", shape: "read", verificationCost: () => 0, uiLabel: "Reading workspace setup state", contributingModule: "workspace", dashboardSubject: { type: "workspace_settings" }, requiredPermissions: workspaceSetupStatePermissions,
@@ -39,12 +53,16 @@ export const createWorkspaceSetupStateCopilotTools = (deps: { workspaceSetupStat
   createTool: (context) => ({ name: "workspace_setup_state", description, inputSchema: z.object({}).strict(), outputSchema, invoke: async () => {
     const summary = await deps.workspaceSetupState.getSetupSignals(context.workspaceId);
     return {
-      ...summary.setup,
+      purpose: summary.setup.purpose,
+      dismissed: summary.setup.dismissed,
+      shouldShowFirstRun: summary.setup.shouldShowFirstRun,
+      agentId: summary.setup.agentId,
+      onboarding: summary.setup.onboarding,
+      outcomes: summary.setup.outcomes,
+      skippedOutcomes: summary.setup.skippedOutcomes,
       documentsReady: summary.hasReadyDocuments,
       firstConversationHappened: summary.hasCompletedChat,
       directivesOrRoutinesExist: summary.setup.hasDirectivesOrRoutines,
-      notifyDestinationConfigured: summary.setup.hasNotifyDestination,
-      notifyDeliveryConfirmed: summary.setup.hasNotifyDeliveryConfirmed,
       credentialExists: summary.setup.hasCredential,
     };
   } }),

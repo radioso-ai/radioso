@@ -58,9 +58,9 @@ test("on a fresh workspace Ray picks up setup and links each next step to where 
         firstConversationHappened: false,
         greeting: "Pongamos en marcha tu espacio: aún quedan unos pasos.",
         suggestions: [
-          { kind: "setup_step", step: "documents", text: "Añade tus documentos", href: `/w/${workspaceKey}/knowledge` },
-          { kind: "setup_step", step: "conversation", text: "Haz una primera pregunta", href: `/w/${workspaceKey}/agents?tab=chat` },
-          { kind: "setup_step", step: "directives_or_routines", text: "Dale una regla al agente", href: `/w/${workspaceKey}/agents?tab=behavior&anchor=assistant-directives` },
+          { kind: "setup_outcome", outcome: "material_read", text: "Añade tus documentos", href: `/w/${workspaceKey}/knowledge` },
+          { kind: "setup_outcome", outcome: "first_conversation", text: "Haz una primera pregunta", href: `/w/${workspaceKey}/agents?tab=chat` },
+          { kind: "setup_outcome", outcome: "hand_off_tested", text: "Dale una regla al agente", href: `/w/${workspaceKey}/agents?tab=behavior&anchor=assistant-directives` },
         ],
       },
     },
@@ -140,7 +140,7 @@ test("closes the Ray panel when a setup step opens its screen, so the panel does
         phase: "setup",
         firstConversationHappened: false,
         greeting: "Let's pick up your setup.",
-        suggestions: [{ kind: "setup_step", step: "documents", text: "Add your documents", href: `/w/${workspaceKey}/knowledge` }],
+        suggestions: [{ kind: "setup_outcome", outcome: "material_read", text: "Add your documents", href: `/w/${workspaceKey}/knowledge` }],
       },
     },
   });

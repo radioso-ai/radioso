@@ -46,8 +46,14 @@ describeIntegration("seeded, plan-capped website crawl (Postgres)", () => {
     );
   };
 
+  const sources = new DocumentSourceRepository(database.kysely);
   const ingestion = {
-    resolveSource: async () => ({ id: sourceId }),
+    findWebsiteSource: async ({ url }: { url: string }) =>
+      sources.findByExternalId({ workspaceId, kind: "website", externalId: url }),
+    resolveSource: async (input: { source: { id: string } | { url: string } }) =>
+      "id" in input.source
+        ? { id: input.source.id }
+        : sources.upsertByExternalId({ workspaceId, kind: "website", name: input.source.url, externalId: input.source.url }),
     updateSourceSyncState: vi.fn().mockResolvedValue(undefined),
     reapMissingPages: vi.fn(),
     ingest: async (input: { externalDocumentId: string }) => {
@@ -86,7 +92,7 @@ describeIntegration("seeded, plan-capped website crawl (Postgres)", () => {
           monthlyIndexedBytes: { used: 0, limit: null },
         }),
       },
-      sources: new DocumentSourceRepository(database.kysely),
+      sources,
     }),
   });
 
@@ -130,8 +136,8 @@ describeIntegration("seeded, plan-capped website crawl (Postgres)", () => {
       [workspaceId, accountId, "Seed Cap Workspace", `seed-cap-route-${workspaceId}`],
     );
     await database.query(
-      `INSERT INTO document_sources (id, workspace_id, kind, name, config, metadata) VALUES ($1, $2, 'website', 'Stillwater', '{}'::jsonb, '{}'::jsonb)`,
-      [sourceId, workspaceId],
+      `INSERT INTO document_sources (id, workspace_id, kind, name, external_id, config, metadata) VALUES ($1, $2, 'website', 'Stillwater', $3, '{}'::jsonb, '{}'::jsonb)`,
+      [sourceId, workspaceId, site],
     );
   });
 
@@ -201,17 +207,15 @@ describeIntegration("seeded, plan-capped website crawl (Postgres)", () => {
     expect(await storedDocuments("AND source_id IS NOT NULL")).toBe(8);
   });
 
-  it("refuses a start for a site with no pages stored when the plan is full", async () => {
+  it("refuses a start for a new site when the plan is full, and leaves no source row behind", async () => {
     for (let n = 0; n < PLAN_LIMIT; n += 1) await upload();
-    const otherSourceId = randomUUID();
-    await database.query(
-      `INSERT INTO document_sources (id, workspace_id, kind, name, config, metadata) VALUES ($1, $2, 'website', 'Other', '{}'::jsonb, '{}'::jsonb)`,
-      [otherSourceId, workspaceId],
-    );
+    const [{ count: before }] = await database.query<{ count: string }>("SELECT count(*)::text AS count FROM document_sources WHERE workspace_id = $1", [workspaceId]);
 
-    await expect(jobs.enqueueForSource({ accountId, workspaceId, sourceId: otherSourceId, url: "https://other.example", limit: 1000 }))
+    await expect(jobs.enqueue({ accountId, workspaceId, url: "https://other.example", limit: 1000 }))
       .rejects.toMatchObject({ code: "usage_limit_exceeded", details: { resource: "stored_documents" } });
 
+    const [{ count: after }] = await database.query<{ count: string }>("SELECT count(*)::text AS count FROM document_sources WHERE workspace_id = $1", [workspaceId]);
+    expect(after).toBe(before);
     await expect(repository.listForWorkspace(workspaceId)).resolves.toEqual([]);
   });
 });

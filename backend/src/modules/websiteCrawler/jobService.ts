@@ -174,6 +174,16 @@ export class WebsiteCrawlJobService {
       requestedUrl,
       (candidate, base) => this.seedInScope(candidate, base),
     );
+    // Read-only, so a start the plan refuses leaves no source behind.
+    const existing = await this.dependencies.documentIngestionService.findWebsiteSource?.({
+      workspaceId: input.workspaceId,
+      url: requestedUrl,
+    }) ?? null;
+    const cap = await this.capToPlan({ ...input, sourceId: existing?.id ?? null });
+    const limitedByPlan = cap.kind === "capped";
+    const checkpoint = seeds.urls.length > 0 || limitedByPlan
+      ? { ...emptyWebsiteCrawlCheckpoint(), queuedUrls: seeds.urls, limitedByPlan }
+      : null;
     const source = await this.dependencies.documentIngestionService.resolveSource?.({
       workspaceId: input.workspaceId,
       source: {
@@ -191,11 +201,6 @@ export class WebsiteCrawlJobService {
         },
       },
     }) ?? null;
-    const cap = await this.capToPlan({ ...input, sourceId: source?.id ?? null });
-    const limitedByPlan = cap.kind === "capped";
-    const checkpoint = seeds.urls.length > 0 || limitedByPlan
-      ? { ...emptyWebsiteCrawlCheckpoint(), queuedUrls: seeds.urls, limitedByPlan }
-      : null;
     const jobInput = {
       accountId: input.accountId,
       workspaceId: input.workspaceId,

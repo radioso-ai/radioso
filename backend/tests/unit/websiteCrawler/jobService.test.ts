@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { InMemoryDocumentSourceRepository } from "../../support/fakes.js";
 import { WebsiteCrawlJobService } from "../../../src/modules/websiteCrawler/jobService.js";
 
 describe("website crawl job service", () => {
@@ -629,7 +630,10 @@ describe("website crawl job service", () => {
       const service = new WebsiteCrawlJobService({
         repository: { create, createForSource } as never,
         dispatcher: { dispatch: vi.fn().mockResolvedValue(undefined) },
-        documentIngestionService: { resolveSource: vi.fn().mockResolvedValue(extra.existingSource ? { id: sourceId } : null) } as never,
+        documentIngestionService: {
+          resolveSource: vi.fn().mockResolvedValue(extra.existingSource ? { id: sourceId } : null),
+          findWebsiteSource: vi.fn().mockResolvedValue(extra.existingSource ? { id: sourceId } : null),
+        } as never,
         assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
         ...(allowance === "absent" ? {} : { documentAllowance: { documentAllowance } }),
         ...(extra.telemetry ? { telemetry: extra.telemetry as never } : {}),
@@ -666,7 +670,7 @@ describe("website crawl job service", () => {
       const service = new WebsiteCrawlJobService({
         repository: { createForSource } as never,
         dispatcher: { dispatch: vi.fn().mockResolvedValue(undefined) },
-        documentIngestionService: { resolveSource } as never,
+        documentIngestionService: { resolveSource, findWebsiteSource: vi.fn().mockResolvedValue({ id: sourceId }) } as never,
         assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
         documentAllowance: { documentAllowance: async () => ({ limit: 300, used: 300, sourceDocuments: 250 }) },
       });
@@ -717,6 +721,51 @@ describe("website crawl job service", () => {
 
       expect(create.mock.calls.map((call) => call[0].limit)).toEqual([200, 100]);
       expect(second.limitedByPlan).toBe(true);
+    });
+
+    it("registers no source for a new site whose start the plan refuses", async () => {
+      const sources = new InMemoryDocumentSourceRepository();
+      const create = vi.fn();
+      const service = new WebsiteCrawlJobService({
+        repository: { create, createForSource: vi.fn() } as never,
+        dispatcher: { dispatch: vi.fn() },
+        documentIngestionService: {
+          findWebsiteSource: async ({ workspaceId, url }: { workspaceId: string; url: string }) =>
+            sources.findByExternalId({ workspaceId, kind: "website", externalId: url }),
+          resolveSource: async ({ workspaceId, source }: { workspaceId: string; source: { url: string } }) =>
+            sources.upsertByExternalId({ workspaceId, kind: "website", name: source.url, externalId: source.url }),
+        } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        documentAllowance: { documentAllowance: async () => ({ limit: 300, used: 300, sourceDocuments: 0 }) },
+      });
+
+      await expect(service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000 })).rejects.toMatchObject({ code: "usage_limit_exceeded" });
+
+      expect(await sources.listByWorkspaceIdWithDocumentCounts(workspaceId)).toEqual([]);
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("credits an existing source's pages without registering it again, found by URL before anything is written", async () => {
+      const sources = new InMemoryDocumentSourceRepository();
+      const stored = await sources.upsertByExternalId({ workspaceId, kind: "website", name: "Stillwater", externalId: "https://stillwater.example" });
+      const documentAllowance = vi.fn().mockResolvedValue({ limit: 300, used: 300, sourceDocuments: 120 });
+      const createForSource = vi.fn().mockResolvedValue({ job: { id: "job-1", workspaceId, sourceId: stored.id, requestedUrl: "https://stillwater.example" }, created: true });
+      const service = new WebsiteCrawlJobService({
+        repository: { createForSource } as never,
+        dispatcher: { dispatch: vi.fn() },
+        documentIngestionService: {
+          findWebsiteSource: async ({ workspaceId: ws, url }: { workspaceId: string; url: string }) =>
+            sources.findByExternalId({ workspaceId: ws, kind: "website", externalId: url }),
+          resolveSource: async () => stored,
+        } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        documentAllowance: { documentAllowance },
+      });
+
+      await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000 });
+
+      expect(documentAllowance).toHaveBeenCalledWith(expect.objectContaining({ sourceId: stored.id }));
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({ limit: 120 }));
     });
 
     it("keeps no uploads reserve: a start with 15 left crawls 15", async () => {

@@ -264,7 +264,7 @@ export const buildDocumentServices = (input: {
     pageReadings: repositories.documentPageReadingRepository,
     images: documentImageCapture.listing,
   });
-  const websiteCrawlerIngestionPort = createWebsiteCrawlerIngestionPort(documentIngestionService);
+  const websiteCrawlerIngestionPort = createWebsiteCrawlerIngestionPort(documentIngestionService, documentSourceRepository);
   const websiteCrawlJobService = new WebsiteCrawlJobService({
     repository: repositories.websiteCrawlJobRepository,
     dispatcher: websiteCrawlJobDispatcher,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { InMemoryDocumentSourceRepository } from "../support/fakes.js";
 import { createWebsiteCrawlerIngestionPort } from "../../src/app/composition/websiteCrawlerIngestionPort.js";
 
 /**
@@ -32,13 +33,19 @@ class IngestionServiceStub {
   }
 }
 
+const sources = new InMemoryDocumentSourceRepository();
+
 describe("website crawler ingestion port", () => {
   it("keeps every member callable after a consumer detaches it from the port", async () => {
-    const port = createWebsiteCrawlerIngestionPort(new IngestionServiceStub());
-    const { ingest, resolveSource, updateSourceSyncState, reapMissingPages } = port;
+    const port = createWebsiteCrawlerIngestionPort(new IngestionServiceStub(), sources);
+    const { ingest, resolveSource, findWebsiteSource, updateSourceSyncState, reapMissingPages } = port;
 
     await expect(resolveSource!({ workspaceId: "workspace-1", source: { id: "source-1" } }))
       .resolves.toEqual({ id: "source-1" });
+    const stored = await sources.upsertByExternalId({ workspaceId: "workspace-1", kind: "website", name: "Example", externalId: "https://example.com" });
+    await expect(findWebsiteSource!({ workspaceId: "workspace-1", url: "https://example.com/" })).resolves.toMatchObject({ id: stored.id });
+    await expect(findWebsiteSource!({ workspaceId: "workspace-1", url: "https://never-registered.example" })).resolves.toBeNull();
+    expect(await sources.listByWorkspaceIdWithDocumentCounts("workspace-1")).toHaveLength(1);
     await expect(ingest({ workspaceId: "workspace-1", title: "About", content: "alpha" }))
       .resolves.toEqual({ documentId: "stub-About", status: "queued" });
     await expect(updateSourceSyncState!({ workspaceId: "workspace-1", sourceId: "source-1", status: "success" }))
@@ -49,7 +56,7 @@ describe("website crawler ingestion port", () => {
 
   it("forwards arguments unchanged to the underlying service", async () => {
     const service = new IngestionServiceStub();
-    const port = createWebsiteCrawlerIngestionPort(service);
+    const port = createWebsiteCrawlerIngestionPort(service, sources);
 
     await port.resolveSource!({ workspaceId: "workspace-1", source: { kind: "website", url: "https://example.com" } });
 

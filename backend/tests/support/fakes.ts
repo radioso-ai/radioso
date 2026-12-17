@@ -2821,6 +2821,12 @@ export class InMemoryDocumentSourceRepository implements DocumentSourceRepositor
       .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id));
   }
 
+  async findByExternalId(input: { workspaceId: string; kind: DocumentOriginKind; externalId: string }): Promise<DocumentSourceRecord | null> {
+    return [...this.items.values()].find(
+      (item) => item.workspaceId === input.workspaceId && item.kind === input.kind && item.externalId === input.externalId,
+    ) ?? null;
+  }
+
   async upsertByExternalId(input: {
     workspaceId: string;
     kind: DocumentOriginKind;

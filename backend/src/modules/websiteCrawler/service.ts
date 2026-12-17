@@ -63,6 +63,7 @@ export interface WebsiteCrawlerDocumentIngestionPort {
       | { id: string }
       | { kind: "website"; url: string; config?: Record<string, unknown>; metadata?: Record<string, unknown> };
   }): Promise<{ id: string }>;
+  findWebsiteSource?(input: { workspaceId: string; url: string }): Promise<{ id: string } | null>;
   updateSourceSyncState?(input: {
     workspaceId: string;
     sourceId: string;

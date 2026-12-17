@@ -18,7 +18,7 @@ import {
 } from "../../composition/index.js";
 import { createDocumentImageCapture } from "../../composition/documentImageCapture.js";
 import { publicApiBaseUrl } from "../../composition/publicApiBase.js";
-import { crawlAllowanceFromUsageLimits } from "../../composition/websiteCrawlAllowance.js";
+import { crawlAllowanceFromCapacity } from "../../composition/websiteCrawlAllowance.js";
 import { createReplyImageUrls } from "../../http/routes/replyImageAddress.js";
 import {
   type DocumentJobDispatcherPort,
@@ -74,7 +74,7 @@ import type { EmbeddingModelId } from "../../../modules/settings/contracts/inges
 import { TimeZoneSettingsService, type TimeZoneSettingsStore } from "../../../modules/settings/public.js";
 import { WebsiteCrawlJobService } from "../../../modules/websiteCrawler/jobService.js";
 import { resolveWebsiteCrawlerConfig } from "../../../modules/websiteCrawler/config.js";
-import { createRadiosoWebsitePageProbe, RadiosoCrawlerProvider } from "../../../modules/websiteCrawler/radiosoCrawlerProvider.js";
+import { createRadiosoCrawlScope, createRadiosoWebsitePageProbe, RadiosoCrawlerProvider } from "../../../modules/websiteCrawler/radiosoCrawlerProvider.js";
 import { WebsiteCrawlWorker } from "../../../modules/websiteCrawler/worker.js";
 import { createWebsiteCrawlerIngestionPort } from "../../composition/websiteCrawlerIngestionPort.js";
 import { createWebsiteRecrawlComposition } from "../../composition/websiteRecrawl.js";
@@ -147,6 +147,7 @@ export const buildDocumentServices = (input: {
   settings: ReturnType<typeof buildSettingsServices>;
   telemetryService: TelemetryService;
   usageLimitPolicy: ReturnType<typeof buildInfrastructure>["usageLimitPolicy"];
+  documentCapacityReader: ReturnType<typeof buildInfrastructure>["documentCapacityReader"];
   usageEventRecorder: ReturnType<typeof buildInfrastructure>["usageEventRecorder"];
   documentEmbeddings: DocumentEmbeddingPort;
   pinnedDocumentEmbeddings?: PinnedDocumentEmbeddingPort;
@@ -270,7 +271,8 @@ export const buildDocumentServices = (input: {
     documentIngestionService: websiteCrawlerIngestionPort,
     logger,
     publisher: input.workspaceInvalidationPublisher,
-    documentAllowance: crawlAllowanceFromUsageLimits(usageLimitPolicy),
+    documentAllowance: crawlAllowanceFromCapacity({ capacity: input.documentCapacityReader, sources: documentSourceRepository }),
+    crawlScope: createRadiosoCrawlScope(),
     telemetry: telemetryService,
   });
   const documentSourceRecrawlService = new DocumentSourceRecrawlService({

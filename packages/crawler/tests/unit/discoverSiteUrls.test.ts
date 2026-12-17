@@ -102,4 +102,55 @@ describe("discovering a site's candidate URLs", () => {
     expect(guarded.length).toBeGreaterThan(0);
     expect(guarded.every((url) => url.startsWith(base))).toBe(true);
   });
+
+  it("stops reading sitemaps once its total time budget is spent, keeping what it has", async () => {
+    const answers: Record<string, Answer> = {};
+    const slow = createServer((req, res) => {
+      const path = req.url ?? "";
+      const answer = answers[path];
+      if (!answer) {
+        res.writeHead(404).end("");
+        return;
+      }
+      setTimeout(() => res.writeHead(200, { "content-type": answer.contentType ?? "text/html" }).end(answer.body), path.startsWith("/map") ? 120 : 0);
+    });
+    await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+    servers.push(slow);
+    const base = `http://127.0.0.1:${(slow.address() as AddressInfo).port}`;
+    answers["/robots.txt"] = { body: [1, 2, 3, 4, 5].map((n) => `Sitemap: ${base}/map${n}.xml`).join("\n"), contentType: "text/plain" };
+    for (const n of [1, 2, 3, 4, 5]) {
+      answers[`/map${n}.xml`] = { body: sitemap(`${base}/page${n}`), contentType: "application/xml" };
+    }
+
+    const startedAt = Date.now();
+    const found = await discoverSiteUrls({ baseUrl: base, max: 50, limits: { timeBudgetMs: 200 } });
+
+    expect(Date.now() - startedAt).toBeLessThan(450);
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.length).toBeLessThan(5);
+  });
+
+  it("holds at most maxRawUrls candidates however many a sitemap lists", async () => {
+    const answers: Record<string, Answer> = {};
+    const base = await site(answers);
+    answers["/sitemap.xml"] = {
+      body: sitemap(...Array.from({ length: 500 }, (_, index) => `${base}/p${index}`)),
+      contentType: "application/xml",
+    };
+
+    const found = await discoverSiteUrls({ baseUrl: base, max: 1_000, limits: { maxRawUrls: 40 } });
+
+    expect(found).toHaveLength(40);
+  });
+
+  it("lists at most a handful of the sitemaps robots.txt names", async () => {
+    const answers: Record<string, Answer> = {};
+    const base = await site(answers);
+    answers["/robots.txt"] = { body: Array.from({ length: 30 }, (_, n) => `Sitemap: ${base}/m${n}.xml`).join("\n"), contentType: "text/plain" };
+    for (let n = 0; n < 30; n += 1) answers[`/m${n}.xml`] = { body: sitemap(`${base}/q${n}`), contentType: "application/xml" };
+
+    const found = await discoverSiteUrls({ baseUrl: base, max: 100 });
+
+    expect(found.length).toBeLessThanOrEqual(10);
+  });
 });

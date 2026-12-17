@@ -2267,10 +2267,13 @@ or keeps them (`POST .../held-pages/remove|keep`). The plan's ceiling
 is the catalog's `fastestRecrawlCadence`, read by the EE usage limit service's
 `getFastestRecrawlCadence`. A crawl a URL starts takes optional `seedUrls`
 (`seedUrls.ts`, written into its first checkpoint) and is capped at the plan's
-remaining documents (`planCap.ts`; the EE service's `getDocumentAllowance`,
-adapted in `app/composition/websiteCrawlAllowance.ts`), which the job and its
-result report as `limitedByPlan`. `discoverSiteUrls` in `radiosoCrawlerProvider.ts`
-over `packages/crawler/src/transport/discoverSiteUrls.ts` lists a site's candidate
+remaining documents (`planCap.ts`; the account's stored documents come from the registered
+`DocumentCapacityReadPort`, the source's from
+`DocumentSourceRepository.countDocumentsBySource`, joined in
+`app/composition/websiteCrawlAllowance.ts`), which the job and its result report
+as `limitedByPlan`; a plan refusal mid-crawl ends the crawl the same way.
+`createRadiosoSiteUrlDiscovery` in `radiosoCrawlerProvider.ts` over
+`packages/crawler/src/transport/discoverSiteUrls.ts` lists a site's candidate
 pages without crawling it. The dashboard's controls are
 `frontend/components/dashboard/documents/source-recrawl-controls.tsx`; Ray's
 tool is `set_recrawl_cadence` in `operatorCopilot/tools/documents.ts`.

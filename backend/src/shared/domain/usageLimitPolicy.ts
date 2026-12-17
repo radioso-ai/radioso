@@ -94,14 +94,6 @@ export interface UsageLimitPolicy {
     accountId?: string | null;
     workspaceId: string;
   }): Promise<"daily" | "weekly" | "monthly" | null>;
-  /**
-   * How many documents the workspace's plan lets its account store, and how many it stores. Null, a
-   * null `limit`, or a policy without this method sets no ceiling: a crawl is not capped.
-   */
-  getDocumentAllowance?(input: {
-    accountId?: string | null;
-    workspaceId: string;
-  }): Promise<{ limit: number | null; used: number } | null>;
   reserveAnswer(input: {
     accountId?: string | null;
     workspaceId: string;
@@ -192,11 +184,6 @@ export class NoopUsageLimitPolicy implements UsageLimitPolicy {
 
   /** No plans, so no ceiling on how often a website source recrawls. */
   async getFastestRecrawlCadence(): Promise<null> {
-    return null;
-  }
-
-  /** No plans, so no document ceiling and no cap on a crawl. */
-  async getDocumentAllowance(): Promise<null> {
     return null;
   }
 

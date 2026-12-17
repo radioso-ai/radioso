@@ -21,13 +21,19 @@ type DiscoverSiteUrlsParams = {
   validateNavigationUrl?: ValidateNavigationUrl;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  /** Overrides for the defaults below; tests use them to keep a run short. */
+  limits?: { timeBudgetMs?: number; maxRawUrls?: number };
 };
 
 const MAX_DISCOVERED_URLS = 1_000;
 /** A sitemap index points at child sitemaps; this many are read, one level down. */
 const MAX_CHILD_SITEMAPS = 10;
 /** Raw candidates held before they are ranked by depth, so one huge sitemap cannot grow memory without bound. */
-const MAX_CANDIDATES = 20_000;
+const MAX_RAW_URLS = 20_000;
+/** Sitemaps read from the ones robots.txt lists; the rest are not asked for. */
+const MAX_LISTED_SITEMAPS = 10;
+/** All reads together: robots.txt, every sitemap and the homepage. What is read by then is what is returned. */
+const DISCOVERY_TIME_BUDGET_MS = 20_000;
 
 const depthOf = (url: string): number => new URL(url).pathname.split("/").filter(Boolean).length;
 
@@ -39,7 +45,10 @@ const depthOf = (url: string): number => new URL(url).pathname.split("/").filter
  * sitemap still yields its homepage links, and one that answers nothing yields none.
  */
 export const discoverSiteUrls = async (params: DiscoverSiteUrlsParams): Promise<DiscoveredSiteUrl[]> => {
-  const { baseUrl, userAgent, validateNavigationUrl, signal } = params;
+  const { baseUrl, userAgent, validateNavigationUrl } = params;
+  const budget = AbortSignal.timeout(params.limits?.timeBudgetMs ?? DISCOVERY_TIME_BUDGET_MS);
+  const signal = params.signal ? AbortSignal.any([params.signal, budget]) : budget;
+  const maxRawUrls = params.limits?.maxRawUrls ?? MAX_RAW_URLS;
   const fetchImpl = params.fetchImpl ?? fetch;
   const max = Math.max(0, Math.min(Math.floor(params.max), MAX_DISCOVERED_URLS));
   if (max === 0) return [];
@@ -96,21 +105,27 @@ export const discoverSiteUrls = async (params: DiscoverSiteUrlsParams): Promise<
   };
 
   const sitemapUrls = unique([
-    ...(await listedSitemaps()).map((url) => normalizeSameOriginFetchUrl(url, origin)),
+    ...(await listedSitemaps()).slice(0, MAX_LISTED_SITEMAPS).map((url) => normalizeSameOriginFetchUrl(url, origin)),
     normalizeSameOriginFetchUrl(new URL("/sitemap.xml", origin).toString(), origin),
   ].filter((url): url is string => url !== null));
 
   const raw: string[] = [];
+  const collect = (urls: string[]): void => {
+    for (const url of urls) {
+      if (raw.length >= maxRawUrls) return;
+      raw.push(url);
+    }
+  };
   for (const sitemapUrl of sitemapUrls) {
-    raw.push(...await sitemapPages(sitemapUrl, true));
+    if (signal.aborted || raw.length >= maxRawUrls) break;
+    collect(await sitemapPages(sitemapUrl, true));
   }
-  raw.push(...await homepageLinks());
+  if (!signal.aborted && raw.length < maxRawUrls) collect(await homepageLinks());
 
   const rootIdentity = canonicalizeUrlIdentity(baseUrl)?.canonicalUrl ?? null;
   const seen = new Set<string>();
   const candidates: DiscoveredSiteUrl[] = [];
   for (const candidate of raw) {
-    if (candidates.length >= MAX_CANDIDATES) break;
     const classified = classifyCrawlCandidateUrl(candidate, baseUrl);
     if (classified.reason !== "accepted" || seen.has(classified.canonicalUrl) || classified.canonicalUrl === rootIdentity) continue;
     seen.add(classified.canonicalUrl);

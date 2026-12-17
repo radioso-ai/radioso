@@ -28,6 +28,7 @@ export interface DocumentSourceRepositoryPort {
   findExistingIdsByWorkspaceId(workspaceId: string, sourceIds: string[]): Promise<string[]>;
   listByWorkspaceIdWithDocumentCounts(workspaceId: string): Promise<DocumentSourceListRecord[]>;
   countDocumentsWithoutSource(workspaceId: string): Promise<number>;
+  countDocumentsBySource(sourceId: string, workspaceId: string): Promise<number>;
   listByKindAndExternalIdPrefix(input: {
     workspaceId: string;
     kind: DocumentOriginKind;

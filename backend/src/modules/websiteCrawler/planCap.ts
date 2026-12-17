@@ -1,32 +1,39 @@
-/** Documents the plan keeps free for uploads and notes while a crawl fills the rest. */
-export const RESERVED_DOCUMENTS = 10;
-
-/** What a workspace's plan has stored, and what it allows. A null limit means the plan sets none. */
+/** What a plan allows an account to store and what the account stores, as a crawl of one source reads it. */
 export interface DocumentAllowance {
+  /** Null when the plan sets no limit. */
   limit: number | null;
+  /** Documents the whole account stores. */
   used: number;
+  /** Of `used`, the documents the crawled source stores; 0 for a source that does not exist yet. */
+  sourceDocuments: number;
 }
 
-/** The plan's document allowance, as a website crawl reads it. Null means the deployment has no plans. */
+/** The plan's document allowance. Null means the deployment has no plans. */
 export interface CrawlDocumentAllowancePort {
-  documentAllowance(input: { accountId?: string | null; workspaceId: string }): Promise<DocumentAllowance | null>;
+  documentAllowance(input: {
+    accountId?: string | null;
+    workspaceId: string;
+    /** The source the crawl feeds, or null for a site with no source yet. */
+    sourceId: string | null;
+  }): Promise<DocumentAllowance | null>;
 }
 
 export type CrawlCap =
   | { kind: "uncapped"; limit: number }
   | { kind: "capped"; limit: number; remaining: number }
-  | { kind: "exhausted"; remaining: number };
+  | { kind: "exhausted"; remaining: number; limit: number; used: number };
 
 /**
- * The page limit a crawl may start with: what it asked for, or what the plan has left after the
- * documents kept for uploads, whichever is smaller. `exhausted` when nothing is left to crawl.
+ * The page limit a crawl may start with: what it asked for, or what the source can hold, whichever
+ * is smaller. A source holds the pages it already stores, which a crawl replaces, plus every
+ * document the plan has left. `exhausted` when that is no page at all.
  */
 export const capCrawlToAllowance = (input: { requested: number; allowance: DocumentAllowance | null }): CrawlCap => {
   const { requested, allowance } = input;
   if (!allowance || allowance.limit === null) return { kind: "uncapped", limit: requested };
   const remaining = Math.max(allowance.limit - allowance.used, 0);
-  const crawlable = remaining - RESERVED_DOCUMENTS;
-  if (crawlable < 1) return { kind: "exhausted", remaining };
-  if (crawlable >= requested) return { kind: "uncapped", limit: requested };
-  return { kind: "capped", limit: crawlable, remaining };
+  const room = remaining + allowance.sourceDocuments;
+  if (room < 1) return { kind: "exhausted", remaining, limit: allowance.limit, used: allowance.used };
+  if (room >= requested) return { kind: "uncapped", limit: requested };
+  return { kind: "capped", limit: room, remaining };
 };

@@ -2047,4 +2047,90 @@ describe("website crawler service", () => {
       expect(checkpoints.every((checkpoint) => checkpoint.limitedByPlan === true)).toBe(true);
     });
   });
+
+  describe("a crawl the plan's stored documents stop part way", () => {
+    const refusal = (resource: string) => Object.assign(new Error("Usage limit exceeded"), {
+      code: "usage_limit_exceeded",
+      statusCode: 429,
+      details: { resource, limit: 300, used: 300 },
+    });
+    const page = (name: string) => ({ sourceUrl: `https://example.com/${name}`, canonicalUrl: `https://example.com/${name}`, title: name, content: name, metadata: {} });
+    const refusingService = (provider: WebsiteCrawlerProvider, refuseFrom: number, resource: string) => {
+      let calls = 0;
+      const updateSourceSyncState = vi.fn().mockResolvedValue(undefined);
+      const reapMissingPages = vi.fn();
+      const service = new WebsiteCrawlerService({
+        provider,
+        documentIngestionService: {
+          ingest: vi.fn().mockImplementation(async (input: { externalDocumentId: string }) => {
+            calls += 1;
+            if (calls >= refuseFrom) throw refusal(resource);
+            return { documentId: input.externalDocumentId, status: "queued" };
+          }),
+          resolveSource: vi.fn().mockResolvedValue({ id: "source-1" }),
+          updateSourceSyncState,
+          reapMissingPages,
+        },
+        missingPages: smallLossStore(),
+        pageProbe: goneSite(),
+        assertCrawlUrlAllowed: async () => undefined,
+      });
+      return { service, updateSourceSyncState, reapMissingPages };
+    };
+
+    it("ends cleanly with the pages it stored, limited by plan, and does not fail the source", async () => {
+      const { service, updateSourceSyncState, reapMissingPages } = refusingService(
+        createProvider([page("a"), page("b"), page("c")], { frontierExhausted: true }), 2, "stored_documents",
+      );
+
+      const result = await service.crawlAndPublish({ workspaceId: "workspace-1", url: "https://example.com", limit: 10 });
+
+      expect(result).toMatchObject({ outcome: "completed", accepted: 1, failed: 0, limitedByPlan: true });
+      expect(updateSourceSyncState).toHaveBeenCalledWith(expect.objectContaining({ status: "success" }));
+      expect(updateSourceSyncState).not.toHaveBeenCalledWith(expect.objectContaining({ status: "failure" }));
+      expect(reapMissingPages).not.toHaveBeenCalled();
+    });
+
+    it("ends cleanly when a streaming provider stops with the abort the refusal caused", async () => {
+      const { service } = refusingService({
+        name: "stream-crawler",
+        crawl: vi.fn(),
+        crawlStream: async (request, onPage) => {
+          await onPage(page("a"));
+          await onPage(page("b"));
+          request.signal?.throwIfAborted();
+          return { provider: "stream-crawler", status: "completed", frontierExhausted: true };
+        },
+      }, 2, "stored_documents");
+
+      const result = await service.crawlAndPublish({ workspaceId: "workspace-1", url: "https://example.com", limit: 10 });
+
+      expect(result).toMatchObject({ outcome: "completed", accepted: 1, limitedByPlan: true });
+    });
+
+    it("keeps failing the crawl on a byte-quota refusal", async () => {
+      const { service, updateSourceSyncState } = refusingService(createProvider([page("a"), page("b")]), 2, "stored_indexed_bytes");
+
+      await expect(service.crawlAndPublish({ workspaceId: "workspace-1", url: "https://example.com", limit: 10 }))
+        .rejects.toMatchObject({ code: "usage_limit_exceeded" });
+      expect(updateSourceSyncState).toHaveBeenCalledWith(expect.objectContaining({ status: "failure" }));
+    });
+
+    it("still fails when the caller cancels the crawl", async () => {
+      const controller = new AbortController();
+      const { service } = refusingService({
+        name: "stream-crawler",
+        crawl: vi.fn(),
+        crawlStream: async (_request, onPage) => {
+          await onPage(page("a"));
+          await onPage(page("b"));
+          controller.abort(new Error("job cancelled"));
+          throw new Error("job cancelled");
+        },
+      }, 2, "stored_documents");
+
+      await expect(service.crawlAndPublish({ workspaceId: "workspace-1", url: "https://example.com", limit: 10, signal: controller.signal }))
+        .rejects.toThrow("job cancelled");
+    });
+  });
 });

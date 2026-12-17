@@ -2786,6 +2786,16 @@ export class InMemoryDocumentSourceRepository implements DocumentSourceRepositor
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id));
   }
 
+  async countDocumentsBySource(sourceId: string, workspaceId: string): Promise<number> {
+    if (!this.documentRepository) {
+      return 0;
+    }
+
+    return [...this.documentRepository.items.values()]
+      .filter((document) => document.workspaceId === workspaceId && document.sourceId === sourceId)
+      .length;
+  }
+
   async countDocumentsWithoutSource(workspaceId: string): Promise<number> {
     if (!this.documentRepository) {
       return 0;

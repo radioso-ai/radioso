@@ -225,6 +225,7 @@ export const buildDocumentRetrievalGraph = (input: {
     settings,
     telemetryService: infrastructure.telemetryService,
     usageLimitPolicy: infrastructure.usageLimitPolicy,
+    documentCapacityReader: infrastructure.documentCapacityReader,
     usageEventRecorder: infrastructure.usageEventRecorder,
     llmRegistry,
     workspaceIngestionReprocessService,

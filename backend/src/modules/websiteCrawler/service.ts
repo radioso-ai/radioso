@@ -36,7 +36,7 @@ import {
 } from "./missingPages.js";
 import type { WebsitePageProbe } from "./missingPageVerification.js";
 import type { CrawlTrigger } from "./recrawlSchedule.js";
-import { isUsageLimitExceededError } from "../../shared/domain/usageLimitPolicy.js";
+import { isUsageLimitExceededError, usageLimitResourceOf } from "../../shared/domain/usageLimitPolicy.js";
 import { usageLimitExceeded } from "../../shared/domain/errors.js";
 import type { AppLogger } from "../../shared/observability/logger.js";
 
@@ -159,6 +159,9 @@ export class WebsiteCrawlerService {
     // capture the error, abort the crawl, and rethrow once the run unwinds — the
     // caller then gets the 429 rather than a frontier full of generic failures.
     let usageLimitError: unknown = null;
+    // Set when ingestion is refused for the plan's stored documents. The crawl then stops with the
+    // pages it has: the plan's room ran out, which is the crawl's end, not a failure of it.
+    let documentLimitReached = false;
     let checkpointDirty = false;
     let checkpointPersistenceTimer: ReturnType<typeof setTimeout> | null = null;
     let checkpointPersistenceWrite: Promise<void> | null = null;
@@ -214,7 +217,7 @@ export class WebsiteCrawlerService {
       await flushCheckpointIfDirty();
     };
     const recordCheckpointEvent = async (event: WebsiteCrawlCheckpointEvent) => {
-      if (usageLimitError && event.type === "processed") {
+      if ((usageLimitError || documentLimitReached) && event.type === "processed") {
         return;
       }
       if (event.type === "dropped" || event.type === "sitemap_unread") {
@@ -334,7 +337,7 @@ export class WebsiteCrawlerService {
     const crawlSignal = crawlAbortController.signal;
 
     const ingestPage = async (page: WebsiteCrawlPage): Promise<void> => {
-      if (usageLimitError) return;
+      if (usageLimitError || documentLimitReached) return;
       if (pageCount >= remainingLimit) {
         pagesPastLimit = true;
         return;
@@ -478,6 +481,11 @@ export class WebsiteCrawlerService {
         // Every remaining page would fail the same way, so capture it, abort the
         // crawl (the provider stops fetching the frontier), and rethrow after the
         // run unwinds instead of churning through pages as generic failures.
+        if (usageLimitResourceOf(error) === "stored_documents") {
+          documentLimitReached = true;
+          crawlAbortController.abort();
+          return;
+        }
         if (isUsageLimitExceededError(error)) {
           usageLimitError = error;
           crawlAbortController.abort();
@@ -552,16 +560,20 @@ export class WebsiteCrawlerService {
       // A captured tier-quota rejection takes precedence over the abort error the
       // provider surfaces once we stop it, so the caller sees the real 429 cause.
       const surfaced = usageLimitError ?? error;
-      await flushCheckpointAfterFailure();
-      await this.auditCrawlFailure(input, safeWebsiteBaseUrl, surfaced);
-      if (documentSource) {
-        await this.safeUpdateSourceSyncState({
-          workspaceId: input.workspaceId,
-          sourceId: documentSource.id,
-          status: "failure",
-        });
+      // The provider surfaces the abort that stopped it; for a plan's document limit that stop is
+      // how the crawl ends, so it falls through to the ending below.
+      if (!(documentLimitReached && !usageLimitError && !input.signal?.aborted)) {
+        await flushCheckpointAfterFailure();
+        await this.auditCrawlFailure(input, safeWebsiteBaseUrl, surfaced);
+        if (documentSource) {
+          await this.safeUpdateSourceSyncState({
+            workspaceId: input.workspaceId,
+            sourceId: documentSource.id,
+            status: "failure",
+          });
+        }
+        throw surfaced;
       }
-      throw surfaced;
     }
 
     // The provider may stop gracefully after we abort rather than throwing; if a
@@ -583,6 +595,12 @@ export class WebsiteCrawlerService {
       throw usageLimitError instanceof Error ? usageLimitError : usageLimitExceeded("Usage limit exceeded", usageLimitError);
     }
 
+    if (documentLimitReached) {
+      // Stopped by the plan's room, not out of pages: the pages already stored stay, and the crawl never saw the whole site.
+      result.outcome = "completed";
+      frontierExhausted = false;
+      checkpoint.limitedByPlan = true;
+    }
     await flushCheckpointPersistence();
 
     if (result.outcome === "yielded") {

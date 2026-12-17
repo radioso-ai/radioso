@@ -80,18 +80,6 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     return (await this.findCatalogPlan(input))?.fastestRecrawlCadence ?? null;
   }
 
-  /**
-   * The documents the account's plan lets it store and the documents it stores, held upload
-   * reservations included: the same count `reserveDocument` refuses on. Null without an account, a
-   * plan, or a plan limit on stored documents.
-   */
-  async getDocumentAllowance(input: PlanLimitLookup): Promise<{ limit: number; used: number } | null> {
-    const accountId = await this.resolveAccountId(input);
-    const limit = accountId ? (await this.findProfileForAccount(accountId))?.storedDocumentLimit : null;
-    if (!accountId || typeof limit !== "number") return null;
-    return { limit, used: await countStoredDocuments(this.db, accountId, true) };
-  }
-
   async getPublicChatMessagesPerMinute(input: PlanLimitLookup): Promise<number | null> {
     const accountId = await this.resolveAccountId(input);
     if (!accountId) return null;
@@ -257,8 +245,10 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
   }
 
   async getDocumentCapacityUsage(input: { accountId?: string | null; workspaceId: string }): Promise<DocumentCapacityUsage> {
-    if (!input.accountId) return { storedDocuments: { used: 0, limit: null }, storedIndexedBytes: { used: 0, limit: null }, monthlyIndexedBytes: { used: 0, limit: null } };
-    const usage = await this.getAccountUsage(input.accountId);
+    // A caller that knows only the workspace gets its account's usage.
+    const accountId = await this.resolveAccountId(input);
+    if (!accountId) return { storedDocuments: { used: 0, limit: null }, storedIndexedBytes: { used: 0, limit: null }, monthlyIndexedBytes: { used: 0, limit: null } };
+    const usage = await this.getAccountUsage(accountId);
     return { storedDocuments: usage.storedDocuments, storedIndexedBytes: usage.storedIndexedBytes, monthlyIndexedBytes: usage.monthlyIndexedBytes };
   }
 

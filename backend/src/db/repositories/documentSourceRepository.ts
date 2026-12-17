@@ -148,6 +148,17 @@ export class DocumentSourceRepository implements DocumentSourceRepositoryPort {
     return Number(row?.count ?? "0");
   }
 
+  async countDocumentsBySource(sourceId: string, workspaceId: string): Promise<number> {
+    const row = await this.db
+      .selectFrom("documents")
+      .select((eb) => eb.fn.countAll<string>().as("count"))
+      .where("workspace_id", "=", workspaceId)
+      .where("source_id", "=", sourceId)
+      .executeTakeFirst();
+
+    return Number(row?.count ?? "0");
+  }
+
   async listByKindAndExternalIdPrefix(input: {
     workspaceId: string;
     kind: DocumentOriginKind;

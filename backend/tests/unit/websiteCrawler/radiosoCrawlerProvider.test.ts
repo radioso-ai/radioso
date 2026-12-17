@@ -5,13 +5,19 @@ import {
   createRadiosoWebsitePageProbe,
   RadiosoCrawlerProvider,
 } from "../../../src/modules/websiteCrawler/radiosoCrawlerProvider.js";
-import { discoverSiteUrls } from "../../../src/modules/websiteCrawler/public.js";
+import {
+  createRadiosoCrawlScope,
+  createRadiosoSiteUrlDiscovery,
+  type DiscoveredSiteUrl,
+  type SiteUrlDiscoveryPort,
+} from "../../../src/modules/websiteCrawler/public.js";
 import { fetchPublicUrl } from "../../../src/shared/infra/http/publicUrlFetch.js";
 
 const mocks = vi.hoisted(() => ({
   crawlSite: vi.fn(),
   crawlSiteStream: vi.fn(),
   discoverSiteUrls: vi.fn(),
+  isUrlInScope: vi.fn(),
   fetchPageWithScreenshot: vi.fn(),
   isPlaywrightAvailable: vi.fn(),
   probePages: vi.fn(),
@@ -21,6 +27,7 @@ vi.mock("@radioso/crawler", () => ({
   crawlSite: mocks.crawlSite,
   crawlSiteStream: mocks.crawlSiteStream,
   discoverSiteUrls: mocks.discoverSiteUrls,
+  isUrlInScope: mocks.isUrlInScope,
   fetchPageWithScreenshot: mocks.fetchPageWithScreenshot,
   isPlaywrightAvailable: mocks.isPlaywrightAvailable,
   probePages: mocks.probePages,
@@ -408,7 +415,9 @@ describe("RadiosoCrawlerProvider", () => {
   });
 });
 
-describe("discoverSiteUrls", () => {
+describe("site URL discovery", () => {
+  const discovery: SiteUrlDiscoveryPort = createRadiosoSiteUrlDiscovery({ enabled: () => true });
+
   beforeEach(() => {
     mocks.discoverSiteUrls.mockReset();
     delete process.env.WEBSITE_CRAWLER_USER_AGENT;
@@ -418,7 +427,7 @@ describe("discoverSiteUrls", () => {
     mocks.discoverSiteUrls.mockResolvedValue([{ url: "https://93.184.216.34/pricing", depth: 1 }]);
     process.env.WEBSITE_CRAWLER_USER_AGENT = "RadiosoTest/1.0";
 
-    const found = await discoverSiteUrls("https://93.184.216.34/", 150);
+    const found: DiscoveredSiteUrl[] = await discovery.discoverSiteUrls("https://93.184.216.34/", 150);
 
     expect(found).toEqual([{ url: "https://93.184.216.34/pricing", depth: 1 }]);
     const params = mocks.discoverSiteUrls.mock.calls[0][0];
@@ -427,15 +436,33 @@ describe("discoverSiteUrls", () => {
   });
 
   it("refuses a site that is not on the public network before fetching anything", async () => {
-    await expect(discoverSiteUrls("http://127.0.0.1/", 10)).rejects.toThrow("publicly routable host");
+    await expect(discovery.discoverSiteUrls("http://127.0.0.1/", 10)).rejects.toThrow("publicly routable host");
+    expect(mocks.discoverSiteUrls).not.toHaveBeenCalled();
+  });
+
+  it("fetches nothing while crawling is switched off", async () => {
+    const off = createRadiosoSiteUrlDiscovery({ enabled: () => false });
+
+    await expect(off.discoverSiteUrls("https://93.184.216.34", 10)).rejects.toThrow("Website crawling is disabled");
     expect(mocks.discoverSiteUrls).not.toHaveBeenCalled();
   });
 
   it("never asks for more than the crawler's page ceiling", async () => {
     mocks.discoverSiteUrls.mockResolvedValue([]);
 
-    await discoverSiteUrls("https://93.184.216.34", 50_000);
+    await discovery.discoverSiteUrls("https://93.184.216.34", 50_000);
 
     expect(mocks.discoverSiteUrls.mock.calls[0][0].max).toBeLessThanOrEqual(1000);
+  });
+});
+
+describe("crawl scope", () => {
+  it("is the crawler's own rule", async () => {
+    mocks.isUrlInScope.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    const scope = createRadiosoCrawlScope();
+
+    await expect(scope.isInScope("https://a.example/x", "https://www.a.example")).resolves.toBe(true);
+    await expect(scope.isInScope("https://b.example/x", "https://www.a.example")).resolves.toBe(false);
+    expect(mocks.isUrlInScope).toHaveBeenCalledWith("https://a.example/x", "https://www.a.example");
   });
 });

@@ -735,30 +735,28 @@ describeIfDatabase("EE usage limit service integration", () => {
     await expect(service.getFastestRecrawlCadence({ workspaceId })).resolves.toBe("daily");
   });
 
-  it("reports the plan's document allowance and what the account stores, counting a held upload reservation", async () => {
+  it("reports the plan's stored-document usage for a caller that knows only the workspace", async () => {
     const { accountId, workspaceId } = await seedAccountWorkspace();
     const service = new EnterpriseUsageLimitService(database);
     const comet = PLAN_CATALOG.plans.find((plan) => plan.id === "comet")!;
-
-    await expect(service.getDocumentAllowance({ workspaceId })).resolves.toBeNull();
-
     await service.assignProfile(accountId, comet.id);
     await seedDocument(workspaceId, { sourceKind: "website" });
     await seedDocument(workspaceId, { sourceKind: "uploaded_file" });
-    await expect(service.getDocumentAllowance({ workspaceId })).resolves.toEqual({ limit: comet.documents, used: 2 });
 
-    const reservation = await service.reserveDocument({ accountId, workspaceId, sourceKind: "website", externalDocumentId: "website:a" });
-    await expect(service.getDocumentAllowance({ accountId, workspaceId })).resolves.toEqual({ limit: comet.documents, used: 3 });
-    await reservation.release();
+    await expect(service.getDocumentCapacityUsage({ workspaceId })).resolves.toMatchObject({
+      storedDocuments: { used: 2, limit: comet.documents },
+    });
+    await expect(service.getDocumentCapacityUsage({ accountId, workspaceId })).resolves.toMatchObject({
+      storedDocuments: { used: 2, limit: comet.documents },
+    });
   });
 
-  it("reports no document allowance for a plan without a stored document limit", async () => {
-    const { accountId, workspaceId } = await seedAccountWorkspace();
+  it("reports no stored-document limit for a workspace whose account does not exist", async () => {
     const service = new EnterpriseUsageLimitService(database);
-    const profile = await service.upsertProfile({ key: `uncapped_${randomUUID().slice(0, 8)}`, displayName: "Uncapped", monthlyAnswerLimit: null, storedDocumentLimit: null });
-    await service.assignProfile(accountId, profile.key);
 
-    await expect(service.getDocumentAllowance({ workspaceId })).resolves.toBeNull();
+    await expect(service.getDocumentCapacityUsage({ workspaceId: randomUUID() })).resolves.toMatchObject({
+      storedDocuments: { used: 0, limit: null },
+    });
   });
 
   it("keeps a console edit to a seeded profile when the migrator runs again", async () => {

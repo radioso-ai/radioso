@@ -77,14 +77,15 @@ describeIntegration("workspace setup signals (Postgres)", () => {
     // A conversation row alone, or a Ray probe's, does not count.
     await database.query("INSERT INTO conversations (id, workspace_id, agent_id) VALUES ($1,$2,$3)", [randomUUID(), workspaceId, agentId]);
     await database.query("INSERT INTO conversations (id, workspace_id, agent_id, source_channel) VALUES ($1,$2,$3,'operator_copilot_probe')", [randomUUID(), workspaceId, agentId]);
-    expect((await service.getSetupSignals(workspaceId)).hasCompletedChat).toBe(false);
+    // Ray's gate is wider than the outcome: any non-test production conversation opens it.
+    expect(await service.getSetupSignals(workspaceId)).toMatchObject({ hasCompletedChat: false, hasProductionConversation: true });
 
     await database.query("INSERT INTO conversations (id, workspace_id, agent_id, source_channel) VALUES ($1,$2,$3,'anonymous')", [conversationId, workspaceId, agentId]);
     await database.query("INSERT INTO messages (id, conversation_id, role, content, workspace_id) VALUES ($1,$2,'assistant','Hello',$3)", [randomUUID(), conversationId, workspaceId]);
 
     const signals = await service.getSetupSignals(workspaceId);
     const summary = await service.getSummary(workspaceId);
-    expect(signals).toEqual({ hasReadyDocuments: true, hasCompletedChat: true, setup: summary.setup });
+    expect(signals).toEqual({ hasReadyDocuments: true, hasCompletedChat: true, hasProductionConversation: true, setup: summary.setup });
     expect(signals.setup.shouldShowFirstRun).toBe(false);
   });
 });

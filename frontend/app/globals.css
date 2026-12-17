@@ -57,7 +57,8 @@
   --card-foreground: #142317;
   --popover: #ffffff;
   --popover-foreground: #142317;
-  --primary: #5096e7;
+  /* Matches the docs portal. #f9f9f7 on #2870bd is 4.8:1 (WCAG AA); the lighter #5096e7 was 2.9:1. */
+  --primary: #2870bd;
   --primary-foreground: #f9f9f7;
   /* Link text in answers: the primary darkened to read at 4.5:1 on white and on the answer bubble (bg-muted/60). */
   --link: #2b6cc4;
@@ -82,7 +83,7 @@
   --radius: 0.5rem;
   --sidebar: #f9f9f7;
   --sidebar-foreground: #142317;
-  --sidebar-primary: #5096e7;
+  --sidebar-primary: #2870bd;
   --sidebar-primary-foreground: #f9f9f7;
   --sidebar-accent: #e8eae8;
   --sidebar-accent-foreground: #142317;

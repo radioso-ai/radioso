@@ -1,7 +1,7 @@
 ---
 title: "Enterprise usage limits"
 description: "How Enterprise Edition meters and caps indexed storage, monthly indexed content, and monthly answers or conversations per account, counts voice call minutes, and enforces the caps before work begins."
-last_updated: 2026-12-11
+last_updated: 2026-12-18
 ---
 
 # Enterprise usage limits
@@ -32,6 +32,10 @@ Recrawls update the existing indexed page rather than appending duplicate storag
 - After a crawl that completes cleanly, pages that were previously indexed for the source but were not found anywhere in the run are removed from the active corpus once the site answers that each one is gone (`404`, `410`, or a redirect to another page). A run that takes several slices, or was paused and resumed, counts every page all of its slices found.
 
 A recrawl that ended with failures or stopped at its page limit does not remove missing pages.
+
+## Website crawls and the document limit
+
+A new website crawl never asks for more pages than the plan has room for. At the start, Radioso keeps 10 documents free for uploads and notes and caps the crawl at the smaller of the page limit you asked for and the documents left: a Comet workspace holding 20 documents that asks for 1,000 pages crawls 270. The crawl finishes cleanly at that limit, and its job carries `limitedByPlan: true` when pages of the site were left unread. When 10 or fewer documents are left, the crawl request answers `429` with `details.resource: "stored_documents"` and no job starts. A recrawl of an existing source starts at the limit you saved, since its pages replace the ones it already holds.
 
 A website source can also recrawl itself on a schedule. The plan sets how often at most: monthly on Comet, daily on Satellite and Planet, through the catalog's `fastestRecrawlCadence`. A scheduled recrawl removes missing pages only while they are a fifth of the source or less; a larger loss is held for the operator to remove or keep. See [Documents and search](/api/documents-and-search#keep-a-website-source-up-to-date).
 

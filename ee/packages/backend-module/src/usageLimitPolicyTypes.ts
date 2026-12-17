@@ -87,6 +87,7 @@ export interface UsageLimitPolicy {
   getNotificationEmailDailyLimit?(input: PlanLimitLookup): Promise<number | null>;
   getPublicChatMessagesPerMinute?(input: PlanLimitLookup): Promise<number | null>;
   getFastestRecrawlCadence?(input: PlanLimitLookup): Promise<"daily" | "weekly" | "monthly" | null>;
+  getDocumentAllowance?(input: PlanLimitLookup): Promise<{ limit: number | null; used: number } | null>;
   reserveAnswer(input: {
     accountId?: string | null;
     workspaceId: string;

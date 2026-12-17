@@ -735,6 +735,32 @@ describeIfDatabase("EE usage limit service integration", () => {
     await expect(service.getFastestRecrawlCadence({ workspaceId })).resolves.toBe("daily");
   });
 
+  it("reports the plan's document allowance and what the account stores, counting a held upload reservation", async () => {
+    const { accountId, workspaceId } = await seedAccountWorkspace();
+    const service = new EnterpriseUsageLimitService(database);
+    const comet = PLAN_CATALOG.plans.find((plan) => plan.id === "comet")!;
+
+    await expect(service.getDocumentAllowance({ workspaceId })).resolves.toBeNull();
+
+    await service.assignProfile(accountId, comet.id);
+    await seedDocument(workspaceId, { sourceKind: "website" });
+    await seedDocument(workspaceId, { sourceKind: "uploaded_file" });
+    await expect(service.getDocumentAllowance({ workspaceId })).resolves.toEqual({ limit: comet.documents, used: 2 });
+
+    const reservation = await service.reserveDocument({ accountId, workspaceId, sourceKind: "website", externalDocumentId: "website:a" });
+    await expect(service.getDocumentAllowance({ accountId, workspaceId })).resolves.toEqual({ limit: comet.documents, used: 3 });
+    await reservation.release();
+  });
+
+  it("reports no document allowance for a plan without a stored document limit", async () => {
+    const { accountId, workspaceId } = await seedAccountWorkspace();
+    const service = new EnterpriseUsageLimitService(database);
+    const profile = await service.upsertProfile({ key: `uncapped_${randomUUID().slice(0, 8)}`, displayName: "Uncapped", monthlyAnswerLimit: null, storedDocumentLimit: null });
+    await service.assignProfile(accountId, profile.key);
+
+    await expect(service.getDocumentAllowance({ workspaceId })).resolves.toBeNull();
+  });
+
   it("keeps a console edit to a seeded profile when the migrator runs again", async () => {
     const service = new EnterpriseUsageLimitService(database);
     const satellite = PLAN_CATALOG.plans.find((plan) => plan.id === "satellite")!;

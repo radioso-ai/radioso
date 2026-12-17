@@ -4,6 +4,7 @@ import { fetchPublicUrl } from "../../shared/infra/http/publicUrlFetch.js";
 import { resolveWebsiteCrawlerConfig } from "./config.js";
 import type { WebsitePageAnswer, WebsitePageProbe } from "./missingPageVerification.js";
 import type { WebsiteCrawlPage, WebsiteCrawlRequest, WebsiteCrawlResult, WebsiteCrawlerProvider } from "./provider.js";
+import { normalizeBaseUrl } from "./pageUrls.js";
 import { assertPublicWebsiteUrl } from "./urlPolicy.js";
 
 const PROVIDER_NAME = "radioso-crawler";
@@ -211,6 +212,36 @@ export const createRadiosoWebsitePageProbe = (): WebsitePageProbe => ({
       answer.kind === "answered" ? { kind: "answered", status: answer.status, url: answer.url } : { kind: "unreachable" });
   },
 });
+
+/** A page a site offers, and how many path segments deep it sits. */
+interface DiscoveredSiteUrl {
+  url: string;
+  depth: number;
+}
+
+/**
+ * The pages a site offers a reader before any crawl: its sitemaps and its homepage's links, at most
+ * `max` (never above the crawl's own page ceiling), shallowest first. The caller ranks them; this
+ * only lists. Every request passes the same public-network guard and fetch a crawl uses.
+ */
+export const discoverSiteUrls = async (
+  url: string,
+  max: number,
+  options: { signal?: AbortSignal } = {},
+): Promise<DiscoveredSiteUrl[]> => {
+  const baseUrl = normalizeBaseUrl(url);
+  await assertPublicWebsiteUrl(baseUrl);
+  const config = resolveWebsiteCrawlerConfig();
+  const { discoverSiteUrls: discover } = await import("@radioso/crawler");
+  return discover({
+    baseUrl,
+    max: Math.min(max, config.maxLimit),
+    userAgent: config.userAgent,
+    validateNavigationUrl: (candidate) => assertPublicWebsiteUrl(candidate),
+    fetchImpl: fetchPublicUrl,
+    signal: options.signal,
+  });
+};
 
 export const createRadiosoCrawlerUtilityProvider = () => ({
   async fetchPageWithScreenshot(url: string, options?: {

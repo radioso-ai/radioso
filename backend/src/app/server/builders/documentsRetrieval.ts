@@ -18,6 +18,7 @@ import {
 } from "../../composition/index.js";
 import { createDocumentImageCapture } from "../../composition/documentImageCapture.js";
 import { publicApiBaseUrl } from "../../composition/publicApiBase.js";
+import { crawlAllowanceFromUsageLimits } from "../../composition/websiteCrawlAllowance.js";
 import { createReplyImageUrls } from "../../http/routes/replyImageAddress.js";
 import {
   type DocumentJobDispatcherPort,
@@ -269,6 +270,8 @@ export const buildDocumentServices = (input: {
     documentIngestionService: websiteCrawlerIngestionPort,
     logger,
     publisher: input.workspaceInvalidationPublisher,
+    documentAllowance: crawlAllowanceFromUsageLimits(usageLimitPolicy),
+    telemetry: telemetryService,
   });
   const documentSourceRecrawlService = new DocumentSourceRecrawlService({
     sourceRepository: documentSourceRepository,

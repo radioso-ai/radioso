@@ -107,6 +107,8 @@ interface WebsiteCrawlPublicationResult {
     sourceUrl: string;
     reason: string;
   }>;
+  /** The crawl stopped at a page limit the plan's documents set, with pages of the site left unread. */
+  limitedByPlan: boolean;
 }
 
 export class WebsiteCrawlerService {
@@ -310,6 +312,7 @@ export class WebsiteCrawlerService {
       failed: checkpoint.failed,
       documents: [],
       failures: [],
+      limitedByPlan: false,
     };
 
     const assertCrawlUrlAllowed = this.dependencies.assertCrawlUrlAllowed ?? assertPublicWebsiteUrl;
@@ -585,6 +588,8 @@ export class WebsiteCrawlerService {
     if (result.outcome === "yielded") {
       return result;
     }
+    // A site that ran out of pages before the cap was not held back by it.
+    result.limitedByPlan = checkpoint.limitedByPlan === true && !(frontierExhausted && !pagesPastLimit);
 
     let missingPageCounts: MissingPageCounts | null = null;
     if (documentSource) {

@@ -1997,4 +1997,54 @@ describe("website crawler service", () => {
       .rejects.toBe(usageLimitError);
     expect(updateSourceSyncState).toHaveBeenCalledWith({ workspaceId: "workspace-1", sourceId: "source-1", status: "failure" });
   });
+
+  describe("a crawl the plan's documents capped", () => {
+    const page = (name: string) => ({ sourceUrl: `https://example.com/${name}`, canonicalUrl: `https://example.com/${name}`, title: name, content: name, metadata: {} });
+    const capped = { ...emptyWebsiteCrawlCheckpoint(), limitedByPlan: true };
+    const service = (provider: WebsiteCrawlerProvider) => new WebsiteCrawlerService({
+      provider,
+      documentIngestionService: {
+        ingest: vi.fn().mockImplementation(async (input: { externalDocumentId: string }) => ({ documentId: input.externalDocumentId, status: "queued" })),
+        resolveSource: vi.fn().mockResolvedValue({ id: "source-1" }),
+        updateSourceSyncState: vi.fn().mockResolvedValue(undefined),
+        reapMissingPages: vi.fn(),
+      },
+      assertCrawlUrlAllowed: async () => undefined,
+    });
+
+    it("ends cleanly, marked limited by plan, when it stopped at its limit with pages left", async () => {
+      const result = await service(createProvider([page("a"), page("b")], { frontierExhausted: false }))
+        .crawlAndPublish({ workspaceId: "workspace-1", url: "https://example.com", limit: 2, checkpoint: capped });
+
+      expect(result).toMatchObject({ outcome: "completed", accepted: 2, failed: 0, limitedByPlan: true });
+    });
+
+    it("is not marked limited by plan when the site ran out of pages first", async () => {
+      const result = await service(createProvider([page("a")], { frontierExhausted: true }))
+        .crawlAndPublish({ workspaceId: "workspace-1", url: "https://example.com", limit: 270, checkpoint: capped });
+
+      expect(result.limitedByPlan).toBe(false);
+    });
+
+    it("is not marked limited by plan when the plan did not cap the crawl", async () => {
+      const result = await service(createProvider([page("a")], { frontierExhausted: false }))
+        .crawlAndPublish({ workspaceId: "workspace-1", url: "https://example.com", limit: 1 });
+
+      expect(result.limitedByPlan).toBe(false);
+    });
+
+    it("keeps the plan flag in every checkpoint the crawl writes, so a later slice still knows", async () => {
+      const checkpoints: Array<{ limitedByPlan?: boolean }> = [];
+      await service(createProvider([page("a")], { frontierExhausted: false })).crawlAndPublish({
+        workspaceId: "workspace-1",
+        url: "https://example.com",
+        limit: 1,
+        checkpoint: capped,
+        onCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); },
+      });
+
+      expect(checkpoints.length).toBeGreaterThan(0);
+      expect(checkpoints.every((checkpoint) => checkpoint.limitedByPlan === true)).toBe(true);
+    });
+  });
 });

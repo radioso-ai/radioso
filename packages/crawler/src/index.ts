@@ -76,6 +76,7 @@ export {
 } from "./transport/crawler.js";
 export type { PageImage, PageImageRole } from "./transport/htmlImageExtraction.js";
 export { probePages, type PageProbeResult } from "./transport/pageProbe.js";
+export { discoverSiteUrls, type DiscoveredSiteUrl } from "./transport/discoverSiteUrls.js";
 export {
   fetchPageWithPlaywright,
   fetchPageWithScreenshot,

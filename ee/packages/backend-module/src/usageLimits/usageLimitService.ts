@@ -80,6 +80,18 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     return (await this.findCatalogPlan(input))?.fastestRecrawlCadence ?? null;
   }
 
+  /**
+   * The documents the account's plan lets it store and the documents it stores, held upload
+   * reservations included: the same count `reserveDocument` refuses on. Null without an account, a
+   * plan, or a plan limit on stored documents.
+   */
+  async getDocumentAllowance(input: PlanLimitLookup): Promise<{ limit: number; used: number } | null> {
+    const accountId = await this.resolveAccountId(input);
+    const limit = accountId ? (await this.findProfileForAccount(accountId))?.storedDocumentLimit : null;
+    if (!accountId || typeof limit !== "number") return null;
+    return { limit, used: await countStoredDocuments(this.db, accountId, true) };
+  }
+
   async getPublicChatMessagesPerMinute(input: PlanLimitLookup): Promise<number | null> {
     const accountId = await this.resolveAccountId(input);
     if (!accountId) return null;

@@ -5,11 +5,13 @@ import {
   createRadiosoWebsitePageProbe,
   RadiosoCrawlerProvider,
 } from "../../../src/modules/websiteCrawler/radiosoCrawlerProvider.js";
+import { discoverSiteUrls } from "../../../src/modules/websiteCrawler/public.js";
 import { fetchPublicUrl } from "../../../src/shared/infra/http/publicUrlFetch.js";
 
 const mocks = vi.hoisted(() => ({
   crawlSite: vi.fn(),
   crawlSiteStream: vi.fn(),
+  discoverSiteUrls: vi.fn(),
   fetchPageWithScreenshot: vi.fn(),
   isPlaywrightAvailable: vi.fn(),
   probePages: vi.fn(),
@@ -18,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@radioso/crawler", () => ({
   crawlSite: mocks.crawlSite,
   crawlSiteStream: mocks.crawlSiteStream,
+  discoverSiteUrls: mocks.discoverSiteUrls,
   fetchPageWithScreenshot: mocks.fetchPageWithScreenshot,
   isPlaywrightAvailable: mocks.isPlaywrightAvailable,
   probePages: mocks.probePages,
@@ -27,6 +30,7 @@ describe("RadiosoCrawlerProvider", () => {
   beforeEach(() => {
     mocks.crawlSite.mockReset();
     mocks.crawlSiteStream.mockReset();
+    mocks.discoverSiteUrls.mockReset();
     mocks.fetchPageWithScreenshot.mockReset();
     mocks.isPlaywrightAvailable.mockReset();
     delete process.env.WEBSITE_CRAWLER_USER_AGENT;
@@ -377,5 +381,61 @@ describe("RadiosoCrawlerProvider", () => {
     controller.abort(new Error("job cancelled"));
 
     await expect(resultPromise).rejects.toThrow("job cancelled");
+  });
+
+  it("queues a seeded checkpoint's pages ahead of the base URL, which a seeded first slice still reads", async () => {
+    mocks.crawlSite.mockResolvedValue([]);
+
+    await new RadiosoCrawlerProvider().crawl({
+      url: "https://stillwater.example",
+      limit: 10,
+      checkpoint: {
+        discoveredUrls: [],
+        queuedUrls: ["https://stillwater.example/pricing", "https://stillwater.example/about"],
+        processingUrls: [],
+        processedCanonicalUrls: [],
+        accepted: 0,
+        skipped: 0,
+        failed: 0,
+        lastProcessedAt: null,
+      },
+    });
+
+    expect(mocks.crawlSite).toHaveBeenCalledWith(expect.objectContaining({
+      seedPendingUrls: ["https://stillwater.example/pricing", "https://stillwater.example/about"],
+      includeBaseUrl: true,
+    }));
+  });
+});
+
+describe("discoverSiteUrls", () => {
+  beforeEach(() => {
+    mocks.discoverSiteUrls.mockReset();
+    delete process.env.WEBSITE_CRAWLER_USER_AGENT;
+  });
+
+  it("asks the crawler for a normalised public site's pages through the public-network guard", async () => {
+    mocks.discoverSiteUrls.mockResolvedValue([{ url: "https://93.184.216.34/pricing", depth: 1 }]);
+    process.env.WEBSITE_CRAWLER_USER_AGENT = "RadiosoTest/1.0";
+
+    const found = await discoverSiteUrls("https://93.184.216.34/", 150);
+
+    expect(found).toEqual([{ url: "https://93.184.216.34/pricing", depth: 1 }]);
+    const params = mocks.discoverSiteUrls.mock.calls[0][0];
+    expect(params).toMatchObject({ baseUrl: "https://93.184.216.34", max: 150, userAgent: "RadiosoTest/1.0", fetchImpl: fetchPublicUrl });
+    await expect(params.validateNavigationUrl("http://127.0.0.1/")).rejects.toThrow("publicly routable host");
+  });
+
+  it("refuses a site that is not on the public network before fetching anything", async () => {
+    await expect(discoverSiteUrls("http://127.0.0.1/", 10)).rejects.toThrow("publicly routable host");
+    expect(mocks.discoverSiteUrls).not.toHaveBeenCalled();
+  });
+
+  it("never asks for more than the crawler's page ceiling", async () => {
+    mocks.discoverSiteUrls.mockResolvedValue([]);
+
+    await discoverSiteUrls("https://93.184.216.34", 50_000);
+
+    expect(mocks.discoverSiteUrls.mock.calls[0][0].max).toBeLessThanOrEqual(1000);
   });
 });

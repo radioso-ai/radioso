@@ -179,7 +179,12 @@ export const createWebsiteCrawlerRoutes = (
           preserveContentLinks: body.preserveContentLinks ?? true,
         },
       });
-      res.status(202).json(result);
+      res.status(202).json({
+        jobId: result.jobId,
+        sourceId: result.sourceId,
+        requestedUrl: result.requestedUrl,
+        status: result.status,
+      });
     } catch (error) {
       next(error);
     } finally {

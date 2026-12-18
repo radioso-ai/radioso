@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { OnboardingBriefRepository } from "../../src/db/repositories/onboardingBriefRepository.js";
 import { OnboardingMaterialRepository } from "../../src/db/repositories/onboardingMaterialRepository.js";
+import { InvalidSlotValueError } from "../../src/modules/onboarding/contracts/slots.js";
 import { Database } from "../../src/shared/infra/database.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
@@ -112,6 +113,37 @@ describeIntegration("onboarding briefs and their material (Postgres)", () => {
       await briefs.recordCrawlRefused({ briefId: brief.id, sourceId });
       await briefs.recordCrawlRefused({ briefId: brief.id, sourceId });
       expect((await briefs.find({ workspaceId, briefId: brief.id }))?.observed).toEqual({ outcomes: { material_read: "in_progress" }, crawlRefusedSourceIds: [sourceId] });
+    });
+
+    it("records what the jobs observed in a shape the reconcile snapshot still swaps against", async () => {
+      const { brief } = await briefs.findOrCreate({ workspaceId, agentId, operatorUserId: operatorId, operatorLanguage: "en" });
+      const sourceId = randomUUID();
+      await briefs.recordFirstAnswerEnded({ briefId: brief.id, questionDigest: "0123456789abcdef", reason: "usage_limit" });
+      await briefs.recordCrawlStartFailed({ briefId: brief.id, sourceId });
+      await briefs.recordCrawlStartFailed({ briefId: brief.id, sourceId });
+      await briefs.markDocumentsRead({ briefId: brief.id, documentIds: ["doc-a", "doc-b"] });
+      await briefs.markDocumentsRead({ briefId: brief.id, documentIds: ["doc-b", "doc-c"] });
+      const sources = (await briefs.listSources(brief.id)).length;
+
+      const observed = (await briefs.find({ workspaceId, briefId: brief.id }))!.observed;
+      expect(observed).toMatchObject({
+        firstAnswerEnded: { questionDigest: "0123456789abcdef", reason: "usage_limit", sources },
+        crawlStartFailedSourceIds: [sourceId],
+        firstReadDocumentIds: ["doc-a", "doc-b", "doc-c"],
+      });
+      expect(await briefs.replaceObserved({ briefId: brief.id, expected: observed, next: { ...observed, outcomes: { material_read: "done" } } })).toBe(true);
+
+      await briefs.clearCrawlStartFailed({ briefId: brief.id, sourceId });
+      expect((await briefs.find({ workspaceId, briefId: brief.id }))?.observed.crawlStartFailedSourceIds).toEqual([]);
+    });
+
+    it("refuses a slot value its key's schema does not take, and keeps a skipped slot's empty value", async () => {
+      const { brief } = await briefs.findOrCreate({ workspaceId, agentId, operatorUserId: operatorId, operatorLanguage: "en" });
+      const tooMany = { items: Array.from({ length: 51 }, (_, n) => ({ text: `Note ${n}`, origin: "operator" })) };
+      await expect(briefs.writeSlot({ briefId: brief.id, key: "notes", value: tooMany, origin: "operator", status: "settled", sourceRef: null })).rejects.toThrow(InvalidSlotValueError);
+      await expect(briefs.recordRankedPages({ briefId: brief.id, entry: { sourceId: "not-a-uuid", urls: [], outcome: "ranked" } })).rejects.toThrow(InvalidSlotValueError);
+      expect(await briefs.writeSlot({ briefId: brief.id, key: "procedure", value: {}, origin: "operator", status: "skipped", sourceRef: null })).toBe(true);
+      expect((await briefs.listSlots(brief.id)).find((slot) => slot.key === "procedure")).toMatchObject({ value: {}, status: "skipped" });
     });
 
     it("names a site's crawl once", async () => {

@@ -219,6 +219,33 @@ describeIntegration("setup outcomes (Postgres)", () => {
       expect(outcome(await read(), "material_read")).toMatchObject({ state: "in_progress", detail: { kind: "nothing_readable" } });
     });
 
+    it("reads a brief's site from its crawl start: waiting, given up, refused by the plan, or cut short by it", async () => {
+      const briefId = randomUUID();
+      const documentSourceId = randomUUID();
+      const siteId = randomUUID();
+      await database.query("DELETE FROM onboarding_briefs WHERE workspace_id = $1", [workspaceId]);
+      await database.query("DELETE FROM documents WHERE workspace_id = $1", [workspaceId]);
+      await database.query("INSERT INTO onboarding_briefs (id, workspace_id, agent_id, operator_user_id) VALUES ($1,$2,$3,$4)", [briefId, workspaceId, otherAgentId, operatorId]);
+      await database.query("INSERT INTO document_sources (id, workspace_id, kind, name, config) VALUES ($1,$2,'website','Stillwater',$3::jsonb)", [documentSourceId, workspaceId, JSON.stringify({ url: "https://stillwater.example" })]);
+      await database.query("INSERT INTO onboarding_brief_sources (id, brief_id, kind, document_source_id) VALUES ($1,$2,'website',$3)", [siteId, briefId, documentSourceId]);
+      const observe = (observed: Record<string, unknown>) => database.query("UPDATE onboarding_briefs SET observed = $2::jsonb WHERE id = $1", [briefId, JSON.stringify(observed)]);
+
+      expect(outcome(await read(), "material_read")).toEqual({ id: "material_read", state: "in_progress", detail: { kind: "reading", pagesReady: 0, pagesKnown: 0 } });
+      await observe({ crawlStartFailedSourceIds: [siteId] });
+      expect(outcome(await read(), "material_read")).toEqual({ id: "material_read", state: "in_progress", detail: { kind: "crawl_failed" } });
+      await observe({ crawlRefusedSourceIds: [siteId] });
+      expect(outcome(await read(), "material_read")).toEqual({ id: "material_read", state: "in_progress", detail: { kind: "limited_by_plan" } });
+
+      const crawlJobId = randomUUID();
+      await observe({});
+      await database.query(
+        "INSERT INTO website_crawl_jobs (id, workspace_id, source_id, requested_url, crawl_limit, status, result_json) VALUES ($1,$2,$3,'https://stillwater.example',50,'completed',$4::jsonb)",
+        [crawlJobId, workspaceId, documentSourceId, JSON.stringify({ limitedByPlan: true })],
+      );
+      await database.query("UPDATE onboarding_brief_sources SET crawl_job_id = $1 WHERE id = $2", [crawlJobId, siteId]);
+      expect(outcome(await read(), "material_read")).toEqual({ id: "material_read", state: "in_progress", detail: { kind: "limited_by_plan" } });
+    });
+
     it("answers the hand-off destination through the contact-delivery resolver", async () => {
       const port = buildHandOffDestinationPort({
         resolveForAgent: async () => ({ emails: ["owner@stillwater.example"], webhook: null, via: "workspace_owner", recipientsFromWorkspaceOwner: true, agentId }),

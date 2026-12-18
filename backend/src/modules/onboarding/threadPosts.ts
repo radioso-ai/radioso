@@ -1,4 +1,6 @@
 import type { BriefRecord, OnboardingMessages } from "./contracts/briefs.js";
+import type { FirstConversationSource } from "./contracts/firstConversation.js";
+import { handOffResultOf } from "./domain/handOffDelivery.js";
 import type { SlotValue } from "./contracts/slots.js";
 import { questionDigest } from "./jobs.js";
 
@@ -34,4 +36,29 @@ export const postFirstAnswerReady = (messages: OnboardingMessages, brief: Thread
     event: { kind: "onboarding.first_answer_ready", facts: { citedSources: answer.cited.length, pagesRead: answer.readSoFar.pages, filesRead: answer.readSoFar.files } },
     card: { cardType: "first_answer", cardRef: { briefId: brief.id, questionDigest: digest } },
   });
+};
+
+/**
+ * The first-conversation card, keyed by the conversation. The facts for Ray's line are enums: the
+ * channel, what the hand-off came to, and whether a routine ran; the visitor's words are never read.
+ * Null when the conversation is gone, and false when the brief has no thread yet: that thread gets
+ * the card when its operator next opens it.
+ */
+export const announceFirstConversation = async (
+  deps: { readonly conversations: Pick<FirstConversationSource, "facts">; readonly messages: OnboardingMessages },
+  brief: BriefRecord,
+  conversationId: string,
+): Promise<"posted" | "no_thread" | "conversation_gone"> => {
+  const { copilotConversationId } = brief;
+  if (copilotConversationId === null) return "no_thread";
+  const facts = await deps.conversations.facts({ workspaceId: brief.workspaceId, agentId: brief.agentId, conversationId });
+  if (!facts) return "conversation_gone";
+  const result = handOffResultOf({ delivery: facts.latestDelivery, routineHandedOff: facts.routineHandedOff });
+  await deps.messages.post({
+    ...postTarget({ ...brief, copilotConversationId }),
+    eventId: `onboarding.first_conversation:${conversationId}`,
+    event: { kind: "onboarding.first_conversation", facts: { channel: facts.channel, handOff: result.kind, routineRan: facts.routine !== null } },
+    card: { cardType: "first_conversation", cardRef: { briefId: brief.id, conversationId } },
+  });
+  return "posted";
 };

@@ -6,6 +6,7 @@ import type { TelemetryService } from "../../shared/observability/telemetry/tele
 import { traceOperation } from "../../shared/observability/tracing/operations.js";
 import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore, OnboardingMessages } from "./contracts/briefs.js";
+import type { FirstConversationSource } from "./contracts/firstConversation.js";
 import type { DocumentIntake, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import { answerTextMaxLength, NOTES_MAX_ITEMS, slotSkipReasonOf, slotValueSchemas, type AnswerableSlotKey } from "./contracts/slots.js";
@@ -13,7 +14,7 @@ import { isSourceInFlight } from "./domain/firstAnswerGate.js";
 import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, procedureDigest, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
 import { markJobDescriptionAwaited, requestJobDescriptionOffer } from "./jobDescriptionOffer.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
-import { postFirstAnswerReady, postThreadOpened } from "./threadPosts.js";
+import { announceFirstConversation, postFirstAnswerReady, postThreadOpened } from "./threadPosts.js";
 
 /** Typed, so a caller can tell "this deployment reads no sites" from a bad address. */
 const WEBSITE_CRAWLING_DISABLED_CODE = "website_crawling_disabled";
@@ -55,6 +56,8 @@ export interface OnboardingServiceDependencies {
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
   /** The brief's Ray thread. Without it a brief is worked through the routes alone. */
   readonly messages?: OnboardingMessages | null;
+  /** Finds the first visitor conversation; without it a brief never announces one. */
+  readonly conversations?: Pick<FirstConversationSource, "findFirst" | "facts"> | null;
   readonly now?: () => Date;
 }
 
@@ -165,6 +168,7 @@ export class OnboardingService {
     }
 
     if (await this.askForIdentityOptions(facts)) transitions.push("identity_options");
+    if (await this.announceFirstConversation(brief)) transitions.push("first_conversation");
 
     const seen = new Set(brief.observed.firstReadDocumentIds ?? []);
     const freshlyReady = facts.sources.flatMap((source) => source.document?.status === "ready" && !seen.has(source.document.documentId) ? [source.document.documentId] : []);
@@ -192,6 +196,29 @@ export class OnboardingService {
       transitions.push(`outcome:${outcome.id}`);
     }
     return transitions;
+  }
+
+  /**
+   * The first visitor conversation since the brief began (spec 3.3): stored on the brief on the
+   * first match, which is when its announcement is asked for. The ask repeats on each sync until
+   * the operator answers, as the job is keyed by the conversation and a repeat adds nothing, so a
+   * sync that stored the conversation and stopped is finished by the next.
+   */
+  private async announceFirstConversation(brief: BriefRecord): Promise<boolean> {
+    const { conversations } = this.deps;
+    if (!conversations || brief.firstConversationBy !== null) return false;
+    let conversationId = brief.firstConversationId;
+    if (conversationId === null) {
+      const found = await conversations.findFirst({ workspaceId: brief.workspaceId, agentId: brief.agentId, since: brief.createdAt });
+      if (!found) return false;
+      // Another sync may have stored one first; the brief keeps that one.
+      conversationId = await this.deps.briefs.recordFirstConversation({ briefId: brief.id, conversationId: found.conversationId })
+        ? found.conversationId
+        : (await this.deps.briefs.find({ workspaceId: brief.workspaceId, briefId: brief.id }))?.firstConversationId ?? null;
+      if (conversationId === null) return false;
+    }
+    const receipt = await this.deps.jobs.enqueue(onboardingJobRequests.firstConversation({ workspaceId: brief.workspaceId, briefId: brief.id, conversationId }));
+    return receipt.inserted;
   }
 
   /**
@@ -322,6 +349,9 @@ export class OnboardingService {
     const facts = await readBriefFacts(this.deps, bound);
     await postThreadOpened(messages, thread, facts.sources.length);
     if (facts.firstAnswer) await postFirstAnswerReady(messages, thread, facts.firstAnswer);
+    if (this.deps.conversations && bound.firstConversationId !== null && bound.firstConversationBy === null) {
+      await announceFirstConversation({ conversations: this.deps.conversations, messages }, bound, bound.firstConversationId);
+    }
     return bound;
   }
 

@@ -79,27 +79,34 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   it read go in `observed.firstReadDocumentIds`, so sync asks for no second read.
 - `onboarding.rank_pages` picks up to three of a site's discovered pages that answer
   the first question (`prompts/onboarding/rank-pages.md`) and stores them in
-  `ranked_pages`.
+  `ranked_pages`, which keeps up to 20 sites. A page whose URL runs past the slot's
+  2,048 characters is not offered, and is counted in
+  `onboarding_urls_dropped_total`.
 - `onboarding.start_crawl` starts a site's crawl once through the crawler's
   `enqueueOnSavedSettings`: the crawl runs on the source's saved page limit and URL
   patterns, so a site the workspace already crawls keeps its own, and takes the
   ranked pages as seeds and `reserveDocuments: 10` for this run only. The crawl stops
   ten documents short of the plan's room, so uploads still fit, writes nothing to
-  the source, and reads `limitedByPlan` when the plan's cap binds. Its triggers (60 seconds after the site, the question skipped,
-  the ranking stored, the operator giving the site again) each have their own key;
-  the first one starts the crawl. The timer waits while a question is recorded and
-  its ranking is not stored; a ranking that gives up starts the crawl unranked.
+  the source, and reads `limitedByPlan` when the plan's cap binds. Its triggers
+  (60 seconds after the site, the question skipped, the ranking stored, the operator
+  giving the site again) each have their own key; the first one starts the crawl.
+  When a question is recorded and its ranking is not stored, the timer asks for the
+  ranking instead, which then starts the crawl; a ranking that gives up starts the
+  crawl unranked.
   When the plan leaves no room, the source reads `limited_by_plan`; when the start
   gives up, `onDeadLetter` records it in `observed.crawlStartFailedSourceIds` and
   the source reads `failed`.
 - `onboarding.first_answer` (one key per question) asks the draft the first question
   through a keyed Test Chat turn, skill effects suppressed, and stores the turn,
   what was read so far, and each cited source with its page and read position in
-  `first_answer`. A retry reads a completed turn back, waits on a running one (its
-  retry comes after Test Chat's 300-second lease), and retries a failed one. A
-  usage-limit refusal or a dead letter records `observed.firstAnswerEnded`, and the
-  gate then reads closed with `usage_limit` or `answer_failed` until the question
-  changes or a source is added.
+  `first_answer`; a cited source whose URL runs past 2,048 characters is kept
+  without its URL and counted. A retry reads a completed turn back, waits on a
+  running one, and retries a failed one: the first retry comes after 20 seconds,
+  the second after 330, past Test Chat's 300-second lease. A usage-limit refusal or
+  a dead letter records `observed.firstAnswerEnded` for the question it ran, and
+  only while that question is still the brief's; the gate then reads closed with
+  `usage_limit` or `answer_failed` until the operator records the question again,
+  the same words included, or adds a source.
 
 `domain/firstAnswerGate.ts` decides when the first answer runs: after the question,
 once each site has its ranked pages ready (or twenty pages, or a finished crawl)

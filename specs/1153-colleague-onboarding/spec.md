@@ -244,13 +244,13 @@ Prompt `backend/prompts/onboarding/first-read.md`, mini tier. `operator_language
 
 **Order.** The ranked pages come first, then the discovered list by path depth, then sitemap order.
 
-**Start.** Job `onboarding.start_crawl` (ignore mode, keyed by brief and source) runs when the first question is answered or skipped, or 60 s after the URL, whichever is first. If it runs before ranking, the ranked pages that are not yet read arrive in crawl order, and Ray says so (owner decision 6). The public `POST /document/crawl` body does not change.
+**Start.** Job `onboarding.start_crawl` (ignore mode, keyed by brief, source and trigger) runs when the first question's ranking is stored or the question is skipped, or 60 s after the URL, whichever is first. The 60 s timer starts the crawl only while no question is recorded or once its ranking exists; when a question is recorded and the site has no ranking, the timer enqueues the ranking instead. A ranking that gives up starts the crawl unranked, and the ranked pages that are not yet read arrive in crawl order, and Ray says so (owner decision 6). The public `POST /document/crawl` body does not change.
 
 ### 4.5 The plan's document allowance
 
 The crawler caps every start at the plan's room. It reads that room through the existing `DocumentCapacityReadPort` (`backend/src/shared/domain/usageLimitPolicy.ts:26`); EE answers from usage, OSS answers null and is uncapped. A new source is capped at the remaining allowance. An existing source, whether recrawled or posted again by URL, is capped at the pages it already stores plus the remaining allowance, so a refresh never pays twice. The source keeps the operator's requested limit, and the cap applies per job. When a stored-documents reservation is refused mid-crawl, for example because another crawl or an upload took the room, the crawl stops cleanly. It completes with `limitedByPlan`, keeps the pages it read, and does not fail the source. This fixes every starter: the wizard's 1,000 pages (`backend/src/modules/agentWizard/service.ts:729-740`), Ray's `start_crawl` and `propose_agent`, and REST. The byte quotas (10 MiB stored and indexed on the free plan) still abort as today, and material read shows `limited_by_plan`.
 
-Room for uploads is an onboarding rule, not a crawler rule. The `onboarding.start_crawl` job passes `limit = remaining − 10`, so the operator can still upload files and notes during setup.
+Room for uploads is an onboarding rule the crawler applies per run. The `onboarding.start_crawl` job starts the crawl through `enqueueOnSavedSettings` with `reserveDocuments: 10`, so the operator can still upload files and notes during setup: the job's limit is min(requested, remaining − 10), and `limitedByPlan` is true whenever the plan's cap binds. The crawl runs on the source's saved limit and policy, and the saved source config stays untouched.
 
 ### 4.6 Uploads: readiness, page reading, failures
 

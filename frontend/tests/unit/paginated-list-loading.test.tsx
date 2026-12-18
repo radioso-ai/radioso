@@ -14,7 +14,6 @@ const routeState: DashboardRouteState = {
 }
 
 const onboarding = {
-  isImportingSampleDocs: false,
   hasReadyDocuments: true,
 } as WorkspaceOnboardingState
 

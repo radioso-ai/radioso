@@ -54,6 +54,16 @@ export interface OnboardingWorld {
   onHead?: (world: OnboardingWorld) => void;
   /** Runs on every sync: where a spec lets the workers move the brief on. */
   onSync?: (world: OnboardingWorld) => void;
+  /** The job description proposals the thread carries, by id: their detail as the proposal route reads it. */
+  proposals: Map<string, Json>;
+  /** Applies a proposal: where a spec signs the brief, as the server does. */
+  onApply?: (proposalId: string, body: Json | null, world: OnboardingWorld) => Json;
+  /** The body the signing arrived with. */
+  signedWith?: unknown;
+  /** The agent routes a click on Go live calls, in the order the server received them. */
+  agentCalls: string[];
+  /** Refuses one of those calls ("publish" or "link") with a status instead of letting the fixtures answer it. */
+  refuseAgentCall?: (call: string) => number | null;
 }
 
 export const outcomes = (states: Partial<Record<string, [string, Json | null]>> = {}): Json[] =>
@@ -103,6 +113,84 @@ export const firstAnswerCard = (data: Json): CardRow => ({
   answerMessageId: null,
 });
 
+const launchCard = (cardType: string, data: Json): CardRow => ({ cardId: nextId(), cardType, data, answeredAt: null, answerMessageId: null });
+
+export const voiceCard = (): CardRow => launchCard("voice", {
+  status: "pending",
+  noVoiceInSource: false,
+  voices: [
+    { index: 0, label: "Warm host", line: "Friendly and unhurried, like the front desk.", greeting: "Welcome to Stillwater! How can I help?", sample: "Guests park for free behind the main house.", sourceRef: { kind: "page", documentId: null, url: "https://stillwater.example/about" } },
+    { index: 1, label: "Plain and brief", line: "Short answers, no small talk.", greeting: "Hello. What would you like to know?", sample: "Parking is free behind the main house.", sourceRef: null },
+  ],
+  chosen: null,
+});
+
+export const nameCard = (): CardRow => launchCard("name", {
+  status: "pending",
+  names: [{ index: 0, text: "Mira", reason: "Short, easy to say in any language" }, { index: 1, text: "Juniper", reason: "Echoes the retreat's cedar grounds" }],
+  businessName: "Stillwater Retreat",
+  chosen: null,
+});
+
+export const goLiveCard = (data: Json = {}): CardRow => launchCard("go_live", {
+  agentId: defaultAgentId,
+  assistantName: "Mira",
+  published: false,
+  publicDoor: false,
+  linkSwitchDefault: true,
+  guestsGet: { rules: 2, routineName: "Take a booking request", greeting: true },
+  ...data,
+});
+
+export const firstConversationCard = (result: Json, extra: Json = {}): CardRow => launchCard("first_conversation", {
+  conversationId: nextId(),
+  startedAt: nowIso,
+  channel: "anonymous",
+  routine: { routineId: nextId(), outcome: "handoff" },
+  result,
+  answeredBy: null,
+  ...extra,
+});
+
+/** The job description as the `onboarding_bundle` adapter presents it: a snapshot of the brief. */
+export const bundlePayload = (agentPublished = false): Json => ({
+  name: "Mira",
+  summary: "Answers guests of Stillwater Retreat and takes booking requests.",
+  presentation: { agentPublished },
+  briefId,
+  briefVersion: 4,
+  items: [
+    { itemKey: "name", kind: "name", lifecycle: "live", excludable: false, line: null, origin: "operator_choice", sourceRef: null, exactText: null, nameTaken: false },
+    { itemKey: "ai_disclosure", kind: "ai_disclosure", lifecycle: "fixed", excludable: false, line: null, origin: null, sourceRef: null, exactText: null, nameTaken: false },
+    { itemKey: "instruction", kind: "instruction", lifecycle: "draft", excludable: false, line: "Answers from the retreat's own pages, in a warm and unhurried voice.", origin: "generated", sourceRef: null, exactText: null, nameTaken: false },
+    { itemKey: "greeting", kind: "greeting", lifecycle: "draft", excludable: true, line: "Welcome to Stillwater! How can I help?", origin: "operator_choice", sourceRef: null, exactText: "Welcome to Stillwater! How can I help?", nameTaken: false },
+    { itemKey: "rule-1", kind: "rule", lifecycle: "draft", excludable: true, line: "Never quote a price that is not on the site", origin: "generated", sourceRef: null, exactText: null, nameTaken: false },
+    { itemKey: "rule-2", kind: "rule", lifecycle: "draft", excludable: true, line: "Never promise a room is free", origin: "generated", sourceRef: null, exactText: null, nameTaken: false },
+    { itemKey: "routine", kind: "routine", lifecycle: "draft", excludable: true, line: "Take a booking request", origin: "generated", sourceRef: null, exactText: null, nameTaken: false },
+    { itemKey: "hand_off", kind: "hand_off", lifecycle: "fixed", excludable: false, line: null, origin: "assumed", sourceRef: null, exactText: null, nameTaken: false },
+  ],
+});
+
+/** A Ray message offering the job description, and the proposal detail the card reads. */
+export const bundleMessage = (world: OnboardingWorld, options: { agentPublished?: boolean; currentVersionMatches?: boolean } = {}): Json => {
+  const id = nextId();
+  const payload = bundlePayload(options.agentPublished);
+  world.proposals.set(id, {
+    id,
+    targetType: "onboarding_bundle",
+    targetLabel: "Mira",
+    summary: payload.summary,
+    status: "pending",
+    workspaceId: "workspace-1",
+    preview: { current: null, proposed: payload },
+    currentVersionMatches: options.currentVersionMatches ?? true,
+    evidenceCases: null,
+  });
+  const message = rayMessage("Here is the job description. Tick what stays and sign it off when it reads right.");
+  message.proposals = [{ id, targetType: "onboarding_bundle", targetLabel: "Mira", summary: payload.summary, status: "pending" }];
+  return message;
+};
+
 export const rayMessage = (content: string, cards: CardRow[] = []): Json => ({
   id: nextId(),
   role: "copilot",
@@ -122,6 +210,8 @@ export const createWorld = (overrides: Partial<OnboardingWorld> = {}): Onboardin
   imports: [],
   conversationStatus: "idle",
   conversationReads: 0,
+  proposals: new Map(),
+  agentCalls: [],
   onTurn: () => ({ reply: "Noted." }),
   ...overrides,
 });
@@ -196,7 +286,7 @@ export const installOnboardingMocks = async (page: Page, world: OnboardingWorld)
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/backend/api/v1", "");
     if (path === "/copilot/availability") {
-      await json(route, { available: true, reason: "ok", canManage: true, applyableProposalTargets: [] });
+      await json(route, { available: true, reason: "ok", canManage: true, applyableProposalTargets: ["onboarding_bundle"] });
       return;
     }
     if (path === `/copilot/conversations/${rayConversationId}/head`) {
@@ -207,6 +297,29 @@ export const installOnboardingMocks = async (page: Page, world: OnboardingWorld)
     if (path === `/copilot/conversations/${rayConversationId}` && request.method() === "GET") {
       world.conversationReads += 1;
       await json(route, { id: rayConversationId, title: null, status: world.conversationStatus, createdAt: nowIso, updatedAt: nowIso, messages: world.messages });
+      return;
+    }
+    const proposalPath = /^\/copilot\/proposals\/([^/]+)(\/apply|\/dismiss)?$/u.exec(path);
+    if (proposalPath) {
+      const [, proposalId, action] = proposalPath;
+      const detail = world.proposals.get(proposalId);
+      if (!detail) {
+        await json(route, { error: { code: "not_found", message: "Copilot proposal not found" } }, 404);
+        return;
+      }
+      if (!action) {
+        await json(route, detail);
+        return;
+      }
+      if (action === "/dismiss") {
+        Object.assign(detail, { status: "dismissed" });
+        await json(route, { status: "dismissed" });
+        return;
+      }
+      const body = request.postData() ? (request.postDataJSON() as Json) : null;
+      const result = world.onApply?.(proposalId, body, world) ?? { status: "applied" };
+      if (result.status === "applied") Object.assign(detail, { status: "applied" });
+      await json(route, result);
       return;
     }
     if (path === "/copilot/turns" && request.method() === "POST") {
@@ -233,6 +346,23 @@ export const installOnboardingMocks = async (page: Page, world: OnboardingWorld)
         ]),
       });
       return;
+    }
+    await route.fallback();
+  });
+
+  // The routes Go live calls, recorded in order. They fall through to the dashboard fixtures' agent, which answers them.
+  await page.route(/\/backend\/api\/v1\/agents\/[^/]+(\/revisions\/[^/]+\/publish|\/revisions\/candidates)?$/u, async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const call = path.endsWith("/publish") ? "publish" : path.endsWith("/candidates") ? "candidate"
+      : request.method() === "PUT" && (request.postDataJSON() as { surfaceSettings?: { anonymousChat?: { enabled?: boolean } } }).surfaceSettings?.anonymousChat?.enabled === true ? "link" : null;
+    if (call && request.method() !== "GET") {
+      world.agentCalls.push(call);
+      const status = world.refuseAgentCall?.(call);
+      if (status) {
+        await json(route, { error: { code: "refused", message: "Refused" } }, status);
+        return;
+      }
     }
     await route.fallback();
   });

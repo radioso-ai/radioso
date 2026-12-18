@@ -12,8 +12,8 @@ interface HomeDashboardRedirectInput {
   activeWorkspace: HomeDashboardRedirectWorkspace | null | undefined
   /**
    * 'agents' names the agent's Test chat tab explicitly — the only surface
-   * first-run onboarding renders into (see dashboard-shell.tsx's
-   * `isAgentChatView` / `showFirstRun`), because a bare agent link opens
+   * setting up with Ray renders into (see dashboard-shell.tsx's
+   * `isAgentChatView` / `showOnboarding`), because a bare agent link opens
    * Build. The caller passes this for a workspace that still needs onboarding. 'activity' (the Inbox) is the
    * normal landing section for every other authenticated entry — this is
    * the one call site `DEFAULT_SECTION` in dashboard-routes.ts doesn't

@@ -18,7 +18,7 @@ import { AudiencePulseView } from './audience-pulse-view'
 import { EvalView } from './eval-view'
 import { CopilotView } from './copilot-view'
 import { AskRayTag, CopilotPanel, CopilotSelectionAffordance } from './copilot-panel'
-import { FirstRunExperience } from './first-run-experience'
+import { OnboardingView } from '@/components/onboarding/onboarding-view'
 import {
   buildDashboardHref,
   retargetDashboardRouteToWorkspace,
@@ -60,16 +60,16 @@ export function DashboardShell({
     ? workspaces.find((workspace) => workspace.id === activeWorkspaceId)?.publicRouteKey
     : undefined
   const currentView = routeState.section
-  // First-run onboarding takes over Test chat and nothing else: it is the one agent page it renders
+  // Setting up with Ray takes over Test chat and nothing else: it is the one agent page it renders
   // into. An agent opens on Build, so the bare agent URL is a Build page and belongs to the page itself;
-  // the home redirect names the chat tab for a workspace that still needs onboarding.
+  // the home redirect names the chat tab for a workspace whose setup is not complete.
   const isAgentChatView = currentView === 'agents' && agentSectionFromRoute(routeState) === 'chat'
   // The labeled sidebar is the single nav surface: the active section's sub-nav
-  // nests under its rail row instead of occupying a second column. The first-run
+  // nests under its rail row instead of occupying a second column. The onboarding
   // takeover still shows full-width content.
-  const showFirstRun = isAgentChatView && onboarding.shouldShowFirstRun
+  const showOnboarding = isAgentChatView && onboarding.shouldShowOnboarding
   const area = activeArea(routeState)
-  const hasSubNav = area !== null && !showFirstRun
+  const hasSubNav = area !== null && !showOnboarding
 
   useEffect(() => {
     if (!activeWorkspaceId) return
@@ -206,7 +206,7 @@ export function DashboardShell({
   // sidebar, under its rail row (desktop column and mobile drawer share it).
   // Computing it once keeps stateful containers (e.g. the agent switcher) from
   // mounting twice.
-  const subNav = showFirstRun ? null : area === 'agents' ? (
+  const subNav = showOnboarding ? null : area === 'agents' ? (
     <AgentAreaSubNav accountId={accountId} routeState={routeState} />
   ) : area === 'knowledge' ? (
     <KnowledgeSubNav accountId={accountId} routeState={routeState} />
@@ -252,8 +252,8 @@ export function DashboardShell({
           </header>
           <AccountUsageBanner accountId={accountId} routeState={routeState} />
           <div key={activeWorkspaceId} data-dashboard-surface className="flex min-h-0 flex-1 flex-col">
-          {showFirstRun ? (
-            <FirstRunExperience accountId={accountId} onboarding={onboarding} />
+          {showOnboarding && activeWorkspaceId && activeWorkspacePublicRouteKey ? (
+            <OnboardingView key={activeWorkspaceId} accountId={accountId} workspaceId={activeWorkspaceId} workspaceKey={activeWorkspacePublicRouteKey} />
           ) : hasSubNav ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">{areaContent}</div>
           ) : currentView === 'activity' ? (

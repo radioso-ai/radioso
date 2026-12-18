@@ -266,9 +266,7 @@ export function DocumentList({
         </div>
         <h2 className="mb-1 text-lg font-medium text-foreground">No documents yet</h2>
         <p className="mb-4 max-w-sm text-sm text-muted-foreground">
-          {onboarding.isImportingSampleDocs
-            ? 'Radioso is seeding this empty workspace with starter documents.'
-            : 'Import your own files or add inline documents here. Or resume the guided setup to try starter docs.'}
+          Import your own files or add inline documents here, or resume the guided setup and let Ray read your site.
         </p>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="outline" onClick={onOpenImport}>

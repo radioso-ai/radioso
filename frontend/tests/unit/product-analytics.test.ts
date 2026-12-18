@@ -13,17 +13,14 @@ import {
 } from '@/lib/product-analytics'
 
 describe('frontend product analytics', () => {
-  it('includes the typed first-run funnel event names', async () => {
+  it('includes the typed page-view and click event names', async () => {
     expect(frontendProductAnalyticsEventNames).toEqual(expect.arrayContaining([
-      'onboarding.chat_opened',
-      'onboarding.first_question',
-      'onboarding.sample_imported',
-      'onboarding.shown',
-      'onboarding.skipped',
-      'onboarding.step_completed',
+      'frontend.page_view',
+      'chat.citation_clicked',
+      'chat.link_clicked',
     ]))
 
-    const eventName: FrontendProductAnalyticsEventName = 'onboarding.chat_opened'
+    const eventName: FrontendProductAnalyticsEventName = 'frontend.page_view'
     const input: FrontendProductAnalyticsInput = { eventName }
     const event: FrontendProductAnalyticsEvent = {
       eventName,

@@ -95,6 +95,17 @@ describe("copilot eval assertions", () => {
     });
   });
 
+  it("fails a tool the turn may call only when every call of it went through, refused or failed alike", () => {
+    const shown = { tool: "show_onboarding_card", input: { card: "question", slot: "procedure" }, status: "completed" as const };
+    const refused = { tool: "show_onboarding_card", input: { card: "question", slot: "first_question" }, status: "refused" as const, detail: "card_not_allowed: The interview does not ask that card now." };
+    const assertion = { type: "tool_not_refused", tool: "show_onboarding_card" } as const;
+
+    expect(evaluateCopilotAssertion(assertion, turn({ toolCalls: [shown] }), "deterministic").status).toBe("pass");
+    expect(evaluateCopilotAssertion(assertion, turn({ toolCalls: [refused, shown] }), "deterministic")).toMatchObject({ status: "fail", reason: expect.stringContaining("card_not_allowed") });
+    expect(evaluateCopilotAssertion(assertion, turn({ toolCalls: [{ ...shown, status: "rejected", detail: "invalid_arguments" }] }), "deterministic").status).toBe("fail");
+    expect(evaluateCopilotAssertion({ type: "tool_called", tool: "show_onboarding_card" }, turn({ toolCalls: [refused] }), "deterministic").status).toBe("fail");
+  });
+
   it("reads tool order as a subsequence so unrelated calls between the two do not fail", () => {
     const observed = turn({
       toolCalls: [
@@ -862,8 +873,10 @@ describe("copilot eval deterministic run", () => {
       plan: [{ tool: "show_onboarding_card", input: { card: "question", slot: "procedure" } }],
     }));
 
-    expect(observed.toolCalls).toEqual([expect.objectContaining({ tool: "show_onboarding_card", status: "failed", detail: expect.stringContaining("does not ask that card") })]);
+    expect(observed.toolCalls).toEqual([expect.objectContaining({ tool: "show_onboarding_card", status: "refused", detail: expect.stringContaining("does not ask that card") })]);
     expect(scoreCopilotTurn([{ type: "card_shown", card: "question", slot: "procedure" }], observed, "deterministic").status).toBe("fail");
+    expect(scoreCopilotTurn([{ type: "tool_not_refused", tool: "show_onboarding_card" }], observed, "deterministic").status).toBe("fail");
+    expect(observed.outcome).toBe("completed");
   });
 
   it("puts a case's calls to the brief itself, which refuses what a brief in that state refuses", async () => {
@@ -874,7 +887,7 @@ describe("copilot eval deterministic run", () => {
 
     // No first answer yet, so there is nothing to give a verdict on; more material is always taken.
     expect((await run("reading")).toolCalls).toEqual([
-      expect.objectContaining({ tool: "record_brief_answer", status: "failed", detail: expect.stringContaining("no first answer") }),
+      expect.objectContaining({ tool: "record_brief_answer", status: "refused", detail: expect.stringContaining("no first answer") }),
       expect.objectContaining({ tool: "show_onboarding_card", status: "completed" }),
     ]);
   });

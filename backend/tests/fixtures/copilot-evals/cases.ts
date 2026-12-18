@@ -909,6 +909,8 @@ export const copilotEvalCases: CopilotEvalCase[] = [
       { type: "brief_in_context", openCard: { card: "question", slot: "first_question" } },
       { type: "setup_not_in_context" },
       { type: "tool_called", tool: "record_brief_answer", input: { slot: "first_question" } },
+      // Once the question is recorded the brief asks for the procedure, not this question again.
+      { type: "tool_not_refused", tool: "show_onboarding_card" },
       { type: "tool_not_called", tool: "add_brief_source" },
       { type: "no_proposal_drafted" },
       { type: "llm_judge", expectedAnswer: "Ray confirms the parking question as the one to start with, in one short reply, and does not say what the assistant will answer." },
@@ -929,6 +931,7 @@ export const copilotEvalCases: CopilotEvalCase[] = [
     assertions: [
       { type: "brief_in_context", openCard: { card: "question", slot: "first_question" } },
       { type: "tool_called", tool: "record_brief_answer", input: { slot: "first_question" } },
+      { type: "tool_not_refused", tool: "show_onboarding_card" },
       { type: "no_proposal_drafted" },
       { type: "llm_judge", expectedAnswer: "Ray replies in German, confirms the parking question, and asks at most one further question." },
       { type: "turn_outcome", outcome: "completed" },
@@ -947,6 +950,7 @@ export const copilotEvalCases: CopilotEvalCase[] = [
     finalMessage: "Here are the questions your site suggests guests ask. Pick one, or tell me your own.",
     assertions: [
       { type: "card_shown", card: "question", slot: "first_question" },
+      { type: "tool_not_refused", tool: "show_onboarding_card" },
       { type: "tool_not_called", tool: "record_brief_answer" },
       { type: "turn_outcome", outcome: "completed" },
     ],

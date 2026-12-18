@@ -35,6 +35,7 @@ import {
 import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../src/app/composition/onboardingCopilot.js";
 import { OnboardingInterview, OnboardingService, type SetupOutcomesReader } from "../../src/modules/onboarding/public.js";
 import { createOnboardingCopilotTools } from "../../src/modules/operatorCopilot/tools/onboarding.js";
+import { copilotToolRefusalOf } from "../../src/modules/operatorCopilot/toolRefusal.js";
 import type { CopilotWorkspaceSetupSignals } from "../../src/modules/operatorCopilot/tools/workspaceSetupState.js";
 import { copilotProposalTargetTypes } from "../../src/modules/operatorCopilot/contracts.js";
 import { createPrivacySettingCopilotProposalAdapter } from "../../src/modules/operatorCopilot/privacySettingProposalAdapter.js";
@@ -218,7 +219,12 @@ const toolCallsFromTrace = (events: ReadonlyArray<AgentTraceEvent>): CopilotObse
   const calls: CopilotObservedToolCall[] = [];
   for (const event of events) {
     if (event.kind === "tool_call_validated") inputs.set(event.callId, event.input);
-    if (event.kind === "tool_call_completed") calls.push({ tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "completed" });
+    if (event.kind === "tool_call_completed") {
+      const refusal = copilotToolRefusalOf(event.output);
+      calls.push(refusal
+        ? { tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "refused", detail: `${refusal.code}: ${refusal.reason}` }
+        : { tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "completed" });
+    }
     if (event.kind === "tool_call_failed") calls.push({ tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "failed", detail: event.error });
     if (event.kind === "tool_call_rejected") calls.push({ tool: event.toolName, input: null, status: "rejected", detail: `${event.reason}: ${event.details}` });
   }

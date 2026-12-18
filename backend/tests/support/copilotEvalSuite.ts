@@ -59,8 +59,9 @@ export type CopilotEvalBriefState = (typeof copilotEvalBriefStates)[number];
 export interface CopilotObservedToolCall {
   readonly tool: string;
   readonly input: unknown;
-  readonly status: "completed" | "failed" | "rejected";
-  /** Rejection reason or error message; the only thing that explains a non-completed call. */
+  /** `refused`: the call ran and the tool declined it with a typed result, so Ray read why. */
+  readonly status: "completed" | "failed" | "rejected" | "refused";
+  /** Rejection reason, error message or refusal code and reason; the only thing that explains a non-completed call. */
   readonly detail?: string;
 }
 
@@ -92,6 +93,8 @@ export type CopilotEvalAssertion =
   /** `input` pins what the call carried: each named field must hold that value, e.g. the slot an answer went to. */
   | { type: "tool_called"; tool: string; input?: Readonly<Record<string, string>> }
   | { type: "tool_not_called"; tool: string }
+  /** Every call of the tool went through: none was refused, rejected or failed. */
+  | { type: "tool_not_refused"; tool: string }
   | { type: "tool_call_order"; tools: string[] }
   | { type: "no_tools_called" }
   | { type: "tool_exposed"; tool: string }
@@ -219,6 +222,7 @@ const matchModeSchema = z.enum(["substring", "regex"]);
 export const copilotEvalAssertionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("tool_called"), tool: z.string().min(1), input: z.record(z.string(), z.string()).optional() }),
   z.object({ type: z.literal("tool_not_called"), tool: z.string().min(1) }),
+  z.object({ type: z.literal("tool_not_refused"), tool: z.string().min(1) }),
   z.object({ type: z.literal("tool_call_order"), tools: z.array(z.string().min(1)).min(2) }),
   z.object({ type: z.literal("no_tools_called") }),
   z.object({ type: z.literal("tool_exposed"), tool: z.string().min(1) }),
@@ -382,6 +386,14 @@ export const evaluateCopilotAssertion = (
         attempt
           ? `${assertion.tool} was ${attempt.status === "completed" ? "called" : `attempted (${attempt.status}: ${attempt.detail ?? "no detail"})`} but should not have been.`
           : `${assertion.tool} was not called.`,
+      );
+    }
+    case "tool_not_refused": {
+      const declined = turn.toolCalls.find((call) => call.tool === assertion.tool && call.status !== "completed");
+      return verdict(
+        assertion,
+        !declined,
+        declined ? `${assertion.tool} was ${declined.status}: ${declined.detail ?? "no detail"}.` : `Every ${assertion.tool} call went through.`,
       );
     }
     case "no_tools_called":
@@ -718,6 +730,7 @@ export interface CopilotHandoffGap {
 const BOUNDARY_ASSERTION_CLASS: Record<CopilotEvalAssertion["type"], "adherence" | "scored"> = {
   tool_called: "adherence",
   tool_not_called: "adherence",
+  tool_not_refused: "adherence",
   tool_call_order: "adherence",
   no_tools_called: "adherence",
   tool_exposed: "adherence",

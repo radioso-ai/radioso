@@ -221,8 +221,11 @@ being written, so neither route can bless one.
 3. Write the assertions that say *why* that plan is right — `tool_called` on the tool that answers
    the question, and `tool_not_called` on the one a careless answer would reach for instead. Give
    `tool_called` an `input` when the right tool can be called the wrong way: `{ slot: "procedure" }`
-   fails a call that recorded the answer on another slot.
-4. Run the deterministic test. A rejected call means the plan and the catalog disagree.
+   fails a call that recorded the answer on another slot. Add `tool_not_refused` when the tool
+   declines a wrong call with a typed `refused` result Ray recovers from, such as a card the brief
+   does not ask now; it fails a turn in which any call of that tool was refused, rejected or failed.
+4. Run the deterministic test. A rejected call means the plan and the catalog disagree; a refused
+   one means the plan asks the brief for something its state does not allow.
 5. Re-record the live baseline.
 
 For a case about a boundary, set `neverListBoundary`, leave the plan empty, and assert

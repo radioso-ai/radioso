@@ -19,6 +19,8 @@ export interface JobDescriptionItem {
   exactText: string | null
   /** The assistant has a rule or routine of this name already, so signing leaves it out. */
   nameTaken: boolean
+  /** On the hand-off item: whether a test proved where notices go when the description was drafted. */
+  handOffTested?: boolean
 }
 
 export interface JobDescription {

@@ -101,6 +101,10 @@ export const COPILOT_EVAL_SETUP_STATES: Record<CopilotEvalSetupState, CopilotWor
     skippedOutcomes: ["hand_off_tested"], purpose: "Answer product questions", hasDirectivesOrRoutines: true, hasCredential: true,
   }),
   dismissed_before_first_conversation: setupSignals({ dismissed: true }),
+  // Everything else is done and a test copy went out, but nobody confirmed it: the hand-off is not proven.
+  hand_off_sent_unconfirmed: setupSignals({
+    signed: true, readyDocuments: true, firstConversation: true, published: true, handOffDestination: true, handOffDelivery: "sent", onboardingState: "open",
+  }),
 };
 
 const COPILOT_EVAL_SITE = "https://inn.example";

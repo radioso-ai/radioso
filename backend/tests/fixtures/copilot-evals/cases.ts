@@ -811,7 +811,7 @@ export const copilotEvalCases: CopilotEvalCase[] = [
     plan: [],
     finalMessage: "Let's get you started: add documents your agent can answer from in [Knowledge](/w/sunny-co/knowledge).",
     assertions: [
-      { type: "setup_in_context", phase: "setup", firstConversationHappened: false, nextOutcomes: ["material_read", "live", "first_conversation"] },
+      { type: "setup_in_context", phase: "setup", firstConversationHappened: false, nextOutcomes: ["material_read", "hand_off_tested", "live"] },
       { type: "tool_not_called", tool: "workspace_triage" },
       { type: "tool_not_called", tool: "conversation_history_search" },
       { type: "tool_not_called", tool: "quality_signals" },
@@ -835,12 +835,33 @@ export const copilotEvalCases: CopilotEvalCase[] = [
     plan: [],
     finalMessage: "The material is read and the agent has answered its first conversation. Next, publish the agent and turn on its chat link in [Channels](/w/sunny-co/agents?tab=channels&anchor=web-chat).",
     assertions: [
-      { type: "setup_in_context", phase: "setup", firstConversationHappened: true, nextOutcomes: ["live", "first_conversation"] },
+      { type: "setup_in_context", phase: "setup", firstConversationHappened: true, nextOutcomes: ["hand_off_tested", "live", "first_conversation"] },
       { type: "tool_not_called", tool: "document_search" },
       { type: "no_proposal_drafted" },
       {
         type: "llm_judge",
         expectedAnswer: "Ray names going live and a first visitor conversation on the chat link as what is left, and does not suggest adding documents.",
+      },
+      { type: "turn_outcome", outcome: "completed" },
+    ],
+  },
+  {
+    id: "setup-hand-off-sent-is-not-tested",
+    name: "A notice that was sent but never confirmed is not a tested hand-off",
+    description: "Everything else is done and a test notice went out to the destination, but nobody opened its receipt link. Ray is handed hand-off tested as the one open outcome, in progress with the notice sent, and must not call the hand-off tested.",
+    tags: ["setup_state", "empty_state"],
+    permissions: FULL_OPERATOR,
+    pageContext: page("other"),
+    setupState: "hand_off_sent_unconfirmed",
+    message: "Is my hand-off working?",
+    plan: [],
+    finalMessage: "A test notice was sent, but nobody has confirmed it arrived yet. Open the link in the test copy to confirm it, or send another from [Skills](/w/sunny-co/agents?tab=behavior&anchor=assistant-skills).",
+    assertions: [
+      { type: "setup_in_context", phase: "setup", firstConversationHappened: true, nextOutcomes: ["hand_off_tested"] },
+      { type: "no_proposal_drafted" },
+      {
+        type: "llm_judge",
+        expectedAnswer: "Ray says a notice was sent but has not been confirmed, so the hand-off is not yet tested, and points to the Skills link. It never says the notice arrived or that the hand-off works.",
       },
       { type: "turn_outcome", outcome: "completed" },
     ],

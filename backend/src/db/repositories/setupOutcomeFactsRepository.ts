@@ -1,17 +1,23 @@
 import { sql } from "kysely";
 
 import {
-  HAND_OFF_DELIVERY_KINDS,
+  HAND_OFF_NOTICE_KINDS,
+  type HandOffProofFacts,
   type SetupBriefFacts,
   type SetupMaterialFacts,
   type SetupOutcomeFacts,
   type SetupOutcomeFactsStore,
 } from "../../modules/onboarding/contracts/setupOutcomes.js";
+import { latestNoticeOf } from "../../modules/onboarding/domain/handOffDelivery.js";
 import { OPERATOR_TEST_SOURCE_CHANNELS } from "../../shared/domain/conversationSource.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import type { AgentRepositoryPort } from "./agentRepository.js";
 import { AgentLiveSurfaceRepository } from "./agentLiveSurfaceRepository.js";
 import { visitorConversationsOf } from "./visitorConversations.js";
+
+const RECEIVED_EMAIL_LIMIT = 25;
+const WEBHOOK_DELIVERED_LIMIT = 10;
+const NOTICE_ROW_LIMIT = 10;
 
 /**
  * The rows the five setup outcomes are read from. Each read names the workspace, and the agent where
@@ -35,21 +41,21 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
         agentId: null,
         brief: null,
         material: await this.material(workspaceId, null),
-        latestHandOffDelivery: null,
+        handOff: { receivedEmails: [], webhookDelivered: [], latestNotice: null },
         live: { published: false, hasPublicDoor: false },
         workspaceHasPublishedAgent,
         hasFirstConversation: false,
         hasProductionConversation: await this.hasProductionConversation(workspaceId),
       };
     }
-    const [material, latestHandOffDelivery, live, hasFirstConversation, hasProductionConversation] = await Promise.all([
+    const [material, handOff, live, hasFirstConversation, hasProductionConversation] = await Promise.all([
       this.material(workspaceId, brief?.id ?? null),
-      this.latestHandOffDelivery(workspaceId, agentId),
+      this.handOffProof(workspaceId, agentId),
       this.live.read({ workspaceId, agentId }),
       this.hasVisitorConversation(workspaceId, agentId),
       this.hasProductionConversation(workspaceId),
     ]);
-    return { agentId, brief, material, latestHandOffDelivery, live, workspaceHasPublishedAgent, hasFirstConversation, hasProductionConversation };
+    return { agentId, brief, material, handOff, live, workspaceHasPublishedAgent, hasFirstConversation, hasProductionConversation };
   }
 
   /** The open brief's agent, else the workspace's default agent, else none. */
@@ -103,26 +109,50 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
   }
 
   /**
-   * The latest notice a visitor's conversation with this agent produced; the owner's own test
-   * conversations send none. It reads the notice's mail: a webhook row is not "the mail went out".
+   * Where this agent's hand-offs went and whether they got there, from `notification_deliveries_agent_idx`
+   * with a LIMIT on every read. A visitor's hand-off counts only through a production conversation
+   * (an operator's test conversation sends none); a test notice has no conversation and is read
+   * without the join. Both channels are read: the mail of a notice and its webhook post.
    */
-  private async latestHandOffDelivery(workspaceId: string, agentId: string): Promise<string | null> {
-    const row = await this.db
+  private async handOffProof(workspaceId: string, agentId: string): Promise<HandOffProofFacts> {
+    const [received, webhooks, notices] = await Promise.all([
+      this.db
+        .selectFrom("notification_deliveries as nd")
+        .select("nd.recipient_email")
+        .where("nd.workspace_id", "=", workspaceId)
+        .where("nd.agent_id", "=", agentId)
+        .where("nd.kind", "=", "test")
+        .where("nd.channel", "=", "email")
+        .where("nd.received_at", "is not", null)
+        .orderBy("nd.created_at", "desc")
+        .orderBy("nd.id", "desc")
+        .limit(RECEIVED_EMAIL_LIMIT)
+        .execute(),
+      this.noticeRows(workspaceId, agentId).where("nd.channel", "=", "webhook").where("nd.outcome", "=", "sent").select(["nd.webhook_host", "nd.created_at"]).limit(WEBHOOK_DELIVERED_LIMIT).execute(),
+      this.noticeRows(workspaceId, agentId).select(["nd.request_id", "nd.outcome", "nd.channel"]).limit(NOTICE_ROW_LIMIT).execute(),
+    ]);
+    const latest = latestNoticeOf(notices.map((row) => ({ requestId: row.request_id, outcome: row.outcome, channel: row.channel === "webhook" ? "webhook" as const : "email" as const })));
+    return {
+      receivedEmails: received.flatMap((row) => row.recipient_email === null ? [] : [row.recipient_email.toLowerCase()]),
+      webhookDelivered: webhooks.flatMap((row) => row.webhook_host === null ? [] : [{ host: row.webhook_host, at: new Date(row.created_at) }]),
+      latestNotice: latest === null ? null : { outcome: latest.outcome, channel: latest.channel },
+    };
+  }
+
+  /** The agent's hand-off and test notice rows, newest first: production rows through their production conversation, test rows without one. */
+  private noticeRows(workspaceId: string, agentId: string) {
+    return this.db
       .selectFrom("notification_deliveries as nd")
-      .innerJoin("conversations as c", "c.id", "nd.conversation_id")
-      .select("nd.outcome")
+      .leftJoin("conversations as c", "c.id", "nd.conversation_id")
       .where("nd.workspace_id", "=", workspaceId)
       .where("nd.agent_id", "=", agentId)
-      .where("nd.kind", "in", HAND_OFF_DELIVERY_KINDS)
-      .where("nd.channel", "=", "email")
-      .where("c.workspace_id", "=", workspaceId)
-      .where("c.purpose", "=", "production")
+      .where("nd.kind", "in", HAND_OFF_NOTICE_KINDS)
+      .where((eb) => eb.or([
+        eb("nd.kind", "=", "test"),
+        eb.and([eb("c.workspace_id", "=", workspaceId), eb("c.purpose", "=", "production")]),
+      ]))
       .orderBy("nd.created_at", "desc")
-      .orderBy("nd.id", "desc")
-      .limit(1)
-      .executeTakeFirst();
-    if (!row) return null;
-    return row.outcome;
+      .orderBy("nd.id", "desc");
   }
 
   /** The first-conversation rule's definition of a counted conversation (`visitorConversationsOf`), as a yes or no. */

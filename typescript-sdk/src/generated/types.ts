@@ -6084,7 +6084,7 @@ export interface components {
             /** @description A typed description of what the outcome looks like now; null when the state says it all. */
             detail: {
                 /** @enum {string} */
-                kind: "drafting" | "reading" | "processing_file" | "limited_by_plan" | "crawl_failed" | "nothing_readable" | "no_hand_off" | "destination_only" | "notice_sent" | "mail_not_sent" | "notice_refused" | "no_public_door" | "unconfirmed" | "by_operator" | "by_visitor";
+                kind: "drafting" | "reading" | "processing_file" | "limited_by_plan" | "crawl_failed" | "nothing_readable" | "no_hand_off" | "destination_only" | "notice_sent" | "mail_not_sent" | "notice_refused" | "received" | "webhook_delivered" | "inbox_only" | "no_public_door" | "unconfirmed" | "by_operator" | "by_visitor";
                 /** @description With kind reading: pages read so far. */
                 pagesReady?: number;
                 /** @description With kind reading: pages found so far. */
@@ -6094,6 +6094,11 @@ export interface components {
                  * @description With kind processing_file: the document still being read.
                  */
                 documentId?: string;
+                /**
+                 * @description With kind notice_refused: why the notice was not sent.
+                 * @enum {string}
+                 */
+                reason?: "skipped_unconfirmed" | "skipped_revoked" | "skipped_suppressed" | "skipped_cap" | "failed";
             } | null;
         };
         WorkspaceSetupState: {

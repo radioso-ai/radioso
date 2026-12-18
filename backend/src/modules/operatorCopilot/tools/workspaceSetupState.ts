@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { setupOutcomeDetailKinds, setupOutcomeIds, type OnboardingState, type SetupOutcome } from "../../onboarding/contracts/setupOutcomes.js";
+import { noticeRefusalReasons, setupOutcomeDetailKinds, setupOutcomeIds, type OnboardingState, type SetupOutcome } from "../../onboarding/contracts/setupOutcomes.js";
 import type { CopilotToolDescriptor } from "../contracts.js";
 
 /** The setup facts Ray reads: outcomes the server observed, never a count of what the workspace holds. */
@@ -35,7 +35,7 @@ const outcomeSchema = z.object({
   id: z.enum(setupOutcomeIds),
   state: z.enum(["todo", "in_progress", "done"]),
   detail: z.object({
-    kind: z.enum(setupOutcomeDetailKinds), pagesReady: z.number().int().optional(), pagesKnown: z.number().int().optional(), documentId: z.string().optional(),
+    kind: z.enum(setupOutcomeDetailKinds), pagesReady: z.number().int().optional(), pagesKnown: z.number().int().optional(), documentId: z.string().optional(), reason: z.enum(noticeRefusalReasons).optional(),
   }).strict().nullable(),
 }).strict();
 
@@ -50,7 +50,7 @@ const outputSchema = z.object({
   directivesOrRoutinesExist: z.boolean(), credentialExists: z.boolean(),
 }).strict();
 
-const description = "Read the workspace setup outcomes: job description signed, reading finished, hand-off tested, live, and first conversation, each with a state (todo, in_progress, done) and a typed detail. Each outcome reports something the server observed, not whether someone visited a page; hand-off tested stays in_progress until a receipt confirms it. While setup is open, a dashboard Ray turn already receives this state as trusted context, so it calls this tool only to re-check after the operator says they changed something and asks it to look again. Any other client calls it to learn what still needs configuring.";
+const description = "Read the workspace setup outcomes: job description signed, reading finished, hand-off tested, live, and first conversation, each with a state (todo, in_progress, done) and a typed detail. Each outcome reports something the server observed, not whether someone visited a page; hand-off tested is done only when a test copy to an address in the current destination was received, or the current webhook answered a notice after the destination last changed (detail received or webhook_delivered); a destination alone, a notice sent but not confirmed, or a notice recorded but not sent stays in_progress. While setup is open, a dashboard Ray turn already receives this state as trusted context, so it calls this tool only to re-check after the operator says they changed something and asks it to look again. Any other client calls it to learn what still needs configuring.";
 
 export const createWorkspaceSetupStateCopilotTools = (deps: { workspaceSetupState: CopilotWorkspaceSetupStatePort }): ReadonlyArray<CopilotToolDescriptor> => [{
   name: "workspace_setup_state", shape: "read", verificationCost: () => 0, uiLabel: "Reading workspace setup state", contributingModule: "workspace", dashboardSubject: { type: "workspace_settings" }, requiredPermissions: workspaceSetupStatePermissions,

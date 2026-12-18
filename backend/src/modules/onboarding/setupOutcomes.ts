@@ -1,5 +1,6 @@
 import {
   setupOutcomeIds,
+  type HandOffDestination,
   type HandOffDestinationPort,
   type OnboardingState,
   type SetupOutcome,
@@ -10,7 +11,9 @@ import {
   type SetupOutcomesReader,
   type SetupOutcomesSnapshot,
 } from "./contracts/setupOutcomes.js";
-import { handOffDeliveryOutcomeOf } from "./domain/handOffDelivery.js";
+import { handOffDeliveryOf } from "./domain/handOffDelivery.js";
+
+const NO_DESTINATION: HandOffDestination = { emails: [], webhookHost: null, changedAt: null, via: "none" };
 
 const jobDescriptionSigned = (facts: SetupOutcomeFacts): SetupOutcome => {
   const { brief } = facts;
@@ -36,18 +39,34 @@ const materialRead = ({ material }: SetupOutcomeFacts): SetupOutcome => {
   return { id: "material_read", state: "todo", detail: null };
 };
 
+const outcomeOf = (state: SetupOutcome["state"], detail: SetupOutcomeDetail): SetupOutcome => ({ id: "hand_off_tested", state, detail });
+
+const sameAddress = (left: string, right: string): boolean => left.trim().toLowerCase() === right.trim().toLowerCase();
+
 /**
- * A destination alone is not a test: the outcome stays in progress whatever the delivery says, and
- * only the receipt a later release records can turn it green. The delivery's outcome is reported as
- * it happened, so an operator on the `log` mail driver hears "recorded, not sent" instead of silence.
+ * The first row that matches wins. A destination alone is not a test: only a receipt or a webhook
+ * that answered turns the outcome done, and both are tied to where hand-offs go now, so a changed
+ * destination drops the proof. A notice's outcome is reported as it happened, so an operator on the
+ * `log` mail driver hears "recorded, not sent" instead of silence.
  */
-const handOffTested = (facts: SetupOutcomeFacts, hasDestination: boolean): SetupOutcome => {
-  if (!hasDestination) return { id: "hand_off_tested", state: "todo", detail: { kind: "no_hand_off" } };
-  if (facts.latestHandOffDelivery === null) return { id: "hand_off_tested", state: "in_progress", detail: { kind: "destination_only" } };
-  switch (handOffDeliveryOutcomeOf(facts.latestHandOffDelivery)) {
-    case "sent": return { id: "hand_off_tested", state: "in_progress", detail: { kind: "notice_sent" } };
-    case "not_dispatched": return { id: "hand_off_tested", state: "in_progress", detail: { kind: "mail_not_sent" } };
-    case "refused": return { id: "hand_off_tested", state: "in_progress", detail: { kind: "notice_refused" } };
+const handOffTested = (facts: SetupOutcomeFacts, destination: HandOffDestination, inboxChoice: boolean): SetupOutcome => {
+  const hasDestination = destination.emails.length > 0 || destination.webhookHost !== null;
+  if (!hasDestination && !inboxChoice) return outcomeOf("todo", { kind: "no_hand_off" });
+  const { receivedEmails, webhookDelivered, latestNotice } = facts.handOff;
+  if (receivedEmails.some((received) => destination.emails.some((address) => sameAddress(address, received)))) {
+    return outcomeOf("done", { kind: "received" });
+  }
+  const { webhookHost, changedAt } = destination;
+  if (webhookHost !== null && webhookDelivered.some((delivered) => delivered.host === webhookHost && (changedAt === null || delivered.at > changedAt))) {
+    return outcomeOf("done", { kind: "webhook_delivered" });
+  }
+  if (inboxChoice) return outcomeOf("in_progress", { kind: "inbox_only" });
+  if (latestNotice === null) return outcomeOf("in_progress", { kind: "destination_only" });
+  const notice = handOffDeliveryOf(latestNotice.outcome);
+  switch (notice.outcome) {
+    case "sent": return outcomeOf("in_progress", { kind: "notice_sent" });
+    case "not_dispatched": return outcomeOf("in_progress", { kind: "mail_not_sent" });
+    case "refused": return outcomeOf("in_progress", { kind: "notice_refused", reason: notice.reason });
   }
 };
 
@@ -62,11 +81,14 @@ const firstConversation = ({ hasFirstConversation, brief }: SetupOutcomeFacts): 
   return { id: "first_conversation", state: "done", detail: { kind } };
 };
 
-/** The five outcomes, in flow order, from the facts of one agent. */
-export const deriveSetupOutcomes = (facts: SetupOutcomeFacts, hasHandOffDestination: boolean): SetupOutcome[] =>
+/**
+ * The five outcomes, in flow order, from the facts of one agent. `inboxChoice` is the brief's
+ * "I'll watch the Inbox" answer; nothing reads it yet, so every caller leaves it false.
+ */
+export const deriveSetupOutcomes = (facts: SetupOutcomeFacts, destination: HandOffDestination, options: { readonly inboxChoice?: boolean } = {}): SetupOutcome[] =>
   facts.agentId === null
     ? setupOutcomeIds.map((id) => ({ id, state: "todo" as const, detail: id === "hand_off_tested" ? { kind: "no_hand_off" as const } : null }))
-    : [jobDescriptionSigned(facts), materialRead(facts), handOffTested(facts, hasHandOffDestination), live(facts), firstConversation(facts)];
+    : [jobDescriptionSigned(facts), materialRead(facts), handOffTested(facts, destination, options.inboxChoice ?? false), live(facts), firstConversation(facts)];
 
 /**
  * A workspace is `eligible` when it has no brief, has not dismissed setup, has no published agent
@@ -84,13 +106,13 @@ export class SetupOutcomesService implements SetupOutcomesReader {
 
   async read(input: { readonly workspaceId: string; readonly dismissed: boolean }): Promise<SetupOutcomesSnapshot> {
     const facts = await this.deps.facts.read(input.workspaceId);
-    const hasDestination = facts.agentId === null ? false : await this.deps.handOff.hasDestination({ workspaceId: input.workspaceId, agentId: facts.agentId });
+    const destination = facts.agentId === null ? NO_DESTINATION : await this.deps.handOff.describe({ workspaceId: input.workspaceId, agentId: facts.agentId });
     return {
       agentId: facts.agentId,
       briefId: facts.brief?.id ?? null,
       onboardingState: deriveOnboardingState(facts, input.dismissed),
       hasProductionConversation: facts.hasProductionConversation,
-      outcomes: deriveSetupOutcomes(facts, hasDestination),
+      outcomes: deriveSetupOutcomes(facts, destination),
     };
   }
 }
@@ -140,7 +162,8 @@ export const deriveSetupGuidance = (
     outcome: id,
     detail,
     // An outcome outranks a skip: one the operator skipped and later completed is done.
-    status: state === "done" ? "done" as const : options.skippedOutcomes.includes(id) ? "skipped" as const : state === "in_progress" ? "in_progress" as const : "todo" as const,
+    // The Inbox choice is a choice, not a proof: it is reported as skipped so it never holds setup open.
+    status: state === "done" ? "done" as const : options.skippedOutcomes.includes(id) || detail?.kind === "inbox_only" ? "skipped" as const : state === "in_progress" ? "in_progress" as const : "todo" as const,
   }));
   const completable = outcomes
     .filter((entry) => (entry.status === "todo" || entry.status === "in_progress") && options.actionable.includes(entry.outcome))

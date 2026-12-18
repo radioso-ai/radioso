@@ -21,7 +21,8 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
 - **The setup outcomes take two ports in and give one out**
   (`contracts/setupOutcomes.ts`). `SetupOutcomeFactsStore` answers with the facts
   of one workspace's setup agent (`src/db/repositories/setupOutcomeFactsRepository.ts`);
-  `HandOffDestinationPort` asks whether a hand-off would reach anyone.
+  `HandOffDestinationPort.describe` says where an agent's hand-offs go now (addresses,
+  the webhook's host, when the resolving skill last changed, and which route resolved it).
   `SetupOutcomesReader` is what the workspace summary, the setup-state route, Ray's
   context and the brief read.
 - **The brief has one store.** `BriefStore` (`contracts/briefs.ts`) is the one port
@@ -372,7 +373,9 @@ reads a visitor's words.
   driver recorded the notice), `notice_refused` with its reason, `notice_queued` (a
   routine handed off and dispatch has recorded nothing yet), `routine_running` (a run is
   still open) or `answered` (no hand-off so far). Both repositories return the delivery's
-  stored outcome, and `domain/handOffDelivery.ts` maps it. Ray's line gets the same state
+  stored outcome, read across both channels with `latestNoticeOf` (a notice leaves a row
+  per address and one for its webhook, and counts as sent when any of them went out; a
+  webhook's host stands in for the recipient), and `domain/handOffDelivery.ts` maps it. Ray's line gets the same state
   so far, worded as such, and never a final outcome. For `handoff_sent` the card also
   carries `recipient`, the operator's own notice destination from the delivery row
   (`handOffRecipientOf`); Ray's line never gets it.
@@ -398,9 +401,21 @@ reads a visitor's words.
 - `first_conversation` counts a production conversation on `anonymous` or
   `website_embed` with an assistant message that is not a teammate's takeover
   reply. Test Chat, Ray's probe turns and API channels never count.
-- `hand_off_tested` reaches `in_progress` at most. Its detail reports the latest
-  production notice (`notice_sent`, `mail_not_sent` for the `log` driver's
-  `not_dispatched`, `notice_refused`).
+- `hand_off_tested` follows one rule in `setupOutcomes.ts`, first match wins: no destination
+  and no Inbox choice is `todo` (`no_hand_off`); a received test copy to an address in the
+  current destination is `done` (`received`); a delivered webhook notice (test or real) to the
+  current webhook host, created after the destination's skill last changed, is `done`
+  (`webhook_delivered`); the Inbox choice is `in_progress` (`inbox_only`, which guidance
+  reports as `skipped`); then the latest test or real notice (`notice_sent`, `mail_not_sent`
+  for the `log` driver's `not_dispatched`, `notice_refused` with its `reason`); else
+  `destination_only`. The facts (`SetupOutcomeFacts.handOff`) come from bounded reads on
+  `notification_deliveries_agent_idx`: real notices through their production conversation,
+  test notices (no conversation) without it. `deriveSetupOutcomes` takes the Inbox choice as an
+  optional input; the brief has no slot for it yet, so every caller leaves it off.
+- The job description's hand-off item lists where notices go (addresses and the webhook's
+  host, never its URL) and whether setup calls the hand-off tested, read through
+  `JobDescriptionHandOffReader` when a draft is made. It is display only: it is not in the
+  version token and the signing never reads it.
 - `onboarding.state` is `eligible` (no brief, not dismissed, nothing published,
   nothing counted), `open` (a brief in progress), `done` or `ineligible`. A dismissal
   (`workspace_setup_state.dismissed_at`) holds with a brief in progress, so the operator

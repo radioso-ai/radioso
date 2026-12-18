@@ -5,6 +5,7 @@ import type {
   JobDescriptionAgentFacts,
   JobDescriptionApplyResult,
   JobDescriptionDraft,
+  JobDescriptionHandOffReader,
   JobDescriptionMembers,
   JobDescriptionUnitOfWork,
   OnboardingBundle,
@@ -15,6 +16,8 @@ import { onboardingJobRequests } from "./jobs.js";
 interface JobDescriptionServiceDependencies {
   readonly briefs: Pick<BriefStore, "find" | "listSlots">;
   readonly agents: JobDescriptionAgentFacts;
+  /** Where notices go and whether that is tested, shown on the hand-off item of a draft. */
+  readonly handOff?: JobDescriptionHandOffReader;
   readonly unitOfWork: JobDescriptionUnitOfWork;
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
 }
@@ -33,7 +36,7 @@ export class JobDescriptionService implements OnboardingBundle {
   constructor(private readonly deps: JobDescriptionServiceDependencies) {}
 
   async draft(input: { workspaceId: string; briefId: string }): Promise<JobDescriptionDraft> {
-    const read = await this.require(input);
+    const read = await this.require(input, { forDisplay: true });
     if (read.reading.state !== "ready") return read.reading;
     return { state: "ready", payload: read.reading.payload, versionToken: jobDescriptionToken(read.members) };
   }
@@ -101,13 +104,13 @@ export class JobDescriptionService implements OnboardingBundle {
     };
   }
 
-  private async require(input: { workspaceId: string; briefId: string }): Promise<Read> {
-    const read = await this.read(input);
+  private async require(input: { workspaceId: string; briefId: string }, options: { forDisplay?: boolean } = {}): Promise<Read> {
+    const read = await this.read(input, options);
     if (!read) throw notFound("Onboarding brief not found");
     return read;
   }
 
-  private async read(input: { workspaceId: string; briefId: string }): Promise<Read | null> {
+  private async read(input: { workspaceId: string; briefId: string }, options: { forDisplay?: boolean } = {}): Promise<Read | null> {
     const brief = await this.deps.briefs.find(input);
     if (!brief) return null;
     const [slots, agent] = await Promise.all([
@@ -115,10 +118,11 @@ export class JobDescriptionService implements OnboardingBundle {
       this.deps.agents.read({ workspaceId: brief.workspaceId, agentId: brief.agentId }),
     ]);
     if (!agent) return null;
+    const handOff = options.forDisplay && this.deps.handOff ? await this.deps.handOff.read({ workspaceId: brief.workspaceId, agentId: brief.agentId }) : undefined;
     return {
       brief,
       members: { brief: { id: brief.id, version: brief.version, agentLanguage: brief.agentLanguage }, agent: agent.members },
-      reading: readJobDescription({ brief, slots, agent }),
+      reading: readJobDescription({ brief, slots, agent, ...(handOff ? { handOff } : {}) }),
     };
   }
 }

@@ -51,7 +51,7 @@ function ItemRow({ item, description, unticked, disabled, copy, onToggle }: {
   const tickable = canUntick(item)
   const notes = [
     item.nameTaken ? copy.jdNameTaken : null,
-    item.kind === 'hand_off' ? copy.jdHandOffGuess : item.origin === 'assumed' ? copy.jdAssumed : null,
+    item.kind === 'hand_off' ? (item.handOffTested ? copy.jdHandOffTested : copy.jdHandOffUntested) : item.origin === 'assumed' ? copy.jdAssumed : null,
     item.kind === 'hand_off' && !description.routineDrafted ? copy.jdNoRoutine : null,
   ].filter((note): note is string => note !== null)
   return (

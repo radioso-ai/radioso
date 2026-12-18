@@ -28,6 +28,8 @@ export interface JobDescriptionItem {
   readonly exactText: string | null;
   /** A rule or routine whose name the agent already has: signing leaves it out. */
   readonly nameTaken: boolean;
+  /** On the hand-off item only: whether a test proved where notices go when the description was drafted. */
+  readonly handOffTested?: boolean;
 }
 
 /** The proposal's payload: a snapshot of the brief at `briefVersion`. */
@@ -97,6 +99,18 @@ export interface JobDescriptionAgentState {
   readonly assistantDefaultLocale: string | null;
   readonly published: boolean;
   readonly members: JobDescriptionMembers["agent"];
+}
+
+/** Where the agent's hand-off notices go, and whether a test proved it, as the draft shows them. */
+export interface JobDescriptionHandOff {
+  /** The addresses and the webhook's host, never the webhook's URL. */
+  readonly places: readonly string[];
+  readonly tested: boolean;
+}
+
+/** Read when a job description is drafted; the signing does not need it. */
+export interface JobDescriptionHandOffReader {
+  read(input: { workspaceId: string; agentId: string }): Promise<JobDescriptionHandOff>;
 }
 
 export interface JobDescriptionAgentFacts {

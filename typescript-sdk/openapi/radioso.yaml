@@ -346,6 +346,9 @@ components:
                 - notice_sent
                 - mail_not_sent
                 - notice_refused
+                - received
+                - webhook_delivered
+                - inbox_only
                 - no_public_door
                 - unconfirmed
                 - by_operator
@@ -362,6 +365,15 @@ components:
               type: string
               format: uuid
               description: "With kind processing_file: the document still being read."
+            reason:
+              type: string
+              enum:
+                - skipped_unconfirmed
+                - skipped_revoked
+                - skipped_suppressed
+                - skipped_cap
+                - failed
+              description: "With kind notice_refused: why the notice was not sent."
           required:
             - kind
           description: A typed description of what the outcome looks like now; null when the state says it all.

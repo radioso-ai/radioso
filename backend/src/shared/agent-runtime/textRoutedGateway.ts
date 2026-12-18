@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 
 import type { ModelCallUsageContext } from "../domain/modelCallUsageContext.js";
+import type { AppLogger } from "../observability/logger.js";
 import type { ModelInferencePipeline } from "../infra/llm/modelInferencePipeline.js";
 import { createReusableInputBoundary } from "../infra/llm/inputTokenCaching.js";
 import {
@@ -39,7 +40,11 @@ const FENCED_JSON = /^```(?:json)?\s*\n?([\s\S]*?)\n?```\s*$/;
 export class TextRoutedToolCallingGateway implements ModelToolCallingGateway {
   constructor(
     private readonly client: ModelInferencePipeline,
-    private readonly options: { readonly temperature?: number; readonly maxOutputTokens?: number } = {},
+    private readonly options: {
+      readonly temperature?: number;
+      readonly maxOutputTokens?: number;
+      readonly logger?: Pick<AppLogger, "warn">;
+    } = {},
   ) {}
 
   async request(input: ModelToolCallRequest): Promise<ModelToolCallResponse> {
@@ -63,7 +68,20 @@ export class TextRoutedToolCallingGateway implements ModelToolCallingGateway {
       // mid-run with payloadTooLarge(413).
       maxInputTokens: AGENT_STEP_MAX_INPUT_TOKENS,
     });
-    return parseModelResponse(result.text);
+    const read = readModelResponse(result.text);
+    if (read.brokenEnvelope) {
+      // Never the model's text: only that a reply was withheld, so a blank turn is traceable.
+      this.options.logger?.warn(
+        {
+          event: "agent_runtime.model_reply_withheld",
+          reason: "broken_envelope",
+          stepIndex: input.stepIndex,
+          ...(input.usageContext ? { workspaceId: input.usageContext.workspaceId, requestId: input.usageContext.requestId } : {}),
+        },
+        "Model reply was a broken protocol envelope and was withheld",
+      );
+    }
+    return read.response;
   }
 }
 
@@ -371,25 +389,54 @@ const readThroughUnescapedWrapper = (block: string): ModelToolCallResponse | nul
   return nested ? readThroughNestedReply({ assistantMessage: nested.text, toolCalls: parseToolCalls(nested.tool_calls) }) : null;
 };
 
-export const parseModelResponse = (raw: string): ModelToolCallResponse => {
+/**
+ * A text that opens the protocol's object — `{` alone, or `{` and then its `text` or `tool_calls`
+ * key — and did not read as one: cut off by the output limit, or malformed. It is the model's
+ * attempt at the protocol, not a reply anyone meant to write, and shown as text it reaches the
+ * operator as a stray `{` or half a JSON object. Any other text that starts with a brace is prose
+ * or an example and is left alone.
+ */
+const BROKEN_ENVELOPE_OPENING = /^\{\s*(?:$|"(?:text|tool_calls)"\s*:)/u;
+
+const isBrokenEnvelope = (raw: string): boolean => {
+  const trimmed = raw.trim();
+  const unfenced = trimmed.match(FENCED_JSON)?.[1]?.trim() ?? trimmed.replace(/^```(?:json)?\s*/u, "");
+  return BROKEN_ENVELOPE_OPENING.test(unfenced);
+};
+
+/**
+ * The reply as plain text when the model did not use the protocol. A broken envelope is no reply:
+ * it becomes the blank message the runtime already recovers from, where a caller that shows the
+ * answer to a person asks the model once more, with no tools offered, and otherwise shows nothing.
+ */
+const readAsText = (raw: string): { response: ModelToolCallResponse; brokenEnvelope: boolean } =>
+  isBrokenEnvelope(raw)
+    ? { response: { assistantMessage: "", toolCalls: [] }, brokenEnvelope: true }
+    : { response: { assistantMessage: raw.trim(), toolCalls: [] }, brokenEnvelope: false };
+
+interface ReadModelResponse {
+  readonly response: ModelToolCallResponse;
+  readonly brokenEnvelope: boolean;
+}
+
+const readModelResponse = (raw: string): ReadModelResponse => {
   const block = extractJsonBlock(raw);
-  if (!block) {
-    return { assistantMessage: raw.trim(), toolCalls: [] };
-  }
+  if (!block) return readAsText(raw);
   let parsed: unknown;
   try {
     parsed = JSON.parse(block);
   } catch {
-    return readThroughUnescapedWrapper(block) ?? { assistantMessage: raw.trim(), toolCalls: [] };
+    const throughWrapper = readThroughUnescapedWrapper(block);
+    return throughWrapper ? { response: throughWrapper, brokenEnvelope: false } : readAsText(raw);
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { assistantMessage: raw.trim(), toolCalls: [] };
-  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return readAsText(raw);
   const obj = parsed as { text?: unknown; tool_calls?: unknown };
   const text = typeof obj.text === "string" ? obj.text : "";
   const toolCalls = parseToolCalls(obj.tool_calls);
-  return readThroughNestedReply({ assistantMessage: text, toolCalls });
+  return { response: readThroughNestedReply({ assistantMessage: text, toolCalls }), brokenEnvelope: false };
 };
+
+export const parseModelResponse = (raw: string): ModelToolCallResponse => readModelResponse(raw).response;
 
 export const extractJsonBlock = (raw: string): string | null => {
   const trimmed = raw.trim();

@@ -15,9 +15,19 @@ export type {
 export { MAX_COPILOT_EVAL_SUITE_CASES } from "./contracts/evalCases.js";
 export * from "./context/contributor.js";
 export { WorkspaceSetupContext } from "./context/workspaceSetup.js";
-export { createCopilotProactiveMessageHandler } from "./proactiveMessages.js";
+export { OnboardingContext } from "./context/onboarding.js";
+export { createCopilotProactiveMessageHandler, createCopilotProactiveMessages } from "./proactiveMessages.js";
+export {
+  copilotBriefAnswerSlots,
+  copilotOnboardingCards,
+  type CopilotOnboardingContextPort,
+  type CopilotOnboardingPort,
+  type CopilotOnboardingThread,
+  type CopilotTurnMode,
+  type CopilotTurnModePort,
+} from "./contracts/onboardingAuthoring.js";
 export type { CopilotPostState, CopilotPostedMessage, CopilotStoredCard, CopilotThreadHead, CopilotThreadStore } from "./threadStore.js";
-export { createCopilotCardRegistry, type CopilotCardType } from "./messageCards.js";
+export { createCopilotCardRegistry, type CopilotCardRegistry, type CopilotCardType } from "./messageCards.js";
 export { CopilotEmptyStateService, copilotOpenEndedIntents } from "./services/emptyStateService.js";
 export * from "./neverList.js";
 export * from "./operatorMcpDisposition.js";

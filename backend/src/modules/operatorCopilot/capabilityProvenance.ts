@@ -20,7 +20,8 @@ type ProductionDescriptorName =
   | "proposal_detail"
   | "prepare_document_import" | "prepare_document_removal" | "prepare_document_reprocess"
   | "test_chat_sessions" | "test_chat_transcript" | "test_chat_turn_trace" | "send_test_chat_message"
-  | "email_channel_configuration" | "email_channel_events" | "email_conversation_facts" | "held_replies";
+  | "email_channel_configuration" | "email_channel_events" | "email_conversation_facts" | "held_replies"
+  | "add_brief_source" | "record_brief_answer" | "show_onboarding_card";
 
 const rayOnly = (reason: string) => ({ rayOnly: { reason } }) as const;
 
@@ -30,6 +31,9 @@ const rayOnly = (reason: string) => ({ rayOnly: { reason } }) as const;
  * governance rejects any descriptor omitted from it.
  */
 export const copilotCapabilityProvenance: Readonly<Record<ProductionDescriptorName, CopilotCapabilityProvenance>> = {
+  add_brief_source: { backingOperationIds: ["addOnboardingSource"] },
+  record_brief_answer: { backingOperationIds: ["recordOnboardingAnswer"] },
+  show_onboarding_card: rayOnly("Ray asks the brief's interview plan for a card the onboarding thread may show next and creates the card row the reply carries; the plan, not Ray, decides which cards exist."),
   agent_configuration: { backingOperationIds: ["listAgents", "getAgent", "listAgentDirectives"], applicationPrimitiveIds: ["agents.configuration.read"] },
   agent_skills: { backingOperationIds: ["listAgentSkills", "listAgentSkillCapabilities"], applicationPrimitiveIds: ["agents.configuration.read"] },
   operator_notice_destinations: { backingOperationIds: ["listOperatorNoticeDestinations"] },

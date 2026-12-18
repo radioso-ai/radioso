@@ -162,6 +162,11 @@ const retrievalSettingsOnlyPatchesTheDefaultSkill = permanent(
  * copilot-field-parity.test.ts.
  */
 export const fieldExclusions: Record<string, Record<string, FieldParityExclusion>> = {
+  add_brief_source: {
+    documentIds: permanent(
+      "Files reach a brief through the sources card, where the operator uploads them in the onboarding thread. Ray adds a site, pasted text or the operator's choice to describe the business, and never names documents onto a brief.",
+    ),
+  },
   reprocess_document: {
     refreshDocumentEnrichment: permanent(
       "A fresh metadata extraction is an operator's explicit request for one document, from its Properties panel. Ray's reprocess applies the stored extraction reply to unchanged content, so nothing Ray runs can re-bill a model call the document already paid for.",

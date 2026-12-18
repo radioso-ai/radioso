@@ -581,6 +581,10 @@ interface TestRepositories {
   workspaceRepository: InMemoryWorkspaceRepository;
 }
 
+const unreachableOnboarding = async (): Promise<never> => {
+  throw new Error("The test app runs no onboarding thread");
+};
+
 const appDependencyMap = new WeakMap<object, AppDependencies>();
 const appRepositoryMap = new WeakMap<object, TestRepositories>();
 const appRevisionFixtures = new WeakMap<object, PublishedTestAgentRevisionReader>();
@@ -2957,6 +2961,9 @@ export const createTestDependencies = (overrides: {
     discard: async () => { throw notFound("Held reply not found"); },
   };
   const copilotToolCatalog = createCopilotToolCatalog({
+    // No turn here runs in the onboarding mode, so no model is handed the onboarding tools.
+    onboarding: { addSource: unreachableOnboarding, recordAnswer: unreachableOnboarding, cardFor: unreachableOnboarding },
+    onboardingCards: copilotRepository,
     emailChannel: null,
     deliveryFailures: deliveryFailureRecords,
     heldReplies,
@@ -3144,7 +3151,7 @@ export const createTestDependencies = (overrides: {
   // `copilotToolCatalog` and `operatorCopilotService` are mutually dependent (its reviewed-proposal
   // tools call back into this service; the service runs the tools), so the closures above reference
   // this `const` ahead of its declaration, mirroring production wiring in `app/server/dependencies.ts`.
-  const copilotContext = createCopilotContext({ workspaceSetupState: workspaceSummaryService, capabilityRunner: copilotCapabilityRunner, usageLimitPolicy, prompt: copilotPrompt, workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver, logger });
+  const copilotContext = createCopilotContext({ workspaceSetupState: workspaceSummaryService, onboarding: { context: async () => null }, capabilityRunner: copilotCapabilityRunner, usageLimitPolicy, prompt: copilotPrompt, workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver, logger });
   const operatorCopilotService: OperatorCopilotService = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
     contextContributors: copilotContext.contributors,
     repository: copilotRepository,

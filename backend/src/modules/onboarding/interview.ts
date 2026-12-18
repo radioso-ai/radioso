@@ -14,7 +14,6 @@ import {
   cardAnswerKind,
   cardAnswerSchemas,
   cardRefSchemas,
-  isAllowedCard,
   planInterview,
   type InterviewCard,
   type InterviewCardAnswer,
@@ -158,11 +157,12 @@ export class OnboardingInterview {
     return { slot: answer.slot, status: recorded.status, origin: recorded.origin, nextCards: this.plan(facts).allowedCards };
   }
 
-  /** The card row `show_onboarding_card` creates, once the plan allows it. */
-  async cardFor(scope: OnboardingThreadScope, card: ShowableCard): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> }> {
+  /** The card row `show_onboarding_card` creates, once the plan allows it; any other card is refused. */
+  async cardFor(scope: OnboardingThreadScope, request: { readonly card: string; readonly slot?: string }): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> }> {
     const brief = await this.requireThreadBrief(scope);
-    if (!isAllowedCard(this.plan(await readBriefFacts(this.deps, brief)), card)) throw cardNotAllowed();
-    return { cardType: card.card, cardRef: { briefId: brief.id, slot: card.slot } };
+    const allowed = this.plan(await readBriefFacts(this.deps, brief)).allowedCards.find((card) => card.card === request.card && card.slot === request.slot);
+    if (!allowed) throw cardNotAllowed();
+    return { cardType: allowed.card, cardRef: { briefId: brief.id, slot: allowed.slot } };
   }
 
   /** What a card shows, from the brief as it stands; null when its brief or its question is gone. */

@@ -32,6 +32,7 @@ import {
 } from "../../modules/operatorCopilot/tools/index.js";
 import type { DocumentInventoryPort } from "../../modules/documents/contracts/index.js";
 import type { CopilotWebsiteAnalysisProbePort } from "../../modules/operatorCopilot/contracts/agentAuthoring.js";
+import type { OnboardingCopilotToolDependencies } from "../../modules/operatorCopilot/tools/onboarding.js";
 import type { CopilotDeliveryFailuresPort, CopilotHeldRepliesPort } from "../../modules/operatorCopilot/tools/escalationSources.js";
 import type { RoutineStructuralPreparationDependencies } from "../../modules/operatorCopilot/tools/routineStructuralPreparation.js";
 import type { ReviewedProposalExecutionPort } from "../../modules/operatorCopilot/tools/reviewedProposalExecution.js";
@@ -197,6 +198,9 @@ export const createCopilotToolCatalog = (deps: {
   /** Replies held for review, for `held_replies` and the approvals of `needs_attention` and `workspace_triage`. */
   readonly heldReplies: CopilotHeldRepliesPort;
   readonly productDocs: CopilotProductDocsPort;
+  /** The brief's side of Ray's onboarding tools, and where a card they show is created. */
+  readonly onboarding: OnboardingCopilotToolDependencies["onboarding"];
+  readonly onboardingCards: OnboardingCopilotToolDependencies["onboardingCards"];
   readonly proposalRepository: Pick<CopilotRepositoryPort, "createProposal">;
   readonly proposalRecovery: CopilotMcpProposalRecoveryPort;
   readonly proposalAdapters: CopilotProposalAdapterRegistry;

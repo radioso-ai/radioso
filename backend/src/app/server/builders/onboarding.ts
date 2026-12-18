@@ -1,6 +1,8 @@
+import { CopilotThreadRepository } from "../../../db/repositories/copilotThreadRepository.js";
 import { buildContactDeliveryResolver } from "../../composition/contactDelivery.js";
 import { buildOnboardingComposition, type OnboardingCompositionInput } from "../../composition/onboarding.js";
 import { buildJobDescriptionService, type JobDescriptionCompositionInput } from "../../composition/onboardingBundleApply.js";
+import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../composition/onboardingCopilot.js";
 import { buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
 import type { CrawlerPort } from "../../../modules/agentWizard/public.js";
 import { assertPublicWebsiteUrl, createRadiosoSiteUrlDiscovery } from "../../../modules/websiteCrawler/public.js";
@@ -15,7 +17,8 @@ import type { buildInfrastructure, buildRepositories } from "./infra.js";
  * The onboarding brief's service and the jobs that read its material: the site's key pages
  * through the wizard's reader, the crawl through the crawl service, the draft's answer through
  * Test Chat, and the model calls on the rewrite tier. Beside them, the job description the
- * operator signs, applied through the starter pack and the agent's own writers.
+ * operator signs, applied through the starter pack and the agent's own writers, and Ray's side of
+ * the brief: the thread it runs in, its mode, context, tools' port and cards.
  */
 export const buildOnboardingServices = (input: {
   infrastructure: ReturnType<typeof buildInfrastructure>;
@@ -44,7 +47,8 @@ export const buildOnboardingServices = (input: {
     telemetry: infrastructure.telemetryService,
     logger: input.logger,
   });
-  const composition = buildOnboardingComposition({
+  const threadMessages = createOnboardingThreadMessages(repositories.copilotRepository);
+  const onboarding = buildOnboardingComposition({
     db: infrastructure.database.kysely,
     queue: input.queue,
     workspaces: repositories.workspaceRepository,
@@ -66,6 +70,13 @@ export const buildOnboardingServices = (input: {
     metrics: infrastructure.metricsRegistry,
     telemetry: infrastructure.telemetryService,
     logger: input.logger,
+    messages: threadMessages.messages,
   });
-  return { ...composition, jobDescription };
+  const copilot = buildOnboardingCopilot({
+    interview: onboarding.interview,
+    threads: new CopilotThreadRepository(infrastructure.database.kysely),
+    queue: input.queue,
+    messages: threadMessages,
+  });
+  return { service: onboarding.service, jobHandlers: onboarding.jobHandlers, copilot, jobDescription };
 };

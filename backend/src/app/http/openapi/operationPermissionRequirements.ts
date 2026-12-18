@@ -55,4 +55,6 @@ export const operationPermissionRequirements: Readonly<Record<string, readonly A
   getCurrentHeldReply: ["workspace.conversation.takeover"],
   setHistoryConversationAttribute: ["workspace.conversation.takeover"],
   resetHistoryConversationAttribute: ["workspace.conversation.takeover"],
+  addOnboardingSource: ["workspace.agents.manage", "workspace.documents.manage"],
+  recordOnboardingAnswer: ["workspace.agents.manage"],
 };

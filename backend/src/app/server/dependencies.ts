@@ -972,7 +972,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
   // the same catalog, prompt, and runner the dashboard uses. A suite that assembled its own would
   // measure a copilot nobody talks to.
   const copilotToolCatalog = createCopilotToolCatalog({
-    appBaseUrl: env.APP_BASE_URL,
+    appBaseUrl: env.APP_BASE_URL, ...onboarding.copilot.tools,
     toolContributions: copilotContributions.toolContributions,
     proposalContributions: copilotContributions.proposals.contributions,
     proposalTargetTypes: copilotContributions.proposals.targetTypes,
@@ -1082,7 +1082,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     documents: documentReviewedOperations,
     logger,
   });
-  const copilotContext = createCopilotContext({ workspaceSetupState: workspace.workspaceSummaryService, capabilityRunner: copilotCapabilityRunner, usageLimitPolicy: infrastructure.usageLimitPolicy, prompt: copilotPrompt, workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver, logger });
+  const copilotContext = createCopilotContext({ workspaceSetupState: workspace.workspaceSummaryService, onboarding: onboarding.copilot.context, capabilityRunner: copilotCapabilityRunner, usageLimitPolicy: infrastructure.usageLimitPolicy, prompt: copilotPrompt, workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver, logger });
   const { service: operatorCopilotService, proactiveMessageHandler: copilotProactiveMessageHandler } = buildOperatorCopilot({
     db: infrastructure.database.kysely,
     accountAccessService: access.accountAccessService,
@@ -1095,7 +1095,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     proposalAdapters: copilotProposalAdapters,
     contributedProposals: copilotContributions.proposals,
     prompt: copilotPrompt,
-    tools: copilotToolCatalog,
+    tools: copilotToolCatalog, cards: onboarding.copilot.cards, modes: onboarding.copilot.modes,
     probeBudgetPerTurn: env.COPILOT_PROBE_BUDGET_PER_TURN,
     appBaseUrl: env.APP_BASE_URL,
     metricsRegistry: infrastructure.metricsRegistry,

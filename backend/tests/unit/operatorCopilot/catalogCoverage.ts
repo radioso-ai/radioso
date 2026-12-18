@@ -780,13 +780,13 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
   applyCopilotProposal: copilotUiOnly,
   dismissCopilotProposal: copilotUiOnly,
   approveCopilotProposal: permanent("Permanent exclusion: approving a signed-in-tier reviewed operation is human-only proof of consent; no Ray or MCP tool may record it."),
-  // Session-only routes bound to the teammate who started the brief: no operator credential
-  // reaches them, so no copilot tool maps to them.
+  // The onboarding page's own routes. Adding a source and recording an answer are Ray's too, in the
+  // onboarding thread; starting, reading and syncing the brief are what the page does around it.
+  addOnboardingSource: "add_brief_source",
+  recordOnboardingAnswer: "record_brief_answer",
   ...coverage([
     "startOnboardingBrief",
     "getOnboardingBrief",
-    "addOnboardingSource",
-    "recordOnboardingAnswer",
     "syncOnboardingBrief",
-  ], permanent("Permanent exclusion: session-only routes bound to the teammate who started the brief; no operator credential reaches them.")),
+  ], permanent("Permanent exclusion: these routes drive the onboarding thread; Ray reaches the same service through its onboarding tools.")),
 };

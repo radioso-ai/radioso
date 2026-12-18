@@ -518,6 +518,9 @@ callerKind: "human" as const,
     contextVariableUsers: { listContextVariableUsers: unusedPort("contextVariableUsers.listContextVariableUsers") },
     conversationAttributeEdits: { set: unusedPort("conversationAttributeEdits.set"), reset: unusedPort("conversationAttributeEdits.reset") },
     productDocs: new ProductDocsService(),
+    // A case that runs in the onboarding mode swaps these for its brief's fixture port.
+    onboarding: { addSource: unusedPort("onboarding.addSource"), recordAnswer: unusedPort("onboarding.recordAnswer"), cardFor: unusedPort("onboarding.cardFor") },
+    onboardingCards: { createCard: unusedPort("onboardingCards.createCard") },
     emailChannel: null,
     workspaceSettings: {
       getRetrievalDefaults: async () => defaultRetrievalSettings(COPILOT_EVAL_WORKSPACE_ID),

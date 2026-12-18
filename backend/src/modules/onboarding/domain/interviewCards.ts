@@ -61,9 +61,6 @@ export const planInterview = (facts: InterviewFacts): InterviewPlan => {
   return { openCard, allowedCards };
 };
 
-export const isAllowedCard = (plan: InterviewPlan, card: ShowableCard): boolean =>
-  plan.allowedCards.some((allowed) => allowed.card === card.card && allowed.slot === card.slot);
-
 const uuid = z.string().uuid();
 
 /** What a card's row holds: the brief, and the slot or question it is about. */

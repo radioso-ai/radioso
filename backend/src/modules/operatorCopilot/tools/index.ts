@@ -79,6 +79,8 @@ import { createEmailChannelCopilotTools } from "./emailChannel.js";
 import type { EmailChannelCopilotToolDependencies } from "./emailChannel.js";
 import { createWorkspaceSetupStateCopilotTools } from "./workspaceSetupState.js";
 import type { CopilotWorkspaceSetupStatePort } from "./workspaceSetupState.js";
+import { createOnboardingCopilotTools, withOnboardingModes } from "./onboarding.js";
+import type { OnboardingCopilotToolDependencies } from "./onboarding.js";
 
 export type CopilotAgentPort = CopilotAgentConfigurationPort & CopilotAgentSkillsAgentPort & CopilotContextVariablesAgentPort;
 
@@ -125,6 +127,7 @@ type CopilotToolCatalogDependencies = AgentConfigurationCopilotToolDependencies
   & RetrievalAuthoringCopilotToolDependencies
   & DocumentReviewedOperationToolDependencies
   & EmailChannelCopilotToolDependencies
+  & OnboardingCopilotToolDependencies
   & { readonly workspaceSetupState: CopilotWorkspaceSetupStatePort }
   & { readonly reviewedProposalExecution: ReviewedProposalExecutionPort; readonly reviewedProposalOutcome: ReviewedProposalOutcomePort; readonly cancelReviewedProposal: CancelReviewedProposalPort; readonly proposalDetail: CopilotProposalDetailReadPort }
   /** The deployment's assembled target types; the first-party list when omitted. */
@@ -136,7 +139,7 @@ export const createCopilotToolDescriptors = (
 ): ReadonlyArray<CopilotToolDescriptor> => {
   // Each owner's strict review schema reads back exactly what it wrote, so recovery never shows it the stored presentation.
   const deps = { ...catalogDeps, proposalRecovery: withoutStoredPresentation(catalogDeps.proposalRecovery) };
-  return attachOperatorMcpDispositions(attachCopilotCapabilityProvenance([
+  return attachOperatorMcpDispositions(attachCopilotCapabilityProvenance(withOnboardingModes([
   ...createAgentConfigurationCopilotTools(deps),
   ...createRoutineDefinitionCopilotTools({ ...deps, agentLookup: deps.agentService }),
   ...createChatCopilotTools(deps),
@@ -191,7 +194,8 @@ export const createCopilotToolDescriptors = (
   createReviewedProposalExecutionTool(deps.reviewedProposalExecution),
   createReviewedProposalOutcomeTool(deps.reviewedProposalOutcome),
   createCancelReviewedProposalTool(deps.cancelReviewedProposal),
-]));
+  ...createOnboardingCopilotTools(deps),
+])));
 };
 
 export type { CopilotAgentSkillsPort, CopilotOperatorNoticeDestinationsPort, CopilotSkillCapabilityTargetsPort } from "./agentSkills.js";

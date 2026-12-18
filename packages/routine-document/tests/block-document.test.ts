@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@radioso/routine-definition', async () => import('../../routine-definition/src/index.js'))
 
-import { routineDefinitionDraftInputSchema, type RoutineDefinitionDraftAuthoringInput, type RoutineDefinitionDraftEditingAuthoringInput } from '@radioso/routine-definition'
+import { routineDefinitionDraftInputSchema, slotFilledGuardSlots, type RoutineDefinitionDraftAuthoringInput, type RoutineDefinitionDraftEditingAuthoringInput } from '@radioso/routine-definition'
 import {
   draftFromBlockDoc,
   routineToBlockDoc,
@@ -293,6 +293,42 @@ describe('routine block document', () => {
 
     expect(projected.doc.steps[0]?.branches[0]?.guard).toMatchObject({ slotKeys: ['account_id', 'contact'] })
     expect(restored.transitions[0]?.guardText).toBe('{{slot.account_id}} {{slot.contact}}')
+  })
+
+  describe('a slot-filled rule that names no field', () => {
+    const none = { outcomeStatus: null, counterLimit: null, fieldRef: null, fieldOp: null, fieldValue: null, fieldValues: null, fieldUnit: null }
+    const stay = (guardText: string | null, slots: Array<{ key: string, required: boolean }>) => draft({
+      slots: slots.map(({ key, required }, ordinal) => ({ stableSlotId: key, key, type: 'text', required, description: key, ordinal })),
+      steps: [{ stableStepId: 'collect', kind: 'chat', instruction: 'Ask for {{slot.arrival}}, {{slot.guest_email}} and {{slot.notes}}.', toolRef: null, actionType: null, ordinal: 0, metadata: {} }],
+      transitions: [
+        { fromStep: 'collect', toRef: 'human', guardKind: 'slot_filled', guardText, ...none, ordinal: 0 },
+        { fromStep: 'collect', toRef: 'finished', guardKind: 'default', guardText: null, ...none, ordinal: 1 },
+      ],
+    })
+    const requiredStay = (guardText: string | null) => stay(guardText, [{ key: 'arrival', required: true }, { key: 'guest_email', required: true }, { key: 'notes', required: false }])
+
+    it.each([null, ''])('shows the required fields its step collects (guard text %j)', (guardText) => {
+      const projected = routineToBlockDoc(requiredStay(guardText))
+      expect(projected).toMatchObject({ ok: true })
+      if (!projected.ok) return
+      expect(projected.doc.steps[0]?.branches[0]?.guard).toMatchObject({ kind: 'slot_filled', slotKeys: ['arrival', 'guest_email'] })
+    })
+
+    it('saves those fields by name, waiting for the same fields', () => {
+      const input = requiredStay(null)
+      const { restored } = roundTrip(input)
+      const [implicit] = input.transitions
+      const [explicit] = restored.transitions
+      expect(explicit?.guardText).toBe('{{slot.arrival}} {{slot.guest_email}}')
+      expect(slotFilledGuardSlots(restored, explicit)).toEqual(slotFilledGuardSlots(routineDefinitionDraftInputSchema.parse(input), implicit))
+    })
+
+    it('shows no field when its step collects no required field', () => {
+      const projected = routineToBlockDoc(stay(null, [{ key: 'arrival', required: false }, { key: 'guest_email', required: false }, { key: 'notes', required: false }]))
+      expect(projected).toMatchObject({ ok: true })
+      if (!projected.ok) return
+      expect(projected.doc.steps[0]?.branches[0]?.guard).toMatchObject({ kind: 'slot_filled', slotKeys: [] })
+    })
   })
 
   it('embeds a shared ending on every referencing branch and retains an unreferenced ending', () => {

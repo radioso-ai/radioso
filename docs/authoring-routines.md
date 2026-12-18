@@ -744,7 +744,8 @@ A skill step can also branch on an outcome status, such as `succeeded` or
 `failed`. The outcome row belongs under the skill that produces that status.
 For a collection checkpoint, add a slot-filled rule that waits for the selected
 `@` values before taking its target. A rule with no values picked waits for every
-required value its step asks for. On a step that asks for no required value it
+required value its step asks for, and the editor shows those values as picked.
+On a step that asks for no required value it
 would wait forever, so it gets a validation note and the routine doesn't publish
 until you pick the values.
 

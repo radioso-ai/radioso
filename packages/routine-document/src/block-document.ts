@@ -2,6 +2,8 @@ import {
   CONTEXT_REFERENCE_PATTERN,
   routineDefinitionDraftEditingInputSchema,
   routineGuardProvenance,
+  slotFilledGuardSlots,
+  slotFilledGuardText,
   type RoutineDefinitionDraftEditingAuthoringInput,
   type RoutineDefinitionDraftEditingInput,
   type RoutineGuardProvenance,
@@ -140,15 +142,6 @@ const diagnostic = (code: RoutineBlockStructuralDiagnosticCode, message: string)
   diagnostics: [{ code, message }],
 })
 
-const slotKeysFromGuardText = (guardText: string | null): string[] => {
-  const slotKeys = new Set<string>()
-  for (const match of (guardText ?? '').matchAll(SLOT_REFERENCE)) slotKeys.add(match[1])
-  return [...slotKeys]
-}
-
-const canonicalSlotFilledGuardText = (slotKeys: string[]): string =>
-  slotKeys.map((slotKey) => `{{slot.${slotKey}}}`).join(' ')
-
 export function routineToBlockDoc(input: RoutineDefinitionDraftEditingAuthoringInput): RoutineToBlockDocResult {
   const parsed = routineDefinitionDraftEditingInputSchema.safeParse(input)
   if (!parsed.success) {
@@ -211,7 +204,8 @@ export function routineToBlockDoc(input: RoutineDefinitionDraftEditingAuthoringI
           ? { kind: 'step', stableStepId: transition.toRef }
           : { kind: 'unresolved', toRef: transition.toRef }
       const guard: RoutineBlockGuard = guardKind === 'slot_filled'
-        ? { ...guardFields, kind: guardKind, provenance: routineGuardProvenance(guardKind), slotKeys: slotKeysFromGuardText(guardFields.guardText) }
+        // A rule that names no field waits for its step's required fields, so it shows them.
+        ? { ...guardFields, kind: guardKind, provenance: routineGuardProvenance(guardKind), slotKeys: slotFilledGuardSlots(draft, transition) }
         : { ...guardFields, kind: guardKind, provenance: routineGuardProvenance(guardKind) }
       return {
         guard,
@@ -293,7 +287,7 @@ export function draftFromBlockDoc(doc: RoutineBlockDoc): RoutineDefinitionDraftA
           toRef: branchToRef(branch.target),
           guardKind: kind,
           ...guard,
-          guardText: canonicalSlotFilledGuardText(slotKeys),
+          guardText: slotFilledGuardText(slotKeys),
           ordinal: transitionOrdinal++,
         }
       }

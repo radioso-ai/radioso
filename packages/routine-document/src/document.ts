@@ -1,3 +1,4 @@
+import { slotFilledGuardSlots } from '@radioso/routine-definition'
 import {
   OUTCOME_GUARD_REF,
   SLOT_FILLED_GUARD_REF,
@@ -188,17 +189,8 @@ function stepMetadataIsRepresentable(step: RoutineDraftSourceStep): boolean {
   return true
 }
 
-// The distinct `{{slot.<key>}}` references in a transition's guardText, in first-seen order.
-// Mirrors the backend's collectSlotKeys so a slot_filled guard round-trips the same slot set
-// the compiler reads.
-function collectGuardSlotKeys(guardText: string | null | undefined): string[] {
-  const keys = new Set<string>()
-  for (const match of (guardText ?? '').matchAll(SLOT_REFERENCE)) {
-    const key = match[1]
-    if (key) keys.add(key)
-  }
-  return [...keys]
-}
+// What a routine's slot-filled guards read to know the fields they wait for.
+type SlotFilledGuardSource = Parameters<typeof slotFilledGuardSlots>[0]
 
 // Readable "when <a> and <b> are provided" label for a slot-filled guard chip.
 export function formatSlotFilledLabel(keys: string[], nameByRef: Map<string, string>): string {
@@ -278,7 +270,7 @@ function fieldGuardIsRepresentable(edge: RoutineDraftSourceTransition): boolean 
 // The guard prefix of a branch paragraph: a condition chip (decided-in-code), or the
 // AI-decided prose. A counter-bounded loop has no prose prefix — the bound rides on the
 // trailing step chip — so it returns nothing here.
-function branchGuardSegments(edge: RoutineDraftSourceTransition, nameByRef: Map<string, string>): ProseSegment[] {
+function branchGuardSegments(edge: RoutineDraftSourceTransition, nameByRef: Map<string, string>, slotSource: SlotFilledGuardSource): ProseSegment[] {
   if (edge.guardKind === 'field' && edge.fieldRef && edge.fieldOp) {
     const name = nameByRef.get(edge.fieldRef) ?? edge.fieldRef
     return [{
@@ -314,7 +306,7 @@ function branchGuardSegments(edge: RoutineDraftSourceTransition, nameByRef: Map<
   if (edge.guardKind === 'slot_filled') {
     // A slot-filled guard renders as a slot-filled-mode condition chip: the sentinel refId marks
     // it as a slot-presence gate and the slot set rides in `values` (the compiler's slot keys).
-    const keys = collectGuardSlotKeys(edge.guardText)
+    const keys = slotFilledGuardSlots(slotSource, edge)
     return [{ kind: 'chip', chipKind: 'condition', refId: SLOT_FILLED_GUARD_REF, label: formatSlotFilledLabel(keys, nameByRef), values: keys }]
   }
   return []
@@ -322,8 +314,8 @@ function branchGuardSegments(edge: RoutineDraftSourceTransition, nameByRef: Map<
 
 // A branch paragraph = the guard prefix followed by the target chip (handoff/end terminal
 // or a `step` jump chip).
-function branchParagraph(edge: RoutineDraftSourceTransition, nameByRef: Map<string, string>, trailing: ProseSegment): ProseParagraph {
-  return { segments: [...branchGuardSegments(edge, nameByRef), trailing] }
+function branchParagraph(edge: RoutineDraftSourceTransition, nameByRef: Map<string, string>, slotSource: SlotFilledGuardSource, trailing: ProseSegment): ProseParagraph {
+  return { segments: [...branchGuardSegments(edge, nameByRef, slotSource), trailing] }
 }
 
 // Projects a routine into the chip document (variables + paragraphs with inline chips) used
@@ -331,7 +323,7 @@ function branchParagraph(edge: RoutineDraftSourceTransition, nameByRef: Map<stri
 // backend/src/modules/routines/portableDocument.ts. One direction only: nothing parses this
 // text back into a routine. Chat/tool/action steps and field/llm/counter/outcome/slot_filled
 // guards project cleanly; it returns null for shapes the chip format can't show — an outcome
-// guard with no status, a slot_filled guard that names no slots, an action step with no action
+// guard with no status, a slot_filled guard that waits for no slot, an action step with no action
 // type, a jump to a step whose id is not a clean slug, multiple complete/handoff terminals, or
 // an activation gate — so the caller falls back to another representation rather than silently
 // dropping that configuration. Routine-level config the body does not encode — the
@@ -343,6 +335,7 @@ export function routineToChipDoc(routine: RoutineDraftSource): ProseDoc | null {
 
   const transitions = routine.transitions ?? []
   const steps = [...(routine.steps ?? [])].sort((left, right) => left.ordinal - right.ordinal)
+  const slotSource: SlotFilledGuardSource = { slots: routine.slots ?? [], steps }
   if (steps.some((step) => step.kind !== 'chat' && step.kind !== 'tool' && step.kind !== 'approval' && step.kind !== 'action')) return null
   if (steps.some((step) => step.kind === 'tool' && !step.toolRef)) return null
   // An action step with no action type can't be shown as an action chip.
@@ -559,9 +552,9 @@ export function routineToChipDoc(routine: RoutineDraftSource): ProseDoc | null {
       (edge.guardKind === 'llm' && edge.guardText != null)
       || fieldGuardIsRepresentable(edge)
       || (edge.guardKind === 'outcome' && Boolean(edge.outcomeStatus ?? edge.guardText))
-      // A slot-filled guard renders only when guardText names at least one slot — one that names
-      // none can't become a "when provided" chip, so it falls back to Form.
-      || (edge.guardKind === 'slot_filled' && collectGuardSlotKeys(edge.guardText).length > 0)
+      // A slot-filled guard renders when it waits for at least one slot, named or its step's
+      // required ones; one that waits for none can't become a "when provided" chip, so it falls back.
+      || (edge.guardKind === 'slot_filled' && slotFilledGuardSlots(slotSource, edge).length > 0)
     // A counter jump's bound rides on the step chip's counterLimit; one whose limit lives only
     // in guardText would round-trip to an unbounded (llm) jump, so require the explicit limit.
     const counterRenders = (edge: RoutineDraftSourceTransition): boolean =>
@@ -572,7 +565,7 @@ export function routineToChipDoc(routine: RoutineDraftSource): ProseDoc | null {
         if (sawChain || edge.toRef !== chainTarget) return null
         sawChain = true
       } else if (handoffId && edge.toRef === handoffId && guardRenders(edge)) {
-        paragraphs.push(branchParagraph(edge, nameByRef, { kind: 'chip', chipKind: 'handoff', refId: HANDOFF_TERMINAL_ID, label: HANDOFF_CHIP_LABEL }))
+        paragraphs.push(branchParagraph(edge, nameByRef, slotSource, { kind: 'chip', chipKind: 'handoff', refId: HANDOFF_TERMINAL_ID, label: HANDOFF_CHIP_LABEL }))
       } else if (completeById.has(edge.toRef) && guardRenders(edge)) {
         // The primary complete renders as a bare `end` chip (its message is the header field); a
         // named ending carries its own id + message so the extra completion survives the round-trip.
@@ -580,11 +573,11 @@ export function routineToChipDoc(routine: RoutineDraftSource): ProseDoc | null {
         const endChip: ProseSegment = endTerminal.stableStepId === completeId
           ? { kind: 'chip', chipKind: 'end', refId: DONE_TERMINAL_ID, label: 'end' }
           : { kind: 'chip', chipKind: 'end', refId: endTerminal.stableStepId, label: endTerminal.stableStepId, value: endTerminal.instruction ?? null }
-        paragraphs.push(branchParagraph(edge, nameByRef, endChip))
+        paragraphs.push(branchParagraph(edge, nameByRef, slotSource, endChip))
       } else if (stepIds.has(edge.toRef) && (guardRenders(edge) || counterRenders(edge))) {
         const targetTitle = titleByStepId.get(edge.toRef)
         if (!targetTitle) return null
-        paragraphs.push(branchParagraph(edge, nameByRef, {
+        paragraphs.push(branchParagraph(edge, nameByRef, slotSource, {
           kind: 'chip',
           chipKind: 'step',
           refId: edge.toRef,

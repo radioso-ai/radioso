@@ -53,6 +53,7 @@ const guardFor = (
   switch (transition.guardKind) {
     case "slot_filled":
       // A guard that names no slot waits for every required slot its step collects (`slotFilledGuardSlots`).
+      // Required only: unlike `slotsHoldingStep`, it never falls back to optional slots.
       return { kind: "slot_filled", slots: slotFilledGuardSlots(definition, transition) };
     case "outcome": {
       const status = transition.outcomeStatus ?? transition.guardText;

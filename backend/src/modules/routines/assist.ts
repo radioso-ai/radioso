@@ -226,6 +226,7 @@ const withSlotFilledGuardNamed = <TTransition extends RoutineDefinitionDraftInpu
     return transition;
   }
   const waitsFor = slotFilledGuardSlots(draft, transition);
+  // A step that collects no required slot is left as written, for validation to refuse.
   return waitsFor.length > 0 ? { ...transition, guardText: slotFilledGuardText(waitsFor) } : transition;
 };
 

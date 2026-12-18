@@ -8,7 +8,7 @@ import {
   type SourceFacts,
   type SourceReadingState,
 } from "./domain/firstAnswerGate.js";
-import { readSlotValue, type SlotKey, type SlotValue } from "./domain/slots.js";
+import { readSlotValue, type SlotKey, type SlotValue } from "./contracts/slots.js";
 
 export interface BriefSourceFacts {
   readonly record: BriefSourceRecord;

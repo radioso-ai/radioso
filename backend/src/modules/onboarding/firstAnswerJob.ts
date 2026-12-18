@@ -2,7 +2,7 @@ import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../
 import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { BriefStore } from "./contracts/briefs.js";
 import type { DocumentExcerpts, DraftAnswerCitation, DraftAnswerProbe, SourceProgress } from "./contracts/reading.js";
-import type { SlotValue } from "./domain/slots.js";
+import type { SlotValue } from "./contracts/slots.js";
 import { firstAnswerJob, questionDigest } from "./jobs.js";
 import { completed, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 

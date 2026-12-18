@@ -113,7 +113,7 @@ Partial index `onboarding_briefs_open_idx (workspace_id) WHERE setup_completed_a
 
 ### 2.3 `onboarding_brief_slots`
 
-PK (`brief_id`, `slot_key`). `slot_key` CHECK `^[a-z][a-z0-9_]{0,62}$`, so later slices add slots without a migration; the closed set and each value's Zod schema live in `onboarding/domain/slots.ts`. `value` jsonb, `origin` CHECK `IN ('source','operator','operator_choice','operator_kept','assumed','generated','fixed')`, `status` CHECK `IN ('pending','proposed','settled','skipped','declined')`, `source_ref` jsonb NULL, `updated_at`.
+PK (`brief_id`, `slot_key`). `slot_key` CHECK `^[a-z][a-z0-9_]{0,62}$`, so later slices add slots without a migration; the closed set and each value's Zod schema live in `onboarding/contracts/slots.ts`. `value` jsonb, `origin` CHECK `IN ('source','operator','operator_choice','operator_kept','assumed','generated','fixed')`, `status` CHECK `IN ('pending','proposed','settled','skipped','declined')`, `source_ref` jsonb NULL, `updated_at`.
 
 `source_ref` is one of `{kind:"page", documentId, url}`, `{kind:"document", documentId, page: int|null}` or `{kind:"operator", copilotMessageId}`. A missing row means unknown.
 

@@ -1,4 +1,4 @@
-import type { SlotOrigin, SlotSourceRef, SlotStatus } from "../domain/slots.js";
+import type { SlotOrigin, SlotSourceRef, SlotStatus } from "./slots.js";
 import type { SetupOutcomeId, SetupOutcomeState } from "./setupOutcomes.js";
 
 /**

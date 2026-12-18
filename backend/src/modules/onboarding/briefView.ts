@@ -3,7 +3,7 @@ import type { BriefSourceKind } from "./contracts/briefs.js";
 import type { DocumentFailure } from "./contracts/reading.js";
 import type { SetupOutcome } from "./contracts/setupOutcomes.js";
 import { isSourceInFlight, type FirstAnswerGate, type SourceReadingState } from "./domain/firstAnswerGate.js";
-import type { SlotOrigin, SlotSourceRef, SlotStatus } from "./domain/slots.js";
+import type { SlotOrigin, SlotSourceRef, SlotStatus } from "./contracts/slots.js";
 
 export interface OnboardingBriefSourceView {
   readonly id: string;

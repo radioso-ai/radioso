@@ -11,7 +11,7 @@ import type {
   BriefStore,
   RankedPagesEntry,
 } from "../../modules/onboarding/contracts/briefs.js";
-import { slotSourceRefSchema, type SlotOrigin, type SlotStatus } from "../../modules/onboarding/domain/slots.js";
+import { slotSourceRefSchema, type SlotOrigin, type SlotStatus } from "../../modules/onboarding/contracts/slots.js";
 import type { OnboardingBriefs, OnboardingBriefSlots, OnboardingBriefSources } from "../../shared/infra/kysely/schema.js";
 import { currentTimestamp, toJsonb } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../shared/infra/kysely/types.js";

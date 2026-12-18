@@ -5,7 +5,7 @@ import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js
 import { readBriefFacts, slotOf } from "./briefFacts.js";
 import type { BriefRecord, BriefStore } from "./contracts/briefs.js";
 import type { DocumentExcerpts, KeyPageReader, LanguageDetector, OnboardingModelCalls, SourceProgress } from "./contracts/reading.js";
-import { OPERATOR_ORIGINS, slotOrigins, type SlotSourceRef } from "./domain/slots.js";
+import { OPERATOR_ORIGINS, slotOrigins, type SlotSourceRef } from "./contracts/slots.js";
 import { firstReadJob } from "./jobs.js";
 import { completed, logModelFailure, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 import { serializeForPrompt } from "./promptData.js";

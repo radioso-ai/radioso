@@ -6,7 +6,7 @@ import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore } from "./contracts/briefs.js";
 import type { DocumentIntake, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
-import type { AnswerableSlotKey } from "./domain/slots.js";
+import type { AnswerableSlotKey } from "./contracts/slots.js";
 import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, questionDigest } from "./jobs.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
 

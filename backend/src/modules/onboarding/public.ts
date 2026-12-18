@@ -21,3 +21,8 @@ export { createIdentityOptionsJobHandler } from "./identityOptionsJob.js";
 export { createNotesIngestJobHandler } from "./notesIngestJob.js";
 export { OnboardingInterview, rayAnswerSlots } from "./interview.js";
 export { cardAnswerSchemas, interviewCardTypes, showableCardTypes, type InterviewCardType } from "./domain/interviewCards.js";
+export * from "./contracts/firstConversation.js";
+export { LaunchCards } from "./launchCards.js";
+export { launchCardAnswerSchemas, launchCardTypes } from "./domain/launchCards.js";
+export { createFirstConversationJobHandler } from "./firstConversationJob.js";
+export { createGoLiveJobHandler } from "./goLiveJob.js";

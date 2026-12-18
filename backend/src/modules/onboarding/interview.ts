@@ -8,7 +8,7 @@ import { waitingItems, type OnboardingWaitingItem } from "./briefView.js";
 import { FILES_PER_SOURCE, PASTED_TEXT_MAX_CHARS, type BriefRecord, type BriefSourceKind, type BriefStore } from "./contracts/briefs.js";
 import type { JobDescriptionDraft, JobDescriptionNext, JobDescriptionPayload, JobDescriptionProposals, JobDescriptionWait, OnboardingBundle } from "./contracts/jobDescription.js";
 import type { DraftAnswerProbe, SourceProgress, WebsiteSources } from "./contracts/reading.js";
-import type { SetupOutcomeId, SetupOutcomeState, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
+import type { AgentLiveSurface, SetupOutcomeId, SetupOutcomeState, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import { answerableSlotKeys, answerTextMaxLength, VOICE_ADJUSTMENT_MAX_LENGTH, type AnswerableSlotKey, type SlotOrigin, type SlotStatus, type SlotValue } from "./contracts/slots.js";
 import type { FirstAnswerGate, SourceReadingState } from "./domain/firstAnswerGate.js";
 import {
@@ -24,6 +24,7 @@ import {
   type QuestionSlot,
   type ShowableCard,
 } from "./domain/interviewCards.js";
+import type { LaunchCardType } from "./domain/launchCards.js";
 import { markJobDescriptionAwaited } from "./jobDescriptionOffer.js";
 import { questionDigest } from "./jobs.js";
 
@@ -105,8 +106,14 @@ const digestOf = (answer: unknown): string => createHash("sha256").update(JSON.s
 /** The voices and names a card offers, so options drafted again since make it stale. */
 const optionsDigestOf = (options: SlotValue<"voice_options">): string => createHash("sha256").update(JSON.stringify(options)).digest("hex").slice(0, 16);
 
+/** The row a card is shown from: its type and the small reference its owner presents it by. */
+interface CardRow {
+  readonly cardType: InterviewCardType | LaunchCardType;
+  readonly cardRef: Record<string, string>;
+}
+
 /** The type and reference of the row that shows an allowed card; null for a voice or name card whose options are gone. */
-const cardRowOf = (brief: BriefRecord, facts: BriefFacts, card: ShowableCard): { cardType: InterviewCardType; cardRef: Record<string, string> } | null => {
+const cardRowOf = (brief: BriefRecord, facts: BriefFacts, card: ShowableCard): CardRow | null => {
   if (card.card === "question") return { cardType: card.card, cardRef: { briefId: brief.id, slot: card.slot } };
   if (card.card === "voice" || card.card === "name") {
     const options = slotOf(facts.slots, "voice_options")?.value;
@@ -129,6 +136,8 @@ interface OnboardingInterviewDependencies {
   readonly answers: Pick<DraftAnswerProbe, "readAnswer">;
   readonly websites: Pick<WebsiteSources, "crawlingEnabled">;
   readonly jobDescription: Pick<OnboardingBundle, "draft">;
+  /** Whether the brief's agent is published, which decides whether a signed brief asks to go live. */
+  readonly live: AgentLiveSurface;
   readonly proposals: JobDescriptionProposals;
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
 }
@@ -155,7 +164,7 @@ export class OnboardingInterview {
     const snapshot = await this.deps.outcomes.read({ workspaceId: brief.workspaceId, dismissed: false });
     const draft = await this.deps.jobDescription.draft({ workspaceId: brief.workspaceId, briefId: brief.id });
     const name = slotOf(facts.slots, "name");
-    const plan = this.plan(facts);
+    const plan = await this.plan(facts);
     return {
       briefId: brief.id,
       operatorLanguage: brief.operatorLanguage,
@@ -186,7 +195,7 @@ export class OnboardingInterview {
   /** The card the interview asks now; null between cards, once the brief is signed, and for a brief that is gone. */
   async openCard(input: { workspaceId: string; briefId: string }): Promise<InterviewCard | null> {
     const brief = await this.deps.briefs.find(input);
-    return brief ? this.plan(await readBriefFacts(this.deps, brief)).openCard : null;
+    return brief ? (await this.plan(await readBriefFacts(this.deps, brief))).openCard : null;
   }
 
   /**
@@ -218,7 +227,7 @@ export class OnboardingInterview {
     const facts = await readBriefFacts(this.deps, brief);
     const recorded = facts.slots.find((row) => row.key === (slot === "first_answer" ? "first_answer_verdict" : slot === "voice_adjustment" ? "voice" : slot));
     if (!recorded) throw new Error("The brief does not hold the answer it just recorded");
-    const plan = this.plan(facts);
+    const plan = await this.plan(facts);
     const draft = await this.deps.jobDescription.draft({ workspaceId: brief.workspaceId, briefId: brief.id });
     return {
       slot: answer.slot,
@@ -235,10 +244,10 @@ export class OnboardingInterview {
    * refused. The plan allows one question card at a time, so the question card is the question the
    * plan asks now: Ray names the card, and the brief picks what it asks.
    */
-  async cardFor(scope: OnboardingThreadScope, card: string): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> }> {
+  async cardFor(scope: OnboardingThreadScope, card: string): Promise<CardRow> {
     const brief = await this.requireThreadBrief(scope);
     const facts = await readBriefFacts(this.deps, brief);
-    const { allowedCards } = this.plan(facts);
+    const { allowedCards } = await this.plan(facts);
     const allowed = allowedCards.find((choice) => choice.card === card);
     const row = allowed ? cardRowOf(brief, facts, allowed) : null;
     if (!row) throw cardNotAllowed(allowed ? [] : allowedCards);
@@ -250,11 +259,11 @@ export class OnboardingInterview {
    * asks now, when it is one Ray shows. Null between cards, for a first answer still being written
    * (its card arrives with the event that reports it), and in a thread without an open brief.
    */
-  async cardAfterAnswer(scope: OnboardingThreadScope): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> } | null> {
+  async cardAfterAnswer(scope: OnboardingThreadScope): Promise<CardRow | null> {
     const brief = await this.threadBrief(scope);
     if (!brief) return null;
     const facts = await readBriefFacts(this.deps, brief);
-    const { openCard, allowedCards } = this.plan(facts);
+    const { openCard, allowedCards } = await this.plan(facts);
     // The plan allows one question card at a time, the question it asks now, so the card's type names it.
     const allowed = openCard ? allowedCards.find((choice) => choice.card === openCard.card) : undefined;
     return allowed ? cardRowOf(brief, facts, allowed) : null;
@@ -470,14 +479,18 @@ export class OnboardingInterview {
     return openCard === null ? "propose" : "none";
   }
 
-  private plan(facts: BriefFacts): InterviewPlan {
+  private async plan(facts: BriefFacts): Promise<InterviewPlan> {
+    const signed = facts.brief.signedAt !== null;
     return planInterview({
-      signed: facts.brief.signedAt !== null,
+      signed,
       sourceCount: facts.sources.length,
       slotStatus: (key) => facts.slots.find((slot) => slot.key === key)?.status ?? null,
       firstAnswerReady: facts.firstAnswer !== null,
       firstAnswerJudged: facts.verdict !== null,
       identityOptionsReady: slotOf(facts.slots, "voice_options")?.value != null,
+      // Whether a signed brief is published is read live; an unsigned one never asks.
+      published: signed && (await this.deps.live.read({ workspaceId: facts.brief.workspaceId, agentId: facts.brief.agentId })).published,
+      firstConversationPending: facts.brief.firstConversationId !== null && facts.brief.firstConversationBy === null,
     });
   }
 

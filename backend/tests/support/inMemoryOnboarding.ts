@@ -8,6 +8,8 @@ import type {
   BriefStore,
   CardAnswerClaim,
   FirstAnswerEndReason,
+  FirstConversationBy,
+  FirstConversationMark,
   NotesIngestEndReason,
   RankedPagesEntry,
 } from "../../src/modules/onboarding/contracts/briefs.js";
@@ -18,6 +20,9 @@ import type {
   WebsiteProgress,
 } from "../../src/modules/onboarding/contracts/reading.js";
 import { OnboardingService, type OnboardingServiceDependencies } from "../../src/modules/onboarding/briefService.js";
+import type { AgentLiveSurface } from "../../src/modules/onboarding/contracts/setupOutcomes.js";
+import { LaunchCards } from "../../src/modules/onboarding/launchCards.js";
+import { FakeFirstConversations } from "./inMemoryFirstConversation.js";
 import { JobDescriptionService } from "../../src/modules/onboarding/jobDescription.js";
 import { RANKED_SOURCES_MAX, slotValueToStore } from "../../src/modules/onboarding/contracts/slots.js";
 import { questionDigest as digestOf } from "../../src/modules/onboarding/jobs.js";
@@ -47,7 +52,8 @@ export class InMemoryBriefStore implements BriefStore {
     const brief: BriefRecord = {
       id: randomUUID(), workspaceId: input.workspaceId, agentId: input.agentId, operatorUserId: input.operatorUserId,
       copilotConversationId: null, version: 1, operatorLanguage: input.operatorLanguage, agentLanguage: null,
-      signedAt: null, signedProposalId: null, setupCompletedAt: null, observed: {}, createdAt: at, updatedAt: at,
+      signedAt: null, signedProposalId: null, setupCompletedAt: null, firstConversationId: null, firstConversationBy: null,
+      firstConversationAnsweredAt: null, observed: {}, createdAt: at, updatedAt: at,
     };
     this.briefs.set(brief.id, brief);
     return { brief, created: true };
@@ -186,6 +192,22 @@ export class InMemoryBriefStore implements BriefStore {
     if (brief) this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, notesIngestEnded: { reason } } });
   }
 
+  async recordFirstConversation({ briefId, conversationId }: { briefId: string; conversationId: string }) {
+    const brief = this.briefs.get(briefId);
+    if (!brief || brief.firstConversationId !== null || brief.firstConversationBy !== null) return false;
+    this.briefs.set(briefId, { ...brief, firstConversationId: conversationId });
+    return true;
+  }
+
+  async markFirstConversation({ briefId, conversationId, by }: { briefId: string; conversationId: string; by: FirstConversationBy }): Promise<FirstConversationMark> {
+    const brief = this.briefs.get(briefId);
+    if (brief?.firstConversationId !== conversationId) return "stale";
+    if (brief.firstConversationBy !== null) return brief.firstConversationBy === by ? "same" : "different";
+    const at = this.now();
+    this.briefs.set(briefId, { ...brief, firstConversationBy: by, firstConversationAnsweredAt: at, setupCompletedAt: at });
+    return "marked";
+  }
+
   async claimCardAnswer({ briefId, cardId, answerDigest }: { briefId: string; cardId: string; answerDigest: string }): Promise<CardAnswerClaim> {
     const brief = this.briefs.get(briefId);
     if (!brief) return "different";
@@ -295,4 +317,18 @@ export const draftingJobDescription = (briefs: Pick<BriefStore, "find" | "listSl
       }),
     },
     unitOfWork: { sign: async () => { throw new Error("This job description drafts only; sign through a unit of work of the test's own"); } },
+  });
+
+/**
+ * The launch cards for a test that does not exercise going live: the agent reads as published
+ * with its link on, so a signed brief asks for no go-live card, and no conversation is ever found.
+ */
+export const publishedSurface: AgentLiveSurface = { read: async () => ({ published: true, hasPublicDoor: true }) };
+
+export const publishedLaunchCards = (briefs: ConstructorParameters<typeof LaunchCards>[0]["briefs"]): LaunchCards =>
+  new LaunchCards({
+    briefs,
+    live: publishedSurface,
+    conversations: new FakeFirstConversations(),
+    audit: { record: async () => undefined },
   });

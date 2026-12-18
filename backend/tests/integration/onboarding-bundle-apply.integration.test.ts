@@ -17,7 +17,7 @@ import { WorkspaceRepository } from "../../src/db/repositories/workspaceReposito
 import { AgentService, AuthoredDirectiveService } from "../../src/modules/agents/public.js";
 import type { StarterPackApplyService } from "../../src/modules/agentStarterPack/public.js";
 import type { SlotKey, SlotOrigin, SlotStatus } from "../../src/modules/onboarding/contracts/slots.js";
-import { createNotesIngestJobHandler } from "../../src/modules/onboarding/public.js";
+import { LaunchCards, createNotesIngestJobHandler } from "../../src/modules/onboarding/public.js";
 import {
   OperatorCopilotService,
   createOnboardingBundleProposalAdapter,
@@ -231,6 +231,37 @@ describeIntegration("signing the job description against Postgres", () => {
     expect(result).not.toHaveProperty("followUp");
     expect(queue.wake).toHaveBeenCalled();
     expect(await service.draft(seeded)).toEqual({ state: "signed" });
+  });
+
+  it("reads the go-live card from the signed brief: what was applied, without the unticked rule, and queues the card's post once", async () => {
+    const seeded = await seed();
+    const { service } = build();
+    await sign(service, seeded, ["rule:directive-2"]);
+    const launch = new LaunchCards({
+      briefs: new OnboardingBriefRepository(database.kysely),
+      live: { read: async () => ({ published: false, hasPublicDoor: false }) },
+      conversations: { facts: async () => null },
+      audit: { record: async () => undefined },
+    });
+
+    expect(await launch.presentGoLive({ workspaceId: seeded.workspaceId, cardRef: { briefId: seeded.briefId } })).toMatchObject({
+      agentId: seeded.agentId, published: false, guestsGet: { rules: 1, routineName: "change-booking", greeting: true },
+    });
+    const jobs = await database.kysely.selectFrom("background_jobs").select("idempotency_key").where("kind", "=", "onboarding.go_live").where("idempotency_key", "=", seeded.briefId).execute();
+    expect(jobs).toHaveLength(1);
+  });
+
+  it("counts no routine on the go-live card when the routine was unticked", async () => {
+    const seeded = await seed();
+    const { service } = build();
+    await sign(service, seeded, ["routine"]);
+    const launch = new LaunchCards({
+      briefs: new OnboardingBriefRepository(database.kysely),
+      live: { read: async () => ({ published: false, hasPublicDoor: false }) },
+      conversations: { facts: async () => null },
+      audit: { record: async () => undefined },
+    });
+    expect(await launch.presentGoLive({ workspaceId: seeded.workspaceId, cardRef: { briefId: seeded.briefId } })).toMatchObject({ guestsGet: { rules: 2, routineName: null } });
   });
 
   it("signs a brief whose stored language is a language's name, with the greeting and a locale tag from the operator's language", async () => {

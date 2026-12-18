@@ -137,6 +137,8 @@ describe("setup outcomes", () => {
       ["sent", "notice_sent"],
       ["not_dispatched", "mail_not_sent"],
       ["refused", "notice_refused"],
+      ["skipped_cap", "notice_refused"],
+      ["failed", "notice_refused"],
     ] as const)("maps a latest %s delivery to %s", async (delivery, kind) => {
       const snapshot = await read(freshFacts({ latestHandOffDelivery: delivery }), { destination: true });
       expect(outcome(snapshot, "hand_off_tested")).toEqual({ id: "hand_off_tested", state: "in_progress", detail: { kind } });

@@ -5,6 +5,7 @@ import type { SetupOutcome, SetupOutcomesReader } from "../../../src/modules/onb
 import { CRAWL_WAITS_FOR_QUESTION_MS, questionDigest } from "../../../src/modules/onboarding/jobs.js";
 import { AppError } from "../../../src/shared/domain/errors.js";
 import { FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "../../support/inMemoryOnboarding.js";
+import { FakeFirstConversations } from "../../support/inMemoryFirstConversation.js";
 
 const WORKSPACE = "6f1c2a8e-0b7d-4c55-9a3e-1d2f3a4b5c6d";
 const AGENT = "0c9b8a7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d";
@@ -31,9 +32,10 @@ const setup = (options: { now?: Date; crawlingEnabled?: boolean } = {}) => {
   const documents = { createText: vi.fn(async (_input: { workspaceId: string; title: string; content: string; key?: string }) => ({ documentId: PRICES })) };
   const telemetry = { emit: vi.fn(async () => null) };
   const outcomes = outcomesReader();
-  const service = new OnboardingService({ briefs, progress, websites, documents, jobs, outcomes, telemetry, now: clock });
+  const conversations = new FakeFirstConversations();
+  const service = new OnboardingService({ briefs, progress, websites, documents, jobs, outcomes, telemetry, conversations, now: clock });
   const start = async () => (await service.startBrief({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, agentId: null, operatorLanguage: "en" })).brief;
-  return { service, briefs, progress, jobs, websites, documents, telemetry, outcomes, start, advance: (ms: number) => { now = new Date(now.getTime() + ms); } };
+  return { service, briefs, progress, jobs, websites, documents, telemetry, outcomes, conversations, start, advance: (ms: number) => { now = new Date(now.getTime() + ms); } };
 };
 
 const expectAppError = async (promise: Promise<unknown>, status: number) => {
@@ -422,5 +424,124 @@ describe("sync", () => {
     const { service, start } = setup();
     const brief = await start();
     await expectAppError(service.sync({ workspaceId: "2b1a0f9e-8d7c-4b6a-9f4e-3d2c1b0a9f8e", briefId: brief.id }), 404);
+  });
+});
+
+describe("sync and the first conversation", () => {
+  const CONVERSATION = "5c4d3e2f-1a0b-4c9d-8e7f-6a5b4c3d2e1f";
+  const sync = (w: ReturnType<typeof setup>, briefId: string) => w.service.sync({ workspaceId: WORKSPACE, briefId });
+  const sign = (w: ReturnType<typeof setup>, briefId: string) => w.briefs.briefs.set(briefId, { ...w.briefs.briefs.get(briefId)!, signedAt: new Date("2026-12-18T11:00:00.000Z") });
+
+  it("looks for a conversation since the brief began, and does nothing while there is none", async () => {
+    const w = setup();
+    const brief = await w.start();
+    sign(w, brief.id);
+    await sync(w, brief.id);
+
+    expect(w.conversations.lookups).toEqual([{ workspaceId: WORKSPACE, agentId: AGENT, since: new Date("2026-12-18T10:00:00.000Z") }]);
+    expect(w.jobs.ofKind("onboarding.first_conversation")).toEqual([]);
+    expect(w.briefs.briefs.get(brief.id)?.firstConversationId).toBeNull();
+  });
+
+  it("looks for nothing before the job description is signed, then finds the conversation on the sync after signing", async () => {
+    const w = setup();
+    const brief = await w.start();
+    w.conversations.found = { conversationId: CONVERSATION };
+
+    await sync(w, brief.id);
+    expect(w.conversations.lookups).toEqual([]);
+    expect(w.briefs.briefs.get(brief.id)).toMatchObject({ firstConversationId: null, setupCompletedAt: null });
+    expect(w.jobs.ofKind("onboarding.first_conversation")).toEqual([]);
+
+    sign(w, brief.id);
+    await sync(w, brief.id);
+    expect(w.conversations.lookups).toEqual([{ workspaceId: WORKSPACE, agentId: AGENT, since: new Date("2026-12-18T10:00:00.000Z") }]);
+    expect(w.briefs.briefs.get(brief.id)?.firstConversationId).toBe(CONVERSATION);
+  });
+
+  it("stores the first conversation it finds and asks for its announcement once, however often it syncs", async () => {
+    const w = setup();
+    const brief = await w.start();
+    sign(w, brief.id);
+    w.conversations.found = { conversationId: CONVERSATION };
+    const enqueue = vi.spyOn(w.jobs, "enqueue");
+
+    const first = await sync(w, brief.id);
+    await sync(w, brief.id);
+    await sync(w, brief.id);
+    expect(first).toBeDefined();
+
+    expect(w.briefs.briefs.get(brief.id)?.firstConversationId).toBe(CONVERSATION);
+    const [job, ...rest] = w.jobs.ofKind("onboarding.first_conversation");
+    expect(rest).toEqual([]);
+    expect(enqueue.mock.calls.filter(([request]) => request.kind === "onboarding.first_conversation")).toHaveLength(1);
+    expect(job?.payload).toEqual({ workspaceId: WORKSPACE, briefId: brief.id, conversationId: CONVERSATION });
+    expect(w.conversations.lookups).toHaveLength(1);
+  });
+
+  it("enqueues the announcement only when it newly stores the conversation, never on a later sync", async () => {
+    const w = setup();
+    const brief = await w.start();
+    sign(w, brief.id);
+    await w.briefs.recordFirstConversation({ briefId: brief.id, conversationId: CONVERSATION });
+
+    await sync(w, brief.id);
+    await sync(w, brief.id);
+
+    expect(w.jobs.ofKind("onboarding.first_conversation")).toEqual([]);
+    expect(w.conversations.lookups).toEqual([]);
+  });
+
+  it("leaves a brief alone once the operator answered whose the conversation was", async () => {
+    const w = setup();
+    const brief = await w.start();
+    sign(w, brief.id);
+    await w.briefs.recordFirstConversation({ briefId: brief.id, conversationId: CONVERSATION });
+    await w.briefs.markFirstConversation({ briefId: brief.id, conversationId: CONVERSATION, by: "visitor" });
+    w.conversations.found = { conversationId: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d" };
+
+    await sync(w, brief.id);
+
+    expect(w.jobs.ofKind("onboarding.first_conversation")).toEqual([]);
+    expect(w.conversations.lookups).toEqual([]);
+  });
+
+  it("keeps the conversation another sync stored first and leaves its announcement to that sync", async () => {
+    const w = setup();
+    const brief = await w.start();
+    sign(w, brief.id);
+    w.conversations.found = { conversationId: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d" };
+    const store = w.briefs.recordFirstConversation.bind(w.briefs);
+    vi.spyOn(w.briefs, "recordFirstConversation").mockImplementationOnce(async (input) => {
+      await store({ briefId: input.briefId, conversationId: CONVERSATION });
+      return false;
+    });
+
+    await sync(w, brief.id);
+
+    expect(w.jobs.ofKind("onboarding.first_conversation")).toEqual([]);
+    expect(w.briefs.briefs.get(brief.id)?.firstConversationId).toBe(CONVERSATION);
+  });
+
+  it("posts the first-conversation card again when the operator opens the thread and has not answered", async () => {
+    const w = setup();
+    const posted: Array<{ eventId: string }> = [];
+    const messages = {
+      openThread: vi.fn(async () => ({ conversationId: "8e7d6c5b-4a3f-4e2d-9c1b-0a9f8e7d6c5b" })),
+      post: vi.fn(async (input: { eventId: string }) => { posted.push(input); }),
+      offerJobDescription: vi.fn(async () => undefined),
+    };
+    const withThreads = new OnboardingService({
+      briefs: w.briefs, progress: w.progress, websites: w.websites, documents: w.documents, jobs: w.jobs, outcomes: w.outcomes, messages, conversations: w.conversations, now: () => new Date("2026-12-18T10:00:00.000Z"),
+    });
+    const { brief } = await withThreads.startBrief({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, agentId: null, operatorLanguage: "en" });
+    await w.briefs.recordFirstConversation({ briefId: brief.id, conversationId: CONVERSATION });
+    w.conversations.byId.set(CONVERSATION, {
+      conversationId: CONVERSATION, startedAt: new Date(), channel: "website_embed", routine: null, routineHandedOff: false, latestDelivery: null,
+    });
+
+    await withThreads.startBrief({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, agentId: null, operatorLanguage: "en" });
+
+    expect(posted.map((post) => post.eventId)).toContain(`onboarding.first_conversation:${CONVERSATION}`);
   });
 });

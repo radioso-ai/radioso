@@ -69,6 +69,20 @@ export interface SetupOutcomesReader {
 /** The latest delivery an agent's production conversations produced, as the notice's outcome. */
 export type HandOffDeliveryOutcome = "sent" | "not_dispatched" | "refused";
 
+/** The `notification_deliveries` kinds a hand-off produces; every read of a hand-off's notice filters on them. */
+export const HAND_OFF_DELIVERY_KINDS = ["handoff", "contact_request"];
+
+/** Whether an agent is published, and whether a public door (the hosted link or the website embed) is switched on. */
+export interface LiveSurface {
+  readonly published: boolean;
+  readonly hasPublicDoor: boolean;
+}
+
+/** One agent's live surface, read on its own: what setup's `live` outcome and the go-live card both ask. */
+export interface AgentLiveSurface {
+  read(input: { workspaceId: string; agentId: string }): Promise<LiveSurface>;
+}
+
 export interface SetupBriefFacts {
   readonly id: string;
   readonly signed: boolean;
@@ -101,8 +115,9 @@ export interface SetupOutcomeFacts {
   readonly agentId: string | null;
   readonly brief: SetupBriefFacts | null;
   readonly material: SetupMaterialFacts;
-  readonly latestHandOffDelivery: HandOffDeliveryOutcome | null;
-  readonly live: { readonly published: boolean; readonly hasPublicDoor: boolean };
+  /** The stored outcome of the latest hand-off delivery of a production conversation, as the table holds it; the domain reads it. */
+  readonly latestHandOffDelivery: string | null;
+  readonly live: LiveSurface;
   readonly workspaceHasPublishedAgent: boolean;
   /** A production conversation on a visitor channel that got a reply from the agent itself. */
   readonly hasFirstConversation: boolean;

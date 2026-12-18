@@ -1,31 +1,31 @@
 import { sql } from "kysely";
 
-import type {
-  HandOffDeliveryOutcome,
-  SetupBriefFacts,
-  SetupMaterialFacts,
-  SetupOutcomeFacts,
-  SetupOutcomeFactsStore,
+import {
+  HAND_OFF_DELIVERY_KINDS,
+  type SetupBriefFacts,
+  type SetupMaterialFacts,
+  type SetupOutcomeFacts,
+  type SetupOutcomeFactsStore,
 } from "../../modules/onboarding/contracts/setupOutcomes.js";
 import { OPERATOR_TEST_SOURCE_CHANNELS } from "../../shared/domain/conversationSource.js";
-import { HUMAN_AUTHORED_MESSAGE_SOURCES } from "../../shared/domain/messageAuthorship.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import type { AgentRepositoryPort } from "./agentRepository.js";
-
-/** The channels a visitor reaches a published agent on: the hosted link and the website embed. */
-const VISITOR_SOURCE_CHANNELS = ["anonymous", "website_embed"];
-
-const HAND_OFF_DELIVERY_KINDS = ["handoff", "contact_request"];
+import { AgentLiveSurfaceRepository } from "./agentLiveSurfaceRepository.js";
+import { visitorConversationsOf } from "./visitorConversations.js";
 
 /**
  * The rows the five setup outcomes are read from. Each read names the workspace, and the agent where
  * the outcome belongs to one, so a second agent's activity never turns the first one's outcome green.
  */
 export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
+  private readonly live: AgentLiveSurfaceRepository;
+
   constructor(
     private readonly db: Db,
-    private readonly agents: Pick<AgentRepositoryPort, "findByIdAndWorkspaceId">,
-  ) {}
+    agents: Pick<AgentRepositoryPort, "findByIdAndWorkspaceId">,
+  ) {
+    this.live = new AgentLiveSurfaceRepository(db, agents);
+  }
 
   async read(workspaceId: string): Promise<SetupOutcomeFacts> {
     const { agentId, brief } = await this.setupAgent(workspaceId);
@@ -45,7 +45,7 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
     const [material, latestHandOffDelivery, live, hasFirstConversation, hasProductionConversation] = await Promise.all([
       this.material(workspaceId, brief?.id ?? null),
       this.latestHandOffDelivery(workspaceId, agentId),
-      this.liveSurface(workspaceId, agentId),
+      this.live.read({ workspaceId, agentId }),
       this.hasVisitorConversation(workspaceId, agentId),
       this.hasProductionConversation(workspaceId),
     ]);
@@ -102,27 +102,8 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
     return row !== undefined;
   }
 
-  private async liveSurface(workspaceId: string, agentId: string): Promise<SetupOutcomeFacts["live"]> {
-    const agent = await this.agents.findByIdAndWorkspaceId(agentId, workspaceId);
-    const published = await this.db
-      .selectFrom("agents as a")
-      .innerJoin("agent_revisions as r", (join) => join
-        .onRef("r.id", "=", "a.published_revision_id")
-        .onRef("r.agent_id", "=", "a.id")
-        .onRef("r.workspace_id", "=", "a.workspace_id"))
-      .select("r.id")
-      .where("a.workspace_id", "=", workspaceId)
-      .where("a.id", "=", agentId)
-      .executeTakeFirst();
-    const surfaces = agent?.surfaceSettings;
-    return {
-      published: published !== undefined,
-      hasPublicDoor: surfaces !== undefined && (surfaces.anonymousChat.enabled === true || surfaces.websiteEmbed.enabled === true),
-    };
-  }
-
   /** The latest notice a visitor's conversation with this agent produced; the owner's own test conversations send none. */
-  private async latestHandOffDelivery(workspaceId: string, agentId: string): Promise<HandOffDeliveryOutcome | null> {
+  private async latestHandOffDelivery(workspaceId: string, agentId: string): Promise<string | null> {
     const row = await this.db
       .selectFrom("notification_deliveries as nd")
       .innerJoin("conversations as c", "c.id", "nd.conversation_id")
@@ -137,34 +118,12 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
       .limit(1)
       .executeTakeFirst();
     if (!row) return null;
-    return row.outcome === "sent" ? "sent" : row.outcome === "not_dispatched" ? "not_dispatched" : "refused";
+    return row.outcome;
   }
 
-  /**
-   * A production conversation on the hosted link or the website embed whose agent replied. The
-   * channel filter leaves out Test Chat, Ray's probe turns and every API channel, and the message
-   * filter leaves out a teammate's takeover reply, which is stored as an assistant message too.
-   */
+  /** The first-conversation rule's definition of a counted conversation (`visitorConversationsOf`), as a yes or no. */
   private async hasVisitorConversation(workspaceId: string, agentId: string): Promise<boolean> {
-    const row = await this.db
-      .selectFrom("conversations as c")
-      .select("c.id")
-      .where("c.workspace_id", "=", workspaceId)
-      .where("c.agent_id", "=", agentId)
-      .where("c.purpose", "=", "production")
-      .where("c.source_channel", "in", VISITOR_SOURCE_CHANNELS)
-      .where((eb) => eb.exists(eb
-        .selectFrom("messages as m")
-        .select("m.id")
-        .where("m.workspace_id", "=", workspaceId)
-        .whereRef("m.conversation_id", "=", "c.id")
-        .where("m.role", "=", "assistant")
-        .where((inner) => inner.or([
-          inner("m.source", "is", null),
-          inner("m.source", "not in", [...HUMAN_AUTHORED_MESSAGE_SOURCES]),
-        ]))))
-      .limit(1)
-      .executeTakeFirst();
+    const row = await visitorConversationsOf(this.db, workspaceId, agentId).select("c.id").limit(1).executeTakeFirst();
     return row !== undefined;
   }
 

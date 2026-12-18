@@ -1,7 +1,7 @@
 ---
 title: "Set up transactional mail"
 description: "Configure Resend or Lettermint delivery for verification, password reset, invitations, and operator notifications in a self-hosted Radioso deployment."
-last_updated: 2026-10-24
+last_updated: 2026-12-18
 ---
 
 # Set up transactional mail
@@ -57,7 +57,7 @@ The transactional-mail driver accepts four values:
 | `log` | Local inspection of outbound messages | The backend writes the message to its log |
 | `noop` | Tests or an environment that discards outbound messages | The backend records an undispatched result |
 
-The repository's `.env.example` sets `MAIL_DRIVER=log`. That value writes verification, reset, and invitation messages to the backend log for local inspection. Set `MAIL_DRIVER=resend` or `MAIL_DRIVER=lettermint` before testing a real invite or notice. Leaving `MAIL_DRIVER` unset picks Resend whenever `RESEND_MAIL_API_KEY` is set, and Lettermint when `LETTERMINT_PROJECT_TOKEN` is the only key, so adding Lettermint credentials to a Resend deployment changes nothing until `MAIL_DRIVER=lettermint` names it.
+The repository's `.env.example` sets `MAIL_DRIVER=log`. That value writes verification, reset, and invitation messages to the backend log for local inspection. A routine hand-off under `log` or `noop` records its notice without sending it, and Ray's first-conversation card says so: the notice is recorded, not sent, because the server has no mail set up. Set `MAIL_DRIVER=resend` or `MAIL_DRIVER=lettermint` before testing a real invite or notice. Leaving `MAIL_DRIVER` unset picks Resend whenever `RESEND_MAIL_API_KEY` is set, and Lettermint when `LETTERMINT_PROJECT_TOKEN` is the only key, so adding Lettermint credentials to a Resend deployment changes nothing until `MAIL_DRIVER=lettermint` names it.
 
 The Resend driver reads `RESEND_MAIL_API_KEY`; the Lettermint driver reads `LETTERMINT_PROJECT_TOKEN`. Both read `MAIL_FROM_EMAIL` and `MAIL_FROM_NAME`. Each delivers over its own HTTPS API; SMTP host, port, username, and password settings are outside this mail configuration surface.
 

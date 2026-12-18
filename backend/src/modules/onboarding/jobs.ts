@@ -141,6 +141,35 @@ export const notesIngestJob = defineBackgroundJob({
   retryBaseDelaySeconds: 15,
 });
 
+/**
+ * Tells the operator's Ray thread that a visitor used the link: the first-conversation card. One
+ * per conversation; the card reads the conversation's rows each time it is shown, so a notice
+ * still queued when the card is posted reads as sent once dispatch records it.
+ */
+export const firstConversationJob = defineBackgroundJob({
+  kind: "onboarding.first_conversation",
+  payload: briefPayload.extend({ conversationId: z.string().uuid() }),
+  onDuplicateKey: "ignore",
+  maxAttempts: 3,
+  leaseSeconds: 90,
+  timeoutSeconds: 45,
+  retryBaseDelaySeconds: 15,
+});
+
+/**
+ * Posts the go-live card into the operator's thread once the job description is signed, so the
+ * card does not wait for Ray's next turn. Enqueued by the signing's own transaction, once per brief.
+ */
+export const goLiveJob = defineBackgroundJob({
+  kind: "onboarding.go_live",
+  payload: briefPayload,
+  onDuplicateKey: "ignore",
+  maxAttempts: 3,
+  leaseSeconds: 90,
+  timeoutSeconds: 45,
+  retryBaseDelaySeconds: 15,
+});
+
 export const onboardingJobRequests = {
   firstRead: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
     backgroundJobRequest(firstReadJob, payload, { idempotencyKey: payload.briefId }),
@@ -160,6 +189,10 @@ export const onboardingJobRequests = {
   // Keyed on the brief: the post it makes is keyed on the brief and the version, so a rerun posts one card.
   offerJobDescription: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
     backgroundJobRequest(offerJobDescriptionJob, payload, { idempotencyKey: payload.briefId }),
+  firstConversation: (payload: z.infer<typeof firstConversationJob.payload>): BackgroundJobRequest =>
+    backgroundJobRequest(firstConversationJob, payload, { idempotencyKey: `${payload.briefId}:${payload.conversationId}` }),
+  goLive: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
+    backgroundJobRequest(goLiveJob, payload, { idempotencyKey: payload.briefId }),
   notesIngest: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
     backgroundJobRequest(notesIngestJob, payload, { idempotencyKey: payload.briefId }),
 };

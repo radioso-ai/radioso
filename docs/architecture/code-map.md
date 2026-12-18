@@ -2750,7 +2750,11 @@ A brief runs its interview in the Ray conversation it is bound to
 (`OnboardingInterview` in `interview.ts`): whether a turn there runs in the
 onboarding mode, the context block Ray reads, what Ray's onboarding tools record,
 and the `sources`, `question`, `first_answer`, `voice` and `name` cards with what a
-click on each answers (`domain/interviewCards.ts`). `jobDescription.ts` drafts the
+click on each answers (`domain/interviewCards.ts`). `launchCards.ts` closes the interview:
+the `go_live` card, checked against the agent's real published state, and the
+`first_conversation` card, whose "was that you?" answer completes setup and ends the
+onboarding mode; `onboarding.first_conversation` posts it once `sync` finds the first
+visitor conversation (`firstConversationJob.ts`, `db/repositories/firstConversationRepository.ts`). `jobDescription.ts` drafts the
 job description the operator signs, and `jobDescriptionOffer.ts` offers it in the
 thread, between cards, once the wait ends. `app/composition/onboardingCopilot.ts`
 builds Ray's onboarding mode over them as one `CopilotModeContribution` (its cards,

@@ -107,7 +107,7 @@ const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the br
   + "An answer the brief declines returns refused, with a code and the reason, and records nothing.";
 
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "
-  + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; the question card asks the brief's open question and offers its guesses as choices; the voice card offers the drafted voices, each with a sample reply; the name card offers the drafted names. "
+  + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; the question card asks the brief's open question and offers its guesses as choices; the voice card offers the drafted voices, each with a sample reply; the name card offers the drafted names; the go-live card, once the job description is signed, is the operator's own click that publishes the assistant and switches on its link. "
   + "Returns the card's id and, for the question card, the slot it asks; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
   + "A shown card is the turn's last tool call: make any read, such as product_docs, and record any answer before it. "
   + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it. "

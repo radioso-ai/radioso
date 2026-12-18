@@ -24,6 +24,16 @@ export type FirstAnswerEndReason = (typeof firstAnswerEndReasons)[number];
 export const notesIngestEndReasons = ["limited_by_plan", "failed"] as const;
 export type NotesIngestEndReason = (typeof notesIngestEndReasons)[number];
 
+export const firstConversationBys = ["operator", "visitor"] as const;
+export type FirstConversationBy = (typeof firstConversationBys)[number];
+
+/**
+ * What marking the first conversation met: `marked` the first answer, `same` the answer already
+ * kept, `different` another answer kept first, `stale` a conversation the brief does not hold as
+ * its first (found again since, or erased).
+ */
+export type FirstConversationMark = "marked" | "same" | "different" | "stale";
+
 /** The transaction a dead-lettered job's hook writes through, so its write commits with the park. */
 export type BriefStoreTransaction = BackgroundJobFailureContext["transaction"];
 
@@ -62,6 +72,11 @@ export interface BriefRecord {
   /** The Ray proposal whose apply signed the brief, so a retried apply knows its own signing. */
   readonly signedProposalId: string | null;
   readonly setupCompletedAt: Date | null;
+  /** The first visitor conversation the brief's agent had since the brief began; null until one is found, and again once it is erased. */
+  readonly firstConversationId: string | null;
+  /** Whose that conversation was, as the operator said; setup completes with the answer. */
+  readonly firstConversationBy: FirstConversationBy | null;
+  readonly firstConversationAnsweredAt: Date | null;
   readonly observed: BriefObserved;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -194,6 +209,10 @@ export interface BriefStore {
   clearFirstAnswerEnded(input: { briefId: string }): Promise<void>;
   /** Records why the signed notes became no document. */
   recordNotesIngestEnded(input: { briefId: string; reason: NotesIngestEndReason }, transaction?: BriefStoreTransaction): Promise<void>;
+  /** Stores the first conversation while the brief holds none; false when one is stored already. */
+  recordFirstConversation(input: { briefId: string; conversationId: string }): Promise<boolean>;
+  /** Records whose the first conversation was and completes setup, in one write, once. */
+  markFirstConversation(input: { briefId: string; conversationId: string; by: FirstConversationBy }): Promise<FirstConversationMark>;
   /** Keeps the first answer to a card, by its digest, in one write, so two clicks cannot both answer it. */
   claimCardAnswer(input: { briefId: string; cardId: string; answerDigest: string }): Promise<CardAnswerClaim>;
   /** Gives a claimed card back when its answer could not be recorded, so it can be answered again. */

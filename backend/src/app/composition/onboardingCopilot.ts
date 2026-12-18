@@ -2,8 +2,10 @@ import type { AccountPermission } from "../../modules/account/public.js";
 import {
   cardAnswerSchemas,
   interviewCardTypes,
+  launchCardAnswerSchemas,
   type InterviewCardType,
   type JobDescriptionProposals,
+  type LaunchCards,
   type OnboardingInterview,
   type OnboardingMessages,
 } from "../../modules/onboarding/public.js";
@@ -91,6 +93,28 @@ const interviewCard = (interview: OnboardingInterview, cardType: InterviewCardTy
 });
 
 /**
+ * The cards that close the interview. Going live is the operator's own click through the agent's
+ * publish routes, so answering it asks what those routes ask; whose the first conversation was
+ * settles setup, which only a teammate who sets up agents may say.
+ */
+const launchCards = (launch: LaunchCards): readonly CopilotCardType[] => [
+  {
+    cardType: "go_live",
+    permissions: ["workspace.agents.manage"],
+    answerSchema: launchCardAnswerSchemas.go_live,
+    present: ({ workspaceId, cardRef }) => launch.presentGoLive({ workspaceId, cardRef }),
+    answer: ({ workspaceId, cardRef, answer }) => launch.answerGoLive({ workspaceId, cardRef, answer: launchCardAnswerSchemas.go_live.parse(answer) }),
+  },
+  {
+    cardType: "first_conversation",
+    permissions: ["workspace.agents.manage"],
+    answerSchema: launchCardAnswerSchemas.first_conversation,
+    present: ({ workspaceId, cardRef }) => launch.presentFirstConversation({ workspaceId, cardRef }),
+    answer: ({ workspaceId, operatorUserId, cardRef, answer }) => launch.answerFirstConversation({ workspaceId, operatorUserId, cardRef, answer: launchCardAnswerSchemas.first_conversation.parse(answer) }),
+  },
+];
+
+/**
  * Ray's onboarding mode, over the brief's interview: which turns run in it, the brief block they
  * read, the ports the onboarding tools call, and the card types, for the turn loop and the
  * proactive job alike. Binds the brief's thread messages to Ray's proactive messages over the same
@@ -98,12 +122,13 @@ const interviewCard = (interview: OnboardingInterview, cardType: InterviewCardTy
  */
 export const buildOnboardingCopilot = (input: {
   readonly interview: OnboardingInterview;
+  readonly launch: LaunchCards;
   readonly threads: CopilotModeContribution["tools"]["onboardingCards"];
   readonly queue: Pick<BackgroundJobQueue, "enqueue">;
   readonly messages: { bind(poster: ProactiveMessages): void };
 }): CopilotModeContribution => {
   const { interview } = input;
-  const cards = createCopilotCardRegistry(interviewCardTypes.map((cardType) => interviewCard(interview, cardType)));
+  const cards = createCopilotCardRegistry([...interviewCardTypes.map((cardType) => interviewCard(interview, cardType)), ...launchCards(input.launch)]);
   input.messages.bind(createCopilotProactiveMessages(input.queue, cards));
   return {
     cards,

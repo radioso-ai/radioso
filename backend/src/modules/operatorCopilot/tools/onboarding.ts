@@ -107,7 +107,8 @@ const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the ope
   + "Returns the card's id and, for a question card, the slot it asks; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
   + "Show a card once a turn: the same card again in that turn is refused. "
   + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it. "
-  + "A card the brief does not ask now returns refused, with a code and a reason naming the cards it shows, and shows nothing.";
+  + "A card the brief does not ask now returns refused, with a code and a reason naming the cards it shows, and shows nothing. "
+  + "Once it returns a cardId, write the reply.";
 
 const proposeJobDescriptionInput = z.object({}).strict();
 const proposeJobDescriptionOutput = z.union([
@@ -118,7 +119,8 @@ const proposeJobDescriptionOutput = z.union([
 /** Signing writes the agent's drafts and turns the notes into a document. */
 const SIGNING_PERMISSIONS = ["workspace.agents.manage", "workspace.documents.manage"] as const;
 
-const PROPOSE_JOB_DESCRIPTION_DESCRIPTION = "Draft the brief's job description as one proposal the operator reviews and signs: the assistant's name, its instruction, the exact greeting, the rules, the hand-off routine and the notes, each line marked as a draft or as applying now. "
+const PROPOSE_JOB_DESCRIPTION_DESCRIPTION = "Call this before replying whenever the onboarding context's jobDescription.next is propose, whatever the message. "
+  + "It drafts the brief's job description as one proposal the operator reviews and signs: the assistant's name, its instruction, the exact greeting, the rules, the hand-off routine and the notes, each line marked as a draft or as applying now. "
   + "Signing writes the drafts for Go live and applies the name at once; the operator can untick an item before signing. "
   + "Returns the proposal, whose card appears with your reply, so your reply introduces it in a sentence; tell the operator only what the card holds. "
   + "status not_ready: waitingFor names what the brief still needs (procedure: the hand-off answer; assemble: the drafts being written; purpose_missing: what the assistant is for; identity_options: the voices and names being drafted; name: the operator's choice of name). "

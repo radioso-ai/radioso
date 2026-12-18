@@ -469,6 +469,8 @@ describe("the voice and name cards", () => {
     await expect(w.interview.cardFor(w.scope(), { card: "voice" })).rejects.toMatchObject({ code: "card_not_allowed" });
     await w.slot(brief.id, "voice_options", options, "generated", "settled");
     await expect(w.interview.cardFor(w.scope(), { card: "voice" })).resolves.toEqual({ cardType: "voice", cardRef: { briefId: brief.id, optionsDigest: expect.stringMatching(/^[0-9a-f]{16}$/u) } });
+    // Ray shows the card rather than retelling the options, so it never reads them.
+    expect((await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))?.slots.map((slot) => slot.key)).not.toContain("voice_options");
   });
 
   it("shows the voices with what the operator chose, and records the voice clicked with their own words on it", async () => {

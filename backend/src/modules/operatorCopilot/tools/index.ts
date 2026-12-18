@@ -72,7 +72,7 @@ import type { RetrievalAuthoringCopilotToolDependencies } from "./retrievalAutho
 import { withoutStoredPresentation } from "../reviewedOperation.js";
 import { createProposalDetailTool } from "./proposalDetail.js";
 import type { CopilotProposalTargetTypeSet } from "../proposalContribution.js";
-import type { CopilotProposalDetailReadPort } from "../service.js";
+import type { CopilotPendingProposalLookup, CopilotProposalDetailReadPort } from "../service.js";
 import { createDocumentReviewedOperationTools } from "./documentReviewedOperations.js";
 import type { DocumentReviewedOperationToolDependencies } from "./documentReviewedOperations.js";
 import { createEmailChannelCopilotTools } from "./emailChannel.js";
@@ -128,7 +128,7 @@ type CopilotToolCatalogDependencies = AgentConfigurationCopilotToolDependencies
   & DocumentReviewedOperationToolDependencies
   & EmailChannelCopilotToolDependencies
   /** The onboarding mode, whose own tools are built here from its ports so they are governed with the rest. */
-  & { readonly mode: Pick<CopilotModeContribution, "tools"> }
+  & { readonly mode: Pick<CopilotModeContribution, "tools">; readonly proposalRepository: CopilotPendingProposalLookup }
   & { readonly workspaceSetupState: CopilotWorkspaceSetupStatePort }
   & { readonly reviewedProposalExecution: ReviewedProposalExecutionPort; readonly reviewedProposalOutcome: ReviewedProposalOutcomePort; readonly cancelReviewedProposal: CancelReviewedProposalPort; readonly proposalDetail: CopilotProposalDetailReadPort }
   /** The deployment's assembled target types; the first-party list when omitted. */

@@ -4,7 +4,7 @@ import { sql } from "kysely";
 
 import type { Db } from "../../shared/infra/kysely/types.js";
 import { nowMinusSeconds } from "../../shared/infra/kysely/sqlHelpers.js";
-import type { CopilotConversation, CopilotMcpProposalRecoveryPort, CopilotMessage, CopilotProposal, CopilotProposalApplyClaimGuard, CopilotProposalCard, CopilotProposalClaim, CopilotProposalDraft, CopilotProposalEvidence, CopilotProposalTargetTypeSet, CopilotRepositoryPort, CopilotRetentionPort } from "../../modules/operatorCopilot/public.js";
+import type { CopilotConversation, CopilotMcpProposalRecoveryPort, CopilotMessage, CopilotProposal, CopilotProposalApplyClaimGuard, CopilotProposalCard, CopilotProposalClaim, CopilotProposalDraft, CopilotProposalEvidence, CopilotPendingProposalLookup, CopilotProposalTargetTypeSet, CopilotRepositoryPort, CopilotRetentionPort } from "../../modules/operatorCopilot/public.js";
 import { presentProposalCard } from "../../modules/operatorCopilot/public.js";
 
 interface CopilotConversationRow { id: string; workspace_id: string; operator_user_id: string; title: string | null; status: string; created_at: Date; updated_at: Date; }
@@ -42,7 +42,7 @@ interface CopilotRepositoryWarningLog {
   warn(fields: { proposalId: string; targetType: string }, message: string): void;
 }
 
-export class CopilotRepository implements CopilotRepositoryPort, CopilotRetentionPort, CopilotMcpProposalRecoveryPort {
+export class CopilotRepository implements CopilotRepositoryPort, CopilotPendingProposalLookup, CopilotRetentionPort, CopilotMcpProposalRecoveryPort {
   constructor(
     private readonly db: Db,
     /** The deployment's assembled set, so a contributed target type reads back like a first-party one. */
@@ -272,6 +272,15 @@ export class CopilotRepository implements CopilotRepositoryPort, CopilotRetentio
       `.execute(trx);
       return { status: "retry_prepare" as const };
     });
+  }
+  async findPendingProposal(input: Parameters<CopilotPendingProposalLookup["findPendingProposal"]>[0]): Promise<CopilotProposal | null> {
+    const row = await this.db.selectFrom("copilot_proposals").select(proposalColumns)
+      .where("workspace_id", "=", input.workspaceId).where("operator_user_id", "=", input.operatorUserId)
+      .where("conversation_id", "=", input.conversationId).where("target_type", "=", input.targetType)
+      .where("version_token", "=", input.versionToken).where("status", "=", "pending")
+      .where(sql<boolean>`target_ref = ${JSON.stringify(input.targetRef)}::jsonb`)
+      .orderBy("created_at", "desc").executeTakeFirst();
+    return row ? mapProposal(row, this.targetTypes) : null;
   }
   async findProposal(input: { id: string; workspaceId: string; operatorUserId: string }): Promise<CopilotProposal | null> { const row = await this.db.selectFrom("copilot_proposals").select(proposalColumns).where("id", "=", input.id).where("workspace_id", "=", input.workspaceId).where("operator_user_id", "=", input.operatorUserId).executeTakeFirst(); return row ? mapProposal(row, this.targetTypes) : null; }
   async findMcpReviewedProposal(input: { id: string; workspaceId: string; operatorUserId: string; grantId: string; clientId: string }): Promise<CopilotProposal | null> {

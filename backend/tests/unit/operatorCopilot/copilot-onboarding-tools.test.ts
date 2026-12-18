@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../../src/app/composition/onboardingCopilot.js";
+import { buildOnboardingCopilot, createOnboardingThreadMessages, onboardingBundleProposals } from "../../../src/app/composition/onboardingCopilot.js";
 import { OnboardingInterview, OnboardingService, interviewCardTypes, type SetupOutcomesReader } from "../../../src/modules/onboarding/public.js";
 import { questionDigest } from "../../../src/modules/onboarding/jobs.js";
 import {
@@ -48,7 +48,7 @@ type CopilotOnboardingPort = CopilotModeContribution["tools"]["onboarding"];
 
 const recordingPort = () => ({
   addSource: vi.fn<CopilotOnboardingPort["addSource"]>(async () => ({ sourceId: SESSION, kind: "website", state: "reading" })),
-  recordAnswer: vi.fn<CopilotOnboardingPort["recordAnswer"]>(async (_thread, answer) => ({ slot: answer.slot, status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }] })),
+  recordAnswer: vi.fn<CopilotOnboardingPort["recordAnswer"]>(async (_thread, answer) => ({ slot: answer.slot, status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }], openCard: { card: "question", slot: "procedure" }, jobDescription: { next: "wait" } })),
   cardFor: vi.fn<CopilotOnboardingPort["cardFor"]>(async () => ({ cardType: "question", cardRef: { briefId: SESSION, slot: "first_question" } })),
   jobDescription: vi.fn<CopilotOnboardingPort["jobDescription"]>(async () => ({ state: "not_ready", waitingFor: ["procedure"] })),
 });
@@ -109,7 +109,10 @@ describe("Ray's onboarding tools", () => {
     await expect(invoke("record_brief_answer", { slot: "procedure", text: "Call the desk", skip: true })).resolves.toEqual(refused("answer_and_skip"));
     expect(port.recordAnswer).not.toHaveBeenCalled();
     expect(input.safeParse({ slot: "name", text: "Ava" }).success).toBe(false);
-    await expect(invoke("record_brief_answer", { slot: "procedure", skip: true })).resolves.toEqual({ slot: "procedure", status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }] });
+    await expect(invoke("record_brief_answer", { slot: "procedure", skip: true })).resolves.toEqual({
+      slot: "procedure", status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }],
+      openCard: { card: "question", slot: "procedure" }, jobDescription: { next: "wait" },
+    });
     expect(port.recordAnswer).toHaveBeenCalledWith(expect.objectContaining({ conversationId: THREAD }), { slot: "procedure", skip: true });
   });
 
@@ -214,7 +217,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
   const threadMessages = createOnboardingThreadMessages(repository, { draft: (scope) => jobDescription.draft(scope), proposals: { proposalRepository: repository, auditService: { record: async () => {} } }, accountOf: async () => ACCOUNT });
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: SESSION }) }, jobs, outcomes, messages: threadMessages.messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn.") };
-  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription, proposals: onboardingBundleProposals(repository) });
   const copilot = buildOnboardingCopilot({ interview, jobDescription, threads: repository, queue: jobs, messages: threadMessages });
   const proactive = createCopilotProactiveMessageHandler({
     threads: repository,

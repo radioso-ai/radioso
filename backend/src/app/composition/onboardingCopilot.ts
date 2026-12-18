@@ -3,6 +3,7 @@ import {
   cardAnswerSchemas,
   interviewCardTypes,
   type InterviewCardType,
+  type JobDescriptionProposals,
   type OnboardingBundle,
   type OnboardingInterview,
   type OnboardingMessages,
@@ -13,12 +14,18 @@ import {
   createCopilotProactiveMessages,
   createOnboardingBundleProposal,
   createOnboardingBundleProposalAdapter,
+  findPendingOnboardingBundleProposal,
   type CopilotCardType,
   type CopilotModeContribution,
 } from "../../modules/operatorCopilot/public.js";
 import type { BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 
 type ProactiveMessages = ReturnType<typeof createCopilotProactiveMessages>;
+
+/** The brief's job description as Ray's proposals hold it: pending in its thread at a version, or not. */
+export const onboardingBundleProposals = (proposals: Parameters<typeof findPendingOnboardingBundleProposal>[0]): JobDescriptionProposals => ({
+  pendingAt: async (input) => (await findPendingOnboardingBundleProposal(proposals, input)) !== null,
+});
 
 /**
  * The brief's thread on Ray's side: a new Ray conversation for the operator, Ray's line about a

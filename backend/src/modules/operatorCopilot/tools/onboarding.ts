@@ -1,15 +1,18 @@
 import { z } from "zod";
 
-import { jobDescriptionWaits, PASTED_TEXT_MAX_CHARS, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
+import { jobDescriptionNextSteps, jobDescriptionWaits, PASTED_TEXT_MAX_CHARS, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
 import { AppError, isStructuredAppError } from "../../../shared/domain/errors.js";
 import { requireCurrentCopilotPermissions } from "../authorization.js";
 import type { CopilotMode, CopilotToolDescriptor, CopilotToolInvocationContext } from "../contracts.js";
 import type { CopilotBriefAnswer, CopilotModeContribution, CopilotOnboardingThread } from "../contracts/onboardingAuthoring.js";
 import { copilotToolRefusal, copilotToolRefusalSchema, type CopilotToolRefusal } from "../toolRefusal.js";
 import { createOnboardingBundleProposal } from "../onboardingBundleProposalAdapter.js";
+import type { CopilotPendingProposalLookup, CopilotRepositoryPort } from "../service.js";
 import { proposalOutputSchema, type CopilotProposalToolDependencies } from "./shared.js";
 
-type OnboardingCopilotToolDependencies = CopilotModeContribution["tools"] & Pick<CopilotProposalToolDependencies, "proposalRepository" | "auditService">;
+type OnboardingCopilotToolDependencies = CopilotModeContribution["tools"] & Pick<CopilotProposalToolDependencies, "auditService"> & {
+  readonly proposalRepository: Pick<CopilotRepositoryPort, "createProposal"> & CopilotPendingProposalLookup;
+};
 
 /** The onboarding tools run in the onboarding mode, on the dashboard thread the brief is bound to. */
 const ONBOARDING_ONLY: readonly CopilotMode[] = ["onboarding"];
@@ -72,7 +75,13 @@ const recordAnswerInput = z.object({
   verdict: z.enum(["right", "not_quite"]).optional().describe("For first_answer only: whether the operator says the first answer is right."),
 }).strict();
 const cardChoice = z.object({ card: z.string(), slot: z.string().optional() }).strict();
-const recordAnswerOutput = z.union([z.object({ slot: z.string(), status: z.string(), origin: z.string(), nextCards: z.array(cardChoice) }).strict(), copilotToolRefusalSchema]);
+const recordAnswerOutput = z.union([
+  z.object({
+    slot: z.string(), status: z.string(), origin: z.string(), nextCards: z.array(cardChoice),
+    openCard: cardChoice.nullable(), jobDescription: z.object({ next: z.enum(jobDescriptionNextSteps) }).strict(),
+  }).strict(),
+  copilotToolRefusalSchema,
+]);
 
 const showCardInput = z.object({
   card: z.enum(showableCardTypes).describe("The card to show; it must be one allowedCards lists."),
@@ -90,7 +99,7 @@ const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the br
   + "first_question: the question they most want the assistant to answer. procedure: what should happen when a guest needs a person. "
   + "notes: a fact they want the assistant to know. voice_adjustment: their own words on the voice they chose, such as a word it never uses; skip: true clears them. first_answer: their verdict on the assistant's first answer, verdict right or not_quite, with what was wrong as text. "
   + "Pass their own words as text, or skip: true when they decline a question. Never record a side question as an answer. "
-  + "Returns the slot's status and nextCards, the cards the brief shows from now on. "
+  + "Returns the slot's status; nextCards, the cards the brief shows from now on; openCard, the card it asks next, the only one to show after this call; and jobDescription.next, propose when the job description is ready to propose. "
   + "An answer the brief declines returns refused, with a code and the reason, and records nothing.";
 
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "
@@ -140,6 +149,8 @@ const briefSourceOf = (input: z.infer<typeof addSourceInput>): BriefSource | Cop
 
 const isRefusal = (value: object): value is CopilotToolRefusal => "refused" in value;
 
+const cardChoiceOf = (card: { readonly card: string; readonly slot?: string }): z.infer<typeof cardChoice> => ({ card: card.card, ...(card.slot ? { slot: card.slot } : {}) });
+
 const sameRef = (left: Readonly<Record<string, unknown>>, right: Readonly<Record<string, unknown>>): boolean => {
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
@@ -170,7 +181,7 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
         if (isRefusal(answer)) return answer;
         return refusingAsResult(async () => {
           const result = await deps.onboarding.recordAnswer(threadOf(context), answer);
-          return { ...result, nextCards: result.nextCards.map((card) => ({ card: card.card, ...(card.slot ? { slot: card.slot } : {}) })) };
+          return { ...result, nextCards: result.nextCards.map(cardChoiceOf), openCard: result.openCard ? cardChoiceOf(result.openCard) : null };
         });
       },
     }),

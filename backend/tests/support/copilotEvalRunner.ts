@@ -32,7 +32,7 @@ import {
   type CopilotContextContributor,
   type CopilotModeContribution,
 } from "../../src/modules/operatorCopilot/public.js";
-import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../src/app/composition/onboardingCopilot.js";
+import { buildOnboardingCopilot, createOnboardingThreadMessages, onboardingBundleProposals } from "../../src/app/composition/onboardingCopilot.js";
 import { OnboardingInterview, OnboardingService, type SetupOutcomesReader } from "../../src/modules/onboarding/public.js";
 import type { SlotKey, SlotOrigin, SlotStatus } from "../../src/modules/onboarding/contracts/slots.js";
 import { questionDigest } from "../../src/modules/onboarding/jobs.js";
@@ -54,7 +54,7 @@ import type {
 import { createCopilotToolDescriptors } from "../../src/modules/operatorCopilot/tools/index.js";
 import { InMemoryCopilotRepository } from "./inMemoryCopilotRepository.js";
 import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "./inMemoryOnboarding.js";
-import type { CopilotRepositoryPort } from "../../src/modules/operatorCopilot/public.js";
+import type { CopilotPendingProposalLookup, CopilotRepositoryPort } from "../../src/modules/operatorCopilot/public.js";
 import type {
   CopilotEvalBriefState,
   CopilotEvalCase,
@@ -134,7 +134,7 @@ const evalRoutine = {
  */
 const openEvalBrief = async (
   state: CopilotEvalBriefState,
-  scope: { readonly workspaceId: string; readonly operatorUserId: string; readonly conversations: Pick<CopilotRepositoryPort, "createConversation" | "createProposal"> },
+  scope: { readonly workspaceId: string; readonly operatorUserId: string; readonly conversations: Pick<CopilotRepositoryPort, "createConversation" | "createProposal"> & CopilotPendingProposalLookup },
 ): Promise<{ readonly mode: CopilotModeContribution; readonly conversationId: string }> => {
   const briefs = new InMemoryBriefStore();
   briefs.agentsByWorkspace.set(scope.workspaceId, { defaultAgentId: COPILOT_EVAL_AGENT_ID, agentIds: [COPILOT_EVAL_AGENT_ID] });
@@ -155,7 +155,7 @@ const openEvalBrief = async (
   // No job runs in a case, so the thread is never offered a job description it waited for.
   const thread = createOnboardingThreadMessages(scope.conversations, { draft: (target) => jobDescription.draft(target), proposals: { proposalRepository: scope.conversations, auditService: { record: async () => {} } }, accountOf: async () => null });
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs, outcomes, messages: thread.messages });
-  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription, proposals: onboardingBundleProposals(scope.conversations) });
   const mode = buildOnboardingCopilot({ interview, jobDescription, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
 
   const german = state === "awaiting_procedure" || state === "choosing_voice";
@@ -199,7 +199,7 @@ const openEvalBrief = async (
  * composed and governed; only the ports behind them are the brief's, the way the catalog builds them
  * from the mode it is handed. A live run's catalog is the app's, so it cannot be rebuilt here.
  */
-const callingBrief = (tools: ReadonlyArray<CopilotToolDescriptor>, mode: CopilotModeContribution, proposalRepository: CopilotProposalToolDependencies["proposalRepository"]): ReadonlyArray<CopilotToolDescriptor> => {
+const callingBrief = (tools: ReadonlyArray<CopilotToolDescriptor>, mode: CopilotModeContribution, proposalRepository: CopilotProposalToolDependencies["proposalRepository"] & CopilotPendingProposalLookup): ReadonlyArray<CopilotToolDescriptor> => {
   const bound = new Map(createOnboardingCopilotTools({ ...mode.tools, proposalRepository, auditService: { record: async () => {} } }).map((descriptor) => [descriptor.name, descriptor]));
   return tools.map((descriptor) => {
     const own = bound.get(descriptor.name);
@@ -250,7 +250,7 @@ export interface CopilotTurnObservationDependencies {
    * through the composed one and a proposal keyed to an in-memory conversation id would not
    * satisfy the foreign key it is stored under.
    */
-  readonly repository?: CopilotRepositoryPort;
+  readonly repository?: CopilotRepositoryPort & CopilotPendingProposalLookup;
 }
 
 const toolCallsFromTrace = (events: ReadonlyArray<AgentTraceEvent>): CopilotObservedToolCall[] => {
@@ -814,6 +814,7 @@ callerKind: "human" as const,
         createdAt: evalDate(REFERENCE_NOW),
         updatedAt: evalDate(REFERENCE_NOW),
       }),
+      findPendingProposal: async () => null,
     },
     proposalAdapters: [...copilotProposalTargetTypes.filter((targetType) => targetType !== "privacy_setting" && targetType !== "time_zone_setting").map((targetType) => ({
       targetType,

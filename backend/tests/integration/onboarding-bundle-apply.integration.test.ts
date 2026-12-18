@@ -386,6 +386,8 @@ describeIntegration("signing the job description against Postgres", () => {
 
     const stale = await propose();
     expect(stale).toMatchObject({ targetType: "onboarding_bundle", targetLabel: "Mira" });
+    // Asking again at the same version hands the pending card back rather than drafting a second.
+    expect((await propose()).proposalId).toBe(stale.proposalId);
     expect(await card(stale.proposalId)).toMatchObject({ currentVersionMatches: true, preview: { targetLabel: "Mira" } });
     // An edited slot moves the brief on, so the card drafted before it goes stale and Ray drafts again.
     await new OnboardingBriefRepository(database.kysely).writeSlot({ briefId: seeded.briefId, key: "notes", value: { items: [{ text: "Check-in is from 3 pm.", origin: "operator" }, { text: "Dogs are welcome.", origin: "operator" }] }, origin: "operator", status: "settled", sourceRef: null });

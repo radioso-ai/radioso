@@ -47,6 +47,19 @@ export interface JobDescriptionPayload {
 export const jobDescriptionWaits = ["procedure", "assemble", "purpose_missing", "identity_options", "name"] as const;
 export type JobDescriptionWait = (typeof jobDescriptionWaits)[number];
 
+/**
+ * What Ray does about the job description now: propose it, wait for what it waits for, leave the
+ * proposal pending at its current version, or nothing while a card is open or the brief is signed.
+ */
+export const jobDescriptionNextSteps = ["propose", "wait", "proposed", "none"] as const;
+export type JobDescriptionNext = (typeof jobDescriptionNextSteps)[number];
+
+/** Ray's proposals of a brief's job description, as the brief reads them. */
+export interface JobDescriptionProposals {
+  /** Whether the brief's thread holds a pending proposal of its job description at this version token. */
+  pendingAt(input: { workspaceId: string; conversationId: string; operatorUserId: string; briefId: string; versionToken: string }): Promise<boolean>;
+}
+
 export type JobDescriptionDraft =
   | { readonly state: "ready"; readonly payload: JobDescriptionPayload; readonly versionToken: string }
   | { readonly state: "not_ready"; readonly waitingFor: readonly JobDescriptionWait[] }

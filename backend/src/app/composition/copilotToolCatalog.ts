@@ -59,7 +59,7 @@ import { websiteCrawlerCopilotPrimitives } from "../../modules/websiteCrawler/pu
 import type { CopilotProposalAdapterContribution, CopilotProposalTargetTypeSet, CopilotToolContribution, CopilotToolDescriptor } from "../../modules/operatorCopilot/public.js";
 import { createContributedProposalToolContributions } from "../../modules/operatorCopilot/tools/contributedProposals.js";
 import { copilotApplicationPrimitiveRegistry, resolveCopilotToolContributions } from "../../modules/operatorCopilot/public.js";
-import type { CopilotModeContribution, CopilotRepositoryPort } from "../../modules/operatorCopilot/public.js";
+import type { CopilotModeContribution, CopilotPendingProposalLookup, CopilotRepositoryPort } from "../../modules/operatorCopilot/public.js";
 import type { CopilotAuditPort } from "../../modules/operatorCopilot/public.js";
 import { enrichCopilotToolCatalog } from "../../modules/operatorCopilot/catalog.js";
 import { assertCopilotCapabilityProvenance, assertCopilotCapabilityProvenanceRegistry } from "../../modules/operatorCopilot/capabilityProvenance.js";
@@ -199,7 +199,7 @@ export const createCopilotToolCatalog = (deps: {
   readonly productDocs: CopilotProductDocsPort;
   /** The onboarding mode: its own tools are built from its ports with the rest of the catalog. */
   readonly mode: Pick<CopilotModeContribution, "tools">;
-  readonly proposalRepository: Pick<CopilotRepositoryPort, "createProposal">;
+  readonly proposalRepository: Pick<CopilotRepositoryPort, "createProposal"> & CopilotPendingProposalLookup;
   readonly proposalRecovery: CopilotMcpProposalRecoveryPort;
   readonly proposalAdapters: CopilotProposalAdapterRegistry;
   readonly auditService: CopilotAuditPort;

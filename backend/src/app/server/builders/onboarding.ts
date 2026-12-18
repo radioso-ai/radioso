@@ -3,7 +3,7 @@ import { buildContactDeliveryResolver } from "../../composition/contactDelivery.
 import { buildOnboardingComposition, type OnboardingCompositionInput } from "../../composition/onboarding.js";
 import { buildJobDescriptionService, type JobDescriptionCompositionInput } from "../../composition/onboardingBundleApply.js";
 import { createCopilotWorkspaceAccountResolver } from "../../composition/copilotToolCatalog.js";
-import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../composition/onboardingCopilot.js";
+import { buildOnboardingCopilot, createOnboardingThreadMessages, onboardingBundleProposals } from "../../composition/onboardingCopilot.js";
 import { buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
 import type { CrawlerPort } from "../../../modules/agentWizard/public.js";
 import { assertPublicWebsiteUrl, createRadiosoSiteUrlDiscovery } from "../../../modules/websiteCrawler/public.js";
@@ -78,6 +78,7 @@ export const buildOnboardingServices = (input: {
     logger: input.logger,
     messages: threadMessages.messages,
     jobDescription,
+    jobDescriptionProposals: onboardingBundleProposals(repositories.copilotRepository),
   });
   const copilot = buildOnboardingCopilot({
     interview: onboarding.interview,

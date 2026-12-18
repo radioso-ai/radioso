@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { OnboardingService } from "../../../src/modules/onboarding/briefService.js";
 import type { OnboardingMessages } from "../../../src/modules/onboarding/contracts/briefs.js";
-import type { JobDescriptionDraft, OnboardingBundle } from "../../../src/modules/onboarding/contracts/jobDescription.js";
+import type { JobDescriptionDraft, JobDescriptionProposals, OnboardingBundle } from "../../../src/modules/onboarding/contracts/jobDescription.js";
 import type { SetupOutcome, SetupOutcomesReader } from "../../../src/modules/onboarding/contracts/setupOutcomes.js";
 import { cardAnswerKind, planInterview, type InterviewCardType } from "../../../src/modules/onboarding/domain/interviewCards.js";
 import { OnboardingInterview } from "../../../src/modules/onboarding/interview.js";
@@ -28,7 +28,7 @@ const outcomes: SetupOutcome[] = [
   { id: "material_read", state: "in_progress", detail: { kind: "reading", pagesReady: 2, pagesKnown: 41 } },
 ];
 
-const world = (drafts?: Pick<OnboardingBundle, "draft">) => {
+const world = (drafts?: Pick<OnboardingBundle, "draft">, proposals: JobDescriptionProposals = { pendingAt: async () => false }) => {
   const briefs = new InMemoryBriefStore();
   briefs.agentsByWorkspace.set(WORKSPACE, { defaultAgentId: AGENT, agentIds: [AGENT, SECOND_AGENT] });
   const progress = new FakeSourceProgress();
@@ -47,7 +47,7 @@ const world = (drafts?: Pick<OnboardingBundle, "draft">) => {
   const telemetry = { emit: vi.fn(async () => null) };
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: vi.fn(async () => ({ documentId: SESSION })) }, jobs, outcomes: setupOutcomes, telemetry, messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn, and a shuttle meets the 10:40 train.") };
-  const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, jobDescription: drafts ?? draftingJobDescription(briefs), telemetry });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, jobDescription: drafts ?? draftingJobDescription(briefs), proposals, telemetry });
   const start = async (operatorUserId = OPERATOR, agentId: string | null = null) => {
     const { brief } = await service.startBrief({ workspaceId: WORKSPACE, operatorUserId, agentId, operatorLanguage: "de" });
     snapshot.briefId ??= brief.id;
@@ -339,6 +339,7 @@ describe("what Ray records in the thread", () => {
     await w.start();
     expect(await w.interview.recordAnswer(w.scope(), { slot: "first_question", text: QUESTION })).toEqual({
       slot: "first_question", status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }, { card: "sources" }],
+      openCard: { card: "sources" }, jobDescription: { next: "wait" },
     });
   });
 
@@ -392,7 +393,7 @@ describe("the brief Ray reads", () => {
       allowedCards: [{ card: "question", slot: "first_question" }, { card: "sources" }],
       waiting: [{ kind: "source", sourceId: expect.any(String) }],
       assistantName: null,
-      jobDescription: { state: "not_ready", waitingFor: ["procedure", "identity_options"] },
+      jobDescription: { state: "not_ready", waitingFor: ["procedure", "identity_options"], next: "wait" },
     });
     expect(context?.slots.find((row) => row.key === "business_name")).toEqual({ key: "business_name", status: "proposed", origin: "source", value: JSON.stringify({ text: "Stillwater Retreat", confidence: "high" }) });
     expect(context?.slots.find((row) => row.key === "voice_samples")?.value).toHaveLength(300);
@@ -404,6 +405,38 @@ describe("the brief Ray reads", () => {
     await w.slot(brief.id, "name", { text: "Mira" }, "operator", "settled");
 
     await expect(w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id })).resolves.toMatchObject({ assistantName: "Mira", jobDescription: { state: "ready", waitingFor: [] } });
+  });
+
+  it("tells Ray to propose a ready job description once no card is open, and not again while that version is pending", async () => {
+    let versionToken = "jd1.a.b.c";
+    const pending = new Set<string>();
+    const proposals = { pendingAt: vi.fn(async (input: { versionToken: string }) => pending.has(input.versionToken)) };
+    const w = world({ draft: async () => ({ state: "ready", payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId: "brief", briefVersion: 4, items: [] }, versionToken }) }, proposals);
+    const brief = await w.start();
+    const next = async () => (await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))?.jobDescription.next;
+
+    expect(await next()).toBe("none");
+    await w.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "tell_myself" } });
+    await w.slot(brief.id, "first_question", { text: QUESTION, language: null }, "operator", "settled");
+    await expect(w.interview.recordAnswer(w.scope(), { slot: "procedure", text: "Take their name and pass it on." })).resolves.toMatchObject({ openCard: null, jobDescription: { next: "propose" } });
+    expect(await next()).toBe("propose");
+
+    pending.add(versionToken);
+    expect(await next()).toBe("proposed");
+    expect(proposals.pendingAt).toHaveBeenLastCalledWith({ workspaceId: WORKSPACE, conversationId: THREAD, operatorUserId: OPERATOR, briefId: brief.id, versionToken });
+    versionToken = "jd1.a.b.d";
+    expect(await next()).toBe("propose");
+  });
+
+  it("names the card a recorded answer leads to", async () => {
+    const w = world();
+    const brief = await w.start();
+    await w.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "tell_myself" } });
+
+    await expect(w.interview.recordAnswer(w.scope(), { slot: "first_question", text: QUESTION })).resolves.toMatchObject({
+      openCard: { card: "question", slot: "procedure" },
+      jobDescription: { next: "wait" },
+    });
   });
 
   it("is null for a brief that is gone", async () => {

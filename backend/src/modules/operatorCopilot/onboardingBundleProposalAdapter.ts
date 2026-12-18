@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-import type { CopilotAuditPort, CopilotOnboardingBundleProposalAdapter, CopilotSurface } from "./contracts.js";
+import type { CopilotAuditPort, CopilotOnboardingBundleProposalAdapter, CopilotProposal, CopilotSurface } from "./contracts.js";
 import type { CopilotJobDescriptionDraft, CopilotOnboardingBundlePort } from "./contracts/onboardingAuthoring.js";
-import type { CopilotRepositoryPort } from "./service.js";
+import type { CopilotPendingProposalLookup, CopilotRepositoryPort } from "./service.js";
 import { boundedSummary, recordProposalCreated } from "./tools/shared.js";
 
 const targetRefSchema = z.object({ briefId: z.string().uuid() });
@@ -49,17 +49,33 @@ export const createOnboardingBundleProposalAdapter = (deps: { readonly bundle: C
   canRetryAfterInterruptedApply: () => true,
 });
 
+type BundleProposals = Pick<CopilotRepositoryPort, "createProposal"> & CopilotPendingProposalLookup;
+
+/** The brief's job description pending in its thread at this version, if Ray proposed it there already. */
+export const findPendingOnboardingBundleProposal = (
+  proposals: CopilotPendingProposalLookup,
+  input: { readonly workspaceId: string; readonly operatorUserId: string; readonly conversationId: string; readonly briefId: string; readonly versionToken: string },
+): Promise<CopilotProposal | null> => {
+  const { briefId, ...scope } = input;
+  return proposals.findPendingProposal({ ...scope, targetType: "onboarding_bundle", targetRef: { briefId } });
+};
+
 /**
  * Stores a drafted job description as a proposal on the brief's thread and audits it, for the
- * propose tool and for the post that offers it once the brief stops waiting. The card's name and
- * sentence are the payload's own, so the card a turn streams is the one a reload shows.
+ * propose tool and for the post that offers it once the brief stops waiting. A proposal pending
+ * there at the same version is handed back instead, so asking again, or a retried offer, drafts no
+ * second card. The card's name and sentence are the payload's own, so the card a turn streams is
+ * the one a reload shows.
  */
 export const createOnboardingBundleProposal = async (
-  deps: { readonly proposalRepository: Pick<CopilotRepositoryPort, "createProposal">; readonly auditService: CopilotAuditPort },
+  deps: { readonly proposalRepository: BundleProposals; readonly auditService: CopilotAuditPort },
   scope: { readonly workspaceId: string; readonly accountId: string; readonly operatorUserId: string; readonly conversationId: string; readonly surface: CopilotSurface },
   draft: Extract<CopilotJobDescriptionDraft, { state: "ready" }>,
 ): Promise<{ readonly proposalId: string; readonly targetType: "onboarding_bundle"; readonly targetLabel: string; readonly summary: string }> => {
   const summary = boundedSummary(draft.payload.summary);
+  const proposed = { targetType: "onboarding_bundle", targetLabel: draft.payload.name, summary } as const;
+  const pending = await findPendingOnboardingBundleProposal(deps.proposalRepository, { ...scope, briefId: draft.briefId, versionToken: draft.versionToken });
+  if (pending) return { proposalId: pending.id, ...proposed };
   const proposal = await deps.proposalRepository.createProposal({
     workspaceId: scope.workspaceId,
     operatorUserId: scope.operatorUserId,
@@ -71,5 +87,5 @@ export const createOnboardingBundleProposal = async (
     evidence: null,
   });
   await recordProposalCreated(deps.auditService, scope, proposal);
-  return { proposalId: proposal.id, targetType: "onboarding_bundle", targetLabel: draft.payload.name, summary };
+  return { proposalId: proposal.id, ...proposed };
 };

@@ -217,6 +217,11 @@ export interface CopilotRepositoryPort {
   >;
 }
 
+/** Finds a proposal pending in a conversation at one version, so proposing the same target again hands it back. */
+export interface CopilotPendingProposalLookup {
+  findPendingProposal(input: { workspaceId: string; operatorUserId: string; conversationId: string; targetType: CopilotStoredProposalTargetType; targetRef: unknown; versionToken: string }): Promise<CopilotProposal | null>;
+}
+
 interface OperatorCopilotServiceDeps extends CopilotTurnRunnerDeps {
   readonly proposalAdapters?: ReadonlyArray<CopilotProposalAdapter>;
   readonly appBaseUrl?: string | null;

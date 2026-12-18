@@ -7,6 +7,7 @@ import type {
   CopilotProposalDraft,
   CopilotProposalApplyClaimGuard,
   CopilotProposalClaim,
+  CopilotPendingProposalLookup,
   CopilotRepositoryPort,
   CopilotRetentionPort,
   CopilotPostState,
@@ -21,7 +22,7 @@ import type {
  * app, the service unit tests, and the Ray eval suite. The collections are public so a test can
  * assert on what a turn persisted without going through the port.
  */
-export class InMemoryCopilotRepository implements CopilotRepositoryPort, CopilotRetentionPort, CopilotThreadStore {
+export class InMemoryCopilotRepository implements CopilotRepositoryPort, CopilotPendingProposalLookup, CopilotRetentionPort, CopilotThreadStore {
   conversations: CopilotConversation[] = [];
   messages: CopilotMessage[] = [];
   cards: CopilotStoredCard[] = [];
@@ -200,6 +201,12 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
     const proposal: CopilotProposal = { ...input, origin, conversationId: origin.type === "conversation" ? origin.conversationId : null, operatorMcpInvocationId: origin.type === "operator_mcp_invocation" ? origin.invocationId : null, id: randomUUID(), executionInvocationId: null, messageId: null, reviewDigest: input.reviewDigest ?? null, reviewSnapshot: input.reviewSnapshot ?? null, expiresAt: input.expiresAt ?? null, confirmationRequirement: input.confirmationRequirement ?? null, changeEffect: input.changeEffect ?? null, approvedAt: null, approvedByUserId: null, approvalDigest: null, status: "pending", reason: null, appliedRef: null, createdAt, updatedAt: createdAt };
     this.proposals.push(proposal);
     return proposal;
+  }
+
+  async findPendingProposal(input: Parameters<CopilotPendingProposalLookup["findPendingProposal"]>[0]): Promise<CopilotProposal | null> {
+    return [...this.proposals].reverse().find((proposal) => proposal.workspaceId === input.workspaceId && proposal.operatorUserId === input.operatorUserId
+      && proposal.conversationId === input.conversationId && proposal.targetType === input.targetType && proposal.versionToken === input.versionToken
+      && proposal.status === "pending" && JSON.stringify(proposal.targetRef) === JSON.stringify(input.targetRef)) ?? null;
   }
 
   async findProposal(input: { id: string; workspaceId: string; operatorUserId: string }): Promise<CopilotProposal | null> {

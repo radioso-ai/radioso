@@ -236,7 +236,14 @@ workspace, which the onboarding turn cap counts across. Each turn reads
 slot summaries (300 characters at most), the first-answer gate, the card the brief
 waits on (`openCard`), the cards Ray may show next (`allowedCards`), the name the
 operator chose (`assistantName`), and whether the job description is ready
-(`jobDescription`, with what it waits for).
+(`jobDescription`, with what it waits for). `jobDescription.next` is what Ray does
+about it: `propose` once it is ready, no card is open and no proposal of it is
+pending in the thread at its version token (`JobDescriptionProposals`, a port
+composition implements over Ray's proposals); `proposed` while one is; `wait`
+while it is not ready; `none` while a card is open or the brief is signed.
+`recordAnswer` returns the plan's next `openCard` and `jobDescription.next` with
+the slot it recorded. The voices and names stay out of the slot summaries, so Ray
+shows their cards rather than retelling them.
 
 `domain/interviewCards.ts` plans the interview as a pure function: material first,
 then the operator's own question, then the verdict on the first answer, then the

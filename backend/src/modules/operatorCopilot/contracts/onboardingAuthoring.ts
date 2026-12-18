@@ -1,4 +1,4 @@
-import type { JobDescriptionPayload, JobDescriptionWait, OnboardingBundle, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
+import type { JobDescriptionNext, JobDescriptionPayload, JobDescriptionWait, OnboardingBundle, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
 import type { CopilotContextContributor } from "../context/contributor.js";
 import type { CopilotOnboardingBundleProposalAdapter } from "../contracts.js";
 import type { CopilotCardRegistry } from "../messageCards.js";
@@ -83,7 +83,14 @@ export interface CopilotOnboardingPort {
   recordAnswer(
     thread: CopilotOnboardingThread,
     answer: CopilotBriefAnswer,
-  ): Promise<{ readonly slot: string; readonly status: string; readonly origin: string; readonly nextCards: readonly CopilotOnboardingCardChoice[] }>;
+  ): Promise<{
+    readonly slot: string;
+    readonly status: string;
+    readonly origin: string;
+    readonly nextCards: readonly CopilotOnboardingCardChoice[];
+    readonly openCard: CopilotOnboardingCardChoice | null;
+    readonly jobDescription: { readonly next: JobDescriptionNext };
+  }>;
   /** The type and reference of the card row to create, once the plan allows the card; a refusal otherwise. */
   cardFor(thread: CopilotOnboardingThread, card: CopilotOnboardingCardRequest): Promise<{ readonly cardType: string; readonly cardRef: Readonly<Record<string, unknown>> }>;
   /** The job description to propose; a refusal once the brief is signed. */

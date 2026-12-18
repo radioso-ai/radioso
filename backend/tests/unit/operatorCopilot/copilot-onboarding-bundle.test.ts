@@ -214,6 +214,20 @@ describe("propose_job_description", () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "copilot.proposal.created", metadata: expect.objectContaining({ proposalId: stored.id, targetType: "onboarding_bundle", surface: "dashboard" }) }));
   });
 
+  it("hands back the proposal pending at the same version instead of drafting another, and drafts anew once the version moves", async () => {
+    let versionToken = "jd1.a.b.c";
+    const { invoke, repository, audit } = toolOver(async () => ({ state: "ready", briefId: BRIEF, payload, versionToken }));
+
+    const first = await invoke();
+    await expect(invoke()).resolves.toEqual(first);
+    expect(repository.proposals).toHaveLength(1);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+
+    versionToken = "jd1.a.b.d";
+    await expect(invoke()).resolves.not.toEqual(first);
+    expect(repository.proposals).toHaveLength(2);
+  });
+
   it("says what the job description still waits for, and drafts nothing", async () => {
     const { invoke, repository } = toolOver(async () => ({ state: "not_ready", waitingFor: ["assemble", "identity_options"] }));
 

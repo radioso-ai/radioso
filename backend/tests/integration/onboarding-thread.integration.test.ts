@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../src/app/composition/onboardingCopilot.js";
+import { buildOnboardingCopilot, createOnboardingThreadMessages, onboardingBundleProposals } from "../../src/app/composition/onboardingCopilot.js";
 import { CopilotRepository } from "../../src/db/repositories/copilotRepository.js";
 import { CopilotThreadRepository } from "../../src/db/repositories/copilotThreadRepository.js";
 import { OnboardingBriefRepository } from "../../src/db/repositories/onboardingBriefRepository.js";
@@ -66,7 +66,7 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
     const jobDescription = draftingJobDescription(briefs);
     const threadMessages = createOnboardingThreadMessages(conversations, { draft: (scope) => jobDescription.draft(scope), proposals: { proposalRepository: conversations, auditService: { record: async () => {} } }, accountOf: async () => accountId });
     const service = new OnboardingService({ briefs, progress: material, websites, documents: { createText: async () => ({ documentId }) }, jobs, outcomes, messages: threadMessages.messages });
-    const interview = new OnboardingInterview({ briefs, progress: material, outcomes, service, answers: { readAnswer: async () => ANSWER }, websites, jobDescription });
+    const interview = new OnboardingInterview({ briefs, progress: material, outcomes, service, answers: { readAnswer: async () => ANSWER }, websites, jobDescription, proposals: onboardingBundleProposals(conversations) });
     const copilot = buildOnboardingCopilot({ interview, jobDescription, threads, queue: jobs, messages: threadMessages });
     const probe = { ask: async () => ({ outcome: "answered" as const, testSessionId: randomUUID(), turnId: randomUUID(), attemptId: randomUUID(), citations: [] }) };
     const firstAnswer = createFirstAnswerJobHandler({ briefs, progress: material, probe, excerpts: material, jobs, messages: threadMessages.messages });

@@ -417,6 +417,14 @@ const declarations: readonly PolicyDeclaration[] = [
   ].map(([method, path, permission]) => sessionOnly(method, path, permission)),
   ...["/analyze-website", "/analyze-website/stream", "/create"]
     .map((path) => sessionOnly("POST", `/api/v1/agent-wizard${path}`, "workspace.agents.manage")),
+  // An onboarding brief is bound to the teammate who starts it.
+  ...[
+    ["POST", "/api/v1/onboarding/briefs", "workspace.agents.manage"],
+    ["GET", "/api/v1/onboarding/briefs/:briefId", "workspace.agents.read"],
+    ["POST", "/api/v1/onboarding/briefs/:briefId/sources", "workspace.agents.manage"],
+    ["POST", "/api/v1/onboarding/briefs/:briefId/answers", "workspace.agents.manage"],
+    ["POST", "/api/v1/onboarding/briefs/:briefId/sync", "workspace.agents.manage"],
+  ].map(([method, path, permission]) => sessionOnly(method, path, permission)),
   ...["PUT", "DELETE"].map((method) =>
     sessionOnly(method, "/api/v1/answer-feedback/messages/:assistantMessageId", "workspace.chat.use")),
   ...[

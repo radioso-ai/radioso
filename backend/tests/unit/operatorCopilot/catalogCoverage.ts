@@ -779,4 +779,13 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
   applyCopilotProposal: copilotUiOnly,
   dismissCopilotProposal: copilotUiOnly,
   approveCopilotProposal: permanent("Permanent exclusion: approving a signed-in-tier reviewed operation is human-only proof of consent; no Ray or MCP tool may record it."),
+  // The onboarding routes drive the onboarding thread; Ray reaches the same OnboardingService
+  // through its own onboarding tools, not through these routes.
+  ...coverage([
+    "startOnboardingBrief",
+    "getOnboardingBrief",
+    "addOnboardingSource",
+    "recordOnboardingAnswer",
+    "syncOnboardingBrief",
+  ], permanent("Permanent exclusion: these routes drive the onboarding thread; Ray reaches the same service through its onboarding tools.")),
 };

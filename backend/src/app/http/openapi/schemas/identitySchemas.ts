@@ -338,6 +338,7 @@ export const registerIdentitySchemas = (registry: OpenAPIRegistry, schemas: Open
     WorkspaceListResponseSchema,
     WorkspaceSummaryResponseSchema,
     WorkspaceSetupStateSchema,
+    SetupOutcomeSchema,
     UpdateWorkspaceSetupStateRequestSchema,
     RegisterRequestSchema,
     CreateAccountRequestSchema,

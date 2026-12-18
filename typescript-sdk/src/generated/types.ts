@@ -5068,6 +5068,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/onboarding/briefs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start an onboarding brief
+         * @description Opens the agent's brief, bound to the signed-in teammate, or returns the one the agent already has.
+         */
+        post: operations["startOnboardingBrief"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/briefs/{briefId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an onboarding brief
+         * @description The brief's sources and how far each is read, its slots, whether the first answer can run, and the setup outcomes. Reads only; sync advances it.
+         */
+        get: operations["getOnboardingBrief"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/briefs/{briefId}/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a source to an onboarding brief
+         * @description A public site, files already uploaded through `POST /api/v1/document/import`, pasted text, or `tell_myself`. A site's key pages are read at once; its crawl starts when the first question is ranked or after a minute, whichever comes first, capped below the plan's remaining documents.
+         */
+        post: operations["addOnboardingSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/briefs/{briefId}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer an onboarding question
+         * @description Records the operator's answer to `first_question`, `procedure` or `notes`, or skips it. The first question ranks each site's pages for the crawl.
+         */
+        post: operations["recordOnboardingAnswer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/onboarding/briefs/{briefId}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync an onboarding brief
+         * @description Reconciles the brief with what the workers have read: enqueues the first read for newly ready files and the first answer once it can run, and records each setup outcome's change once. Idempotent; call it while `waiting` is not empty.
+         */
+        post: operations["syncOnboardingBrief"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/evals/revision-runs": {
         parameters: {
             query?: never;
@@ -5941,7 +6041,7 @@ export interface components {
             /** @description A typed description of what the outcome looks like now; null when the state says it all. */
             detail: {
                 /** @enum {string} */
-                kind: "drafting" | "reading" | "processing_file" | "nothing_readable" | "no_hand_off" | "destination_only" | "notice_sent" | "mail_not_sent" | "notice_refused" | "no_public_door" | "unconfirmed" | "by_operator" | "by_visitor";
+                kind: "drafting" | "reading" | "processing_file" | "limited_by_plan" | "nothing_readable" | "no_hand_off" | "destination_only" | "notice_sent" | "mail_not_sent" | "notice_refused" | "no_public_door" | "unconfirmed" | "by_operator" | "by_visitor";
                 /** @description With kind reading: pages read so far. */
                 pagesReady?: number;
                 /** @description With kind reading: pages found so far. */
@@ -13610,6 +13710,163 @@ export interface components {
         PendingApprovalDecisionListResponse: {
             decisions: components["schemas"]["PendingApprovalDecision"][];
         };
+        OnboardingBrief: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            agentId: string;
+            /** @description Bumped by every source or slot write. */
+            version: number;
+            operatorLanguage: string | null;
+            /** @description The language the first material is written in, once the first read detects it. */
+            agentLanguage: string | null;
+            /** Format: uuid */
+            copilotConversationId: string | null;
+            signed: boolean;
+            setupCompleted: boolean;
+            sources: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                kind: "website" | "file" | "text" | "tell_myself";
+                /** Format: date-time */
+                submittedAt: string;
+                /** @description Given before the first question was answered; the first answer waits for such a file to be read. */
+                beforeFirstQuestion: boolean;
+                /**
+                 * @description How far the source has been read.
+                 * @enum {string}
+                 */
+                state: "waiting_to_start" | "reading" | "read" | "nothing_read" | "limited_by_plan" | "failed" | "waiting_for_notes" | "noted";
+                website: {
+                    url: string | null;
+                    /**
+                     * Format: uuid
+                     * @description Null until the crawl starts: up to a minute after the site is given, or as soon as the first question is ranked.
+                     */
+                    crawlJobId: string | null;
+                    pagesReady: number;
+                    pagesKnown: number;
+                    /** @description The crawl stopped at the page limit the plan's documents set. */
+                    limitedByPlan: boolean;
+                    /** @description The pages ranked for the first question, read first; null until ranked. */
+                    rankedUrls: string[] | null;
+                } | null;
+                document: {
+                    /** Format: uuid */
+                    documentId: string;
+                    title: string;
+                    /** @enum {string} */
+                    status: "processing" | "ready" | "failed";
+                    /**
+                     * @description Why a failed document is unreadable: `empty_content` for a file with no text layer, such as a scanned PDF.
+                     * @enum {string|null}
+                     */
+                    failure: "empty_content" | "too_large" | "unreadable" | "usage_limit" | null;
+                } | null;
+            }[];
+            slots: {
+                key: string;
+                /** @enum {string} */
+                status: "pending" | "proposed" | "settled" | "skipped" | "declined";
+                /** @enum {string} */
+                origin: "source" | "operator" | "operator_choice" | "operator_kept" | "assumed" | "generated" | "fixed";
+                /** @description The slot's typed value; its shape follows the key. */
+                value?: unknown;
+                sourceRef: {
+                    /** @enum {string} */
+                    kind: "page";
+                    /** Format: uuid */
+                    documentId: string | null;
+                    url: string;
+                } | {
+                    /** @enum {string} */
+                    kind: "document";
+                    /** Format: uuid */
+                    documentId: string;
+                    page: number | null;
+                } | {
+                    /** @enum {string} */
+                    kind: "operator";
+                    /** Format: uuid */
+                    copilotMessageId: string | null;
+                } | null;
+                /** Format: date-time */
+                updatedAt: string;
+            }[];
+            /** @description Whether the draft's first answer can run. `open` until a sync enqueues it; `answered` once the `first_answer` slot holds it. */
+            firstAnswer: {
+                /** @enum {string} */
+                state: "open" | "waiting" | "closed" | "answered";
+                waitingFor?: {
+                    /** @enum {string} */
+                    kind: "first_question" | "crawl_start" | "ranking" | "ranked_pages" | "crawl" | "document";
+                    /** Format: uuid */
+                    sourceId?: string;
+                    /** @description With kind ranked_pages: ranked pages not read yet. */
+                    pending?: number;
+                    pagesReady?: number;
+                    /** @description With kind crawl: the ready pages an unranked site needs before the first answer runs. */
+                    pagesNeeded?: number;
+                    /** Format: uuid */
+                    documentId?: string;
+                }[];
+                /** @enum {string} */
+                reason?: "question_skipped" | "no_material" | "notes_only" | "nothing_readable";
+            };
+            outcomes: components["schemas"]["SetupOutcome"][];
+            /** @description What still moves without the operator; while it is not empty, sync again. */
+            waiting: {
+                /** @enum {string} */
+                kind: "source" | "ranking" | "first_answer";
+                /** Format: uuid */
+                sourceId?: string;
+            }[];
+        };
+        OnboardingBriefResponse: {
+            brief: components["schemas"]["OnboardingBrief"];
+        };
+        AddOnboardingSourceResponse: {
+            sourceIds: string[];
+            brief: components["schemas"]["OnboardingBrief"];
+        };
+        StartOnboardingBriefRequest: {
+            /**
+             * Format: uuid
+             * @description The agent to set up; the workspace's default agent when omitted.
+             */
+            agentId?: string;
+            /** @description The BCP 47 tag of the language the operator writes in. */
+            operatorLanguage?: string;
+        };
+        AddOnboardingSourceRequest: {
+            /** @enum {string} */
+            kind: "website";
+            url: string;
+        } | {
+            /** @enum {string} */
+            kind: "file";
+            documentIds: string[];
+        } | {
+            /** @enum {string} */
+            kind: "text";
+            text: string;
+            title?: string;
+        } | {
+            /** @enum {string} */
+            kind: "tell_myself";
+        };
+        RecordOnboardingAnswerRequest: {
+            /** @enum {string} */
+            slot: "first_question" | "procedure" | "notes";
+            text: string;
+        } | {
+            /** @enum {string} */
+            slot: "first_question" | "procedure" | "notes";
+            /** @enum {boolean} */
+            skip: true;
+        };
+        SyncOnboardingBriefRequest: Record<string, never>;
         StartRevisionEvalRun: {
             revisionIds: string[];
             caseIds: string[];
@@ -35231,6 +35488,355 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    startOnboardingBrief: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartOnboardingBriefRequest"];
+            };
+        };
+        responses: {
+            /** @description The agent's existing brief */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingBriefResponse"];
+                };
+            };
+            /** @description A new brief */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingBriefResponse"];
+                };
+            };
+            /** @description Invalid request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workspace session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks the workspace permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such agent, or no default agent */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getOnboardingBrief: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                briefId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The brief */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingBriefResponse"];
+                };
+            };
+            /** @description Invalid brief id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workspace session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks the workspace permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not a brief of this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    addOnboardingSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                briefId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddOnboardingSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description The sources added, and the brief */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddOnboardingSourceResponse"];
+                };
+            };
+            /** @description Invalid body, or a URL that is not a public website */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workspace session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks the workspace permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not a brief or a document of this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The brief is signed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Three sites an hour per brief, or the plan's documents are used up */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    recordOnboardingAnswer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                briefId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordOnboardingAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description The brief */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingBriefResponse"];
+                };
+            };
+            /** @description Invalid body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workspace session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks the workspace permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not a brief of this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The brief is signed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    syncOnboardingBrief: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                briefId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncOnboardingBriefRequest"];
+            };
+        };
+        responses: {
+            /** @description The brief */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingBriefResponse"];
+                };
+            };
+            /** @description Invalid brief id or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Workspace session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller lacks the workspace permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not a brief of this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Sync rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
             };
         };
     };

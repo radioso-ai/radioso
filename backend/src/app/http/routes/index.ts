@@ -52,6 +52,7 @@ import { createReplyImageRoutes } from "./replyImageRoutes.js";
 import { createSkillRoutes } from "./skillRoutes.js";
 import { createEvalRoutes } from "../../../modules/eval/composition.js";
 import { createCopilotRoutes } from "../../../modules/operatorCopilot/routes.js";
+import { createOnboardingRoutes } from "./onboardingRoutes.js";
 import { createApiAccessRoutes } from "./apiAccessRoutes.js";
 import { createOperatorMcpSetupRoutes } from "../../../modules/operatorMcpSetup/routes.js";
 import { createOperatorMcpDashboardRoutes } from "../../../modules/operatorMcpAuthorization/dashboardRoutes.js";
@@ -117,6 +118,7 @@ export const createApiRouteMounts = (_dependencies: AppDependencies): readonly A
   { path: "/api/v1/agents", createRouter: createAgentSkillRoutes },
   { path: "/api/v1/assistant", createRouter: createAssistantRoutes },
   { path: "/api/v1/copilot", createRouter: createCopilotRoutes },
+  { path: "/api/v1/onboarding", createRouter: createOnboardingRoutes },
   { path: "/api/v1/conversations", createRouter: createConversationActivityRoutes },
   { path: "/api/v1/conversations", createRouter: createConversationOwnershipRoutes },
   { path: "/api/v1/conversations", createRouter: createConversationRecordingRoutes },

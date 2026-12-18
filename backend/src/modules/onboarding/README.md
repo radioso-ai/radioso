@@ -54,6 +54,13 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   `app/composition/onboardingCopilot.ts` implements it over Ray's conversations,
   proposals and proactive messages, and implements Ray's mode, context, tool, card
   and proposal ports over `OnboardingInterview` and `JobDescriptionService`.
+- **The first conversation has three ports** (`contracts/firstConversation.ts`).
+  `FirstConversationSource` finds the earliest visitor conversation since the brief
+  began and reads the facts of one (`src/db/repositories/firstConversationRepository.ts`,
+  over the one definition of a counted conversation in `visitorConversations.ts`, which
+  the setup outcome reads too). `AgentLiveSurface` says whether an agent is published
+  with a public door (`app/composition/setupOutcomes.ts`). `FirstConversationAudit`
+  records the operator's answer, content-free, in the audit log.
 - **It imports only `shared/` and its own contracts.** Ray renders the outcomes
   through `deriveSetupGuidance`; the onboarding routes reach the brief through
   `OnboardingService`, and Ray reaches it through `OnboardingInterview`.
@@ -93,7 +100,7 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
 
 ## The jobs
 
-Seven kinds on the shared `background_jobs` table (`jobs.ts`), each payload ids and
+Eight kinds on the shared `background_jobs` table (`jobs.ts`), each payload ids and
 enums only. A job whose precondition is gone is skipped with a typed reason.
 
 - `onboarding.first_read` (rerun mode, one key per brief) reads each site's key pages
@@ -168,6 +175,13 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   records `observed.notesIngestEnded: limited_by_plan` and is skipped; a dead letter
   records `failed`. The `tell_myself` source then reads `limited_by_plan` or
   `failed`.
+
+- `onboarding.first_conversation` (one key per conversation) posts the first-conversation
+  card into the brief's thread (`threadPosts.ts`, `announceFirstConversation`). Its facts
+  for Ray's line are enums: the channel, what the hand-off came to, and whether a routine
+  ran. A job for a conversation the brief no longer holds, a brief the operator answered,
+  or a conversation erased since is skipped; a brief with no thread yet gets the card when
+  its operator next opens the thread.
 
 Once the first answer is on the brief, `onboarding.first_answer` posts
 `onboarding.first_answer_ready` with the `first_answer` card to the brief's Ray
@@ -313,6 +327,41 @@ message is only the card's label, so `add_brief_source` and `record_brief_answer
 (descriptors marked `recordsOperatorWords`) stay offered, change nothing on it and
 complete as `{ alreadyRecorded: true }`, so the activity reads as done.
 
+## Going live and the first conversation
+
+`launchCards.ts` (`LaunchCards`) holds the two cards that close the interview;
+`domain/launchCards.ts` holds their references, answers and what guests get. Neither
+reads a visitor's words.
+
+- **`go_live`** is shown by Ray once the job description is signed and the agent is not
+  published (`planInterview` asks for it, the published state read live). It presents the
+  agent's id and name, whether it is published and has a public door, the link switch's
+  default (on), and what guests get: the kept rules, the routine's name and whether the
+  greeting is kept. The operator publishes through the agent's own routes; the click is
+  the card's answer `{published: true, linkEnabled}`, and it is taken only against the
+  agent's real state: `go_live_not_published`, or `go_live_link_off` when the link is
+  reported on with no door. The answer writes nothing on the brief.
+- **Detection** runs in `sync`. While the brief holds no first conversation, reconcile
+  asks `FirstConversationSource.findFirst` for the earliest conversation since the brief
+  began (spec 3.3 with a lower bound, so an older conversation is never announced as "just
+  used"), stores it on the brief (`recordFirstConversation`, once), and enqueues
+  `onboarding.first_conversation`. Until the operator answers, each sync asks again; the
+  job's key makes that a no-op, and it finishes a sync that stopped between the two writes.
+- **`first_conversation`** is posted by the job and presents the conversation's time,
+  channel, the routine that last ran (id and outcome) and the hand-off's result, read
+  from the delivery rows each time the card is shown (`domain/handOffDelivery.ts`, the
+  one reading the setup plan uses too): `handoff_sent`, `mail_not_sent` (the `log` or `noop`
+  driver recorded the notice), `notice_refused` with its reason, `notice_queued` (a
+  routine handed off and dispatch has recorded nothing yet) or `answered`.
+- **"Was that you?"** takes `{by: "operator" | "visitor"}`. `markFirstConversation`
+  writes `first_conversation_by`, `first_conversation_answered_at` and
+  `setup_completed_at` in one statement, once; the same answer again is recorded again
+  without a second audit event, another answer reads `already_answered`, and an answer
+  about a conversation the brief does not hold is `card_stale`. With `setup_completed_at`
+  set, `OnboardingInterview.modeFor` answers null and the thread runs in Ray's default
+  mode. The audit event `onboarding.first_conversation_marked` (recorded only while the
+  conversation exists) and the telemetry event of the same name carry ids and `by`.
+
 ## What the outcomes mean
 
 - The setup agent is the agent of the workspace's open brief, else the default
@@ -339,25 +388,25 @@ Every job runs under the `onboarding.job` span and counts
 its answer is `radioso_onboarding_first_answer_seconds`. Telemetry events
 (`onboarding.brief_started`, `onboarding.source_added`, `onboarding.answer_recorded`,
 `onboarding.outcome_changed`, `onboarding.job_finished`, `onboarding.bundle_applied`,
-`onboarding.card_answered`) carry ids, counts and enums:
+`onboarding.card_answered`, `onboarding.first_conversation_marked`) carry ids, counts and enums:
 never page or document text, a prompt, a completion, an answer or a slot value. An
 offered job description counts `radioso_onboarding_job_description_offers_total{outcome}`
 (`posted`, `not_ready`, `card_open`, `failed`), and a failed offer logs
-`onboarding_job_description_offer_failed` with the error's class.
+`onboarding_job_description_offer_failed` with the error's class. A failed audit of the first-conversation answer logs `onboarding_first_conversation_audit_failed` with the error's class and never undoes the answer.
 
 ## Public Surfaces
 
 - `public.ts`: the contract types, `SetupOutcomesService`, `deriveSetupOutcomes`,
   `deriveSetupGuidance`, `OnboardingService`, `JobDescriptionService`,
-  `OnboardingInterview` and the card answer schemas, the seven job handlers.
+  `OnboardingInterview`, `LaunchCards` and the card answer schemas, the eight job handlers.
 - `contracts/`: the outcome, brief, reading and job description ports.
 - HTTP: `app/http/routes/onboardingRoutes.ts` (`/api/v1/onboarding/briefs`,
   session-only).
 
 ## Tests
 
-- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the seven jobs, the job description, the interview in Ray's thread)
+- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the eight jobs, the job description, the interview in Ray's thread, the launch cards and the hand-off reading)
 - `cd backend && pnpm exec vitest run tests/unit/operatorCopilot/copilot-onboarding-tools.test.ts tests/unit/operatorCopilot/copilot-onboarding-bundle.test.ts` (Ray's onboarding tools, cards and job description proposal as composition wires them)
 - `cd backend && pnpm exec vitest run tests/contract/onboarding-briefs.contract.test.ts` (the routes)
 - `cd backend && pnpm exec vitest run tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts`
-- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts tests/integration/onboarding-bundle-apply.integration.test.ts tests/integration/onboarding-thread.integration.test.ts` (needs `INTEGRATION_DATABASE_URL`)
+- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts tests/integration/onboarding-bundle-apply.integration.test.ts tests/integration/onboarding-thread.integration.test.ts tests/integration/first-conversation.integration.test.ts` (needs `INTEGRATION_DATABASE_URL`)

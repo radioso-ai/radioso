@@ -206,6 +206,20 @@ card goes **Stale** when an answer changes or someone edits the agent after Ray
 drafted it, and Ray drafts it again. Dismiss the card and Ray leaves it until you
 ask for the job description again.
 
+Once the job description is signed, Ray shows the go-live card. It lists what guests get when the agent is live: the rules you kept, the hand-off routine by name, and the greeting. Going live is your own action, made through the routes Review & publish uses: you publish the agent and switch on its link, and the card takes your click as the report that it is done. The card checks that report against the agent, so a click while the agent is not published is refused with `go_live_not_published`, and one that reports the link on while neither the hosted link nor the website embed is on is refused with `go_live_link_off`. The link's token stays between your browser and the dashboard and never enters the conversation. After the click, Ray asks you to open the link on your phone and to ask for the thing that needs a person.
+
+When a visitor uses the link or the embed and the agent answers, Ray posts a line saying someone just used it, with a first-conversation card. The card shows when it started, on which channel, the routine that ran, and what came of the hand-off:
+
+| The card says | When |
+| --- | --- |
+| Details taken, notice sent | The notice went out. |
+| Notice recorded, not sent | The mail driver is `log` or `noop`, so the server has no mail set up; the card links to [mail setup](/operators/mail-setup). |
+| The notice was refused, with the reason | The delivery was skipped (`skipped_cap`, `skipped_unconfirmed`, `skipped_revoked`, `skipped_suppressed`) or failed. |
+| Notice queued | A routine handed off and dispatch has not recorded the notice yet; the card updates when you open it again. |
+| Answered | The agent answered and nobody was handed off. |
+
+Ray never reads the conversation, so it cannot tell you what the visitor asked. Only a conversation that began after you started the setup counts. Answer the card with "That was me" or "No, a guest". The answer is recorded once with your account in the audit log, completes the setup, and ends the onboarding thread's mode: the next turn in that conversation is Ray's ordinary one, and the workspace's setup state reads `done`.
+
 In the onboarding thread Ray reaches the brief and a few reads: Radioso's
 documentation, your documents and how their processing stands, where hand-off
 notices go and what happened to them, and the Test Chat transcript behind the

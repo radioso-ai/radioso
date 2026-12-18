@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { AgentRepository } from "../../src/db/repositories/agentRepository.js";
 import { FirstConversationRepository } from "../../src/db/repositories/firstConversationRepository.js";
 import { OnboardingBriefRepository } from "../../src/db/repositories/onboardingBriefRepository.js";
+import { SetupOutcomeFactsRepository } from "../../src/db/repositories/setupOutcomeFactsRepository.js";
+import { LaunchCards, OnboardingService, SetupOutcomesService, createFirstConversationJobHandler, type OnboardingMessages } from "../../src/modules/onboarding/public.js";
+import { FakeSourceProgress, RecordingJobQueue } from "../support/inMemoryOnboarding.js";
 import { Database } from "../../src/shared/infra/database.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
@@ -40,9 +44,9 @@ describeIntegration("the first conversation (Postgres)", () => {
     }
     return id;
   };
-  const insertDelivery = (conversationId: string, outcome: string, createdAt: string, kind = "handoff") => database.query(
+  const insertDelivery = (conversationId: string, outcome: string, createdAt: string, kind = "handoff", agent = agentId) => database.query(
     "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, recipient_email, outcome, created_at) VALUES ($1,$2,$3,$4,$5,'owner@stillwater.example',$6,$7::timestamptz)",
-    [workspaceId, agentId, conversationId, randomUUID(), kind, outcome, createdAt],
+    [workspaceId, agent, conversationId, randomUUID(), kind, outcome, createdAt],
   );
   const insertRun = (conversationId: string, routineId: string, outcome: string | null, startedAt: string) => database.query(
     "INSERT INTO routine_runs (execution_id, workspace_id, conversation_id, channel, routine_id, start_source, outcome, started_at, ended_at) VALUES ($1,$2,$3,'anonymous',$4,'visitor_request',$5,$6::timestamptz,CASE WHEN $5::text IS NULL THEN NULL ELSE $6::timestamptz END)",
@@ -62,6 +66,7 @@ describeIntegration("the first conversation (Postgres)", () => {
 
   afterAll(async () => {
     await database.query("DELETE FROM accounts WHERE id = $1", [accountId]).catch(() => undefined);
+    await database.query("DELETE FROM users WHERE email LIKE 'first-conversation-operator-%'").catch(() => undefined);
     await database.close().catch(() => undefined);
   });
 
@@ -207,6 +212,71 @@ describeIntegration("the first conversation (Postgres)", () => {
       await briefs.markFirstConversation({ briefId: brief.id, conversationId: brief.firstConversationId!, by: "visitor" });
       await database.query("DELETE FROM conversations WHERE id = $1", [brief.firstConversationId]);
       expect(await briefs.find({ workspaceId, briefId: brief.id })).toMatchObject({ firstConversationId: null, firstConversationBy: "visitor" });
+    });
+  });
+
+  describe("from the visitor's message to the operator's answer", () => {
+    const flowAgentId = randomUUID();
+    const operator = randomUUID();
+    const thread = randomUUID();
+
+    it("finds the conversation on sync, announces it with the delivery as the rows hold it, and ends setup with the answer", async () => {
+      await database.query("INSERT INTO agents (id, workspace_id, name) VALUES ($1,$2,'Mira')", [flowAgentId, workspaceId]);
+      await database.query("INSERT INTO users (id, email, password_hash) VALUES ($1,$2,$3)", [operator, `first-conversation-operator-${operator}@example.com`, "hash"]);
+      await database.query("INSERT INTO copilot_conversations (id, workspace_id, operator_user_id) VALUES ($1,$2,$3)", [thread, workspaceId, operator]);
+      const { brief } = await briefs.findOrCreate({ workspaceId, agentId: flowAgentId, operatorUserId: operator, operatorLanguage: "en" });
+      await briefs.bindConversation({ briefId: brief.id, conversationId: thread });
+      await database.query("UPDATE workspaces SET default_agent_id = $1 WHERE id = $2", [flowAgentId, workspaceId]);
+      // The setup agent is the oldest open brief's agent, so the other tests' briefs are closed first.
+      await database.query("UPDATE onboarding_briefs SET setup_completed_at = now() WHERE workspace_id = $1 AND id <> $2", [workspaceId, brief.id]);
+      const jobs = new RecordingJobQueue();
+      const setup = new SetupOutcomesService({
+        facts: new SetupOutcomeFactsRepository(database.kysely, new AgentRepository(database.kysely)),
+        handOff: { hasDestination: async () => true },
+      });
+      const service = new OnboardingService({
+        briefs, progress: new FakeSourceProgress(), websites: { crawlingEnabled: false, register: async () => { throw new Error("no site here"); } },
+        documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs, outcomes: setup, conversations,
+      });
+      const posted: Array<Parameters<OnboardingMessages["post"]>[0]> = [];
+      const messages = { openThread: vi.fn(), post: vi.fn(async (input: Parameters<OnboardingMessages["post"]>[0]) => { posted.push(input); }), offerJobDescription: vi.fn() };
+      const audit = { record: vi.fn(async () => undefined) };
+      const launch = new LaunchCards({ briefs, live: { read: async () => ({ published: true, hasPublicDoor: true }) }, conversations, audit });
+
+      await service.sync({ workspaceId, briefId: brief.id });
+      expect(jobs.ofKind("onboarding.first_conversation")).toEqual([]);
+
+      const conversationId = await insertConversation({ agent: flowAgentId, channel: "website_embed", messages: replied });
+      await insertRun(conversationId, "book-a-visit", "handoff", new Date().toISOString());
+      await service.sync({ workspaceId, briefId: brief.id });
+      const [request] = jobs.ofKind("onboarding.first_conversation");
+      expect(request?.payload).toEqual({ workspaceId, briefId: brief.id, conversationId });
+      expect((await briefs.find({ workspaceId, briefId: brief.id }))?.firstConversationId).toBe(conversationId);
+
+      // The notice is dispatched after the visitor's turn, so the first look finds no delivery row yet.
+      const handler = createFirstConversationJobHandler({ briefs, conversations, messages });
+      await handler.run({ workspaceId, briefId: brief.id, conversationId }, { jobId: "job", attempt: 1, signal: new AbortController().signal });
+      expect(posted[0]?.event.facts).toEqual({ channel: "website_embed", handOff: "notice_queued", routineRan: true });
+      const cardRef = posted[0]!.card.cardRef;
+      expect(await launch.presentFirstConversation({ workspaceId, cardRef })).toMatchObject({ result: { kind: "notice_queued" }, routine: { routineId: "book-a-visit", outcome: "handoff" } });
+
+      // Dispatch records the notice under the log mail driver: the same card now says recorded, not sent, and so does the plan.
+      await insertDelivery(conversationId, "not_dispatched", new Date().toISOString(), "handoff", flowAgentId);
+      const flowAgentFacts = async () => (await setup.read({ workspaceId, dismissed: false }));
+      expect(await launch.presentFirstConversation({ workspaceId, cardRef })).toMatchObject({ result: { kind: "mail_not_sent" } });
+      expect((await flowAgentFacts()).outcomes.find((entry) => entry.id === "hand_off_tested")).toMatchObject({ detail: { kind: "mail_not_sent" } });
+      expect((await flowAgentFacts()).outcomes.find((entry) => entry.id === "first_conversation")).toMatchObject({ state: "done", detail: { kind: "unconfirmed" } });
+
+      expect(await launch.answerFirstConversation({ workspaceId, operatorUserId: operator, cardRef, answer: { by: "operator" } })).toBe("recorded");
+
+      const done = await flowAgentFacts();
+      expect(done.onboardingState).toBe("done");
+      expect(done.outcomes.find((entry) => entry.id === "first_conversation")).toMatchObject({ state: "done", detail: { kind: "by_operator" } });
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      const stored = await briefs.find({ workspaceId, briefId: brief.id });
+      expect(stored?.setupCompletedAt).toBeInstanceOf(Date);
+      expect(await launch.answerFirstConversation({ workspaceId, operatorUserId: operator, cardRef, answer: { by: "operator" } })).toBe("recorded");
+      expect(audit.record).toHaveBeenCalledTimes(1);
     });
   });
 });

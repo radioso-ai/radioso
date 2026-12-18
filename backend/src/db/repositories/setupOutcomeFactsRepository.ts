@@ -100,7 +100,8 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
     return row !== undefined;
   }
 
-  private async liveSurface(workspaceId: string, agentId: string): Promise<SetupOutcomeFacts["live"]> {
+  /** Whether the agent is published and has a public door open. */
+  async liveSurface(workspaceId: string, agentId: string): Promise<SetupOutcomeFacts["live"]> {
     const agent = await this.agents.findByIdAndWorkspaceId(agentId, workspaceId);
     const published = await this.db
       .selectFrom("agents as a")

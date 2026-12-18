@@ -4,7 +4,7 @@ import { buildOnboardingComposition, type OnboardingCompositionInput } from "../
 import { buildJobDescriptionService, type JobDescriptionCompositionInput } from "../../composition/onboardingBundleApply.js";
 import { createCopilotWorkspaceAccountResolver } from "../../composition/copilotToolCatalog.js";
 import { buildOnboardingCopilot, createOnboardingThreadMessages, onboardingBundleProposals } from "../../composition/onboardingCopilot.js";
-import { buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
+import { buildAgentLiveSurface, buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
 import type { CrawlerPort } from "../../../modules/agentWizard/public.js";
 import { createOnboardingBundleProposalAdapter } from "../../../modules/operatorCopilot/public.js";
 import { assertPublicWebsiteUrl, createRadiosoSiteUrlDiscovery } from "../../../modules/websiteCrawler/public.js";
@@ -75,9 +75,12 @@ export const buildOnboardingServices = (input: {
     messages: threadMessages.messages,
     jobDescription,
     jobDescriptionProposals: onboardingBundleProposals(repositories.copilotRepository),
+    liveSurface: buildAgentLiveSurface({ database: infrastructure.database, agentRepository: repositories.agentRepository }),
+    audit: infrastructure.auditService,
   });
   const copilot = buildOnboardingCopilot({
     interview: onboarding.interview,
+    launch: onboarding.launch,
     threads: new CopilotThreadRepository(infrastructure.database.kysely),
     queue: input.queue,
     messages: threadMessages,

@@ -20,6 +20,8 @@ import type {
   WebsiteProgress,
 } from "../../src/modules/onboarding/contracts/reading.js";
 import { OnboardingService, type OnboardingServiceDependencies } from "../../src/modules/onboarding/briefService.js";
+import { LaunchCards } from "../../src/modules/onboarding/launchCards.js";
+import { FakeFirstConversations } from "./inMemoryFirstConversation.js";
 import { JobDescriptionService } from "../../src/modules/onboarding/jobDescription.js";
 import { RANKED_SOURCES_MAX, slotValueToStore } from "../../src/modules/onboarding/contracts/slots.js";
 import { questionDigest as digestOf } from "../../src/modules/onboarding/jobs.js";
@@ -314,4 +316,16 @@ export const draftingJobDescription = (briefs: Pick<BriefStore, "find" | "listSl
       }),
     },
     unitOfWork: { sign: async () => { throw new Error("This job description drafts only; sign through a unit of work of the test's own"); } },
+  });
+
+/**
+ * The launch cards for a test that does not exercise going live: the agent reads as published
+ * with its link on, so a signed brief asks for no go-live card, and no conversation is ever found.
+ */
+export const publishedLaunchCards = (briefs: ConstructorParameters<typeof LaunchCards>[0]["briefs"]): LaunchCards =>
+  new LaunchCards({
+    briefs,
+    live: { read: async () => ({ published: true, hasPublicDoor: true }) },
+    conversations: new FakeFirstConversations(),
+    audit: { record: async () => undefined },
   });

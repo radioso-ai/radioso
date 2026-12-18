@@ -47,7 +47,9 @@ const world = (drafts?: Pick<OnboardingBundle, "draft">, proposals: JobDescripti
   const telemetry = { emit: vi.fn(async () => null) };
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: vi.fn(async () => ({ documentId: SESSION })) }, jobs, outcomes: setupOutcomes, telemetry, messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn, and a shuttle meets the 10:40 train.") };
-  const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, jobDescription: drafts ?? draftingJobDescription(briefs), proposals, telemetry });
+  const live = { published: true, hasPublicDoor: true };
+  const launch = { published: async () => live.published };
+  const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, jobDescription: drafts ?? draftingJobDescription(briefs), launch, proposals, telemetry });
   const start = async (operatorUserId = OPERATOR, agentId: string | null = null) => {
     const { brief } = await service.startBrief({ workspaceId: WORKSPACE, operatorUserId, agentId, operatorLanguage: "de" });
     snapshot.briefId ??= brief.id;
@@ -63,7 +65,7 @@ const world = (drafts?: Pick<OnboardingBundle, "draft">, proposals: JobDescripti
   const card = (cardId: string, cardType: InterviewCardType, cardRef: unknown, answer: unknown) =>
     interview.answerCard({ workspaceId: WORKSPACE, cardId, cardType, cardRef, answer });
   const kept = (briefId: string, cardId: string) => briefs.briefs.get(briefId)?.observed.cardAnswers?.[cardId];
-  return { briefs, progress, jobs, messages, service, interview, answers, telemetry, start, scope, slot, answer, card, kept };
+  return { briefs, progress, jobs, messages, service, interview, answers, telemetry, live, start, scope, slot, answer, card, kept };
 };
 
 describe("the brief's Ray thread", () => {
@@ -144,7 +146,7 @@ describe("the onboarding mode", () => {
 describe("the interview's cards", () => {
   const status = (entries: Record<string, "settled" | "skipped" | "proposed">) => (key: string) => entries[key] ?? null;
 
-  const facts = { signed: false, sourceCount: 1, slotStatus: status({}), firstAnswerReady: false, firstAnswerJudged: false, identityOptionsReady: false };
+  const facts = { signed: false, sourceCount: 1, slotStatus: status({}), firstAnswerReady: false, firstAnswerJudged: false, identityOptionsReady: false, published: false, firstConversationPending: false };
 
   it("asks for material, then the operator's question, then a verdict on the first answer, then the procedure", () => {
     expect(planInterview({ ...facts, sourceCount: 0 }))
@@ -154,7 +156,7 @@ describe("the interview's cards", () => {
       .toEqual({ openCard: { card: "first_answer" }, allowedCards: [{ card: "question", slot: "procedure" }, { card: "sources" }] });
     expect(planInterview({ ...facts, slotStatus: status({ first_question: "settled" }), firstAnswerReady: true, firstAnswerJudged: true }).openCard)
       .toEqual({ card: "question", slot: "procedure" });
-    expect(planInterview({ ...facts, signed: true })).toEqual({ openCard: null, allowedCards: [] });
+    expect(planInterview({ ...facts, signed: true, published: true })).toEqual({ openCard: null, allowedCards: [] });
   });
 
   it("asks for the voice and then the name once their options are drafted, before the procedure", () => {
@@ -584,5 +586,53 @@ describe("the job description Ray proposes", () => {
 
     await expect(w.interview.jobDescription(w.scope())).rejects.toMatchObject({ statusCode: 409, code: "job_description_signed" });
     await expect(w.interview.jobDescription(w.scope(THREAD, TEAMMATE))).rejects.toMatchObject({ code: "not_onboarding_thread" });
+  });
+});
+
+describe("the cards that close the interview", () => {
+  const signed = async (w: ReturnType<typeof world>) => {
+    const brief = await w.start();
+    w.briefs.briefs.set(brief.id, { ...w.briefs.briefs.get(brief.id)!, signedAt: new Date() });
+    return brief;
+  };
+
+  it("shows the go-live card for a signed brief whose assistant is not published, and no card once it is", async () => {
+    const w = world();
+    const brief = await signed(w);
+    w.live.published = false;
+
+    await expect(w.interview.cardFor(w.scope(), "go_live")).resolves.toEqual({ cardType: "go_live", cardRef: { briefId: brief.id } });
+    expect((await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))).toMatchObject({ openCard: { card: "go_live" }, allowedCards: [{ card: "go_live" }] });
+
+    w.live.published = true;
+    await expect(w.interview.cardFor(w.scope(), "go_live")).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed" });
+  });
+
+  it("refuses the go-live card before the job description is signed", async () => {
+    const w = world();
+    await w.start();
+    w.live.published = false;
+    await expect(w.interview.cardFor(w.scope(), "go_live")).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed" });
+  });
+
+  it("waits on the first-conversation card once a visitor used the link: it is the open card and nothing else is shown", async () => {
+    const w = world();
+    const brief = await signed(w);
+    w.briefs.briefs.set(brief.id, { ...w.briefs.briefs.get(brief.id)!, firstConversationId: "5c4d3e2f-1a0b-4c9d-8e7f-6a5b4c3d2e1f" });
+    const context = await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id });
+    expect(context).toMatchObject({ openCard: { card: "first_conversation" }, allowedCards: [], jobDescription: { next: "none" } });
+  });
+
+  it("leaves the onboarding mode for the default one once the first conversation is answered", async () => {
+    const w = world();
+    const brief = await signed(w);
+    const conversationId = "5c4d3e2f-1a0b-4c9d-8e7f-6a5b4c3d2e1f";
+    w.briefs.briefs.set(brief.id, { ...w.briefs.briefs.get(brief.id)!, firstConversationId: conversationId });
+    expect(await w.interview.modeFor(w.scope())).toMatchObject({ briefId: brief.id });
+
+    expect(await w.briefs.markFirstConversation({ briefId: brief.id, conversationId, by: "operator" })).toBe("marked");
+
+    expect(await w.interview.modeFor(w.scope())).toBeNull();
+    expect(await w.interview.cardAfterAnswer(w.scope())).toBeNull();
   });
 });

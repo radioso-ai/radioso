@@ -1,11 +1,14 @@
 import { OnboardingBriefRepository } from "../../db/repositories/onboardingBriefRepository.js";
+import { FirstConversationRepository } from "../../db/repositories/firstConversationRepository.js";
 import { OnboardingMaterialRepository } from "../../db/repositories/onboardingMaterialRepository.js";
 import type { StarterPackDraftService } from "../../modules/agentStarterPack/public.js";
 import { readKeyPages, type KeyPageReaderDependencies } from "../../modules/agentWizard/public.js";
 import {
+  LaunchCards,
   OnboardingInterview,
   OnboardingService,
   createAssembleJobHandler,
+  createFirstConversationJobHandler,
   createFirstAnswerJobHandler,
   createFirstReadJobHandler,
   createIdentityOptionsJobHandler,
@@ -15,8 +18,10 @@ import {
   createNotesIngestJobHandler,
   createRankPagesJobHandler,
   createStartCrawlJobHandler,
+  type AgentLiveSurface,
   type DocumentIntake,
   type DraftAnswer,
+  type FirstConversationAudit,
   type DraftAnswerProbe,
   type KeyPageReader,
   type JobDescriptionProposals,
@@ -32,6 +37,7 @@ import {
 import { createKeyedTestTurns, type KeyedTestTurns } from "../../modules/test-execution/public.js";
 import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
 import type { SiteUrlDiscoveryPort, WebsiteCrawlJobService } from "../../modules/websiteCrawler/public.js";
+import type { AuditPort } from "../../modules/audit/contracts/index.js";
 import type { BackgroundJobHandlerRegistration, BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 import { AppError } from "../../shared/domain/errors.js";
 import { USAGE_LIMIT_EXCEEDED_CODE } from "../../shared/domain/usageLimitPolicy.js";
@@ -122,6 +128,23 @@ const draftAnswerProbe = (executions: OnboardingCompositionInput["executions"], 
   };
 };
 
+/**
+ * The operator's answer about the first conversation as an audit event: the ids, the teammate and
+ * which side it was, never the conversation. Recorded only while the conversation exists, so an
+ * answer racing its erasure leaves no event naming it.
+ */
+const firstConversationAudit = (audit: OnboardingCompositionInput["audit"], accountOf: AccountOf): FirstConversationAudit => ({
+  record: async ({ workspaceId, briefId, conversationId, operatorUserId, by }) => {
+    await audit.recordForLiveConversation({
+      accountId: await accountOf(workspaceId),
+      workspaceId,
+      eventType: "onboarding.first_conversation_marked",
+      eventStatus: "success",
+      metadata: { briefId, conversationId, actorUserId: operatorUserId, by },
+    }, { workspaceId, conversationId });
+  },
+});
+
 const modelCalls = (factory: ReturnType<typeof createRewriteTierStructuredInferenceFactory>): OnboardingModelCalls => ({
   complete: async ({ workspaceId, agentId, operation, attemptKey, prompt, schemaName, schema, maxOutputTokens, reasoningEffort, signal }) => {
     const modelCallContext = { workspaceId, agentId, surface: ONBOARDING_SURFACE, operation: `onboarding_${operation}`, attemptKey };
@@ -185,6 +208,10 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   /** The job description Ray's thread proposes, and the proposals of it Ray made. */
   readonly jobDescription: Pick<OnboardingBundle, "draft">;
   readonly jobDescriptionProposals: JobDescriptionProposals;
+  /** Whether an agent is published with a public door: what the go-live card checks its click against. */
+  readonly liveSurface: AgentLiveSurface;
+  /** The audit log, for the operator's answer about the first conversation. */
+  readonly audit: Pick<AuditPort, "recordForLiveConversation">;
 }
 
 /**
@@ -194,6 +221,7 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
 export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
   service: OnboardingService;
   interview: OnboardingInterview;
+  launch: LaunchCards;
   jobHandlers: BackgroundJobHandlerRegistration[];
 } => {
   const observability: OnboardingObservability = { metrics: input.metrics, telemetry: input.telemetry, logger: input.logger };
@@ -206,6 +234,15 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
   const languages = createLanguageDetector(models, observability);
   const answers = draftAnswerProbe(input.executions, accountOf);
   const documents = documentIntake(input.documents, accountOf);
+  const conversations = new FirstConversationRepository(input.db);
+  const launch = new LaunchCards({
+    briefs,
+    live: input.liveSurface,
+    conversations,
+    audit: firstConversationAudit(input.audit, accountOf),
+    telemetry: input.telemetry ?? null,
+    logger: input.logger ?? null,
+  });
   const service = new OnboardingService({
     briefs,
     progress: material,
@@ -214,6 +251,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
     jobs: input.queue,
     outcomes: input.setupOutcomes,
     messages: input.messages ?? null,
+    conversations,
     ...(input.telemetry ? { telemetry: input.telemetry } : {}),
   });
   const interview = new OnboardingInterview({
@@ -224,6 +262,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
     answers,
     websites,
     jobDescription: input.jobDescription,
+    launch,
     proposals: input.jobDescriptionProposals,
     telemetry: input.telemetry ?? null,
   });
@@ -234,6 +273,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
   return {
     service,
     interview,
+    launch,
     jobHandlers: [
       createFirstReadJobHandler({ ...observability, briefs, progress: material, keyPages: keyPageReader(input.keyPages), excerpts: material, languages, models }),
       createRankPagesJobHandler({ ...observability, briefs, progress: material, discovery, languages, models, jobs: input.queue }),
@@ -241,6 +281,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
       createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: answers, excerpts: material, jobs: input.queue, messages: input.messages ?? null }),
       createIdentityOptionsJobHandler({ ...observability, briefs, answers, models, offer }),
       createNotesIngestJobHandler({ ...observability, briefs, documents }),
+      ...(input.messages ? [createFirstConversationJobHandler({ ...observability, briefs, conversations, messages: input.messages })] : []),
       createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models, offer }),
       ...(offer ? [createOfferJobDescriptionJobHandler({ ...observability, offer })] : []),
     ],

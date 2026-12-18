@@ -53,7 +53,7 @@ import type {
 } from "../../src/modules/operatorCopilot/contracts.js";
 import { createCopilotToolDescriptors } from "../../src/modules/operatorCopilot/tools/index.js";
 import { InMemoryCopilotRepository } from "./inMemoryCopilotRepository.js";
-import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "./inMemoryOnboarding.js";
+import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue, publishedLaunchCards } from "./inMemoryOnboarding.js";
 import type { CopilotVersionedProposals, CopilotRepositoryPort } from "../../src/modules/operatorCopilot/public.js";
 import type {
   CopilotEvalBriefState,
@@ -155,8 +155,9 @@ const openEvalBrief = async (
   // No job runs in a case, so the thread is never offered a job description it waited for.
   const thread = createOnboardingThreadMessages(scope.conversations, { proposals: { proposalRepository: scope.conversations, auditService: { record: async () => {} } }, accountOf: async () => null });
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs, outcomes, messages: thread.messages });
-  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription, proposals: onboardingBundleProposals(scope.conversations) });
-  const mode = buildOnboardingCopilot({ interview, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
+  const launch = publishedLaunchCards(briefs);
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription, launch, proposals: onboardingBundleProposals(scope.conversations) });
+  const mode = buildOnboardingCopilot({ interview, launch, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
 
   const german = state === "awaiting_procedure" || state === "choosing_voice";
   const { brief } = await service.startBrief({ workspaceId: scope.workspaceId, operatorUserId: scope.operatorUserId, agentId: null, operatorLanguage: german ? "de" : null });

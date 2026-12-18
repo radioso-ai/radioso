@@ -21,10 +21,17 @@ export type InterviewCard =
   | { readonly card: "question"; readonly slot: QuestionSlot }
   | { readonly card: "first_answer" }
   | { readonly card: "voice" }
-  | { readonly card: "name" };
+  | { readonly card: "name" }
+  /** Once the job description is signed: publish the assistant and open the link. */
+  | { readonly card: "go_live" }
+  /** Once a visitor has used the link: whose conversation was it. */
+  | { readonly card: "first_conversation" };
 
-/** The cards Ray shows through `show_onboarding_card`; the first answer's arrives with the event that reports it. */
-export const showableCardTypes = ["sources", "question", "voice", "name"] as const;
+/**
+ * The cards Ray shows through `show_onboarding_card`; the first answer's and the first
+ * conversation's arrive with the events that report them.
+ */
+export const showableCardTypes = ["sources", "question", "voice", "name", "go_live"] as const;
 export type ShowableCard = Extract<InterviewCard, { card: (typeof showableCardTypes)[number] }>;
 
 interface InterviewFacts {
@@ -37,6 +44,10 @@ interface InterviewFacts {
   readonly firstAnswerJudged: boolean;
   /** The voices and names to choose from are on the brief. */
   readonly identityOptionsReady: boolean;
+  /** The agent has a published revision; read only for a signed brief. */
+  readonly published: boolean;
+  /** A visitor used the link and the operator has not said whose that conversation was. */
+  readonly firstConversationPending: boolean;
 }
 
 export interface InterviewPlan {
@@ -51,10 +62,14 @@ const answered = (status: SlotStatus | null): boolean => status === "settled" ||
  * Material first, then the operator's own question, then what they make of the first answer, then
  * the voice and the name once their options are drafted, then the procedure. The procedure's card
  * follows the question's, the voice and name cards follow their options, more material is taken
- * until the brief is signed, and a signed brief asks nothing.
+ * until the brief is signed. A signed brief asks for going live until the assistant is published,
+ * and for the first conversation's answer once a visitor has used the link.
  */
 export const planInterview = (facts: InterviewFacts): InterviewPlan => {
-  if (facts.signed) return { openCard: null, allowedCards: [] };
+  if (facts.signed) {
+    if (facts.firstConversationPending) return { openCard: { card: "first_conversation" }, allowedCards: [] };
+    return facts.published ? { openCard: null, allowedCards: [] } : { openCard: { card: "go_live" }, allowedCards: [{ card: "go_live" }] };
+  }
   const questionAnswered = answered(facts.slotStatus("first_question"));
   const procedureAnswered = answered(facts.slotStatus("procedure"));
   const voiceAsked = facts.identityOptionsReady && !answered(facts.slotStatus("voice"));

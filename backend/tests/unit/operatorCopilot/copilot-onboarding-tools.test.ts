@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { buildOnboardingCopilot, createOnboardingThreadMessages, onboardingBundleProposals } from "../../../src/app/composition/onboardingCopilot.js";
-import { OnboardingInterview, OnboardingService, interviewCardTypes, type SetupOutcomesReader } from "../../../src/modules/onboarding/public.js";
+import { LaunchCards, OnboardingInterview, OnboardingService, interviewCardTypes, launchCardTypes, type SetupOutcomesReader } from "../../../src/modules/onboarding/public.js";
 import { questionDigest } from "../../../src/modules/onboarding/jobs.js";
 import {
   COPILOT_ALREADY_RECORDED,
@@ -21,6 +21,7 @@ import { scriptedToolCallingGateway } from "../../support/copilotEvalRunner.js";
 import { InMemoryCopilotRepository } from "../../support/inMemoryCopilotRepository.js";
 import { streamResult, textResult } from "../../support/llmStubs.js";
 import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "../../support/inMemoryOnboarding.js";
+import { FakeFirstConversations } from "../../support/inMemoryFirstConversation.js";
 
 const WORKSPACE = "6f1c2a8e-0b7d-4c55-9a3e-1d2f3a4b5c6d";
 const ACCOUNT = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d";
@@ -203,7 +204,10 @@ describe("Ray's onboarding tools", () => {
     await expect(invoke("show_onboarding_card", { card: "question" })).resolves.toEqual({ refused: { code: "card_not_allowed", reason: "The interview does not ask that card now." } });
     expect(repository.cards).toEqual([]);
     const input = tools.get("show_onboarding_card")!.inputSchema;
-    expect(input.safeParse({ card: "go_live" }).success).toBe(false);
+    // The first answer's and the first conversation's cards arrive with the events that report them.
+    expect(input.safeParse({ card: "first_answer" }).success).toBe(false);
+    expect(input.safeParse({ card: "first_conversation" }).success).toBe(false);
+    expect(input.safeParse({ card: "go_live" }).success).toBe(true);
     expect(input.safeParse({ card: "question", slot: "procedure" }).success).toBe(false);
     expect(input.safeParse({ card: "voice" }).success).toBe(true);
     expect(input.safeParse({ card: "sources" }).success).toBe(true);
@@ -244,8 +248,12 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
   };
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText }, jobs, outcomes, messages: threadMessages.messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn.") };
-  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription, proposals: onboardingBundleProposals(repository) });
-  const copilot = buildOnboardingCopilot({ interview, threads: repository, queue: jobs, messages: threadMessages });
+  const live = { published: true, hasPublicDoor: true };
+  const conversations = new FakeFirstConversations();
+  const launchAudit = { record: vi.fn(async () => undefined) };
+  const launch = new LaunchCards({ briefs, live: { read: async () => live }, conversations, audit: launchAudit });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription, launch, proposals: onboardingBundleProposals(repository) });
+  const copilot = buildOnboardingCopilot({ interview, launch, threads: repository, queue: jobs, messages: threadMessages });
   const proactive = createCopilotProactiveMessageHandler({
     threads: repository,
     cards: copilot.cards,
@@ -292,7 +300,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
     })) events.push(event);
     return events;
   };
-  return { briefs, progress, jobs, repository, copilot, service, interview, start, deliver, copilotService, copilotServiceOver, audits, turn, answers };
+  return { briefs, progress, jobs, repository, copilot, service, interview, start, deliver, copilotService, copilotServiceOver, audits, turn, answers, live, conversations, launchAudit };
 };
 
 describe("the onboarding thread as composition wires it", () => {
@@ -316,7 +324,7 @@ describe("the onboarding thread as composition wires it", () => {
   });
 
   it("registers exactly the brief's card types", () => {
-    expect([...composed().copilot.cards.keys()].sort()).toEqual([...interviewCardTypes].sort());
+    expect([...composed().copilot.cards.keys()].sort()).toEqual([...interviewCardTypes, ...launchCardTypes].sort());
   });
 
   it("opens the brief's Ray thread and posts the sources card there as a Ray line", async () => {
@@ -630,3 +638,90 @@ describe("the onboarding thread as composition wires it", () => {
     expect(reloaded[0].cards).toEqual(live);
   });
 });
+
+describe("the cards that close the onboarding thread as composition wires them", () => {
+  const CONVERSATION = "5c4d3e2f-1a0b-4c9d-8e7f-6a5b4c3d2e1f";
+  const signedBrief = async (world: ReturnType<typeof composed>) => {
+    const brief = await world.start();
+    world.briefs.briefs.set(brief.id, { ...world.briefs.briefs.get(brief.id)!, signedAt: new Date("2026-12-01T10:00:00Z") });
+    return { brief, thread: brief.copilotConversationId! };
+  };
+  const deliverySeen = (world: ReturnType<typeof composed>, latestDelivery: string | null) => world.conversations.byId.set(CONVERSATION, {
+    conversationId: CONVERSATION, startedAt: new Date("2026-12-02T09:30:00Z"), channel: "anonymous", routine: { routineId: "change-a-booking", outcome: "handoff" }, routineHandedOff: true, latestDelivery,
+  });
+
+  it("shows the go-live card once the job description is signed, live exactly as a reload shows it", async () => {
+    const world = composed();
+    world.live.published = false;
+    world.live.hasPublicDoor = false;
+    const { brief, thread } = await signedBrief(world);
+    const service = world.copilotService([{ tool: "show_onboarding_card", input: { card: "go_live" } }]);
+
+    const events = await world.turn(service, thread);
+
+    const streamed = events.filter((event) => event.event === "card").map((event) => event.data as CopilotCardView);
+    expect(streamed).toEqual([expect.objectContaining({ cardType: "go_live", data: expect.objectContaining({ agentId: AGENT, published: false, publicDoor: false, linkSwitchDefault: true }) })]);
+    expect((await service.get(WORKSPACE, OPERATOR, thread))?.messages.at(-1)?.cards).toEqual(streamed);
+    expect(brief.copilotConversationId).toBe(thread);
+  });
+
+  it("answers the go-live card against the agent's real state: refused until published, then taken", async () => {
+    const world = composed();
+    world.live.published = false;
+    const { thread } = await signedBrief(world);
+    await world.turn(world.copilotService([{ tool: "show_onboarding_card", input: { card: "go_live" } }]), thread);
+    const [card] = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread }));
+    const answer = { cardId: card!.id, answer: { published: true, linkEnabled: true } };
+    const attempt = async () => {
+      try {
+        await world.turn(world.copilotService([]), thread, { message: "Gone live", cardAnswer: answer });
+        return "turn ran";
+      } catch (error) {
+        return (error as { code?: string }).code;
+      }
+    };
+
+    expect(await attempt()).toBe("go_live_not_published");
+    world.live.published = true;
+    expect(await attempt()).toBe("turn ran");
+  });
+
+  it("leaves the onboarding mode once the operator answers whose the first conversation was", async () => {
+    const world = composed();
+    const { brief, thread } = await signedBrief(world);
+    await world.briefs.recordFirstConversation({ briefId: brief.id, conversationId: CONVERSATION });
+    deliverySeen(world, "not_dispatched");
+    const message = await world.repository.createMessage({ conversationId: thread, role: "copilot", content: "Someone just used your link." });
+    const card = await world.repository.createCard({ workspaceId: WORKSPACE, conversationId: thread, cardType: "first_conversation", cardRef: { briefId: brief.id, conversationId: CONVERSATION } });
+    await world.repository.attachCardsToMessage({ workspaceId: WORKSPACE, conversationId: thread, cardIds: [card.id], messageId: message.id });
+    const scope = { workspaceId: WORKSPACE, operatorUserId: OPERATOR, conversationId: thread };
+    await expect(world.copilot.modes.modeFor(scope)).resolves.toMatchObject({ mode: "onboarding" });
+
+    const events = await world.turn(world.copilotService([]), thread, { message: "That was me", cardAnswer: { cardId: card.id, answer: { by: "operator" } } });
+
+    expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
+    await expect(world.copilot.modes.modeFor(scope)).resolves.toEqual({ mode: "default" });
+    expect(world.briefs.briefs.get(brief.id)).toMatchObject({ firstConversationBy: "operator" });
+    expect(world.launchAudit.record).toHaveBeenCalledWith({ workspaceId: WORKSPACE, briefId: brief.id, conversationId: CONVERSATION, operatorUserId: OPERATOR, by: "operator" });
+    const reloaded = (await world.copilotService([]).get(WORKSPACE, OPERATOR, thread))?.messages[0]?.cards;
+    expect(reloaded).toEqual([expect.objectContaining({ cardType: "first_conversation", answeredAt: expect.any(String), data: expect.objectContaining({ answeredBy: "operator", result: { kind: "mail_not_sent" } }) })]);
+  });
+
+  it("presents the first-conversation card live exactly as a reload presents it", async () => {
+    const world = composed();
+    const { brief, thread } = await signedBrief(world);
+    deliverySeen(world, null);
+    const scope = { workspaceId: WORKSPACE, conversationId: thread };
+    const message = await world.repository.createMessage({ conversationId: thread, role: "copilot", content: "Someone just used your link." });
+    const card = await world.repository.createCard({ ...scope, cardType: "first_conversation", cardRef: { briefId: brief.id, conversationId: CONVERSATION } });
+    const deps = { threads: world.repository, cards: world.copilot.cards };
+    const live = await copilotCardFromTrace(deps, { kind: "tool_call_completed", callId: card.id, toolName: "show_onboarding_card", output: { cardId: card.id, cardType: "first_conversation" } } as never, scope, (error) => { throw error; });
+    await world.repository.attachCardsToMessage({ ...scope, cardIds: [card.id], messageId: message.id });
+
+    const reloaded = await withCopilotCards(deps, scope, [message], (error) => { throw error; });
+
+    expect(live?.data).toMatchObject({ result: { kind: "notice_queued" }, channel: "anonymous" });
+    expect(reloaded[0].cards).toEqual([live]);
+  });
+});
+

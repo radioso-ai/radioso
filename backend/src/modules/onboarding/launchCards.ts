@@ -5,7 +5,7 @@ import type { AgentLiveSurface, FirstConversationAudit, FirstConversationSource 
 import { assistantNameOf, guestsGetOf, launchCardRefSchemas, type LaunchCardAnswer } from "./domain/launchCards.js";
 import { handOffResultOf } from "./domain/handOffDelivery.js";
 
-export interface LaunchCardsDependencies {
+interface LaunchCardsDependencies {
   readonly briefs: Pick<BriefStore, "find" | "listSlots" | "markFirstConversation">;
   readonly live: AgentLiveSurface;
   readonly conversations: Pick<FirstConversationSource, "facts">;

@@ -7,10 +7,10 @@ import type { HandOffDeliveryOutcome } from "../contracts/setupOutcomes.js";
  */
 
 /** Why a notice was not sent: the delivery's own refusal outcomes, as stored. */
-export const noticeRefusalReasons = ["skipped_unconfirmed", "skipped_revoked", "skipped_suppressed", "skipped_cap", "failed"] as const;
+const noticeRefusalReasons = ["skipped_unconfirmed", "skipped_revoked", "skipped_suppressed", "skipped_cap", "failed"] as const;
 export type NoticeRefusalReason = (typeof noticeRefusalReasons)[number];
 
-export type HandOffDelivery =
+type HandOffDelivery =
   | { readonly outcome: "sent" }
   /** The `log` or `noop` mail driver recorded the notice without sending it. */
   | { readonly outcome: "not_dispatched" }

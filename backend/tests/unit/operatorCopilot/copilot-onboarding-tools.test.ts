@@ -671,7 +671,7 @@ describe("the cards that close the onboarding thread as composition wires them",
     const { thread } = await signedBrief(world);
     await world.turn(world.copilotService([{ tool: "show_onboarding_card", input: { card: "go_live" } }]), thread);
     const [card] = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread }));
-    const answer = { cardId: card!.id, answer: { published: true, linkEnabled: true } };
+    const answer = { cardId: card.id, answer: { published: true, linkEnabled: true } };
     const attempt = async () => {
       try {
         await world.turn(world.copilotService([]), thread, { message: "Gone live", cardAnswer: answer });

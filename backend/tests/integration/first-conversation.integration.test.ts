@@ -257,7 +257,7 @@ describeIntegration("the first conversation (Postgres)", () => {
       const handler = createFirstConversationJobHandler({ briefs, conversations, messages });
       await handler.run({ workspaceId, briefId: brief.id, conversationId }, { jobId: "job", attempt: 1, signal: new AbortController().signal });
       expect(posted[0]?.event.facts).toEqual({ channel: "website_embed", handOff: "notice_queued", routineRan: true });
-      const cardRef = posted[0]!.card.cardRef;
+      const cardRef = posted[0].card.cardRef;
       expect(await launch.presentFirstConversation({ workspaceId, cardRef })).toMatchObject({ result: { kind: "notice_queued" }, routine: { routineId: "book-a-visit", outcome: "handoff" } });
 
       // Dispatch records the notice under the log mail driver: the same card now says recorded, not sent, and so does the plan.

@@ -29,7 +29,7 @@ export const launchCardAnswerSchemas = {
 export type LaunchCardAnswer<T extends LaunchCardType> = z.infer<(typeof launchCardAnswerSchemas)[T]>;
 
 /** What guests get once the assistant is live, as the signed brief holds it: the rules kept, the routine and the greeting. */
-export interface GuestsGet {
+interface GuestsGet {
   readonly rules: number;
   readonly routineName: string | null;
   readonly greeting: boolean;

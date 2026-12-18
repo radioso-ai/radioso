@@ -6036,7 +6036,7 @@ export interface components {
             /** @description A typed description of what the outcome looks like now; null when the state says it all. */
             detail: {
                 /** @enum {string} */
-                kind: "drafting" | "reading" | "processing_file" | "limited_by_plan" | "nothing_readable" | "no_hand_off" | "destination_only" | "notice_sent" | "mail_not_sent" | "notice_refused" | "no_public_door" | "unconfirmed" | "by_operator" | "by_visitor";
+                kind: "drafting" | "reading" | "processing_file" | "limited_by_plan" | "crawl_failed" | "nothing_readable" | "no_hand_off" | "destination_only" | "notice_sent" | "mail_not_sent" | "notice_refused" | "no_public_door" | "unconfirmed" | "by_operator" | "by_visitor";
                 /** @description With kind reading: pages read so far. */
                 pagesReady?: number;
                 /** @description With kind reading: pages found so far. */
@@ -13807,7 +13807,7 @@ export interface components {
                     documentId?: string;
                 }[];
                 /** @enum {string} */
-                reason?: "question_skipped" | "no_material" | "notes_only" | "nothing_readable";
+                reason?: "question_skipped" | "no_material" | "notes_only" | "nothing_readable" | "usage_limit" | "answer_failed";
             };
             outcomes: components["schemas"]["SetupOutcome"][];
             /** @description What still moves without the operator; while it is not empty, sync again. */
@@ -13853,7 +13853,15 @@ export interface components {
         };
         RecordOnboardingAnswerRequest: {
             /** @enum {string} */
-            slot: "first_question" | "procedure" | "notes";
+            slot: "first_question";
+            text: string;
+        } | {
+            /** @enum {string} */
+            slot: "procedure";
+            text: string;
+        } | {
+            /** @enum {string} */
+            slot: "notes";
             text: string;
         } | {
             /** @enum {string} */
@@ -35673,7 +35681,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The brief is signed */
+            /** @description The brief is signed, or website crawling is turned off (`website_crawling_disabled`) */
             409: {
                 headers: {
                     [name: string]: unknown;

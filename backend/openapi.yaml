@@ -339,6 +339,7 @@ components:
                 - reading
                 - processing_file
                 - limited_by_plan
+                - crawl_failed
                 - nothing_readable
                 - no_hand_off
                 - destination_only
@@ -21836,6 +21837,8 @@ components:
                 - no_material
                 - notes_only
                 - nothing_readable
+                - usage_limit
+                - answer_failed
           required:
             - state
           description: Whether the draft's first answer can run. `open` until a sync enqueues it; `answered` once the `first_answer` slot holds it.
@@ -21975,12 +21978,38 @@ components:
               type: string
               enum:
                 - first_question
+            text:
+              type: string
+              minLength: 1
+              maxLength: 2000
+          required:
+            - slot
+            - text
+          additionalProperties: false
+        - type: object
+          properties:
+            slot:
+              type: string
+              enum:
                 - procedure
+            text:
+              type: string
+              minLength: 1
+              maxLength: 2000
+          required:
+            - slot
+            - text
+          additionalProperties: false
+        - type: object
+          properties:
+            slot:
+              type: string
+              enum:
                 - notes
             text:
               type: string
               minLength: 1
-              maxLength: 4000
+              maxLength: 1000
           required:
             - slot
             - text
@@ -46494,7 +46523,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
-          description: The brief is signed
+          description: The brief is signed, or website crawling is turned off (`website_crawling_disabled`)
           content:
             application/json:
               schema:

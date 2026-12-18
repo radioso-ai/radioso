@@ -28,11 +28,14 @@ export interface DocumentSourceRepositoryPort {
   findExistingIdsByWorkspaceId(workspaceId: string, sourceIds: string[]): Promise<string[]>;
   listByWorkspaceIdWithDocumentCounts(workspaceId: string): Promise<DocumentSourceListRecord[]>;
   countDocumentsWithoutSource(workspaceId: string): Promise<number>;
+  countDocumentsBySource(sourceId: string, workspaceId: string): Promise<number>;
   listByKindAndExternalIdPrefix(input: {
     workspaceId: string;
     kind: DocumentOriginKind;
     externalIdPrefix: string;
   }): Promise<DocumentSourceRecord[]>;
+  /** The workspace's source of this kind and external id, or null. Reads only: nothing is registered. */
+  findByExternalId(input: { workspaceId: string; kind: DocumentOriginKind; externalId: string }): Promise<DocumentSourceRecord | null>;
   /**
    * Registers the source, or on conflict renames it and merges `config` and `metadata` over the
    * stored ones at the top level: a key the caller supplies wins, a key it omits is kept. To drop

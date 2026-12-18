@@ -2786,6 +2786,16 @@ export class InMemoryDocumentSourceRepository implements DocumentSourceRepositor
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id));
   }
 
+  async countDocumentsBySource(sourceId: string, workspaceId: string): Promise<number> {
+    if (!this.documentRepository) {
+      return 0;
+    }
+
+    return [...this.documentRepository.items.values()]
+      .filter((document) => document.workspaceId === workspaceId && document.sourceId === sourceId)
+      .length;
+  }
+
   async countDocumentsWithoutSource(workspaceId: string): Promise<number> {
     if (!this.documentRepository) {
       return 0;
@@ -2809,6 +2819,12 @@ export class InMemoryDocumentSourceRepository implements DocumentSourceRepositor
           (source.externalId?.startsWith(input.externalIdPrefix) ?? false),
       )
       .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id));
+  }
+
+  async findByExternalId(input: { workspaceId: string; kind: DocumentOriginKind; externalId: string }): Promise<DocumentSourceRecord | null> {
+    return [...this.items.values()].find(
+      (item) => item.workspaceId === input.workspaceId && item.kind === input.kind && item.externalId === input.externalId,
+    ) ?? null;
   }
 
   async upsertByExternalId(input: {

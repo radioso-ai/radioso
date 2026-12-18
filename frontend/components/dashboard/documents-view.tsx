@@ -671,7 +671,7 @@ export function DocumentsView({
         documentCount: null,
         failedPageCount: null,
         skippedPageCount: null,
-        failures: [],
+        failures: [], limitedByPlan: false,
         lastError: null,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),

@@ -98,7 +98,6 @@
   "exports|frontend/lib/embed-analytics.ts|websiteEmbedAnalyticsEventNames",
   "exports|frontend/lib/validation.ts|emailAddressSchema",
   "exports|packages/census/src/cluster.ts|RADIUS_PERCENTILE",
-  "exports|packages/crawler/src/transport/url.ts|isUrlInScope",
   "exports|packages/crawler/src/transport/url.ts|normalizeBaseUrl",
   "exports|packages/crawler/src/transport/url.ts|normalizeCrawlPath",
   "exports|packages/document-parser/parsers/officeZipLimits.js|DEFAULT_OFFICE_ARCHIVE_LIMITS",

@@ -3,7 +3,10 @@ import type { CrawledPageResult } from "@radioso/crawler";
 import { fetchPublicUrl } from "../../shared/infra/http/publicUrlFetch.js";
 import { resolveWebsiteCrawlerConfig } from "./config.js";
 import type { WebsitePageAnswer, WebsitePageProbe } from "./missingPageVerification.js";
-import type { WebsiteCrawlPage, WebsiteCrawlRequest, WebsiteCrawlResult, WebsiteCrawlerProvider } from "./provider.js";
+import type { SiteUrlDiscoveryPort, WebsiteCrawlPage, WebsiteCrawlRequest, WebsiteCrawlResult, WebsiteCrawlerProvider } from "./provider.js";
+import { WebsiteCrawlerUnavailableError } from "./errors.js";
+import { normalizeBaseUrl } from "./pageUrls.js";
+import type { CrawlScopePort } from "./seedUrls.js";
 import { assertPublicWebsiteUrl } from "./urlPolicy.js";
 
 const PROVIDER_NAME = "radioso-crawler";
@@ -209,6 +212,40 @@ export const createRadiosoWebsitePageProbe = (): WebsitePageProbe => ({
     });
     return answers.map((answer): WebsitePageAnswer =>
       answer.kind === "answered" ? { kind: "answered", status: answer.status, url: answer.url } : { kind: "unreachable" });
+  },
+});
+
+/**
+ * The crawl's own scope rule, so a page is judged in or out of a site exactly as the crawl judges
+ * the URLs it queues.
+ */
+export const createRadiosoCrawlScope = (): CrawlScopePort => ({
+  async isInScope(candidateUrl, baseUrl) {
+    const { isUrlInScope } = await import("@radioso/crawler");
+    return isUrlInScope(candidateUrl, baseUrl);
+  },
+});
+
+/**
+ * Lists the pages a site offers a reader before any crawl, through the same public-network guard and
+ * fetch a crawl uses. `enabled` is the deployment's crawling switch: with crawling off nothing is
+ * fetched. At most `max` pages, never above the crawl's own page ceiling. Ranking is the caller's.
+ */
+export const createRadiosoSiteUrlDiscovery = (options: { enabled: () => boolean }): SiteUrlDiscoveryPort => ({
+  async discoverSiteUrls(url, max, discoveryOptions = {}) {
+    if (!options.enabled()) throw new WebsiteCrawlerUnavailableError("Website crawling is disabled");
+    const baseUrl = normalizeBaseUrl(url);
+    await assertPublicWebsiteUrl(baseUrl);
+    const config = resolveWebsiteCrawlerConfig();
+    const { discoverSiteUrls } = await import("@radioso/crawler");
+    return discoverSiteUrls({
+      baseUrl,
+      max: Math.min(max, config.maxLimit),
+      userAgent: config.userAgent,
+      validateNavigationUrl: (candidate) => assertPublicWebsiteUrl(candidate),
+      fetchImpl: fetchPublicUrl,
+      signal: discoveryOptions.signal,
+    });
   },
 });
 

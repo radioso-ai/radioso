@@ -2265,7 +2265,16 @@ guarded fetch, wired into the crawl worker in
 `heldPagesService.ts` removes the pages still held (`DocumentRepository.deleteHeldSourcePages`)
 or keeps them (`POST .../held-pages/remove|keep`). The plan's ceiling
 is the catalog's `fastestRecrawlCadence`, read by the EE usage limit service's
-`getFastestRecrawlCadence`. The dashboard's controls are
+`getFastestRecrawlCadence`. A crawl a URL starts takes optional `seedUrls`
+(`seedUrls.ts`, written into its first checkpoint) and is capped at the plan's
+remaining documents (`planCap.ts`; the account's stored documents come from the registered
+`DocumentCapacityReadPort`, the source's from
+`DocumentSourceRepository.countDocumentsBySource`, joined in
+`app/composition/websiteCrawlAllowance.ts`), which the job and its result report
+as `limitedByPlan`; a plan refusal mid-crawl ends the crawl the same way.
+`createRadiosoSiteUrlDiscovery` in `radiosoCrawlerProvider.ts` over
+`packages/crawler/src/transport/discoverSiteUrls.ts` lists a site's candidate
+pages without crawling it. The dashboard's controls are
 `frontend/components/dashboard/documents/source-recrawl-controls.tsx`; Ray's
 tool is `set_recrawl_cadence` in `operatorCopilot/tools/documents.ts`.
 
@@ -2277,16 +2286,18 @@ Public surfaces and key files:
 - `backend/src/modules/websiteCrawler/radiosoCrawlerProvider.ts` (`toWebsiteCrawlPage`, `createRadiosoWebsitePageProbe`)
 - `backend/src/modules/websiteCrawler/routes.ts`
 - `backend/src/modules/websiteCrawler/recrawlSchedule.ts`, `recrawlScheduleService.ts`, `recrawlSweep.ts`, `missingPages.ts`, `missingPageRemoval.ts`, `missingPageVerification.ts`, `heldPagesService.ts`
-- `backend/src/app/composition/websiteRecrawl.ts`
+- `backend/src/modules/websiteCrawler/seedUrls.ts`, `planCap.ts`
+- `backend/src/app/composition/websiteRecrawl.ts`, `websiteCrawlAllowance.ts`
 - `packages/crawler/src/transport/htmlImageExtraction.ts`
 - `packages/crawler/src/transport/pageProbe.ts`
+- `packages/crawler/src/transport/discoverSiteUrls.ts`
 
 Focused checks:
 
 - `cd backend && pnpm exec vitest run tests/unit/website-crawler-ingestion-port.test.ts tests/unit/amqp-website-crawl-job-queue.test.ts`
 - `cd backend && pnpm exec vitest run tests/unit/websiteCrawler tests/unit/app-composition/website-recrawl-composition.test.ts tests/contract/website-recrawl.contract.test.ts`
-- `cd packages/crawler && pnpm exec vitest run tests/unit/htmlImageExtraction.test.ts tests/unit/crawlFrontier.test.ts tests/unit/pageProbe.test.ts`
-- `cd backend && pnpm exec vitest run tests/integration/website-crawl-job-repository.integration.test.ts tests/integration/website-recrawl-repositories.integration.test.ts tests/integration/website-recrawl-held-pages.integration.test.ts tests/integration/website-recrawl-multi-slice.integration.test.ts`
+- `cd packages/crawler && pnpm exec vitest run tests/unit/htmlImageExtraction.test.ts tests/unit/crawlFrontier.test.ts tests/unit/pageProbe.test.ts tests/unit/discoverSiteUrls.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/website-crawl-job-repository.integration.test.ts tests/integration/website-crawl-seed-plan-cap.integration.test.ts tests/integration/website-recrawl-repositories.integration.test.ts tests/integration/website-recrawl-held-pages.integration.test.ts tests/integration/website-recrawl-multi-slice.integration.test.ts`
 - `cd frontend && PLAYWRIGHT_SERVER_MODE=development pnpm exec playwright test tests/e2e/source-recrawl.spec.ts`
 
 Related docs:

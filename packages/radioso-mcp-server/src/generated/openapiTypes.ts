@@ -9167,6 +9167,8 @@ export interface components {
             failedPageCount: number | null;
             skippedPageCount: number | null;
             failures: components["schemas"]["CrawlPageFailure"][];
+            /** @description True when the job ended at a page limit the workspace's plan set, with pages of the site left unread. The crawl itself completed; the pages it read are stored. False while the job runs. */
+            limitedByPlan: boolean;
             lastError: string | null;
             /** Format: date-time */
             createdAt: string;

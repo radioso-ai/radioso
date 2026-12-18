@@ -2,6 +2,8 @@
 export type { WebsiteCrawlPolicy } from "./policy.js";
 export { assertPublicWebsiteUrl } from "./urlPolicy.js";
 export { normalizeBaseUrl } from "./pageUrls.js";
+export { createRadiosoCrawlScope, createRadiosoSiteUrlDiscovery } from "./radiosoCrawlerProvider.js";
+export type { DiscoveredSiteUrl, SiteUrlDiscoveryPort } from "./provider.js";
 export type { WebsiteCrawlerDocumentIngestionPort } from "./service.js";
 export {
   recrawlCadences,

@@ -14140,6 +14140,10 @@
               "$ref": "#/components/schemas/CrawlPageFailure"
             }
           },
+          "limitedByPlan": {
+            "type": "boolean",
+            "description": "True when the job ended at a page limit the workspace's plan set, with pages of the site left unread. The crawl itself completed; the pages it read are stored. False while the job runs."
+          },
           "lastError": {
             "type": [
               "string",
@@ -14172,6 +14176,7 @@
           "failedPageCount",
           "skippedPageCount",
           "failures",
+          "limitedByPlan",
           "lastError",
           "createdAt",
           "updatedAt",

@@ -1,7 +1,7 @@
 ---
 title: "Website Crawler Provider"
 description: "API and provider contract for website ingestion including crawl policy, job management, deployment topology, and disabling."
-last_updated: 2026-11-22
+last_updated: 2026-12-18
 ---
 
 # Website Crawler Provider
@@ -115,6 +115,18 @@ Each page also hands ingestion the pictures it names, by address, never by bytes
 
 `data:` addresses, SVG files, and anything that is not absolute http(s) are left out. The offset places the picture in the stored text, so the worker ties it to the chunk it sits in. The documents worker fetches, filters and stores the pictures after the page is processed ([Document processing lifecycle](../docs-portal/content/architecture/document-processing-lifecycle.mdx)); a page whose text did not change still records new pictures on a re-crawl, and a picture the page no longer names is deleted.
 
+### The plan's document allowance
+
+A plan that limits stored documents (Comet stores 300) caps every crawl at what the source can hold. A crawl starts with the smaller of the requested `limit` and the source's room: the documents the account's plan has left, plus the pages the source already stores, which the crawl replaces. A new site on a free account that has stored 20 documents and asks for 1,000 pages gets a crawl of 280 pages. A recrawl of a source that stores 280 pages on a full 300-document plan gets 280. The cap applies to each job. The source keeps the limit you asked for, so a later recrawl is capped by the room the plan has then.
+
+A capped crawl ends cleanly: it reads pages up to its limit, stores them, and completes. Its job reports `limitedByPlan: true` when pages of the site were left unread, and `false` when the site had no more pages than the cap. A crawl that left pages unread removes no missing pages, because it did not see the whole site.
+
+The plan's room is shared by everything the account stores. When another crawl or an upload fills it while a crawl runs, the crawl stops at the first page the plan refuses: the job completes with `limitedByPlan: true`, keeps the pages it stored, and does not fail the source. When two crawls start together, the one that stores last stops as limited by plan. Refusals for stored or monthly bytes are different: they fail the crawl.
+
+When the plan has no room for a single page, the crawl request is refused with `429`, `code: "usage_limit_exceeded"` and `details.resource: "stored_documents"`, and no job is queued. The message names how many of the plan's documents are stored.
+
+A deployment without plans, such as a self-hosted one, caps no crawl.
+
 ### Listing recent crawl jobs
 
 ```text
@@ -152,6 +164,7 @@ Response shape:
           "reason": "Page content exceeds maximum length (500,000 characters)"
         }
       ],
+      "limitedByPlan": false,
       "lastError": null,
       "createdAt": "2026-05-11T10:00:00.000Z",
       "updatedAt": "2026-05-11T10:05:00.000Z",
@@ -161,7 +174,7 @@ Response shape:
 }
 ```
 
-`documentCount` is derived from the worker result (`accepted` pages). It is `null` for jobs that have not completed yet. `skippedPageCount` counts pages that were intentionally not published, such as listing pages, duplicate content, empty content, or oversized pages. `failedPageCount` counts pages that could not be fetched, validated, or published. `failures` contains the URL and reason for skipped or failed pages. `lastError` is populated for failed jobs and is `null` otherwise.
+`documentCount` is derived from the worker result (`accepted` pages). It is `null` for jobs that have not completed yet. `skippedPageCount` counts pages that were intentionally not published, such as listing pages, duplicate content, empty content, or oversized pages. `failedPageCount` counts pages that could not be fetched, validated, or published. `failures` contains the URL and reason for skipped or failed pages. `limitedByPlan` is `true` when the job ended at a page limit the workspace's plan set (see [The plan's document allowance](#the-plans-document-allowance)); it is `false` while the job runs. `lastError` is populated for failed jobs and is `null` otherwise.
 
 ### Deleting a finished crawl job
 
@@ -341,6 +354,8 @@ interface WebsiteCrawlerProvider {
       failed: number;
       lastProcessedAt: string | null;
       linksDroppedAtLimit?: boolean;
+      sitemapUnread?: boolean;
+      limitedByPlan?: boolean;
     };
     onCheckpointEvent?: (event: WebsiteCrawlCheckpointEvent) => Promise<void>;
   }): Promise<WebsiteCrawlResult>;
@@ -367,6 +382,12 @@ When `crawlStream` is implemented, the service calls it instead of `crawl`, inge
 `maxDurationMs` bounds one execution slice. A streaming provider returns `outcome: "yielded"` only when its own slice-abort signal ends the crawl, and `outcome: "completed"` when the crawl ends for any other reason. Callback, ingestion, and checkpoint failures remain terminal errors even if they arrive near the slice boundary. A yielded result is not terminal: Radioso keeps the checkpoint, queues the same job for another delivery, and leaves source sync state unchanged until the crawl completes.
 
 `limit` is what is left of the crawl's page limit after earlier slices; `totalLimit` is the whole crawl's limit, which the bundled provider sizes link discovery from because the checkpoint's discovered URLs count against it. A provider reports `frontierExhausted: true` in its result only when the crawl stopped because nothing was left to fetch, and reports each link it found but did not queue because of a limit as an `onCheckpointEvent` of type `dropped`; the checkpoint then records `linksDroppedAtLimit` for the rest of the job. A provider that could not read the site's `robots.txt` or a sitemap it lists reports an `onCheckpointEvent` of type `sitemap_unread`, which the checkpoint keeps as `sitemapUnread`. A provider reports a page's links as `discovered` before it reports the page `processed`, and reports the URLs it starts from as `discovered` too, so a checkpoint that lists a page as processed also lists every page it links to. A result without `frontierExhausted: true` never removes missing pages.
+
+### Seeding a crawl and discovering a site's pages
+
+A caller that already knows which pages matter starts a crawl with `seedUrls` (at most 50). `WebsiteCrawlJobService.enqueue` keeps the seeds the crawl's own scope rule accepts (the crawled host with or without `www.`, within the base URL's path), normalised and without duplicates, in the order given, and writes them into the job's first checkpoint as `queuedUrls`. The bundled provider fetches them before the base URL and before any sitemap page, then reads the base URL and the sitemaps as usual. Seeds pass the same public-network, scope, and policy checks as every other URL. A seed outside that scope is dropped. A source that is already crawling keeps its crawl as it is: the call returns that crawl with `seeded: false` and the seeds are not used. The public `POST /api/v1/document/crawl` body takes no seeds.
+
+`createRadiosoSiteUrlDiscovery({ enabled })` builds the `SiteUrlDiscoveryPort`, whose `discoverSiteUrls(url, max)` lists a site's candidate pages without crawling it: up to 10 of the sitemaps `robots.txt` lists, `/sitemap.xml` (one level of sitemap index), and the links on the homepage. It returns at most `max` same-site pages, each once with its path depth (`{ url, depth }`), shallowest first. All its reads share a 20 second budget, it holds at most 20,000 candidates, it skips any part the site does not answer, and it fetches nothing while crawling is switched off. It ranks nothing; the caller decides which pages to seed.
 
 Radioso validates returned page URLs, removes duplicate canonical URLs, skips empty content and oversized pages, redacts sensitive provider details, and rejects crawl targets that resolve to localhost or private network addresses. The bundled provider applies that public-network policy before fetching each page, `robots.txt`, same-origin sitemap, and redirect target.
 

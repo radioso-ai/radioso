@@ -12,8 +12,8 @@ import { TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
  * `other: 0` entry into every `byKind` usage summary — including the
  * `/accounts/:id/usage` and `/me` HTTP responses — for a kind no charge ever
  * produces. `"onboarding"` is excluded for the same reason: it is free on every
- * plan, so `usageWeight()` opens no reservation for it, and the catalog's
- * onboarding turn cap bounds it instead.
+ * plan, so `usageWeight()` opens no reservation for it; the catalog's onboarding
+ * turn cap bounds Ray's onboarding turns instead.
  */
 export type UsageKind = Exclude<UsageCountKind, "other" | "onboarding">;
 
@@ -52,7 +52,7 @@ export const usageWeight = (usage: AnswerUsageKind): SurfaceWeight | null => {
     case "voice_call_turn":
       return null;
     // A Ray turn in an onboarding thread, or the brief's first-answer test turn: free on every
-    // plan (`countsAs.onboarding` is 0), bounded by `onboardingTurnsPerWorkspace` rather than here.
+    // plan (`countsAs.onboarding` is 0). `onboardingTurnsPerWorkspace` bounds the Ray turns.
     case "onboarding":
       return null;
     case "copilot_turn":

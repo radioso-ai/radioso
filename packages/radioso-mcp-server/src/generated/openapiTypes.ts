@@ -35332,7 +35332,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Copilot turn rate limit exceeded for this operator, workspace, and account, the workspace answer allowance is exhausted, or the workspace's onboarding threads have taken the plan's onboarding turns (`details.resource: onboarding_turns`). The rate limit clears on its own; the allowance does not until the billing period turns over, and the onboarding turns do not reset. */
+            /** @description Copilot turn rate limit exceeded for this operator, workspace, and account, the workspace answer allowance is exhausted, or the operator turns in the workspace's onboarding threads have reached the plan's onboarding turn cap (`details.resource: onboarding_turns`). The rate limit clears on its own; the allowance does not until the billing period turns over. */
             429: {
                 headers: {
                     [name: string]: unknown;

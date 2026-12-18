@@ -37,7 +37,7 @@ export type AnswerUsageKind =
   | "pulse_report" // Audience Pulse report
   | "page_read" // a PDF page a model read during document processing
   | "voice_call_turn" // a reply in a call on Radioso's voice account; the call's minutes price it
-  | "onboarding"; // a Ray turn in an onboarding thread, or the brief's first-answer test turn; free, within the onboarding turn cap
+  | "onboarding"; // a Ray turn in an onboarding thread (counted toward the onboarding turn cap) or the brief's first-answer test turn (not counted); free
 
 export interface IndexedStorageReservationInput {
   accountId?: string | null;
@@ -96,9 +96,10 @@ export interface UsageLimitPolicy {
     workspaceId: string;
   }): Promise<"daily" | "weekly" | "monthly" | null>;
   /**
-   * How many Ray turns the workspace's onboarding threads may take, together. Onboarding turns
-   * reserve the free `onboarding` kind, so this cap is what bounds them. Null, or a policy without
-   * this method, sets no cap: a self-hosted deployment pays its own model bill.
+   * How many operator turns the workspace's onboarding threads may hold, together: the cap counts
+   * the operator messages those threads hold. Onboarding turns reserve the free `onboarding` kind,
+   * so this cap is what bounds Ray's onboarding turns. Null, or a policy without this method, sets
+   * no cap: a self-hosted deployment pays its own model bill.
    */
   getOnboardingTurnLimit?(input: {
     accountId?: string | null;

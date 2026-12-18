@@ -534,6 +534,11 @@ export class AgentService {
 
   async ensureDefaultAgent(workspaceId: string): Promise<AgentRecord> {
     const workspace = await this.requireWorkspace(workspaceId);
+    // Most calls find the default; only a workspace without one takes the lock that creates it once.
+    const existing = await this.agentRepository.findDefaultByWorkspaceId(workspaceId);
+    if (existing) {
+      return existing;
+    }
     const { agent, created } = await this.agentRepository.createDefaultIfAbsent(workspaceId, {
       name: workspace.assistantName ?? "",
       retrievalEnabled: true,

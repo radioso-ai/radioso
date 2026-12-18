@@ -39,7 +39,9 @@ const inMemoryStore = () => {
       agentId: AGENT,
       conversationId: randomUUID(),
       kind: "contact_request",
+      channel: "email",
       recipientEmail: "front-desk@example.com",
+      webhookHost: null,
       outcome: "sent",
       createdAt: new Date(clock),
       updatedAt: new Date(clock),
@@ -74,7 +76,9 @@ describe("notification deliveries contract", () => {
         agentId: AGENT,
         conversationId: newest.conversationId,
         kind: "contact_request",
+        channel: "email",
         recipientEmail: "front-desk@example.com",
+        webhookHost: null,
         outcome: "sent",
         createdAt: newest.createdAt.toISOString(),
         updatedAt: newest.updatedAt.toISOString(),
@@ -103,8 +107,28 @@ describe("notification deliveries contract", () => {
 
     expect(scoped.body.items.map((item: { id: string }) => item.id)).toEqual([theirs.id]);
     expect(Object.keys(scoped.body.items[0]).sort()).toEqual([
-      "agentId", "conversationId", "createdAt", "id", "kind", "outcome", "recipientEmail", "updatedAt",
+      "agentId", "channel", "conversationId", "createdAt", "id", "kind", "outcome", "recipientEmail", "updatedAt", "webhookHost",
     ]);
+  });
+
+  it("lists a webhook row by its host beside the address rows, with no URL", async () => {
+    const h = await harness();
+    const email = h.seed(h.owner.workspaceId, { outcome: "not_dispatched", kind: "handoff" });
+    const webhook = h.seed(h.owner.workspaceId, {
+      channel: "webhook",
+      recipientEmail: null,
+      webhookHost: "hooks.example",
+      outcome: "sent",
+      kind: "handoff",
+    });
+
+    const listed = await request(h.app).get("/api/v1/notification-deliveries").set(h.owner.headers).expect(200);
+
+    expect(listed.body.items).toEqual([
+      expect.objectContaining({ id: webhook.id, channel: "webhook", recipientEmail: null, webhookHost: "hooks.example", outcome: "sent" }),
+      expect.objectContaining({ id: email.id, channel: "email", recipientEmail: "front-desk@example.com", webhookHost: null, outcome: "not_dispatched" }),
+    ]);
+    expect(JSON.stringify(listed.body)).not.toContain("https://");
   });
 
   it("returns an empty page for a workspace with no notices", async () => {

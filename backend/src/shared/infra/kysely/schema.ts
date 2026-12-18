@@ -1496,14 +1496,17 @@ export interface Messages {
 
 export interface NotificationDeliveries {
   agent_id: string | null;
-  conversation_id: string;
+  channel: Generated<string>;
+  conversation_id: string | null;
   created_at: Generated<Timestamp>;
   id: Generated<string>;
   kind: string;
   outcome: string;
-  recipient_email: string;
+  received_at: Timestamp | null;
+  recipient_email: string | null;
   request_id: string;
   updated_at: Generated<Timestamp>;
+  webhook_host: string | null;
   workspace_id: string;
 }
 

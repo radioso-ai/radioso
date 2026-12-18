@@ -48,6 +48,8 @@ export {
   type NotificationKind,
   type RecipientDelivery,
   type RecipientDeliveryOutcome,
+  type WebhookDelivery,
+  webhookHost,
 } from "./notificationDelivery.js";
 export {
   NotificationDeliveryLog,

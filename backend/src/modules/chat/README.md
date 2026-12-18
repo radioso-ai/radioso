@@ -1024,7 +1024,8 @@ imports from `services/`.
   Both senders of operator-facing email (`contactSendActionHandler.ts` and
   `emailWebhookSink.ts`) plan through `operatorNotifications`' `planNotificationEmail`
   and hand the plan to `deliverNotification`, which builds each copy's text and
-  idempotency key, sends, records one `notification_deliveries` row per address
+  idempotency key, sends, records one `notification_deliveries` row per address and one
+  for the webhook, by its host and never its URL
   (`NotificationDeliveryRecorderPort`, composed in `app/composition/contactDelivery.ts`),
   and returns whether the notice was delivered, partial or skipped. The sender supplies
   only what its transport owns: the mail kind and the reply-to. When recipient policy

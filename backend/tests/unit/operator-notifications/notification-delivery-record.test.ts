@@ -13,6 +13,7 @@ import {
   type NotificationDeliveryRecorderPort,
   type NotificationRecipientPolicyPort,
   type RecipientDelivery,
+  type WebhookDelivery,
 } from "../../../src/modules/operatorNotifications/public.js";
 
 type RecipientState = "confirmed" | "unconfirmed" | "revoked" | "suppressed";
@@ -50,13 +51,19 @@ interface Harness {
   sent: string[];
   messages: SentMessage[];
   webhookPosts: number;
-  records: Array<{ subject: Parameters<NotificationDeliveryRecorderPort["record"]>[0]; deliveries: RecipientDelivery[] }>;
+  records: Array<{
+    subject: Parameters<NotificationDeliveryRecorderPort["record"]>[0];
+    deliveries: RecipientDelivery[];
+    webhook?: WebhookDelivery;
+  }>;
 }
 
 interface Scenario {
   emails: string[];
   states?: Record<string, RecipientState>;
   webhook?: boolean;
+  /** A webhook that answers with an error. */
+  webhookRejects?: boolean;
   admission?: NotificationDeliveryAdmissionPort;
   /** Addresses whose mail the transport rejects. */
   rejecting?: string[];
@@ -103,13 +110,20 @@ const harness = (scenario: Scenario) => {
       return scenario.undispatched ? { dispatched: false, driver: "log" } : { dispatched: true };
     },
   };
-  const httpClient: ContactWebhookHttpClient = { post: async () => { state.webhookPosts += 1; } };
+  const httpClient: ContactWebhookHttpClient = {
+    post: async () => {
+      state.webhookPosts += 1;
+      if (scenario.webhookRejects) throw new Error("webhook answered 500");
+    },
+  };
   const recorder: NotificationDeliveryRecorderPort = scenario.recorder ?? {
-    record: async (subject, deliveries) => { state.records.push({ subject, deliveries: [...deliveries] }); },
+    record: async (subject, deliveries, webhook) => {
+      state.records.push({ subject, deliveries: [...deliveries], ...(webhook ? { webhook } : {}) });
+    },
   };
   const target: RoutedContactDeliveryTarget = {
     emails: scenario.emails,
-    webhook: scenario.webhook ? { url: "https://hooks.example.com/notice" } : null,
+    webhook: scenario.webhook ? { url: "https://Hooks.Example.com:8443/notice/secret-path?token=s3cret" } : null,
     via: "agent_setting",
     recipientsFromWorkspaceOwner: false,
   };
@@ -266,12 +280,50 @@ describe.each(senders)("per-recipient delivery record: $name", ({ run }) => {
     expect(state.sent).toEqual([]);
   });
 
-  it("settles dispatched, recording nothing, for a webhook-only destination", async () => {
+  it("records the webhook as sent, by host alone, for a webhook-only destination", async () => {
     const { outcome, state } = await run({ emails: [], webhook: true });
 
     expect(outcome).toEqual({ settled: "dispatched" });
     expect(state.webhookPosts).toBe(1);
-    expect(state.records).toEqual([]);
+    expect(state.records).toHaveLength(1);
+    expect(state.records[0].deliveries).toEqual([]);
+    expect(state.records[0].webhook).toEqual({ host: "hooks.example.com", outcome: "sent" });
+  });
+
+  it("records the webhook beside the addresses, and never stores the URL, its path, query or port", async () => {
+    const { state } = await run({ emails: ["one@example.com"], webhook: true });
+
+    expect(state.records[0].deliveries).toEqual([{ email: "one@example.com", outcome: "sent" }]);
+    expect(state.records[0].webhook).toEqual({ host: "hooks.example.com", outcome: "sent" });
+    const stored = JSON.stringify(state.records);
+    expect(stored).not.toContain("secret-path");
+    expect(stored).not.toContain("s3cret");
+    expect(stored).not.toContain("8443");
+    expect(stored).not.toContain("https://");
+  });
+
+  it("records a webhook that errored as failed, with the addresses, and rethrows so the action retries", async () => {
+    const records: Harness["records"] = [];
+    await expect(run({
+      emails: [],
+      webhook: true,
+      webhookRejects: true,
+      recorder: { record: async (subject, deliveries, webhook) => { records.push({ subject, deliveries: [...deliveries], ...(webhook ? { webhook } : {}) }); } },
+    })).rejects.toThrow("webhook answered 500");
+
+    expect(records).toHaveLength(1);
+    expect(records[0].webhook).toEqual({ host: "hooks.example.com", outcome: "failed" });
+  });
+
+  it("records no webhook when the conversation cap stops the notice before it posts", async () => {
+    const { state } = await run({
+      emails: ["one@example.com"],
+      webhook: true,
+      admission: admit({ dispatchAllowed: false, emailAllowed: false, reason: "conversation_dispatch_cap" }),
+    });
+
+    expect(state.webhookPosts).toBe(0);
+    expect(state.records[0].webhook).toBeUndefined();
   });
 
   it("records the daily email cap against each address that would have been emailed", async () => {

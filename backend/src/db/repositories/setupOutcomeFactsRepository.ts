@@ -102,7 +102,10 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
     return row !== undefined;
   }
 
-  /** The latest notice a visitor's conversation with this agent produced; the owner's own test conversations send none. */
+  /**
+   * The latest notice a visitor's conversation with this agent produced; the owner's own test
+   * conversations send none. It reads the notice's mail: a webhook row is not "the mail went out".
+   */
   private async latestHandOffDelivery(workspaceId: string, agentId: string): Promise<string | null> {
     const row = await this.db
       .selectFrom("notification_deliveries as nd")
@@ -111,6 +114,7 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
       .where("nd.workspace_id", "=", workspaceId)
       .where("nd.agent_id", "=", agentId)
       .where("nd.kind", "in", HAND_OFF_DELIVERY_KINDS)
+      .where("nd.channel", "=", "email")
       .where("c.workspace_id", "=", workspaceId)
       .where("c.purpose", "=", "production")
       .orderBy("nd.created_at", "desc")

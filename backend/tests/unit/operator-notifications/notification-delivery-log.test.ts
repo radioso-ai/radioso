@@ -22,14 +22,15 @@ const subject = (overrides: Partial<Parameters<NotificationDeliveryLog["record"]
   ...overrides,
 });
 
-const setup = (options: { upsert?: NotificationDeliveryStore["upsert"] } = {}) => {
+const setup = (options: { upsert?: NotificationDeliveryStore["upsert"]; upsertWebhook?: NotificationDeliveryStore["upsertWebhook"] } = {}) => {
   const upsert = vi.fn(options.upsert ?? (async () => undefined));
+  const upsertWebhook = vi.fn(options.upsertWebhook ?? (async () => undefined));
   const notify = vi.fn(async (_input: Parameters<UndeliveredRecipientAlertPort["notify"]>[0]) => undefined);
   const alerts: UndeliveredRecipientAlertPort = { notify };
   const logger = { warn: vi.fn() };
   const metrics = { incrementCounter: vi.fn() };
-  const log = new NotificationDeliveryLog({ store: { upsert }, alerts, logger, metrics });
-  return { log, upsert, notify, logger, metrics };
+  const log = new NotificationDeliveryLog({ store: { upsert, upsertWebhook }, alerts, logger, metrics });
+  return { log, upsert, upsertWebhook, notify, logger, metrics };
 };
 
 describe("NotificationDeliveryLog", () => {
@@ -53,6 +54,42 @@ describe("NotificationDeliveryLog", () => {
 
     expect(upsert).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("writes a webhook's host and outcome against the notice, with no address to alert about", async () => {
+    const { log, upsert, upsertWebhook, notify } = setup();
+
+    await log.record(subject({ agentId: "unknown" }), [], { host: "hooks.example.com", outcome: "failed" });
+
+    expect(upsert).not.toHaveBeenCalled();
+    expect(upsertWebhook).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: WORKSPACE, conversationId: CONVERSATION, agentId: null, kind: "handoff" }),
+      { host: "hooks.example.com", outcome: "failed" },
+    );
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("records a notice's webhook for a notice with no conversation as nothing", async () => {
+    const { log, upsertWebhook } = setup();
+
+    await log.record(subject({ conversationId: null }), [], { host: "hooks.example.com", outcome: "sent" });
+
+    expect(upsertWebhook).not.toHaveBeenCalled();
+  });
+
+  it("counts a webhook outcome by outcome alone, and never logs its host", async () => {
+    const { log, metrics, logger } = setup({ upsertWebhook: async () => { throw new Error("db down for hooks.example.com"); } });
+
+    await log.record(subject(), [], { host: "hooks.example.com", outcome: "sent" });
+    const { log: healthy, metrics: healthyMetrics } = setup();
+    await healthy.record(subject(), [], { host: "hooks.example.com", outcome: "sent" });
+
+    expect(healthyMetrics.incrementCounter).toHaveBeenCalledWith(
+      "notification_webhook_deliveries_recorded_total",
+      expect.objectContaining({ labels: { outcome: "sent" } }),
+    );
+    expect(metrics.incrementCounter).toHaveBeenCalledWith("notification_delivery_record_failures_total", expect.any(Object));
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain("hooks.example.com");
   });
 
   it("treats an agent id that is not an id as no agent, leaving the conversation's to decide", async () => {
@@ -218,7 +255,7 @@ describe("NotificationDeliveryLog alert budget", () => {
       const metrics = { incrementCounter: vi.fn() };
       const stalled = new Promise<void>(() => undefined);
       const log = new NotificationDeliveryLog({
-        store: { upsert: async () => undefined },
+        store: { upsert: async () => undefined, upsertWebhook: async () => undefined },
         alerts: { notify: () => stalled },
         logger,
         metrics,
@@ -254,7 +291,7 @@ describe("NotificationDeliveryLog alert budget", () => {
       const stalled = new Promise<void>(() => undefined);
       let call = 0;
       const log = new NotificationDeliveryLog({
-        store: { upsert: async () => undefined },
+        store: { upsert: async () => undefined, upsertWebhook: async () => undefined },
         alerts: {
           notify: (_input, options) => {
             signals.push(options!.signal!);
@@ -285,7 +322,7 @@ describe("NotificationDeliveryLog alert budget", () => {
     try {
       const logger = { warn: vi.fn() };
       const late = new Promise<void>((_resolve, reject) => setTimeout(() => reject(new Error("late")), 15_000));
-      const log = new NotificationDeliveryLog({ store: { upsert: async () => undefined }, alerts: { notify: () => late }, logger });
+      const log = new NotificationDeliveryLog({ store: { upsert: async () => undefined, upsertWebhook: async () => undefined }, alerts: { notify: () => late }, logger });
 
       const recording = log.record(subject(), WAITING);
       await vi.advanceTimersByTimeAsync(11_000);
@@ -305,7 +342,9 @@ const record = (n: number): NotificationDeliveryRecord => ({
   agentId: AGENT,
   conversationId: CONVERSATION,
   kind: "contact_request",
+  channel: "email",
   recipientEmail: `r${n}@example.com`,
+  webhookHost: null,
   outcome: "sent",
   createdAt: new Date(Date.UTC(2026, 10, 7, 12, 0, 60 - n)),
   updatedAt: new Date(Date.UTC(2026, 10, 7, 12, 0, 60 - n)),

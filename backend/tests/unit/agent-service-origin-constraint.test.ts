@@ -176,6 +176,11 @@ class InMemoryAgentRepository {
     return agent;
   }
 
+  async createDefaultIfAbsent(workspaceId: string, input: Parameters<AgentService["create"]>[1]): Promise<{ agent: AgentRecord; created: boolean }> {
+    const existing = await this.findDefaultByWorkspaceId(workspaceId);
+    return existing ? { agent: existing, created: false } : { agent: await this.create(workspaceId, input), created: true };
+  }
+
   async update(agentId: string, workspaceId: string, input: Parameters<AgentService["update"]>[2]): Promise<AgentRecord> {
     const existing = await this.findByIdAndWorkspaceId(agentId, workspaceId);
     if (!existing) throw new Error("not found");

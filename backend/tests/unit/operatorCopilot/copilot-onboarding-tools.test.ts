@@ -14,7 +14,7 @@ import { copilotCardFromTrace, withCopilotCards, type CopilotCardView } from "..
 import { copilotProactiveMessageJob, createCopilotProactiveMessageHandler } from "../../../src/modules/operatorCopilot/proactiveMessages.js";
 import { createOnboardingCopilotTools } from "../../../src/modules/operatorCopilot/tools/onboarding.js";
 import { noContributedCopilotProposals } from "../../../src/modules/operatorCopilot/proposalContribution.js";
-import { AgenticCapabilityRunner, DefaultAgentRuntime, TextRoutedToolCallingGateway, type ModelToolCallingGateway, type ModelToolCallResponse } from "../../../src/shared/agent-runtime/index.js";
+import { AgenticCapabilityRunner, DefaultAgentRuntime, TextRoutedToolCallingGateway, type ModelToolCallingGateway, type ModelToolCallRequest, type ModelToolCallResponse } from "../../../src/shared/agent-runtime/index.js";
 import { AppError } from "../../../src/shared/domain/errors.js";
 import type { TextGenerationClient } from "../../../src/shared/infra/llm/providerTypes.js";
 import { scriptedToolCallingGateway } from "../../support/copilotEvalRunner.js";
@@ -400,8 +400,71 @@ describe("the onboarding thread as composition wires it", () => {
     const events = await world.turn(service, thread, { message: "Here is our site.", cardAnswer: { cardId: opening.id, answer: { url: "https://inn.example" } } });
 
     expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { tool: string; stage: string }).stage)).toEqual(["started", "completed", "started", "completed"]);
-    expect(events.filter((event) => event.event === "card").map((event) => (event.data as CopilotCardView).cardType)).toEqual(["sources"]);
+    // The question the brief asks next comes with the reply, and the sources card Ray shows follows it.
+    expect(events.filter((event) => event.event === "card").map((event) => (event.data as CopilotCardView).cardType)).toEqual(["question", "sources"]);
     expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
+  });
+
+  /** A model that answers every step with this line and calls nothing, keeping what each step was told. */
+  const listeningGateway = (line: string) => {
+    const requests: ModelToolCallRequest[] = [];
+    const gateway: ModelToolCallingGateway = { request: async (request) => { requests.push(request); return { assistantMessage: line, toolCalls: [] }; } };
+    const toldFirst = () => requests[0]?.transcript.filter((entry) => entry.role === "user").map((entry) => entry.content).join("\n") ?? "";
+    return { gateway, toldFirst };
+  };
+
+  it("shows the card the brief asks next with the reply to a card answer, and tells Ray which card it is", async () => {
+    const world = composed();
+    const brief = await world.start();
+    await world.briefs.writeSlot({ briefId: brief.id, key: "likely_questions", value: { items: [{ text: "Is there parking?", confidence: "medium", sourceRef: null }] }, origin: "source", status: "proposed", sourceRef: null });
+    await world.deliver();
+    const thread = brief.copilotConversationId!;
+    const opening = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread }))[0];
+    const { gateway, toldFirst } = listeningGateway("Thanks. Now the question your guests ask most.");
+
+    const events = await world.turn(world.copilotServiceOver(gateway), thread, { message: "Here is our site.", cardAnswer: { cardId: opening.id, answer: { url: "https://inn.example" } } });
+
+    const shown = events.filter((event) => event.event === "card").map((event) => event.data as CopilotCardView);
+    expect(shown).toEqual([expect.objectContaining({ cardType: "question", data: expect.objectContaining({ slot: "first_question", chips: [{ index: 0, text: "Is there parking?" }] }) })]);
+    expect(toldFirst()).toContain(`The card of type "question" is shown with your reply`);
+    const reloaded = await world.copilotService([]).get(WORKSPACE, OPERATOR, thread);
+    expect(reloaded?.messages.at(-1)).toMatchObject({ role: "copilot", content: "Thanks. Now the question your guests ask most.", cards: shown });
+
+    // The card shown with the reply is the brief's question: answering it records the first question.
+    await world.turn(world.copilotServiceOver(listeningGateway("Noted.").gateway), thread, { message: "Is there parking?", cardAnswer: { cardId: shown[0].cardId, answer: { chip: 0, text: "Is there parking?" } } });
+    expect((await world.briefs.listSlots(brief.id)).find((slot) => slot.key === "first_question")).toMatchObject({ status: "settled", value: { text: "Is there parking?" } });
+  });
+
+  it("points Ray at the card the brief asks next while it is still open above, instead of showing it twice", async () => {
+    const world = composed();
+    const brief = await world.start();
+    await world.deliver();
+    const thread = brief.copilotConversationId!;
+    const opening = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread }))[0];
+    await world.turn(world.copilotServiceOver(listeningGateway("Thanks.").gateway), thread, { message: "Here is our site.", cardAnswer: { cardId: opening.id, answer: { url: "https://inn.example" } } });
+    const more = (await world.turn(world.copilotService([{ tool: "show_onboarding_card", input: { card: "sources" } }]), thread, { message: "I have a guide too." }))
+      .filter((event) => event.event === "card").map((event) => event.data as CopilotCardView);
+    const { gateway, toldFirst } = listeningGateway("Added. The question is still above.");
+
+    const events = await world.turn(world.copilotServiceOver(gateway), thread, { message: "Pasted text: Guest guide", cardAnswer: { cardId: more[0].cardId, answer: { text: "Breakfast runs from seven to ten.", title: "Guest guide" } } });
+
+    expect(events.filter((event) => event.event === "card")).toEqual([]);
+    expect(toldFirst()).toContain(`The card of type "question" is still open above`);
+    const questionCards = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread })).filter((card) => card.cardType === "question");
+    expect(questionCards).toHaveLength(1);
+  });
+
+  it("shows nothing with the reply to a card answer the brief asks nothing after", async () => {
+    const world = composed();
+    const { brief, thread, card } = await firstAnswerCard(world);
+    await world.briefs.writeSlot({ briefId: brief.id, key: "procedure", value: { text: "The front desk takes over, by email." }, origin: "operator", status: "settled", sourceRef: null });
+    const { gateway, toldFirst } = listeningGateway("Thanks.");
+
+    const events = await world.turn(world.copilotServiceOver(gateway), thread, { message: "That's right", cardAnswer: { cardId: card.id, answer: { verdict: "right" } } });
+
+    expect(events.filter((event) => event.event === "card")).toEqual([]);
+    expect(toldFirst()).not.toContain("shown with your reply");
+    expect(toldFirst()).not.toContain("still open above");
   });
 
   it("shows the sources card again once the opening one is answered, so files can follow a site", async () => {

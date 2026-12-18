@@ -24,7 +24,7 @@ import { hasAllCopilotToolPermissions, hasCurrentCopilotToolPermissions, isCopil
 import { collectCopilotContext, type CopilotContextContributor } from "./context/contributor.js";
 import type { CopilotModeContribution, CopilotTurnMode } from "./contracts/onboardingAuthoring.js";
 import { CopilotConflictError, CopilotNotFoundError } from "./errors.js";
-import { copilotCardFromTrace, settleCopilotCardAnswer } from "./messageCards.js";
+import { copilotCardAfterAnswer, copilotCardFromTrace, settleCopilotCardAnswer, type CopilotCardAfterAnswer } from "./messageCards.js";
 import { COPILOT_PROBE_BUDGET_PER_TURN_DEFAULT, createCopilotProbeBudget, meteredCopilotTool, type CopilotProbeBudget } from "./probeBudget.js";
 import { proposalCardFromTrace } from "./proposalCard.js";
 import type { ResolvedCopilotProposalContributions } from "./proposalContribution.js";
@@ -33,7 +33,7 @@ import { mapCopilotTraceEvent, outcomeFromTerminatedReason } from "./sse.js";
 import { copilotToolFailureCode, copilotToolRefusalOf, thrownErrorCode } from "./toolRefusal.js";
 import type { CopilotStoredCard, CopilotThreadStore } from "./threadStore.js";
 import { COPILOT_TURN_BUDGET } from "./turnBudget.js";
-import { buildCopilotSystemPrompt, buildCopilotTurnInput } from "./turnPrompt.js";
+import { buildCopilotSystemPrompt, buildCopilotTurnInput, type CopilotAnsweredCardTurn } from "./turnPrompt.js";
 
 const TITLE_MAX_LENGTH = 120;
 // Bounded history keeps follow-up turns anchored without letting long copilot
@@ -152,6 +152,12 @@ export class CopilotTurnRunner {
         metadata: { conversationId: conversation.id, turnId, mode: mode.mode },
       });
       yield { event: "conversation", data: { conversationId: conversation.id, turnId } };
+      // The card the brief asks next comes with the reply to the one answered, so the interview never waits on Ray to ask for it.
+      const nextCard = answeredCard ? await this.cardAfterAnswer(input, conversation.id, answeredCard) : null;
+      if (nextCard?.placement === "shown") {
+        cardIds.push(nextCard.view.cardId);
+        yield { event: "card", data: nextCard.view };
+      }
       const workspaceKey = await this.deps.workspaceRouteKeyResolver.resolveWorkspaceKey(input.workspaceId);
       const context = await collectCopilotContext(
         [...(this.deps.contextContributors ?? []), ...(this.deps.mode ? [this.deps.mode.context] : [])],
@@ -161,7 +167,7 @@ export class CopilotTurnRunner {
       const stream = this.deps.capabilityRunner.runStreaming(
         {
           systemPrompt: buildCopilotSystemPrompt(this.deps.prompt, workspaceKey, context, this.deps.modePrompts?.[mode.mode] ?? null),
-          userMessage: buildCopilotTurnInput(input.pageContext, priorTranscript, input.message, answeredCard ? { cardType: answeredCard.cardType } : null),
+          userMessage: buildCopilotTurnInput(input.pageContext, priorTranscript, input.message, answeredCard ? answeredCardTurn(answeredCard.cardType, nextCard) : null),
           usageContext: {
             workspaceId: input.workspaceId,
             // Ray's own conversation and this turn's operator message -- never conversationId or
@@ -275,6 +281,17 @@ export class CopilotTurnRunner {
       { threads: this.deps.threads, cards: this.deps.mode?.cards, currentAuthorization: this.deps.currentAuthorization, now: this.deps.now ?? (() => new Date()) },
       { workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, conversationId, cardId: cardAnswer.cardId, answer: cardAnswer.answer },
     );
+  }
+
+  /** The card the answered card's owner asks next, for this reply. A failure costs the operator that card, never the turn. */
+  private async cardAfterAnswer(input: CopilotTurnInput, conversationId: string, answered: CopilotStoredCard): Promise<CopilotCardAfterAnswer | null> {
+    if (!this.deps.threads || !this.deps.mode) return null;
+    try {
+      return await copilotCardAfterAnswer({ threads: this.deps.threads, cards: this.deps.mode.cards }, answered, { workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, conversationId });
+    } catch (error) {
+      this.deps.logger?.warn({ err: error, workspaceId: input.workspaceId, conversationId, cardType: answered.cardType }, "operator_copilot_next_card_failed");
+      return null;
+    }
   }
 
   /** Onboarding turns are free, so the plan bounds them by count: the operator turns across the workspace's onboarding threads. */
@@ -440,5 +457,10 @@ const trackActivity = (trace: AgentTraceEvent, labels: ReadonlyMap<string, strin
     activity.push({ tool: labels.get(trace.toolName) ?? "Operator capability", outcome: "failed", ...(entity ? { entity } : {}) });
   }
 };
+
+const answeredCardTurn = (cardType: string, next: CopilotCardAfterAnswer | null): CopilotAnsweredCardTurn => ({
+  cardType,
+  next: next ? { cardType: next.placement === "shown" ? next.view.cardType : next.cardType, placement: next.placement } : null,
+});
 
 const titleFor = (message: string): string => message.slice(0, TITLE_MAX_LENGTH);

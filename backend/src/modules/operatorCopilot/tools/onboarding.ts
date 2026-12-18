@@ -5,6 +5,7 @@ import { AppError, isStructuredAppError } from "../../../shared/domain/errors.js
 import { requireCurrentCopilotPermissions } from "../authorization.js";
 import { copilotAlreadyRecordedSchema, type CopilotMode, type CopilotToolDescriptor, type CopilotToolInvocationContext } from "../contracts.js";
 import type { CopilotBriefAnswer, CopilotModeContribution, CopilotOnboardingThread } from "../contracts/onboardingAuthoring.js";
+import { findOpenCopilotCard } from "../messageCards.js";
 import { copilotToolRefusal, copilotToolRefusalSchema, type CopilotToolRefusal } from "../toolRefusal.js";
 import { createOnboardingBundleProposal } from "../onboardingBundleProposalAdapter.js";
 import type { CopilotPendingProposalLookup, CopilotRepositoryPort } from "../service.js";
@@ -156,11 +157,6 @@ const isRefusal = (value: object): value is CopilotToolRefusal => "refused" in v
 
 const cardChoiceOf = (card: { readonly card: string; readonly slot?: string }): z.infer<typeof cardChoice> => ({ card: card.card, ...(card.slot ? { slot: card.slot } : {}) });
 
-const sameRef = (left: Readonly<Record<string, unknown>>, right: Readonly<Record<string, unknown>>): boolean => {
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
-};
-
 /** Ray's four onboarding tools: each a schema, a guard and a mapping onto the brief's owner. */
 export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependencies): ReadonlyArray<CopilotToolDescriptor> => [
   {
@@ -206,7 +202,7 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
           const { cardType, cardRef } = await deps.onboarding.cardFor(thread, input.card);
           const scope = { workspaceId: thread.workspaceId, conversationId: thread.conversationId };
           // One open card per question: showing it again points at the one still unanswered.
-          const open = (await deps.onboardingCards.listCards(scope)).find((card) => card.answeredAt === null && card.cardType === cardType && sameRef(card.cardRef, cardRef));
+          const open = await findOpenCopilotCard(deps.onboardingCards, scope, { cardType, cardRef });
           if (open && shownThisTurn.has(open.id)) return copilotToolRefusal("card_already_shown", "That card is already on this reply. Write the reply now.");
           const card = open ?? await deps.onboardingCards.createCard({ ...scope, cardType, cardRef });
           shownThisTurn.add(card.id);

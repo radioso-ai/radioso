@@ -264,7 +264,9 @@ shows their cards rather than retelling them.
 then the operator's own question, then the verdict on the first answer, then the
 voice and the name once `voice_options` holds them, then the procedure. Ray shows the question cards the plan allows and the sources card until
 the brief is signed, so files can follow a site; the first-answer card arrives with
-the event that reports it. Ray's tools record through the same service the routes
+the event that reports it. Once a card is answered, `cardAfterAnswer` names the
+card the plan asks now, when Ray may show it, and the turn carrying the answer
+shows it with Ray's reply, or points to it while it is still open above. Ray's tools record through the same service the routes
 call: `addSource` for a site, pasted text or `tell_myself`, and `recordAnswer` for
 `first_question`, `procedure` and `notes`. `voice_adjustment` keeps the operator's
 own words on the voice they chose or skipped (300 characters at most), and a skip clears them. Ray records the operator's verdict on

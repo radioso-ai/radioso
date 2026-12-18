@@ -82,6 +82,7 @@ const interviewCard = (interview: OnboardingInterview, cardType: InterviewCardTy
   answerSchema: cardAnswerSchemas[cardType],
   present: ({ workspaceId, cardRef }) => interview.presentCard({ workspaceId, cardType, cardRef }),
   answer: ({ workspaceId, cardId, cardRef, answer }) => interview.answerCard({ workspaceId, cardId, cardType, cardRef, answer }),
+  next: (thread) => interview.cardAfterAnswer(thread),
 });
 
 /**

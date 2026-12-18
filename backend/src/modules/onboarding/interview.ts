@@ -105,6 +105,16 @@ const digestOf = (answer: unknown): string => createHash("sha256").update(JSON.s
 /** The voices and names a card offers, so options drafted again since make it stale. */
 const optionsDigestOf = (options: SlotValue<"voice_options">): string => createHash("sha256").update(JSON.stringify(options)).digest("hex").slice(0, 16);
 
+/** The type and reference of the row that shows an allowed card; null for a voice or name card whose options are gone. */
+const cardRowOf = (brief: BriefRecord, facts: BriefFacts, card: ShowableCard): { cardType: InterviewCardType; cardRef: Record<string, string> } | null => {
+  if (card.card === "question") return { cardType: card.card, cardRef: { briefId: brief.id, slot: card.slot } };
+  if (card.card === "voice" || card.card === "name") {
+    const options = slotOf(facts.slots, "voice_options")?.value;
+    return options ? { cardType: card.card, cardRef: { briefId: brief.id, optionsDigest: optionsDigestOf(options) } } : null;
+  }
+  return { cardType: card.card, cardRef: { briefId: brief.id } };
+};
+
 const summarize = (value: unknown): string => {
   const text = JSON.stringify(value) ?? "";
   return text.length > SLOT_SUMMARY_CHARS ? `${text.slice(0, SLOT_SUMMARY_CHARS - 1)}…` : text;
@@ -226,16 +236,27 @@ export class OnboardingInterview {
    */
   async cardFor(scope: OnboardingThreadScope, card: string): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> }> {
     const brief = await this.requireThreadBrief(scope);
-    const { allowedCards } = this.plan(await readBriefFacts(this.deps, brief));
+    const facts = await readBriefFacts(this.deps, brief);
+    const { allowedCards } = this.plan(facts);
     const allowed = allowedCards.find((choice) => choice.card === card);
-    if (!allowed) throw cardNotAllowed(allowedCards);
-    if (allowed.card === "question") return { cardType: allowed.card, cardRef: { briefId: brief.id, slot: allowed.slot } };
-    if (allowed.card === "voice" || allowed.card === "name") {
-      const options = slotOf((await readBriefFacts(this.deps, brief)).slots, "voice_options")?.value;
-      if (!options) throw cardNotAllowed([]);
-      return { cardType: allowed.card, cardRef: { briefId: brief.id, optionsDigest: optionsDigestOf(options) } };
-    }
-    return { cardType: allowed.card, cardRef: { briefId: brief.id } };
+    const row = allowed ? cardRowOf(brief, facts, allowed) : null;
+    if (!row) throw cardNotAllowed(allowed ? [] : allowedCards);
+    return row;
+  }
+
+  /**
+   * The card row to show with Ray's reply once a card in this thread is answered: the card the plan
+   * asks now, when it is one Ray shows. Null between cards, for a first answer still being written
+   * (its card arrives with the event that reports it), and in a thread without an open brief.
+   */
+  async cardAfterAnswer(scope: OnboardingThreadScope): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> } | null> {
+    const brief = await this.threadBrief(scope);
+    if (!brief) return null;
+    const facts = await readBriefFacts(this.deps, brief);
+    const { openCard, allowedCards } = this.plan(facts);
+    // The plan allows one question card at a time, the question it asks now, so the card's type names it.
+    const allowed = openCard ? allowedCards.find((choice) => choice.card === openCard.card) : undefined;
+    return allowed ? cardRowOf(brief, facts, allowed) : null;
   }
 
   /** The thread brief's job description to propose, or what it still waits for; a wait is offered in the thread once it ends. */

@@ -36,7 +36,8 @@ export type AnswerUsageKind =
   | "greeting"
   | "copilot_turn"
   | "test_run" | "pulse_report" | "page_read"
-  | "voice_call_turn";
+  | "voice_call_turn"
+  | "onboarding";
 
 /** Mirrors OSS's `VoiceVendorAccount` (in `backend/src/shared/domain/voiceVendor.ts`). */
 type VoiceVendorAccount = "workspace" | "platform";
@@ -61,7 +62,8 @@ export type UsageLimitResource =
   | "stored_documents"
   | "stored_indexed_bytes"
   | "monthly_indexed_bytes"
-  | "voice_minutes";
+  | "voice_minutes"
+  | "onboarding_turns";
 
 /**
  * Mirrors OSS's `DocumentCapacityUsage` (in `backend/src/shared/domain/usageLimitPolicy.ts`).
@@ -87,6 +89,7 @@ export interface UsageLimitPolicy {
   getNotificationEmailDailyLimit?(input: PlanLimitLookup): Promise<number | null>;
   getPublicChatMessagesPerMinute?(input: PlanLimitLookup): Promise<number | null>;
   getFastestRecrawlCadence?(input: PlanLimitLookup): Promise<"daily" | "weekly" | "monthly" | null>;
+  getOnboardingTurnLimit?(input: PlanLimitLookup): Promise<number | null>;
   reserveAnswer(input: {
     accountId?: string | null;
     workspaceId: string;

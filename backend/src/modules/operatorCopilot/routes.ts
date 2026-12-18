@@ -186,6 +186,9 @@ export const createCopilotRoutes = (dependencies: CopilotRouteDependencies): Rou
   router.get("/conversations/:conversationId", async (req, res, next) => {
     try { const { workspaceId, userId } = sessionLocals(res); const { conversationId } = conversationParamsSchema.parse(req.params); const result = await dependencies.operatorCopilotService.get(workspaceId, userId, conversationId); if (!result) throw notFound("Copilot conversation not found"); res.status(200).json(presentConversation(result)); } catch (error) { next(error); }
   });
+  router.get("/conversations/:conversationId/head", async (req, res, next) => {
+    try { const { workspaceId, userId } = sessionLocals(res); const { conversationId } = conversationParamsSchema.parse(req.params); const head = await dependencies.operatorCopilotService.head(workspaceId, userId, conversationId); if (!head) throw notFound("Copilot conversation not found"); res.status(200).json(head); } catch (error) { next(error); }
+  });
   router.delete("/conversations/:conversationId", async (req, res, next) => {
     try { const { workspaceId, userId } = sessionLocals(res); const { conversationId } = conversationParamsSchema.parse(req.params); const deleted = await dependencies.operatorCopilotService.delete(workspaceId, userId, conversationId); if (!deleted) throw notFound("Copilot conversation not found"); res.status(204).end(); } catch (error) { next(error); }
   });
@@ -228,7 +231,7 @@ export const createCopilotRoutes = (dependencies: CopilotRouteDependencies): Rou
       for (const permission of resolvableToolPermissions) if (await dependencies.accountAccessService.hasPermission({ accountId, userId, principal, workspaceId, permission })) resolvedPermissions.add(permission);
       const permissions = new Set(resolvableToolPermissions.filter((permission) =>
         hasAllCopilotToolPermissions([permission], resolvedPermissions)));
-      await sendCopilotSse(res, dependencies.operatorCopilotService.runTurn({ workspaceId, accountId, operatorUserId: userId, surface: DASHBOARD_SURFACE, conversationId: req.body.conversationId, message: req.body.message, pageContext: req.body.pageContext, permissions }));
+      await sendCopilotSse(res, dependencies.operatorCopilotService.runTurn({ workspaceId, accountId, operatorUserId: userId, surface: DASHBOARD_SURFACE, conversationId: req.body.conversationId, message: req.body.message, pageContext: req.body.pageContext, permissions, ...(req.body.cardAnswer ? { cardAnswer: req.body.cardAnswer } : {}) }));
     } catch (error) {
       if (error instanceof CopilotConflictError) { res.status(409).json({ code: "conflict" }); return; }
       if (error instanceof CopilotNotFoundError) { next(notFound("Copilot conversation not found")); return; }
@@ -312,7 +315,7 @@ const availability = async (dependencies: Pick<CopilotRouteDependencies, "accoun
     ? { available: true, reason: "ok", canManage, applyableProposalTargets: targets }
     : { available: false, reason: "no_llm_capability", canManage, applyableProposalTargets: targets };
 };
-const presentConversation = (result: { conversation: CopilotConversation; messages: ReadonlyArray<CopilotMessage> }): unknown => ({ id: result.conversation.id, title: result.conversation.title, status: result.conversation.status, messages: result.messages.map((message) => ({ id: message.id, role: message.role, content: message.content, createdAt: message.createdAt.toISOString(), ...(message.role === "copilot" ? { outcome: message.outcome, activity: message.activity ?? [], proposals: message.proposals ?? [] } : {}) })) });
+const presentConversation = (result: { conversation: CopilotConversation; messages: ReadonlyArray<CopilotMessage> }): unknown => ({ id: result.conversation.id, title: result.conversation.title, status: result.conversation.status, messages: result.messages.map((message) => ({ id: message.id, role: message.role, content: message.content, createdAt: message.createdAt.toISOString(), ...(message.role === "copilot" ? { outcome: message.outcome, activity: message.activity ?? [], proposals: message.proposals ?? [], cards: message.cards ?? [] } : {}) })) });
 const sendCopilotSse = async (res: Response, events: AsyncIterable<CopilotSseEvent>): Promise<void> => {
   const iterator = events[Symbol.asyncIterator]();
   const first = await iterator.next();

@@ -1,6 +1,6 @@
 {
   "backend/src/app/http/openapi/paths/documentsPaths.ts": 1035,
-  "backend/src/app/server/dependencies.ts": 1426,
+  "backend/src/app/server/dependencies.ts": 1416,
   "backend/src/db/repositories/agentRepository.ts": 1269,
   "backend/src/db/repositories/documentRepository.ts": 1158,
   "backend/src/db/repositories/vectorIndexWorkRepository.ts": 1168,
@@ -13,7 +13,6 @@
   "backend/src/modules/documents/services/documentIngestionService.ts": 1055,
   "backend/src/modules/emailChannel/persistence/emailInboundRepository.ts": 1024,
   "backend/src/modules/operatorCopilot/proposalAdapters.ts": 1214,
-  "backend/src/modules/operatorCopilot/service.ts": 1071,
   "frontend/components/chat/public-chat-shell.tsx": 1168,
   "frontend/components/dashboard/agent-revision-test-chat.tsx": 2117,
   "frontend/components/dashboard/document-sources-view.tsx": 1161,

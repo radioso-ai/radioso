@@ -1,17 +1,10 @@
-import { randomUUID } from "node:crypto";
-
-import { type AgenticCapabilityRunner, type AgentTool, type AgentTraceEvent } from "../../shared/agent-runtime/index.js";
-import type { UsageLimitPolicy } from "../../shared/domain/usageLimitPolicy.js";
 import { recipientEmailChangeMetadata } from "../../shared/domain/recipientEmailAudit.js";
-import { AppError } from "../../shared/domain/errors.js";
 import { buildAbsoluteOperatorMcpProposalLink } from "./dashboardLinks.js";
 import {
   withCopilotActor,
   type CopilotActor,
-  type CopilotPageContext,
   type CopilotEntityReference,
   type CopilotCurrentAuthorizationPort,
-  type CopilotAuditPort,
   type CopilotProposal,
   type CopilotProposalDraft,
   type CopilotProposalAdapter,
@@ -21,19 +14,14 @@ import {
   type CopilotProposalStatus,
   type CopilotSseEvent,
   type CopilotSurface,
-  type CopilotToolDescriptor,
   type CopilotTurnOutcome,
-  type CopilotWorkspaceRouteKeyResolver,
 } from "./contracts.js";
-import { mapCopilotTraceEvent, outcomeFromTerminatedReason } from "./sse.js";
-import { proposalCardFromTrace } from "./proposalCard.js";
-import type { CopilotProposalTargetTypeSet, ResolvedCopilotProposalContributions } from "./proposalContribution.js";
-import { COPILOT_PROBE_BUDGET_PER_TURN_DEFAULT, createCopilotProbeBudget, meteredCopilotTool, type CopilotProbeBudget } from "./probeBudget.js";
-import { COPILOT_TURN_BUDGET } from "./turnBudget.js";
-import { hasAllCopilotToolPermissions, hasCurrentCopilotToolPermissions } from "./catalog.js";
-import { collectCopilotContext, type CopilotContextContributor } from "./context/contributor.js";
-import { buildCopilotSystemPrompt, buildCopilotTurnInput } from "./turnPrompt.js";
+import type { CopilotProposalTargetTypeSet } from "./proposalContribution.js";
 import { compactForBudget } from "./payloadCompaction.js";
+import { CopilotAuthorizationError, CopilotConflictError, CopilotNotFoundError } from "./errors.js";
+import { CopilotTurnRunner, type CopilotTurnInput, type CopilotTurnRunnerDeps } from "./turnRunner.js";
+import { withCopilotCards, type CopilotCardView } from "./messageCards.js";
+import type { CopilotThreadHead } from "./threadStore.js";
 import {
   awaitReviewedApproval,
   reviewCodeFor,
@@ -49,14 +37,9 @@ const realReviewedApprovalSleep = (ms: number, signal?: AbortSignal): Promise<vo
   signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
 });
 
-const TITLE_MAX_LENGTH = 120;
 const isMcpReviewedProposal = (proposal: CopilotProposal): boolean =>
   proposal.origin?.type === "operator_mcp_invocation"
   && (proposal.reviewDigest !== null || proposal.executionInvocationId !== null);
-// Bounded history keeps follow-up turns anchored without letting long copilot
-// conversations grow the model context unboundedly (spec 104 edge case).
-const HISTORY_MESSAGE_LIMIT = 12;
-const HISTORY_MESSAGE_CHARS = 2_000;
 /**
  * How long an apply claim may sit unresolved before it counts as abandoned rather than active.
  * A process that crashes between claiming and recording the outcome otherwise wedges the
@@ -104,6 +87,8 @@ export interface CopilotMessage {
   readonly outcome?: CopilotTurnOutcome;
   readonly activity?: ReadonlyArray<{ tool: string; outcome: "completed" | "failed"; entity?: CopilotEntityReference }>;
   readonly proposals?: ReadonlyArray<CopilotProposalCard>;
+  /** The cards the message carries, presented the same way the turn that showed them streamed them. */
+  readonly cards?: ReadonlyArray<CopilotCardView>;
   readonly createdAt: Date;
 }
 
@@ -231,29 +216,8 @@ export interface CopilotRepositoryPort {
   >;
 }
 
-interface OperatorCopilotServiceDeps {
-  readonly repository: CopilotRepositoryPort;
-  readonly capabilityRunner: Pick<AgenticCapabilityRunner, "runStreaming">;
-  readonly usageLimitPolicy: UsageLimitPolicy;
-  readonly auditService: CopilotAuditPort;
-  readonly workspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResolver;
-  readonly prompt: string;
-  readonly tools: ReadonlyArray<CopilotToolDescriptor>;
-  /** Facts the runtime reads for Ray on every turn, so they hold in every answer. */
-  readonly contextContributors?: ReadonlyArray<CopilotContextContributor>;
-  /** Existing workspace authorization is mandatory for every protected Ray hook. */
-  readonly currentAuthorization: CopilotCurrentAuthorizationPort;
+interface OperatorCopilotServiceDeps extends CopilotTurnRunnerDeps {
   readonly proposalAdapters?: ReadonlyArray<CopilotProposalAdapter>;
-  /** The assembled target-type set with the contributed adapters behind it, one input so the two cannot disagree. */
-  readonly contributedProposals: ResolvedCopilotProposalContributions;
-  /** Probe calls one turn may spend; see {@link COPILOT_PROBE_BUDGET_PER_TURN_DEFAULT}. */
-  readonly probeBudgetPerTurn?: number;
-  readonly now?: () => Date;
-  /**
-   * Records the owner error behind a reviewed MCP execution answered `uncertain`; the proposal and
-   * its audit carry no error, so this is where support finds it.
-   */
-  readonly logger?: { warn(fields: Record<string, unknown>, message: string): void };
   readonly appBaseUrl?: string | null;
   /** Consent attribution is resolved by the OAuth owner, never from proposal payloads. */
   readonly reviewedGrantClient?: OperatorMcpBoundGrantClientDescriptionPort | null;
@@ -315,7 +279,11 @@ const proposalChangesNotificationRecipients = (proposal: CopilotProposal): boole
 };
 
 export class OperatorCopilotService {
-  constructor(private readonly deps: OperatorCopilotServiceDeps) {}
+  private readonly turns: CopilotTurnRunner;
+
+  constructor(private readonly deps: OperatorCopilotServiceDeps) {
+    this.turns = new CopilotTurnRunner(deps);
+  }
 
   /**
    * The only way this service writes audit. Taking the actor as a positional argument is what makes
@@ -354,7 +322,17 @@ export class OperatorCopilotService {
   } | null> {
     const conversation = await this.deps.repository.findConversation({ id, workspaceId, operatorUserId });
     if (!conversation) return null;
-    return { conversation, messages: await this.deps.repository.listMessages({ conversationId: id }) };
+    const messages = await this.deps.repository.listMessages({ conversationId: id });
+    const { threads, cards } = this.deps;
+    if (!threads || !cards) return { conversation, messages };
+    const withCards = await withCopilotCards({ threads, cards }, { workspaceId, conversationId: id }, messages, (error) =>
+      this.deps.logger?.warn({ err: error, workspaceId, conversationId: id }, "operator_copilot_card_present_failed"));
+    return { conversation, messages: withCards };
+  }
+
+  /** What an open thread polls; null for a conversation that is not this operator's. */
+  async head(workspaceId: string, operatorUserId: string, id: string): Promise<CopilotThreadHead | null> {
+    return (await this.deps.threads?.head({ workspaceId, operatorUserId, conversationId: id })) ?? null;
   }
 
   async delete(workspaceId: string, operatorUserId: string, id: string): Promise<boolean> {
@@ -739,218 +717,8 @@ export class OperatorCopilotService {
     return { status: "dismissed" };
   }
 
-  async *runTurn(input: {
-    workspaceId: string;
-    accountId: string;
-    operatorUserId: string;
-    surface: CopilotSurface;
-    conversationId: string | null;
-    message: string;
-    pageContext: CopilotPageContext;
-    permissions: ReadonlySet<string>;
-  }): AsyncGenerator<CopilotSseEvent> {
-    const conversation = await this.openConversation(input);
-    if (conversation === "running") throw new CopilotConflictError();
-    if (conversation === null) throw new CopilotNotFoundError();
-    const turnId = randomUUID();
-    const now = this.deps.now ?? (() => new Date());
-    const startedAt = now();
-    const reservation = await this.deps.usageLimitPolicy.reserveAnswer({
-      accountId: input.accountId,
-      workspaceId: input.workspaceId,
-      surface: "operator_copilot",
-      usage: "copilot_turn",
-    });
-    let terminalPersisted = false;
-    const activity: Array<{ tool: string; outcome: "completed" | "failed"; entity?: CopilotEntityReference }> = [];
-    const labels = new Map(this.deps.tools.map((tool) => [tool.name, tool.uiLabel]));
-    // One budget per turn, created here rather than per conversation: the operator reads the answer
-    // and decides whether more verification is worth another turn. Denominated in replayed turns,
-    // not in tool calls, because one call can replay several cases.
-    const probeBudget = createCopilotProbeBudget(this.deps.probeBudgetPerTurn ?? COPILOT_PROBE_BUDGET_PER_TURN_DEFAULT);
-    const descriptors = new Map(this.deps.tools.map((tool) => [tool.name, tool]));
-    const entitiesByToolCall = new Map<string, CopilotEntityReference>();
-    const proposals: CopilotProposalCard[] = [];
-    try {
-      const priorTranscript = await this.buildPriorTranscript(conversation.id);
-      const operatorMessage = await this.deps.repository.createMessage({ conversationId: conversation.id, role: "operator", content: input.message });
-      // Resolved after the operator message exists, not before: a tool that reads or records
-      // through usage (document_search's retrieval pipeline) needs this turn's own message id on
-      // its invocation context the same way the turn's own model calls already carry it.
-      const tools = this.resolveTools({ ...input, copilotConversationId: conversation.id, copilotMessageId: operatorMessage.id }, probeBudget);
-      await this.audit(input, {
-        accountId: input.accountId,
-        workspaceId: input.workspaceId,
-        eventType: "copilot.turn.started",
-        eventStatus: "success",
-        metadata: { conversationId: conversation.id, turnId },
-      });
-      yield { event: "conversation", data: { conversationId: conversation.id, turnId } };
-      const workspaceKey = await this.deps.workspaceRouteKeyResolver.resolveWorkspaceKey(input.workspaceId);
-      const context = await collectCopilotContext(
-        this.deps.contextContributors ?? [],
-        { workspaceId: input.workspaceId, workspaceKey, permissions: input.permissions },
-        (contributorId, error) => this.deps.logger?.warn({ err: error, contributorId, workspaceId: input.workspaceId }, "operator_copilot_context_contributor_failed"),
-      );
-      const stream = this.deps.capabilityRunner.runStreaming(
-        {
-          systemPrompt: buildCopilotSystemPrompt(this.deps.prompt, workspaceKey, context),
-          userMessage: buildCopilotTurnInput(input.pageContext, priorTranscript, input.message),
-          usageContext: {
-            workspaceId: input.workspaceId,
-            // Ray's own conversation and this turn's operator message -- never conversationId or
-            // messageId, which are foreign-keyed to the assistant's conversations/messages and must
-            // never hold a Ray id (see durableUsageEventRecorder.ts).
-            copilotConversationId: conversation.id,
-            copilotMessageId: operatorMessage.id,
-            requestId: turnId,
-            surface: "operator_copilot",
-            attemptKey: "copilot_turn",
-          },
-          // The operator reads this answer, so a turn that gives up mid-loop still owes them a
-          // sentence rather than a blank card.
-          requireFinalMessage: true,
-        },
-        tools,
-        COPILOT_TURN_BUDGET,
-      );
-      for await (const trace of stream.events) {
-        if (trace.kind === "tool_call_validated") {
-          const describedEntity = await this.describeActivityEntity(descriptors.get(trace.toolName), trace.input, input);
-          if (describedEntity) entitiesByToolCall.set(trace.callId, describedEntity);
-        }
-        // The runtime suppresses a failed closing call so the run still ends on its own terms, but
-        // the operator is left with a blank turn. Audited rather than only traced: the trace dies
-        // with the request, and support otherwise cannot tell a failed recovery from a model that
-        // said nothing. The error message only — never a prompt or a completion.
-        if (trace.kind === "model_call_failed") {
-          await this.audit(input, {
-            accountId: input.accountId,
-            workspaceId: input.workspaceId,
-            eventType: "copilot.turn.recovery_failed",
-            eventStatus: "failure",
-            metadata: { conversationId: conversation.id, turnId, phase: trace.phase, error: trace.error },
-          });
-        }
-        const event = mapCopilotTraceEvent(trace, labels, entitiesByToolCall);
-        trackActivity(trace, labels, entitiesByToolCall, activity);
-        if (event) yield event;
-        const proposal = proposalCardFromTrace(trace, this.targetTypes);
-        if (proposal) {
-          proposals.push(proposal);
-          yield { event: "proposal", data: { proposalId: proposal.id, targetType: proposal.targetType, targetLabel: proposal.targetLabel, summary: proposal.summary, ...(proposal.evidence ? { evidence: proposal.evidence } : {}), ...(proposal.removal ? { removal: true as const } : {}), ...(proposal.reach ? { reach: true as const } : {}), ...(proposal.presentation ? { presentation: proposal.presentation } : {}) } };
-        }
-      }
-      const result = await stream.result;
-      const outcome = outcomeFromTerminatedReason(result.terminatedReason);
-      await this.persistTerminal(conversation, result.finalMessage ?? "", outcome, activity, proposals);
-      terminalPersisted = true;
-      await reservation.commit();
-      await this.recordTerminal(input, conversation.id, turnId, outcome, startedAt, now(), activity);
-      yield { event: "outcome", data: { status: outcome } };
-    } catch {
-      if (!terminalPersisted) {
-        await this.persistTerminal(conversation, "", "failed", activity, proposals);
-        terminalPersisted = true;
-        await reservation.commit();
-        await this.recordTerminal(input, conversation.id, turnId, "failed", startedAt, now(), activity);
-      }
-      yield { event: "outcome", data: { status: "failed" } };
-    } finally {
-      if (!terminalPersisted) await reservation.release();
-      await this.deps.repository.finishTurn({ id: conversation.id, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
-      yield { event: "done", data: {} };
-    }
-  }
-
-  /**
-   * Best-effort label for the activity event shown while a tool runs. Descriptors resolve names
-   * through DB-backed ports, and this runs in the service's own stream loop rather than inside the
-   * runtime's tool-invocation handling — so an exception here would escape to the turn's catch and
-   * persist the whole turn as failed *before the tool was even invoked*. A missing entity is
-   * already a normal outcome for this path, so a failed lookup degrades to exactly that.
-   */
-  private async describeActivityEntity(
-    descriptor: CopilotToolDescriptor | undefined,
-    toolInput: unknown,
-    input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface; permissions?: ReadonlySet<string>; pageContext: CopilotPageContext },
-  ): Promise<CopilotEntityReference | null> {
-    try {
-      if (!descriptor) return null;
-      const context = {
-        workspaceId: input.workspaceId,
-        accountId: input.accountId,
-        operatorUserId: input.operatorUserId,
-        surface: input.surface,
-        permissions: input.permissions,
-        currentAuthorization: this.deps.currentAuthorization,
-        pageContext: input.pageContext,
-      };
-      if (!(await hasCurrentCopilotToolPermissions(descriptor, context))) return null;
-      const described = await descriptor.describeEntity?.(toolInput, context);
-      // Activity labels are descriptor-derived protected data just like a tool resolution.
-      // A revoked entitlement must degrade to no label rather than emitting a stale name/id.
-      if (descriptor.describeEntity && !(await hasCurrentCopilotToolPermissions(descriptor, context))) return null;
-      if (!described) return null;
-      if (!("kind" in described)) return described;
-      return described.kind === "resolved" ? described.entity : null;
-    } catch {
-      return null;
-    }
-  }
-
-  private async openConversation(input: { workspaceId: string; operatorUserId: string; conversationId: string | null; message: string }): Promise<CopilotConversation | "running" | null> {
-    if (input.conversationId) {
-      return this.deps.repository.acquireTurn({ id: input.conversationId, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
-    }
-    const conversation = await this.deps.repository.createConversation({
-      workspaceId: input.workspaceId,
-      operatorUserId: input.operatorUserId,
-      title: titleFor(input.message),
-    });
-    const acquired = await this.deps.repository.acquireTurn({ id: conversation.id, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
-    return acquired;
-  }
-
-  private resolveTools(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface; copilotConversationId: string; copilotMessageId: string; pageContext: CopilotPageContext; permissions: ReadonlySet<string> }, probeBudget: CopilotProbeBudget): ReadonlyArray<AgentTool> {
-    return this.deps.tools
-      .filter((descriptor) => hasAllCopilotToolPermissions(descriptor.requiredPermissions, input.permissions))
-      .filter((descriptor) => !descriptor.surfaces || descriptor.surfaces.includes(input.surface))
-      .map((descriptor) => meteredCopilotTool(
-        descriptor.createTool({ workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, surface: input.surface, copilotConversationId: input.copilotConversationId, copilotMessageId: input.copilotMessageId, permissions: input.permissions, currentAuthorization: this.deps.currentAuthorization, pageContext: input.pageContext }),
-        // Bound to its descriptor, not handed over bare: the contract declares a method, so a
-        // contributed descriptor may legitimately be class-backed and read `this` to answer.
-        (toolInput) => descriptor.verificationCost(toolInput),
-        probeBudget,
-      ));
-  }
-
-  private async buildPriorTranscript(conversationId: string): Promise<string | null> {
-    const messages = await this.deps.repository.listMessages({ conversationId });
-    if (messages.length === 0) return null;
-    const lines = messages.slice(-HISTORY_MESSAGE_LIMIT).map((message) => {
-      const content =
-        message.content.length > HISTORY_MESSAGE_CHARS
-          ? `${message.content.slice(0, HISTORY_MESSAGE_CHARS)}…`
-          : message.content;
-      return `${message.role === "operator" ? "Operator" : "Ray"}: ${content}`;
-    });
-    return `Earlier messages in this copilot conversation:\n${lines.join("\n")}\n\n`;
-  }
-
-  private async persistTerminal(conversation: CopilotConversation, content: string, outcome: CopilotTurnOutcome, activity: ReadonlyArray<{ tool: string; outcome: "completed" | "failed"; entity?: CopilotEntityReference }>, proposals: ReadonlyArray<CopilotProposalCard>): Promise<void> {
-    const message = await this.deps.repository.createMessage({ conversationId: conversation.id, role: "copilot", content, outcome, activity });
-    if (proposals.length > 0) await this.deps.repository.attachProposalsToMessage({ proposalIds: proposals.map((proposal) => proposal.id), messageId: message.id, conversationId: conversation.id });
-  }
-
-  private async recordTerminal(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface }, conversationId: string, turnId: string, outcome: CopilotTurnOutcome, startedAt: Date, completedAt: Date, activity: ReadonlyArray<{ tool: string; outcome: "completed" | "failed"; entity?: CopilotEntityReference }>): Promise<void> {
-    await this.audit(input, {
-      accountId: input.accountId,
-      workspaceId: input.workspaceId,
-      eventType: outcome === "failed" ? "copilot.turn.failed" : "copilot.turn.completed",
-      eventStatus: outcome === "failed" ? "failure" : "success",
-      metadata: { conversationId, turnId, durationMs: completedAt.getTime() - startedAt.getTime(), toolCalls: activity.length, toolFailures: activity.filter((entry) => entry.outcome === "failed").length, budgetExhausted: outcome === "budget_exhausted" },
-    });
+  runTurn(input: CopilotTurnInput): AsyncGenerator<CopilotSseEvent> {
+    return this.turns.run(input);
   }
 
   private adapterFor(targetType: CopilotProposal["targetType"]): CopilotProposalAdapter {
@@ -1050,22 +818,4 @@ export class OperatorCopilotService {
   }
 }
 
-const trackActivity = (trace: AgentTraceEvent, labels: ReadonlyMap<string, string>, entitiesByToolCall: ReadonlyMap<string, CopilotEntityReference>, activity: Array<{ tool: string; outcome: "completed" | "failed"; entity?: CopilotEntityReference }>): void => {
-  if (trace.kind === "tool_call_completed") {
-    const entity = entitiesByToolCall.get(trace.callId);
-    activity.push({ tool: labels.get(trace.toolName) ?? "Operator capability", outcome: "completed", ...(entity ? { entity } : {}) });
-  }
-  if (trace.kind === "tool_call_failed" || trace.kind === "tool_call_rejected") {
-    const entity = entitiesByToolCall.get(trace.callId);
-    activity.push({ tool: labels.get(trace.toolName) ?? "Operator capability", outcome: "failed", ...(entity ? { entity } : {}) });
-  }
-};
-
-const titleFor = (message: string): string => message.slice(0, TITLE_MAX_LENGTH);
-
-export class CopilotConflictError extends Error {}
-export class CopilotNotFoundError extends Error {}
-/** A caller refusal, deliberately 400 so the MCP edge does not report an OAuth-scope outage. */
-export class CopilotAuthorizationError extends AppError {
-  constructor() { super(400, "target_permission_denied", "You no longer have permission for this reviewed operation target."); }
-}
+export { CopilotAuthorizationError, CopilotConflictError, CopilotNotFoundError } from "./errors.js";

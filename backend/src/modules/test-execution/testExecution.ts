@@ -934,14 +934,20 @@ export class TestExecutionService {
   }
 }
 
+/** The usage a Test Chat turn may reserve instead of a test run. */
+export type TestExecutionAnswerUsage = Extract<AnswerUsageKind, "voice_call_turn" | "onboarding">;
+
 interface TestExecutionMessageInput {
   workspaceId: string; agentId: string; accountId: string | null; executionId: string; message: string; generation: number; turnId: string; attemptId: string; signal?: AbortSignal;
   /** The operator's IANA zone as their browser reports it; the turn reads "today" in it. */
   userTimeZone?: string;
   /** The operator spoke this turn on a call; both of its history entries are marked spoken. */
   spoken?: true;
-  /** A spoken turn on a call whose recorded minutes price its answer (`voice_call_turn`): no test run is charged. */
-  answerUsage?: Extract<AnswerUsageKind, "voice_call_turn">;
+  /**
+   * What prices this turn instead of a test run: the recorded minutes of a call it was spoken on
+   * (`voice_call_turn`), or the onboarding brief whose first answer it is (`onboarding`).
+   */
+  answerUsage?: TestExecutionAnswerUsage;
   /** Photos uploaded for this message, in the order they were attached, and who uploaded them. */
   photos?: { ids: readonly string[]; owner: VisitorImageOwner };
   /** The card this message picks; every side runs it, and a side that showed the card takes it as the pick. */

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import type { ChatCitation } from "../../shared/domain/answerCitation.js";
 import type { SkillEffectPolicy } from "../../shared/domain/turnExecutionMode.js";
-import type { TestExecutionService } from "./testExecution.js";
+import type { TestExecutionAnswerUsage, TestExecutionService } from "./testExecution.js";
 import type { TestExecutionTurn } from "./testExecutionTurns.js";
 
 /** Where the one turn a key names stands. */
@@ -32,6 +32,8 @@ export interface KeyedTestTurns {
     message: string;
     key: string;
     skillEffects: SkillEffectPolicy;
+    /** What the send and any retry reserve instead of a test run, such as `onboarding`. */
+    answerUsage?: TestExecutionAnswerUsage;
     signal?: AbortSignal;
   }): Promise<KeyedTestTurn>;
 }
@@ -46,11 +48,11 @@ const uuidFrom = (key: string): string => {
 };
 
 export const createKeyedTestTurns = (executions: KeyedExecutions): KeyedTestTurns => ({
-  ask: async ({ workspaceId, agentId, accountId, message, key, skillEffects, signal }) => {
+  ask: async ({ workspaceId, agentId, accountId, message, key, skillEffects, answerUsage, signal }) => {
     const execution = await executions.start({ workspaceId, agentId, accountId, mode: "single", testValues: [], idempotencyKey: key, skillEffects });
     const executionId = execution.id;
     const turnId = uuidFrom(`${key}:turn`);
-    const identity = { workspaceId, agentId, accountId, executionId, generation: execution.generation, turnId, ...(signal ? { signal } : {}) };
+    const identity = { workspaceId, agentId, accountId, executionId, generation: execution.generation, turnId, ...(answerUsage ? { answerUsage } : {}), ...(signal ? { signal } : {}) };
     const side = (await executions.transcript({ workspaceId, agentId, executionId })).sides[0];
     const stored = side?.turns.find((turn) => turn.turnId === turnId);
 

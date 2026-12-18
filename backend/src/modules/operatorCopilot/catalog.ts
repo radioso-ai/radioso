@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { AccountPermission } from "../account/public.js";
-import type { CopilotToolDescriptor } from "./contracts.js";
+import type { CopilotMode, CopilotToolDescriptor } from "./contracts.js";
 import type { CopilotEntityDescription, CopilotEntityReference, CopilotToolInvocationContext } from "./contracts.js";
 import { CopilotToolAuthorizationError, hasCurrentCopilotPermissions } from "./authorization.js";
 import { buildCopilotDashboardLink, buildOperatorMcpProposalLink } from "./dashboardLinks.js";
@@ -10,6 +10,10 @@ export const hasAllCopilotToolPermissions = (
   requiredPermissions: CopilotToolDescriptor["requiredPermissions"],
   permissions: ReadonlySet<string> | undefined,
 ): boolean => requiredPermissions.every((permission) => permissions?.has(permission) === true);
+
+/** Whether a turn in `mode` gets the tool; a descriptor that names no modes is a default-mode tool. */
+export const isCopilotToolInMode = (descriptor: Pick<CopilotToolDescriptor, "modes">, mode: CopilotMode): boolean =>
+  (descriptor.modes ?? ["default"]).includes(mode);
 
 export const filterCopilotToolCatalog = (
   descriptors: ReadonlyArray<CopilotToolDescriptor>,

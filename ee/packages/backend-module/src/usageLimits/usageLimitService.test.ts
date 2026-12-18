@@ -16,6 +16,7 @@ const countsAsFixture = {
   test_run: 0.4,
   pulse_report: 7,
   page_read: 0.3,
+  onboarding: 0,
   other: 0,
 };
 
@@ -61,6 +62,13 @@ describe("usageWeight", () => {
   });
 });
 
+describe("usageWeight onboarding", () => {
+  it("never charges an onboarding turn: onboarding counts as no conversations, and its turn cap bounds it", () => {
+    expect(PLAN_CATALOG.countsAs.onboarding).toBe(0);
+    expect(usageWeight("onboarding")).toBeNull();
+  });
+});
+
 describe("usageWeight page_read", () => {
   it("weighs a page read at 0.3 of a conversation, in tenths", () => {
     expect(usageWeight("page_read")?.tenths).toBe(0.3 * TENTHS_PER_CONVERSATION);
@@ -68,8 +76,9 @@ describe("usageWeight page_read", () => {
 });
 
 describe("USAGE_KINDS", () => {
-  it("mirrors PLAN_CATALOG.countsAs, minus the catalog's reserved `other` kind", () => {
+  it("mirrors PLAN_CATALOG.countsAs, minus the reserved `other` kind and the free `onboarding` kind", () => {
     expect(new Set(USAGE_KINDS)).toEqual(new Set(["conversation", "copilot", "test_run", "pulse_report", "page_read"]));
     expect(USAGE_KINDS).not.toContain("other");
+    expect(USAGE_KINDS).not.toContain("onboarding");
   });
 });

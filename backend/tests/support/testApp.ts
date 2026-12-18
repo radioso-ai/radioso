@@ -3148,6 +3148,7 @@ export const createTestDependencies = (overrides: {
   const operatorCopilotService: OperatorCopilotService = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
     contextContributors: copilotContext.contributors,
     repository: copilotRepository,
+    threads: copilotRepository,
     capabilityRunner: copilotCapabilityRunner,
     usageLimitPolicy,
     auditService,

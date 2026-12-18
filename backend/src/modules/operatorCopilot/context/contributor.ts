@@ -1,3 +1,5 @@
+import type { CopilotTurnMode } from "../contracts/onboardingAuthoring.js";
+
 /**
  * How a module tells Ray something about the workspace before the operator has asked.
  *
@@ -9,6 +11,10 @@
  */
 export interface CopilotContextScope {
   readonly workspaceId: string;
+  /** The Ray conversation this turn runs in. */
+  readonly conversationId: string;
+  /** What the conversation is for; a mode-specific contributor answers only in its own mode. */
+  readonly mode: CopilotTurnMode;
   /** The workspace's public route key, so a contributor can hand Ray dashboard links. */
   readonly workspaceKey: string;
   /** What the operator holds. A contributor withholds data the matching HTTP surface would refuse. */

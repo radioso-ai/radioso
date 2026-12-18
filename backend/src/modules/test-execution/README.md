@@ -80,7 +80,9 @@ single test and one turn per key, for a caller that runs more than once, such
 as a retried background job. The key derives the test's idempotency key, the
 turn id and the first attempt id. Asking again reads a completed turn back
 without sending, reports a running one `in_progress`, and retries a failed one
-under a fresh attempt id, so the message is never sent twice.
+under a fresh attempt id, so the message is never sent twice. An `answerUsage`
+on the ask prices the send and every retry, as `onboarding` does for a brief's
+first answer.
 `summaries` returns a list page with each execution's turn count and opening
 message, read by `summarizeTurns` from what the seed copied in (recorded at
 `start` as `seeded_turn_count` and `seeded_first_message`) plus the turns the
@@ -108,6 +110,8 @@ has no client that names or retries a turn), runs at the test's own generation,
 marks both history entries `spoken`, and charges the turn as a `test_run` like a
 typed one, unless the call's recorded minutes price its answer
 (`answerUsage: "voice_call_turn"`). Only a single test takes one (`test_execution_not_single`, 409).
+The onboarding brief's first answer runs as a typed turn charged as `onboarding`
+(`answerUsage: "onboarding"`), so it takes nothing from the plan's test runs.
 `spokenSessionOpening` says what such a call opens with: the test's greeting
 while no message has been sent, else nothing. The voice module reaches both
 through composition (`createTestChatVoiceTurns` in

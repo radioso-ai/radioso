@@ -7,7 +7,7 @@ import {
 } from "./index.js";
 import type { ActiveTraceCorrelation } from "./index.js";
 
-export type TraceAttributes = Record<string, unknown>;
+type TraceAttributes = Record<string, unknown>;
 
 export const traceOperation = async <T>(input: {
   name: string;
@@ -34,8 +34,10 @@ export const traceAsyncIterable = <T>(input: {
   name: string;
   attributes?: TraceAttributes;
   createIterable: () => AsyncIterable<T>;
+  /** Errors that answer the caller rather than fault: named on the span, never marked as its failure. */
+  isRefusal?: (error: unknown) => boolean;
 }): AsyncIterable<T> =>
-  streamActiveSpan(input.name, input.attributes, input.createIterable);
+  streamActiveSpan(input.name, input.attributes, input.createIterable, input.isRefusal ? { isRefusal: input.isRefusal } : {});
 
 export const setTraceAttributes = (attributes: TraceAttributes): void => {
   setActiveSpanAttributes(attributes);

@@ -36,7 +36,8 @@ export type AnswerUsageKind =
   | "test_run" // dashboard test chat, workbench replay, eval replay, test execution
   | "pulse_report" // Audience Pulse report
   | "page_read" // a PDF page a model read during document processing
-  | "voice_call_turn"; // a reply in a call on Radioso's voice account; the call's minutes price it
+  | "voice_call_turn" // a reply in a call on Radioso's voice account; the call's minutes price it
+  | "onboarding"; // a Ray turn in an onboarding thread (counted toward the onboarding turn cap) or the brief's first-answer test turn (not counted); free
 
 export interface IndexedStorageReservationInput {
   accountId?: string | null;
@@ -94,6 +95,16 @@ export interface UsageLimitPolicy {
     accountId?: string | null;
     workspaceId: string;
   }): Promise<"daily" | "weekly" | "monthly" | null>;
+  /**
+   * How many operator turns the workspace's onboarding threads may hold, together: the cap counts
+   * the operator messages those threads hold. Onboarding turns reserve the free `onboarding` kind,
+   * so this cap is what bounds Ray's onboarding turns. Null, or a policy without this method, sets
+   * no cap: a self-hosted deployment pays its own model bill.
+   */
+  getOnboardingTurnLimit?(input: {
+    accountId?: string | null;
+    workspaceId: string;
+  }): Promise<number | null>;
   reserveAnswer(input: {
     accountId?: string | null;
     workspaceId: string;
@@ -160,6 +171,7 @@ const USAGE_LIMIT_RESOURCES = [
   "stored_indexed_bytes",
   "monthly_indexed_bytes",
   "voice_minutes",
+  "onboarding_turns",
 ] as const;
 
 export type UsageLimitResource = (typeof USAGE_LIMIT_RESOURCES)[number];

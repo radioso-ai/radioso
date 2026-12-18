@@ -2,6 +2,7 @@ import { z, type ZodType } from "zod";
 import type { OperatorMcpScope } from "@radioso/operator-mcp-contract";
 
 import type { AccountPermission } from "../account/public.js";
+import type { CopilotCardView } from "./messageCards.js";
 import type { AgentTool } from "../../shared/agent-runtime/index.js";
 import type { OperatorMcpBudgetKind, OperatorMcpInvocationRecord } from "./mcpContracts.js";
 import type { OwnerCommitHook } from "../../shared/infra/kysely/types.js";
@@ -37,11 +38,25 @@ export const copilotPageContextSchema = z.object({
   }
 });
 
+/**
+ * A click on a card in the thread. The answer is checked against the card type's own schema and
+ * settled before the model runs, so a click is never left to the model to interpret; `message` is
+ * the label the operator clicked, which the thread shows as the card's receipt.
+ */
+const copilotCardAnswerSchema = z.object({
+  cardId: z.string().uuid(),
+  answer: z.record(z.string(), z.unknown()),
+}).strict();
+
 export const copilotTurnRequestSchema = z.object({
   conversationId: z.string().uuid().nullable(),
   message: z.string().min(1).max(8000),
   pageContext: copilotPageContextSchema,
-}).strict();
+  cardAnswer: copilotCardAnswerSchema.optional(),
+}).strict().refine((request) => request.cardAnswer === undefined || request.conversationId !== null, {
+  message: "A card answer belongs to the conversation that shows the card",
+  path: ["conversationId"],
+});
 
 export type CopilotPageContext = z.infer<typeof copilotPageContextSchema>;
 export interface CopilotToolInvocationContext {
@@ -126,6 +141,13 @@ export type CopilotEntityDescription<TInput> =
  * event written without the answer can never be reconstructed.
  */
 export type CopilotSurface = "dashboard" | "mcp";
+
+/**
+ * What a Ray conversation is for. `onboarding` is a thread bound to an open onboarding brief, where
+ * Ray interviews the operator about a new assistant with its own prompt section and a narrow tool
+ * set; every other conversation is `default`.
+ */
+export type CopilotMode = "default" | "onboarding";
 
 /** The principal a copilot audit event is attributed to, and the surface it acted through. */
 export interface CopilotActor {
@@ -653,6 +675,11 @@ export interface CopilotToolDescriptor<TInput = unknown, TOutput = unknown> {
   readonly mcpDisposition?: CopilotMcpDisposition;
   /** Omitted means every copilot surface; reviewed receipts are MCP-only. */
   readonly surfaces?: readonly CopilotSurface[];
+  /**
+   * The modes whose turns get this tool. Omitted means the default mode only, the opposite of
+   * `surfaces`: a tool reaches an operator being onboarded only once someone has decided it should.
+   */
+  readonly modes?: readonly CopilotMode[];
   /** Default dashboard handoff for this tool's collection or owning subject. */
   readonly dashboardSubject: CopilotEntityReference;
   createTool(context: CopilotToolInvocationContext): AgentTool<TInput, TOutput>;
@@ -751,6 +778,7 @@ export type CopilotSseEvent =
   | { readonly event: "activity"; readonly data: { toolCallId: string; tool: string; stage: "started" | "completed" | "failed"; entity?: CopilotEntityReference } }
   | { readonly event: "chunk"; readonly data: { text: string } }
   | { readonly event: "proposal"; readonly data: { proposalId: string; targetType: CopilotStoredProposalTargetType; targetLabel: string; summary: string; evidence?: CopilotProposalEvidenceSummary; removal?: boolean; reach?: boolean; presentation?: CopilotProposalPresentation } }
+  | { readonly event: "card"; readonly data: CopilotCardView }
   | { readonly event: "outcome"; readonly data: { status: CopilotTurnOutcome } }
   | { readonly event: "done"; readonly data: Record<string, never> };
 

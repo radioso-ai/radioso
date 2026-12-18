@@ -229,36 +229,66 @@ const finishSpanResult = <T>(span: Span, value: T | Promise<T>): T | Promise<T> 
   return value;
 };
 
+interface StreamSpanOptions extends Omit<SpanOptions, "attributes"> {
+  /**
+   * True for an error that is the caller's answer rather than a fault (a conflict, a missing
+   * record, a spent allowance). The span names its class and keeps an unset status.
+   */
+  readonly isRefusal?: (error: unknown) => boolean;
+}
+
 export async function* streamActiveSpan<T>(
   name: string,
   attributes: Record<string, unknown> | undefined,
   createIterable: () => AsyncIterable<T>,
-  options: Omit<SpanOptions, "attributes"> = {},
+  options: StreamSpanOptions = {},
 ): AsyncIterable<T> {
   if (!activeTracing.enabled) {
     yield* createIterable();
     return;
   }
 
+  const { isRefusal, ...spanOptions } = options;
   const span = activeTracing.tracer.startSpan(name, {
-    ...options,
+    ...spanOptions,
     attributes: safeTraceAttributes(attributes),
   });
   const spanContext = trace.setSpan(context.active(), span);
+  let iterator: AsyncIterator<T> | null = null;
+  let open = false;
 
   try {
-    const iterator = context.with(spanContext, () => createIterable()[Symbol.asyncIterator]());
+    iterator = context.with(spanContext, () => createIterable()[Symbol.asyncIterator]());
+    open = true;
     while (true) {
-      const result = await context.with(spanContext, () => iterator.next());
+      const next = iterator.next.bind(iterator);
+      let result: IteratorResult<T>;
+      try {
+        result = await context.with(spanContext, next);
+      } catch (error) {
+        open = false;
+        throw error;
+      }
       if (result.done) {
+        open = false;
         break;
       }
       yield result.value;
     }
   } catch (error) {
-    recordSpanError(span, error);
+    if (isRefusal?.(error)) {
+      span.setAttribute("radioso.refusal", describeException(error).type);
+    } else {
+      recordSpanError(span, error);
+    }
     throw error;
   } finally {
+    // A reader that stops early returns this generator at its yield; the wrapped stream gets the
+    // same return, so its own cleanup (a lock, a reservation) runs rather than being abandoned.
+    if (open && iterator?.return) {
+      const close = iterator.return.bind(iterator);
+      await context.with(spanContext, () => close());
+    }
     span.end();
   }
 }

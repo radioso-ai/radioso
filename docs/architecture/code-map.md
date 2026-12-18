@@ -883,6 +883,10 @@ Public and tool surfaces:
 
 - `backend/src/modules/operatorCopilot/public.ts`
 - `backend/src/modules/operatorCopilot/contracts.ts`, `catalog.ts`, `service.ts`, and `routes.ts`
+- `backend/src/modules/operatorCopilot/turnRunner.ts` (one turn end to end: the lock, the turn's mode and the onboarding turn cap, the answer reservation, a card answer settled before the model runs, and what the turn persists) and `turnPrompt.ts` (the system prompt with the mode's section from `backend/prompts/copilot/`)
+- `backend/src/modules/operatorCopilot/contracts/onboardingAuthoring.ts` (the mode and onboarding-context ports composition implements over the onboarding brief) and `context/onboarding.ts` (the `onboarding` context block)
+- `backend/src/modules/operatorCopilot/messageCards.ts` and `threadStore.ts` (contributed card types, the one card presenter the `card` event and the conversation read share, card answers, and the thread head), over `copilot_message_cards` in `backend/src/db/repositories/copilotThreadRepository.ts`
+- `backend/src/modules/operatorCopilot/proactiveMessages.ts` (`copilot.proactive_message`: a Ray line from typed facts, posted with its card or proposal once no turn runs on the thread; prompt `backend/prompts/copilot/proactive-message.md`)
 - `backend/src/modules/operatorCopilot/tools/index.ts` (catalog contributions)
 - `backend/src/modules/operatorCopilot/tools/agentTurnProbe.ts` (`test_agent_turn` contract and projection)
 - `backend/src/modules/operatorCopilot/tools/testChat.ts`, `contracts/testChat.ts`, and `services/testChatService.ts` (`test_chat_sessions`, `test_chat_transcript`, `test_chat_turn_trace`, `send_test_chat_message`), which add spend, bounds, and surface policy over test-execution's own turn reads, list summaries, and default-revision start in `backend/src/modules/test-execution/`; the turn trace reuses `turn_trace`'s envelope schema and bound from `tools/chatPayloadBounds.ts`

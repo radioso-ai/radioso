@@ -4977,6 +4977,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/copilot/conversations/{conversationId}/head": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the newest message of a copilot conversation
+         * @description Dashboard session only. An open thread polls this and reads the conversation again when `latestMessageId` changes, which is how a message the server writes while no turn streams reaches it.
+         */
+        get: operations["getCopilotConversationHead"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/copilot/turns": {
         parameters: {
             query?: never;
@@ -4988,7 +5008,7 @@ export interface paths {
         put?: never;
         /**
          * Start a streaming operator copilot turn
-         * @description Returns the fixed copilot SSE event stream. A turn may persist Ray-owned evaluation records and pending proposals; applying a proposal remains a separately authorized operation. Dashboard session only; bearer API tokens are rejected.
+         * @description Returns the fixed copilot SSE event stream. A turn may persist Ray-owned evaluation records and pending proposals; applying a proposal remains a separately authorized operation. A `card` event carries a card a tool showed, with the same `cardId`, `cardType`, `data`, `answeredAt` and `answerMessageId` the conversation read returns on the message. Dashboard session only; bearer API tokens are rejected.
          */
         post: operations["createCopilotTurn"];
         delete?: never;
@@ -35152,6 +35172,21 @@ export interface operations {
                                 removal?: boolean;
                                 reach?: boolean;
                             }[];
+                            cards: {
+                                /** Format: uuid */
+                                cardId: string;
+                                /** @description The card's type, a lowercase identifier the deployment's card types define. */
+                                cardType: string;
+                                data: {
+                                    [key: string]: unknown;
+                                };
+                                answeredAt: string | null;
+                                /**
+                                 * Format: uuid
+                                 * @description The operator message that answered the card, shown as its receipt.
+                                 */
+                                answerMessageId: string | null;
+                            }[];
                         })[];
                     };
                 };
@@ -35192,6 +35227,40 @@ export interface operations {
             };
         };
     };
+    getCopilotConversationHead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Conversation head */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        latestMessageId: string | null;
+                        /** @enum {string} */
+                        status: "idle" | "running";
+                    };
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     createCopilotTurn: {
         parameters: {
             query?: never;
@@ -35221,6 +35290,15 @@ export interface operations {
                             focused: boolean;
                         }[];
                     };
+                    /** @description A click on a card in this conversation. Requires `conversationId`. It is settled before Ray's turn runs, and `message` is the label the operator clicked. */
+                    cardAnswer?: {
+                        /** Format: uuid */
+                        cardId: string;
+                        /** @description The answer in the shape the card's type defines; it is checked against that type before the model runs. */
+                        answer: {
+                            [key: string]: unknown;
+                        };
+                    };
                 };
             };
         };
@@ -35234,14 +35312,37 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description Conversation already running */
+            /** @description The card answer does not fit the card (`invalid_card_answer`, with the failing paths in `details.issues`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The operator does not hold the permissions the answered card requires. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The conversation, or the answered card in it, was not found (`card_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Conversation already running, or the card was already answered (`card_already_answered`). */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Copilot turn rate limit exceeded for this operator, workspace, and account, or the workspace answer allowance is exhausted. The rate limit clears on its own; the allowance does not until the billing period turns over. */
+            /** @description Copilot turn rate limit exceeded for this operator, workspace, and account, the workspace answer allowance is exhausted, or the operator turns in the workspace's onboarding threads have reached the plan's onboarding turn cap (`details.resource: onboarding_turns`). The rate limit clears on its own; the allowance does not until the billing period turns over. */
             429: {
                 headers: {
                     [name: string]: unknown;

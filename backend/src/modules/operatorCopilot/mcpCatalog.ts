@@ -2,7 +2,7 @@ import type { OperatorMcpScope, OperatorToolDescriptor } from "@radioso/operator
 
 import type { CopilotMcpInvocationReconciliation, CopilotToolDescriptor, CopilotToolInvocationContext } from "./contracts.js";
 import type { OperatorMcpInvocationRecord } from "./mcpContracts.js";
-import { hasCurrentCopilotToolPermissions } from "./catalog.js";
+import { hasCurrentCopilotToolPermissions, isCopilotToolInMode } from "./catalog.js";
 import { operatorMcpToolSchemas } from "./mcpToolSchema.js";
 
 export class OperatorMcpCatalogError extends Error {
@@ -11,7 +11,9 @@ export class OperatorMcpCatalogError extends Error {
   }
 }
 
+/** MCP clients reach the default mode only: a tool scoped to another mode (onboarding) is never offered or run here. */
 const eligible = (descriptor: CopilotToolDescriptor) => {
+  if (!isCopilotToolInMode(descriptor, "default")) return null;
   const disposition = descriptor.mcpDisposition;
   return disposition?.status === "eligible" ? disposition : null;
 };

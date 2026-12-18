@@ -773,6 +773,7 @@ export const catalogCoverage: Record<string, CatalogCoverageEntry> = {
   getCopilotEmptyState: copilotUiOnly,
   listCopilotConversations: copilotUiOnly,
   getCopilotConversation: copilotUiOnly,
+  getCopilotConversationHead: copilotUiOnly,
   deleteCopilotConversation: copilotUiOnly,
   createCopilotTurn: copilotUiOnly,
   getCopilotProposal: copilotUiOnly,

@@ -9,6 +9,11 @@ import type {
   CopilotProposalClaim,
   CopilotRepositoryPort,
   CopilotRetentionPort,
+  CopilotPostState,
+  CopilotPostedMessage,
+  CopilotStoredCard,
+  CopilotThreadHead,
+  CopilotThreadStore,
 } from "../../src/modules/operatorCopilot/public.js";
 
 /**
@@ -16,9 +21,10 @@ import type {
  * app, the service unit tests, and the Ray eval suite. The collections are public so a test can
  * assert on what a turn persisted without going through the port.
  */
-export class InMemoryCopilotRepository implements CopilotRepositoryPort, CopilotRetentionPort {
+export class InMemoryCopilotRepository implements CopilotRepositoryPort, CopilotRetentionPort, CopilotThreadStore {
   conversations: CopilotConversation[] = [];
   messages: CopilotMessage[] = [];
+  cards: CopilotStoredCard[] = [];
   proposals: CopilotProposal[] = [];
   // Mirrors copilot_proposals.apply_started_at: kept out of the public CopilotProposal shape
   // (only claiming/finalizing needs it), the same narrowing the real repository does by not
@@ -38,6 +44,7 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
     const ids = new Set(expired.map((conversation) => conversation.id));
     this.conversations = this.conversations.filter((conversation) => !ids.has(conversation.id));
     this.messages = this.messages.filter((message) => !ids.has(message.conversationId));
+    this.cards = this.cards.filter((card) => !ids.has(card.conversationId));
     this.proposals = this.proposals.filter((proposal) => proposal.conversationId === null || !ids.has(proposal.conversationId));
     return ids.size;
   }
@@ -79,6 +86,7 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
     if (!existing) return false;
     this.conversations = this.conversations.filter((conversation) => conversation.id !== existing.id);
     this.messages = this.messages.filter((message) => message.conversationId !== existing.id);
+    this.cards = this.cards.filter((card) => card.conversationId !== existing.id);
     return true;
   }
 
@@ -106,6 +114,72 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
         ...(proposal.targetType === "directive" && proposal.payload && typeof proposal.payload === "object" && "op" in proposal.payload && proposal.payload.op === "remove" ? { removal: true as const } : {}),
       })),
     }));
+  }
+
+  async countOperatorMessages(input: { workspaceId: string; conversationIds: readonly string[] }): Promise<number> {
+    const inWorkspace = new Set(this.conversations.filter((conversation) => conversation.workspaceId === input.workspaceId && input.conversationIds.includes(conversation.id)).map((conversation) => conversation.id));
+    return this.messages.filter((message) => message.role === "operator" && inWorkspace.has(message.conversationId)).length;
+  }
+
+  async head(input: { workspaceId: string; operatorUserId: string; conversationId: string }): Promise<CopilotThreadHead | null> {
+    const conversation = await this.findConversation({ id: input.conversationId, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
+    if (!conversation) return null;
+    const latest = this.messages.filter((message) => message.conversationId === conversation.id).at(-1);
+    return { latestMessageId: latest?.id ?? null, status: conversation.status };
+  }
+
+  async createCard(input: { workspaceId: string; conversationId: string; cardType: string; cardRef: Readonly<Record<string, unknown>> }): Promise<CopilotStoredCard> {
+    const card: CopilotStoredCard = { id: randomUUID(), workspaceId: input.workspaceId, conversationId: input.conversationId, messageId: null, cardType: input.cardType, cardRef: input.cardRef, answeredAt: null, answerMessageId: null, createdAt: new Date() };
+    this.cards.push(card);
+    return card;
+  }
+
+  async attachCardsToMessage(input: { workspaceId: string; conversationId: string; cardIds: readonly string[]; messageId: string }): Promise<void> {
+    this.replaceCards((card) => card.workspaceId === input.workspaceId && card.conversationId === input.conversationId && card.messageId === null && input.cardIds.includes(card.id), (card) => ({ ...card, messageId: input.messageId }));
+  }
+
+  async findCard(input: { workspaceId: string; conversationId: string; cardId: string }): Promise<CopilotStoredCard | null> {
+    return this.cards.find((card) => card.id === input.cardId && card.workspaceId === input.workspaceId && card.conversationId === input.conversationId) ?? null;
+  }
+
+  async listCards(input: { workspaceId: string; conversationId: string }): Promise<ReadonlyArray<CopilotStoredCard>> {
+    return this.cards.filter((card) => card.workspaceId === input.workspaceId && card.conversationId === input.conversationId);
+  }
+
+  async markCardAnswered(input: { workspaceId: string; cardId: string; answeredAt: Date }): Promise<void> {
+    this.replaceCards((card) => card.id === input.cardId && card.workspaceId === input.workspaceId && card.answeredAt === null, (card) => ({ ...card, answeredAt: input.answeredAt }));
+  }
+
+  async recordCardAnswerMessage(input: { workspaceId: string; cardId: string; answerMessageId: string }): Promise<void> {
+    this.replaceCards((card) => card.id === input.cardId && card.workspaceId === input.workspaceId, (card) => ({ ...card, answerMessageId: input.answerMessageId }));
+  }
+
+  async postState(input: { workspaceId: string; conversationId: string; messageId: string }): Promise<CopilotPostState> {
+    const conversation = this.conversations.find((candidate) => candidate.id === input.conversationId && candidate.workspaceId === input.workspaceId);
+    if (!conversation) return "conversation_gone";
+    if (this.messages.some((message) => message.id === input.messageId && message.conversationId === input.conversationId)) return "posted";
+    return conversation.status === "running" ? "turn_running" : "open";
+  }
+
+  async postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate" | "conversation_gone" | "turn_running"> {
+    const conversation = this.conversations.find((candidate) => candidate.id === input.conversationId && candidate.workspaceId === input.workspaceId);
+    if (!conversation) return "conversation_gone";
+    if (this.messages.some((message) => message.id === input.messageId)) return "duplicate";
+    if (conversation.status === "running" && input.whileTurnRuns === "wait") return "turn_running";
+    this.messages.push({ id: input.messageId, conversationId: input.conversationId, role: "copilot", content: input.content, outcome: "completed", activity: [], createdAt: new Date() });
+    if (input.attach && "card" in input.attach) {
+      const { cardId, cardType, cardRef } = input.attach.card;
+      this.cards.push({ id: cardId, workspaceId: input.workspaceId, conversationId: input.conversationId, messageId: input.messageId, cardType, cardRef, answeredAt: null, answerMessageId: null, createdAt: new Date() });
+    }
+    if (input.attach && "proposal" in input.attach) {
+      const { proposalId } = input.attach.proposal;
+      this.proposals = this.proposals.map((proposal) => (proposal.id === proposalId && proposal.conversationId === input.conversationId ? { ...proposal, messageId: input.messageId } : proposal));
+    }
+    return "posted";
+  }
+
+  private replaceCards(match: (card: CopilotStoredCard) => boolean, change: (card: CopilotStoredCard) => CopilotStoredCard): void {
+    this.cards = this.cards.map((card) => (match(card) ? change(card) : card));
   }
 
   async acquireTurn(input: { id: string; workspaceId: string; operatorUserId: string }): Promise<CopilotConversation | "running" | null> {

@@ -249,7 +249,6 @@
   "types|backend/src/shared/observability/opsEvents/opsEventWebhookTransport.ts|SignedWebhookOpsEventTransportOptions",
   "types|backend/src/shared/observability/requestAuditContext.ts|RequestAuditPrincipal",
   "types|backend/src/shared/observability/tracing/correlation.ts|TraceCorrelationFields",
-  "types|backend/src/shared/observability/tracing/operations.ts|TraceAttributes",
   "types|backend/src/shared/text/markdownSplitBoundary.ts|MarkdownConstruct",
   "types|backend/src/shared/text/markdownSplitBoundary.ts|MarkdownRange",
   "types|backend/src/shared/text/markdownSplitBoundary.ts|MarkdownSplitBoundaries",

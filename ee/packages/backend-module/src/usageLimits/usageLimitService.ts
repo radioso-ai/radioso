@@ -80,6 +80,11 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     return (await this.findCatalogPlan(input))?.fastestRecrawlCadence ?? null;
   }
 
+  /** The same cap on every plan: onboarding is free everywhere, so its turns are what it bounds. */
+  async getOnboardingTurnLimit(_input: PlanLimitLookup): Promise<number | null> {
+    return PLAN_CATALOG.onboardingTurnsPerWorkspace;
+  }
+
   async getPublicChatMessagesPerMinute(input: PlanLimitLookup): Promise<number | null> {
     const accountId = await this.resolveAccountId(input);
     if (!accountId) return null;
@@ -259,6 +264,11 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
     usage: AnswerUsageKind;
     conversationId?: string | null;
   }): Promise<UsageLimitReservation> {
+    // Free on every plan, including one metered in answers: a monthly answer allowance must not
+    // spend on setting up the agent either.
+    if (input.usage === "onboarding") {
+      return noopReservation;
+    }
     const accountId = await this.resolveAccountId(input);
     if (!accountId) {
       return noopReservation;

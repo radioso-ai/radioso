@@ -119,6 +119,9 @@ Every kind of work that reserves against the account counts toward the conversat
 | A PDF page a vision model reads while a document is processed | 0.3 |
 | The widget greeting on open | 0 |
 | A minute of a voice call on the workspace's own vendor key | 0 |
+| A Ray turn in an onboarding thread, and the new agent's first test answer | 0 |
+
+Onboarding a new agent costs nothing on any plan: Ray's turns in the onboarding thread and the test answer the agent gives to its first question spend no conversations, and on an account metered by answers they take no monthly answer slot either. They are left out of `byKind`. What bounds Ray's turns is a count: the operator turns in the workspace's onboarding threads, up to 80 (`onboardingTurnsPerWorkspace` in the plan catalog). The turn after that is refused with `details.resource: "onboarding_turns"`. The new agent's first test answer is not part of that count.
 
 A voice call on the workspace's own key counts its answers like any conversation's replies, and the vendor bills its minutes to the workspace, so they read no weight at all: they show in `monthlyVoice` and spend nothing. A call on Radioso's own voice vendor account spends no conversations, its answers included: its seconds come off `balanceSeconds` instead.
 
@@ -269,7 +272,7 @@ Limits are enforced before expensive work begins, so customers cannot race past 
 - Assistant and retrieval answers, and the reading of an uploaded photo, reserve a monthly answer slot before the model is called, or a conversation-meter reservation on a conversation-metered account.
 - The reservation is released if the work fails before commit.
 
-Requests that exceed a cap receive a `429` response with `code: "usage_limit_exceeded"` and a `details.resource` of `stored_indexed_bytes`, `monthly_indexed_bytes`, `stored_documents`, `monthly_answers`, or `monthly_conversations`. On a conversation-metered account, a `monthly_conversations` refusal only happens once the [grace allowance](#grace-allowance) is also exhausted — Ray, Test Chat, Workbench replays, eval runs, Pulse reports, and PDF page reads reach this `429` as soon as the allowance and any positive credits run out, since they never borrow.
+Requests that exceed a cap receive a `429` response with `code: "usage_limit_exceeded"` and a `details.resource` of `stored_indexed_bytes`, `monthly_indexed_bytes`, `stored_documents`, `monthly_answers`, `monthly_conversations`, or `onboarding_turns`. On a conversation-metered account, a `monthly_conversations` refusal only happens once the [grace allowance](#grace-allowance) is also exhausted — Ray, Test Chat, Workbench replays, eval runs, Pulse reports, and PDF page reads reach this `429` as soon as the allowance and any positive credits run out, since they never borrow.
 
 On a voice call, a turn the account cannot pay for answers the caller with the agent's fallback line for the call's language instead of a `429`, and the call stays open, so the next turn tries again. These turns still get the `429`: a turn on a conversation a teammate owns, a turn of an agent whose voice channel is off, and a turn with no fallback line for its language.
 

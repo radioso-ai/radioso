@@ -1,0 +1,269 @@
+import { randomUUID } from "node:crypto";
+
+import { sql, type Selectable } from "kysely";
+
+import type {
+  BriefObserved,
+  BriefRecord,
+  BriefSlotRecord,
+  BriefSourceKind,
+  BriefSourceRecord,
+  BriefStore,
+  RankedPagesEntry,
+} from "../../modules/onboarding/contracts/briefs.js";
+import { slotSourceRefSchema, type SlotOrigin, type SlotStatus } from "../../modules/onboarding/domain/slots.js";
+import type { OnboardingBriefs, OnboardingBriefSlots, OnboardingBriefSources } from "../../shared/infra/kysely/schema.js";
+import { currentTimestamp, toJsonb } from "../../shared/infra/kysely/sqlHelpers.js";
+import type { Db } from "../../shared/infra/kysely/types.js";
+
+const stringList = (value: unknown): string[] | undefined =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : undefined;
+
+/** The reconcile snapshot as stored; anything it does not recognise is dropped, never trusted. */
+const toObserved = (value: unknown): BriefObserved => {
+  if (typeof value !== "object" || value === null) return {};
+  const raw = value as Record<string, unknown>;
+  const outcomes = typeof raw.outcomes === "object" && raw.outcomes !== null ? raw.outcomes as BriefObserved["outcomes"] : undefined;
+  const firstReadDocumentIds = stringList(raw.firstReadDocumentIds);
+  const crawlRefusedSourceIds = stringList(raw.crawlRefusedSourceIds);
+  return {
+    ...(outcomes ? { outcomes } : {}),
+    ...(firstReadDocumentIds ? { firstReadDocumentIds } : {}),
+    ...(crawlRefusedSourceIds ? { crawlRefusedSourceIds } : {}),
+  };
+};
+
+const toBrief = (row: Selectable<OnboardingBriefs>): BriefRecord => ({
+  id: row.id,
+  workspaceId: row.workspace_id,
+  agentId: row.agent_id,
+  operatorUserId: row.operator_user_id,
+  copilotConversationId: row.copilot_conversation_id,
+  version: row.version,
+  operatorLanguage: row.operator_language,
+  agentLanguage: row.agent_language,
+  signedAt: row.signed_at === null ? null : new Date(row.signed_at),
+  setupCompletedAt: row.setup_completed_at === null ? null : new Date(row.setup_completed_at),
+  observed: toObserved(row.observed),
+  createdAt: new Date(row.created_at),
+  updatedAt: new Date(row.updated_at),
+});
+
+const toSource = (row: Selectable<OnboardingBriefSources>): BriefSourceRecord => ({
+  id: row.id,
+  briefId: row.brief_id,
+  // The column's CHECK holds the kinds.
+  kind: row.kind as BriefSourceKind,
+  documentSourceId: row.document_source_id,
+  documentId: row.document_id,
+  crawlJobId: row.crawl_job_id,
+  submittedAt: new Date(row.submitted_at),
+  beforeFirstQuestion: row.before_first_question,
+});
+
+const toSlot = (row: Selectable<OnboardingBriefSlots>): BriefSlotRecord => {
+  const sourceRef = row.source_ref === null ? null : slotSourceRefSchema.safeParse(row.source_ref);
+  return {
+    key: row.slot_key,
+    value: row.value,
+    // The columns' CHECKs hold the origins and statuses.
+    origin: row.origin as SlotOrigin,
+    status: row.status as SlotStatus,
+    sourceRef: sourceRef?.success ? sourceRef.data : null,
+    updatedAt: new Date(row.updated_at),
+  };
+};
+
+/** The brief, its sources and its slots over `onboarding_briefs` and the tables under it. */
+export class OnboardingBriefRepository implements BriefStore {
+  constructor(private readonly db: Db) {}
+
+  async resolveAgentId({ workspaceId, agentId }: { workspaceId: string; agentId: string | null }): Promise<string | null> {
+    if (agentId !== null) {
+      const agent = await this.db.selectFrom("agents").select("id").where("workspace_id", "=", workspaceId).where("id", "=", agentId).executeTakeFirst();
+      return agent?.id ?? null;
+    }
+    const workspace = await this.db.selectFrom("workspaces").select("default_agent_id").where("id", "=", workspaceId).executeTakeFirst();
+    return workspace?.default_agent_id ?? null;
+  }
+
+  async findOrCreate(input: { workspaceId: string; agentId: string; operatorUserId: string; operatorLanguage: string | null }): Promise<{ brief: BriefRecord; created: boolean }> {
+    const inserted = await this.db
+      .insertInto("onboarding_briefs")
+      .values({
+        id: randomUUID(),
+        workspace_id: input.workspaceId,
+        agent_id: input.agentId,
+        operator_user_id: input.operatorUserId,
+        operator_language: input.operatorLanguage,
+      })
+      .onConflict((conflict) => conflict.column("agent_id").doNothing())
+      .returningAll()
+      .executeTakeFirst();
+    if (inserted) return { brief: toBrief(inserted), created: true };
+    const existing = await this.db
+      .selectFrom("onboarding_briefs")
+      .selectAll()
+      .where("workspace_id", "=", input.workspaceId)
+      .where("agent_id", "=", input.agentId)
+      .executeTakeFirstOrThrow();
+    return { brief: toBrief(existing), created: false };
+  }
+
+  async find({ workspaceId, briefId }: { workspaceId: string; briefId: string }): Promise<BriefRecord | null> {
+    const row = await this.db.selectFrom("onboarding_briefs").selectAll().where("workspace_id", "=", workspaceId).where("id", "=", briefId).executeTakeFirst();
+    return row ? toBrief(row) : null;
+  }
+
+  async listSources(briefId: string): Promise<BriefSourceRecord[]> {
+    const rows = await this.db.selectFrom("onboarding_brief_sources").selectAll().where("brief_id", "=", briefId).orderBy("submitted_at", "asc").orderBy("id", "asc").execute();
+    return rows.map(toSource);
+  }
+
+  async listSlots(briefId: string): Promise<BriefSlotRecord[]> {
+    const rows = await this.db.selectFrom("onboarding_brief_slots").selectAll().where("brief_id", "=", briefId).orderBy("slot_key", "asc").execute();
+    return rows.map(toSlot);
+  }
+
+  async addSource(input: Parameters<BriefStore["addSource"]>[0]): Promise<BriefSourceRecord> {
+    return this.db.transaction().execute(async (trx) => {
+      const row = await trx
+        .insertInto("onboarding_brief_sources")
+        .values({
+          id: randomUUID(),
+          brief_id: input.briefId,
+          kind: input.kind,
+          document_source_id: input.documentSourceId ?? null,
+          document_id: input.documentId ?? null,
+          before_first_question: input.beforeFirstQuestion,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow();
+      await this.bumpVersion(trx, input.briefId);
+      return toSource(row);
+    });
+  }
+
+  async countWebsiteSourcesSince({ briefId, since }: { briefId: string; since: Date }): Promise<number> {
+    const row = await this.db
+      .selectFrom("onboarding_brief_sources")
+      .select((eb) => eb.fn.countAll<string>().as("count"))
+      .where("brief_id", "=", briefId)
+      .where("kind", "=", "website")
+      .where("submitted_at", ">=", since)
+      .executeTakeFirstOrThrow();
+    return Number(row.count);
+  }
+
+  async attachCrawl(input: { briefId: string; sourceId: string; crawlJobId: string; documentSourceId: string | null }): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const updated = await trx
+        .updateTable("onboarding_brief_sources")
+        .set((eb) => ({
+          crawl_job_id: input.crawlJobId,
+          document_source_id: eb.fn.coalesce("document_source_id", eb.val(input.documentSourceId)),
+        }))
+        .where("id", "=", input.sourceId)
+        .where("brief_id", "=", input.briefId)
+        .where("crawl_job_id", "is", null)
+        .executeTakeFirst();
+      if (Number(updated.numUpdatedRows) === 0) return false;
+      await this.bumpVersion(trx, input.briefId);
+      return true;
+    });
+  }
+
+  async writeSlot(input: Parameters<BriefStore["writeSlot"]>[0]): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const values = {
+        value: toJsonb(input.value),
+        origin: input.origin,
+        status: input.status,
+        source_ref: input.sourceRef === null ? null : toJsonb(input.sourceRef),
+        updated_at: currentTimestamp(),
+      };
+      const replaceOnly = input.replaceOnlyOrigins;
+      const written = await trx
+        .insertInto("onboarding_brief_slots")
+        .values({ brief_id: input.briefId, slot_key: input.key, ...values })
+        .onConflict((conflict) => {
+          const target = conflict.columns(["brief_id", "slot_key"]);
+          if (replaceOnly === undefined) return target.doUpdateSet(values);
+          if (replaceOnly.length === 0) return target.doNothing();
+          return target.doUpdateSet(values).where("onboarding_brief_slots.origin", "in", [...replaceOnly]);
+        })
+        .returning("slot_key")
+        .executeTakeFirst();
+      if (!written) return false;
+      await this.bumpVersion(trx, input.briefId);
+      return true;
+    });
+  }
+
+  async recordRankedPages({ briefId, entry }: { briefId: string; entry: RankedPagesEntry }): Promise<void> {
+    const entryJson = toJsonb(entry);
+    await this.db.transaction().execute(async (trx) => {
+      // One statement, so two sites ranked at once each keep the other's entry.
+      await trx
+        .insertInto("onboarding_brief_slots")
+        .values({
+          brief_id: briefId,
+          slot_key: "ranked_pages",
+          value: sql`jsonb_build_object('sources', jsonb_build_array(${entryJson}))`,
+          origin: "generated",
+          status: "settled",
+          source_ref: null,
+          updated_at: currentTimestamp(),
+        })
+        .onConflict((conflict) => conflict.columns(["brief_id", "slot_key"]).doUpdateSet({
+          value: sql`jsonb_build_object('sources', COALESCE((
+            SELECT jsonb_agg(entry) FROM jsonb_array_elements(COALESCE(onboarding_brief_slots.value -> 'sources', '[]'::jsonb)) AS entry
+            WHERE entry ->> 'sourceId' <> ${entry.sourceId}
+          ), '[]'::jsonb) || jsonb_build_array(${entryJson}))`,
+          updated_at: currentTimestamp(),
+        }))
+        .execute();
+      await this.bumpVersion(trx, briefId);
+    });
+  }
+
+  async setAgentLanguage({ briefId, tag }: { briefId: string; tag: string }): Promise<void> {
+    await this.db
+      .updateTable("onboarding_briefs")
+      .set({ agent_language: tag.slice(0, 35), updated_at: currentTimestamp() })
+      .where("id", "=", briefId)
+      .where("agent_language", "is", null)
+      .execute();
+  }
+
+  async replaceObserved({ briefId, expected, next }: { briefId: string; expected: BriefObserved; next: BriefObserved }): Promise<boolean> {
+    const updated = await this.db
+      .updateTable("onboarding_briefs")
+      .set({ observed: toJsonb(next), updated_at: currentTimestamp() })
+      .where("id", "=", briefId)
+      .where(sql<boolean>`observed = ${toJsonb(expected)}`)
+      .executeTakeFirst();
+    return Number(updated.numUpdatedRows) > 0;
+  }
+
+  async recordCrawlRefused({ briefId, sourceId }: { briefId: string; sourceId: string }): Promise<void> {
+    const refused = sql`COALESCE(observed -> 'crawlRefusedSourceIds', '[]'::jsonb)`;
+    await this.db
+      .updateTable("onboarding_briefs")
+      .set({
+        observed: sql`jsonb_set(observed, '{crawlRefusedSourceIds}', ${refused} || jsonb_build_array(${sourceId}::text))`,
+        updated_at: currentTimestamp(),
+      })
+      .where("id", "=", briefId)
+      .where(sql<boolean>`NOT (${refused} @> jsonb_build_array(${sourceId}::text))`)
+      .execute();
+  }
+
+  private async bumpVersion(trx: Db, briefId: string): Promise<void> {
+    await trx
+      .updateTable("onboarding_briefs")
+      .set((eb) => ({ version: eb("version", "+", 1), updated_at: currentTimestamp() }))
+      .where("id", "=", briefId)
+      .execute();
+  }
+}

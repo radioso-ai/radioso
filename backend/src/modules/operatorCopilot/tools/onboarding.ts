@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { PASTED_TEXT_MAX_CHARS, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
 import { AppError, isStructuredAppError } from "../../../shared/domain/errors.js";
-import type { CopilotMode, CopilotToolDescriptor, CopilotToolInvocationContext } from "../contracts.js";
+import { copilotAlreadyRecordedSchema, type CopilotMode, type CopilotToolDescriptor, type CopilotToolInvocationContext } from "../contracts.js";
 import type { CopilotBriefAnswer, CopilotModeContribution, CopilotOnboardingThread } from "../contracts/onboardingAuthoring.js";
 import { copilotToolRefusal, copilotToolRefusalSchema, type CopilotToolRefusal } from "../toolRefusal.js";
 
@@ -60,7 +60,7 @@ const addSourceInput = z.object({
   text: z.string().trim().min(1).max(PASTED_TEXT_MAX_CHARS).optional().describe("The pasted text, for kind text."),
   title: z.string().trim().min(1).max(200).optional().describe("A title for pasted text, when the operator named one."),
 }).strict();
-const addSourceOutput = z.union([z.object({ sourceId: z.string(), kind: z.string(), state: z.string(), alreadyOnBrief: z.boolean() }).strict(), copilotToolRefusalSchema]);
+const addSourceOutput = z.union([z.object({ sourceId: z.string(), kind: z.string(), state: z.string(), alreadyOnBrief: z.boolean() }).strict(), copilotAlreadyRecordedSchema, copilotToolRefusalSchema]);
 
 const recordAnswerInput = z.object({
   slot: z.enum(rayAnswerSlots).describe("The brief's question this message answers."),
@@ -69,7 +69,7 @@ const recordAnswerInput = z.object({
   verdict: z.enum(["right", "not_quite"]).optional().describe("For first_answer only: whether the operator says the first answer is right."),
 }).strict();
 const cardChoice = z.object({ card: z.string(), slot: z.string().optional() }).strict();
-const recordAnswerOutput = z.union([z.object({ slot: z.string(), status: z.string(), origin: z.string(), nextCards: z.array(cardChoice) }).strict(), copilotToolRefusalSchema]);
+const recordAnswerOutput = z.union([z.object({ slot: z.string(), status: z.string(), origin: z.string(), nextCards: z.array(cardChoice) }).strict(), copilotAlreadyRecordedSchema, copilotToolRefusalSchema]);
 
 const showCardInput = z.object({
   card: z.enum(showableCardTypes).describe("The card to show; it must be one allowedCards lists."),
@@ -82,6 +82,7 @@ const ADD_SOURCE_DESCRIPTION = "Put material the operator gives in this onboardi
   + "The assistant reads it in the background; a site is crawled once. "
   + "Returns the source and where its reading stands; alreadyOnBrief: the brief held this site or these words already, and nothing was added. "
   + "Files arrive through the sources card, which show_onboarding_card shows. "
+  + "On a turn that answers a card the card's answer is already recorded: a call adds nothing and returns alreadyRecorded. "
   + "A source the brief declines returns refused, with a code and the reason.";
 
 const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the brief's open question before you reply; it records what they said, never a question you ask next. "
@@ -89,6 +90,7 @@ const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the br
   + "notes: a fact they want the assistant to know. first_answer: their verdict on the assistant's first answer, verdict right or not_quite, with what was wrong as text. "
   + "Pass their own words as text, or skip: true when they decline a question. Never record a side question as an answer. "
   + "Returns the slot's status and nextCards, the cards the brief shows from now on. "
+  + "On a turn that answers a card the card's answer is already recorded: a call records nothing and returns alreadyRecorded. "
   + "An answer the brief declines returns refused, with a code and the reason, and records nothing.";
 
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "

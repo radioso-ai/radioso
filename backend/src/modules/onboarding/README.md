@@ -249,8 +249,8 @@ answer: `claimCardAnswer` stores the answer's digest under the card in
 try may have stopped between claiming and recording. An answer that fails to apply
 gives the card back. The turn that carries a card's answer records nothing more: its
 message is only the card's label, so `add_brief_source` and `record_brief_answer`
-(descriptors marked `recordsOperatorWords`) stay offered but refuse on it with
-`card_answer_recorded`.
+(descriptors marked `recordsOperatorWords`) stay offered, change nothing on it and
+complete as `{ alreadyRecorded: true }`, so the activity reads as done.
 
 ## What the outcomes mean
 

@@ -5,6 +5,7 @@ import { isReportableFault, usageLimitExceeded } from "../../shared/domain/error
 import type { AnswerUsageKind, UsageLimitPolicy, UsageLimitReservation } from "../../shared/domain/usageLimitPolicy.js";
 import { setTraceAttributes, traceAsyncIterable } from "../../shared/observability/tracing/operations.js";
 import {
+  COPILOT_ALREADY_RECORDED,
   withCopilotActor,
   type CopilotActor,
   type CopilotAuditPort,
@@ -29,7 +30,7 @@ import { proposalCardFromTrace } from "./proposalCard.js";
 import type { ResolvedCopilotProposalContributions } from "./proposalContribution.js";
 import type { CopilotConversation, CopilotRepositoryPort } from "./service.js";
 import { mapCopilotTraceEvent, outcomeFromTerminatedReason } from "./sse.js";
-import { copilotToolFailureCode, copilotToolRefusal, copilotToolRefusalOf, thrownErrorCode } from "./toolRefusal.js";
+import { copilotToolFailureCode, copilotToolRefusalOf, thrownErrorCode } from "./toolRefusal.js";
 import type { CopilotStoredCard, CopilotThreadStore } from "./threadStore.js";
 import { COPILOT_TURN_BUDGET } from "./turnBudget.js";
 import { buildCopilotSystemPrompt, buildCopilotTurnInput } from "./turnPrompt.js";
@@ -411,11 +412,12 @@ const recordingThrownCodes = (tool: AgentTool, thrown: TurnFailures["thrown"]): 
 /**
  * A tool that records the operator's words, on a turn whose message is the label of a card they
  * answered: the card's answer is recorded already, and the label holds nothing more to record. The
- * refusal is a result the model reads, not a failed call, so the turn goes on to its reply.
+ * call changes nothing and completes as `alreadyRecorded`, so its activity reads as done, which it
+ * is: the operator's answer landed through the card.
  */
 const recordingNothingFromCardLabel = (tool: AgentTool): AgentTool => ({
   ...tool,
-  invoke: async () => copilotToolRefusal("card_answer_recorded", "This message is the label of a card the operator answered, and that answer is already recorded. Record nothing from it: write your reply."),
+  invoke: async () => COPILOT_ALREADY_RECORDED,
 });
 
 const trackActivity = (trace: AgentTraceEvent, labels: ReadonlyMap<string, string>, entitiesByToolCall: ReadonlyMap<string, CopilotEntityReference>, activity: TurnActivity): void => {

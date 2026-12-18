@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { embedCopyDescription } from "./embedCopyDescriptions.js";
 import { publicChatSessionSchema } from "../../routes/publicChatRouteSchemas.js";
 import { createRevisionCandidateBodySchema, publishRevisionBodySchema } from "../../routes/agentRevisionRequestSchemas.js";
 import {
@@ -72,7 +73,7 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
           text: z.string(),
         }),
         copy: z.record(z.string(), z.record(z.string(), z.string())).openapi({
-          description: "Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped.",
+          description: embedCopyDescription,
         }),
         expertOverrides: z.record(z.string(), z.string()),
         voiceCallsOffered: z.boolean().openapi({
@@ -312,7 +313,7 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
             text: z.string().optional(),
           }).optional(),
           copy: z.record(z.string(), z.record(z.string(), z.string())).optional().openapi({
-            description: "Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped.",
+            description: embedCopyDescription,
           }),
           expertOverrides: z.record(z.string(), z.string()).optional(),
           voiceCallsOffered: z.boolean().optional(),

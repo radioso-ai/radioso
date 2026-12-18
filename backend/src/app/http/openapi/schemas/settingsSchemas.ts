@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { embedCopyDescription, embedExpertOverridesDescription } from "./embedCopyDescriptions.js";
 import { documentTypeFieldValueTypes } from "../../../../modules/documentTypes/contracts/documentTypeCatalog.js";
 import {
   reprocessIngestionBodySchema,
@@ -239,8 +240,8 @@ export const registerSettingsSchemas = (registry: OpenAPIRegistry, schemas: Open
         surface: z.string(),
         text: z.string(),
       }),
-      websiteEmbedCopy: z.record(z.string(), z.record(z.string(), z.string())),
-      websiteEmbedExpertOverrides: z.record(z.string(), z.string()),
+      websiteEmbedCopy: z.record(z.string(), z.record(z.string(), z.string())).openapi({ description: embedCopyDescription }),
+      websiteEmbedExpertOverrides: z.record(z.string(), z.string()).openapi({ description: embedExpertOverridesDescription }),
     }),
   );
 
@@ -288,8 +289,8 @@ export const registerSettingsSchemas = (registry: OpenAPIRegistry, schemas: Open
         surface: z.string(),
         text: z.string(),
       }),
-      websiteEmbedCopy: z.record(z.string(), z.record(z.string(), z.string())),
-      websiteEmbedExpertOverrides: z.record(z.string(), z.string()),
+      websiteEmbedCopy: z.record(z.string(), z.record(z.string(), z.string())).openapi({ description: embedCopyDescription }),
+      websiteEmbedExpertOverrides: z.record(z.string(), z.string()).openapi({ description: embedExpertOverridesDescription }),
     }),
   );
 

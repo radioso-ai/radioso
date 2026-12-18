@@ -110,12 +110,17 @@ terminals:
 - At least one terminal must be reachable from the first step through transitions.
 - kind is "handoff" when the procedure says to hand off or escalate to a human, or when an ending requirement asks for a hand-off; otherwise "complete".
 - instruction is the terminal instruction or null.
-- operatorNotice is either null or an object with nullable subject and intro strings. A hand-off ending
-  always notifies the team. Set a notice on a complete ending when the procedure says the team
-  should be told when it finishes, or when the ending's instruction promises that someone will
-  follow up, check, or contact the visitor: without a notice nobody outside the chat is told, and
-  the agent leaves that promise out of its reply. Otherwise use null. A notice is never an action
-  step. Use {{slot.key}} when its text refers to a collected value.
+- operatorNotice is either null or an object with nullable subject and intro strings and an
+  optional replyToSlot. A hand-off ending always notifies the team. Set a notice on a complete
+  ending when the procedure says the team should be told when it finishes, or when the ending's
+  instruction promises that someone will follow up, check, or contact the visitor: without a notice
+  nobody outside the chat is told, and the agent leaves that promise out of its reply. Otherwise use
+  null. A notice is never an action step. Use {{slot.key}} when its text refers to a collected value.
+- replyToSlot is the key of the declared "email" slot that holds the visitor's own address, so the
+  team's reply to the notice reaches the visitor. Set it on the notice of an ending that notifies
+  the team whenever the routine collects the visitor's email, giving a hand-off ending a notice
+  object to hold it; otherwise leave it out. Never name a slot of another type, or one that holds
+  someone else's address.
 - ordinal is zero-based order.
 
 General rules:

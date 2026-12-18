@@ -261,11 +261,13 @@ describe("an onboarding procedure, whose routine must hand off", () => {
     ],
     terminals: [{ stableStepId: "complete", kind: "complete", instruction: null, operatorNotice: null, ordinal: 0 }],
   });
-  const handsOff = bookingDraft({
+  // The model chooses the field replies go to; validation holds it to a declared email field.
+  const handsOffReplyingTo = (replyToSlot: string) => bookingDraft({
     steps: [collect],
     transitions: [{ fromStep: "collect_booking_details", toRef: "front_desk", guardKind: "default", guardText: null, ...none, ordinal: 0 }],
-    terminals: [{ stableStepId: "front_desk", kind: "handoff", instruction: "Say the front desk checks availability and confirms by email.", operatorNotice: { subject: "Booking request", intro: null }, ordinal: 0 }],
+    terminals: [{ stableStepId: "front_desk", kind: "handoff", instruction: "Say the front desk checks availability and confirms by email.", operatorNotice: { subject: "Booking request", intro: null, replyToSlot }, ordinal: 0 }],
   });
+  const handsOff = handsOffReplyingTo("email");
   const brief = { procedure, routineOptional: true, requiresHandOff: true };
   const promptOf = (routineModel: { complete: { mock: { calls: unknown[] } } }, call: number): string =>
     (routineModel.complete.mock.calls as Array<[{ prompt: string }]>)[call]?.[0].prompt ?? "";
@@ -296,6 +298,27 @@ describe("an onboarding procedure, whose routine must hand off", () => {
     expect(result.routineOrigin).toBe("fallback");
     expect(write).toHaveBeenCalledTimes(1);
     expect(result.items.find((item) => item.kind === "routine")).toMatchObject({ routine: { terminals: [{ kind: "handoff" }] } });
+  });
+
+  it("asks for the guest's email as the notice's reply-to, and keeps the one the draft chose", async () => {
+    const { service, routineModel } = world([handsOff]);
+
+    const result = await service.draft(workspaceId, agentId, "Take room bookings.", { brief });
+
+    expect(promptOf(routineModel, 0)).toContain("replyToSlot is the key of the declared \"email\" slot");
+    expect(result.items.find((item) => item.kind === "routine")).toMatchObject({
+      routine: { terminals: [{ kind: "handoff", operatorNotice: { replyToSlot: "email" } }] },
+      validation: { ok: true, diagnostics: [] },
+    });
+  });
+
+  it("sends a draft whose reply-to is not an email field to the repair", async () => {
+    const { service, routineModel } = world([handsOffReplyingTo("guests"), handsOff]);
+
+    const result = await service.draft(workspaceId, agentId, "Take room bookings.", { brief });
+
+    expect(result.routineOrigin).toBe("repaired");
+    expect(promptOf(routineModel, 1)).toContain('operator notice reply-to invalid: ending "front_desk" sends replies to "guests", which is a number field');
   });
 
   it("leaves a draft that completes as drafted when nothing requires a hand-off", async () => {
@@ -344,6 +367,9 @@ describe("an onboarding procedure, whose routine must hand off", () => {
 
     expect(turn.handoff).toMatchObject({ routineId: compiled.id, stepId: "front_desk", collected: fields });
     expect(effects.actions?.map((action) => action.type)).toEqual([HANDOFF_NOTIFY_ACTION_TYPE]);
-    expect(effects.actions?.[0]?.payload).toMatchObject({ notice: { subject: "Booking request" } });
+    expect(effects.actions?.[0]?.payload).toMatchObject({
+      collected: { email: "dora@guests.example" },
+      notice: { subject: "Booking request", replyToSlot: "email" },
+    });
   });
 });

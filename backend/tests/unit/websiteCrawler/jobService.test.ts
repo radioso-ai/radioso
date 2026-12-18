@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { InMemoryDocumentSourceRepository } from "../../support/fakes.js";
 import { WebsiteCrawlJobService } from "../../../src/modules/websiteCrawler/jobService.js";
 
 describe("website crawl job service", () => {
@@ -111,6 +112,8 @@ describe("website crawl job service", () => {
       sourceId: "33333333-3333-4333-8333-333333333333",
       requestedUrl: "https://example.com",
       status: "queued",
+      seeded: false,
+      limitedByPlan: false,
     });
   });
 
@@ -471,5 +474,380 @@ describe("website crawl job service", () => {
     await expect(service.enqueue({ workspaceId: "ws-1", url: "https://example.com", limit: 5 }))
       .resolves.toMatchObject({ jobId: "job-1", sourceId: null });
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ sourceId: null, trigger: "manual" }));
+  });
+
+  describe("seeding a crawl", () => {
+    const workspaceId = "22222222-2222-4222-8222-222222222222";
+    const sourceId = "33333333-3333-4333-8333-333333333333";
+
+    const harness = (options: { created?: boolean; source?: boolean; telemetry?: { emit: ReturnType<typeof vi.fn> } } = {}) => {
+      const created = options.created ?? true;
+      const createForSource = vi.fn().mockImplementation(async (input) => ({
+        job: { id: "job-1", workspaceId, sourceId, requestedUrl: input.requestedUrl, checkpoint: input.checkpoint },
+        created,
+      }));
+      const create = vi.fn().mockImplementation(async (input) => ({
+        id: "job-1", workspaceId, sourceId: null, requestedUrl: input.requestedUrl, checkpoint: input.checkpoint,
+      }));
+      const dispatch = vi.fn().mockResolvedValue(undefined);
+      const service = new WebsiteCrawlJobService({
+        repository: { createForSource, create } as never,
+        dispatcher: { dispatch },
+        documentIngestionService: { resolveSource: vi.fn().mockResolvedValue(options.source === false ? null : { id: sourceId }) } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        ...(options.telemetry ? { telemetry: options.telemetry as never } : {}),
+      });
+      return { service, createForSource, create, dispatch };
+    };
+
+    it("writes the seeds, in order, into the first checkpoint's queued URLs and leaves discovered URLs empty", async () => {
+      const { service, createForSource } = harness();
+
+      const result = await service.enqueue({
+        workspaceId,
+        url: "https://stillwater.example",
+        limit: 100,
+        seedUrls: ["https://stillwater.example/pricing", "https://stillwater.example/about/"],
+      });
+
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({
+        checkpoint: expect.objectContaining({
+          queuedUrls: ["https://stillwater.example/pricing", "https://stillwater.example/about"],
+          discoveredUrls: [],
+          accepted: 0,
+        }),
+      }));
+      expect(result).toMatchObject({ seeded: true });
+    });
+
+    it("seeds a crawl that has no source yet", async () => {
+      const { service, create } = harness({ source: false });
+
+      await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 10, seedUrls: ["https://stillwater.example/pricing"] });
+
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        checkpoint: expect.objectContaining({ queuedUrls: ["https://stillwater.example/pricing"] }),
+      }));
+    });
+
+    it("judges a seed by the crawl's own scope rule when one is wired in", async () => {
+      const isInScope = vi.fn().mockImplementation(async (candidate: string) => !candidate.includes("/private"));
+      const createForSource = vi.fn().mockImplementation(async (input) => ({ job: { id: "job-1", workspaceId, sourceId, requestedUrl: input.requestedUrl }, created: true }));
+      const service = new WebsiteCrawlJobService({
+        repository: { createForSource } as never,
+        dispatcher: { dispatch: vi.fn().mockResolvedValue(undefined) },
+        documentIngestionService: { resolveSource: vi.fn().mockResolvedValue({ id: sourceId }) } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        crawlScope: { isInScope },
+      });
+
+      await service.enqueue({ workspaceId, url: "https://www.stillwater.example", limit: 10, seedUrls: ["https://stillwater.example/pricing", "https://stillwater.example/private"] });
+
+      expect(isInScope).toHaveBeenCalledWith("https://stillwater.example/pricing", "https://www.stillwater.example");
+      expect(createForSource.mock.calls[0][0].checkpoint.queuedUrls).toEqual(["https://stillwater.example/pricing"]);
+    });
+
+    it("drops a seed on another host instead of queueing it", async () => {
+      const { service, createForSource } = harness();
+
+      const result = await service.enqueue({
+        workspaceId,
+        url: "https://stillwater.example",
+        limit: 10,
+        seedUrls: ["https://other.example/pricing", "https://stillwater.example/faq"],
+      });
+
+      const checkpoint = createForSource.mock.calls[0][0].checkpoint;
+      expect(checkpoint.queuedUrls).toEqual(["https://stillwater.example/faq"]);
+      expect(result.seeded).toBe(true);
+    });
+
+    it("creates no checkpoint, and reports not seeded, when every seed is rejected", async () => {
+      const { service, createForSource } = harness();
+
+      const result = await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 10, seedUrls: ["https://other.example/x"] });
+
+      expect(createForSource.mock.calls[0][0]).not.toHaveProperty("checkpoint");
+      expect(result.seeded).toBe(false);
+    });
+
+    it("drops the seeds and reports not seeded when the source is already crawling, and never reorders that crawl", async () => {
+      const { service, dispatch } = harness({ created: false });
+
+      const result = await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 10, seedUrls: ["https://stillwater.example/pricing"] });
+
+      expect(result).toMatchObject({ jobId: "job-1", seeded: false });
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+
+    it("keeps the crawl dispatch payload to the job and workspace ids", async () => {
+      const { service, dispatch } = harness();
+
+      await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 10, seedUrls: ["https://stillwater.example/pricing"] });
+
+      expect(dispatch).toHaveBeenCalledWith({ jobId: "job-1", workspaceId });
+    });
+
+    it("emits a content-free telemetry event with counts only", async () => {
+      const telemetry = { emit: vi.fn().mockResolvedValue(null) };
+      const { service } = harness({ telemetry });
+
+      await service.enqueue({
+        workspaceId,
+        url: "https://stillwater.example",
+        limit: 10,
+        seedUrls: ["https://stillwater.example/pricing", "https://other.example/x"],
+      });
+
+      expect(telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({
+        eventType: "website_crawl.seeded",
+        correlation: { workspaceId, jobId: "job-1" },
+        metrics: { seedsAccepted: 1, seedsDropped: 1 },
+      }));
+      expect(JSON.stringify(telemetry.emit.mock.calls)).not.toContain("stillwater.example");
+    });
+  });
+
+  describe("capping a crawl at the plan's documents", () => {
+    const workspaceId = "22222222-2222-4222-8222-222222222222";
+    const accountId = "44444444-4444-4444-8444-444444444444";
+    const sourceId = "33333333-3333-4333-8333-333333333333";
+    type Allowance = { limit: number | null; used: number; sourceDocuments: number };
+
+    /** A deployment whose plan reports `allowance`, with or without a source already holding the site. */
+    const harness = (
+      allowance: Allowance | null | "absent",
+      extra: { telemetry?: { emit: ReturnType<typeof vi.fn> }; existingSource?: boolean; created?: boolean } = {},
+    ) => {
+      const create = vi.fn().mockImplementation(async (input) => ({
+        id: "job-1", workspaceId, sourceId: null, requestedUrl: input.requestedUrl, limit: input.limit, checkpoint: input.checkpoint,
+      }));
+      const createForSource = vi.fn().mockImplementation(async (input) => ({
+        job: { id: "job-1", workspaceId, sourceId, requestedUrl: input.requestedUrl, limit: input.limit, checkpoint: input.checkpoint },
+        created: extra.created ?? true,
+      }));
+      const documentAllowance = vi.fn().mockResolvedValue(allowance === "absent" ? null : allowance);
+      const service = new WebsiteCrawlJobService({
+        repository: { create, createForSource } as never,
+        dispatcher: { dispatch: vi.fn().mockResolvedValue(undefined) },
+        documentIngestionService: {
+          resolveSource: vi.fn().mockResolvedValue(extra.existingSource ? { id: sourceId } : null),
+          findWebsiteSource: vi.fn().mockResolvedValue(extra.existingSource ? { id: sourceId } : null),
+        } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        ...(allowance === "absent" ? {} : { documentAllowance: { documentAllowance } }),
+        ...(extra.telemetry ? { telemetry: extra.telemetry as never } : {}),
+      });
+      return { service, create, createForSource, documentAllowance };
+    };
+
+    it("starts a crawl of a new site that asks for more than remains at everything that remains, marked limited by plan", async () => {
+      const { service, create, documentAllowance } = harness({ limit: 300, used: 20, sourceDocuments: 0 });
+
+      const result = await service.enqueue({ accountId, workspaceId, url: "https://stillwater.example", limit: 1000 });
+
+      expect(documentAllowance).toHaveBeenCalledWith({ accountId, workspaceId, sourceId: null });
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        limit: 280,
+        checkpoint: expect.objectContaining({ limitedByPlan: true }),
+      }));
+      expect(result).toMatchObject({ limitedByPlan: true });
+    });
+
+    it("reads the allowance for the source a posted URL already names, and lets it hold the pages it stores plus what remains", async () => {
+      // Re-posting a stored site's URL near the limit: 290 of 300 stored, 250 of them this site's.
+      const { service, createForSource, documentAllowance } = harness({ limit: 300, used: 290, sourceDocuments: 250 }, { existingSource: true });
+
+      await service.enqueue({ accountId, workspaceId, url: "https://stillwater.example", limit: 1000 });
+
+      expect(documentAllowance).toHaveBeenCalledWith({ accountId, workspaceId, sourceId });
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({ limit: 260, sourceId }));
+    });
+
+    it("keeps the operator's requested limit on the source, and caps only the job", async () => {
+      const resolveSource = vi.fn().mockResolvedValue({ id: sourceId });
+      const createForSource = vi.fn().mockResolvedValue({ job: { id: "job-1", workspaceId, sourceId, requestedUrl: "https://stillwater.example" }, created: true });
+      const service = new WebsiteCrawlJobService({
+        repository: { createForSource } as never,
+        dispatcher: { dispatch: vi.fn().mockResolvedValue(undefined) },
+        documentIngestionService: { resolveSource, findWebsiteSource: vi.fn().mockResolvedValue({ id: sourceId }) } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        documentAllowance: { documentAllowance: async () => ({ limit: 300, used: 300, sourceDocuments: 250 }) },
+      });
+
+      await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000 });
+
+      expect(resolveSource.mock.calls[0][0].source.config.limit).toBe(1000);
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({ limit: 250 }));
+    });
+
+    it("caps a recrawl of a source at the pages it stores plus what remains, so one after a capped crawl still runs", async () => {
+      // The first crawl stopped at 280 of the plan's 300; the saved request is still 1,000.
+      const { service, createForSource, documentAllowance } = harness({ limit: 300, used: 300, sourceDocuments: 280 });
+
+      await service.enqueueForSource({ accountId, workspaceId, sourceId, url: "https://stillwater.example", limit: 1000, trigger: "scheduled" });
+
+      expect(documentAllowance).toHaveBeenCalledWith({ accountId, workspaceId, sourceId });
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({
+        limit: 280,
+        trigger: "scheduled",
+        checkpoint: expect.objectContaining({ limitedByPlan: true }),
+      }));
+    });
+
+    it("leaves a recrawl that fits untouched", async () => {
+      const { service, createForSource } = harness({ limit: 300, used: 100, sourceDocuments: 80 });
+
+      await service.enqueueForSource({ workspaceId, sourceId, url: "https://stillwater.example", limit: 150 });
+
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({ limit: 150 }));
+      expect(createForSource.mock.calls[0][0]).not.toHaveProperty("checkpoint");
+    });
+
+    it("lets two starts share the room: the second sees what the first stored and is capped to the rest", async () => {
+      let stored = 0;
+      const create = vi.fn().mockImplementation(async (input) => ({ id: "job", workspaceId, sourceId: null, requestedUrl: input.requestedUrl, limit: input.limit, checkpoint: input.checkpoint }));
+      const service = new WebsiteCrawlJobService({
+        repository: { create } as never,
+        dispatcher: { dispatch: vi.fn().mockResolvedValue(undefined) },
+        documentIngestionService: { resolveSource: vi.fn().mockResolvedValue(null) } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        documentAllowance: { documentAllowance: async () => ({ limit: 300, used: stored, sourceDocuments: 0 }) },
+      });
+
+      await service.enqueue({ workspaceId, url: "https://first.example", limit: 200 });
+      stored = 200; // the first crawl has stored its pages by the time the second starts
+      const second = await service.enqueue({ workspaceId, url: "https://second.example", limit: 200 });
+
+      expect(create.mock.calls.map((call) => call[0].limit)).toEqual([200, 100]);
+      expect(second.limitedByPlan).toBe(true);
+    });
+
+    it("registers no source for a new site whose start the plan refuses", async () => {
+      const sources = new InMemoryDocumentSourceRepository();
+      const create = vi.fn();
+      const service = new WebsiteCrawlJobService({
+        repository: { create, createForSource: vi.fn() } as never,
+        dispatcher: { dispatch: vi.fn() },
+        documentIngestionService: {
+          findWebsiteSource: async ({ workspaceId, url }: { workspaceId: string; url: string }) =>
+            sources.findByExternalId({ workspaceId, kind: "website", externalId: url }),
+          resolveSource: async ({ workspaceId, source }: { workspaceId: string; source: { url: string } }) =>
+            sources.upsertByExternalId({ workspaceId, kind: "website", name: source.url, externalId: source.url }),
+        } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        documentAllowance: { documentAllowance: async () => ({ limit: 300, used: 300, sourceDocuments: 0 }) },
+      });
+
+      await expect(service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000 })).rejects.toMatchObject({ code: "usage_limit_exceeded" });
+
+      expect(await sources.listByWorkspaceIdWithDocumentCounts(workspaceId)).toEqual([]);
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("credits an existing source's pages without registering it again, found by URL before anything is written", async () => {
+      const sources = new InMemoryDocumentSourceRepository();
+      const stored = await sources.upsertByExternalId({ workspaceId, kind: "website", name: "Stillwater", externalId: "https://stillwater.example" });
+      const documentAllowance = vi.fn().mockResolvedValue({ limit: 300, used: 300, sourceDocuments: 120 });
+      const createForSource = vi.fn().mockResolvedValue({ job: { id: "job-1", workspaceId, sourceId: stored.id, requestedUrl: "https://stillwater.example" }, created: true });
+      const service = new WebsiteCrawlJobService({
+        repository: { createForSource } as never,
+        dispatcher: { dispatch: vi.fn() },
+        documentIngestionService: {
+          findWebsiteSource: async ({ workspaceId: ws, url }: { workspaceId: string; url: string }) =>
+            sources.findByExternalId({ workspaceId: ws, kind: "website", externalId: url }),
+          resolveSource: async () => stored,
+        } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        documentAllowance: { documentAllowance },
+      });
+
+      await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000 });
+
+      expect(documentAllowance).toHaveBeenCalledWith(expect.objectContaining({ sourceId: stored.id }));
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({ limit: 120 }));
+    });
+
+    it("keeps no uploads reserve: a start with 15 left crawls 15", async () => {
+      const { service, create } = harness({ limit: 300, used: 285, sourceDocuments: 0 });
+
+      await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000 });
+
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ limit: 15 }));
+    });
+
+    it("refuses a start with a usage-limit error that says what is full, and creates no job", async () => {
+      const { service, create } = harness({ limit: 300, used: 300, sourceDocuments: 0 });
+
+      const refusal = await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000 }).catch((error: unknown) => error);
+
+      expect(refusal).toMatchObject({
+        statusCode: 429,
+        code: "usage_limit_exceeded",
+        details: { resource: "stored_documents", limit: 300, used: 300 },
+      });
+      expect((refusal as Error).message).toContain("300 of 300 documents");
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("leaves a crawl that fits untouched and not limited by plan", async () => {
+      const { service, create } = harness({ limit: 300, used: 20, sourceDocuments: 0 });
+
+      const result = await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 50 });
+
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ limit: 50 }));
+      expect(create.mock.calls[0][0]).not.toHaveProperty("checkpoint");
+      expect(result.limitedByPlan).toBe(false);
+    });
+
+    it("applies no cap without an allowance port or when the plan sets no limit", async () => {
+      const without = harness("absent");
+      await without.service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000 });
+      expect(without.create).toHaveBeenCalledWith(expect.objectContaining({ limit: 1000 }));
+
+      const unlimited = harness(null);
+      await unlimited.service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000 });
+      expect(unlimited.create).toHaveBeenCalledWith(expect.objectContaining({ limit: 1000 }));
+    });
+
+    it("keeps seeds and the plan flag in one checkpoint", async () => {
+      const { service, create } = harness({ limit: 300, used: 100, sourceDocuments: 0 });
+
+      await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000, seedUrls: ["https://stillwater.example/pricing"] });
+
+      expect(create.mock.calls[0][0].checkpoint).toMatchObject({
+        queuedUrls: ["https://stillwater.example/pricing"],
+        limitedByPlan: true,
+      });
+    });
+
+    it("emits a counts-only event when the plan caps a crawl", async () => {
+      const telemetry = { emit: vi.fn().mockResolvedValue(null) };
+      const { service } = harness({ limit: 300, used: 20, sourceDocuments: 0 }, { telemetry });
+
+      await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 1000 });
+
+      expect(telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({
+        eventType: "website_crawl.limited_by_plan",
+        correlation: { workspaceId, jobId: "job-1" },
+        metrics: { requestedLimit: 1000, effectiveLimit: 280, documentsRemaining: 280 },
+      }));
+    });
+  });
+
+  it("reports limitedByPlan from a finished job's result", async () => {
+    const record = (result: Record<string, unknown> | null) => ({
+      id: "job-1", requestedUrl: "https://stillwater.example", status: "completed", limit: 270, sourceId: null,
+      result, lastError: null, createdAt: new Date(0), updatedAt: new Date(0), completedAt: new Date(0),
+    });
+    const service = new WebsiteCrawlJobService({
+      repository: { listForWorkspace: vi.fn().mockResolvedValue([record({ accepted: 270, limitedByPlan: true }), record({ accepted: 3 }), record(null)]) } as never,
+      dispatcher: { dispatch: vi.fn() },
+      documentIngestionService: {} as never,
+    });
+
+    const jobs = await service.listForWorkspace("22222222-2222-4222-8222-222222222222");
+
+    expect(jobs.map((job) => job.limitedByPlan)).toEqual([true, false, false]);
   });
 });

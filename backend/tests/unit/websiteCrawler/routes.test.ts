@@ -226,6 +226,34 @@ describe("website crawler routes", () => {
     expect(provider.crawl).not.toHaveBeenCalled();
   });
 
+  it("answers with the job fields only, and never takes seeds from the public body", async () => {
+    const enqueue = vi.fn().mockResolvedValue({
+      jobId: "11111111-1111-4111-8111-111111111111",
+      sourceId: "22222222-2222-4222-8222-222222222222",
+      requestedUrl: "https://example.com",
+      status: "queued",
+      seeded: true,
+      limitedByPlan: true,
+    });
+    const response = await request(createApp({
+      websiteCrawlerProvider: createProvider(),
+      websiteCrawlJobService: { enqueue },
+    }))
+      .post("/api/v1/document/crawl")
+      .set("Cookie", "radioso_session=valid-session")
+      .set("x-workspace-id", "workspace-1")
+      .send({ url: "https://example.com", limit: 1, seedUrls: ["https://example.com/pricing"] })
+      .expect(202);
+
+    expect(response.body).toEqual({
+      jobId: "11111111-1111-4111-8111-111111111111",
+      sourceId: "22222222-2222-4222-8222-222222222222",
+      requestedUrl: "https://example.com",
+      status: "queued",
+    });
+    expect(enqueue.mock.calls[0][0]).not.toHaveProperty("seedUrls");
+  });
+
   it("validates and forwards crawl policy fields", async () => {
     const provider = createProvider();
     const enqueue = vi.fn().mockResolvedValue({

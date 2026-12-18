@@ -56,3 +56,14 @@ export interface WebsiteCrawlerProvider {
   crawl(request: WebsiteCrawlRequest): Promise<WebsiteCrawlResult>;
   crawlStream?(request: WebsiteCrawlRequest, onPage: (page: WebsiteCrawlPage) => Promise<void>): Promise<Omit<WebsiteCrawlResult, "pages">>;
 }
+
+/** A page a site offers, and how many path segments deep it sits. */
+export interface DiscoveredSiteUrl {
+  url: string;
+  depth: number;
+}
+
+/** Lists a site's candidate pages without crawling it. The list is not ranked: the caller picks. */
+export interface SiteUrlDiscoveryPort {
+  discoverSiteUrls(url: string, max: number, options?: { signal?: AbortSignal }): Promise<DiscoveredSiteUrl[]>;
+}

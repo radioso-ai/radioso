@@ -84,6 +84,10 @@ composition calls them and assembles the result.
   held-page services, and wraps the crawler's `WebsiteRecrawlSweep` as the
   built-in `website-recrawl` periodic task (every 15 minutes), which
   `periodicTasks.ts` lists beside the other built-in tasks.
+- `websiteCrawlAllowance.ts`: joins the registered `DocumentCapacityReadPort`
+  (the account's stored documents and plan limit) with the crawled source's own
+  document count into the crawler's `CrawlDocumentAllowancePort`, which caps
+  every crawl `WebsiteCrawlJobService` starts (no plan, no cap).
 - `conversationLockOrder.ts`: the conversation lock protocol every unit of work
   touching a conversation's ownership, held replies or mailbox policy follows,
   and the bounded deadlock retry for the units that can still meet one. Read it

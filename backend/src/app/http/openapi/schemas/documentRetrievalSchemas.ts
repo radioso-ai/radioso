@@ -461,6 +461,10 @@ export const registerDocumentRetrievalSchemas = (registry: OpenAPIRegistry, sche
       failedPageCount: z.number().int().min(0).nullable(),
       skippedPageCount: z.number().int().min(0).nullable(),
       failures: z.array(CrawlPageFailureSchema),
+      limitedByPlan: z.boolean().openapi({
+        description:
+          "True when the job ended at a page limit the workspace's plan set, with pages of the site left unread. The crawl itself completed; the pages it read are stored. False while the job runs.",
+      }),
       lastError: z.string().nullable(),
       createdAt: z.string().datetime(),
       updatedAt: z.string().datetime(),

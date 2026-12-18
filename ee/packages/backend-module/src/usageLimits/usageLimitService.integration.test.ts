@@ -735,6 +735,30 @@ describeIfDatabase("EE usage limit service integration", () => {
     await expect(service.getFastestRecrawlCadence({ workspaceId })).resolves.toBe("daily");
   });
 
+  it("reports the plan's stored-document usage for a caller that knows only the workspace", async () => {
+    const { accountId, workspaceId } = await seedAccountWorkspace();
+    const service = new EnterpriseUsageLimitService(database);
+    const comet = PLAN_CATALOG.plans.find((plan) => plan.id === "comet")!;
+    await service.assignProfile(accountId, comet.id);
+    await seedDocument(workspaceId, { sourceKind: "website" });
+    await seedDocument(workspaceId, { sourceKind: "uploaded_file" });
+
+    await expect(service.getDocumentCapacityUsage({ workspaceId })).resolves.toMatchObject({
+      storedDocuments: { used: 2, limit: comet.documents },
+    });
+    await expect(service.getDocumentCapacityUsage({ accountId, workspaceId })).resolves.toMatchObject({
+      storedDocuments: { used: 2, limit: comet.documents },
+    });
+  });
+
+  it("reports no stored-document limit for a workspace whose account does not exist", async () => {
+    const service = new EnterpriseUsageLimitService(database);
+
+    await expect(service.getDocumentCapacityUsage({ workspaceId: randomUUID() })).resolves.toMatchObject({
+      storedDocuments: { used: 0, limit: null },
+    });
+  });
+
   it("keeps a console edit to a seeded profile when the migrator runs again", async () => {
     const service = new EnterpriseUsageLimitService(database);
     const satellite = PLAN_CATALOG.plans.find((plan) => plan.id === "satellite")!;

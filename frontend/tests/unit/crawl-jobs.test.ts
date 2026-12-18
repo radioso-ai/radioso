@@ -21,6 +21,7 @@ const baseJob = (overrides: Partial<WebsiteCrawlJobSummary>): WebsiteCrawlJobSum
   failedPageCount: null,
   skippedPageCount: null,
   failures: [],
+  limitedByPlan: false,
   lastError: null,
   createdAt: '2026-05-11T10:00:00.000Z',
   updatedAt: '2026-05-11T10:00:00.000Z',

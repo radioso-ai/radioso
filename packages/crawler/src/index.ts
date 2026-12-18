@@ -76,6 +76,8 @@ export {
 } from "./transport/crawler.js";
 export type { PageImage, PageImageRole } from "./transport/htmlImageExtraction.js";
 export { probePages, type PageProbeResult } from "./transport/pageProbe.js";
+export { isUrlInScope } from "./transport/url.js";
+export { discoverSiteUrls, type DiscoveredSiteUrl } from "./transport/discoverSiteUrls.js";
 export {
   fetchPageWithPlaywright,
   fetchPageWithScreenshot,

@@ -156,6 +156,11 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   again once a first read lands. A dead letter skips it as `options_failed`. The
   output budget is a token per requested character, so a script that spends a token
   on every letter or two never cuts the JSON short.
+- `onboarding.offer_job_description` (one key per brief, rerun when asked again
+  while it runs) is asked for after any answer while the brief awaits its job
+  description (`requestJobDescriptionOffer`): the drafts often finish before the
+  voice and the name are chosen, so the last card's answer is what the
+  description waited for. It runs the same offer the drafting jobs run.
 - `onboarding.notes_ingest` (one key per brief) is enqueued inside the signing's
   transaction. It stores the signed notes as one text document, "Notes from you" in
   the operator's language, under the external id `onboarding-notes:<briefId>`, so
@@ -225,10 +230,15 @@ Ray proposes the description as one `onboarding_bundle` proposal
 (`operatorCopilot/onboardingBundleProposalAdapter.ts`), whose token is read through
 `versionToken` on every card load, and signs it by applying that proposal with the
 item keys the operator unticked. A proposal pending in the thread at the same
-version is handed back rather than drafted twice. Recording the procedure, or Ray
+version is handed back rather than drafted twice; the store finds or creates it
+under an advisory lock on the brief, so a turn and an offer make one. A proposal
+stays on the first message that carries it: the propose tool answers
+`already_proposed` for one already in the thread, and the offer posts nothing for
+it. Recording the procedure, or Ray
 asking while the description still waits, marks the wait on
 `observed.jobDescriptionAwaited` (`jobDescriptionOffer.ts`). The assemble and
-identity-options jobs, finishing or giving up, run `createJobDescriptionOffer`,
+identity-options jobs, finishing or giving up, and the offer job an answer asks
+for, run `createJobDescriptionOffer`,
 which composition wires: it claims the mark, drafts the description, and offers it
 through `OnboardingMessages.offerJobDescription` only between cards (the
 interview's `openCard` is null), under the event

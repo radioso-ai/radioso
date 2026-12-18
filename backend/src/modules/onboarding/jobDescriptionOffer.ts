@@ -1,7 +1,9 @@
+import { backgroundJobHandler, type BackgroundJobHandlerRegistration, type BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 import type { BriefRecord, BriefStore, OnboardingMessages } from "./contracts/briefs.js";
 import type { OnboardingBundle } from "./contracts/jobDescription.js";
 import type { InterviewCard } from "./domain/interviewCards.js";
-import type { OnboardingObservability } from "./observability.js";
+import { offerJobDescriptionJob, onboardingJobRequests } from "./jobs.js";
+import { completed, runOnboardingJob, type OnboardingObservability } from "./observability.js";
 
 type Briefs = Pick<BriefStore, "find" | "replaceObserved">;
 type BriefRef = { readonly workspaceId: string; readonly briefId: string };
@@ -101,3 +103,21 @@ export const createJobDescriptionOffer = (deps: JobDescriptionOfferDependencies)
     });
   };
 };
+
+/**
+ * Asks for the offer after an answer while the brief awaits its job description: the answer may be
+ * the last thing the description waited for, and no drafting job ends after it. The job decides:
+ * it offers only a ready description, between cards, once.
+ */
+export const requestJobDescriptionOffer = async (deps: { readonly briefs: Pick<BriefStore, "find">; readonly jobs: Pick<BackgroundJobQueue, "enqueue"> }, ref: BriefRef): Promise<void> => {
+  const brief = await deps.briefs.find(ref);
+  if (!brief?.observed.jobDescriptionAwaited || brief.signedAt !== null) return;
+  await deps.jobs.enqueue(onboardingJobRequests.offerJobDescription(ref));
+};
+
+/** `onboarding.offer_job_description`: the offer, run after an answer rather than after a drafting job. */
+export const createOfferJobDescriptionJobHandler = (deps: OnboardingObservability & { readonly offer: JobDescriptionOffer }): BackgroundJobHandlerRegistration =>
+  backgroundJobHandler(offerJobDescriptionJob, (payload, context) => runOnboardingJob(deps, { kind: offerJobDescriptionJob.kind, ...payload }, context, async () => {
+    await deps.offer(payload);
+    return completed;
+  }));

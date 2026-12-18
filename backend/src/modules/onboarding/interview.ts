@@ -125,7 +125,7 @@ interface OnboardingInterviewDependencies {
   readonly progress: SourceProgress;
   readonly outcomes: SetupOutcomesReader;
   /** The brief's own service: a card answer records the same way the onboarding routes do. */
-  readonly service: Pick<OnboardingService, "addSource" | "recordAnswer">;
+  readonly service: Pick<OnboardingService, "addSource" | "recordAnswer" | "askForJobDescriptionOffer">;
   readonly answers: Pick<DraftAnswerProbe, "readAnswer">;
   readonly websites: Pick<WebsiteSources, "crawlingEnabled">;
   readonly jobDescription: Pick<OnboardingBundle, "draft">;
@@ -214,6 +214,7 @@ export class OnboardingInterview {
       const recorded: BriefAnswer = "skip" in answer ? { slot: answer.slot, skip: true } : { slot: answer.slot, text: answer.text };
       await this.deps.service.recordAnswer({ workspaceId: brief.workspaceId, briefId: brief.id, answer: recorded });
     }
+    await this.deps.service.askForJobDescriptionOffer({ workspaceId: brief.workspaceId, briefId: brief.id });
     const facts = await readBriefFacts(this.deps, brief);
     const recorded = facts.slots.find((row) => row.key === (slot === "first_answer" ? "first_answer_verdict" : slot === "voice_adjustment" ? "voice" : slot));
     if (!recorded) throw new Error("The brief does not hold the answer it just recorded");
@@ -310,6 +311,8 @@ export class OnboardingInterview {
       await this.deps.briefs.releaseCardAnswer({ briefId: brief.id, cardId: input.cardId, answerDigest });
       throw error;
     }
+    // A voice, a name or a verdict is written here rather than through the service, and may be the description's last wait.
+    await this.deps.service.askForJobDescriptionOffer({ workspaceId: brief.workspaceId, briefId: brief.id });
     if (claim === "same") return "recorded";
     void this.deps.telemetry?.emit({
       eventType: "onboarding.card_answered",

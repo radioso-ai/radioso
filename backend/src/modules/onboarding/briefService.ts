@@ -11,7 +11,7 @@ import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcome
 import { answerTextMaxLength, NOTES_MAX_ITEMS, slotSkipReasonOf, slotValueSchemas, type AnswerableSlotKey } from "./contracts/slots.js";
 import { isSourceInFlight } from "./domain/firstAnswerGate.js";
 import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, procedureDigest, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
-import { markJobDescriptionAwaited } from "./jobDescriptionOffer.js";
+import { markJobDescriptionAwaited, requestJobDescriptionOffer } from "./jobDescriptionOffer.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
 import { postFirstAnswerReady, postThreadOpened } from "./threadPosts.js";
 
@@ -123,7 +123,16 @@ export class OnboardingService {
       await this.deps.jobs.enqueue(onboardingJobRequests.assemble({ workspaceId: brief.workspaceId, briefId: brief.id, procedureDigest: procedureDigest(answer.text) }));
     }
     this.emit("onboarding.answer_recorded", brief, { slot: answer.slot, answerKind: skip ? "skip" : "typed" });
+    await this.askForJobDescriptionOffer(input);
     return this.view(await this.requireBrief(input));
+  }
+
+  /**
+   * After an answer, asks the late offer to look again while the brief awaits its job description,
+   * in a deployment that posts into the brief's thread: the answer may be the last thing it waited for.
+   */
+  async askForJobDescriptionOffer(ref: { workspaceId: string; briefId: string }): Promise<void> {
+    if (this.deps.messages) await requestJobDescriptionOffer(this.deps, ref);
   }
 
   /**

@@ -10,6 +10,7 @@ import {
   createFirstReadJobHandler,
   createIdentityOptionsJobHandler,
   createJobDescriptionOffer,
+  createOfferJobDescriptionJobHandler,
   createLanguageDetector,
   createNotesIngestJobHandler,
   createRankPagesJobHandler,
@@ -241,6 +242,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
       createIdentityOptionsJobHandler({ ...observability, briefs, answers, models, offer }),
       createNotesIngestJobHandler({ ...observability, briefs, documents }),
       createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models, offer }),
+      ...(offer ? [createOfferJobDescriptionJobHandler({ ...observability, offer })] : []),
     ],
   };
 };

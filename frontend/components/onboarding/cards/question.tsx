@@ -1,0 +1,58 @@
+'use client'
+
+import { Button } from '@/components/ui/button'
+import { questionCardAnswer } from '@/lib/onboarding/card-answers'
+import { CardReceipt } from './card-receipt'
+import type { OnboardingCardProps } from './registry'
+
+interface QuestionCardData {
+  status: string
+  chips: Array<{ index: number; text: string }>
+}
+
+const readQuestionData = (data: Record<string, unknown>): QuestionCardData | null => {
+  if (typeof data.status !== 'string' || !Array.isArray(data.chips)) return null
+  const chips = data.chips.filter((chip): chip is { index: number; text: string } => (
+    Boolean(chip) && typeof chip === 'object' && typeof (chip as { index?: unknown }).index === 'number' && typeof (chip as { text?: unknown }).text === 'string'
+  ))
+  return { status: data.status, chips }
+}
+
+/**
+ * One interview question: Ray's guesses from the first read as chips, and a skip. Ray's line above
+ * the card asks the question; words the operator types go through the composer instead.
+ */
+export function QuestionCard({ card, receipt, answerable, copy, onAnswer }: OnboardingCardProps) {
+  const data = readQuestionData(card.data)
+  if (!data) return null
+  if (receipt) return <CardReceipt text={receipt.content} copy={copy} />
+  // Answered in words through the composer: the operator's own message is the answer.
+  if (data.status === 'settled' || data.status === 'skipped') return null
+
+  return (
+    <div className="space-y-2">
+      {data.chips.length > 0 ? (
+        <div className="flex flex-col items-start gap-2">
+          {data.chips.map((chip) => (
+            <Button
+              key={chip.index}
+              type="button"
+              variant="outline"
+              className="h-auto min-h-9 max-w-full justify-start whitespace-normal py-2 text-left"
+              disabled={!answerable}
+              onClick={() => onAnswer(questionCardAnswer({ kind: 'chip', index: chip.index, text: chip.text }, copy))}
+            >
+              {chip.text}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+        <span>{copy.typeYourAnswer}</span>
+        <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" disabled={!answerable} onClick={() => onAnswer(questionCardAnswer({ kind: 'skip' }, copy))}>
+          {copy.skip}
+        </Button>
+      </div>
+    </div>
+  )
+}

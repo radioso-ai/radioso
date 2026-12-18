@@ -53,7 +53,7 @@ export type CopilotEvalSetupState = (typeof copilotEvalSetupStates)[number];
  *   - `reading`: a site is being read, its first question is open, and the first answer waits.
  *   - `awaiting_procedure`: the first question is answered and the hand-off procedure is open.
  */
-export const copilotEvalBriefStates = ["opened", "reading", "awaiting_procedure"] as const;
+export const copilotEvalBriefStates = ["opened", "reading", "awaiting_procedure", "choosing_voice", "job_description_ready"] as const;
 export type CopilotEvalBriefState = (typeof copilotEvalBriefStates)[number];
 
 export interface CopilotObservedToolCall {

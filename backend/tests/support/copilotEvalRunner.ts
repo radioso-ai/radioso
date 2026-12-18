@@ -34,6 +34,8 @@ import {
 } from "../../src/modules/operatorCopilot/public.js";
 import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../src/app/composition/onboardingCopilot.js";
 import { OnboardingInterview, OnboardingService, type SetupOutcomesReader } from "../../src/modules/onboarding/public.js";
+import type { SlotKey, SlotOrigin, SlotStatus } from "../../src/modules/onboarding/contracts/slots.js";
+import { questionDigest } from "../../src/modules/onboarding/jobs.js";
 import { createOnboardingCopilotTools } from "../../src/modules/operatorCopilot/tools/onboarding.js";
 import type { CopilotProposalToolDependencies } from "../../src/modules/operatorCopilot/tools/shared.js";
 import { copilotToolRefusalOf } from "../../src/modules/operatorCopilot/toolRefusal.js";
@@ -104,6 +106,24 @@ export const COPILOT_EVAL_SETUP_STATES: Record<CopilotEvalSetupState, CopilotWor
 const COPILOT_EVAL_SITE = "https://inn.example";
 const guesses = (texts: readonly string[]) => ({ items: texts.map((text) => ({ text, confidence: "medium" as const, sourceRef: null })) });
 
+const evalVoice = (label: string, line: string, greeting: string) => ({ label, line, style: `${line} Short sentences, exact about times.`, greeting, sample: null, sourceRef: null });
+
+/** The voices and names the identity job drafts, for a brief in the visitors' language. */
+const identityOptions = (german: boolean) => german
+  ? { voices: [evalVoice("Herzlich", "Freundlich und warm.", "Willkommen im Gasthof! Wie kann ich helfen?"), evalVoice("Knapp", "Kurz und klar.", "Guten Tag. Ihre Frage?"), evalVoice("Förmlich", "Höflich und genau.", "Grüß Gott, womit darf ich dienen?")], names: [{ text: "Mira", reason: "Kurz und freundlich." }, { text: "Ada", reason: "Leicht zu merken." }], noVoiceInSource: false }
+  : { voices: [evalVoice("Warm", "Friendly and warm.", "Welcome to the inn! How can I help?"), evalVoice("Brisk", "Short and clear.", "Hello. What do you need?")], names: [{ text: "Mira", reason: "Short and friendly." }], noVoiceInSource: false };
+
+const evalRoutine = {
+  draft: {
+    name: "change-booking", enabled: true,
+    activation: { triggerDescription: "A guest wants to change a booking", gateRef: null, priority: 0, reentryMode: "once_per_conversation" as const },
+    slots: [], steps: [{ stableStepId: "ask", kind: "chat" as const, toolRef: null, instruction: "Ask for the booking reference.", ordinal: 0, metadata: {} }],
+    transitions: [], terminals: [{ stableStepId: "end", kind: "complete" as const, instruction: null, ordinal: 0 }],
+  },
+  origin: "drafted" as const,
+  validation: { ok: true, diagnostics: [] },
+};
+
 /**
  * The brief a case names, held by the onboarding module itself: the real interview over the
  * in-memory stores, brought to the named state the way a brief gets there (a site given and being
@@ -138,7 +158,7 @@ const openEvalBrief = async (
   const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription });
   const mode = buildOnboardingCopilot({ interview, jobDescription, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
 
-  const german = state === "awaiting_procedure";
+  const german = state === "awaiting_procedure" || state === "choosing_voice";
   const { brief } = await service.startBrief({ workspaceId: scope.workspaceId, operatorUserId: scope.operatorUserId, agentId: null, operatorLanguage: german ? "de" : null });
   owner.briefId = brief.id;
   const target = { workspaceId: scope.workspaceId, briefId: brief.id };
@@ -149,9 +169,25 @@ const openEvalBrief = async (
     await briefs.setAgentLanguage({ briefId: brief.id, tag: german ? "de" : "en" });
     await briefs.writeSlot({ briefId: brief.id, key: "likely_questions", value: guesses(["Is there parking?", "Can I bring my dog?"]), origin: "source", status: "proposed", sourceRef: null });
   }
-  if (state === "awaiting_procedure") {
-    await service.recordAnswer({ ...target, answer: { slot: "first_question", text: "Gibt es Parkplätze?" } });
-    await briefs.writeSlot({ briefId: brief.id, key: "needs_person", value: { items: [{ situation: "Eine Buchung ändern", quote: "", confidence: "medium", sourceRef: null }] }, origin: "source", status: "proposed", sourceRef: null });
+  const write = (key: SlotKey, value: unknown, origin: SlotOrigin, status: SlotStatus) => briefs.writeSlot({ briefId: brief.id, key, value, origin, status, sourceRef: null });
+  const question = german ? "Gibt es Parkplätze?" : "Is there parking?";
+  if (state !== "opened" && state !== "reading") {
+    await service.recordAnswer({ ...target, answer: { slot: "first_question", text: question } });
+    await write("needs_person", { items: [{ situation: german ? "Eine Buchung ändern" : "Changing a booking", quote: "", confidence: "medium", sourceRef: null }] }, "source", "proposed");
+  }
+  if (state === "choosing_voice" || state === "job_description_ready") {
+    // The first answer is judged, so the interview moves on to the voices and names drafted from it.
+    await write("first_answer", { question, testSessionId: randomUUID(), turnId: randomUUID(), attemptId: randomUUID(), readSoFar: { pages: 4, files: 0 }, cited: [] }, "generated", "settled");
+    await write("first_answer_verdict", { verdict: "right", correction: null, questionDigest: questionDigest(question) }, "operator", "settled");
+    await write("voice_options", identityOptions(german), "generated", "proposed");
+  }
+  if (state === "job_description_ready") {
+    await write("procedure", { text: "The front desk takes over booking changes, by email." }, "operator", "settled");
+    await write("purpose", { text: "The assistant answers guests' questions about stays at the inn and takes booking changes for the front desk." }, "generated", "proposed");
+    await write("routine", evalRoutine, "generated", "proposed");
+    await write("never_list", { items: [{ itemKey: "directive-1", directive: { name: "No price promises", condition: { kind: "always" }, action: "Never confirm a price; point to the booking page." }, origin: "generated", kept: true }] }, "generated", "proposed");
+    await write("voice", { index: 0, ...identityOptions(false).voices[0], adjustment: null, greetingKept: true }, "operator_choice", "settled");
+    await write("name", { text: "Mira" }, "operator_choice", "settled");
   }
   const conversationId = brief.copilotConversationId;
   if (!conversationId) throw new Error("The eval brief opened no thread");

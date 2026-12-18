@@ -33,7 +33,7 @@ const nameReadsOn = (services: StarterPackNameServices, workspaceId: string, age
     (await services.routineDefinitionService.findCreateConflict(workspaceId, agentId, name)) !== null,
 });
 
-type StarterPackAuthoringServices = {
+export type StarterPackAuthoringServices = {
   authoredDirectiveService: Pick<AuthoredDirectiveService, "list" | "create" | "coherenceContextToken">;
   routineDefinitionService: Pick<RoutineDefinitionService, "findCreateConflict" | "createDraft">;
 };

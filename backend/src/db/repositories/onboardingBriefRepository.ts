@@ -14,6 +14,7 @@ import {
   type FirstAnswerEndReason,
   type RankedPagesEntry,
 } from "../../modules/onboarding/contracts/briefs.js";
+import type { BriefSigning } from "../../modules/onboarding/contracts/jobDescription.js";
 import {
   InvalidSlotValueError,
   RANKED_SOURCES_MAX,
@@ -97,7 +98,7 @@ const toSlot = (row: Selectable<OnboardingBriefSlots>): BriefSlotRecord => {
 };
 
 /** The brief, its sources and its slots over `onboarding_briefs` and the tables under it. */
-export class OnboardingBriefRepository implements BriefStore {
+export class OnboardingBriefRepository implements BriefStore, BriefSigning {
   constructor(private readonly db: Db) {}
 
   async resolveAgentId({ workspaceId, agentId }: { workspaceId: string; agentId: string | null }): Promise<string | null> {
@@ -221,6 +222,37 @@ export class OnboardingBriefRepository implements BriefStore {
       await this.bumpVersion(trx, input.briefId);
       return true;
     });
+  }
+
+  /**
+   * Runs on the signing's transaction, so it opens none of its own. A slot it rewrites keeps its
+   * source: signing settles a choice or declines an item, it never changes where a value came from.
+   */
+  async sign(input: Parameters<BriefSigning["sign"]>[0]): Promise<boolean> {
+    const signed = await this.db
+      .updateTable("onboarding_briefs")
+      .set((eb) => ({
+        signed_at: currentTimestamp(),
+        signed_by_user_id: input.signedByUserId,
+        signed_version: input.expectedVersion,
+        signed_proposal_id: input.proposalId,
+        version: eb("version", "+", 1),
+        updated_at: currentTimestamp(),
+      }))
+      .where("id", "=", input.briefId)
+      .where("version", "=", input.expectedVersion)
+      .where("signed_at", "is", null)
+      .executeTakeFirst();
+    if (Number(signed.numUpdatedRows) === 0) return false;
+    for (const write of input.slotWrites) {
+      const values = { value: toJsonb(slotValueToStore(write)), origin: write.origin, status: write.status, updated_at: currentTimestamp() };
+      await this.db
+        .insertInto("onboarding_brief_slots")
+        .values({ brief_id: input.briefId, slot_key: write.key, source_ref: null, ...values })
+        .onConflict((conflict) => conflict.columns(["brief_id", "slot_key"]).doUpdateSet(values))
+        .execute();
+    }
+    return true;
   }
 
   async recordRankedPages({ briefId, entry }: { briefId: string; entry: RankedPagesEntry }): Promise<void> {

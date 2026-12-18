@@ -1,5 +1,6 @@
 import { buildContactDeliveryResolver } from "../../composition/contactDelivery.js";
 import { buildOnboardingComposition, type OnboardingCompositionInput } from "../../composition/onboarding.js";
+import { buildJobDescriptionService, type JobDescriptionCompositionInput } from "../../composition/onboardingBundleApply.js";
 import { buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
 import type { CrawlerPort } from "../../../modules/agentWizard/public.js";
 import { assertPublicWebsiteUrl, createRadiosoSiteUrlDiscovery } from "../../../modules/websiteCrawler/public.js";
@@ -11,26 +12,39 @@ import { LlmResponseLanguageDetector } from "../../../shared/services/responseLa
 import type { buildInfrastructure, buildRepositories } from "./infra.js";
 
 /**
- * The onboarding brief's service and the four jobs that read its material: the site's key pages
+ * The onboarding brief's service and the jobs that read its material: the site's key pages
  * through the wizard's reader, the crawl through the crawl service, the draft's answer through
- * Test Chat, and the model calls on the rewrite tier.
+ * Test Chat, and the model calls on the rewrite tier. Beside them, the job description the
+ * operator signs, applied through the starter pack and the agent's own writers.
  */
 export const buildOnboardingServices = (input: {
   infrastructure: ReturnType<typeof buildInfrastructure>;
   repositories: ReturnType<typeof buildRepositories>;
   documents: { documentIngestionService: OnboardingCompositionInput["documents"]; websiteCrawlJobService: OnboardingCompositionInput["crawls"] };
-  queue: OnboardingCompositionInput["queue"];
+  queue: OnboardingCompositionInput["queue"] & JobDescriptionCompositionInput["queue"];
   crawlerProvider: CrawlerPort;
   crawlerLimits: OnboardingCompositionInput["crawlerLimits"];
   crawlingEnabled: boolean;
   executions: OnboardingCompositionInput["executions"];
-  starterPackDraftService: OnboardingCompositionInput["starterPackDraftService"];
+  starterPack: { starterPackDraftService: OnboardingCompositionInput["starterPackDraftService"]; starterPackApplyService: JobDescriptionCompositionInput["starterPack"] };
+  routineAuthoring: { authoringServicesOn: JobDescriptionCompositionInput["authoringServicesOn"] };
+  agentService: JobDescriptionCompositionInput["agentWrites"];
   resolver: LlmCapabilityResolver;
   llmRegistry: Pick<LlmProviderRegistry, "createRewriteInferencePipeline">;
   logger: AppLogger;
 }) => {
   const { infrastructure, repositories } = input;
-  return buildOnboardingComposition({
+  const jobDescription = buildJobDescriptionService({
+    db: infrastructure.database.kysely,
+    queue: input.queue,
+    agentRepositoryOn: repositories.agentRepositoryOn,
+    authoringServicesOn: input.routineAuthoring.authoringServicesOn,
+    starterPack: input.starterPack.starterPackApplyService,
+    agentWrites: input.agentService,
+    telemetry: infrastructure.telemetryService,
+    logger: input.logger,
+  });
+  const composition = buildOnboardingComposition({
     db: infrastructure.database.kysely,
     queue: input.queue,
     workspaces: repositories.workspaceRepository,
@@ -41,7 +55,7 @@ export const buildOnboardingServices = (input: {
     crawlerLimits: input.crawlerLimits,
     crawlingEnabled: input.crawlingEnabled,
     executions: input.executions,
-    starterPackDraftService: input.starterPackDraftService,
+    starterPackDraftService: input.starterPack.starterPackDraftService,
     inference: createRewriteTierStructuredInferenceFactory({ resolver: input.resolver }, infrastructure.usageEventRecorder),
     languageDetector: new LlmResponseLanguageDetector(input.llmRegistry.createRewriteInferencePipeline(infrastructure.usageEventRecorder)),
     setupOutcomes: buildSetupOutcomesReader({
@@ -53,4 +67,5 @@ export const buildOnboardingServices = (input: {
     telemetry: infrastructure.telemetryService,
     logger: input.logger,
   });
+  return { ...composition, jobDescription };
 };

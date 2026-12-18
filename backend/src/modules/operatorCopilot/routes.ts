@@ -233,7 +233,9 @@ export const createCopilotRoutes = (dependencies: CopilotRouteDependencies): Rou
         hasAllCopilotToolPermissions([permission], resolvedPermissions)));
       await sendCopilotSse(res, dependencies.operatorCopilotService.runTurn({ workspaceId, accountId, operatorUserId: userId, surface: DASHBOARD_SURFACE, conversationId: req.body.conversationId, message: req.body.message, pageContext: req.body.pageContext, permissions, ...(req.body.cardAnswer ? { cardAnswer: req.body.cardAnswer } : {}) }));
     } catch (error) {
-      if (error instanceof CopilotConflictError) { res.status(409).json({ code: "conflict" }); return; }
+      // A turn's only conflict is a conversation already running one; the card and brief refusals
+      // carry their own codes, so this one names itself for the client to tell them apart.
+      if (error instanceof CopilotConflictError) { res.status(409).json({ error: { code: "turn_in_progress", message: "Ray is still answering in this conversation." } }); return; }
       if (error instanceof CopilotNotFoundError) { next(notFound("Copilot conversation not found")); return; }
       next(error);
     }

@@ -666,6 +666,81 @@ describe("website crawl job service", () => {
     });
   });
 
+  describe("starting a crawl on a source's saved settings", () => {
+    const workspaceId = "22222222-2222-4222-8222-222222222222";
+    const sourceId = "33333333-3333-4333-8333-333333333333";
+    const saved = {
+      url: "https://stillwater.example",
+      limit: 40,
+      policy: { includeUrlPatterns: ["/rooms/"], excludeUrlPatterns: ["/blog/"], preserveContentLinks: false },
+      recrawlCadence: "weekly",
+    };
+
+    const harness = (options: { existing?: Record<string, unknown> | null; allowance?: { limit: number | null; used: number; sourceDocuments: number } } = {}) => {
+      const resolveSource = vi.fn().mockResolvedValue({ id: sourceId });
+      const findWebsiteSource = vi.fn().mockResolvedValue(options.existing ? { id: sourceId, config: options.existing } : null);
+      const job = (input: { requestedUrl: string; limit: number; policy: unknown; checkpoint?: unknown }, id: string | null) =>
+        ({ id: "job-1", workspaceId, sourceId: id, requestedUrl: input.requestedUrl, limit: input.limit, policy: input.policy, checkpoint: input.checkpoint });
+      const create = vi.fn().mockImplementation(async (input) => job(input, null));
+      const createForSource = vi.fn().mockImplementation(async (input) => ({ job: job(input, sourceId), created: true }));
+      const service = new WebsiteCrawlJobService({
+        repository: { create, createForSource } as never,
+        dispatcher: { dispatch: vi.fn().mockResolvedValue(undefined) },
+        documentIngestionService: { findWebsiteSource, resolveSource } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        documentAllowance: { documentAllowance: async () => options.allowance ?? { limit: 300, used: 0, sourceDocuments: 0 } },
+      });
+      return { service, resolveSource, createForSource };
+    };
+
+    it("runs an existing source's crawl on its saved patterns and limit, takes the seeds for this run, and writes nothing to the source", async () => {
+      const { service, resolveSource, createForSource } = harness({ existing: saved });
+
+      const result = await service.enqueueOnSavedSettings({
+        workspaceId, url: "https://stillwater.example/", limit: 1000, seedUrls: ["https://stillwater.example/rooms/lake"], reserveDocuments: 10,
+      });
+
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({
+        sourceId,
+        limit: 40,
+        policy: saved.policy,
+        checkpoint: expect.objectContaining({ queuedUrls: ["https://stillwater.example/rooms/lake"] }),
+      }));
+      expect(resolveSource).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ sourceId, seeded: true, limitedByPlan: false });
+    });
+
+    it("holds the run's reserve back from the saved limit without saving the capped limit", async () => {
+      const { service, resolveSource, createForSource } = harness({ existing: saved, allowance: { limit: 300, used: 270, sourceDocuments: 0 } });
+
+      const result = await service.enqueueOnSavedSettings({ workspaceId, url: "https://stillwater.example", limit: 1000, reserveDocuments: 10 });
+
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({ limit: 20, policy: saved.policy }));
+      expect(resolveSource).not.toHaveBeenCalled();
+      expect(result.limitedByPlan).toBe(true);
+    });
+
+    it("falls back to the given limit when the saved one is unusable, still on the saved patterns", async () => {
+      const { service, createForSource } = harness({ existing: { ...saved, limit: "forty" }, allowance: { limit: 1000, used: 0, sourceDocuments: 0 } });
+
+      await service.enqueueOnSavedSettings({ workspaceId, url: "https://stillwater.example", limit: 500 });
+
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({ limit: 500, policy: saved.policy }));
+    });
+
+    it("gives a site with no source yet one with the given limit and the default policy", async () => {
+      const { service, resolveSource } = harness();
+
+      await service.enqueueOnSavedSettings({ workspaceId, url: "https://stillwater.example", limit: 500 });
+
+      expect(resolveSource.mock.calls[0][0].source.config).toEqual({
+        url: "https://stillwater.example",
+        limit: 500,
+        policy: { includeUrlPatterns: [], excludeUrlPatterns: [], preserveContentLinks: true },
+      });
+    });
+  });
+
   describe("capping a crawl at the plan's documents", () => {
     const workspaceId = "22222222-2222-4222-8222-222222222222";
     const accountId = "44444444-4444-4444-8444-444444444444";

@@ -34,7 +34,7 @@ interface OnboardingDocumentIngestion {
   ingest(input: { workspaceId: string; accountId: string | null; title: string; content: string }): Promise<{ documentId: string }>;
 }
 
-type OnboardingCrawls = Pick<WebsiteCrawlJobService, "enqueue" | "registerSource">;
+type OnboardingCrawls = Pick<WebsiteCrawlJobService, "enqueueOnSavedSettings" | "registerSource">;
 
 /** The usage surface every onboarding model call is recorded under. */
 const ONBOARDING_SURFACE = "onboarding";
@@ -68,7 +68,8 @@ const websiteSources = (input: {
       return { documentSourceId: source.sourceId, url: source.requestedUrl };
     },
     startCrawl: async ({ workspaceId, url, limit, seedUrls, reserveDocuments }) => {
-      const started = await input.crawls.enqueue({ accountId: await input.accountOf(workspaceId), workspaceId, url, limit, seedUrls, reserveDocuments });
+      // On the source's saved limit and patterns, so a site the workspace already crawls keeps them.
+      const started = await input.crawls.enqueueOnSavedSettings({ accountId: await input.accountOf(workspaceId), workspaceId, url, limit, seedUrls, reserveDocuments });
       return { jobId: started.jobId, documentSourceId: started.sourceId, seeded: started.seeded, limitedByPlan: started.limitedByPlan };
     },
   };

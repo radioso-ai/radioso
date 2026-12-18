@@ -124,6 +124,42 @@ const toJobSummary = (record: WebsiteCrawlJobRecord): WebsiteCrawlJobSummary => 
   completedAt: record.completedAt ? record.completedAt.toISOString() : null,
 });
 
+interface CrawlStartInput {
+  accountId?: string | null;
+  workspaceId: string;
+  url: string;
+  limit: number;
+  policy?: Partial<WebsiteCrawlPolicy>;
+  /**
+   * Pages the crawl reads first, in order, before the base URL and the sitemap. Only a crawl this
+   * call starts takes them: a source already crawling is never reordered, and the result says so.
+   */
+  seedUrls?: readonly string[];
+  /**
+   * Documents of the plan this start leaves free for other uploads: the job's limit stops this
+   * many short of what the plan has left. The source keeps its limit, so later crawls hold none back.
+   */
+  reserveDocuments?: number;
+}
+
+interface CrawlStartResult {
+  jobId: string;
+  sourceId: string | null;
+  requestedUrl: string;
+  status: "queued";
+  /** The crawl was started with at least one seed. False when no seed was valid or the source was already crawling. */
+  seeded: boolean;
+  /** The plan's remaining documents set the crawl's page limit below what was asked. */
+  limitedByPlan: boolean;
+}
+
+/** The limit and policy a website source saved, with `fallbackLimit` for a saved limit that is not a positive integer. */
+const savedCrawlSettings = (config: unknown, fallbackLimit: number): { limit: number; policy: WebsiteCrawlPolicy } => {
+  const record = config && typeof config === "object" && !Array.isArray(config) ? config as Record<string, unknown> : {};
+  const limit = typeof record.limit === "number" && Number.isInteger(record.limit) && record.limit > 0 ? record.limit : fallbackLimit;
+  return { limit, policy: normalizeWebsiteCrawlPolicy(record.policy) };
+};
+
 export class WebsiteCrawlJobService {
   private readonly publisher: WorkspaceInvalidationPublisher;
 
@@ -143,38 +179,26 @@ export class WebsiteCrawlJobService {
     this.publisher = dependencies.publisher ?? createNoopWorkspaceInvalidationPublisher();
   }
 
-  async enqueue(input: {
-    accountId?: string | null;
-    workspaceId: string;
-    url: string;
-    limit: number;
-    policy?: Partial<WebsiteCrawlPolicy>;
-    /**
-     * Pages the crawl reads first, in order, before the base URL and the sitemap. Only a crawl this
-     * call starts takes them: a source already crawling is never reordered, and the result says so.
-     */
-    seedUrls?: readonly string[];
-    /**
-     * Documents of the plan this start leaves free for other uploads: the job's limit stops this
-     * many short of what the plan has left. The source keeps `limit`, so later crawls hold none back.
-     */
-    reserveDocuments?: number;
-  }): Promise<{
-    jobId: string;
-    sourceId: string | null;
-    requestedUrl: string;
-    status: "queued";
-    /** The crawl was started with at least one seed. False when no seed was valid or the source was already crawling. */
-    seeded: boolean;
-    /** The plan's remaining documents set the crawl's page limit below what was asked. */
-    limitedByPlan: boolean;
-  }> {
+  /**
+   * Starts a crawl of a URL with the limit and policy the caller asks for, and saves them on the
+   * site's source, registering it when the site has none.
+   */
+  async enqueue(input: CrawlStartInput): Promise<CrawlStartResult> {
+    return this.start(input, "requested");
+  }
+
+  /**
+   * Starts a crawl of a site on the limit and policy its source saved, and writes nothing to the
+   * source: `seedUrls` and `reserveDocuments` shape this run only. A site with no source yet gets
+   * one with `limit` and the default policy, as {@link registerSource} would register it.
+   */
+  async enqueueOnSavedSettings(input: Omit<CrawlStartInput, "policy">): Promise<CrawlStartResult> {
+    return this.start(input, "saved");
+  }
+
+  private async start(input: CrawlStartInput, settings: "requested" | "saved"): Promise<CrawlStartResult> {
     const requestedUrl = normalizeBaseUrl(input.url);
     await (this.dependencies.assertCrawlUrlAllowed ?? assertPublicWebsiteUrl)(requestedUrl);
-    const policy = normalizeWebsiteCrawlPolicy({
-      ...DEFAULT_WEBSITE_CRAWL_POLICY,
-      ...(input.policy ?? {}),
-    });
     const seeds = await normalizeSeedUrls(
       input.seedUrls ?? [],
       requestedUrl,
@@ -185,12 +209,18 @@ export class WebsiteCrawlJobService {
       workspaceId: input.workspaceId,
       url: requestedUrl,
     }) ?? null;
-    const cap = await this.capToPlan({ ...input, sourceId: existing?.id ?? null, reserve: input.reserveDocuments ?? 0 });
+    const saved = settings === "saved" && existing ? savedCrawlSettings(existing.config, input.limit) : null;
+    const limit = saved?.limit ?? input.limit;
+    const policy = saved?.policy ?? normalizeWebsiteCrawlPolicy({
+      ...DEFAULT_WEBSITE_CRAWL_POLICY,
+      ...(input.policy ?? {}),
+    });
+    const cap = await this.capToPlan({ ...input, limit, sourceId: existing?.id ?? null, reserve: input.reserveDocuments ?? 0 });
     const limitedByPlan = cap.kind === "capped";
     const checkpoint = seeds.urls.length > 0 || limitedByPlan
       ? { ...emptyWebsiteCrawlCheckpoint(), queuedUrls: seeds.urls, limitedByPlan }
       : null;
-    const source = await this.dependencies.documentIngestionService.resolveSource?.({
+    const source = saved ? existing : await this.dependencies.documentIngestionService.resolveSource?.({
       workspaceId: input.workspaceId,
       source: {
         kind: "website",
@@ -199,7 +229,7 @@ export class WebsiteCrawlJobService {
           url: requestedUrl,
           // The operator's own request. The plan caps each job, never the saved setting, so a
           // later recrawl is capped by what the plan holds then.
-          limit: input.limit,
+          limit,
           policy,
         },
         metadata: {
@@ -235,7 +265,7 @@ export class WebsiteCrawlJobService {
         workspaceId: input.workspaceId,
         jobId: started.job.id,
         seeds,
-        cap: cap.kind === "capped" ? { requested: input.limit, effective: cap.limit, remaining: cap.remaining } : null,
+        cap: cap.kind === "capped" ? { requested: limit, effective: cap.limit, remaining: cap.remaining } : null,
       });
     }
     return {

@@ -31,10 +31,14 @@ Drafting and applying are separate operations with separate ports.
   `FallbackRoutineTextWriter`, in the pack's language; `fallbackRoutineTextSchema`
   has no structural field. `routineOrigin` on the response is `drafted`,
   `repaired` or `fallback`. A caller with its own procedure passes `brief`
-  (`procedure`, `facts`, `outputLanguage`, `routineOptional`) to `draft`; the HTTP
-  body carries none of it. With `routineOptional`, a draft whose fallback text
-  cannot be written returns its directives and a null `routineOrigin` instead of
-  failing. The origin and the diagnostic codes are logged and emitted as
+  (`procedure`, `facts`, `outputLanguage`, `routineOptional`, `requiresHandOff`)
+  to `draft`; the HTTP body carries none of it. With `routineOptional`, a draft
+  whose fallback text cannot be written returns its directives and a null
+  `routineOrigin` instead of failing. With `requiresHandOff`, the drafter's prompt
+  asks for a routine that ends at a hand-off, and a draft whose reachable endings
+  include none (`missing_required_hand_off`, a drafting check) is repaired, then
+  replaced by the message-taking routine, which hands off. Onboarding sets it,
+  because its procedure answers what should happen when a visitor needs a person. The origin and the diagnostic codes are logged and emitted as
   `agent_starter_pack.draft.routine_origin`, never any text.
 - **Apply** (`applyService.ts`) writes exactly the selected items through the
   owning services, `AuthoredDirectiveService.create` and

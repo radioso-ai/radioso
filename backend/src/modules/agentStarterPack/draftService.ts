@@ -43,7 +43,7 @@ export interface StarterPackDraftServiceOptions {
       workspaceId: string,
       agentId: string,
       input: { prose: string },
-      options: { outputLanguage?: string; name: string; signal?: AbortSignal },
+      options: { outputLanguage?: string; name: string; requiresHandOff?: boolean; signal?: AbortSignal },
     ): Promise<{
       draft: RoutineDefinitionDraftInput;
       validation: RoutineValidationResult;
@@ -146,6 +146,7 @@ export class StarterPackDraftService {
         {
           ...(outputLanguage ? { outputLanguage } : {}),
           name: pack.routine.name,
+          ...(brief?.requiresHandOff ? { requiresHandOff: true } : {}),
           ...(signal ? { signal } : {}),
         },
       );

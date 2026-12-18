@@ -68,7 +68,10 @@ are resolved without a model call, so the flow is predictable:
   (`slot_filled_guard_slot_not_collected`, reported only with `draftingChecks`).
   A draft holding one goes to the drafter's repair, and the starter pack replaces
   it with its fallback routine. Stored routines aren't judged on it: the opening
-  message or an invocation's input can fill such a slot.
+  message or an invocation's input can fill such a slot. A drafter caller can
+  also require a hand-off (`requiresHandOff`): a draft whose reachable endings
+  include no `handoff` terminal is reported as `missing_required_hand_off`, and
+  goes the same way.
 - `outcome` — take it based on the result of the preceding action.
 - `counter` — allow a bounded retry while a step is still under its attempt
   limit. Once the counter is exhausted, the default edge is forced. This is how

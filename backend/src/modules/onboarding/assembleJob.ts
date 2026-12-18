@@ -132,6 +132,8 @@ const assemble = async (
       procedure: procedure.text,
       facts,
       language: brief.agentLanguage,
+      // The procedure answers what should happen when a visitor needs a person, so its routine hands off.
+      requiresHandOff: true,
       signal,
     }),
   ]);

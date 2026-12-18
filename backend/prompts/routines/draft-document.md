@@ -28,6 +28,8 @@ Output language:
 {{output_language_instruction}}
 User-facing fields are activation.triggerDescription, slot descriptions, step and terminal instructions, and metadata.outlineLabel.
 
+{{hand_off_requirement}}
+
 Return one JSON object with this shape:
 
 {

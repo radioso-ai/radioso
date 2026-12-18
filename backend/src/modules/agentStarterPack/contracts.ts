@@ -122,12 +122,15 @@ export type StarterPackFacts = z.infer<typeof starterPackFactsSchema>;
  * `outputLanguage` is a language label such as "German" and replaces detection.
  * `routineOptional` lets the draft come back with directives only when not even the fallback
  * routine could be written, instead of failing.
+ * `requiresHandOff` holds the routine to ending by handing off to a person: a draft that doesn't is
+ * repaired, then replaced by the fallback routine, which hands off.
  */
 export interface StarterPackBriefInput {
   procedure?: string;
   facts?: StarterPackFacts;
   outputLanguage?: string;
   routineOptional?: boolean;
+  requiresHandOff?: boolean;
 }
 
 export interface StarterPackDraft extends StarterPackDraftModelOutput {

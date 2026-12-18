@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { ConversationModelGateway, ProcessTurnInput, RoutineState } from "@radioso/conversation-contract";
+import { DefaultConversationEngine, DefaultRoutineRunner } from "@radioso/conversation-engine";
+import { RoutineNextStepSelector } from "@radioso/conversation-defaults";
 import { StarterPackDraftService, type StarterPackDraftServiceOptions } from "../../../src/modules/agentStarterPack/public.js";
 import type { FallbackRoutineText } from "../../../src/modules/agentStarterPack/fallbackRoutine.js";
+import type { PreparedSession } from "../../../src/modules/chat/services/chatSessionPreparer.js";
+import { routineEndingEffectsForTurn } from "../../../src/modules/chat/services/routineEndingEffects.js";
+import { HANDOFF_NOTIFY_ACTION_TYPE } from "../../../src/modules/chat/services/routines/contactRoutine.js";
 import { collectedSlotsByStep } from "@radioso/routine-definition";
 
-import { RoutineDraftAssistService, validateRoutineDefinition } from "../../../src/modules/routines/public.js";
+import { compileRoutineDefinition, RoutineDraftAssistService, routineDefinitionDraftInputSchema, validateRoutineDefinition } from "../../../src/modules/routines/public.js";
 
 const workspaceId = "11111111-1111-4111-8111-111111111111";
 const agentId = "22222222-2222-4222-8222-222222222222";
@@ -231,5 +237,113 @@ describe("an onboarding booking procedure, through the real drafter", () => {
     expect(write).toHaveBeenCalledTimes(1);
     const routine = result.items.find((item) => item.kind === "routine");
     expect(routine).toMatchObject({ routine: { name: text.name }, validation: { ok: true, diagnostics: [] } });
+  });
+});
+
+describe("an onboarding procedure, whose routine must hand off", () => {
+  const procedure = "To book a room, the guest should email the front desk at desk@stillwater.example. Collect arrival date, nights, guests and their email, then hand it to the front desk at that address.";
+  const none = { outcomeStatus: null, counterLimit: null };
+  const slot = (key: string, type: string, ordinal: number) => ({ stableSlotId: key, key, type, required: true, description: key, ordinal });
+  const collect = { stableStepId: "collect_booking_details", kind: "chat", instruction: "Collect {{slot.arrival_date}}, {{slot.nights}}, {{slot.guests}} and {{slot.email}} from the guest.", toolRef: null, actionType: null, ordinal: 0, metadata: {} };
+  const bookingDraft = (rest: { steps: unknown[]; transitions: unknown[]; terminals: unknown[] }) => JSON.stringify({ draft: {
+    name: "change-booking",
+    activation: { triggerDescription: "A guest wants to book a room.", gateRef: null, priority: 0 },
+    slots: [slot("arrival_date", "date", 0), slot("nights", "number", 1), slot("guests", "number", 2), slot("email", "email", 3)],
+    ...rest,
+  } });
+  // What every valid draft of a live probe looked like: it collects the fields, says they are
+  // passed on, and completes, so nobody is told.
+  const completes = bookingDraft({
+    steps: [collect, { stableStepId: "send_to_front_desk", kind: "chat", instruction: "Pass the collected booking details to the front desk at desk@stillwater.example.", toolRef: null, actionType: null, ordinal: 1, metadata: {} }],
+    transitions: [
+      { fromStep: "collect_booking_details", toRef: "send_to_front_desk", guardKind: "default", guardText: null, ...none, ordinal: 0 },
+      { fromStep: "send_to_front_desk", toRef: "complete", guardKind: "default", guardText: null, ...none, ordinal: 1 },
+    ],
+    terminals: [{ stableStepId: "complete", kind: "complete", instruction: null, operatorNotice: null, ordinal: 0 }],
+  });
+  const handsOff = bookingDraft({
+    steps: [collect],
+    transitions: [{ fromStep: "collect_booking_details", toRef: "front_desk", guardKind: "default", guardText: null, ...none, ordinal: 0 }],
+    terminals: [{ stableStepId: "front_desk", kind: "handoff", instruction: "Say the front desk checks availability and confirms by email.", operatorNotice: { subject: "Booking request", intro: null }, ordinal: 0 }],
+  });
+  const brief = { procedure, routineOptional: true, requiresHandOff: true };
+  const promptOf = (routineModel: { complete: { mock: { calls: unknown[] } } }, call: number): string =>
+    (routineModel.complete.mock.calls as Array<[{ prompt: string }]>)[call]?.[0].prompt ?? "";
+
+  it("asks the drafter for a routine that ends in a hand-off, and keeps one that does", async () => {
+    const { service, routineModel } = world([handsOff]);
+
+    const result = await service.draft(workspaceId, agentId, "Take room bookings.", { brief });
+
+    expect(result.routineOrigin).toBe("drafted");
+    expect(promptOf(routineModel, 0)).toContain('ends at a "handoff" terminal');
+  });
+
+  it("sends a draft that completes to the repair, and keeps the repair that hands off", async () => {
+    const { service, routineModel } = world([completes, handsOff]);
+
+    const result = await service.draft(workspaceId, agentId, "Take room bookings.", { brief });
+
+    expect(result.routineOrigin).toBe("repaired");
+    expect(promptOf(routineModel, 1)).toContain('missing required hand-off: routine "change-booking" must end by handing off to a person');
+  });
+
+  it("falls back to taking a message, which hands off, when the repair still completes", async () => {
+    const { service, write } = world([completes, completes]);
+
+    const result = await service.draft(workspaceId, agentId, "Take room bookings.", { brief });
+
+    expect(result.routineOrigin).toBe("fallback");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(result.items.find((item) => item.kind === "routine")).toMatchObject({ routine: { terminals: [{ kind: "handoff" }] } });
+  });
+
+  it("leaves a draft that completes as drafted when nothing requires a hand-off", async () => {
+    const { service, routineModel } = world([completes]);
+
+    const result = await service.draft(workspaceId, agentId, "Take room bookings.", { brief: { procedure, routineOptional: true } });
+
+    expect(result.routineOrigin).toBe("drafted");
+    expect(routineModel.complete).toHaveBeenCalledTimes(1);
+    expect(promptOf(routineModel, 0)).not.toContain('ends at a "handoff" terminal');
+  });
+
+  it("runs the assembled routine to its hand-off and queues handoff.notify", async () => {
+    const { service } = world([completes, handsOff]);
+    const assembled = (await service.draft(workspaceId, agentId, "Take room bookings.", { brief })).items.find((item) => item.kind === "routine");
+    if (assembled?.kind !== "routine") throw new Error("no routine was assembled");
+    const now = new Date("2026-12-18T00:00:00.000Z");
+    const compiled = compileRoutineDefinition({ ...routineDefinitionDraftInputSchema.parse(assembled.routine), id: "routine-1", agentId, lineageId: "lineage-1", version: 1, createdAt: now, updatedAt: now });
+    const fields = { arrival_date: "2027-06-09", nights: 2, guests: 2, email: "dora@guests.example" };
+    // The selector's reading of the visitor's message: the fields it holds.
+    const selectorModel: ConversationModelGateway = {
+      complete: vi.fn(async () => ({ text: JSON.stringify({ claimsAuthority: false, condition: null, offTopic: false, variables: fields }) })),
+    };
+    const active: RoutineState = { sessionId: "s1", routineId: compiled.id, path: ["collect_booking_details"], variables: {}, status: "active" };
+    const input: ProcessTurnInput = {
+      agent: { id: agentId, name: "Front desk" },
+      sessionId: "s1",
+      inputEvent: { id: "message-1", kind: "message", content: "Arriving 9 June 2027, 2 nights, 2 guests, dora@guests.example" },
+      skills: [],
+      directives: [],
+      stores: { loadHistory: vi.fn(async () => []), appendEvent: vi.fn(async () => {}) },
+      modelGateway: { complete: vi.fn() },
+      dispatcher: { dispatch: vi.fn() },
+      directiveMatcher: { match: vi.fn(async () => []) },
+      selector: { select: vi.fn(async () => ({ selected: [], reason: "none" })) },
+      composer: { compose: vi.fn(async () => ({ answer: "", metadata: {} })) },
+      routineStore: { loadActive: vi.fn(async () => active), save: vi.fn(async () => {}), clear: vi.fn(async () => {}) },
+      routineRunner: new DefaultRoutineRunner([compiled], new RoutineNextStepSelector(selectorModel), {
+        render: vi.fn(async ({ step }) => ({ answer: `[${step.id}]`, metadata: {} })),
+      }),
+    };
+    const session = { conversation: { id: "conv-1" }, agent: { id: agentId }, userMessage: { id: "message-1" } } as unknown as PreparedSession;
+
+    const turn = await new DefaultConversationEngine().processTurn(input);
+    const effects = routineEndingEffectsForTurn({ session, workspaceId, turn });
+
+    expect(turn.handoff).toMatchObject({ routineId: compiled.id, stepId: "front_desk", collected: fields });
+    expect(effects.actions?.map((action) => action.type)).toEqual([HANDOFF_NOTIFY_ACTION_TYPE]);
+    expect(effects.actions?.[0]?.payload).toMatchObject({ notice: { subject: "Booking request" } });
   });
 });

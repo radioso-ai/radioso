@@ -76,6 +76,8 @@ describe("onboarding.assemble", () => {
       procedure: PROCEDURE,
       language: "el",
       facts: { businessName: "Stillwater Retreat", firstQuestion: "Gibt es Parkplätze?", handOffSituations: ["Gruppenbuchungen"] },
+      // The procedure says what happens when a visitor needs a person, so its routine hands off.
+      requiresHandOff: true,
     }));
     expect(w.briefs.slotValue(w.brief.id, "routine")).toMatchObject({ origin: "repaired", validation: { ok: true } });
     expect((await w.briefs.listSlots(w.brief.id)).find((slot) => slot.key === "routine")).toMatchObject({ origin: "generated", status: "proposed" });

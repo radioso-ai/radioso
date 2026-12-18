@@ -138,6 +138,19 @@ describe("adding sources", () => {
     expect(jobs.kinds()).toEqual(["onboarding.first_read", "onboarding.start_crawl", "onboarding.rank_pages"]);
   });
 
+  it("asks for the routine, the never list and the purpose once per procedure, and not when the procedure is skipped", async () => {
+    const { service, start, jobs } = setup();
+    const brief = await start();
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", skip: true } });
+    expect(jobs.ofKind("onboarding.assemble")).toHaveLength(0);
+
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", text: "Ask for the name, then hand the case to us." } });
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", text: "Ask for the name, then hand the case to us." } });
+    expect(jobs.ofKind("onboarding.assemble")).toHaveLength(1);
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", text: "Ask for the date instead." } });
+    expect(jobs.ofKind("onboarding.assemble")).toHaveLength(2);
+  });
+
   it("adds an uploaded file per document, and refuses a document the workspace does not have", async () => {
     const { service, start, progress, jobs } = setup();
     progress.documentsById.set(BROCHURE, { documentId: BROCHURE, title: "brochure.pdf", status: "processing", failure: null });

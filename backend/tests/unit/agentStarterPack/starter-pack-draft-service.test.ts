@@ -5,6 +5,7 @@ import {
   StarterPackDraftService,
   type StarterPackDraftServiceOptions,
 } from "../../../src/modules/agentStarterPack/public.js";
+import type { FallbackRoutineText } from "../../../src/modules/agentStarterPack/fallbackRoutine.js";
 import { AppError, notFound } from "../../../src/shared/domain/errors.js";
 import { ProviderConfigurationError } from "../../../src/shared/infra/llm/providerTypes.js";
 import type { ModelInferencePipeline } from "../../../src/shared/infra/llm/modelInferencePipeline.js";
@@ -52,6 +53,19 @@ const routineDefinition = (name: string) => ({
   steps: [],
 });
 
+const fallbackTextEn: FallbackRoutineText = {
+  name: "Take a message",
+  procedure: "Ask what the visitor needs and for an email address, then pass the message to the team.",
+  triggerDescription: "The visitor wants to leave a message for the team.",
+  requestDescription: "What the visitor wants",
+  contactDescription: "The visitor's email address",
+  askRequest: "Ask what the team should take care of.",
+  askContact: "Ask for an email address to reply to.",
+  closing: "Say the message is passed on.",
+  noticeSubject: "A visitor left a message",
+  noticeIntro: "A visitor needs help.",
+};
+
 type DraftModelRequest = { prompt: string; operation: { attemptKey: string } };
 
 const setup = (input: {
@@ -59,7 +73,8 @@ const setup = (input: {
   draftAnswers?: Array<string | Error>;
   agentExists?: boolean;
   readiness?: () => Promise<void>;
-  routineDraft?: () => Promise<unknown>;
+  routineDraft?: (...args: unknown[]) => Promise<unknown>;
+  fallbackText?: () => Promise<FallbackRoutineText | null>;
   existingDirectiveNames?: string[];
   existingRoutineNames?: string[];
   /** Names held by retired, non-canonical routine rows: invisible to `list()`, still blocking a create. */
@@ -88,10 +103,13 @@ const setup = (input: {
   const routineDrafter = {
     draft: vi.fn(input.routineDraft ?? (async (_ws: string, _agent: string, request: { prose: string }, options: { name?: string }) => ({
       draft: routineDefinition(options.name ?? (request.prose.startsWith("Frage") ? "termin-buchen-entwurf" : "assist-chosen-name")),
-      validation: { diagnostics: [] },
+      validation: { ok: true, diagnostics: [] },
+      source: "first" as const,
     }))),
   };
-  const logger = { warn: vi.fn() };
+  const fallbackText = { write: vi.fn(input.fallbackText ?? (async () => fallbackTextEn)) };
+  const logger = { warn: vi.fn(), info: vi.fn() };
+  const telemetry = { emit: vi.fn(async () => null) };
   const options: StarterPackDraftServiceOptions = {
     agents: {
       findByIdAndWorkspaceId: vi.fn(async () => input.agentExists === false
@@ -113,6 +131,8 @@ const setup = (input: {
       updateDraft: writers.updateRoutine,
     } as unknown as StarterPackDraftServiceOptions["routines"],
     routineDrafter: routineDrafter as unknown as StarterPackDraftServiceOptions["routineDrafter"],
+    fallbackText,
+    telemetryService: telemetry,
     chatReadiness: { assertChatConfigured: vi.fn(input.readiness ?? (async () => undefined)) },
     logger,
     generator: new StarterPackDraftGenerator({
@@ -129,6 +149,8 @@ const setup = (input: {
     options,
     writers,
     routineDrafter,
+    fallbackText,
+    telemetry,
     textGenerationClient,
     detectorComplete,
     logger,
@@ -153,9 +175,10 @@ describe("StarterPackDraftService", () => {
       procedure: englishPack.routine.procedure,
       // The pack's name, which the prompt kept clear of existing names, wins over the assist's.
       routine: { name: "book-appointment" },
-      validation: { diagnostics: [] },
+      validation: { ok: true, diagnostics: [] },
       conflict: null,
     });
+    expect(result.routineOrigin).toBe("drafted");
     expect(new Set(result.items.map((item) => item.itemKey)).size).toBe(result.items.length);
     // The drafter validates under the pack's name, so its diagnostics describe the routine returned.
     expect(routineDrafter.draft).toHaveBeenCalledWith(
@@ -288,8 +311,9 @@ describe("StarterPackDraftService", () => {
       .rejects.toMatchObject({ statusCode: 422, code: "invalid_starter_pack_draft" });
   });
 
-  it("answers the routine drafter's invalid draft with the endpoint's own 422", async () => {
+  it("answers the routine drafter's invalid draft with the endpoint's own 422 when not even the fallback can be written", async () => {
     const { service } = setup({
+      fallbackText: async () => null,
       routineDraft: async () => {
         throw new AppError(422, "invalid_routine_draft_assist", "Try again or revise the procedure text.");
       },
@@ -394,5 +418,152 @@ describe("StarterPackDraftService", () => {
 
     await expect(service.draft(workspaceId, agentId, "Help visitors book appointments."))
       .rejects.toMatchObject({ statusCode: 404 });
+  });
+});
+
+const invalidValidation = {
+  ok: false,
+  diagnostics: [{ code: "unreachable_step", location: "step:done", message: "terminal unreachable" }],
+};
+const validValidation = { ok: true, diagnostics: [] };
+const procedure = "Frage nach dem Namen und der E-Mail-Adresse, dann gib den Fall an das Team weiter.";
+
+
+describe("StarterPackDraftService repair and fallback", () => {
+  const drafts = (...results: Array<{ ok: boolean; source?: "first" | "validation_retry" } | Error>) => {
+    const queue = [...results];
+    return async (_ws: unknown, _agent: unknown, _request: unknown, options: unknown) => {
+      const next = queue.shift() ?? { ok: true };
+      if (next instanceof Error) throw next;
+      const { name } = options as { name: string };
+      return {
+        draft: routineDefinition(name),
+        validation: next.ok ? validValidation : invalidValidation,
+        source: next.source ?? "first",
+      };
+    };
+  };
+
+  it("reports a draft the drafter's own retry made valid as repaired, with one drafter call", async () => {
+    const { service, routineDrafter, fallbackText } = setup({ routineDraft: drafts({ ok: true, source: "validation_retry" }) });
+
+    const result = await service.draft(workspaceId, agentId, "Help visitors book appointments.");
+
+    expect(result.routineOrigin).toBe("repaired");
+    expect(routineDrafter.draft).toHaveBeenCalledTimes(1);
+    expect(fallbackText.write).not.toHaveBeenCalled();
+  });
+
+  it("falls back, in the detected language, when the drafter's draft is still invalid", async () => {
+    const { service, routineDrafter, fallbackText } = setup({
+      detectorAnswer: '{"responseLanguage":"German"}',
+      draftAnswers: [JSON.stringify(germanPack)],
+      routineDraft: drafts({ ok: false, source: "validation_retry" }),
+    });
+
+    const result = await service.draft(workspaceId, agentId, "Hilf Besuchern, Termine zu buchen.");
+
+    expect(routineDrafter.draft).toHaveBeenCalledTimes(1);
+    expect(fallbackText.write).toHaveBeenCalledWith(expect.objectContaining({ outputLanguage: "German", agentId, workspaceId }));
+    expect(result.routineOrigin).toBe("fallback");
+    const routine = result.items.find((item) => item.kind === "routine");
+    expect(routine).toMatchObject({
+      kind: "routine",
+      validation: { ok: true, diagnostics: [] },
+      routine: { name: fallbackTextEn.name, terminals: [{ kind: "handoff", operatorNotice: { replyToSlot: "contact_email" } }] },
+      procedure: fallbackTextEn.procedure,
+      conflict: null,
+    });
+  });
+
+  it("treats an undraftable procedure as a fallback, not as a retry", async () => {
+    const invalid = new AppError(422, "invalid_routine_draft_assist", "x");
+    const { service, routineDrafter } = setup({ routineDraft: drafts(invalid) });
+
+    const result = await service.draft(workspaceId, agentId, "Help visitors book appointments.");
+
+    expect(routineDrafter.draft).toHaveBeenCalledTimes(1);
+    expect(result.routineOrigin).toBe("fallback");
+  });
+
+  it("does not repair a provider failure: it stays a 503", async () => {
+    const { service, routineDrafter } = setup({ routineDraft: drafts(new TypeError("down")) });
+
+    await expect(service.draft(workspaceId, agentId, "Help visitors book appointments.")).rejects.toMatchObject({ statusCode: 503 });
+    expect(routineDrafter.draft).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers the endpoint's 422 when the fallback text is unusable, and a 503 when its call fails", async () => {
+    const unusable = setup({ routineDraft: drafts({ ok: false }), fallbackText: async () => null });
+    await expect(unusable.service.draft(workspaceId, agentId, "Help visitors.")).rejects.toMatchObject({ statusCode: 422, code: "invalid_starter_pack_draft" });
+
+    const failing = setup({ routineDraft: drafts({ ok: false }), fallbackText: async () => { throw new TypeError("down"); } });
+    await expect(failing.service.draft(workspaceId, agentId, "Help visitors.")).rejects.toMatchObject({ statusCode: 503 });
+  });
+
+  it("returns the directives alone for a caller that makes the routine optional", async () => {
+    const { service } = setup({ routineDraft: drafts({ ok: false }), fallbackText: async () => null });
+
+    const result = await service.draft(workspaceId, agentId, "Help visitors.", { brief: { routineOptional: true } });
+
+    expect(result.routineOrigin).toBeNull();
+    expect(result.items.every((item) => item.kind === "directive")).toBe(true);
+    expect(result.items.length).toBeGreaterThan(0);
+  });
+
+  it("drafts the routine from the operator's procedure, in their language, and gives the pack the facts", async () => {
+    const { service, routineDrafter, textGenerationClient, detectorComplete } = setup({
+      draftAnswers: [JSON.stringify({ ...germanPack, routine: { name: germanPack.routine.name } })],
+    });
+
+    const result = await service.draft(workspaceId, agentId, "Hilf Besuchern, Termine zu ändern.", {
+      brief: { procedure, outputLanguage: "Greek", facts: { businessName: "Stillwater Retreat", handOffSituations: ["Gruppenbuchungen"] } },
+    });
+
+    expect(detectorComplete).not.toHaveBeenCalled();
+    expect(routineDrafter.draft).toHaveBeenCalledWith(workspaceId, agentId, { prose: procedure }, { outputLanguage: "Greek", name: "termin-buchen" });
+    const prompt = textGenerationClient.complete.mock.calls[0][0].prompt;
+    expect(prompt).toContain("Stillwater Retreat");
+    expect(prompt).toContain("Gruppenbuchungen");
+    expect(prompt).toContain(procedure);
+    expect(prompt).toContain("Greek");
+    expect(result.outputLanguage).toBe("Greek");
+    expect(result.items.at(-1)).toMatchObject({ kind: "routine", procedure });
+  });
+
+  it("sends a procedure that is also the purpose once", async () => {
+    const { service, textGenerationClient } = setup({ draftAnswers: [JSON.stringify({ ...germanPack, routine: { name: germanPack.routine.name } })] });
+
+    await service.draft(workspaceId, agentId, procedure, { brief: { procedure } });
+
+    const prompt = textGenerationClient.complete.mock.calls[0][0].prompt;
+    expect(prompt.split(procedure)).toHaveLength(2);
+  });
+
+  it("asks the model again when the pack has no routine procedure and none was given", async () => {
+    const { service, textGenerationClient } = setup({
+      draftAnswers: [JSON.stringify({ ...germanPack, routine: { name: "termin-buchen" } }), JSON.stringify(germanPack)],
+    });
+
+    const result = await service.draft(workspaceId, agentId, "Hilf Besuchern, Termine zu buchen.");
+
+    expect(textGenerationClient.complete).toHaveBeenCalledTimes(2);
+    expect(result.items.at(-1)).toMatchObject({ procedure: germanPack.routine.procedure });
+  });
+
+  it("logs and emits the routine's origin and the diagnostic codes, never the procedure or the words", async () => {
+    const { service, logger, telemetry } = setup({ routineDraft: drafts({ ok: false }) });
+
+    await service.draft(workspaceId, agentId, "Help visitors book appointments.", { brief: { procedure } });
+
+    const entry = logger.info.mock.calls.find((call) => call[1] === "starter_pack_routine_origin");
+    expect(entry?.[0]).toMatchObject({ workspaceId, agentId, routineOrigin: "fallback", diagnosticCodes: ["unreachable_step"] });
+    expect(telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: "agent_starter_pack.draft.routine_origin",
+      tags: expect.objectContaining({ routine_origin: "fallback" }),
+    }));
+    const serialized = JSON.stringify([logger.info.mock.calls, telemetry.emit.mock.calls]);
+    expect(serialized).not.toContain(procedure);
+    expect(serialized).not.toContain(fallbackTextEn.closing);
   });
 });

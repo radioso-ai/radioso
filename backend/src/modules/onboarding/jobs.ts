@@ -77,8 +77,28 @@ export const firstAnswerJob = defineBackgroundJob({
   retryDelaysSeconds: [20, 330],
 });
 
+/** A text's version: a job keyed by it runs once per distinct text. */
+const textDigest = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 16);
+
 /** The question's version: the first answer runs once per distinct question. */
-export const questionDigest = (question: string): string => createHash("sha256").update(question).digest("hex").slice(0, 16);
+export const questionDigest = textDigest;
+
+/** The procedure's version: the job description's routine, rules and purpose are drafted once per distinct procedure. */
+export const procedureDigest = textDigest;
+
+/** Drafts the routine, the never list and the purpose from the operator's procedure, once per procedure. */
+export const assembleJob = defineBackgroundJob({
+  kind: "onboarding.assemble",
+  payload: briefPayload.extend({ procedureDigest: z.string().regex(/^[0-9a-f]{16}$/) }),
+  onDuplicateKey: "ignore",
+  maxAttempts: 3,
+  // The worst case is six sequential model calls (language, two for the pack, two for the routine, the
+  // fallback's words) beside the purpose call, which runs in parallel. 240 s is the longest deadline a
+  // worker drain holds.
+  leaseSeconds: 300,
+  timeoutSeconds: 240,
+  retryBaseDelaySeconds: 20,
+});
 
 export const onboardingJobRequests = {
   firstRead: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
@@ -92,4 +112,6 @@ export const onboardingJobRequests = {
     }),
   firstAnswer: (payload: z.infer<typeof firstAnswerJob.payload>): BackgroundJobRequest =>
     backgroundJobRequest(firstAnswerJob, payload, { idempotencyKey: `${payload.briefId}:${payload.questionDigest}` }),
+  assemble: (payload: z.infer<typeof assembleJob.payload>): BackgroundJobRequest =>
+    backgroundJobRequest(assembleJob, payload, { idempotencyKey: `${payload.briefId}:${payload.procedureDigest}` }),
 };

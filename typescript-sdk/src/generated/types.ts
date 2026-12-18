@@ -11744,6 +11744,11 @@ export interface components {
         StarterPackDraftResponse: {
             /** @description The detected language label, such as German, or null when it could not be detected and the suggestions mirror the purpose's language. */
             outputLanguage: string | null;
+            /**
+             * @description How the routine came to be. drafted: the model's first draft validates. repaired: the first draft did not validate and a second one, written with its validation diagnostics, does. fallback: neither validated, so the routine is the fixed message-taking routine, which collects a request and an email address and hands off to the team, with its text written in the suggestions' language.
+             * @enum {string}
+             */
+            routineOrigin: "drafted" | "repaired" | "fallback";
             /** @description One to 6 directives and exactly one routine. Nothing is saved. */
             items: ({
                 /** @description Identifies the suggestion within one draft; send it back unchanged when applying. */

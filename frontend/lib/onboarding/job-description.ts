@@ -107,7 +107,8 @@ export const sectionsOf = (description: JobDescription): ItemSection[] => {
 }
 
 /** What the card says about an item: its own line, or the kind's label for an item the card words itself. */
-export const itemLine = (item: JobDescriptionItem, description: JobDescription, copy: Pick<LaunchCopy, 'jdKinds'>): string => {
+export const itemLine = (item: JobDescriptionItem, description: JobDescription, copy: Pick<LaunchCopy, 'jdKinds' | 'jdLanguageName'>): string => {
+  if (item.kind === 'language' && item.line) return copy.jdLanguageName(item.line)
   if (item.line) return item.line
   return item.kind === 'name' ? description.name : copy.jdKinds[item.kind]
 }

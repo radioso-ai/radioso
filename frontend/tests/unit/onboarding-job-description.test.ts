@@ -108,6 +108,13 @@ describe('what the card says about an item', () => {
     expect(itemLine(name, description, copy)).toBe('Mira')
     expect(itemLine(ai, description, copy)).toBe('Says it is an AI assistant')
   })
+
+  it('names the visitors’ language in the card’s language, and keeps a tag it cannot name', () => {
+    const language = { ...description.items[0], kind: 'language' as const, line: 'de' }
+    expect(itemLine(language, description, copy)).toBe('German')
+    expect(itemLine(language, description, onboardingCopyFor('de'))).toBe('Deutsch')
+    expect(itemLine({ ...language, line: 'not a tag!' }, description, copy)).toBe('not a tag!')
+  })
 })
 
 describe('what an apply answers', () => {

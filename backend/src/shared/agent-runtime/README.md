@@ -70,6 +70,20 @@ global state, no shared memory across concurrent calls.
 forwards events to an optional `traceSink`. Both share termination and
 budget semantics.
 
+## Ending tool use
+
+A tool whose result is what the person sees, such as a card it shows, declares
+`endsToolUse(output)`. Once a call completes with an output it returns true for,
+the next model step is offered no tools and must answer in words; a call that
+step still asks for is not invoked. The hook reads the output, so a call that
+declined its work can return false and leave the model its tools to recover
+with. A tool that ends tool use is the run's last call: its description tells
+the model to make any read and record any answer before it, because nothing
+runs after it.
+
+A step offered no tools is told so by the text-routed protocol, and asked for a
+reply that is not empty.
+
 ## Closing message
 
 A caller that shows `finalMessage` to a person sets `requireFinalMessage`. When the loop ends

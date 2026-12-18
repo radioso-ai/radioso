@@ -167,6 +167,8 @@ describe("Ray's onboarding tools", () => {
     const show = () => invoke("show_onboarding_card", { card: "question" }) as Promise<{ cardId: string; alreadyOpen: boolean }>;
 
     const first = await show();
+    // The turn that showed it ends with its reply carrying it.
+    await repository.attachCardsToMessage({ workspaceId: WORKSPACE, conversationId: THREAD, cardIds: [first.cardId], messageId: (await repository.createMessage({ conversationId: THREAD, role: "copilot", content: "Here is the question." })).id });
     const again = await show();
     await repository.markCardAnswered({ workspaceId: WORKSPACE, cardId: first.cardId, answeredAt: new Date() });
     const after = await show();
@@ -185,6 +187,7 @@ describe("Ray's onboarding tools", () => {
 
     const first = await show();
     const again = await show();
+    await repository.attachCardsToMessage({ workspaceId: WORKSPACE, conversationId: THREAD, cardIds: [first.cardId], messageId: (await repository.createMessage({ conversationId: THREAD, role: "copilot", content: "Here is the question." })).id });
     const nextTurn = await show(descriptor.createTool(invocation()));
 
     expect(again).toEqual(refused("card_already_shown"));
@@ -433,6 +436,26 @@ describe("the onboarding thread as composition wires it", () => {
     // The card shown with the reply is the brief's question: answering it records the first question.
     await world.turn(world.copilotServiceOver(listeningGateway("Noted.").gateway), thread, { message: "Is there parking?", cardAnswer: { cardId: shown[0].cardId, answer: { chip: 0, text: "Is there parking?" } } });
     expect((await world.briefs.listSlots(brief.id)).find((slot) => slot.key === "first_question")).toMatchObject({ status: "settled", value: { text: "Is there parking?" } });
+  });
+
+  it("tells Ray that the card the server shows with this reply is on it, not above, when Ray asks for it too", async () => {
+    const world = composed();
+    const brief = await world.start();
+    await world.deliver();
+    const thread = brief.copilotConversationId!;
+    const opening = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread }))[0];
+    const requests: ModelToolCallRequest[] = [];
+    const steps: ModelToolCallResponse[] = [
+      { assistantMessage: "", toolCalls: [{ callId: "show", toolName: "show_onboarding_card", rawArguments: JSON.stringify({ card: "question" }) }] },
+      { assistantMessage: "Now the question your guests ask most.", toolCalls: [] },
+    ];
+    const gateway: ModelToolCallingGateway = { request: async (request) => { requests.push(request); return steps.shift() ?? { assistantMessage: "Done.", toolCalls: [] }; } };
+
+    const events = await world.turn(world.copilotServiceOver(gateway), thread, { message: "Here is our site.", cardAnswer: { cardId: opening.id, answer: { url: "https://inn.example" } } });
+
+    expect(events.filter((event) => event.event === "card").map((event) => (event.data as CopilotCardView).cardType)).toEqual(["question"]);
+    const result = requests[1]?.transcript.find((entry) => entry.role === "tool");
+    expect(JSON.parse(result?.content ?? "{}")).toMatchObject({ cardType: "question", alreadyOpen: false });
   });
 
   it("points Ray at the card the brief asks next while it is still open above, instead of showing it twice", async () => {

@@ -109,7 +109,7 @@ const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the br
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "
   + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; the question card asks the brief's open question and offers its guesses as choices; the voice card offers the drafted voices, each with a sample reply; the name card offers the drafted names. "
   + "Returns the card's id and, for the question card, the slot it asks; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
-  + "A shown card is the turn's last tool call, so record an answer before it. "
+  + "A shown card is the turn's last tool call: make any read, such as product_docs, and record any answer before it. "
   + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it. "
   + "A card the brief does not ask now returns refused, with a code and a reason naming the cards it shows, and shows nothing.";
 
@@ -128,7 +128,7 @@ const PROPOSE_JOB_DESCRIPTION_DESCRIPTION = "Call this before replying whenever 
   + "Returns the proposal, whose card appears with your reply, so your reply introduces it in a sentence; tell the operator only what the card holds. "
   + "status not_ready: waitingFor names what the brief still needs (procedure: the hand-off answer; assemble: the drafts being written; purpose_missing: what the assistant is for; identity_options: the voices and names being drafted; name: the operator's choice of name). "
   + "The card is offered when it is ready, so tell the operator it is on its way. "
-  + "This call is the turn's last tool call, so record an answer before it. "
+  + "This call is the turn's last tool call: make any read, such as product_docs, and record any answer before it. "
   + "A brief that is signed already returns refused, with a code and the reason.";
 
 /** The answer a call records, or why it records nothing: what one field means depends on another, so the schema cannot say it. */
@@ -207,7 +207,8 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
           const card = open ?? await deps.onboardingCards.createCard({ ...scope, cardType, cardRef });
           shownThisTurn.add(card.id);
           const slot = typeof cardRef.slot === "string" ? cardRef.slot : null;
-          return { cardId: card.id, cardType: card.cardType, ...(slot ? { slot } : {}), alreadyOpen: open !== undefined };
+          // A card on no message yet is on this turn's reply, as the one a card's answer brought is: it is not above.
+          return { cardId: card.id, cardType: card.cardType, ...(slot ? { slot } : {}), alreadyOpen: open !== undefined && open.messageId !== null };
         }),
       };
     },

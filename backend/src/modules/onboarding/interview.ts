@@ -66,7 +66,12 @@ const SLOT_SUMMARY_CHARS = 300;
 const SLOTS_OUTSIDE_SUMMARY = new Set(["ranked_pages", "first_answer"]);
 
 const notOnboardingThread = (): AppError => new AppError(409, "not_onboarding_thread", "This conversation is not an open onboarding thread of yours.");
-const cardNotAllowed = (): AppError => new AppError(409, "card_not_allowed", "The interview does not ask that card now.");
+/** Names the cards the plan shows now, so Ray picks again from the brief as it stands rather than from the list its turn began with. */
+const cardNotAllowed = (allowed: readonly ShowableCard[]): AppError => new AppError(
+  409,
+  "card_not_allowed",
+  `The interview does not ask that card now. ${allowed.length === 0 ? "It shows no card now." : `It shows: ${allowed.map((card) => (card.card === "question" ? `question ${card.slot}` : card.card)).join(", ")}.`}`,
+);
 const slotNotOpen = (message: string): AppError => new AppError(409, "slot_not_open", message);
 const cardStale = (message: string): AppError => new AppError(409, "card_stale", message);
 
@@ -165,9 +170,9 @@ export class OnboardingInterview {
    */
   async cardFor(scope: OnboardingThreadScope, request: { readonly card: string; readonly slot?: string }): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> }> {
     const brief = await this.requireThreadBrief(scope);
-    const allowed = this.plan(await readBriefFacts(this.deps, brief)).allowedCards
-      .find((card) => card.card === request.card && (request.slot === undefined || (card.card === "question" && card.slot === request.slot)));
-    if (!allowed) throw cardNotAllowed();
+    const { allowedCards } = this.plan(await readBriefFacts(this.deps, brief));
+    const allowed = allowedCards.find((card) => card.card === request.card && (request.slot === undefined || (card.card === "question" && card.slot === request.slot)));
+    if (!allowed) throw cardNotAllowed(allowedCards);
     return { cardType: allowed.card, cardRef: allowed.card === "question" ? { briefId: brief.id, slot: allowed.slot } : { briefId: brief.id } };
   }
 

@@ -137,7 +137,7 @@ describe("Ray's onboarding tools", () => {
     const output = await invoke("show_onboarding_card", { card: "question", slot: "first_question" }) as { cardId: string; cardType: string };
 
     expect(port.cardFor).toHaveBeenCalledWith(expect.objectContaining({ conversationId: THREAD }), { card: "question", slot: "first_question" });
-    expect(output.cardType).toBe("question");
+    expect(output).toMatchObject({ cardType: "question", slot: "first_question", alreadyOpen: false });
     expect(repository.cards).toEqual([expect.objectContaining({ id: output.cardId, conversationId: THREAD, cardType: "question", cardRef: { briefId: SESSION, slot: "first_question" } })]);
   });
 
@@ -154,6 +154,21 @@ describe("Ray's onboarding tools", () => {
     expect(first.alreadyOpen).toBe(false);
     expect(after.cardId).not.toBe(first.cardId);
     expect(repository.cards).toHaveLength(2);
+  });
+
+  it("shows a card once a turn: the same card again in that turn is refused, and a later turn points at it", async () => {
+    const { tools, repository } = toolsOver(recordingPort());
+    const descriptor = tools.get("show_onboarding_card") as CopilotToolDescriptor;
+    const turnTool = descriptor.createTool(invocation());
+    const show = (tool = turnTool) => tool.invoke({ card: "question", slot: "first_question" }, { signal: new AbortController().signal } as never) as Promise<{ cardId: string; alreadyOpen: boolean }>;
+
+    const first = await show();
+    const again = await show();
+    const nextTurn = await show(descriptor.createTool(invocation()));
+
+    expect(again).toEqual(refused("card_already_shown"));
+    expect(nextTurn).toEqual({ ...first, alreadyOpen: true });
+    expect(repository.cards).toHaveLength(1);
   });
 
   it("creates no card the brief refuses, and names only the cards the brief can show", async () => {
@@ -288,6 +303,18 @@ describe("the onboarding thread as composition wires it", () => {
 
     await world.turn(world.copilotService([]), thread, { message: "Is there parking?", cardAnswer: { cardId: streamed[0].cardId, answer: { chip: 0, text: "Is there parking?" } } });
     expect((await world.briefs.listSlots(brief.id)).find((slot) => slot.key === "first_question")).toMatchObject({ status: "settled", origin: "operator", value: { text: "Is there parking?" } });
+  });
+
+  it("streams a card once in a turn that asks the brief for it twice", async () => {
+    const world = composed();
+    const brief = await world.start();
+    const show = { tool: "show_onboarding_card", input: { card: "question", slot: "first_question" } };
+
+    const events = await world.turn(world.copilotService([show, show]), brief.copilotConversationId!);
+
+    expect(events.filter((event) => event.event === "card")).toHaveLength(1);
+    expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "completed", "started", "failed"]);
+    expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
   });
 
   it("shows the sources card again once the opening one is answered, so files can follow a site", async () => {

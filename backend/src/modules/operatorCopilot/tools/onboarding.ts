@@ -65,7 +65,7 @@ const addSourceOutput = z.union([z.object({ sourceId: z.string(), kind: z.string
 const recordAnswerInput = z.object({
   slot: z.enum(rayAnswerSlots).describe("The brief's question this message answers."),
   text: z.string().trim().min(1).max(ANSWER_MAX_CHARS).optional().describe("The operator's answer, in their own words; for first_answer, what they said was wrong."),
-  skip: z.literal(true).optional().describe("The operator declines to answer this question."),
+  skip: z.literal(true).optional().describe("The operator says to skip this question; an operator who is unsure gets the question's card instead."),
   verdict: z.enum(["right", "not_quite"]).optional().describe("For first_answer only: whether the operator says the first answer is right."),
 }).strict();
 const cardChoice = z.object({ card: z.string(), slot: z.string().optional() }).strict();
@@ -75,7 +75,7 @@ const showCardInput = z.object({
   card: z.enum(showableCardTypes).describe("The card to show; it must be one allowedCards lists."),
   slot: z.enum(questionSlots).optional().describe("The question a question card asks; without it, the question the brief asks now."),
 }).strict();
-const showCardOutput = z.union([z.object({ cardId: z.string(), cardType: z.string(), alreadyOpen: z.boolean() }).strict(), copilotToolRefusalSchema]);
+const showCardOutput = z.union([z.object({ cardId: z.string(), cardType: z.string(), slot: z.string().optional(), alreadyOpen: z.boolean() }).strict(), copilotToolRefusalSchema]);
 
 const ADD_SOURCE_DESCRIPTION = "Put material the operator gives in this onboarding thread on the brief: a website address (kind url), "
   + "text they paste (kind text, with a title when they name one), or their choice to describe the business themselves (kind tell_myself). "
@@ -87,14 +87,15 @@ const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the br
   + "first_question: the question they most want the assistant to answer. procedure: what should happen when a guest needs a person. "
   + "notes: a fact they want the assistant to know. first_answer: their verdict on the assistant's first answer, verdict right or not_quite, with what was wrong as text. "
   + "Pass their own words as text, or skip: true when they decline a question. Never record a side question as an answer. "
-  + "Returns the slot's status and nextCards, the cards you may show for the rest of this turn. "
+  + "Returns the slot's status and nextCards, the cards the brief shows from now on. "
   + "An answer the brief declines returns refused, with a code and the reason, and records nothing.";
 
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "
   + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; a question card names its slot and offers the brief's guesses as choices. "
-  + "Returns the card's id; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
+  + "Returns the card's id and, for a question card, the slot it asks; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
+  + "Show a card once a turn: the same card again in that turn is refused. "
   + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it. "
-  + "A card the brief does not ask now returns refused, with a code and the reason, and shows nothing.";
+  + "A card the brief does not ask now returns refused, with a code and a reason naming the cards it shows, and shows nothing.";
 
 /** The answer a call records, or why it records nothing: what one field means depends on another, so the schema cannot say it. */
 const briefAnswerOf = (input: z.infer<typeof recordAnswerInput>): CopilotBriefAnswer | CopilotToolRefusal => {
@@ -159,17 +160,24 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
     name: "show_onboarding_card", shape: "act", verificationCost: () => 0, uiLabel: "Showing a card", contributingModule: "onboarding",
     dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"],
     description: SHOW_CARD_DESCRIPTION, inputSchema: showCardInput, outputSchema: showCardOutput,
-    createTool: (context) => ({
-      name: "show_onboarding_card", description: SHOW_CARD_DESCRIPTION, inputSchema: showCardInput, outputSchema: showCardOutput,
-      invoke: async (input: z.infer<typeof showCardInput>) => refusingAsResult(async () => {
-        const thread = threadOf(context);
-        const { cardType, cardRef } = await deps.onboarding.cardFor(thread, input.slot ? { card: input.card, slot: input.slot } : { card: input.card });
-        const scope = { workspaceId: thread.workspaceId, conversationId: thread.conversationId };
-        // One open card per question: showing it again points at the one still unanswered.
-        const open = (await deps.onboardingCards.listCards(scope)).find((card) => card.answeredAt === null && card.cardType === cardType && sameRef(card.cardRef, cardRef));
-        const card = open ?? await deps.onboardingCards.createCard({ ...scope, cardType, cardRef });
-        return { cardId: card.id, cardType: card.cardType, alreadyOpen: open !== undefined };
-      }),
-    }),
+    createTool: (context) => {
+      // A tool is created per turn, so this is what the turn has shown: each card goes on its reply once.
+      const shownThisTurn = new Set<string>();
+      return {
+        name: "show_onboarding_card", description: SHOW_CARD_DESCRIPTION, inputSchema: showCardInput, outputSchema: showCardOutput,
+        invoke: async (input: z.infer<typeof showCardInput>) => refusingAsResult(async () => {
+          const thread = threadOf(context);
+          const { cardType, cardRef } = await deps.onboarding.cardFor(thread, input.slot ? { card: input.card, slot: input.slot } : { card: input.card });
+          const scope = { workspaceId: thread.workspaceId, conversationId: thread.conversationId };
+          // One open card per question: showing it again points at the one still unanswered.
+          const open = (await deps.onboardingCards.listCards(scope)).find((card) => card.answeredAt === null && card.cardType === cardType && sameRef(card.cardRef, cardRef));
+          if (open && shownThisTurn.has(open.id)) return copilotToolRefusal("card_already_shown", "That card is already on this reply. Write the reply now.");
+          const card = open ?? await deps.onboardingCards.createCard({ ...scope, cardType, cardRef });
+          shownThisTurn.add(card.id);
+          const slot = typeof cardRef.slot === "string" ? cardRef.slot : null;
+          return { cardId: card.id, cardType: card.cardType, ...(slot ? { slot } : {}), alreadyOpen: open !== undefined };
+        }),
+      };
+    },
   },
 ];

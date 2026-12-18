@@ -162,7 +162,7 @@ describe("the interview's cards", () => {
 
     await expect(w.interview.cardFor(w.scope(), { card: "sources" })).resolves.toEqual({ cardType: "sources", cardRef: { briefId: brief.id } });
     w.briefs.briefs.set(brief.id, { ...w.briefs.briefs.get(brief.id)!, signedAt: new Date() });
-    await expect(w.interview.cardFor(w.scope(), { card: "sources" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed" });
+    await expect(w.interview.cardFor(w.scope(), { card: "sources" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed", message: expect.stringContaining("It shows no card now.") });
   });
 
   it("creates a question card only for a slot the plan allows, on the operator's own thread", async () => {
@@ -170,7 +170,8 @@ describe("the interview's cards", () => {
     const brief = await w.start();
 
     await expect(w.interview.cardFor(w.scope(), { card: "question", slot: "first_question" })).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "first_question" } });
-    await expect(w.interview.cardFor(w.scope(), { card: "question", slot: "procedure" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed" });
+    // The refusal names what the plan does show, so Ray picks again from the brief as it stands, not the list its turn began with.
+    await expect(w.interview.cardFor(w.scope(), { card: "question", slot: "procedure" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed", message: expect.stringContaining("It shows: question first_question, sources.") });
     await expect(w.interview.cardFor(w.scope(THREAD, TEAMMATE), { card: "question", slot: "first_question" })).rejects.toMatchObject({ statusCode: 409, code: "not_onboarding_thread" });
   });
 

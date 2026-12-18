@@ -205,7 +205,8 @@ export class CopilotTurnRunner {
         const card = this.deps.threads && this.deps.mode
           ? await copilotCardFromTrace({ threads: this.deps.threads, cards: this.deps.mode.cards }, trace, { workspaceId: input.workspaceId, conversationId: conversation.id }, (error) => this.deps.logger?.warn({ err: error, workspaceId: input.workspaceId, conversationId: conversation.id }, "operator_copilot_card_present_failed"))
           : null;
-        if (card) {
+        // A card goes on the turn's reply once, however often a tool hands it back.
+        if (card && !cardIds.includes(card.cardId)) {
           cardIds.push(card.cardId);
           yield { event: "card", data: card };
         }

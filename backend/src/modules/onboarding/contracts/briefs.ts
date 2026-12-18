@@ -20,7 +20,7 @@ export type BriefStoreTransaction = BackgroundJobFailureContext["transaction"];
 /** What reconcile last saw, and what the jobs recorded for it, so a transition fires once. Ids, counts and enums only. */
 export interface BriefObserved {
   readonly outcomes?: Partial<Record<SetupOutcomeId, SetupOutcomeState>>;
-  /** Documents the first read has already been asked to read. */
+  /** Documents the first read has read, or has been asked to read. */
   readonly firstReadDocumentIds?: readonly string[];
   /** Sites whose crawl the plan left no room to start. */
   readonly crawlRefusedSourceIds?: readonly string[];
@@ -113,6 +113,8 @@ export interface BriefStore {
   /** Replaces what reconcile observed, only if it still equals `expected`; false when another writer moved it. */
   replaceObserved(input: { briefId: string; expected: BriefObserved; next: BriefObserved }): Promise<boolean>;
   recordCrawlRefused(input: { briefId: string; sourceId: string }): Promise<void>;
+  /** Adds documents to those the first read has read, so reconcile asks for no second read of them. */
+  markDocumentsRead(input: { briefId: string; documentIds: readonly string[] }): Promise<void>;
   /** Records that the first answer to the question ended without an answer, with the brief's source count now. */
   recordFirstAnswerEnded(input: { briefId: string; questionDigest: string; reason: FirstAnswerEndReason }, transaction?: BriefStoreTransaction): Promise<void>;
 }

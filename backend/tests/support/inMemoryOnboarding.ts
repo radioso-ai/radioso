@@ -123,6 +123,13 @@ export class InMemoryBriefStore implements BriefStore {
     this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, crawlRefusedSourceIds: [...refused, sourceId] } });
   }
 
+  async markDocumentsRead({ briefId, documentIds }: { briefId: string; documentIds: readonly string[] }) {
+    const brief = this.briefs.get(briefId);
+    if (!brief) return;
+    const read = brief.observed.firstReadDocumentIds ?? [];
+    this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, firstReadDocumentIds: [...read, ...documentIds.filter((id) => !read.includes(id))] } });
+  }
+
   async recordFirstAnswerEnded({ briefId, questionDigest, reason }: { briefId: string; questionDigest: string; reason: FirstAnswerEndReason }) {
     const brief = this.briefs.get(briefId);
     if (!brief) return;

@@ -280,6 +280,17 @@ export class OnboardingBriefRepository implements BriefStore {
       .execute();
   }
 
+  async markDocumentsRead({ briefId, documentIds }: { briefId: string; documentIds: readonly string[] }): Promise<void> {
+    if (documentIds.length === 0) return;
+    const read = sql`COALESCE(observed -> 'firstReadDocumentIds', '[]'::jsonb)`;
+    const added = sql`(SELECT COALESCE(jsonb_agg(id), '[]'::jsonb) FROM unnest(${[...documentIds]}::text[]) AS id WHERE NOT (${read} ? id))`;
+    await this.db
+      .updateTable("onboarding_briefs")
+      .set({ observed: sql`jsonb_set(observed, '{firstReadDocumentIds}', ${read} || ${added})`, updated_at: currentTimestamp() })
+      .where("id", "=", briefId)
+      .execute();
+  }
+
   async recordFirstAnswerEnded(
     { briefId, questionDigest, reason }: { briefId: string; questionDigest: string; reason: FirstAnswerEndReason },
     transaction?: BriefStoreTransaction,

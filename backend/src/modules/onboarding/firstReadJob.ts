@@ -4,7 +4,7 @@ import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../
 import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import { readBriefFacts, slotOf } from "./briefFacts.js";
 import type { BriefRecord, BriefStore } from "./contracts/briefs.js";
-import type { DocumentExcerpts, KeyPageReader, LanguageDetector, OnboardingModelCalls, SourceProgress } from "./contracts/reading.js";
+import type { DocumentExcerpts, KeyPageReader, KeyPageText, LanguageDetector, OnboardingModelCalls, SourceProgress } from "./contracts/reading.js";
 import { OPERATOR_ORIGINS, slotOrigins, type SlotKey, type SlotSourceRef } from "./contracts/slots.js";
 import { firstReadJob } from "./jobs.js";
 import { completed, logModelFailure, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
@@ -18,6 +18,8 @@ const CHUNK_TEXT_LIMIT = 800;
 const NOTE_TEXT_LIMIT = 1_000;
 const EXCERPTS_TEXT_BUDGET = 24_000;
 const LANGUAGE_SAMPLE_LENGTH = 2_000;
+/** Each site's key pages get this long, whatever the other sites do, inside the job's 120 seconds. */
+const SITE_READ_BUDGET_MS = 30_000;
 
 interface FirstReadJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
@@ -81,28 +83,69 @@ const parseOutput = (raw: string): z.infer<typeof firstReadOutputSchema> | null 
   }
 };
 
-/** The excerpts of every source, each with its reference: key pages for sites, first chunks for ready files, settled notes. */
-const collectExcerpts = async (deps: FirstReadJobDependencies, brief: BriefRecord, signal: AbortSignal): Promise<Excerpt[]> => {
+class SiteReadTimeoutError extends Error {
+  constructor() {
+    super("A site's key pages took longer than their budget");
+    this.name = "SiteReadTimeoutError";
+  }
+}
+
+/**
+ * One site's key pages within its own budget. A site that fails or runs out of time gives no
+ * pages, logged by its error class, so the other sources' findings still land; only the job's own
+ * stop ends the read.
+ */
+const readSite = async (deps: FirstReadJobDependencies, brief: BriefRecord, source: { id: string; url: string }, signal: AbortSignal): Promise<KeyPageText[]> => {
+  const budget = new AbortController();
+  const timer = setTimeout(() => budget.abort(new SiteReadTimeoutError()), SITE_READ_BUDGET_MS);
+  const siteSignal = AbortSignal.any([signal, budget.signal]);
+  const stopped = new Promise<never>((_, reject) => {
+    siteSignal.addEventListener("abort", () => reject(siteSignal.reason instanceof Error ? siteSignal.reason : new SiteReadTimeoutError()), { once: true });
+  });
+  try {
+    return await Promise.race([deps.keyPages.read({ url: source.url, signal: siteSignal }), stopped]);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    deps.logger?.warn(
+      { workspaceId: brief.workspaceId, briefId: brief.id, job: firstReadJob.kind, sourceId: source.id, errorClass: error instanceof Error ? error.name : typeof error },
+      "Onboarding first read could not read a site's key pages",
+    );
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/**
+ * The excerpts of every source, each with its reference: key pages for sites, first chunks for
+ * ready files, settled notes; and the documents they came from.
+ */
+const collectExcerpts = async (deps: FirstReadJobDependencies, brief: BriefRecord, signal: AbortSignal): Promise<{ excerpts: Excerpt[]; documentIds: string[] }> => {
   const facts = await readBriefFacts(deps, brief);
-  const excerpts: Omit<Excerpt, "id">[] = [];
-  for (const source of facts.sources) {
+  const perSource = await Promise.all(facts.sources.map(async (source): Promise<Omit<Excerpt, "id">[]> => {
     if (source.record.kind === "website" && source.website?.url) {
-      const pages = await deps.keyPages.read({ url: source.website.url, signal });
-      excerpts.push(...pages.map((page) => ({ source: "page" as const, title: page.title, page: null, text: page.text.slice(0, PAGE_TEXT_LIMIT), ref: { kind: "page" as const, documentId: null, url: page.url } })));
-    } else if (source.document?.status === "ready") {
+      const pages = await readSite(deps, brief, { id: source.record.id, url: source.website.url }, signal);
+      return pages.map((page) => ({ source: "page" as const, title: page.title, page: null, text: page.text.slice(0, PAGE_TEXT_LIMIT), ref: { kind: "page" as const, documentId: null, url: page.url } }));
+    }
+    if (source.document?.status === "ready") {
       const { documentId, title } = source.document;
       const chunks = await deps.excerpts.firstExcerpts({ workspaceId: brief.workspaceId, documentId, limit: CHUNKS_PER_DOCUMENT });
-      excerpts.push(...chunks.map((chunk) => ({ source: "document" as const, title, page: chunk.page, text: chunk.text.slice(0, CHUNK_TEXT_LIMIT), ref: { kind: "document" as const, documentId, page: chunk.page } })));
+      return chunks.map((chunk) => ({ source: "document" as const, title, page: chunk.page, text: chunk.text.slice(0, CHUNK_TEXT_LIMIT), ref: { kind: "document" as const, documentId, page: chunk.page } }));
     }
-  }
+    return [];
+  }));
+  const excerpts = perSource.flat();
   for (const note of slotOf(facts.slots, "notes")?.value?.items ?? []) {
     excerpts.push({ source: "notes", title: null, page: null, text: note.text.slice(0, NOTE_TEXT_LIMIT), ref: { kind: "operator", copilotMessageId: null } });
   }
   let budget = EXCERPTS_TEXT_BUDGET;
-  return excerpts
-    .filter((excerpt) => excerpt.text.trim().length > 0)
-    .filter((excerpt) => (budget -= excerpt.text.length) >= 0)
-    .map((excerpt, index) => ({ ...excerpt, id: `E${index + 1}` }));
+  return {
+    excerpts: excerpts
+      .filter((excerpt) => excerpt.text.trim().length > 0)
+      .filter((excerpt) => (budget -= excerpt.text.length) >= 0)
+      .map((excerpt, index) => ({ ...excerpt, id: `E${index + 1}` })),
+    documentIds: facts.sources.flatMap((source) => source.document?.status === "ready" ? [source.document.documentId] : []),
+  };
 };
 
 const writeFindings = async (deps: FirstReadJobDependencies, briefId: string, excerpts: readonly Excerpt[], output: z.infer<typeof firstReadOutputSchema>) => {
@@ -129,7 +172,7 @@ const writeFindings = async (deps: FirstReadJobDependencies, briefId: string, ex
 const firstRead = async (deps: FirstReadJobDependencies, payload: { workspaceId: string; briefId: string }, signal: AbortSignal): Promise<OnboardingJobResult> => {
   const brief = await deps.briefs.find(payload);
   if (!brief) return skipped("brief_gone");
-  const excerpts = await collectExcerpts(deps, brief, signal);
+  const { excerpts, documentIds } = await collectExcerpts(deps, brief, signal);
   if (excerpts.length === 0) return skipped("not_ready");
 
   const sample = excerpts.map((excerpt) => excerpt.text).join("\n").slice(0, LANGUAGE_SAMPLE_LENGTH);
@@ -165,6 +208,8 @@ const firstRead = async (deps: FirstReadJobDependencies, payload: { workspaceId:
     throw new FirstReadOutputError();
   }
   await writeFindings(deps, brief.id, excerpts, output);
+  // Read now, so a sync that sees these files ready asks for no second read.
+  if (documentIds.length > 0) await deps.briefs.markDocumentsRead({ briefId: brief.id, documentIds });
   return completed;
 };
 

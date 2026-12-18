@@ -97,6 +97,46 @@ describe("onboarding.first_read", () => {
     });
   });
 
+  it("reads each site on its own: an unreachable one is logged by class, and the file's findings still land", async () => {
+    const w = await world();
+    w.progress.websites.set(SITE_SOURCE, { url: "https://stillwater.example", crawl: null, rankedPages: [] });
+    const site = await w.addSite();
+    await w.addFile();
+    w.progress.documentsById.set(BROCHURE, { documentId: BROCHURE, title: "brochure.pdf", status: "ready", failure: null });
+    const { handler, keyPages } = handlerFor(w);
+    keyPages.read.mockRejectedValueOnce(Object.assign(new Error("getaddrinfo ENOTFOUND stillwater.example"), { name: "SiteUnreachableError" }));
+
+    await expect(handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id }, context())).resolves.toBeUndefined();
+
+    expect(w.briefs.slotValue(w.brief.id, "needs_person")).toEqual({
+      items: [{ situation: "Group bookings", quote: "Groups of ten or more, please call us.", confidence: "high", sourceRef: { kind: "document", documentId: BROCHURE, page: 3 } }],
+    });
+    expect(w.observability.logger.warn).toHaveBeenCalledWith(expect.objectContaining({ sourceId: site.id, errorClass: "SiteUnreachableError" }), expect.any(String));
+    expect(JSON.stringify(w.observability.logger.warn.mock.calls)).not.toContain("ENOTFOUND");
+    expect(w.current().observed.firstReadDocumentIds).toEqual([BROCHURE]);
+  });
+
+  it("gives up on a site that does not answer within its own budget", async () => {
+    vi.useFakeTimers();
+    try {
+      const w = await world();
+      w.progress.websites.set(SITE_SOURCE, { url: "https://stillwater.example", crawl: null, rankedPages: [] });
+      await w.addSite();
+      await w.addFile();
+      w.progress.documentsById.set(BROCHURE, { documentId: BROCHURE, title: "brochure.pdf", status: "ready", failure: null });
+      const { handler, keyPages, models } = handlerFor(w);
+      keyPages.read.mockImplementationOnce(() => new Promise(() => undefined));
+
+      const run = handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id }, context());
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      await expect(run).resolves.toBeUndefined();
+      expect(models.complete).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never replaces what the operator said", async () => {
     const w = await world();
     w.progress.websites.set(SITE_SOURCE, { url: "https://stillwater.example", crawl: null, rankedPages: [] });

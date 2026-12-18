@@ -2751,12 +2751,16 @@ onboarding mode, the context block Ray reads, what Ray's onboarding tools record
 and the `sources`, `question`, `first_answer`, `voice` and `name` cards with what a
 click on each answers (`domain/interviewCards.ts`). `jobDescription.ts` drafts the
 job description the operator signs, and `jobDescriptionOffer.ts` offers it in the
-thread once a wait Ray met ends. `app/composition/onboardingCopilot.ts` builds Ray's
-onboarding mode over them as one `CopilotModeContribution` (its cards, which turns
-run in it, the brief block they read, the `onboarding_bundle` proposal adapter, and
-the ports its tools call) and posts the brief's `onboarding.opened`, first-answer
+thread, between cards, once the wait ends. `app/composition/onboardingCopilot.ts`
+builds Ray's onboarding mode over them as one `CopilotModeContribution` (its cards,
+which turns run in it, the brief block they read, and the ports its tools call),
+reads Ray's pending job-description proposals for the brief
+(`JobDescriptionProposals`), and posts the brief's `onboarding.opened`, first-answer
 and job-description lines into the thread through Ray's proactive messages, so
-onboarding reaches Ray only through the `OnboardingMessages` port.
+onboarding reaches Ray only through its own ports. The `onboarding_bundle` proposal
+adapter is registered with the first-party adapters in
+`app/server/builders/onboarding.ts`, and Ray refuses to boot while any first-party
+target type has no adapter.
 See the module brief in `backend/src/modules/onboarding/README.md`.
 
 Public surfaces and contracts:

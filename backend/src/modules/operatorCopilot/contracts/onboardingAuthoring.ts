@@ -1,6 +1,5 @@
 import type { JobDescriptionNext, JobDescriptionPayload, JobDescriptionWait, OnboardingBundle, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
 import type { CopilotContextContributor } from "../context/contributor.js";
-import type { CopilotOnboardingBundleProposalAdapter } from "../contracts.js";
 import type { CopilotCardRegistry } from "../messageCards.js";
 import type { CopilotThreadStore } from "../threadStore.js";
 
@@ -99,16 +98,15 @@ export interface CopilotOnboardingPort {
 
 /**
  * Everything the onboarding mode brings to Ray, as one object composition builds once: the card
- * types its tools and posts show, which turns run in it, the brief block those turns read, the
- * proposal it drafts, and the ports its own tools call. The catalog builds the tools from `tools`, so they are governed and
- * reviewed with every other tool; the turn loop and the proactive job read the rest.
+ * types its tools and posts show, which turns run in it, the brief block those turns read, and the
+ * ports its own tools call. The catalog builds the tools from `tools`, so they are governed and
+ * reviewed with every other tool; the turn loop and the proactive job read the rest. The job
+ * description's proposal adapter is not the mode's: it is registered with the first-party ones.
  */
 export interface CopilotModeContribution {
   readonly cards: CopilotCardRegistry;
   readonly modes: CopilotTurnModePort;
   readonly context: CopilotContextContributor;
-  /** The job description proposal, read and applied through the same service path as every other proposal. */
-  readonly proposals: readonly [CopilotOnboardingBundleProposalAdapter];
   readonly tools: {
     readonly onboarding: CopilotOnboardingPort;
     /** Where a shown card's row lives until the turn's message carries it, and where an open one is found again. */

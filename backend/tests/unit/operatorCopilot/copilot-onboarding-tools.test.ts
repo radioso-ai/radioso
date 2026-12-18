@@ -218,7 +218,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: SESSION }) }, jobs, outcomes, messages: threadMessages.messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn.") };
   const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription, proposals: onboardingBundleProposals(repository) });
-  const copilot = buildOnboardingCopilot({ interview, jobDescription, threads: repository, queue: jobs, messages: threadMessages });
+  const copilot = buildOnboardingCopilot({ interview, threads: repository, queue: jobs, messages: threadMessages });
   const proactive = createCopilotProactiveMessageHandler({
     threads: repository,
     cards: copilot.cards,

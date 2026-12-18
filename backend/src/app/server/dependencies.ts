@@ -1092,7 +1092,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     usageLimitPolicy: infrastructure.usageLimitPolicy,
     auditService: infrastructure.auditService,
     workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver,
-    proposalAdapters: copilotProposalAdapters,
+    proposalAdapters: [...copilotProposalAdapters, ...onboarding.copilotProposals],
     contributedProposals: copilotContributions.proposals,
     prompt: copilotPrompt,
     tools: copilotToolCatalog, mode: onboarding.copilot,

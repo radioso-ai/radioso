@@ -6,6 +6,7 @@ import { createCopilotWorkspaceAccountResolver } from "../../composition/copilot
 import { buildOnboardingCopilot, createOnboardingThreadMessages, onboardingBundleProposals } from "../../composition/onboardingCopilot.js";
 import { buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
 import type { CrawlerPort } from "../../../modules/agentWizard/public.js";
+import { createOnboardingBundleProposalAdapter } from "../../../modules/operatorCopilot/public.js";
 import { assertPublicWebsiteUrl, createRadiosoSiteUrlDiscovery } from "../../../modules/websiteCrawler/public.js";
 import { createRewriteTierStructuredInferenceFactory } from "../../../shared/infra/llm/contextualGateways.js";
 import type { LlmCapabilityResolver } from "../../../shared/infra/llm/capabilityResolver.js";
@@ -81,10 +82,11 @@ export const buildOnboardingServices = (input: {
   });
   const copilot = buildOnboardingCopilot({
     interview: onboarding.interview,
-    jobDescription,
     threads: new CopilotThreadRepository(infrastructure.database.kysely),
     queue: input.queue,
     messages: threadMessages,
   });
-  return { service: onboarding.service, jobHandlers: onboarding.jobHandlers, copilot, jobDescription };
+  // Ray reads and applies the job description's proposal like any first-party one, in any mode.
+  const copilotProposals = [createOnboardingBundleProposalAdapter({ bundle: jobDescription })] as const;
+  return { service: onboarding.service, jobHandlers: onboarding.jobHandlers, copilot, copilotProposals, jobDescription };
 };

@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../../src/app/config/env.js";
 import type { AppDependencies } from "../../src/app/server/types.js";
 import type { ApplicationModule } from "../../src/app/composition/index.js";
+import { buildOperatorCopilot } from "../../src/app/server/builders/operatorCopilot.js";
 import { buildDependencies } from "../../src/app/server/dependencies.js";
 import { PostgresAssistantTurnPersistence } from "../../src/modules/chat/infra/postgresAssistantTurnPersistence.js";
 import { ChatTurnLifecycle } from "../../src/modules/chat/services/chatTurnLifecycle.js";
@@ -708,6 +709,15 @@ describe("runtime startup", () => {
       } finally {
         await dependencies.connectorDb.close();
       }
+    });
+
+    // The job description's adapter is registered with the first-party ones, not with the onboarding
+    // mode, so its card still reads and applies once the thread has left onboarding.
+    it("boots Ray only with an adapter for every first-party target type, the job description's among them", async () => {
+      const dependencies = buildDependencies(createEnv());
+      await dependencies.connectorDb.close();
+
+      expect(() => buildOperatorCopilot({ proposalAdapters: [] } as unknown as Parameters<typeof buildOperatorCopilot>[0])).toThrow(/no proposal adapter for .*onboarding_bundle/u);
     });
 
     it("refuses to boot when a module contributes an adapter for a first-party target type", () => {

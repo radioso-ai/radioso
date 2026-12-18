@@ -207,7 +207,6 @@ export class StarterPackDraftService {
     return { outputLanguage: pack.outputLanguage, routineOrigin, items };
   }
 
-  /** Counts and enums only: never the procedure, the diagnostics' text, or the fallback's words. */
   /** The routine drafted from the procedure; null when the drafter could not turn it into one. */
   private async draftRoutine(input: {
     workspaceId: string;
@@ -238,6 +237,7 @@ export class StarterPackDraftService {
     }
   }
 
+  /** Counts and enums only: never the procedure, the diagnostics' text, or the fallback's words. */
   private async recordOrigin(input: {
     workspaceId: string;
     agentId: string;

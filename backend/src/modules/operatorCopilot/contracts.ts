@@ -183,7 +183,7 @@ export const withCopilotActor = (
  * `proposalContribution.ts`). The published OpenAPI enum stays this array: the contract this
  * repository publishes describes this repository's surfaces.
  */
-export const copilotProposalTargetTypes = ["directive", "agent", "agent_setting", "routine", "agent_skill", "context_variable", "document", "document_operation", "ingestion_settings", "website_crawl", "workspace_setting", "agent_publication", "agent_greeting", "privacy_setting", "time_zone_setting"] as const;
+export const copilotProposalTargetTypes = ["directive", "agent", "agent_setting", "routine", "agent_skill", "context_variable", "document", "document_operation", "ingestion_settings", "website_crawl", "workspace_setting", "agent_publication", "agent_greeting", "privacy_setting", "time_zone_setting", "onboarding_bundle"] as const;
 export type CopilotProposalTargetType = (typeof copilotProposalTargetTypes)[number];
 /**
  * A stored or streamed proposal's target type: a first-party {@link CopilotProposalTargetType}, or
@@ -216,6 +216,8 @@ export const copilotProposalPermissions = {
   // A shorter retention window erases conversations, so applying one takes what deleting one takes.
   privacy_setting: { read: ["workspace.settings.read"], manage: ["workspace.settings.manage", "workspace.history.delete"] },
   time_zone_setting: { read: ["workspace.settings.read"], manage: ["workspace.settings.manage"] },
+  // Signing writes the agent's drafts and turns the operator's notes into a document, so it takes what both take.
+  onboarding_bundle: { read: ["workspace.agents.read"], manage: ["workspace.agents.manage", "workspace.documents.manage"] },
 } as const satisfies Record<CopilotProposalTargetType, {
   readonly read: readonly [AccountPermission, ...AccountPermission[]];
   readonly manage: readonly [AccountPermission, ...AccountPermission[]];
@@ -374,6 +376,13 @@ export interface CopilotProposalAdapter {
    * retryable, which is right for every adapter whose target always addresses an existing row.
    */
   canRetryAfterInterruptedApply?(targetRef: unknown, payload: unknown): boolean;
+  /**
+   * Whether the proposal takes these unticked items, asked of its stored payload before it is
+   * claimed, so a key the payload does not hold or cannot leave out is refused while the card can
+   * still be applied. An adapter without it takes none: the service refuses any non-empty selection
+   * for it, so a card that offers no unticking never applies less than it showed.
+   */
+  acceptsSelection?(payload: unknown, selection: CopilotProposalSelection): boolean;
   /** Required by the reviewed MCP executor before it can retry an expired apply claim. */
   reconcileMcpInterruptedApply?(input: {
     readonly workspaceId: string;
@@ -397,13 +406,25 @@ export interface CopilotProposalApplyContext {
   readonly surface: CopilotSurface;
   /** The acting account is part of the owner mutation audit trail, never inferred from a receipt. */
   readonly accountId: string;
-  readonly executionInvocationId?: string;
   /** Present only while the reviewed MCP executor settles this proposal. */
+  readonly executionInvocationId?: string;
+  /** The proposal being applied, which an owner may key its mutation by. */
   readonly proposalId?: string;
-  /** Exact claim fence; only the executor that acquired it may settle the receipt. */
+  /** Exact claim fence; only the reviewed MCP executor that acquired it may settle the receipt. */
   readonly applyClaimedAt?: Date;
+  /** The operator applying it. */
   readonly operatorUserId?: string;
+  /** The items the operator unticked; only an adapter that accepts a selection is ever handed one. */
+  readonly selection?: CopilotProposalSelection;
 }
+
+/** The items an operator unticked on a proposal card before applying it, by the keys its payload names. */
+export interface CopilotProposalSelection {
+  readonly excludedItemKeys: readonly string[];
+}
+
+/** The most items one apply can untick. */
+export const MAX_COPILOT_PROPOSAL_EXCLUDED_ITEMS = 20;
 
 /** Composition supplies receipt settlement; owners receive only its transaction callback. */
 export interface CopilotReviewedReceiptPort {
@@ -583,6 +604,15 @@ export interface CopilotDocumentOperationProposalAdapter extends CopilotProposal
 }
 
 /**
+ * The job description of an onboarding brief, signed as one approval. The brief drafts it and
+ * signs it; the adapter reads its token through the brief and takes the items the operator
+ * unticked, each one an item the payload marks excludable.
+ */
+export interface CopilotOnboardingBundleProposalAdapter extends CopilotProposalAdapter {
+  readonly targetType: "onboarding_bundle";
+}
+
+/**
  * Every adapter a tool factory may be handed, discriminated by `targetType`. One declaration so a
  * new target type reaches every proposal tool at once instead of being added to each one by hand.
  */
@@ -601,7 +631,8 @@ export type CopilotAnyProposalAdapter =
   | CopilotAgentPublicationProposalAdapter
   | CopilotAgentGreetingProposalAdapter
   | CopilotPrivacySettingProposalAdapter
-  | CopilotTimeZoneSettingProposalAdapter;
+  | CopilotTimeZoneSettingProposalAdapter
+  | CopilotOnboardingBundleProposalAdapter;
 
 export type CopilotProposalAdapterRegistry = ReadonlyArray<CopilotAnyProposalAdapter>;
 
@@ -687,6 +718,11 @@ export interface CopilotToolDescriptor<TInput = unknown, TOutput = unknown> {
    * `surfaces`: a tool reaches an operator being onboarded only once someone has decided it should.
    */
   readonly modes?: readonly CopilotMode[];
+  /**
+   * The call is the turn's last tool use once it does its work: Ray's next step is offered no
+   * tools, so it writes the reply. A refusal does not end it, so Ray can still recover.
+   */
+  readonly endsToolUse?: true;
   /**
    * The tool records what the operator's message says: an answer, a site, pasted text. On a turn
    * that answers a card a call records nothing and completes with {@link COPILOT_ALREADY_RECORDED},

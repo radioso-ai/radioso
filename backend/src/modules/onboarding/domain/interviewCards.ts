@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { FILES_PER_SOURCE, PASTED_TEXT_MAX_CHARS } from "../contracts/briefs.js";
-import { SLOT_URL_MAX_LENGTH, type SlotStatus } from "../contracts/slots.js";
+import { NAME_MAX_LENGTH, SLOT_URL_MAX_LENGTH, VOICE_ADJUSTMENT_MAX_LENGTH, type SlotStatus } from "../contracts/slots.js";
 
 /**
  * The interview's cards: the one the brief waits on, the ones Ray may show next, and what each
@@ -9,7 +9,7 @@ import { SLOT_URL_MAX_LENGTH, type SlotStatus } from "../contracts/slots.js";
  */
 
 /** The card types onboarding answers. */
-export const interviewCardTypes = ["sources", "question", "first_answer"] as const;
+export const interviewCardTypes = ["sources", "question", "first_answer", "voice", "name"] as const;
 export type InterviewCardType = (typeof interviewCardTypes)[number];
 
 /** The slots a question card asks. */
@@ -19,10 +19,12 @@ export type QuestionSlot = (typeof questionSlots)[number];
 export type InterviewCard =
   | { readonly card: "sources" }
   | { readonly card: "question"; readonly slot: QuestionSlot }
-  | { readonly card: "first_answer" };
+  | { readonly card: "first_answer" }
+  | { readonly card: "voice" }
+  | { readonly card: "name" };
 
 /** The cards Ray shows through `show_onboarding_card`; the first answer's arrives with the event that reports it. */
-export const showableCardTypes = ["sources", "question"] as const;
+export const showableCardTypes = ["sources", "question", "voice", "name"] as const;
 export type ShowableCard = Extract<InterviewCard, { card: (typeof showableCardTypes)[number] }>;
 
 interface InterviewFacts {
@@ -33,6 +35,8 @@ interface InterviewFacts {
   readonly firstAnswerReady: boolean;
   /** The operator gave a verdict on that answer; one on an earlier question's answer does not count. */
   readonly firstAnswerJudged: boolean;
+  /** The voices and names to choose from are on the brief. */
+  readonly identityOptionsReady: boolean;
 }
 
 export interface InterviewPlan {
@@ -45,35 +49,49 @@ const answered = (status: SlotStatus | null): boolean => status === "settled" ||
 
 /**
  * Material first, then the operator's own question, then what they make of the first answer, then
- * the procedure. The procedure's card follows the question's, more material is taken until the
- * brief is signed, and a signed brief asks nothing.
+ * the voice and the name once their options are drafted, then the procedure. The procedure's card
+ * follows the question's, the voice and name cards follow their options, more material is taken
+ * until the brief is signed, and a signed brief asks nothing.
  */
 export const planInterview = (facts: InterviewFacts): InterviewPlan => {
   if (facts.signed) return { openCard: null, allowedCards: [] };
   const questionAnswered = answered(facts.slotStatus("first_question"));
   const procedureAnswered = answered(facts.slotStatus("procedure"));
+  const voiceAsked = facts.identityOptionsReady && !answered(facts.slotStatus("voice"));
+  const nameAsked = facts.identityOptionsReady && !answered(facts.slotStatus("name"));
   const allowedCards: ShowableCard[] = [
     ...(questionAnswered ? [] : [{ card: "question", slot: "first_question" } as const]),
     ...(questionAnswered && !procedureAnswered ? [{ card: "question", slot: "procedure" } as const] : []),
+    ...(voiceAsked ? [{ card: "voice" } as const] : []),
+    ...(nameAsked ? [{ card: "name" } as const] : []),
     { card: "sources" },
   ];
   const openCard: InterviewCard | null =
     facts.sourceCount === 0 ? { card: "sources" }
       : !questionAnswered ? { card: "question", slot: "first_question" }
         : facts.firstAnswerReady && !facts.firstAnswerJudged ? { card: "first_answer" }
-          : !procedureAnswered ? { card: "question", slot: "procedure" }
-            : null;
+          : voiceAsked ? { card: "voice" }
+            : nameAsked ? { card: "name" }
+              : !procedureAnswered ? { card: "question", slot: "procedure" }
+                : null;
   return { openCard, allowedCards };
 };
 
 const uuid = z.string().uuid();
+const digest = z.string().regex(/^[0-9a-f]{16}$/u);
 
 /** What a card's row holds: the brief, and the slot or question it is about. */
 export const cardRefSchemas = {
   sources: z.object({ briefId: uuid }).strict(),
   question: z.object({ briefId: uuid, slot: z.enum(questionSlots) }).strict(),
-  first_answer: z.object({ briefId: uuid, questionDigest: z.string().regex(/^[0-9a-f]{16}$/u) }).strict(),
+  first_answer: z.object({ briefId: uuid, questionDigest: digest }).strict(),
+  /** The voices and names the card offers, by digest: options drafted again make it stale. */
+  voice: z.object({ briefId: uuid, optionsDigest: digest }).strict(),
+  name: z.object({ briefId: uuid, optionsDigest: digest }).strict(),
 } as const satisfies Record<InterviewCardType, z.ZodType>;
+
+/** The most voices and names the options hold. */
+const IDENTITY_OPTIONS_MAX = 3;
 
 /** The most guesses a question card offers: the first read keeps three likely questions and two hand-off situations. */
 const CHIPS_MAX = 3;
@@ -94,6 +112,16 @@ export const cardAnswerSchemas = {
     z.object({ skip: z.literal(true) }).strict(),
   ]),
   first_answer: z.object({ verdict: z.enum(["right", "not_quite"]), correction: z.string().trim().min(1).max(1000).optional() }).strict(),
+  /** A skip keeps the first voice, marked assumed. */
+  voice: z.union([
+    z.object({ index: z.number().int().min(0).max(IDENTITY_OPTIONS_MAX - 1), adjustment: z.string().trim().min(1).max(VOICE_ADJUSTMENT_MAX_LENGTH).optional() }).strict(),
+    z.object({ skip: z.literal(true) }).strict(),
+  ]),
+  /** A name picked from the card, or one the operator typed; a skip leaves the brief to choose one, marked assumed. */
+  name: z.union([
+    z.object({ name: z.string().trim().min(1).max(NAME_MAX_LENGTH), how: z.enum(["chose", "typed"]) }).strict(),
+    z.object({ skip: z.literal(true) }).strict(),
+  ]),
 } as const satisfies Record<InterviewCardType, z.ZodType>;
 
 export type InterviewCardAnswer<T extends InterviewCardType> = z.infer<(typeof cardAnswerSchemas)[T]>;
@@ -106,5 +134,6 @@ export const cardAnswerKind = (answer: unknown): "chip" | "typed" | "upload" | "
   if ("documentIds" in answer) return "upload";
   if ("tellMyself" in answer) return "tell_myself";
   if ("chip" in answer) return "chip";
+  if ("how" in answer) return answer.how === "typed" ? "typed" : "chip";
   return "url" in answer || "text" in answer || "correction" in answer ? "typed" : "chip";
 };

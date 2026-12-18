@@ -1,4 +1,5 @@
 import type { BackgroundJobFailureContext } from "../../../shared/background-jobs/index.js";
+import type { JobDescriptionPayload } from "./jobDescription.js";
 import type { SlotKey, SlotOrigin, SlotSourceRef, SlotStatus } from "./slots.js";
 import type { SetupOutcomeId, SetupOutcomeState } from "./setupOutcomes.js";
 
@@ -44,6 +45,8 @@ export interface BriefObserved {
   readonly notesIngestEnded?: { readonly reason: NotesIngestEndReason };
   /** The cards answered on the brief's thread, each with its answer's digest, so a card keeps its first answer. */
   readonly cardAnswers?: Readonly<Record<string, string>>;
+  /** Ray asked for the job description while it still waited, so the job that ends the wait offers it in the thread. */
+  readonly jobDescriptionAwaited?: true;
 }
 
 export interface BriefRecord {
@@ -56,6 +59,8 @@ export interface BriefRecord {
   readonly operatorLanguage: string | null;
   readonly agentLanguage: string | null;
   readonly signedAt: Date | null;
+  /** The Ray proposal whose apply signed the brief, so a retried apply knows its own signing. */
+  readonly signedProposalId: string | null;
   readonly setupCompletedAt: Date | null;
   readonly observed: BriefObserved;
   readonly createdAt: Date;
@@ -104,6 +109,19 @@ export interface OnboardingMessages {
     event: { kind: string; facts: Readonly<Record<string, string | number | boolean | null>> };
     language: string | null;
     card: { cardType: string; cardRef: Readonly<Record<string, string>> };
+  }): Promise<void>;
+  /**
+   * Offers a drafted job description in its thread as Ray's proposal, once per event id and thread.
+   * The proposal pending there at the same version is offered again rather than a second one.
+   */
+  offerJobDescription(input: {
+    workspaceId: string;
+    conversationId: string;
+    operatorUserId: string;
+    language: string | null;
+    eventId: string;
+    event: { kind: string; facts: Readonly<Record<string, string | number | boolean | null>> };
+    draft: { briefId: string; payload: JobDescriptionPayload; versionToken: string };
   }): Promise<void>;
 }
 

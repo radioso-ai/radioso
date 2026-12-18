@@ -1,7 +1,7 @@
 import { CopilotThreadRepository } from "../../../db/repositories/copilotThreadRepository.js";
 import { OperatorMcpAuthorizationRepository } from "../../../db/repositories/operatorMcpAuthorizationRepository.js";
 import type { AccountAccessService } from "../../../modules/account/public.js";
-import { OperatorCopilotService, createCopilotCardRegistry, createCopilotProactiveMessageHandler } from "../../../modules/operatorCopilot/public.js";
+import { OperatorCopilotService, copilotProposalTargetTypes, createCopilotCardRegistry, createCopilotProactiveMessageHandler } from "../../../modules/operatorCopilot/public.js";
 import type { BackgroundJobHandlerRegistration } from "../../../shared/background-jobs/index.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
@@ -22,6 +22,10 @@ export const buildOperatorCopilot = (
   },
 ): { readonly service: OperatorCopilotService; readonly proactiveMessageHandler: BackgroundJobHandlerRegistration } => {
   const { db, accountAccessService, metricsRegistry, ...deps } = input;
+  // A stored proposal is read and applied through its target type's adapter whatever mode its
+  // thread is in now, so every first-party target type has one before Ray boots.
+  const unadapted = copilotProposalTargetTypes.filter((targetType) => !(deps.proposalAdapters ?? []).some((adapter) => adapter.targetType === targetType));
+  if (unadapted.length > 0) throw new Error(`Ray has no proposal adapter for ${unadapted.join(", ")}`);
   const threads = new CopilotThreadRepository(db);
   // One registry for the turn loop and the proactive job, so a card either can show the other can too.
   const cards = deps.mode?.cards ?? createCopilotCardRegistry([]);

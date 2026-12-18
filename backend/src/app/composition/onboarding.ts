@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { OnboardingBriefRepository } from "../../db/repositories/onboardingBriefRepository.js";
 import { OnboardingMaterialRepository } from "../../db/repositories/onboardingMaterialRepository.js";
 import type { StarterPackDraftService } from "../../modules/agentStarterPack/public.js";
@@ -11,6 +9,9 @@ import {
   createFirstAnswerJobHandler,
   createFirstReadJobHandler,
   createIdentityOptionsJobHandler,
+  createJobDescriptionOffer,
+  createOfferJobDescriptionJobHandler,
+  createLanguageDetector,
   createNotesIngestJobHandler,
   createRankPagesJobHandler,
   createStartCrawlJobHandler,
@@ -18,7 +19,8 @@ import {
   type DraftAnswer,
   type DraftAnswerProbe,
   type KeyPageReader,
-  type LanguageDetector,
+  type JobDescriptionProposals,
+  type OnboardingBundle,
   type OnboardingMessages,
   type OnboardingModelCalls,
   type OnboardingObservability,
@@ -35,7 +37,6 @@ import { AppError } from "../../shared/domain/errors.js";
 import { USAGE_LIMIT_EXCEEDED_CODE } from "../../shared/domain/usageLimitPolicy.js";
 import type { createRewriteTierStructuredInferenceFactory } from "../../shared/infra/llm/contextualGateways.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
-import type { ResponseLanguageDetector } from "../../shared/services/responseLanguageDetector.js";
 
 /** The one ingestion call onboarding makes: pasted text, stored as a document. */
 interface OnboardingDocumentIngestion {
@@ -122,30 +123,18 @@ const draftAnswerProbe = (executions: OnboardingCompositionInput["executions"], 
 };
 
 const modelCalls = (factory: ReturnType<typeof createRewriteTierStructuredInferenceFactory>): OnboardingModelCalls => ({
-  complete: async ({ workspaceId, agentId, operation, attemptKey, prompt, schemaName, schema, maxOutputTokens, signal }) => {
+  complete: async ({ workspaceId, agentId, operation, attemptKey, prompt, schemaName, schema, maxOutputTokens, reasoningEffort, signal }) => {
     const modelCallContext = { workspaceId, agentId, surface: ONBOARDING_SURFACE, operation: `onboarding_${operation}`, attemptKey };
     const inference = await factory.create({ workspaceContext: { workspaceId }, modelCallContext });
     const completion = await inference.complete({
       prompt,
       maxOutputTokens,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       responseFormat: { type: "json_schema", name: schemaName, strict: true, schema },
       operation: modelCallContext,
       signal,
     });
     return completion.text;
-  },
-});
-
-const languageDetector = (detector: ResponseLanguageDetector): LanguageDetector => ({
-  detect: async ({ workspaceId, text, signal }) => {
-    const detection = await detector.detect({
-      query: text,
-      history: [],
-      workspaceContext: { workspaceId },
-      usageContext: { workspaceId, requestId: randomUUID(), surface: ONBOARDING_SURFACE, operation: "onboarding_language", attemptKey: `onboarding.language:${randomUUID()}` },
-      signal,
-    });
-    return detection.responseLanguage ?? null;
   },
 });
 
@@ -189,11 +178,13 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly crawlingEnabled: boolean;
   readonly executions: Parameters<typeof createKeyedTestTurns>[0];
   readonly inference: ReturnType<typeof createRewriteTierStructuredInferenceFactory>;
-  readonly languageDetector: ResponseLanguageDetector;
   readonly setupOutcomes: SetupOutcomesReader;
   readonly starterPackDraftService: Pick<StarterPackDraftService, "draft">;
   /** The brief's Ray thread; without it a brief opens none and its jobs post nothing. */
   readonly messages?: OnboardingMessages | null;
+  /** The job description Ray's thread proposes, and the proposals of it Ray made. */
+  readonly jobDescription: Pick<OnboardingBundle, "draft">;
+  readonly jobDescriptionProposals: JobDescriptionProposals;
 }
 
 /**
@@ -212,7 +203,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
   const websites = websiteSources({ ...input, accountOf });
   const discovery = siteUrlDiscovery(input.discovery);
   const models = modelCalls(input.inference);
-  const languages = languageDetector(input.languageDetector);
+  const languages = createLanguageDetector(models, observability);
   const answers = draftAnswerProbe(input.executions, accountOf);
   const documents = documentIntake(input.documents, accountOf);
   const service = new OnboardingService({
@@ -232,8 +223,14 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
     service,
     answers,
     websites,
+    jobDescription: input.jobDescription,
+    proposals: input.jobDescriptionProposals,
     telemetry: input.telemetry ?? null,
   });
+  // Offered only into the brief's Ray thread, and only between the interview's cards.
+  const offer = input.messages
+    ? createJobDescriptionOffer({ ...observability, briefs, messages: input.messages, jobDescription: input.jobDescription, openCard: (ref) => interview.openCard(ref) })
+    : null;
   return {
     service,
     interview,
@@ -242,9 +239,10 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
       createRankPagesJobHandler({ ...observability, briefs, progress: material, discovery, languages, models, jobs: input.queue }),
       createStartCrawlJobHandler({ ...observability, briefs, progress: material, websites, discovery, jobs: input.queue }),
       createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: answers, excerpts: material, jobs: input.queue, messages: input.messages ?? null }),
-      createIdentityOptionsJobHandler({ ...observability, briefs, answers, models }),
+      createIdentityOptionsJobHandler({ ...observability, briefs, answers, models, offer }),
       createNotesIngestJobHandler({ ...observability, briefs, documents }),
-      createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models }),
+      createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models, offer }),
+      ...(offer ? [createOfferJobDescriptionJobHandler({ ...observability, offer })] : []),
     ],
   };
 };

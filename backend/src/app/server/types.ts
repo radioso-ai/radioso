@@ -181,7 +181,7 @@ import type {
 } from "../../modules/embeddingProfiles/public.js";
 import type { CopilotContextContributor, CopilotEmptyStateService, OperatorCopilotService } from "../../modules/operatorCopilot/public.js";
 import type { OperatorMcpApplicationService } from "../../modules/operatorCopilot/public.js";
-import type { CopilotRepositoryPort } from "../../modules/operatorCopilot/public.js";
+import type { CopilotVersionedProposals, CopilotRepositoryPort } from "../../modules/operatorCopilot/public.js";
 import type { CopilotRetentionWorker } from "../../modules/operatorCopilot/public.js";
 import type { TtlRetentionWorker } from "../../shared/domain/ttlRetentionWorker.js";
 import type { PeriodicTaskRunner } from "../composition/periodicTaskRunner.js";
@@ -530,7 +530,7 @@ export interface AppDependencies {
   copilotWorkspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResolver;
   qualitySignalsService: QualityTurnsService;
   audiencePulseService: AudiencePulsePort;
-  copilotRepository: CopilotRepositoryPort;
+  copilotRepository: CopilotRepositoryPort & CopilotVersionedProposals;
   crawlerProvider: {
     fetchPageWithScreenshot(url: string, options?: {
       signal?: AbortSignal;

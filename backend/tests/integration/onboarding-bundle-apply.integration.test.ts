@@ -9,12 +9,23 @@ import { AccountRepository } from "../../src/db/repositories/accountRepository.j
 import { AgentRepository } from "../../src/db/repositories/agentRepository.js";
 import { AgentRevisionRepository } from "../../src/db/repositories/agentRevisionRepository.js";
 import { BackgroundJobRepository } from "../../src/db/repositories/backgroundJobRepository.js";
+import { CopilotRepository } from "../../src/db/repositories/copilotRepository.js";
+import { CopilotThreadRepository } from "../../src/db/repositories/copilotThreadRepository.js";
 import { OnboardingBriefRepository } from "../../src/db/repositories/onboardingBriefRepository.js";
 import { RoutineDefinitionRepository } from "../../src/db/repositories/routineDefinitionRepository.js";
 import { WorkspaceRepository } from "../../src/db/repositories/workspaceRepository.js";
 import { AgentService, AuthoredDirectiveService } from "../../src/modules/agents/public.js";
 import type { StarterPackApplyService } from "../../src/modules/agentStarterPack/public.js";
 import type { SlotKey, SlotOrigin, SlotStatus } from "../../src/modules/onboarding/contracts/slots.js";
+import { createNotesIngestJobHandler } from "../../src/modules/onboarding/public.js";
+import {
+  OperatorCopilotService,
+  createOnboardingBundleProposalAdapter,
+  firstPartyCopilotProposalTargetTypes,
+  type CopilotModeContribution,
+  type CopilotToolDescriptor,
+} from "../../src/modules/operatorCopilot/public.js";
+import { createOnboardingCopilotTools } from "../../src/modules/operatorCopilot/tools/onboarding.js";
 import { RoutineDefinitionService } from "../../src/modules/routines/public.js";
 import { DefaultBackgroundJobQueue, NoopBackgroundJobWake } from "../../src/shared/background-jobs/backgroundJobQueue.js";
 import type { BackgroundJobQueue } from "../../src/shared/background-jobs/index.js";
@@ -133,7 +144,7 @@ describeIntegration("signing the job description against Postgres", () => {
     return { service, queue, agentWrites, localeChanges };
   };
 
-  const seed = async (options: { defaultAgent?: boolean } = {}) => {
+  const seed = async (options: { defaultAgent?: boolean; agentLanguage?: string } = {}) => {
     const account = await new AccountRepository(database.kysely).create({ name: "Stillwater", email: `onboarding-sign-${randomUUID()}@example.com`, passwordHash: "hash" });
     const workspace = await new WorkspaceRepository(database.kysely).create(account.id, "Stillwater workspace");
     const agents = new AgentRepository(database.kysely);
@@ -142,7 +153,7 @@ describeIntegration("signing the job description against Postgres", () => {
     await agents.setDefault(workspace.id, other.id);
     const briefs = new OnboardingBriefRepository(database.kysely);
     const { brief } = await briefs.findOrCreate({ workspaceId: workspace.id, agentId: agent.id, operatorUserId: randomUUID(), operatorLanguage: "en" });
-    await briefs.setAgentLanguage({ briefId: brief.id, tag: "en" });
+    await briefs.setAgentLanguage({ briefId: brief.id, tag: options.agentLanguage ?? "en" });
     for (const [key, value, origin, status] of BRIEF_SLOTS) {
       await briefs.writeSlot({ briefId: brief.id, key, value, origin, status, sourceRef: null });
     }
@@ -222,15 +233,29 @@ describeIntegration("signing the job description against Postgres", () => {
     expect(await service.draft(seeded)).toEqual({ state: "signed" });
   });
 
-  it("writes nothing twice when the same proposal is applied again", async () => {
+  it("signs a brief whose stored language is a language's name, with the greeting and a locale tag from the operator's language", async () => {
+    // What an earlier detector stored: the language's name, not its tag.
+    const seeded = await seed({ agentLanguage: "English" });
+    const { service } = build();
+
+    const { draft, result } = await sign(service, seeded, []);
+
+    expect(draft.payload.items.map((entry) => entry.itemKey)).toContain("greeting");
+    expect(result).toMatchObject({ outcome: "applied" });
+    expect(await stateOf(seeded)).toMatchObject({ locale: "en", greeting: { exactContent: { variants: [{ locale: "en" }] } } });
+  });
+
+  it("reports the signing applied and writes nothing twice when the same proposal is applied again, and stale for another", async () => {
     const seeded = await seed();
     const { service } = build();
     const proposalId = randomUUID();
     const { draft } = await sign(service, seeded, [], proposalId);
 
     const again = await service.apply({ ...seeded, versionToken: draft.versionToken, excludedItemKeys: [], proposalId });
+    const other = await service.apply({ ...seeded, versionToken: draft.versionToken, excludedItemKeys: [], proposalId: randomUUID() });
 
-    expect(again).toEqual({ outcome: "stale", reason: "brief_changed" });
+    expect(again).toEqual({ outcome: "applied", appliedRef: { briefId: seeded.briefId, agentId: seeded.agentId, alreadySigned: true } });
+    expect(other).toEqual({ outcome: "stale", reason: "brief_changed" });
     expect(await stateOf(seeded)).toMatchObject({ directives: ["No price promises", "No refunds"], routines: ["change-booking"], jobs: 1, packApplies: [`onboarding-bundle:${proposalId}`] });
   });
 
@@ -324,5 +349,97 @@ describeIntegration("signing the job description against Postgres", () => {
 
     expect(result).toEqual({ outcome: "stale", reason: "agent_draft_changed" });
     expect(await stateOf(seeded)).toEqual({ ...before, instruction: "Answer in full sentences." });
+  });
+
+  /** Ray over Postgres with the job description proposal, and its propose tool calling the thread's brief. */
+  const ray = async (service: ReturnType<typeof build>["service"], seeded: Seeded) => {
+    const repository = new CopilotRepository(database.kysely, firstPartyCopilotProposalTargetTypes);
+    const audits: Array<{ eventType: string; metadata: Record<string, unknown> }> = [];
+    const auditService = { record: async (event: { eventType: string; metadata: Record<string, unknown> }) => { audits.push(event); } };
+    const copilot = new OperatorCopilotService({
+      contributedProposals: { targetTypes: firstPartyCopilotProposalTargetTypes, adapters: [], contributions: [] },
+      repository,
+      capabilityRunner: { runStreaming: vi.fn() },
+      usageLimitPolicy: { reserveAnswer: async () => ({ commit: async () => {}, release: async () => {} }) } as unknown as ConstructorParameters<typeof OperatorCopilotService>[0]["usageLimitPolicy"],
+      auditService,
+      workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "stillwater" },
+      prompt: "You are Ray.",
+      tools: [],
+      proposalAdapters: [createOnboardingBundleProposalAdapter({ bundle: service })],
+      currentAuthorization: { hasAllPermissions: async () => true },
+    });
+    await database.query("INSERT INTO users (id, email, password_hash) VALUES ($1,$2,$3)", [seeded.operatorUserId, `onboarding-sign-operator-${seeded.operatorUserId}@example.com`, "hash"]);
+    const conversation = await repository.createConversation({ workspaceId: seeded.workspaceId, operatorUserId: seeded.operatorUserId, title: null });
+    const onboarding = {
+      jobDescription: async () => {
+        const draft = await service.draft(seeded);
+        if (draft.state === "signed") throw new Error("expected an unsigned brief");
+        return draft.state === "ready" ? { ...draft, briefId: seeded.briefId } : draft;
+      },
+    } as unknown as CopilotModeContribution["tools"]["onboarding"];
+    const tool = createOnboardingCopilotTools({ onboarding, onboardingCards: new CopilotThreadRepository(database.kysely), proposalRepository: repository, auditService })
+      .find((descriptor) => descriptor.name === "propose_job_description") as CopilotToolDescriptor;
+    const context = {
+      workspaceId: seeded.workspaceId, accountId: seeded.accountId, operatorUserId: seeded.operatorUserId, surface: "dashboard" as const, copilotConversationId: conversation.id,
+      currentAuthorization: { hasAllPermissions: async () => true },
+      pageContext: { view: "other" as const, agentId: null, conversationId: null, selection: null, entities: [] },
+    };
+    const propose = async () => await tool.createTool(context).invoke({}, { signal: new AbortController().signal } as never) as { proposalId: string; targetType: string; targetLabel: string };
+    const card = (proposalId: string) => copilot.getProposal({ workspaceId: seeded.workspaceId, operatorUserId: seeded.operatorUserId, proposalId });
+    const apply = (proposalId: string, excludedItemKeys: string[]) =>
+      copilot.applyProposal({ workspaceId: seeded.workspaceId, accountId: seeded.accountId, operatorUserId: seeded.operatorUserId, surface: "dashboard", proposalId, excludedItemKeys });
+    return { propose, card, apply, audits };
+  };
+
+  it("signs a brief Ray proposed: drafts on the agent, the name live, the unticked rule left out, and the notes read", async () => {
+    const seeded = await seed();
+    const { service } = build();
+    const { propose, card, apply, audits } = await ray(service, seeded);
+
+    const stale = await propose();
+    expect(stale).toMatchObject({ targetType: "onboarding_bundle", targetLabel: "Mira" });
+    // Asking again at the same version hands the pending card back rather than drafting a second.
+    expect((await propose()).proposalId).toBe(stale.proposalId);
+    expect(await card(stale.proposalId)).toMatchObject({ currentVersionMatches: true, preview: { targetLabel: "Mira" } });
+    // An edited slot moves the brief on, so the card drafted before it goes stale and Ray drafts again.
+    await new OnboardingBriefRepository(database.kysely).writeSlot({ briefId: seeded.briefId, key: "notes", value: { items: [{ text: "Check-in is from 3 pm.", origin: "operator" }, { text: "Dogs are welcome.", origin: "operator" }] }, origin: "operator", status: "settled", sourceRef: null });
+    expect(await card(stale.proposalId)).toMatchObject({ currentVersionMatches: false });
+    const fresh = await propose();
+
+    await expect(apply(fresh.proposalId, ["rule:directive-2"])).resolves.toMatchObject({ status: "applied", appliedRef: { excludedItemKeys: ["rule:directive-2"], notesQueued: true } });
+
+    const state = await stateOf(seeded);
+    expect(state).toMatchObject({
+      name: "Mira",
+      instruction: expect.stringContaining("The assistant answers guests' questions about stays at Stillwater Retreat."),
+      greeting: { exactWordsEnabled: true, exactContent: { variants: [{ locale: "en", body: "Hello, welcome to Stillwater Retreat. How can I help?" }] } },
+      directives: ["No price promises"],
+      routines: ["change-booking"],
+      brief: { signed_proposal_id: fresh.proposalId },
+      jobs: 1,
+    });
+    expect(state.neverList).toMatchObject({ value: { items: [{ itemKey: "directive-1", kept: true }, { itemKey: "directive-2", kept: false }] } });
+    expect(audits.find((event) => event.eventType === "copilot.proposal.applied")?.metadata).toMatchObject({ proposalId: fresh.proposalId, targetType: "onboarding_bundle", excludedItemCount: 1 });
+    await expect(apply(stale.proposalId, [])).resolves.toMatchObject({ status: "stale" });
+
+    // The queued notes job reads the notes into one document keyed by the brief.
+    const documents = { createText: vi.fn(async () => ({ documentId: randomUUID() })) };
+    const notes = createNotesIngestJobHandler({ briefs: new OnboardingBriefRepository(database.kysely), documents });
+    const queued = await database.kysely.selectFrom("background_jobs").select("payload").where("kind", "=", "onboarding.notes_ingest").where("idempotency_key", "=", seeded.briefId).executeTakeFirstOrThrow();
+    await notes.run(queued.payload, { jobId: "job", attempt: 1, signal: new AbortController().signal });
+    expect(documents.createText).toHaveBeenCalledWith({ workspaceId: seeded.workspaceId, title: "Notes from you", key: `onboarding-notes:${seeded.briefId}`, content: "Check-in is from 3 pm.\n\nDogs are welcome." });
+  });
+
+  it("marks an unticked routine declined and writes no routine, and refuses an item the card cannot untick", async () => {
+    const seeded = await seed();
+    const { service } = build();
+    const { propose, apply } = await ray(service, seeded);
+    const { proposalId } = await propose();
+
+    await expect(apply(proposalId, ["name"])).rejects.toMatchObject({ statusCode: 400, code: "selection_invalid" });
+    await expect(apply(proposalId, ["routine"])).resolves.toMatchObject({ status: "applied" });
+
+    expect(await stateOf(seeded)).toMatchObject({ routines: [], directives: ["No price promises", "No refunds"] });
+    expect((await new OnboardingBriefRepository(database.kysely).listSlots(seeded.briefId)).find((slot) => slot.key === "routine")).toMatchObject({ status: "declined" });
   });
 });

@@ -4,6 +4,7 @@ import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../
 import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import { slotOf } from "./briefFacts.js";
 import type { BriefRecord, BriefStore } from "./contracts/briefs.js";
+import type { JobDescriptionOffer } from "./jobDescriptionOffer.js";
 import type { OnboardingModelCalls, PackDraft, PackDrafter } from "./contracts/reading.js";
 import { OPERATOR_ORIGINS, PURPOSE_MAX_LENGTH, slotOrigins, type SlotKey, type SlotValue } from "./contracts/slots.js";
 import { assembleJob, procedureDigest } from "./jobs.js";
@@ -16,6 +17,8 @@ interface AssembleJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly packs: PackDrafter;
   readonly models: OnboardingModelCalls;
+  /** Offers the job description the brief waited for once the drafts land. */
+  readonly offer?: JobDescriptionOffer | null;
 }
 
 const purposeOutputSchema = z.object({ text: z.string().trim().min(1) });
@@ -167,6 +170,15 @@ const giveUp = async (deps: AssembleJobDependencies, payload: { workspaceId: str
 export const createAssembleJobHandler = (deps: AssembleJobDependencies): BackgroundJobHandlerRegistration =>
   backgroundJobHandler(
     assembleJob,
-    (payload, context) => runOnboardingJob(deps, { kind: assembleJob.kind, ...payload }, context, () => assemble(deps, payload, context.signal)),
-    { onDeadLetter: (payload) => giveUp(deps, payload) },
+    (payload, context) => runOnboardingJob(deps, { kind: assembleJob.kind, ...payload }, context, async () => {
+      const result = await assemble(deps, payload, context.signal);
+      await deps.offer?.(payload);
+      return result;
+    }),
+    {
+      onDeadLetter: async (payload) => {
+        await giveUp(deps, payload);
+        if (payload) await deps.offer?.(payload);
+      },
+    },
   );

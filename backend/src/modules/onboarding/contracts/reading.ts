@@ -4,6 +4,7 @@
  * crawler's discovery and start, the documents' chunks and statuses, Test Chat for the draft's
  * answer, and the model tiers. Onboarding never learns how any of them works.
  */
+import type { ReasoningEffort } from "../../../shared/infra/llm/providerTypes.js";
 import type { SlotValue } from "./slots.js";
 
 /** Why a document did not become readable, as the rail names it. */
@@ -155,7 +156,7 @@ export interface DraftAnswerProbe {
   readAnswer(input: { workspaceId: string; agentId: string; testSessionId: string; turnId: string }): Promise<string | null>;
 }
 
-export type OnboardingModelOperation = "first_read" | "rank_pages" | "purpose" | "identity_options";
+export type OnboardingModelOperation = "first_read" | "rank_pages" | "purpose" | "identity_options" | "language";
 
 /** One structured call on the cheap tier; the answer is the model's raw text, validated by the caller. */
 export interface OnboardingModelCalls {
@@ -168,13 +169,15 @@ export interface OnboardingModelCalls {
     schemaName: string;
     schema: Record<string, unknown>;
     maxOutputTokens: number;
+    /** The provider's default when absent. */
+    reasoningEffort?: ReasoningEffort;
     signal: AbortSignal;
   }): Promise<string>;
 }
 
 /** The language a text is written in, as a BCP 47 tag; null when it cannot tell. */
 export interface LanguageDetector {
-  detect(input: { workspaceId: string; text: string; signal: AbortSignal }): Promise<string | null>;
+  detect(input: { workspaceId: string; agentId: string; text: string; signal: AbortSignal }): Promise<string | null>;
 }
 
 /** What the brief knows about the business that a drafted routine and its rules should fit. The operator's own facts only. */

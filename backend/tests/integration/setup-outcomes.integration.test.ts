@@ -316,8 +316,8 @@ describeIntegration("setup outcomes (Postgres)", () => {
       expect((await busyFacts()).material.crawl).toEqual({ pagesReady: 2, pagesKnown: 41 });
     });
 
-    it("takes the delivery inserted last when two share a timestamp", async () => {
-      const visitor = await database.query<{ id: string }>("SELECT id FROM conversations WHERE workspace_id = $1 AND agent_id = $2 LIMIT 1", [busyWorkspaceId, busyAgentId]);
+    it("breaks a tie between two deliveries that share a timestamp by id", async () => {
+      const visitor = await database.query<{ id: string }>("SELECT id FROM conversations WHERE workspace_id = $1 AND agent_id = $2 AND purpose = 'production' ORDER BY id LIMIT 1", [busyWorkspaceId, busyAgentId]);
       const conversationId = visitor[0].id;
       const stamp = new Date();
       for (const outcomeName of ["sent", "not_dispatched"]) {

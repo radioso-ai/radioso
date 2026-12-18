@@ -47,6 +47,20 @@ export interface JobDescriptionPayload {
 export const jobDescriptionWaits = ["procedure", "assemble", "purpose_missing", "identity_options", "name"] as const;
 export type JobDescriptionWait = (typeof jobDescriptionWaits)[number];
 
+/**
+ * What Ray does about the job description now: propose it, wait for what it waits for, leave the
+ * proposal pending at its current version, propose it again only when asked once the operator
+ * dismissed that version, or nothing while a card is open or the brief is signed.
+ */
+export const jobDescriptionNextSteps = ["propose", "wait", "proposed", "dismissed", "none"] as const;
+export type JobDescriptionNext = (typeof jobDescriptionNextSteps)[number];
+
+/** Ray's proposals of a brief's job description, as the brief reads them. */
+export interface JobDescriptionProposals {
+  /** Where the latest proposal of the job description in the brief's thread at this version token stands; null when there is none, or it ended otherwise. */
+  stateAt(input: { workspaceId: string; conversationId: string; operatorUserId: string; briefId: string; versionToken: string }): Promise<"pending" | "dismissed" | null>;
+}
+
 export type JobDescriptionDraft =
   | { readonly state: "ready"; readonly payload: JobDescriptionPayload; readonly versionToken: string }
   | { readonly state: "not_ready"; readonly waitingFor: readonly JobDescriptionWait[] }
@@ -158,9 +172,19 @@ export interface BriefSigning {
 }
 
 export type JobDescriptionApplyResult =
-  | { readonly outcome: "applied"; readonly appliedRef: JobDescriptionAppliedRef; readonly followUp?: JobDescriptionFollowUp }
+  | { readonly outcome: "applied"; readonly appliedRef: JobDescriptionAppliedRef | JobDescriptionSignedAlreadyRef; readonly followUp?: JobDescriptionFollowUp }
   | { readonly outcome: "stale"; readonly reason: JobDescriptionStaleReason }
   | { readonly outcome: "refused"; readonly reason: JobDescriptionRefusal };
+
+/**
+ * A retried apply whose own proposal signed the brief already: the signing took effect, and what it
+ * wrote is on the agent, so the retry reports it applied without knowing the rows it wrote.
+ */
+export interface JobDescriptionSignedAlreadyRef {
+  readonly briefId: string;
+  readonly agentId: string;
+  readonly alreadySigned: true;
+}
 
 export interface JobDescriptionAppliedRef {
   readonly briefId: string;

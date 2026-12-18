@@ -18,6 +18,7 @@ import type {
   WebsiteProgress,
 } from "../../src/modules/onboarding/contracts/reading.js";
 import { OnboardingService, type OnboardingServiceDependencies } from "../../src/modules/onboarding/briefService.js";
+import { JobDescriptionService } from "../../src/modules/onboarding/jobDescription.js";
 import { RANKED_SOURCES_MAX, slotValueToStore } from "../../src/modules/onboarding/contracts/slots.js";
 import { questionDigest as digestOf } from "../../src/modules/onboarding/jobs.js";
 import type { BackgroundJobEnqueueReceipt, BackgroundJobRequest } from "../../src/shared/background-jobs/index.js";
@@ -46,7 +47,7 @@ export class InMemoryBriefStore implements BriefStore {
     const brief: BriefRecord = {
       id: randomUUID(), workspaceId: input.workspaceId, agentId: input.agentId, operatorUserId: input.operatorUserId,
       copilotConversationId: null, version: 1, operatorLanguage: input.operatorLanguage, agentLanguage: null,
-      signedAt: null, setupCompletedAt: null, observed: {}, createdAt: at, updatedAt: at,
+      signedAt: null, signedProposalId: null, setupCompletedAt: null, observed: {}, createdAt: at, updatedAt: at,
     };
     this.briefs.set(brief.id, brief);
     return { brief, created: true };
@@ -276,4 +277,22 @@ export const inMemoryOnboardingService = (overrides: Partial<OnboardingServiceDe
     jobs: new RecordingJobQueue(),
     outcomes: fixedSetupOutcomes(),
     ...overrides,
+  });
+
+/**
+ * The job description over a brief store, for an agent that has no drafts yet. It drafts and
+ * versions the real way; a test that signs one builds its own unit of work.
+ */
+export const draftingJobDescription = (briefs: Pick<BriefStore, "find" | "listSlots">): JobDescriptionService =>
+  new JobDescriptionService({
+    briefs,
+    agents: {
+      read: async () => ({
+        name: "Assistant",
+        assistantDefaultLocale: null,
+        published: false,
+        members: { draftGeneration: null, name: "Assistant", updatedAt: new Date("2026-12-01T09:00:00Z"), directiveNames: [], routineNames: [] },
+      }),
+    },
+    unitOfWork: { sign: async () => { throw new Error("This job description drafts only; sign through a unit of work of the test's own"); } },
   });

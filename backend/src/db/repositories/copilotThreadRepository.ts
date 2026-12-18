@@ -154,6 +154,11 @@ export class CopilotThreadRepository implements CopilotThreadStore {
         .forUpdate()
         .executeTakeFirst();
       if (!conversation) return "conversation_gone";
+      // A proposal stays on the message that carried it first, such as Ray's reply that handed it back: posting it again says nothing new.
+      if (input.attach && "proposal" in input.attach) {
+        const shown = await trx.selectFrom("copilot_proposals").select(["message_id"]).where("id", "=", input.attach.proposal.proposalId).where("workspace_id", "=", input.workspaceId).executeTakeFirst();
+        if (shown?.message_id && shown.message_id !== input.messageId) return "duplicate";
+      }
       if (conversation.status === "running" && input.whileTurnRuns === "wait") {
         const posted = await trx.selectFrom("copilot_messages").select(["id"]).where("id", "=", input.messageId).executeTakeFirst();
         return posted ? "duplicate" : "turn_running";
@@ -179,6 +184,7 @@ export class CopilotThreadRepository implements CopilotThreadStore {
           .where("id", "=", input.attach.proposal.proposalId)
           .where("workspace_id", "=", input.workspaceId)
           .where("conversation_id", "=", input.conversationId)
+          .where("message_id", "is", null)
           .execute();
       }
       return "posted";

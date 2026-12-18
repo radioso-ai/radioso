@@ -32,6 +32,12 @@ export interface CopilotCardType<TAnswer = unknown> {
    * answer as `already_answered`. A throw refuses the answer and leaves the card open.
    */
   answer(input: { workspaceId: string; operatorUserId: string; cardId: string; cardRef: CopilotCardData; answer: TAnswer }): Promise<"recorded" | "already_answered">;
+  /**
+   * The card the owner asks next once a card of this type is answered in this thread, read after
+   * the answer settles; null when it asks nothing next. The turn that carries the answer shows it
+   * with Ray's reply, so the operator never waits on Ray to ask for it.
+   */
+  next?(thread: { workspaceId: string; operatorUserId: string; conversationId: string }): Promise<{ readonly cardType: string; readonly cardRef: CopilotCardData } | null>;
 }
 
 /** A card as the operator sees it, live on the `card` event and on every reload of its message. */
@@ -104,6 +110,45 @@ export const copilotCardFromTrace = async (
     onFailure(error);
     return null;
   }
+};
+
+const sameCardRef = (left: CopilotCardData, right: CopilotCardData): boolean => {
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
+};
+
+/** The conversation's unanswered card of this type and reference: one open card per question, never two. */
+export const findOpenCopilotCard = async (
+  threads: Pick<CopilotThreadStore, "listCards">,
+  scope: { workspaceId: string; conversationId: string },
+  card: { cardType: string; cardRef: CopilotCardData },
+): Promise<CopilotStoredCard | undefined> =>
+  (await threads.listCards(scope)).find((stored) => stored.answeredAt === null && stored.cardType === card.cardType && sameCardRef(stored.cardRef, card.cardRef));
+
+/**
+ * The card a turn that answers a card shows with its reply: the one the answered card's owner asks
+ * next. `shown` when this reply carries it; `open_above` when it is still unanswered on an earlier
+ * message, which keeps it, so the reply points there instead of showing it twice. Null when the
+ * owner asks nothing next, or names a card this deployment cannot present.
+ */
+export type CopilotCardAfterAnswer =
+  | { readonly placement: "shown"; readonly view: CopilotCardView }
+  | { readonly placement: "open_above"; readonly cardType: string };
+
+export const copilotCardAfterAnswer = async (
+  deps: CopilotCardDeps,
+  answered: CopilotStoredCard,
+  thread: { workspaceId: string; operatorUserId: string; conversationId: string },
+): Promise<CopilotCardAfterAnswer | null> => {
+  const next = await deps.cards.get(answered.cardType)?.next?.(thread);
+  const type = next ? deps.cards.get(next.cardType) : undefined;
+  if (!next || !type) return null;
+  const scope = { workspaceId: thread.workspaceId, conversationId: thread.conversationId };
+  const open = await findOpenCopilotCard(deps.threads, scope, next);
+  if (open && open.messageId !== null) return { placement: "open_above", cardType: open.cardType };
+  const card = open ?? await deps.threads.createCard({ ...scope, cardType: next.cardType, cardRef: next.cardRef });
+  const view = await presentCopilotCard(deps.cards, thread.workspaceId, card);
+  return view ? { placement: "shown", view } : null;
 };
 
 /** Each message with the cards it carries, for a reload of the thread. */

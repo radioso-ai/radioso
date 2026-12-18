@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { AppError } from "../../../src/shared/domain/errors.js";
+import type { AppLogger } from "../../../src/shared/observability/logger.js";
+
 import {
   CopilotConflictError,
   OperatorCopilotService,
@@ -9,6 +12,8 @@ import {
 } from "../../../src/modules/operatorCopilot/public.js";
 import { copilotNeverList } from "../../../src/modules/operatorCopilot/neverList.js";
 import type { CopilotProposalAdapter } from "../../../src/modules/operatorCopilot/contracts.js";
+import { copilotToolRefusal } from "../../../src/modules/operatorCopilot/toolRefusal.js";
+import type { AgentTool } from "../../../src/shared/agent-runtime/index.js";
 import { InMemoryCopilotRepository as MemoryCopilotRepository } from "../../support/inMemoryCopilotRepository.js";
 import { noContributedCopilotProposals, resolveCopilotProposalContributions, type ResolvedCopilotProposalContributions } from "../../../src/modules/operatorCopilot/proposalContribution.js";
 import {
@@ -109,6 +114,34 @@ describe("OperatorCopilotService", () => {
     const mcpRepository = new MemoryCopilotRepository();
     for await (const _event of serviceFor(mcpRepository).runTurn({ surface: "mcp", workspaceId: "workspace", accountId: "account", operatorUserId: "operator", conversationId: null, message: "Change a setting", pageContext: { view: "agent", agentId: null, conversationId: null, selection: null, entities: [] }, permissions: new Set(["workspace.agents.read"]) })) { /* drain */ }
     expect(runStreaming.mock.calls[0][1].map((candidate: { name: string }) => candidate.name).sort()).toEqual(["prepare_agent_settings", "visible"]);
+  });
+
+  it("ends tool use after a tool whose descriptor ends it does its work, and not after it refuses", async () => {
+    const runStreaming = vi.fn((_request: unknown, _tools: ReadonlyArray<AgentTool>) => ({
+      events: (async function* () {})(),
+      result: Promise.resolve({ terminatedReason: "completed" as const, finalMessage: "Done", stepsTaken: 0, toolResultTokensUsed: 0, wallTimeMs: 1 }),
+    }));
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
+      repository: new MemoryCopilotRepository(),
+      capabilityRunner: { runStreaming },
+      usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release: vi.fn(async () => {}) })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn() },
+      auditService: { record: vi.fn(async () => {}) },
+      prompt: "system",
+      workspaceRouteKeyResolver,
+      currentAuthorization,
+      tools: [
+        tool("visible", "workspace.agents.read", vi.fn(async () => ({ value: "safe" }))),
+        { ...tool("present", "workspace.agents.read", vi.fn(async () => ({ value: "shown" }))), endsToolUse: true as const },
+      ],
+      now: () => now,
+    });
+
+    for await (const _event of service.runTurn({ surface: "dashboard", workspaceId: "workspace", accountId: "account", operatorUserId: "operator", conversationId: null, message: "Show it", pageContext: { view: "agent", agentId: null, conversationId: null, selection: null, entities: [] }, permissions: new Set(["workspace.agents.read"]) })) { /* drain */ }
+
+    const offered = new Map(runStreaming.mock.calls[0][1].map((candidate) => [candidate.name, candidate]));
+    expect(offered.get("present")?.endsToolUse?.({ value: "shown" })).toBe(true);
+    expect(offered.get("present")?.endsToolUse?.(copilotToolRefusal("card_not_allowed", "Not now."))).toBe(false);
+    expect(offered.get("visible")?.endsToolUse).toBeUndefined();
   });
 
   it("threads a bounded prior transcript into follow-up turns", async () => {
@@ -397,8 +430,10 @@ describe("OperatorCopilotService proposal apply-claim recovery", () => {
     applyIfVersionMatches: CopilotProposalAdapter["applyIfVersionMatches"],
     canRetryAfterInterruptedApply?: CopilotProposalAdapter["canRetryAfterInterruptedApply"],
     auditService: { record: (input: unknown) => Promise<void> } = { record: vi.fn(async () => {}) },
+    logger?: AppLogger,
   ) =>
     new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
+      ...(logger ? { logger } : {}),
       repository,
       capabilityRunner: { runStreaming: vi.fn() },
       usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release: vi.fn(async () => {}) })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn() },
@@ -465,6 +500,23 @@ describe("OperatorCopilotService proposal apply-claim recovery", () => {
 
     await expect(service.applyProposal({ surface: "dashboard", workspaceId: "workspace", accountId: "account", operatorUserId: "operator", proposalId: proposal.id }))
       .rejects.toBeInstanceOf(CopilotConflictError);
+  });
+
+  it("says why an apply whose adapter threw failed: a stable reason on the proposal, the error's code in the log and the audit, never its message", async () => {
+    const repository = new MemoryCopilotRepository();
+    const proposal = await createProposal(repository);
+    const auditService = { record: vi.fn(async (_input: unknown) => {}) };
+    const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    const threw = vi.fn(async () => { throw new AppError(400, "bad_request", "assistantDefaultLocale must be a valid locale tag: Guest guide"); });
+    const service = buildService(repository, threw, undefined, auditService, logger as unknown as AppLogger);
+
+    const result = await service.applyProposal({ surface: "dashboard", workspaceId: "workspace", accountId: "account", operatorUserId: "operator", proposalId: proposal.id });
+
+    expect(result).toEqual({ status: "failed", reason: expect.any(String) });
+    expect(await repository.findProposal({ id: proposal.id, workspaceId: "workspace", operatorUserId: "operator" })).toMatchObject({ status: "failed", reason: result.reason });
+    expect(logger.warn).toHaveBeenCalledWith({ proposalId: proposal.id, targetType: "agent_setting", workspaceId: "workspace", errorCode: "bad_request" }, "operator_copilot_proposal_apply_failed");
+    expect(auditService.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "copilot.proposal.apply_failed", metadata: expect.objectContaining({ outcome: "failed", errorCode: "bad_request" }) }));
+    expect(JSON.stringify([logger.warn.mock.calls, auditService.record.mock.calls, result])).not.toContain("Guest guide");
   });
 
   it("recovers a proposal wedged by a crash before the adapter ever wrote anything", async () => {

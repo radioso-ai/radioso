@@ -262,12 +262,16 @@ panel's own greeting is written by the empty-state service, not by a turn, and i
 
 ## Onboarding cases
 
-A case that names a `brief` (`opened`, `reading`, or `awaiting_procedure`) runs as a turn in the Ray
-thread an open onboarding brief is bound to, in both fidelities. The runner builds that brief with
-the onboarding module's own `OnboardingService` and `OnboardingInterview` over the in-memory stores
-in `tests/support/inMemoryOnboarding.ts`, brings it to the named state the way a brief gets there (a
-site given and being read, the first read's guesses, the operator's question), and hands the
-service the onboarding mode composition builds over it. Ray reads the `onboarding` block that brief
+A case that names a `brief` (`opened`, `reading`, `awaiting_procedure`, `choosing_voice`, or
+`job_description_ready`) runs as a turn in the Ray thread an open onboarding brief is bound to, in
+both fidelities. The runner builds that brief with the onboarding module's own `OnboardingService`
+and `OnboardingInterview` over the in-memory stores in `tests/support/inMemoryOnboarding.ts`, brings
+it to the named state the way a brief gets there (a site given and being read, the first read's
+guesses, the operator's question, a judged first answer and the drafted voices and names, then the
+procedure, its drafts and the chosen voice and name), and hands the service the onboarding mode
+composition builds over it. The job description drafts the real way, over an agent with no drafts
+yet, so `propose_job_description` on a `job_description_ready` brief drafts an `onboarding_bundle`
+proposal. Ray reads the `onboarding` block that brief
 renders, the onboarding section of the system prompt, and the onboarding tool set, whose calls reach
 that brief: it refuses what a brief in that state refuses, so a plan that shows a card the brief
 does not offer, or gives a verdict before there is a first answer, fails. The reused reads run

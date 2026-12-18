@@ -19,7 +19,7 @@ When the voice samples show how the business talks, make the first voice follow 
 Each name has:
 
 - `text`: a short first name for the assistant that is easy to say and to read in the visitors' language. Not the business's name, and not a real person's full name.
-- `reason`: why it suits, in one short sentence in the operator's language.
+- `reason`: why it suits, in one short sentence in the operator's language ({{operator_language}}), like each voice's `label` and `line`, whatever language the name comes from.
 
 <business_name>
 {{business_name}}

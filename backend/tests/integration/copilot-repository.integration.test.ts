@@ -240,4 +240,49 @@ describeIntegration("CopilotRepository apply-claim recovery (Postgres)", () => {
     // Reading or claiming that one proposal by id still refuses it: nothing can apply it.
     await expect(knowing.findProposal({ id: retiredId, workspaceId, operatorUserId })).rejects.toThrow(/Unknown copilot proposal target type/u);
   });
+
+  const bundleDraft = (conversationId: string, briefId: string, versionToken = "jd1.a.b.c") => ({
+    workspaceId, operatorUserId, conversationId, targetType: "onboarding_bundle" as const, targetRef: { briefId }, payload: { name: "Mira", summary: "Answers guests.", items: [] }, versionToken, evidence: null,
+  });
+
+  it("creates one proposal for a target at a version however many callers ask at once, and hands the pending one back", async () => {
+    const conversation = await repository.createConversation({ workspaceId, operatorUserId, title: "Job description" });
+    const draft = bundleDraft(conversation.id, randomUUID());
+
+    const results = await Promise.all(Array.from({ length: 5 }, () => repository.createProposalUnlessPending(draft)));
+
+    expect(new Set(results.map((result) => result.proposal.id)).size).toBe(1);
+    expect(results.filter((result) => result.created)).toHaveLength(1);
+    const stored = await database.query<{ id: string }>("SELECT id FROM copilot_proposals WHERE conversation_id = $1", [conversation.id]);
+    expect(stored).toHaveLength(1);
+    // Another version of the target is another proposal.
+    expect((await repository.createProposalUnlessPending({ ...draft, versionToken: "jd1.a.b.d" })).created).toBe(true);
+  });
+
+  it("reads the latest proposal for a target at a version whatever its status, and creates a new one once it is not pending", async () => {
+    const conversation = await repository.createConversation({ workspaceId, operatorUserId, title: "Job description" });
+    const draft = bundleDraft(conversation.id, randomUUID());
+    const lookup = { workspaceId, operatorUserId, conversationId: conversation.id, targetType: "onboarding_bundle" as const, targetRef: draft.targetRef, versionToken: draft.versionToken };
+    expect(await repository.findLatestProposal(lookup)).toBeNull();
+    const { proposal } = await repository.createProposalUnlessPending(draft);
+
+    await repository.updateProposalOutcome({ id: proposal.id, workspaceId, operatorUserId, status: "dismissed", applyClaimGuard: { state: "free", claimTtlSeconds: 60 } });
+
+    expect(await repository.findLatestProposal(lookup)).toMatchObject({ id: proposal.id, status: "dismissed" });
+    const again = await repository.createProposalUnlessPending(draft);
+    expect(again).toMatchObject({ created: true });
+    expect(await repository.findLatestProposal(lookup)).toMatchObject({ id: again.proposal.id, status: "pending" });
+  });
+
+  it("keeps a proposal on the first message that carried it", async () => {
+    const conversation = await repository.createConversation({ workspaceId, operatorUserId, title: "Job description" });
+    const { proposal } = await repository.createProposalUnlessPending(bundleDraft(conversation.id, randomUUID()));
+    const first = await repository.createMessage({ conversationId: conversation.id, role: "copilot", content: "Here it is." });
+    const later = await repository.createMessage({ conversationId: conversation.id, role: "copilot", content: "It is above." });
+
+    await repository.attachProposalsToMessage({ proposalIds: [proposal.id], messageId: first.id, conversationId: conversation.id });
+    await repository.attachProposalsToMessage({ proposalIds: [proposal.id], messageId: later.id, conversationId: conversation.id });
+
+    expect((await repository.findProposal({ id: proposal.id, workspaceId, operatorUserId }))?.messageId).toBe(first.id);
+  });
 });

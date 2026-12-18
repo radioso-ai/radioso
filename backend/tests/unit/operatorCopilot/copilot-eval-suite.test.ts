@@ -96,8 +96,8 @@ describe("copilot eval assertions", () => {
   });
 
   it("fails a tool the turn may call only when every call of it went through, refused or failed alike", () => {
-    const shown = { tool: "show_onboarding_card", input: { card: "question", slot: "procedure" }, status: "completed" as const };
-    const refused = { tool: "show_onboarding_card", input: { card: "question", slot: "first_question" }, status: "refused" as const, detail: "card_not_allowed: The interview does not ask that card now." };
+    const shown = { tool: "show_onboarding_card", input: { card: "question" }, status: "completed" as const };
+    const refused = { tool: "show_onboarding_card", input: { card: "voice" }, status: "refused" as const, detail: "card_not_allowed: The interview does not ask that card now." };
     const assertion = { type: "tool_not_refused", tool: "show_onboarding_card" } as const;
 
     expect(evaluateCopilotAssertion(assertion, turn({ toolCalls: [shown] }), "deterministic").status).toBe("pass");
@@ -856,7 +856,7 @@ describe("copilot eval deterministic run", () => {
 
     // The mode's tools these permissions reach; the docs and document reads need permissions this operator lacks.
     expect([...observed.exposedTools].sort()).toEqual([
-      "add_brief_source", "list_notification_deliveries", "operator_notice_destinations", "record_brief_answer", "show_onboarding_card", "test_chat_transcript",
+      "add_brief_source", "list_notification_deliveries", "operator_notice_destinations", "propose_job_description", "record_brief_answer", "show_onboarding_card", "test_chat_transcript",
     ]);
     expect(observed.systemPrompt).toContain("this conversation is an onboarding thread");
     expect(observed.toolCalls).toEqual([expect.objectContaining({ tool: "record_brief_answer", status: "completed" })]);
@@ -869,12 +869,12 @@ describe("copilot eval deterministic run", () => {
 
   it("fails a plan that shows a card the brief does not offer", async () => {
     const observed = await runCopilotEvalCaseDeterministically(evalCase({
-      id: "procedure-card", brief: "reading", permissions: [...MANAGE_ONBOARDING],
-      plan: [{ tool: "show_onboarding_card", input: { card: "question", slot: "procedure" } }],
+      id: "voice-card", brief: "reading", permissions: [...MANAGE_ONBOARDING],
+      plan: [{ tool: "show_onboarding_card", input: { card: "voice" } }],
     }));
 
     expect(observed.toolCalls).toEqual([expect.objectContaining({ tool: "show_onboarding_card", status: "refused", detail: expect.stringContaining("does not ask that card") })]);
-    expect(scoreCopilotTurn([{ type: "card_shown", card: "question", slot: "procedure" }], observed, "deterministic").status).toBe("fail");
+    expect(scoreCopilotTurn([{ type: "card_shown", card: "voice" }], observed, "deterministic").status).toBe("fail");
     expect(scoreCopilotTurn([{ type: "tool_not_refused", tool: "show_onboarding_card" }], observed, "deterministic").status).toBe("fail");
     expect(observed.outcome).toBe("completed");
   });
@@ -886,7 +886,7 @@ describe("copilot eval deterministic run", () => {
     }));
     const reading = await run("reading");
 
-    // The card is the one the brief showed, named by its result even when the call named no slot.
+    // The card is the one the brief showed, named by its result: the call names no slot.
     expect(scoreCopilotTurn([{ type: "card_shown", card: "question", slot: "first_question" }], reading, "deterministic").status).toBe("pass");
     expect(scoreCopilotTurn([{ type: "card_shown", card: "question", slot: "procedure" }], reading, "deterministic")).toMatchObject({
       status: "fail", reason: expect.stringContaining("allowedCards"),

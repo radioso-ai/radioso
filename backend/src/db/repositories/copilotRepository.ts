@@ -4,7 +4,7 @@ import { sql } from "kysely";
 
 import type { Db } from "../../shared/infra/kysely/types.js";
 import { nowMinusSeconds } from "../../shared/infra/kysely/sqlHelpers.js";
-import type { CopilotConversation, CopilotMcpProposalRecoveryPort, CopilotMessage, CopilotProposal, CopilotProposalApplyClaimGuard, CopilotProposalCard, CopilotProposalClaim, CopilotProposalDraft, CopilotProposalEvidence, CopilotProposalTargetTypeSet, CopilotRepositoryPort, CopilotRetentionPort } from "../../modules/operatorCopilot/public.js";
+import type { CopilotConversation, CopilotMcpProposalRecoveryPort, CopilotMessage, CopilotProposal, CopilotProposalApplyClaimGuard, CopilotProposalCard, CopilotProposalClaim, CopilotProposalDraft, CopilotProposalEvidence, CopilotVersionedProposals, CopilotProposalTargetTypeSet, CopilotRepositoryPort, CopilotRetentionPort } from "../../modules/operatorCopilot/public.js";
 import { presentProposalCard } from "../../modules/operatorCopilot/public.js";
 
 interface CopilotConversationRow { id: string; workspace_id: string; operator_user_id: string; title: string | null; status: string; created_at: Date; updated_at: Date; }
@@ -42,7 +42,36 @@ interface CopilotRepositoryWarningLog {
   warn(fields: { proposalId: string; targetType: string }, message: string): void;
 }
 
-export class CopilotRepository implements CopilotRepositoryPort, CopilotRetentionPort, CopilotMcpProposalRecoveryPort {
+/** A target's proposals in a conversation at one version, any status. */
+const proposalsAtVersion = (db: Db, input: Parameters<CopilotVersionedProposals["findLatestProposal"]>[0]) =>
+  db.selectFrom("copilot_proposals").select(proposalColumns)
+    .where("workspace_id", "=", input.workspaceId).where("operator_user_id", "=", input.operatorUserId)
+    .where("conversation_id", "=", input.conversationId).where("target_type", "=", input.targetType)
+    .where("version_token", "=", input.versionToken)
+    .where(sql<boolean>`target_ref = ${JSON.stringify(input.targetRef)}::jsonb`);
+
+const insertConversationProposal = async (db: Db, targetTypes: CopilotProposalTargetTypeSet, input: CopilotProposalDraft, conversationId: string): Promise<CopilotProposal> => {
+  const row = await db.insertInto("copilot_proposals").values({
+    id: randomUUID(),
+    workspace_id: input.workspaceId,
+    operator_user_id: input.operatorUserId,
+    conversation_id: conversationId,
+    operator_mcp_invocation_id: null,
+    target_type: input.targetType,
+    target_ref: JSON.stringify(input.targetRef),
+    payload: JSON.stringify(input.payload),
+    version_token: input.versionToken,
+    evidence: input.evidence ? JSON.stringify(input.evidence) : null,
+    review_digest: input.reviewDigest ?? null,
+    review_snapshot: input.reviewSnapshot ? JSON.stringify(input.reviewSnapshot) : null,
+    expires_at: input.expiresAt ?? null,
+    confirmation_requirement: input.confirmationRequirement ?? null,
+    change_effect: input.changeEffect ? JSON.stringify(input.changeEffect) : null,
+  }).returning(proposalColumns).executeTakeFirstOrThrow();
+  return mapProposal(row, targetTypes);
+};
+
+export class CopilotRepository implements CopilotRepositoryPort, CopilotVersionedProposals, CopilotRetentionPort, CopilotMcpProposalRecoveryPort {
   constructor(
     private readonly db: Db,
     /** The deployment's assembled set, so a contributed target type reads back like a first-party one. */
@@ -203,24 +232,7 @@ export class CopilotRepository implements CopilotRepositoryPort, CopilotRetentio
       if (!row) throw new Error("Operator MCP proposal authorization is no longer current");
       return mapProposal(row, this.targetTypes);
     }
-    const row = await this.db.insertInto("copilot_proposals").values({
-      id,
-      workspace_id: input.workspaceId,
-      operator_user_id: input.operatorUserId,
-      conversation_id: origin.conversationId,
-      operator_mcp_invocation_id: null,
-      target_type: input.targetType,
-      target_ref: JSON.stringify(input.targetRef),
-      payload: JSON.stringify(input.payload),
-      version_token: input.versionToken,
-      evidence: input.evidence ? JSON.stringify(input.evidence) : null,
-      review_digest: input.reviewDigest ?? null,
-      review_snapshot: input.reviewSnapshot ? JSON.stringify(input.reviewSnapshot) : null,
-      expires_at: input.expiresAt ?? null,
-      confirmation_requirement: input.confirmationRequirement ?? null,
-      change_effect: input.changeEffect ? JSON.stringify(input.changeEffect) : null,
-    }).returning(proposalColumns).executeTakeFirstOrThrow();
-    return mapProposal(row, this.targetTypes);
+    return insertConversationProposal(this.db, this.targetTypes, input, origin.conversationId);
   }
   async recoverOperatorMcpProposal(input: Parameters<CopilotMcpProposalRecoveryPort["recoverOperatorMcpProposal"]>[0]): ReturnType<CopilotMcpProposalRecoveryPort["recoverOperatorMcpProposal"]> {
     return this.db.transaction().execute(async (trx) => {
@@ -273,6 +285,19 @@ export class CopilotRepository implements CopilotRepositoryPort, CopilotRetentio
       return { status: "retry_prepare" as const };
     });
   }
+  async findLatestProposal(input: Parameters<CopilotVersionedProposals["findLatestProposal"]>[0]): Promise<CopilotProposal | null> {
+    const row = await proposalsAtVersion(this.db, input).orderBy("created_at", "desc").executeTakeFirst();
+    return row ? mapProposal(row, this.targetTypes) : null;
+  }
+  async createProposalUnlessPending(input: Parameters<CopilotVersionedProposals["createProposalUnlessPending"]>[0]): ReturnType<CopilotVersionedProposals["createProposalUnlessPending"]> {
+    return this.db.transaction().execute(async (trx) => {
+      // Held to the commit, so a second caller reads the proposal the first one inserted. No unique index stands in for it.
+      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`copilot_proposal_target:${input.targetType}:`} || ${JSON.stringify(input.targetRef)}::jsonb::text, 0))`.execute(trx);
+      const pending = await proposalsAtVersion(trx, input).where("status", "=", "pending").orderBy("created_at", "desc").executeTakeFirst();
+      if (pending) return { proposal: mapProposal(pending, this.targetTypes), created: false };
+      return { proposal: await insertConversationProposal(trx, this.targetTypes, input, input.conversationId), created: true };
+    });
+  }
   async findProposal(input: { id: string; workspaceId: string; operatorUserId: string }): Promise<CopilotProposal | null> { const row = await this.db.selectFrom("copilot_proposals").select(proposalColumns).where("id", "=", input.id).where("workspace_id", "=", input.workspaceId).where("operator_user_id", "=", input.operatorUserId).executeTakeFirst(); return row ? mapProposal(row, this.targetTypes) : null; }
   async findMcpReviewedProposal(input: { id: string; workspaceId: string; operatorUserId: string; grantId: string; clientId: string }): Promise<CopilotProposal | null> {
     const result = await sql<CopilotProposalRow>`
@@ -316,7 +341,8 @@ export class CopilotRepository implements CopilotRepositoryPort, CopilotRetentio
       .executeTakeFirst();
     return row ? { workspaceId: row.workspace_id, accountId: row.account_id, accountName: row.account_name } : null;
   }
-  async attachProposalsToMessage(input: { proposalIds: ReadonlyArray<string>; messageId: string; conversationId: string }): Promise<void> { if (input.proposalIds.length === 0) return; await this.db.updateTable("copilot_proposals").set({ message_id: input.messageId, updated_at: new Date() }).where("id", "in", input.proposalIds).where("conversation_id", "=", input.conversationId).execute(); }
+  /** A proposal stays on the first message that carried it, so one handed back again is not moved onto a later reply. */
+  async attachProposalsToMessage(input: { proposalIds: ReadonlyArray<string>; messageId: string; conversationId: string }): Promise<void> { if (input.proposalIds.length === 0) return; await this.db.updateTable("copilot_proposals").set({ message_id: input.messageId, updated_at: new Date() }).where("id", "in", input.proposalIds).where("conversation_id", "=", input.conversationId).where("message_id", "is", null).execute(); }
   async updateProposalOutcome(input: { id: string; workspaceId: string; operatorUserId: string; status: CopilotProposal["status"]; appliedRef?: unknown; reason?: string | null; applyClaimGuard: CopilotProposalApplyClaimGuard }): Promise<CopilotProposal | null> {
     let query = this.db.updateTable("copilot_proposals")
       .set({ status: input.status, failure_reason: input.reason ?? null, applied_ref: input.appliedRef === undefined ? null : JSON.stringify(input.appliedRef), updated_at: new Date() })

@@ -4,6 +4,7 @@ import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../
 import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import { slotOf } from "./briefFacts.js";
 import type { BriefRecord, BriefSlotRecord, BriefStore } from "./contracts/briefs.js";
+import type { JobDescriptionOffer } from "./jobDescriptionOffer.js";
 import type { DraftAnswerProbe, OnboardingModelCalls } from "./contracts/reading.js";
 import { NAME_MAX_LENGTH, VOICE_LINE_MAX_LENGTH, VOICE_STYLE_MAX_LENGTH, type SlotSkipReason, type SlotValue } from "./contracts/slots.js";
 import { identityOptionsJob, questionDigest } from "./jobs.js";
@@ -33,6 +34,8 @@ interface IdentityOptionsJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly answers: Pick<DraftAnswerProbe, "readAnswer">;
   readonly models: OnboardingModelCalls;
+  /** Offers the job description the brief waited for once the options land. */
+  readonly offer?: JobDescriptionOffer | null;
 }
 
 type Payload = { workspaceId: string; briefId: string; questionDigest: string | null };
@@ -159,15 +162,21 @@ const identityOptions = async (deps: IdentityOptionsJobDependencies, payload: Pa
 export const createIdentityOptionsJobHandler = (deps: IdentityOptionsJobDependencies): BackgroundJobHandlerRegistration =>
   backgroundJobHandler(
     identityOptionsJob,
-    (payload, context) => runOnboardingJob(deps, { kind: identityOptionsJob.kind, ...payload }, context, () => identityOptions(deps, payload, context.signal)),
+    (payload, context) => runOnboardingJob(deps, { kind: identityOptionsJob.kind, ...payload }, context, async () => {
+      const result = await identityOptions(deps, payload, context.signal);
+      await deps.offer?.(payload);
+      return result;
+    }),
     {
       // Options that never came are skipped, so the job description stops waiting for them. A skip
       // for want of material becomes a failure, so sync stops asking again.
       onDeadLetter: async (payload) => {
         if (!payload || !(await deps.briefs.find(payload))) return;
         const current = slotOf(await deps.briefs.listSlots(payload.briefId), "voice_options");
-        if (current && current.record.status !== "skipped") return;
-        await deps.briefs.writeSlot({ briefId: payload.briefId, key: "voice_options", value: { skipReason: "options_failed" }, origin: "generated", status: "skipped", sourceRef: null });
+        if (!current || current.record.status === "skipped") {
+          await deps.briefs.writeSlot({ briefId: payload.briefId, key: "voice_options", value: { skipReason: "options_failed" }, origin: "generated", status: "skipped", sourceRef: null });
+        }
+        await deps.offer?.(payload);
       },
     },
   );

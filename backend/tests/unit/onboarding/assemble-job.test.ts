@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { OnboardingMessages } from "../../../src/modules/onboarding/contracts/briefs.js";
+import type { JobDescriptionDraft, JobDescriptionPayload } from "../../../src/modules/onboarding/contracts/jobDescription.js";
 import type { PackDrafter } from "../../../src/modules/onboarding/contracts/reading.js";
 import { createAssembleJobHandler } from "../../../src/modules/onboarding/assembleJob.js";
+import type { InterviewCard } from "../../../src/modules/onboarding/domain/interviewCards.js";
+import { createJobDescriptionOffer } from "../../../src/modules/onboarding/jobDescriptionOffer.js";
 import { onboardingJobRequests, procedureDigest } from "../../../src/modules/onboarding/jobs.js";
 import { InMemoryBriefStore } from "../../support/inMemoryOnboarding.js";
 
@@ -19,7 +23,19 @@ const draftedRoutine = {
   validation: { ok: true, diagnostics: [] },
 };
 
-const world = async (options: { drafter?: PackDrafter["draft"]; purpose?: string; agentLanguage?: string | null } = {}) => {
+const THREAD = "8e7d6c5b-4a3f-4e2d-9c1b-0a9f8e7d6c5b";
+
+const jobItem = (itemKey: string, excludable: boolean): JobDescriptionPayload["items"][number] =>
+  ({ itemKey, kind: "rule", lifecycle: "draft", excludable, line: null, origin: null, sourceRef: null, exactText: null, nameTaken: false });
+const readyDraft = (briefId: string, versionToken = "jd1.a.b.c"): Extract<JobDescriptionDraft, { state: "ready" }> => ({
+  state: "ready",
+  payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId, briefVersion: 4, items: [jobItem("name", false), jobItem("rule:directive-1", true), jobItem("routine", true)] },
+  versionToken,
+});
+
+type OfferOptions = { drafts?: (briefId: string) => JobDescriptionDraft[]; openCard?: InterviewCard | null; offered?: OnboardingMessages["offerJobDescription"] };
+
+const world = async (options: { drafter?: PackDrafter["draft"]; purpose?: string; agentLanguage?: string | null } & OfferOptions = {}) => {
   const briefs = new InMemoryBriefStore();
   const { brief } = await briefs.findOrCreate({ workspaceId: WORKSPACE, agentId: AGENT, operatorUserId: OPERATOR, operatorLanguage: "de" });
   if (options.agentLanguage !== null) await briefs.setAgentLanguage({ briefId: brief.id, tag: options.agentLanguage ?? "el" });
@@ -31,9 +47,20 @@ const world = async (options: { drafter?: PackDrafter["draft"]; purpose?: string
   const models = { complete: vi.fn(async () => JSON.stringify({ text: options.purpose ?? "Der Assistent beantwortet Fragen zu Stillwater Retreat und nimmt Buchungsänderungen auf." })) };
   const metrics = { incrementCounter: vi.fn(), observeHistogram: vi.fn() };
   const logger = { warn: vi.fn() };
-  const handler = createAssembleJobHandler({ briefs, packs: drafter, models, metrics, telemetry: { emit: vi.fn(async () => null) }, logger });
+  const messages = { offerJobDescription: vi.fn<OnboardingMessages["offerJobDescription"]>(options.offered ?? (async () => undefined)) };
+  // Each draft is read in turn; the last one stays.
+  const drafts = options.drafts?.(brief.id) ?? [readyDraft(brief.id)];
+  const jobDescription = { draft: vi.fn(async () => (drafts.length > 1 ? drafts.shift() : drafts[0]) ?? readyDraft(brief.id)) };
+  const offer = createJobDescriptionOffer({ briefs, messages, jobDescription, openCard: async () => options.openCard ?? null, metrics, logger });
+  const handler = createAssembleJobHandler({ briefs, packs: drafter, models, metrics, telemetry: { emit: vi.fn(async () => null) }, logger, offer });
   const payload = { workspaceId: WORKSPACE, briefId: brief.id, procedureDigest: procedureDigest(PROCEDURE) };
-  return { briefs, brief, drafter, models, metrics, logger, handler, payload };
+  const awaitJobDescription = async () => {
+    await briefs.bindConversation({ briefId: brief.id, conversationId: THREAD });
+    const bound = briefs.briefs.get(brief.id)!;
+    await briefs.replaceObserved({ briefId: brief.id, expected: bound.observed, next: { ...bound.observed, jobDescriptionAwaited: true } });
+  };
+  const awaited = () => briefs.briefs.get(brief.id)?.observed.jobDescriptionAwaited === true;
+  return { briefs, brief, drafter, models, metrics, logger, handler, payload, messages, jobDescription, awaitJobDescription, awaited };
 };
 
 describe("onboarding.assemble", () => {
@@ -178,3 +205,78 @@ describe("onboarding.assemble", () => {
     expect(onboardingJobRequests.assemble({ workspaceId: WORKSPACE, briefId: AGENT, procedureDigest: procedureDigest("other") }).idempotencyKey).not.toBe(request.idempotencyKey);
   });
 });
+
+describe("offering the job description Ray waited for", () => {
+  const offeredOutcome = (w: Awaited<ReturnType<typeof world>>) =>
+    w.metrics.incrementCounter.mock.calls.filter(([name]) => name === "onboarding_job_description_offers_total").map(([, options]) => (options as { labels: { outcome: string } }).labels.outcome);
+
+  it("offers it in the thread once the drafts land, keyed on the brief and its version, and only once", async () => {
+    const w = await world();
+    await w.awaitJobDescription();
+
+    await w.handler.run(w.payload, context());
+    await w.handler.run(w.payload, context());
+
+    expect(w.messages.offerJobDescription).toHaveBeenCalledTimes(1);
+    expect(w.messages.offerJobDescription).toHaveBeenCalledWith({
+      workspaceId: WORKSPACE, conversationId: THREAD, operatorUserId: OPERATOR, language: "de",
+      eventId: `onboarding.job_description_ready:${w.brief.id}:jd1.a.b.c`,
+      event: { kind: "onboarding.job_description_ready", facts: { items: 3, excludable: 2, agentPublished: false } },
+      draft: { briefId: w.brief.id, payload: readyDraft(w.brief.id).payload, versionToken: "jd1.a.b.c" },
+    });
+    expect(w.awaited()).toBe(false);
+    expect(offeredOutcome(w)).toEqual(["posted"]);
+  });
+
+  it("offers nothing when the brief never waited for it", async () => {
+    const w = await world();
+
+    await w.handler.run(w.payload, context());
+
+    expect(w.messages.offerJobDescription).not.toHaveBeenCalled();
+    expect(offeredOutcome(w)).toEqual([]);
+  });
+
+  it("drafts once more after putting the mark back, so a job that ended the wait meanwhile is still offered", async () => {
+    const w = await world({ drafts: (briefId) => [{ state: "not_ready", waitingFor: ["identity_options"] }, readyDraft(briefId)] });
+    await w.awaitJobDescription();
+
+    await w.handler.run(w.payload, context());
+
+    expect(w.jobDescription.draft).toHaveBeenCalledTimes(2);
+    expect(w.messages.offerJobDescription).toHaveBeenCalledTimes(1);
+    expect(w.awaited()).toBe(false);
+  });
+
+  it("keeps waiting when the description still waits, a card is still open, or the offer fails, and the job still completes", async () => {
+    const waiting = await world({ drafts: () => [{ state: "not_ready", waitingFor: ["identity_options"] }] });
+    await waiting.awaitJobDescription();
+    await expect(waiting.handler.run(waiting.payload, context())).resolves.toBeUndefined();
+    expect(waiting.awaited()).toBe(true);
+    expect(offeredOutcome(waiting)).toEqual(["not_ready"]);
+
+    const carded = await world({ openCard: { card: "voice" } });
+    await carded.awaitJobDescription();
+    await carded.handler.run(carded.payload, context());
+    expect(carded.messages.offerJobDescription).not.toHaveBeenCalled();
+    expect(carded.awaited()).toBe(true);
+    expect(offeredOutcome(carded)).toEqual(["card_open"]);
+
+    const failing = await world({ offered: async () => { throw new TypeError("thread gone"); } });
+    await failing.awaitJobDescription();
+    await expect(failing.handler.run(failing.payload, context())).resolves.toBeUndefined();
+    expect(failing.awaited()).toBe(true);
+    expect(failing.logger.warn).toHaveBeenCalledWith({ workspaceId: WORKSPACE, briefId: failing.brief.id, errorClass: "TypeError" }, "onboarding_job_description_offer_failed");
+    expect(offeredOutcome(failing)).toEqual(["failed"]);
+  });
+
+  it("offers it once the job gives up, since the skipped drafts end the wait", async () => {
+    const w = await world();
+    await w.awaitJobDescription();
+
+    await w.handler.onDeadLetter?.(w.payload, { jobId: "job", attempt: 3, error: new Error("x") } as never);
+
+    expect(w.messages.offerJobDescription).toHaveBeenCalledTimes(1);
+  });
+});
+

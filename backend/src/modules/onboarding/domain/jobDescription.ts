@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { validateExactContentItem, type ExactContentItem } from "../../../shared/domain/exactContent.js";
+import { canonicalLocaleTagOf, DEFAULT_AGENT_LOCALE_FALLBACK, localeTagOfLanguage } from "../../../shared/domain/locale.js";
 import type { BriefRecord, BriefSlotRecord } from "../contracts/briefs.js";
 import type {
   JobDescriptionAgentState,
@@ -20,7 +21,7 @@ import { readSlotValue, type SlotKey, type SlotOrigin, type SlotValue } from "..
  */
 
 interface JobDescriptionFacts {
-  readonly brief: Pick<BriefRecord, "id" | "version" | "agentLanguage" | "signedAt">;
+  readonly brief: Pick<BriefRecord, "id" | "version" | "agentLanguage" | "operatorLanguage" | "signedAt">;
   readonly slots: readonly BriefSlotRecord[];
   readonly agent: Pick<JobDescriptionAgentState, "name" | "assistantDefaultLocale" | "published" | "members">;
 }
@@ -135,6 +136,24 @@ const itemsOf = (content: Omit<JobDescriptionContent, "payload">, taken: JobDesc
   ];
 };
 
+/** A language the brief stored, as its tag: an older detector stored the language's English name ("English"). */
+const storedLanguageTag = (language: string | null | undefined): string | undefined =>
+  typeof language === "string" ? canonicalLocaleTagOf(localeTagOfLanguage(language)) : undefined;
+
+/**
+ * The visitors' language, as the tag signing writes as the agent's locale: the material's, then the
+ * agent's own, then the operator's. A stored value that names no language is passed over rather
+ * than dropping the greeting or failing the signing, and a brief naming none falls back to the
+ * locale exact content always has.
+ */
+const languageOf = (facts: JobDescriptionFacts): string =>
+  [
+    storedLanguageTag(facts.brief.agentLanguage),
+    storedLanguageTag(slotOf(facts.slots, "agent_language")?.value?.tag),
+    canonicalLocaleTagOf(facts.agent.assistantDefaultLocale),
+    canonicalLocaleTagOf(facts.brief.operatorLanguage),
+  ].find((tag) => tag !== undefined) ?? DEFAULT_AGENT_LOCALE_FALLBACK;
+
 /** The job description the brief holds now, or what it still waits for. */
 export const readJobDescription = (facts: JobDescriptionFacts): JobDescriptionReading => {
   if (facts.brief.signedAt !== null) return { state: "signed" };
@@ -145,7 +164,7 @@ export const readJobDescription = (facts: JobDescriptionFacts): JobDescriptionRe
   if (waitingFor.length > 0 || !name || !purpose) return { state: "not_ready", waitingFor };
 
   const voice = voiceOf(slots);
-  const language = facts.brief.agentLanguage ?? slotOf(slots, "agent_language")?.value?.tag ?? facts.agent.assistantDefaultLocale;
+  const language = languageOf(facts);
   const content: Omit<JobDescriptionContent, "payload"> = {
     name,
     voice,

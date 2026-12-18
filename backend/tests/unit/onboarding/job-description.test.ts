@@ -156,6 +156,31 @@ describe("the job description's items", () => {
     expect(plan.writes.slotWrites.map((entry) => entry.key)).not.toContain("never_list");
   });
 
+  it("reads a stored language's name as its tag, so English material signs as en with its greeting", () => {
+    const named: BriefSlotRecord[] = [...signedSlots(), { key: "agent_language", value: { tag: "English" }, origin: "source", status: "proposed", sourceRef: null, updatedAt: new Date() }];
+    const draft = readJobDescription({ brief: { ...brief, agentLanguage: "English", operatorLanguage: "de-at" }, slots: named, agent });
+    if (draft.state !== "ready") throw new Error(draft.state);
+
+    expect(draft.content.language).toBe("en");
+    expect(draft.payload.items.map((entry) => entry.itemKey)).toContain("greeting");
+    const plan = planSigning(draft.content, []);
+    if (plan.outcome !== "planned") throw new Error(plan.reason);
+    expect(plan.writes.assistantDefaultLocale).toBe("en");
+  });
+
+  it("reads a stored language that names no language past, to the operator's, so the greeting stays and signing writes a tag", () => {
+    const garbled: BriefSlotRecord[] = [...signedSlots(), { key: "agent_language", value: { tag: "the material's" }, origin: "source", status: "proposed", sourceRef: null, updatedAt: new Date() }];
+    const draft = readJobDescription({ brief: { ...brief, agentLanguage: "the material's", operatorLanguage: "de-at" }, slots: garbled, agent });
+    if (draft.state !== "ready") throw new Error(draft.state);
+
+    expect(draft.content.language).toBe("de-AT");
+    expect(draft.payload.items.map((entry) => entry.itemKey)).toContain("greeting");
+    // Nothing on the brief names a language, so the greeting still has one to be checked in.
+    const unknown = readJobDescription({ brief: { ...brief, agentLanguage: null, operatorLanguage: null }, slots: signedSlots(), agent });
+    if (unknown.state !== "ready") throw new Error(unknown.state);
+    expect(unknown.payload.items.map((entry) => entry.itemKey)).toContain("greeting");
+  });
+
   it("answers signed once the brief is signed", () => {
     expect(readJobDescription({ brief: { ...brief, signedAt: new Date() }, slots: signedSlots(), agent })).toEqual({ state: "signed" });
   });
@@ -305,6 +330,21 @@ describe("JobDescriptionService", () => {
       metadata: { briefId: w.brief.id, agentId: AGENT, itemsApplied: 7, itemsExcluded: 1, itemsNameTaken: 0, followUp: null, routineOrigin: null },
     }));
     expect(JSON.stringify(vi.mocked(w.telemetry.emit).mock.calls)).not.toContain("Stillwater");
+  });
+
+  it("reports a retried apply as applied once its own proposal signed the brief, and stale for any other proposal", async () => {
+    const w = await world();
+    const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    if (draft.state !== "ready") throw new Error(draft.state);
+    // The signing committed and the apply that made it stopped before recording its outcome.
+    const current = w.briefs.briefs.get(w.brief.id);
+    if (!current) throw new Error("brief missing");
+    w.briefs.briefs.set(w.brief.id, { ...current, version: current.version + 1, signedAt: new Date(), signedProposalId: PROPOSAL });
+
+    await expect(apply(w, draft.versionToken)).resolves.toEqual({ outcome: "applied", appliedRef: { briefId: w.brief.id, agentId: AGENT, alreadySigned: true } });
+    await expect(w.service.apply({ workspaceId: WORKSPACE, briefId: w.brief.id, versionToken: draft.versionToken, excludedItemKeys: [], proposalId: "another-proposal", accountId: ACCOUNT, operatorUserId: OPERATOR }))
+      .resolves.toMatchObject({ outcome: "stale" });
+    expect(w.unitOfWork.sign).not.toHaveBeenCalled();
   });
 
   it("passes a refusal for a name taken under the lock through, and a follow-up that failed after the commit", async () => {

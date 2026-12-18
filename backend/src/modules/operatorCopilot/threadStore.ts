@@ -62,8 +62,8 @@ export interface CopilotThreadStore {
   /**
    * Writes a completed Ray message and its card or proposal in one transaction that holds the
    * conversation row, so a turn cannot start halfway through it; no turn lock is taken. `duplicate`
-   * when a message with this id is already there, `turn_running` when the thread is mid-turn and
-   * the post waits.
+   * when a message with this id is already there, or the proposal it carries is already on another
+   * message, which keeps it; `turn_running` when the thread is mid-turn and the post waits.
    */
   postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate" | "conversation_gone" | "turn_running">;
 }

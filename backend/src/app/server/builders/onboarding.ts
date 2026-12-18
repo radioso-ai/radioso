@@ -2,15 +2,15 @@ import { CopilotThreadRepository } from "../../../db/repositories/copilotThreadR
 import { buildContactDeliveryResolver } from "../../composition/contactDelivery.js";
 import { buildOnboardingComposition, type OnboardingCompositionInput } from "../../composition/onboarding.js";
 import { buildJobDescriptionService, type JobDescriptionCompositionInput } from "../../composition/onboardingBundleApply.js";
-import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../composition/onboardingCopilot.js";
+import { createCopilotWorkspaceAccountResolver } from "../../composition/copilotToolCatalog.js";
+import { buildOnboardingCopilot, createOnboardingThreadMessages, onboardingBundleProposals } from "../../composition/onboardingCopilot.js";
 import { buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
 import type { CrawlerPort } from "../../../modules/agentWizard/public.js";
+import { createOnboardingBundleProposalAdapter } from "../../../modules/operatorCopilot/public.js";
 import { assertPublicWebsiteUrl, createRadiosoSiteUrlDiscovery } from "../../../modules/websiteCrawler/public.js";
 import { createRewriteTierStructuredInferenceFactory } from "../../../shared/infra/llm/contextualGateways.js";
 import type { LlmCapabilityResolver } from "../../../shared/infra/llm/capabilityResolver.js";
-import type { LlmProviderRegistry } from "../../../shared/infra/llm/providerRegistry.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
-import { LlmResponseLanguageDetector } from "../../../shared/services/responseLanguageDetector.js";
 import type { buildInfrastructure, buildRepositories } from "./infra.js";
 
 /**
@@ -33,7 +33,6 @@ export const buildOnboardingServices = (input: {
   routineAuthoring: { authoringServicesOn: JobDescriptionCompositionInput["authoringServicesOn"] };
   agentService: JobDescriptionCompositionInput["agentWrites"];
   resolver: LlmCapabilityResolver;
-  llmRegistry: Pick<LlmProviderRegistry, "createRewriteInferencePipeline">;
   logger: AppLogger;
 }) => {
   const { infrastructure, repositories } = input;
@@ -47,7 +46,11 @@ export const buildOnboardingServices = (input: {
     telemetry: infrastructure.telemetryService,
     logger: input.logger,
   });
-  const threadMessages = createOnboardingThreadMessages(repositories.copilotRepository);
+  const accounts = createCopilotWorkspaceAccountResolver({ workspaceRepository: repositories.workspaceRepository });
+  const threadMessages = createOnboardingThreadMessages(repositories.copilotRepository, {
+    proposals: { proposalRepository: repositories.copilotRepository, auditService: infrastructure.auditService },
+    accountOf: (workspaceId) => accounts.resolveAccountId(workspaceId),
+  });
   const onboarding = buildOnboardingComposition({
     db: infrastructure.database.kysely,
     queue: input.queue,
@@ -61,7 +64,6 @@ export const buildOnboardingServices = (input: {
     executions: input.executions,
     starterPackDraftService: input.starterPack.starterPackDraftService,
     inference: createRewriteTierStructuredInferenceFactory({ resolver: input.resolver }, infrastructure.usageEventRecorder),
-    languageDetector: new LlmResponseLanguageDetector(input.llmRegistry.createRewriteInferencePipeline(infrastructure.usageEventRecorder)),
     setupOutcomes: buildSetupOutcomesReader({
       database: infrastructure.database,
       agentRepository: repositories.agentRepository,
@@ -71,6 +73,8 @@ export const buildOnboardingServices = (input: {
     telemetry: infrastructure.telemetryService,
     logger: input.logger,
     messages: threadMessages.messages,
+    jobDescription,
+    jobDescriptionProposals: onboardingBundleProposals(repositories.copilotRepository),
   });
   const copilot = buildOnboardingCopilot({
     interview: onboarding.interview,
@@ -78,5 +82,7 @@ export const buildOnboardingServices = (input: {
     queue: input.queue,
     messages: threadMessages,
   });
-  return { service: onboarding.service, jobHandlers: onboarding.jobHandlers, copilot, jobDescription };
+  // Ray reads and applies the job description's proposal like any first-party one, in any mode.
+  const copilotProposals = [createOnboardingBundleProposalAdapter({ bundle: jobDescription })] as const;
+  return { service: onboarding.service, jobHandlers: onboarding.jobHandlers, copilot, copilotProposals, jobDescription };
 };

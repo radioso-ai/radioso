@@ -6,9 +6,10 @@ import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { AddSourceInput, BriefAnswerInput as BriefAnswer, OnboardingService } from "./briefService.js";
 import { waitingItems, type OnboardingWaitingItem } from "./briefView.js";
 import { FILES_PER_SOURCE, PASTED_TEXT_MAX_CHARS, type BriefRecord, type BriefSourceKind, type BriefStore } from "./contracts/briefs.js";
+import type { JobDescriptionDraft, JobDescriptionNext, JobDescriptionPayload, JobDescriptionProposals, JobDescriptionWait, OnboardingBundle } from "./contracts/jobDescription.js";
 import type { DraftAnswerProbe, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcomeId, SetupOutcomeState, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
-import { answerableSlotKeys, answerTextMaxLength, type AnswerableSlotKey, type SlotOrigin, type SlotStatus, type SlotValue } from "./contracts/slots.js";
+import { answerableSlotKeys, answerTextMaxLength, VOICE_ADJUSTMENT_MAX_LENGTH, type AnswerableSlotKey, type SlotOrigin, type SlotStatus, type SlotValue } from "./contracts/slots.js";
 import type { FirstAnswerGate, SourceReadingState } from "./domain/firstAnswerGate.js";
 import {
   cardAnswerKind,
@@ -23,6 +24,7 @@ import {
   type QuestionSlot,
   type ShowableCard,
 } from "./domain/interviewCards.js";
+import { markJobDescriptionAwaited } from "./jobDescriptionOffer.js";
 import { questionDigest } from "./jobs.js";
 
 /** A Ray turn's thread: the conversation, and the operator taking the turn. */
@@ -32,13 +34,17 @@ interface OnboardingThreadScope {
   readonly conversationId: string;
 }
 
-/** The slots Ray records an answer to; `first_answer` takes the operator's verdict on the first answer. */
-export const rayAnswerSlots = [...answerableSlotKeys, "first_answer"] as const;
+/**
+ * The slots Ray records an answer to; `voice_adjustment` is the operator's own words on the voice
+ * they chose, and `first_answer` takes their verdict on the first answer.
+ */
+export const rayAnswerSlots = [...answerableSlotKeys, "voice_adjustment", "first_answer"] as const;
 type RayAnswerSlot = (typeof rayAnswerSlots)[number];
 type FirstAnswerVerdict = SlotValue<"first_answer_verdict">["verdict"];
+type TypedAnswerSlot = AnswerableSlotKey | "voice_adjustment";
 type RayAnswer =
-  | { readonly slot: AnswerableSlotKey; readonly text: string }
-  | { readonly slot: AnswerableSlotKey; readonly skip: true }
+  | { readonly slot: TypedAnswerSlot; readonly text: string }
+  | { readonly slot: TypedAnswerSlot; readonly skip: true }
   | { readonly slot: "first_answer"; readonly verdict: FirstAnswerVerdict; readonly correction?: string };
 
 /** The brief as Ray reads it on every onboarding turn: ids, states, counts and short summaries. */
@@ -58,12 +64,29 @@ interface OnboardingRayContext {
   readonly openCard: InterviewCard | null;
   readonly allowedCards: readonly ShowableCard[];
   readonly waiting: readonly OnboardingWaitingItem[];
+  /** The name the operator gave the assistant; null until they choose one. */
+  readonly assistantName: string | null;
+  /** Whether the job description can be proposed now, what it still waits for, and what Ray does about it. */
+  readonly jobDescription: { readonly state: JobDescriptionDraft["state"]; readonly waitingFor: readonly JobDescriptionWait[]; readonly next: JobDescriptionNext };
+}
+
+/** A recorded answer, with the cards the brief shows from now on, the one it asks next, and what Ray does about the job description. */
+interface RecordedAnswer {
+  readonly slot: RayAnswerSlot;
+  readonly status: SlotStatus;
+  readonly origin: SlotOrigin;
+  readonly nextCards: readonly ShowableCard[];
+  readonly openCard: InterviewCard | null;
+  readonly jobDescription: { readonly next: JobDescriptionNext };
 }
 
 /** The longest summary of one slot's value Ray reads. */
 const SLOT_SUMMARY_CHARS = 300;
-/** Slots Ray reads elsewhere in the block: the ranking is the crawl's, the first answer is `firstAnswer`. */
-const SLOTS_OUTSIDE_SUMMARY = new Set(["ranked_pages", "first_answer"]);
+/**
+ * Slots Ray reads elsewhere in the block: the ranking is the crawl's, the first answer is
+ * `firstAnswer`, and the voices and names are the cards', so Ray never retells them.
+ */
+const SLOTS_OUTSIDE_SUMMARY = new Set(["ranked_pages", "first_answer", "voice_options"]);
 
 const notOnboardingThread = (): AppError => new AppError(409, "not_onboarding_thread", "This conversation is not an open onboarding thread of yours.");
 /** Names the cards the plan shows now, so Ray picks again from the brief as it stands rather than from the list its turn began with. */
@@ -74,8 +97,23 @@ const cardNotAllowed = (allowed: readonly ShowableCard[]): AppError => new AppEr
 );
 const slotNotOpen = (message: string): AppError => new AppError(409, "slot_not_open", message);
 const cardStale = (message: string): AppError => new AppError(409, "card_stale", message);
+/** An answer no version of the card could carry: a place or a name it never offered. */
+const invalidCardAnswer = (message: string): AppError => new AppError(400, "invalid_card_answer", message);
+const jobDescriptionSigned = (): AppError => new AppError(409, "job_description_signed", "The operator signed this brief's job description already; there is none to propose.");
 
 const digestOf = (answer: unknown): string => createHash("sha256").update(JSON.stringify(answer)).digest("hex").slice(0, 32);
+/** The voices and names a card offers, so options drafted again since make it stale. */
+const optionsDigestOf = (options: SlotValue<"voice_options">): string => createHash("sha256").update(JSON.stringify(options)).digest("hex").slice(0, 16);
+
+/** The type and reference of the row that shows an allowed card; null for a voice or name card whose options are gone. */
+const cardRowOf = (brief: BriefRecord, facts: BriefFacts, card: ShowableCard): { cardType: InterviewCardType; cardRef: Record<string, string> } | null => {
+  if (card.card === "question") return { cardType: card.card, cardRef: { briefId: brief.id, slot: card.slot } };
+  if (card.card === "voice" || card.card === "name") {
+    const options = slotOf(facts.slots, "voice_options")?.value;
+    return options ? { cardType: card.card, cardRef: { briefId: brief.id, optionsDigest: optionsDigestOf(options) } } : null;
+  }
+  return { cardType: card.card, cardRef: { briefId: brief.id } };
+};
 
 const summarize = (value: unknown): string => {
   const text = JSON.stringify(value) ?? "";
@@ -87,9 +125,11 @@ interface OnboardingInterviewDependencies {
   readonly progress: SourceProgress;
   readonly outcomes: SetupOutcomesReader;
   /** The brief's own service: a card answer records the same way the onboarding routes do. */
-  readonly service: Pick<OnboardingService, "addSource" | "recordAnswer">;
+  readonly service: Pick<OnboardingService, "addSource" | "recordAnswer" | "askForJobDescriptionOffer">;
   readonly answers: Pick<DraftAnswerProbe, "readAnswer">;
   readonly websites: Pick<WebsiteSources, "crawlingEnabled">;
+  readonly jobDescription: Pick<OnboardingBundle, "draft">;
+  readonly proposals: JobDescriptionProposals;
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
 }
 
@@ -113,6 +153,8 @@ export class OnboardingInterview {
     if (!brief) return null;
     const facts = await readBriefFacts(this.deps, brief);
     const snapshot = await this.deps.outcomes.read({ workspaceId: brief.workspaceId, dismissed: false });
+    const draft = await this.deps.jobDescription.draft({ workspaceId: brief.workspaceId, briefId: brief.id });
+    const name = slotOf(facts.slots, "name");
     const plan = this.plan(facts);
     return {
       briefId: brief.id,
@@ -136,7 +178,15 @@ export class OnboardingInterview {
       openCard: plan.openCard,
       allowedCards: plan.allowedCards,
       waiting: waitingItems(facts),
+      assistantName: name?.record.status === "settled" ? name.value?.text ?? null : null,
+      jobDescription: { state: draft.state, waitingFor: draft.state === "not_ready" ? draft.waitingFor : [], next: await this.jobDescriptionNext(brief, plan.openCard, draft) },
     };
+  }
+
+  /** The card the interview asks now; null between cards, once the brief is signed, and for a brief that is gone. */
+  async openCard(input: { workspaceId: string; briefId: string }): Promise<InterviewCard | null> {
+    const brief = await this.deps.briefs.find(input);
+    return brief ? this.plan(await readBriefFacts(this.deps, brief)).openCard : null;
   }
 
   /**
@@ -153,31 +203,74 @@ export class OnboardingInterview {
   }
 
   /** An answer the operator typed, or their verdict on the first answer, recorded before Ray replies, with the cards that may follow it. */
-  async recordAnswer(scope: OnboardingThreadScope, answer: RayAnswer): Promise<{ slot: RayAnswerSlot; status: SlotStatus; origin: SlotOrigin; nextCards: readonly ShowableCard[] }> {
+  async recordAnswer(scope: OnboardingThreadScope, answer: RayAnswer): Promise<RecordedAnswer> {
     const brief = await this.requireThreadBrief(scope);
     const { slot } = answer;
     if ("verdict" in answer) {
       await this.recordVerdict(brief, { verdict: answer.verdict, correction: answer.correction ?? null });
+    } else if (answer.slot === "voice_adjustment") {
+      await this.recordVoiceAdjustment(brief, "skip" in answer ? null : answer.text);
     } else {
       const recorded: BriefAnswer = "skip" in answer ? { slot: answer.slot, skip: true } : { slot: answer.slot, text: answer.text };
       await this.deps.service.recordAnswer({ workspaceId: brief.workspaceId, briefId: brief.id, answer: recorded });
     }
+    await this.deps.service.askForJobDescriptionOffer({ workspaceId: brief.workspaceId, briefId: brief.id });
     const facts = await readBriefFacts(this.deps, brief);
-    const recorded = facts.slots.find((row) => row.key === (slot === "first_answer" ? "first_answer_verdict" : slot));
+    const recorded = facts.slots.find((row) => row.key === (slot === "first_answer" ? "first_answer_verdict" : slot === "voice_adjustment" ? "voice" : slot));
     if (!recorded) throw new Error("The brief does not hold the answer it just recorded");
-    return { slot: answer.slot, status: recorded.status, origin: recorded.origin, nextCards: this.plan(facts).allowedCards };
+    const plan = this.plan(facts);
+    const draft = await this.deps.jobDescription.draft({ workspaceId: brief.workspaceId, briefId: brief.id });
+    return {
+      slot: answer.slot,
+      status: recorded.status,
+      origin: recorded.origin,
+      nextCards: plan.allowedCards,
+      openCard: plan.openCard,
+      jobDescription: { next: await this.jobDescriptionNext(brief, plan.openCard, draft) },
+    };
   }
 
   /**
-   * The card row `show_onboarding_card` creates, once the plan allows it; any other card is refused.
-   * The plan allows one question card at a time, so a question card that names no slot is that one.
+   * The card row `show_onboarding_card` creates, once the plan allows the card; any other card is
+   * refused. The plan allows one question card at a time, so the question card is the question the
+   * plan asks now: Ray names the card, and the brief picks what it asks.
    */
-  async cardFor(scope: OnboardingThreadScope, request: { readonly card: string; readonly slot?: string }): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> }> {
+  async cardFor(scope: OnboardingThreadScope, card: string): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> }> {
     const brief = await this.requireThreadBrief(scope);
-    const { allowedCards } = this.plan(await readBriefFacts(this.deps, brief));
-    const allowed = allowedCards.find((card) => card.card === request.card && (request.slot === undefined || (card.card === "question" && card.slot === request.slot)));
-    if (!allowed) throw cardNotAllowed(allowedCards);
-    return { cardType: allowed.card, cardRef: allowed.card === "question" ? { briefId: brief.id, slot: allowed.slot } : { briefId: brief.id } };
+    const facts = await readBriefFacts(this.deps, brief);
+    const { allowedCards } = this.plan(facts);
+    const allowed = allowedCards.find((choice) => choice.card === card);
+    const row = allowed ? cardRowOf(brief, facts, allowed) : null;
+    if (!row) throw cardNotAllowed(allowed ? [] : allowedCards);
+    return row;
+  }
+
+  /**
+   * The card row to show with Ray's reply once a card in this thread is answered: the card the plan
+   * asks now, when it is one Ray shows. Null between cards, for a first answer still being written
+   * (its card arrives with the event that reports it), and in a thread without an open brief.
+   */
+  async cardAfterAnswer(scope: OnboardingThreadScope): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> } | null> {
+    const brief = await this.threadBrief(scope);
+    if (!brief) return null;
+    const facts = await readBriefFacts(this.deps, brief);
+    const { openCard, allowedCards } = this.plan(facts);
+    // The plan allows one question card at a time, the question it asks now, so the card's type names it.
+    const allowed = openCard ? allowedCards.find((choice) => choice.card === openCard.card) : undefined;
+    return allowed ? cardRowOf(brief, facts, allowed) : null;
+  }
+
+  /** The thread brief's job description to propose, or what it still waits for; a wait is offered in the thread once it ends. */
+  async jobDescription(scope: OnboardingThreadScope): Promise<
+    | { state: "ready"; briefId: string; payload: JobDescriptionPayload; versionToken: string }
+    | { state: "not_ready"; waitingFor: readonly JobDescriptionWait[] }
+  > {
+    const brief = await this.requireThreadBrief(scope);
+    const draft = await this.deps.jobDescription.draft({ workspaceId: brief.workspaceId, briefId: brief.id });
+    if (draft.state === "signed") throw jobDescriptionSigned();
+    // A description Ray waits for is offered in the thread by the job that ends the wait.
+    await markJobDescriptionAwaited(this.deps.briefs, brief, draft.state === "not_ready");
+    return draft.state === "ready" ? { ...draft, briefId: brief.id } : draft;
   }
 
   /** What a card shows, from the brief as it stands; null when its brief or its question is gone. */
@@ -188,6 +281,7 @@ export class OnboardingInterview {
     const facts = await readBriefFacts(this.deps, brief);
     if (card.cardType === "question") return this.presentQuestion(facts, card.ref.slot);
     if (card.cardType === "first_answer") return this.presentFirstAnswer(brief, facts, card.ref.questionDigest);
+    if (card.cardType === "voice" || card.cardType === "name") return presentIdentity(facts, card.cardType, card.ref.optionsDigest);
     return {
       given: facts.sources.map((source) => ({ kind: source.record.kind, state: source.state })),
       accepts: { website: this.deps.websites.crawlingEnabled, pastedTextMaxChars: PASTED_TEXT_MAX_CHARS, filesPerSource: FILES_PER_SOURCE },
@@ -217,6 +311,8 @@ export class OnboardingInterview {
       await this.deps.briefs.releaseCardAnswer({ briefId: brief.id, cardId: input.cardId, answerDigest });
       throw error;
     }
+    // A voice, a name or a verdict is written here rather than through the service, and may be the description's last wait.
+    await this.deps.service.askForJobDescriptionOffer({ workspaceId: brief.workspaceId, briefId: brief.id });
     if (claim === "same") return "recorded";
     void this.deps.telemetry?.emit({
       eventType: "onboarding.card_answered",
@@ -244,6 +340,16 @@ export class OnboardingInterview {
     if (card.cardType === "first_answer" && (!facts.firstAnswer || questionDigest(facts.firstAnswer.question) !== card.ref.questionDigest)) {
       throw cardStale("This first answer is to a question the brief no longer asks.");
     }
+    if (card.cardType === "voice" || card.cardType === "name") {
+      const options = slotOf(facts.slots, "voice_options")?.value;
+      if (!options || optionsDigestOf(options) !== card.ref.optionsDigest) throw cardStale("The voices and names were drafted again since this card was shown.");
+      const status = slotOf(facts.slots, card.cardType)?.record.status;
+      if (status === "settled" || status === "skipped") throw cardStale(`The ${card.cardType} is chosen already.`);
+      const picked = card.cardType === "name" ? pickedName(answer) : null;
+      if (picked !== null && !options.names.some((name) => name.text === picked)) throw invalidCardAnswer("That name is not one the card offers.");
+      const place = card.cardType === "voice" ? pickedVoice(answer) : null;
+      if (place !== null && !options.voices[place]) throw invalidCardAnswer("The card offers no voice at that place.");
+    }
   }
 
   private async applyCardAnswer(brief: BriefRecord, card: CardRef, answer: unknown): Promise<void> {
@@ -254,6 +360,8 @@ export class OnboardingInterview {
       const { slot } = card.ref;
       const chosen = cardAnswerSchemas.question.parse(answer);
       await this.deps.service.recordAnswer({ ...target, answer: "skip" in chosen ? { slot, skip: true } : { slot, text: chosen.text } });
+    } else if (card.cardType === "voice" || card.cardType === "name") {
+      await this.recordIdentity(brief, card.cardType, answer);
     } else {
       const verdict = cardAnswerSchemas.first_answer.parse(answer);
       await this.recordVerdict(brief, { verdict: verdict.verdict, correction: verdict.correction ?? null });
@@ -274,6 +382,45 @@ export class OnboardingInterview {
     await this.deps.briefs.writeSlot({ briefId: brief.id, key: "first_answer_verdict", value, origin: "operator", status: "settled", sourceRef: null });
     const noted = (slotOf(facts.slots, "notes")?.value?.items ?? []).some((note) => note.text === verdict.correction);
     if (verdict.correction && !noted) await this.deps.service.recordAnswer({ workspaceId: brief.workspaceId, briefId: brief.id, answer: { slot: "notes", text: verdict.correction } });
+  }
+
+  /**
+   * The voice or the name the operator chose, from the options on the brief. A skipped voice is the
+   * first one, marked assumed, so words the operator gives on it later are kept; a skipped name is
+   * left to the job description, which takes the brief's best name.
+   */
+  private async recordIdentity(brief: BriefRecord, cardType: "voice" | "name", answer: unknown): Promise<void> {
+    if (brief.signedAt !== null) throw conflict("The job description is signed, so its answers no longer change here");
+    const options = slotOf(await this.deps.briefs.listSlots(brief.id), "voice_options")?.value;
+    if (!options) throw slotNotOpen("The brief has no voices or names to choose from yet.");
+    const target = { briefId: brief.id, key: cardType, sourceRef: null };
+    if (cardType === "voice") {
+      const chosen = cardAnswerSchemas.voice.parse(answer);
+      const skipped = "skip" in chosen;
+      const index = skipped ? 0 : chosen.index;
+      const voice = options.voices[index];
+      if (!voice) {
+        // Options drafted with no voice leave nothing to assume.
+        if (skipped) return void await this.deps.briefs.writeSlot({ ...target, value: {}, origin: "operator", status: "skipped" });
+        throw invalidCardAnswer("The card offers no voice at that place.");
+      }
+      const value = { index, ...voice, adjustment: skipped ? null : chosen.adjustment ?? null, greetingKept: true };
+      await this.deps.briefs.writeSlot({ ...target, value, origin: skipped ? "assumed" : "operator_choice", status: "settled", sourceRef: voice.sourceRef });
+      return;
+    }
+    const chosen = cardAnswerSchemas.name.parse(answer);
+    if ("skip" in chosen) return void await this.deps.briefs.writeSlot({ ...target, value: {}, origin: "operator", status: "skipped" });
+    await this.deps.briefs.writeSlot({ ...target, value: { text: chosen.name }, origin: chosen.how === "chose" ? "operator_choice" : "operator", status: "settled" });
+  }
+
+  /** The operator's own words on the voice they chose or skipped, kept as they wrote them; a skip clears them. */
+  private async recordVoiceAdjustment(brief: BriefRecord, text: string | null): Promise<void> {
+    if (brief.signedAt !== null) throw conflict("The job description is signed, so its answers no longer change here");
+    const voice = slotOf(await this.deps.briefs.listSlots(brief.id), "voice");
+    if (voice?.record.status !== "settled" || !voice.value) throw slotNotOpen("The operator has not chosen a voice yet; show the voice card first.");
+    if (text !== null && text.length > VOICE_ADJUSTMENT_MAX_LENGTH) throw badRequest(`An adjustment to the voice takes up to ${VOICE_ADJUSTMENT_MAX_LENGTH} characters.`);
+    const value = { ...voice.value, adjustment: text };
+    await this.deps.briefs.writeSlot({ briefId: brief.id, key: "voice", value, origin: voice.record.origin, status: "settled", sourceRef: voice.record.sourceRef });
   }
 
   private presentQuestion(facts: BriefFacts, slot: QuestionSlot): Readonly<Record<string, unknown>> {
@@ -307,6 +454,22 @@ export class OnboardingInterview {
     return (slotOf(slots, "needs_person")?.value?.items ?? []).map((item) => item.situation);
   }
 
+  /**
+   * Ray proposes a ready job description once no card is open and none is pending at its version.
+   * One the operator dismissed at this version is proposed again only when they ask for it.
+   */
+  private async jobDescriptionNext(brief: BriefRecord, openCard: InterviewCard | null, draft: JobDescriptionDraft): Promise<JobDescriptionNext> {
+    if (draft.state === "not_ready") return "wait";
+    if (draft.state === "signed") return "none";
+    const conversationId = brief.copilotConversationId;
+    const proposal = conversationId === null ? null : await this.deps.proposals.stateAt({
+      workspaceId: brief.workspaceId, conversationId, operatorUserId: brief.operatorUserId, briefId: brief.id, versionToken: draft.versionToken,
+    });
+    if (proposal === "pending") return "proposed";
+    if (proposal === "dismissed") return "dismissed";
+    return openCard === null ? "propose" : "none";
+  }
+
   private plan(facts: BriefFacts): InterviewPlan {
     return planInterview({
       signed: facts.brief.signedAt !== null,
@@ -314,6 +477,7 @@ export class OnboardingInterview {
       slotStatus: (key) => facts.slots.find((slot) => slot.key === key)?.status ?? null,
       firstAnswerReady: facts.firstAnswer !== null,
       firstAnswerJudged: facts.verdict !== null,
+      identityOptionsReady: slotOf(facts.slots, "voice_options")?.value != null,
     });
   }
 
@@ -332,7 +496,8 @@ export class OnboardingInterview {
 type CardRef =
   | { readonly cardType: "sources"; readonly ref: InterviewCardRef<"sources"> }
   | { readonly cardType: "question"; readonly ref: InterviewCardRef<"question"> }
-  | { readonly cardType: "first_answer"; readonly ref: InterviewCardRef<"first_answer"> };
+  | { readonly cardType: "first_answer"; readonly ref: InterviewCardRef<"first_answer"> }
+  | { readonly cardType: "voice" | "name"; readonly ref: InterviewCardRef<"voice"> };
 
 /** A card row's reference, read through its type's schema; null for one that no longer fits it. */
 const readCardRef = (cardType: InterviewCardType, cardRef: unknown): CardRef | null => {
@@ -344,8 +509,46 @@ const readCardRef = (cardType: InterviewCardType, cardRef: unknown): CardRef | n
     const parsed = cardRefSchemas.question.safeParse(cardRef);
     return parsed.success ? { cardType, ref: parsed.data } : null;
   }
+  if (cardType === "voice" || cardType === "name") {
+    const parsed = cardRefSchemas[cardType].safeParse(cardRef);
+    return parsed.success ? { cardType, ref: parsed.data } : null;
+  }
   const parsed = cardRefSchemas.first_answer.safeParse(cardRef);
   return parsed.success ? { cardType, ref: parsed.data } : null;
+};
+
+/** The name a name card's answer picked from the card's own names; null for a typed name or a skip. */
+const pickedName = (answer: unknown): string | null => {
+  const parsed = cardAnswerSchemas.name.safeParse(answer);
+  return parsed.success && "how" in parsed.data && parsed.data.how === "chose" ? parsed.data.name : null;
+};
+
+/** The place a voice card's answer picked; null for a skip. */
+const pickedVoice = (answer: unknown): number | null => {
+  const parsed = cardAnswerSchemas.voice.safeParse(answer);
+  return parsed.success && "index" in parsed.data ? parsed.data.index : null;
+};
+
+/** What a voice or name card shows: the options it was shown with and the operator's choice; null once the options were drafted again. */
+const presentIdentity = (facts: BriefFacts, cardType: "voice" | "name", digest: string): Readonly<Record<string, unknown>> | null => {
+  const options = slotOf(facts.slots, "voice_options")?.value;
+  if (!options || optionsDigestOf(options) !== digest) return null;
+  if (cardType === "voice") {
+    const chosen = slotOf(facts.slots, "voice");
+    return {
+      status: chosen?.record.status ?? "pending",
+      noVoiceInSource: options.noVoiceInSource,
+      voices: options.voices.map(({ label, line, greeting, sample, sourceRef }, index) => ({ index, label, line, greeting, sample, sourceRef })),
+      chosen: chosen?.record.status === "settled" && chosen.value ? { index: chosen.value.index, adjustment: chosen.value.adjustment } : null,
+    };
+  }
+  const chosen = slotOf(facts.slots, "name");
+  return {
+    status: chosen?.record.status ?? "pending",
+    names: options.names.map(({ text, reason }, index) => ({ index, text, reason })),
+    businessName: slotOf(facts.slots, "business_name")?.value?.text ?? null,
+    chosen: chosen?.record.status === "settled" && chosen.value ? chosen.value.text : null,
+  };
 };
 
 const sourceFromAnswer = (answer: InterviewCardAnswer<"sources">): AddSourceInput => {

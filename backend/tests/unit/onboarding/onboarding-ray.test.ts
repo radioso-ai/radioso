@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { OnboardingService } from "../../../src/modules/onboarding/briefService.js";
 import type { OnboardingMessages } from "../../../src/modules/onboarding/contracts/briefs.js";
+import type { JobDescriptionDraft, JobDescriptionProposals, OnboardingBundle } from "../../../src/modules/onboarding/contracts/jobDescription.js";
 import type { SetupOutcome, SetupOutcomesReader } from "../../../src/modules/onboarding/contracts/setupOutcomes.js";
-import { cardAnswerKind, planInterview } from "../../../src/modules/onboarding/domain/interviewCards.js";
+import { cardAnswerKind, planInterview, type InterviewCardType } from "../../../src/modules/onboarding/domain/interviewCards.js";
 import { OnboardingInterview } from "../../../src/modules/onboarding/interview.js";
 import { questionDigest } from "../../../src/modules/onboarding/jobs.js";
-import { FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "../../support/inMemoryOnboarding.js";
+import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "../../support/inMemoryOnboarding.js";
 
 const WORKSPACE = "6f1c2a8e-0b7d-4c55-9a3e-1d2f3a4b5c6d";
 const AGENT = "0c9b8a7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d";
@@ -27,7 +28,7 @@ const outcomes: SetupOutcome[] = [
   { id: "material_read", state: "in_progress", detail: { kind: "reading", pagesReady: 2, pagesKnown: 41 } },
 ];
 
-const world = () => {
+const world = (drafts?: Pick<OnboardingBundle, "draft">, proposals: JobDescriptionProposals = { stateAt: async () => null }) => {
   const briefs = new InMemoryBriefStore();
   briefs.agentsByWorkspace.set(WORKSPACE, { defaultAgentId: AGENT, agentIds: [AGENT, SECOND_AGENT] });
   const progress = new FakeSourceProgress();
@@ -36,6 +37,7 @@ const world = () => {
   const messages = {
     openThread: vi.fn(async () => ({ conversationId: threads.shift() ?? "no-more-threads" })),
     post: vi.fn<OnboardingMessages["post"]>(async () => undefined),
+    offerJobDescription: vi.fn<OnboardingMessages["offerJobDescription"]>(async () => undefined),
   };
   const snapshot: { briefId: string | null } = { briefId: null };
   const setupOutcomes: SetupOutcomesReader = {
@@ -45,7 +47,7 @@ const world = () => {
   const telemetry = { emit: vi.fn(async () => null) };
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: vi.fn(async () => ({ documentId: SESSION })) }, jobs, outcomes: setupOutcomes, telemetry, messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn, and a shuttle meets the 10:40 train.") };
-  const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, telemetry });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, jobDescription: drafts ?? draftingJobDescription(briefs), proposals, telemetry });
   const start = async (operatorUserId = OPERATOR, agentId: string | null = null) => {
     const { brief } = await service.startBrief({ workspaceId: WORKSPACE, operatorUserId, agentId, operatorLanguage: "de" });
     snapshot.briefId ??= brief.id;
@@ -58,7 +60,7 @@ const world = () => {
     await slot(briefId, "first_question", { text: question, language: null }, "operator", "settled");
     await slot(briefId, "first_answer", { question, testSessionId: SESSION, turnId: TURN, attemptId: ATTEMPT, readSoFar: { pages: 2, files: 0 }, cited: [] }, "generated", "settled");
   };
-  const card = (cardId: string, cardType: "sources" | "question" | "first_answer", cardRef: unknown, answer: unknown) =>
+  const card = (cardId: string, cardType: InterviewCardType, cardRef: unknown, answer: unknown) =>
     interview.answerCard({ workspaceId: WORKSPACE, cardId, cardType, cardRef, answer });
   const kept = (briefId: string, cardId: string) => briefs.briefs.get(briefId)?.observed.cardAnswers?.[cardId];
   return { briefs, progress, jobs, messages, service, interview, answers, telemetry, start, scope, slot, answer, card, kept };
@@ -142,7 +144,7 @@ describe("the onboarding mode", () => {
 describe("the interview's cards", () => {
   const status = (entries: Record<string, "settled" | "skipped" | "proposed">) => (key: string) => entries[key] ?? null;
 
-  const facts = { signed: false, sourceCount: 1, slotStatus: status({}), firstAnswerReady: false, firstAnswerJudged: false };
+  const facts = { signed: false, sourceCount: 1, slotStatus: status({}), firstAnswerReady: false, firstAnswerJudged: false, identityOptionsReady: false };
 
   it("asks for material, then the operator's question, then a verdict on the first answer, then the procedure", () => {
     expect(planInterview({ ...facts, sourceCount: 0 }))
@@ -155,35 +157,41 @@ describe("the interview's cards", () => {
     expect(planInterview({ ...facts, signed: true })).toEqual({ openCard: null, allowedCards: [] });
   });
 
+  it("asks for the voice and then the name once their options are drafted, before the procedure", () => {
+    const judged = { ...facts, firstAnswerReady: true, firstAnswerJudged: true, identityOptionsReady: true };
+
+    expect(planInterview({ ...judged, slotStatus: status({ first_question: "settled" }) })).toEqual({
+      openCard: { card: "voice" },
+      allowedCards: [{ card: "question", slot: "procedure" }, { card: "voice" }, { card: "name" }, { card: "sources" }],
+    });
+    expect(planInterview({ ...judged, slotStatus: status({ first_question: "settled", voice: "skipped" }) }).openCard).toEqual({ card: "name" });
+    expect(planInterview({ ...judged, slotStatus: status({ first_question: "settled", voice: "settled", name: "settled" }) }))
+      .toEqual({ openCard: { card: "question", slot: "procedure" }, allowedCards: [{ card: "question", slot: "procedure" }, { card: "sources" }] });
+    expect(planInterview({ ...judged, identityOptionsReady: false, slotStatus: status({ first_question: "settled" }) }).allowedCards)
+      .toEqual([{ card: "question", slot: "procedure" }, { card: "sources" }]);
+  });
+
   it("takes more material through the sources card until the brief is signed", async () => {
     const w = world();
     const brief = await w.start();
     await w.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example" } });
 
-    await expect(w.interview.cardFor(w.scope(), { card: "sources" })).resolves.toEqual({ cardType: "sources", cardRef: { briefId: brief.id } });
+    await expect(w.interview.cardFor(w.scope(), "sources")).resolves.toEqual({ cardType: "sources", cardRef: { briefId: brief.id } });
     w.briefs.briefs.set(brief.id, { ...w.briefs.briefs.get(brief.id)!, signedAt: new Date() });
-    await expect(w.interview.cardFor(w.scope(), { card: "sources" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed", message: expect.stringContaining("It shows no card now.") });
+    await expect(w.interview.cardFor(w.scope(), "sources")).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed", message: expect.stringContaining("It shows no card now.") });
   });
 
-  it("creates a question card only for a slot the plan allows, on the operator's own thread", async () => {
+  it("shows the question the plan asks now as the question card, on the operator's own thread only", async () => {
     const w = world();
     const brief = await w.start();
 
-    await expect(w.interview.cardFor(w.scope(), { card: "question", slot: "first_question" })).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "first_question" } });
-    // The refusal names what the plan does show, so Ray picks again from the brief as it stands, not the list its turn began with.
-    await expect(w.interview.cardFor(w.scope(), { card: "question", slot: "procedure" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed", message: expect.stringContaining("It shows: question first_question, sources.") });
-    await expect(w.interview.cardFor(w.scope(THREAD, TEAMMATE), { card: "question", slot: "first_question" })).rejects.toMatchObject({ statusCode: 409, code: "not_onboarding_thread" });
-  });
-
-  it("shows the question the brief asks now for a question card that names no slot", async () => {
-    const w = world();
-    const brief = await w.start();
-
-    await expect(w.interview.cardFor(w.scope(), { card: "question" })).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "first_question" } });
+    await expect(w.interview.cardFor(w.scope(), "question")).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "first_question" } });
     await w.service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "first_question", text: "Is there parking?" } });
-    await expect(w.interview.cardFor(w.scope(), { card: "question" })).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "procedure" } });
+    await expect(w.interview.cardFor(w.scope(), "question")).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "procedure" } });
+    await expect(w.interview.cardFor(w.scope(THREAD, TEAMMATE), "question")).rejects.toMatchObject({ statusCode: 409, code: "not_onboarding_thread" });
     await w.service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", skip: true } });
-    await expect(w.interview.cardFor(w.scope(), { card: "question" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed" });
+    // The refusal names what the plan does show, so Ray picks again from the brief as it stands, not the list its turn began with.
+    await expect(w.interview.cardFor(w.scope(), "question")).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed", message: expect.stringContaining("It shows: ") });
   });
 
   it("offers the first read's guesses as chips, records the chip clicked, and keeps the first answer to the card", async () => {
@@ -323,6 +331,7 @@ describe("what Ray records in the thread", () => {
     await w.start();
     expect(await w.interview.recordAnswer(w.scope(), { slot: "first_question", text: QUESTION })).toEqual({
       slot: "first_question", status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }, { card: "sources" }],
+      openCard: { card: "sources" }, jobDescription: { next: "wait" },
     });
   });
 
@@ -386,12 +395,194 @@ describe("the brief Ray reads", () => {
       openCard: { card: "question", slot: "first_question" },
       allowedCards: [{ card: "question", slot: "first_question" }, { card: "sources" }],
       waiting: [{ kind: "source", sourceId: expect.any(String) }],
+      assistantName: null,
+      jobDescription: { state: "not_ready", waitingFor: ["procedure", "identity_options"], next: "wait" },
     });
     expect(context?.slots.find((row) => row.key === "business_name")).toEqual({ key: "business_name", status: "proposed", origin: "source", value: JSON.stringify({ text: "Stillwater Retreat", confidence: "high" }) });
     expect(context?.slots.find((row) => row.key === "voice_samples")?.value).toHaveLength(300);
   });
 
+  it("names the assistant once the operator chose its name, and says when the job description is ready", async () => {
+    const w = world({ draft: async () => ({ state: "ready", payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId: "brief", briefVersion: 4, items: [] }, versionToken: "jd1.a.b.c" }) });
+    const brief = await w.start();
+    await w.slot(brief.id, "name", { text: "Mira" }, "operator", "settled");
+
+    await expect(w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id })).resolves.toMatchObject({ assistantName: "Mira", jobDescription: { state: "ready", waitingFor: [] } });
+  });
+
+  it("tells Ray to propose a ready job description once no card is open, not while that version is pending, and not after the operator dismissed it", async () => {
+    let versionToken = "jd1.a.b.c";
+    const states = new Map<string, "pending" | "dismissed">();
+    const proposals = { stateAt: vi.fn(async (input: { versionToken: string }) => states.get(input.versionToken) ?? null) };
+    const w = world({ draft: async () => ({ state: "ready", payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId: "brief", briefVersion: 4, items: [] }, versionToken }) }, proposals);
+    const brief = await w.start();
+    const next = async () => (await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))?.jobDescription.next;
+
+    expect(await next()).toBe("none");
+    await w.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "tell_myself" } });
+    await w.slot(brief.id, "first_question", { text: QUESTION, language: null }, "operator", "settled");
+    await expect(w.interview.recordAnswer(w.scope(), { slot: "procedure", text: "Take their name and pass it on." })).resolves.toMatchObject({ openCard: null, jobDescription: { next: "propose" } });
+    expect(await next()).toBe("propose");
+
+    states.set(versionToken, "pending");
+    expect(await next()).toBe("proposed");
+    expect(proposals.stateAt).toHaveBeenLastCalledWith({ workspaceId: WORKSPACE, conversationId: THREAD, operatorUserId: OPERATOR, briefId: brief.id, versionToken });
+    states.set(versionToken, "dismissed");
+    expect(await next()).toBe("dismissed");
+    // An answer that moves the brief makes a new version, which Ray proposes again.
+    versionToken = "jd1.a.b.d";
+    expect(await next()).toBe("propose");
+  });
+
+  it("names the card a recorded answer leads to", async () => {
+    const w = world();
+    const brief = await w.start();
+    await w.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "tell_myself" } });
+
+    await expect(w.interview.recordAnswer(w.scope(), { slot: "first_question", text: QUESTION })).resolves.toMatchObject({
+      openCard: { card: "question", slot: "procedure" },
+      jobDescription: { next: "wait" },
+    });
+  });
+
   it("is null for a brief that is gone", async () => {
     expect(await world().interview.context({ workspaceId: WORKSPACE, briefId: "5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b" })).toBeNull();
+  });
+});
+
+describe("the voice and name cards", () => {
+  const voiceOf = (label: string) => ({ label, line: `${label} and warm.`, style: `Speak ${label.toLowerCase()}ly.`, greeting: `Willkommen (${label}).`, sample: null, sourceRef: null });
+  const options = {
+    voices: [voiceOf("Calm"), voiceOf("Bright"), voiceOf("Plain")],
+    names: [{ text: "Mira", reason: "Short and friendly." }, { text: "Stillwater Desk", reason: "Says the place." }],
+    noVoiceInSource: false,
+  };
+  const identityWorld = async () => {
+    const w = world();
+    const brief = await w.start();
+    await w.answer(brief.id);
+    await w.slot(brief.id, "voice_options", options, "generated", "settled");
+    const cardOf = async (card: "voice" | "name") => (await w.interview.cardFor(w.scope(), card)).cardRef;
+    const slotOf = (key: string) => w.briefs.slots.get(brief.id)?.find((slot) => slot.key === key);
+    return { ...w, brief, cardOf, slotOf };
+  };
+
+  it("offers the drafted voices and names only once they are on the brief", async () => {
+    const w = world();
+    const brief = await w.start();
+    await w.answer(brief.id);
+
+    await expect(w.interview.cardFor(w.scope(), "voice")).rejects.toMatchObject({ code: "card_not_allowed" });
+    await w.slot(brief.id, "voice_options", options, "generated", "settled");
+    await expect(w.interview.cardFor(w.scope(), "voice")).resolves.toEqual({ cardType: "voice", cardRef: { briefId: brief.id, optionsDigest: expect.stringMatching(/^[0-9a-f]{16}$/u) } });
+    // Ray shows the card rather than retelling the options, so it never reads them.
+    expect((await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))?.slots.map((slot) => slot.key)).not.toContain("voice_options");
+  });
+
+  it("shows the voices with what the operator chose, and records the voice clicked with their own words on it", async () => {
+    const w = await identityWorld();
+    const ref = await w.cardOf("voice");
+
+    await expect(w.card("voice-card", "voice", ref, { index: 1, adjustment: "Never use slang." })).resolves.toBe("recorded");
+
+    expect(w.slotOf("voice")).toMatchObject({ origin: "operator_choice", status: "settled", value: { index: 1, label: "Bright", adjustment: "Never use slang.", greetingKept: true } });
+    await expect(w.interview.presentCard({ workspaceId: WORKSPACE, cardType: "voice", cardRef: ref })).resolves.toMatchObject({
+      status: "settled", noVoiceInSource: false, chosen: { index: 1, adjustment: "Never use slang." },
+      voices: [expect.objectContaining({ index: 0, label: "Calm" }), expect.objectContaining({ index: 1 }), expect.objectContaining({ index: 2 })],
+    });
+  });
+
+  it("takes the first voice, marked assumed, for a skipped voice, and leaves a skipped name to the job description", async () => {
+    const w = await identityWorld();
+
+    await w.card("voice-card", "voice", await w.cardOf("voice"), { skip: true });
+    await w.card("name-card", "name", await w.cardOf("name"), { skip: true });
+
+    expect(w.slotOf("voice")).toMatchObject({ origin: "assumed", status: "settled", value: { index: 0, label: "Calm", adjustment: null, greetingKept: true } });
+    expect(w.slotOf("name")).toMatchObject({ status: "skipped" });
+  });
+
+  it("keeps the words an operator gives later on a voice they skipped", async () => {
+    const w = await identityWorld();
+    await w.card("voice-card", "voice", await w.cardOf("voice"), { skip: true });
+
+    await expect(w.interview.recordAnswer(w.scope(), { slot: "voice_adjustment", text: "Use first names." })).resolves.toMatchObject({ slot: "voice_adjustment", status: "settled", origin: "assumed" });
+    expect(w.slotOf("voice")).toMatchObject({ origin: "assumed", value: { index: 0, adjustment: "Use first names." } });
+  });
+
+  it("records a name picked from the card or typed, and refuses a pick the card does not offer", async () => {
+    const w = await identityWorld();
+    const ref = await w.cardOf("name");
+
+    await expect(w.card("name-card", "name", ref, { name: "Someone Else", how: "chose" })).rejects.toMatchObject({ statusCode: 400, code: "invalid_card_answer" });
+    await expect(w.card("name-card", "name", ref, { name: "Mira", how: "chose" })).resolves.toBe("recorded");
+    expect(w.slotOf("name")).toMatchObject({ origin: "operator_choice", status: "settled", value: { text: "Mira" } });
+    await expect(w.interview.presentCard({ workspaceId: WORKSPACE, cardType: "name", cardRef: ref })).resolves.toMatchObject({ status: "settled", chosen: "Mira", names: [{ index: 0, text: "Mira", reason: "Short and friendly." }, expect.anything()] });
+
+    const typed = await identityWorld();
+    await typed.card("name-card", "name", await typed.cardOf("name"), { name: "Wren", how: "typed" });
+    expect(typed.slotOf("name")).toMatchObject({ origin: "operator", value: { text: "Wren" } });
+    expect(typed.telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({ eventType: "onboarding.card_answered", metadata: expect.objectContaining({ cardType: "name", answerKind: "typed" }) }));
+  });
+
+  it("refuses a voice at a place the card does not offer as an invalid answer, and records nothing", async () => {
+    const w = world();
+    const brief = await w.start();
+    await w.answer(brief.id);
+    await w.slot(brief.id, "voice_options", { ...options, voices: [voiceOf("Calm")] }, "generated", "settled");
+
+    await expect(w.card("voice-card", "voice", (await w.interview.cardFor(w.scope(), "voice")).cardRef, { index: 2 })).rejects.toMatchObject({ statusCode: 400, code: "invalid_card_answer" });
+    expect(w.briefs.slots.get(brief.id)?.find((slot) => slot.key === "voice")).toBeUndefined();
+  });
+
+  it("makes a card stale once the options are drafted again, and once its choice is made", async () => {
+    const w = await identityWorld();
+    const ref = await w.cardOf("voice");
+
+    await w.slot(w.brief.id, "voice_options", { ...options, voices: [voiceOf("Brisk")] }, "generated", "settled");
+    await expect(w.card("voice-card", "voice", ref, { index: 0 })).rejects.toMatchObject({ code: "card_stale" });
+    await expect(w.interview.presentCard({ workspaceId: WORKSPACE, cardType: "voice", cardRef: ref })).resolves.toBeNull();
+
+    const fresh = await w.cardOf("voice");
+    await w.card("voice-card-2", "voice", fresh, { index: 0 });
+    await expect(w.card("voice-card-3", "voice", fresh, { index: 0 })).rejects.toMatchObject({ code: "card_stale" });
+  });
+
+  it("keeps the operator's words on a voice they chose, clears them on a skip, and refuses them before a voice is chosen", async () => {
+    const w = await identityWorld();
+
+    await expect(w.interview.recordAnswer(w.scope(), { slot: "voice_adjustment", text: "Use first names." })).rejects.toMatchObject({ code: "slot_not_open" });
+    await w.card("voice-card", "voice", await w.cardOf("voice"), { index: 0 });
+
+    await expect(w.interview.recordAnswer(w.scope(), { slot: "voice_adjustment", text: "Use first names." })).resolves.toMatchObject({ slot: "voice_adjustment", status: "settled", origin: "operator_choice" });
+    expect(w.slotOf("voice")).toMatchObject({ value: { index: 0, adjustment: "Use first names." } });
+    await expect(w.interview.recordAnswer(w.scope(), { slot: "voice_adjustment", text: "x".repeat(301) })).rejects.toMatchObject({ statusCode: 400 });
+    await w.interview.recordAnswer(w.scope(), { slot: "voice_adjustment", skip: true });
+    expect(w.slotOf("voice")).toMatchObject({ value: { adjustment: null } });
+  });
+});
+
+describe("the job description Ray proposes", () => {
+  const payload = { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId: "brief", briefVersion: 4, items: [] };
+
+  it("hands Ray the thread brief's job description, and marks a wait so the job that ends it offers the description", async () => {
+    let draft: JobDescriptionDraft = { state: "not_ready", waitingFor: ["assemble"] };
+    const w = world({ draft: vi.fn(async () => draft) });
+    const brief = await w.start();
+
+    await expect(w.interview.jobDescription(w.scope())).resolves.toEqual({ state: "not_ready", waitingFor: ["assemble"] });
+    expect(w.briefs.briefs.get(brief.id)?.observed.jobDescriptionAwaited).toBe(true);
+
+    draft = { state: "ready", payload, versionToken: "jd1.a.b.c" };
+    await expect(w.interview.jobDescription(w.scope())).resolves.toEqual({ state: "ready", briefId: brief.id, payload, versionToken: "jd1.a.b.c" });
+    expect(w.briefs.briefs.get(brief.id)?.observed.jobDescriptionAwaited).toBeUndefined();
+  });
+
+  it("refuses a signed brief, and a thread that is not the operator's onboarding thread", async () => {
+    const w = world({ draft: async () => ({ state: "signed" }) });
+    await w.start();
+
+    await expect(w.interview.jobDescription(w.scope())).rejects.toMatchObject({ statusCode: 409, code: "job_description_signed" });
+    await expect(w.interview.jobDescription(w.scope(THREAD, TEAMMATE))).rejects.toMatchObject({ code: "not_onboarding_thread" });
   });
 });

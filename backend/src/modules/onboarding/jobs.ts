@@ -115,6 +115,21 @@ export const identityOptionsJob = defineBackgroundJob({
   retryBaseDelaySeconds: 15,
 });
 
+/**
+ * Offers the job description in the brief's thread once an answer may have ended its wait: the
+ * drafts finished before the voice and the name were chosen, so the last card's answer is what the
+ * description waited for. Rerun: an answer that lands while it runs makes it look again.
+ */
+export const offerJobDescriptionJob = defineBackgroundJob({
+  kind: "onboarding.offer_job_description",
+  payload: briefPayload,
+  onDuplicateKey: "rerun",
+  maxAttempts: 3,
+  leaseSeconds: 60,
+  timeoutSeconds: 30,
+  retryBaseDelaySeconds: 10,
+});
+
 /** Stores the operator's notes as the signed brief's "Notes from you" document. Enqueued by the signing's own transaction. */
 export const notesIngestJob = defineBackgroundJob({
   kind: "onboarding.notes_ingest",
@@ -142,6 +157,9 @@ export const onboardingJobRequests = {
     backgroundJobRequest(assembleJob, payload, { idempotencyKey: `${payload.briefId}:${payload.procedureDigest}` }),
   identityOptions: (payload: z.infer<typeof identityOptionsJob.payload>): BackgroundJobRequest =>
     backgroundJobRequest(identityOptionsJob, payload, { idempotencyKey: `${payload.briefId}:${payload.questionDigest ?? "unanswered"}` }),
+  // Keyed on the brief: the post it makes is keyed on the brief and the version, so a rerun posts one card.
+  offerJobDescription: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
+    backgroundJobRequest(offerJobDescriptionJob, payload, { idempotencyKey: payload.briefId }),
   notesIngest: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
     backgroundJobRequest(notesIngestJob, payload, { idempotencyKey: payload.briefId }),
 };

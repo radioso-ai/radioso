@@ -598,7 +598,7 @@ describe("US3 copilot proposals", () => {
       proposal.targetRef,
       proposal.payload,
       proposal.versionToken,
-      { surface: "dashboard", accountId },
+      { surface: "dashboard", accountId, proposalId: proposal.id, operatorUserId },
     );
     expect((await repository.findProposal({ id: proposal.id, workspaceId, operatorUserId }))?.status).toBe("stale");
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "copilot.proposal.apply_failed", metadata: expect.objectContaining({ outcome: "stale" }) }));
@@ -1220,9 +1220,9 @@ describe("US3 copilot proposals", () => {
       proposalAdapters: [{ targetType: "directive", readVersionToken: vi.fn(), preview: vi.fn(), applyIfVersionMatches: vi.fn(async () => { throw new Error("target unavailable"); }) }],
     });
 
-    expect(await service.applyProposal({ surface: "dashboard", workspaceId, accountId, operatorUserId, proposalId: proposal.id })).toEqual({ status: "failed" });
+    expect(await service.applyProposal({ surface: "dashboard", workspaceId, accountId, operatorUserId, proposalId: proposal.id })).toEqual({ status: "failed", reason: expect.any(String) });
     expect((await repository.findProposal({ id: proposal.id, workspaceId, operatorUserId }))?.status).toBe("failed");
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "copilot.proposal.apply_failed", metadata: expect.objectContaining({ outcome: "failed" }) }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "copilot.proposal.apply_failed", metadata: expect.objectContaining({ outcome: "failed", errorCode: "Error" }) }));
   });
 
   it("persists adapter failure reasons so failed proposals still explain themselves after reload", async () => {

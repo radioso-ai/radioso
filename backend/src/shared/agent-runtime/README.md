@@ -84,6 +84,11 @@ runs after it.
 A step offered no tools is told so by the text-routed protocol, and asked for a
 reply that is not empty.
 
+A reply that opens the protocol's object (`{`, or `{` then `"text"` or `"tool_calls"`) and does not
+parse into one — cut off, or malformed — is not a reply. The gateway reads it as a blank message,
+logs `agent_runtime.model_reply_withheld` with reason `broken_envelope` and no model text, and the
+closing message below recovers it. Other text that starts with a brace is left as written.
+
 ## Closing message
 
 A caller that shows `finalMessage` to a person sets `requireFinalMessage`. When the loop ends

@@ -273,7 +273,9 @@ export class LlmProviderRegistry {
    * `createChatGateway` does.
    */
   createToolCallingGateway(usageEventRecorder?: UsageEventRecorder): ModelToolCallingGateway {
-    return new TextRoutedToolCallingGateway(this.createInferencePipeline(this.config.chat, usageEventRecorder));
+    return new TextRoutedToolCallingGateway(this.createInferencePipeline(this.config.chat, usageEventRecorder), {
+      ...(this.logger ? { logger: this.logger } : {}),
+    });
   }
 
   createFallbackReplyComposer(usageEventRecorder?: UsageEventRecorder) {

@@ -1,0 +1,159 @@
+/**
+ * What onboarding asks of the rest of the backend to read the operator's first material, one port
+ * per need. Composition implements each over the owning module: the wizard's key-page read, the
+ * crawler's discovery and start, the documents' chunks and statuses, Test Chat for the draft's
+ * answer, and the model tiers. Onboarding never learns how any of them works.
+ */
+
+/** Why a document did not become readable, as the rail names it. */
+export const documentFailures = ["empty_content", "too_large", "unreadable", "usage_limit"] as const;
+export type DocumentFailure = (typeof documentFailures)[number];
+
+export interface DocumentProgress {
+  readonly documentId: string;
+  readonly title: string;
+  /** A document is `ready` only once every stage ran on the whole of it. */
+  readonly status: "processing" | "ready" | "failed";
+  readonly failure: DocumentFailure | null;
+}
+
+export interface CrawlProgress {
+  readonly status: "running" | "ended";
+  /** The source's documents that are ready. */
+  readonly pagesReady: number;
+  /** Pages the crawl knows of, read or not. */
+  readonly pagesKnown: number;
+  /** The source's documents still being processed. */
+  readonly pagesProcessing: number;
+  /** The crawl stopped at a page limit the plan's documents set. */
+  readonly limitedByPlan: boolean;
+}
+
+export interface RankedPageState {
+  readonly url: string;
+  readonly state: "pending" | "ready" | "failed";
+}
+
+export interface WebsiteProgress {
+  /** The site's address, as the document source stores it. */
+  readonly url: string | null;
+  readonly crawl: CrawlProgress | null;
+  readonly rankedPages: readonly RankedPageState[];
+}
+
+/** Where a page document stands among the pages its source read, in the order they were read. */
+export interface ReadPosition {
+  readonly position: number;
+  readonly of: number;
+}
+
+/** The documents and crawls behind a brief's sources, read in the workspace. */
+export interface SourceProgress {
+  documents(input: { workspaceId: string; documentIds: readonly string[] }): Promise<DocumentProgress[]>;
+  website(input: { workspaceId: string; documentSourceId: string; crawlJobId: string | null; rankedUrls: readonly string[] }): Promise<WebsiteProgress>;
+  readPositions(input: { workspaceId: string; documentIds: readonly string[] }): Promise<Map<string, ReadPosition>>;
+}
+
+export interface DocumentExcerpt {
+  readonly chunkId: string;
+  /** The PDF page the excerpt starts on; null for a document without pages. */
+  readonly page: number | null;
+  readonly text: string;
+}
+
+/** The first chunks of a ready document, with their pages: the reads the chunk views already make. */
+export interface DocumentExcerpts {
+  firstExcerpts(input: { workspaceId: string; documentId: string; limit: number }): Promise<DocumentExcerpt[]>;
+  chunkPages(input: { workspaceId: string; chunkIds: readonly string[] }): Promise<Map<string, number | null>>;
+}
+
+export interface KeyPageText {
+  readonly url: string;
+  readonly title: string | null;
+  readonly text: string;
+}
+
+/** A site's homepage and up to nine key pages, fetched under the public-website policy, before any crawl. */
+export interface KeyPageReader {
+  read(input: { url: string; signal: AbortSignal }): Promise<KeyPageText[]>;
+}
+
+export interface DiscoveredPage {
+  readonly url: string;
+  readonly depth: number;
+}
+
+/** A site's candidate pages from its sitemaps and homepage links, unranked. */
+export interface SiteUrlDiscovery {
+  discover(input: { url: string; max: number; signal: AbortSignal }): Promise<DiscoveredPage[]>;
+}
+
+/** Registers a site as a document source and starts its crawl; the crawler caps the start at the plan. */
+export interface WebsiteSources {
+  /** Checks the URL against the public-website policy and registers the site; no crawl starts. */
+  register(input: { workspaceId: string; url: string }): Promise<{ documentSourceId: string; url: string }>;
+  /** The pages the plan leaves room for in this source: what it holds plus what the plan has left. Null when nothing caps it. */
+  room(input: { workspaceId: string; documentSourceId: string }): Promise<number | null>;
+  /** The deployment's crawl size for a first read. */
+  readonly pageLimit: number;
+  startCrawl(input: { workspaceId: string; url: string; limit: number; seedUrls: readonly string[] }): Promise<{
+    jobId: string;
+    documentSourceId: string | null;
+    seeded: boolean;
+    limitedByPlan: boolean;
+  }>;
+}
+
+/** Pasted text, stored as a document through the normal asynchronous pipeline. */
+export interface DocumentIntake {
+  createText(input: { workspaceId: string; title: string; content: string }): Promise<{ documentId: string }>;
+}
+
+export interface DraftAnswerCitation {
+  readonly documentId: string;
+  readonly chunkId: string;
+  readonly title: string;
+  readonly sourceUrl: string | null;
+}
+
+export type DraftAnswer =
+  | {
+    readonly outcome: "answered";
+    readonly testSessionId: string;
+    readonly turnId: string;
+    readonly attemptId: string;
+    readonly citations: readonly DraftAnswerCitation[];
+  }
+  | { readonly outcome: "usage_limit" }
+  | { readonly outcome: "failed"; readonly failureCode: string | null };
+
+/**
+ * One Test Chat turn on the agent's default test revision, skill effects suppressed: the real
+ * draft-agent pipeline over the ingested chunks. The same key returns the same session and its
+ * answered turn, so a retried job never asks twice.
+ */
+export interface DraftAnswerProbe {
+  ask(input: { workspaceId: string; agentId: string; question: string; idempotencyKey: string; signal: AbortSignal }): Promise<DraftAnswer>;
+}
+
+export type OnboardingModelOperation = "first_read" | "rank_pages";
+
+/** One structured call on the cheap tier; the answer is the model's raw text, validated by the caller. */
+export interface OnboardingModelCalls {
+  complete(input: {
+    workspaceId: string;
+    agentId: string;
+    operation: OnboardingModelOperation;
+    attemptKey: string;
+    prompt: string;
+    schemaName: string;
+    schema: Record<string, unknown>;
+    maxOutputTokens: number;
+    signal: AbortSignal;
+  }): Promise<string>;
+}
+
+/** The language a text is written in, as a BCP 47 tag; null when it cannot tell. */
+export interface LanguageDetector {
+  detect(input: { workspaceId: string; text: string; signal: AbortSignal }): Promise<string | null>;
+}

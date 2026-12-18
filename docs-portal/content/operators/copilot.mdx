@@ -180,11 +180,13 @@ agent, from the way your material talks and the business's name. Ray shows the
 voice card first: each voice has a short label and line in your language, and
 its greeting and a sample reply in your visitors' language. Pick one, and add
 your own words on it if you like, such as "never use slang"; tell Ray later and
-it keeps those words on the voice you chose. Then the name card offers the
-names, or takes one you type. Skip either card and the job description takes
-the first voice and the business's name, or the first name suggested, marked as
-assumed so you can see the brief chose them. A card shown before the voices were drafted again refuses a
-click with `card_stale`.
+it keeps those words on the voice you chose. Skip the voice card and the brief
+takes the first voice, marked as assumed; words you give Ray later stay on it.
+Then the name card offers the names, or takes one you type. Skip it and the job
+description takes the business's name, or the first name suggested, marked as
+assumed so you can see the brief chose it. A card shown before the voices were
+drafted again refuses a click with `card_stale`, and a voice or name the card
+never offered is refused with `invalid_card_answer`.
 
 Once the procedure is answered and the voice and name are chosen, Ray proposes
 the agent's job description: one card that holds everything signing writes.

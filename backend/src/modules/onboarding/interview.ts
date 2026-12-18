@@ -84,6 +84,8 @@ const cardNotAllowed = (allowed: readonly ShowableCard[]): AppError => new AppEr
 );
 const slotNotOpen = (message: string): AppError => new AppError(409, "slot_not_open", message);
 const cardStale = (message: string): AppError => new AppError(409, "card_stale", message);
+/** An answer no version of the card could carry: a place or a name it never offered. */
+const invalidCardAnswer = (message: string): AppError => new AppError(400, "invalid_card_answer", message);
 const jobDescriptionSigned = (): AppError => new AppError(409, "job_description_signed", "The operator signed this brief's job description already; there is none to propose.");
 
 const digestOf = (answer: unknown): string => createHash("sha256").update(JSON.stringify(answer)).digest("hex").slice(0, 32);
@@ -286,7 +288,9 @@ export class OnboardingInterview {
       const status = slotOf(facts.slots, card.cardType)?.record.status;
       if (status === "settled" || status === "skipped") throw cardStale(`The ${card.cardType} is chosen already.`);
       const picked = card.cardType === "name" ? pickedName(answer) : null;
-      if (picked !== null && !options.names.some((name) => name.text === picked)) throw cardStale("That name is not one the card offers.");
+      if (picked !== null && !options.names.some((name) => name.text === picked)) throw invalidCardAnswer("That name is not one the card offers.");
+      const place = card.cardType === "voice" ? pickedVoice(answer) : null;
+      if (place !== null && !options.voices[place]) throw invalidCardAnswer("The card offers no voice at that place.");
     }
   }
 
@@ -323,9 +327,9 @@ export class OnboardingInterview {
   }
 
   /**
-   * The voice or the name the operator chose, from the options on the brief. A skip leaves the
-   * choice to the job description, which takes the first voice and the brief's best name, marked
-   * assumed.
+   * The voice or the name the operator chose, from the options on the brief. A skipped voice is the
+   * first one, marked assumed, so words the operator gives on it later are kept; a skipped name is
+   * left to the job description, which takes the brief's best name.
    */
   private async recordIdentity(brief: BriefRecord, cardType: "voice" | "name", answer: unknown): Promise<void> {
     if (brief.signedAt !== null) throw conflict("The job description is signed, so its answers no longer change here");
@@ -334,11 +338,16 @@ export class OnboardingInterview {
     const target = { briefId: brief.id, key: cardType, sourceRef: null };
     if (cardType === "voice") {
       const chosen = cardAnswerSchemas.voice.parse(answer);
-      if ("skip" in chosen) return void await this.deps.briefs.writeSlot({ ...target, value: {}, origin: "operator", status: "skipped" });
-      const voice = options.voices[chosen.index];
-      if (!voice) throw cardStale("The card offers no voice at that place.");
-      const value = { index: chosen.index, ...voice, adjustment: chosen.adjustment ?? null, greetingKept: true };
-      await this.deps.briefs.writeSlot({ ...target, value, origin: "operator_choice", status: "settled", sourceRef: voice.sourceRef });
+      const skipped = "skip" in chosen;
+      const index = skipped ? 0 : chosen.index;
+      const voice = options.voices[index];
+      if (!voice) {
+        // Options drafted with no voice leave nothing to assume.
+        if (skipped) return void await this.deps.briefs.writeSlot({ ...target, value: {}, origin: "operator", status: "skipped" });
+        throw invalidCardAnswer("The card offers no voice at that place.");
+      }
+      const value = { index, ...voice, adjustment: skipped ? null : chosen.adjustment ?? null, greetingKept: true };
+      await this.deps.briefs.writeSlot({ ...target, value, origin: skipped ? "assumed" : "operator_choice", status: "settled", sourceRef: voice.sourceRef });
       return;
     }
     const chosen = cardAnswerSchemas.name.parse(answer);
@@ -346,11 +355,11 @@ export class OnboardingInterview {
     await this.deps.briefs.writeSlot({ ...target, value: { text: chosen.name }, origin: chosen.how === "chose" ? "operator_choice" : "operator", status: "settled" });
   }
 
-  /** The operator's own words on the voice they chose, kept as they wrote them; a skip clears them. */
+  /** The operator's own words on the voice they chose or skipped, kept as they wrote them; a skip clears them. */
   private async recordVoiceAdjustment(brief: BriefRecord, text: string | null): Promise<void> {
     if (brief.signedAt !== null) throw conflict("The job description is signed, so its answers no longer change here");
     const voice = slotOf(await this.deps.briefs.listSlots(brief.id), "voice");
-    if (voice?.record.status !== "settled" || !voice.value || voice.record.origin === "assumed") throw slotNotOpen("The operator has not chosen a voice yet; show the voice card first.");
+    if (voice?.record.status !== "settled" || !voice.value) throw slotNotOpen("The operator has not chosen a voice yet; show the voice card first.");
     if (text !== null && text.length > VOICE_ADJUSTMENT_MAX_LENGTH) throw badRequest(`An adjustment to the voice takes up to ${VOICE_ADJUSTMENT_MAX_LENGTH} characters.`);
     const value = { ...voice.value, adjustment: text };
     await this.deps.briefs.writeSlot({ briefId: brief.id, key: "voice", value, origin: voice.record.origin, status: "settled", sourceRef: voice.record.sourceRef });
@@ -438,6 +447,12 @@ const readCardRef = (cardType: InterviewCardType, cardRef: unknown): CardRef | n
 const pickedName = (answer: unknown): string | null => {
   const parsed = cardAnswerSchemas.name.safeParse(answer);
   return parsed.success && "how" in parsed.data && parsed.data.how === "chose" ? parsed.data.name : null;
+};
+
+/** The place a voice card's answer picked; null for a skip. */
+const pickedVoice = (answer: unknown): number | null => {
+  const parsed = cardAnswerSchemas.voice.safeParse(answer);
+  return parsed.success && "index" in parsed.data ? parsed.data.index : null;
 };
 
 /** What a voice or name card shows: the options it was shown with and the operator's choice; null once the options were drafted again. */

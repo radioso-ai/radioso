@@ -241,7 +241,7 @@ the brief is signed, so files can follow a site; the first-answer card arrives w
 the event that reports it. Ray's tools record through the same service the routes
 call: `addSource` for a site, pasted text or `tell_myself`, and `recordAnswer` for
 `first_question`, `procedure` and `notes`. `voice_adjustment` keeps the operator's
-own words on a voice they chose (300 characters at most), and a skip clears them. Ray records the operator's verdict on
+own words on the voice they chose or skipped (300 characters at most), and a skip clears them. Ray records the operator's verdict on
 the first answer as `first_answer`, `right` or `not_quite` with an optional
 correction, which is also kept as a note once. `first_answer_verdict` holds the
 digest of the question its answer was to; a verdict on an earlier question's answer
@@ -251,14 +251,16 @@ A card's answer is the click on it: a site, files, text or `tellMyself` on the
 sources card, a guess by its place and its words or a skip on a question card, a
 verdict and an optional correction on the first-answer card, a voice by its place
 with an optional adjustment or a skip on the voice card, and a name picked or typed
-or a skip on the name card. A skipped voice or name leaves the choice to the job
-description, which takes the first voice and the brief's name, marked `assumed`.
+or a skip on the name card. A skipped voice settles as the first voice, origin
+`assumed`, so a later `voice_adjustment` is kept on it; a skipped name leaves the
+choice to the job description, which takes the brief's name, marked `assumed`.
 The voice and name cards carry the digest of the options they show. A card the
 brief no longer asks is refused with `card_stale` before anything is kept: a
 question answered since, a guess whose words at that place changed, a first answer
 to an earlier question, a voice or name card whose options were drafted again or
-whose choice is made, a picked name the card does not offer, or any card on a
-signed or completed brief. Each card takes one
+whose choice is made, or any card on a signed or completed brief. A voice at a
+place the card does not offer, or a picked name it does not offer, is refused with
+400 `invalid_card_answer`. Each card takes one
 answer: `claimCardAnswer` stores the answer's digest under the card in
 `onboarding_briefs.observed.cardAnswers` in one update, a different answer reads
 `already_answered`, and a repeat of the same one is applied again, because the first

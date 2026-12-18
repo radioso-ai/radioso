@@ -451,21 +451,29 @@ describe("the voice and name cards", () => {
     });
   });
 
-  it("leaves a skipped voice and name to the job description, which takes the first voice and the brief's name, marked assumed", async () => {
+  it("takes the first voice, marked assumed, for a skipped voice, and leaves a skipped name to the job description", async () => {
     const w = await identityWorld();
 
     await w.card("voice-card", "voice", await w.cardOf("voice"), { skip: true });
     await w.card("name-card", "name", await w.cardOf("name"), { skip: true });
 
-    expect(w.slotOf("voice")).toMatchObject({ status: "skipped" });
+    expect(w.slotOf("voice")).toMatchObject({ origin: "assumed", status: "settled", value: { index: 0, label: "Calm", adjustment: null, greetingKept: true } });
     expect(w.slotOf("name")).toMatchObject({ status: "skipped" });
+  });
+
+  it("keeps the words an operator gives later on a voice they skipped", async () => {
+    const w = await identityWorld();
+    await w.card("voice-card", "voice", await w.cardOf("voice"), { skip: true });
+
+    await expect(w.interview.recordAnswer(w.scope(), { slot: "voice_adjustment", text: "Use first names." })).resolves.toMatchObject({ slot: "voice_adjustment", status: "settled", origin: "assumed" });
+    expect(w.slotOf("voice")).toMatchObject({ origin: "assumed", value: { index: 0, adjustment: "Use first names." } });
   });
 
   it("records a name picked from the card or typed, and refuses a pick the card does not offer", async () => {
     const w = await identityWorld();
     const ref = await w.cardOf("name");
 
-    await expect(w.card("name-card", "name", ref, { name: "Someone Else", how: "chose" })).rejects.toMatchObject({ code: "card_stale" });
+    await expect(w.card("name-card", "name", ref, { name: "Someone Else", how: "chose" })).rejects.toMatchObject({ statusCode: 400, code: "invalid_card_answer" });
     await expect(w.card("name-card", "name", ref, { name: "Mira", how: "chose" })).resolves.toBe("recorded");
     expect(w.slotOf("name")).toMatchObject({ origin: "operator_choice", status: "settled", value: { text: "Mira" } });
     await expect(w.interview.presentCard({ workspaceId: WORKSPACE, cardType: "name", cardRef: ref })).resolves.toMatchObject({ status: "settled", chosen: "Mira", names: [{ index: 0, text: "Mira", reason: "Short and friendly." }, expect.anything()] });
@@ -474,6 +482,16 @@ describe("the voice and name cards", () => {
     await typed.card("name-card", "name", await typed.cardOf("name"), { name: "Wren", how: "typed" });
     expect(typed.slotOf("name")).toMatchObject({ origin: "operator", value: { text: "Wren" } });
     expect(typed.telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({ eventType: "onboarding.card_answered", metadata: expect.objectContaining({ cardType: "name", answerKind: "typed" }) }));
+  });
+
+  it("refuses a voice at a place the card does not offer as an invalid answer, and records nothing", async () => {
+    const w = world();
+    const brief = await w.start();
+    await w.answer(brief.id);
+    await w.slot(brief.id, "voice_options", { ...options, voices: [voiceOf("Calm")] }, "generated", "settled");
+
+    await expect(w.card("voice-card", "voice", (await w.interview.cardFor(w.scope(), { card: "voice" })).cardRef, { index: 2 })).rejects.toMatchObject({ statusCode: 400, code: "invalid_card_answer" });
+    expect(w.briefs.slots.get(brief.id)?.find((slot) => slot.key === "voice")).toBeUndefined();
   });
 
   it("makes a card stale once the options are drafted again, and once its choice is made", async () => {

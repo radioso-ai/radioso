@@ -20,6 +20,7 @@ export type OnboardingSkipReason =
   | "not_ready"
   | "already_done"
   | "stale_question"
+  | "stale_answer"
   | "limited_by_plan"
   | "usage_limit";
 

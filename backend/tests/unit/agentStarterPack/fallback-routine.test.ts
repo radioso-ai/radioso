@@ -105,7 +105,7 @@ describe("ModelFallbackRoutineTextWriter", () => {
     const { complete, run } = write(JSON.stringify(textIn("de")));
 
     await expect(run()).resolves.toEqual(textIn("de"));
-    const request = complete.mock.calls[0]![0];
+    const request = complete.mock.calls[0][0];
     expect(request.prompt).toContain("German");
     expect(request.prompt).not.toContain("{{");
     expect(request.temperature).toBeUndefined();

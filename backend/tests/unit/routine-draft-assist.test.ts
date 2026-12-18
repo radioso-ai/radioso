@@ -129,7 +129,7 @@ describe("RoutineDraftAssistService repair", () => {
     const repaired = new FakeTextClient([completion(validDraft())]);
 
     await createService(repaired).service.draft(workspaceId, agentId, { prose }, {
-      repair: [{ code: "unreachable_terminal", location: "step:done", message: "terminal unreachable: done" }],
+      repair: [{ code: "unreachable_step", location: "step:done", message: "terminal unreachable: done" }],
     });
 
     expect(plain.calls[0]?.prompt).not.toContain("validation diagnostics");

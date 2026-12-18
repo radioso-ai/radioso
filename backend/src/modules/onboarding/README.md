@@ -67,7 +67,7 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
 
 ## The jobs
 
-Four kinds on the shared `background_jobs` table (`jobs.ts`), each payload ids and
+Five kinds on the shared `background_jobs` table (`jobs.ts`), each payload ids and
 enums only. A job whose precondition is gone is skipped with a typed reason.
 
 - `onboarding.first_read` (rerun mode, one key per brief) reads each site's key pages
@@ -108,6 +108,18 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   `usage_limit` or `answer_failed` until the operator records the question again,
   the same words included, or adds a source.
 
+- `onboarding.assemble` (one key per procedure) runs after the operator records a
+  procedure. It writes the `purpose` slot (at most 600 characters, in the operator's
+  language, from `prompts/onboarding/purpose.md`), then asks `PackDrafter`
+  (`contracts/reading.ts`, over `agentStarterPack`) to draft from the procedure and
+  the brief's facts in the visitors' language. The `routine` slot holds the draft,
+  its validation and `routineOrigin` (`drafted`, `repaired` or `fallback`, see
+  `../agentStarterPack/README.md`); it is `skipped` when not even the fallback
+  routine could be written. The `never_list` slot holds the drafted rules, each kept
+  by default. A job never replaces a slot the operator shaped, and it writes nothing
+  when the procedure changed while it ran. It counts
+  `radioso_onboarding_routine_origin_total{origin}`.
+
 `domain/firstAnswerGate.ts` decides when the first answer runs: after the question,
 once each site has its ranked pages ready (or twenty pages, or a finished crawl)
 and every file given before the question is read. It closes with a reason when the
@@ -145,14 +157,14 @@ never page or document text, a prompt, a completion, an answer or a slot value.
 ## Public Surfaces
 
 - `public.ts`: the contract types, `SetupOutcomesService`, `deriveSetupOutcomes`,
-  `deriveSetupGuidance`, `OnboardingService`, the four job handlers.
+  `deriveSetupGuidance`, `OnboardingService`, the five job handlers.
 - `contracts/`: the outcome, brief and reading ports.
 - HTTP: `app/http/routes/onboardingRoutes.ts` (`/api/v1/onboarding/briefs`,
   session-only).
 
 ## Tests
 
-- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the four jobs)
+- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the five jobs)
 - `cd backend && pnpm exec vitest run tests/contract/onboarding-briefs.contract.test.ts` (the routes)
 - `cd backend && pnpm exec vitest run tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts` (needs `INTEGRATION_DATABASE_URL`)

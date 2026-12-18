@@ -5,7 +5,7 @@ import { renderOutputLanguageInstruction } from "../../shared/domain/outputLangu
 import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import type { RoutineDefinitionDraftInput } from "../routines/public.js";
 
-export const FALLBACK_ROUTINE_TEXT_PROMPT_PATH = "agent-setup/fallback-routine-text.md";
+const FALLBACK_ROUTINE_TEXT_PROMPT_PATH = "agent-setup/fallback-routine-text.md";
 
 /**
  * The routine an agent falls back to when a procedure cannot be made into a valid one: take a
@@ -60,8 +60,8 @@ export const buildFallbackRoutine = (input: { name: string; text: FallbackRoutin
       { stableSlotId: REQUEST_SLOT, key: REQUEST_SLOT, type: "text", required: true, description: text.requestDescription, ordinal: 1 },
     ],
     steps: [
-      { stableStepId: ASK_REQUEST_STEP, kind: "chat", instruction: `${text.askRequest} {{slot.${REQUEST_SLOT}}}`, ordinal: 0, metadata: {} },
-      { stableStepId: ASK_CONTACT_STEP, kind: "chat", instruction: `${text.askContact} {{slot.${EMAIL_SLOT}}}`, ordinal: 1, metadata: {} },
+      { stableStepId: ASK_REQUEST_STEP, kind: "chat", toolRef: null, instruction: `${text.askRequest} {{slot.${REQUEST_SLOT}}}`, ordinal: 0, metadata: {} },
+      { stableStepId: ASK_CONTACT_STEP, kind: "chat", toolRef: null, instruction: `${text.askContact} {{slot.${EMAIL_SLOT}}}`, ordinal: 1, metadata: {} },
     ],
     transitions: [
       { fromStep: ASK_REQUEST_STEP, toRef: ASK_CONTACT_STEP, guardKind: "default", guardText: null, ordinal: 0 },

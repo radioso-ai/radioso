@@ -34,7 +34,7 @@ const starterPackDirectiveInputSchema = authoredDirectiveInputSchema.omit({ rout
  * Limits and the built-in-name rule are not repeated here; every kept directive must also pass
  * `starterPackDirectiveInputSchema`, so a draft never suggests a directive apply would refuse.
  */
-export const starterPackDirectiveDraftSchema = z.object({
+const starterPackDirectiveDraftSchema = z.object({
   name: nonEmpty(),
   condition: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("always") }),

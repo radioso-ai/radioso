@@ -93,7 +93,7 @@ const germanFallbackText = {
 describe("starter pack draft contract", () => {
   it("answers with the message-taking routine, valid and in German, when the drafted routine never validates", async () => {
     // The declared slot is never used, so the routine never validates, whatever the repair says.
-    const unusable = { ...routineDraft, steps: routineDraft.steps.map((step) => ({ ...step, instruction: "Frage nach dem Termin." })), terminals: [{ ...routineDraft.terminals[0]!, instruction: "Bestätige." }] };
+    const unusable = { ...routineDraft, steps: routineDraft.steps.map((step) => ({ ...step, instruction: "Frage nach dem Termin." })), terminals: [{ ...routineDraft.terminals[0], instruction: "Bestätige." }] };
     const model = vi.fn(async (input: ModelInferenceRequest) => {
       switch (input.operation.operation) {
         case "response_language_detection":

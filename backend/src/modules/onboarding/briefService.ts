@@ -7,7 +7,7 @@ import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore } from "
 import type { DocumentIntake, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import { answerTextMaxLength, NOTES_MAX_ITEMS, slotValueSchemas, type AnswerableSlotKey } from "./contracts/slots.js";
-import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
+import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, procedureDigest, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
 
 /** Typed, so a caller can tell "this deployment reads no sites" from a bad address. */
@@ -99,6 +99,12 @@ export class OnboardingService {
       await this.deps.briefs.writeSlot({ briefId: brief.id, key: answer.slot, value, origin: "operator", status: "settled", sourceRef: null });
     }
     if (answer.slot === "first_question") await this.afterFirstQuestion(brief, skip);
+    if (answer.slot === "procedure" && "text" in answer) {
+      await this.deps.jobs.enqueue(onboardingJobRequests.assemble({ workspaceId: brief.workspaceId, briefId: brief.id, procedureDigest: procedureDigest(answer.text) }));
+    }
+    if (answer.slot === "procedure" && !skip) {
+      await this.deps.jobs.enqueue(onboardingJobRequests.assemble({ workspaceId: brief.workspaceId, briefId: brief.id, procedureDigest: procedureDigest(answer.text) }));
+    }
     this.emit("onboarding.answer_recorded", brief, { slot: answer.slot, answerKind: skip ? "skip" : "typed" });
     return this.view(await this.requireBrief(input));
   }

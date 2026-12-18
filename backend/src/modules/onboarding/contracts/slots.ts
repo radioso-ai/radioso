@@ -42,6 +42,29 @@ const citedSourceSchema = z.object({
   readPosition: z.object({ position: z.number().int().positive(), of: z.number().int().positive() }).nullable(),
 });
 
+/** The budget the purpose has in the agent's instruction. */
+export const PURPOSE_MAX_LENGTH = 600;
+
+/** How the job description's routine came to be: drafted as written, redrafted once, or the fixed message-taking routine. */
+const routineOrigins = ["drafted", "repaired", "fallback"] as const;
+
+
+/**
+ * Onboarding carries a drafted routine and its rules without owning their shape: the routines and
+ * agents modules validate them when they are applied, so the brief keeps them as the objects the
+ * starter pack returned and reads only the fields it shows.
+ */
+const opaqueObject = z.record(z.string(), z.unknown());
+const neverListDirectiveSchema = z.object({
+  name: z.string().min(1),
+  condition: z.union([z.object({ kind: z.literal("always") }), z.object({ kind: z.literal("contextual"), description: z.string().min(1) })]),
+  action: z.string().min(1),
+}).passthrough();
+const routineValidationSchema = z.object({
+  ok: z.boolean(),
+  diagnostics: z.array(z.object({ code: z.string(), location: z.string(), message: z.string() })),
+});
+
 export const slotValueSchemas = {
   business_name: z.object({ text: z.string().min(1).max(200), confidence }),
   agent_language: z.object({ tag: languageTag }),
@@ -82,6 +105,23 @@ export const slotValueSchemas = {
     cited: z.array(citedSourceSchema).max(10),
   }),
   procedure: z.object({ text: z.string().min(1).max(2000) }),
+  /** The routine drafted from the procedure, with how it came to be and what the validator said. Skipped when none could be written. */
+  routine: z.object({
+    draft: opaqueObject,
+    origin: z.enum(routineOrigins),
+    validation: routineValidationSchema,
+  }),
+  /** The rules the assistant never breaks: drafted from the procedure, then kept or dropped by the operator. */
+  never_list: z.object({
+    items: z.array(z.object({
+      itemKey: z.string().min(1).max(64),
+      directive: neverListDirectiveSchema,
+      origin: z.enum(["generated", "operator"]),
+      kept: z.boolean(),
+    })).max(6),
+  }),
+  /** What the assistant is for, in the operator's language: the first part of the agent's instruction. */
+  purpose: z.object({ text: z.string().min(1).max(PURPOSE_MAX_LENGTH) }),
   notes: z.object({ items: z.array(z.object({ text: z.string().min(1).max(1000), origin: z.enum(["operator"]) })).max(NOTES_MAX_ITEMS) }),
 } as const;
 

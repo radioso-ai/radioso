@@ -106,7 +106,7 @@ const setup = (input: {
   };
   const fallbackText = { write: vi.fn(input.fallbackText ?? (async () => fallbackTextEn)) };
   const logger = { warn: vi.fn(), info: vi.fn() };
-  const telemetry = { emit: vi.fn(async () => undefined) };
+  const telemetry = { emit: vi.fn(async () => null) };
   const options: StarterPackDraftServiceOptions = {
     agents: {
       findByIdAndWorkspaceId: vi.fn(async () => input.agentExists === false
@@ -420,7 +420,7 @@ describe("StarterPackDraftService", () => {
 
 const invalidValidation = {
   ok: false,
-  diagnostics: [{ code: "unreachable_terminal", location: "step:done", message: "terminal unreachable" }],
+  diagnostics: [{ code: "unreachable_step", location: "step:done", message: "terminal unreachable" }],
 };
 const validValidation = { ok: true, diagnostics: [] };
 const procedure = "Frage nach dem Namen und der E-Mail-Adresse, dann gib den Fall an das Team weiter.";
@@ -516,7 +516,7 @@ describe("StarterPackDraftService repair and fallback", () => {
 
     expect(detectorComplete).not.toHaveBeenCalled();
     expect(routineDrafter.draft).toHaveBeenCalledWith(workspaceId, agentId, { prose: procedure }, { outputLanguage: "Greek", name: "termin-buchen" });
-    const prompt = textGenerationClient.complete.mock.calls[0]![0].prompt;
+    const prompt = textGenerationClient.complete.mock.calls[0][0].prompt;
     expect(prompt).toContain("Stillwater Retreat");
     expect(prompt).toContain("Gruppenbuchungen");
     expect(prompt).toContain(procedure);
@@ -531,7 +531,7 @@ describe("StarterPackDraftService repair and fallback", () => {
     await service.draft(workspaceId, agentId, "Help visitors book appointments.", { brief: { procedure } });
 
     const entry = logger.info.mock.calls.find((call) => call[1] === "starter_pack_routine_origin");
-    expect(entry?.[0]).toMatchObject({ workspaceId, agentId, routineOrigin: "fallback", repairAttempted: true, diagnosticCodes: ["unreachable_terminal"] });
+    expect(entry?.[0]).toMatchObject({ workspaceId, agentId, routineOrigin: "fallback", repairAttempted: true, diagnosticCodes: ["unreachable_step"] });
     expect(telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({
       eventType: "agent_starter_pack.draft.routine_origin",
       tags: expect.objectContaining({ routine_origin: "fallback" }),

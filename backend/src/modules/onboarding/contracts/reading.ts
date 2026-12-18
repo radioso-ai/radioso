@@ -4,6 +4,7 @@
  * crawler's discovery and start, the documents' chunks and statuses, Test Chat for the draft's
  * answer, and the model tiers. Onboarding never learns how any of them works.
  */
+import type { SlotValue } from "./slots.js";
 
 /** Why a document did not become readable, as the rail names it. */
 export const documentFailures = ["empty_content", "too_large", "unreadable", "usage_limit"] as const;
@@ -149,7 +150,7 @@ export interface DraftAnswerProbe {
   ask(input: { workspaceId: string; agentId: string; question: string; idempotencyKey: string; signal: AbortSignal }): Promise<DraftAnswer>;
 }
 
-export type OnboardingModelOperation = "first_read" | "rank_pages";
+export type OnboardingModelOperation = "first_read" | "rank_pages" | "purpose";
 
 /** One structured call on the cheap tier; the answer is the model's raw text, validated by the caller. */
 export interface OnboardingModelCalls {
@@ -169,4 +170,32 @@ export interface OnboardingModelCalls {
 /** The language a text is written in, as a BCP 47 tag; null when it cannot tell. */
 export interface LanguageDetector {
   detect(input: { workspaceId: string; text: string; signal: AbortSignal }): Promise<string | null>;
+}
+
+/** What the brief knows about the business that a drafted routine and its rules should fit. The operator's own facts only. */
+export interface PackFacts {
+  readonly businessName?: string;
+  readonly firstQuestion?: string;
+  readonly handOffSituations?: string[];
+}
+
+/** What the starter pack drafted from the operator's procedure: rules, and the routine unless none could be written. */
+export interface PackDraft {
+  readonly directives: ReadonlyArray<SlotValue<"never_list">["items"][number]["directive"]>;
+  readonly routine: SlotValue<"routine"> | null;
+}
+
+/** The starter pack drafted from the operator's own procedure, repaired once or replaced by the message-taking routine. */
+export interface PackDrafter {
+  draft(input: {
+    workspaceId: string;
+    agentId: string;
+    /** What the agent is for, as the operator wrote it. */
+    purpose: string;
+    procedure: string;
+    facts: PackFacts;
+    /** The visitors' language as a BCP 47 tag, or null to mirror the procedure's. */
+    language: string | null;
+    signal: AbortSignal;
+  }): Promise<PackDraft>;
 }

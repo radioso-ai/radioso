@@ -24,6 +24,7 @@ export const buildOnboardingServices = (input: {
   crawlerLimits: OnboardingCompositionInput["crawlerLimits"];
   crawlingEnabled: boolean;
   executions: OnboardingCompositionInput["executions"];
+  starterPackDraftService: OnboardingCompositionInput["starterPackDraftService"];
   resolver: LlmCapabilityResolver;
   llmRegistry: Pick<LlmProviderRegistry, "createRewriteInferencePipeline">;
   logger: AppLogger;
@@ -40,6 +41,7 @@ export const buildOnboardingServices = (input: {
     crawlerLimits: input.crawlerLimits,
     crawlingEnabled: input.crawlingEnabled,
     executions: input.executions,
+    starterPackDraftService: input.starterPackDraftService,
     inference: createRewriteTierStructuredInferenceFactory({ resolver: input.resolver }, infrastructure.usageEventRecorder),
     languageDetector: new LlmResponseLanguageDetector(input.llmRegistry.createRewriteInferencePipeline(infrastructure.usageEventRecorder)),
     setupOutcomes: buildSetupOutcomesReader({

@@ -116,9 +116,9 @@ export class OnboardingService {
       attributes: { "radioso.workspace_id": brief.workspaceId, "radioso.onboarding.brief_id": brief.id },
       run: async () => {
         const facts = await readBriefFacts(this.deps, brief);
-        const snapshot = await this.deps.outcomes.read({ workspaceId: brief.workspaceId, dismissed: false });
-        const transitions = await this.reconcile(facts, snapshot.briefId === brief.id ? snapshot.outcomes : null);
-        return { view: presentBrief(facts, snapshot.outcomes), transitions };
+        const outcomes = await this.ownOutcomes(brief);
+        const transitions = await this.reconcile(facts, outcomes);
+        return { view: presentBrief(facts, outcomes ?? []), transitions };
       },
       resultAttributes: ({ transitions }) => ({ "radioso.onboarding.transitions": transitions.join(",") }),
     }).then(({ view }) => view);
@@ -241,11 +241,14 @@ export class OnboardingService {
   }
 
   private async view(brief: BriefRecord): Promise<OnboardingBriefView> {
-    const [facts, snapshot] = await Promise.all([
-      readBriefFacts(this.deps, brief),
-      this.deps.outcomes.read({ workspaceId: brief.workspaceId, dismissed: false }),
-    ]);
-    return presentBrief(facts, snapshot.outcomes);
+    const [facts, outcomes] = await Promise.all([readBriefFacts(this.deps, brief), this.ownOutcomes(brief)]);
+    return presentBrief(facts, outcomes ?? []);
+  }
+
+  /** The setup outcomes, while they are this brief's; null when the workspace's setup reads another agent's brief. */
+  private async ownOutcomes(brief: BriefRecord): Promise<readonly SetupOutcome[] | null> {
+    const snapshot = await this.deps.outcomes.read({ workspaceId: brief.workspaceId, dismissed: false });
+    return snapshot.briefId === brief.id ? snapshot.outcomes : null;
   }
 
   private async requireBrief(input: { workspaceId: string; briefId: string }): Promise<BriefRecord> {

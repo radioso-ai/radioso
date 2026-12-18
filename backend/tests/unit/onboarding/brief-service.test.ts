@@ -330,6 +330,18 @@ describe("sync", () => {
     expect(view.outcomes).toEqual([read]);
   });
 
+  it("shows a brief only its own setup outcomes, never another agent's brief's", async () => {
+    const { service, start, outcomes } = setup();
+    const brief = await start();
+    const read: SetupOutcome = { id: "material_read", state: "done", detail: null };
+    outcomes.read.mockResolvedValue({ agentId: AGENT, briefId: "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a", onboardingState: "open", hasProductionConversation: false, outcomes: [read] });
+    expect((await service.getBrief({ workspaceId: WORKSPACE, briefId: brief.id })).outcomes).toEqual([]);
+    expect((await service.sync({ workspaceId: WORKSPACE, briefId: brief.id })).outcomes).toEqual([]);
+
+    outcomes.read.mockResolvedValue({ agentId: AGENT, briefId: brief.id, onboardingState: "open", hasProductionConversation: false, outcomes: [read] });
+    expect((await service.getBrief({ workspaceId: WORKSPACE, briefId: brief.id })).outcomes).toEqual([read]);
+  });
+
   it("answers 404 for a brief of another workspace", async () => {
     const { service, start } = setup();
     const brief = await start();

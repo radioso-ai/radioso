@@ -42,6 +42,16 @@ export const sourcesCardAnswer = (choice: SourcesChoice, copy: OnboardingCopy): 
 }
 
 /** A guess rides with its words, so a list the first read rewrote since cannot record another guess. */
+/**
+ * Whether a question card is answered: its own data says so, or the brief the view keeps read
+ * does. An answer typed to Ray settles the brief's slot without answering the card, so the
+ * brief is what turns the card's controls off at once; the card's data catches up on the next read.
+ */
+export const isQuestionAnswered = (card: { slot?: string; status: string }, brief: { slots: ReadonlyArray<{ key: string; status: string }> }): boolean => {
+  const settled = (status: string | undefined) => status === 'settled' || status === 'skipped'
+  return settled(card.status) || (card.slot !== undefined && settled(brief.slots.find((slot) => slot.key === card.slot)?.status))
+}
+
 export const questionCardAnswer = (
   choice: { kind: 'chip'; index: number; text: string } | { kind: 'skip' },
   copy: OnboardingCopy,

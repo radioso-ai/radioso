@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { firstConversationCardAnswer, goLiveCardAnswer, nameCardAnswer, voiceCardAnswer } from '@/lib/onboarding/card-answers'
+import { firstConversationCardAnswer, isQuestionAnswered, goLiveCardAnswer, nameCardAnswer, voiceCardAnswer } from '@/lib/onboarding/card-answers'
 import { onboardingCopyFor } from '@/lib/onboarding/copy'
 import { readFirstConversation, resultLine, routineLine } from '@/lib/onboarding/first-conversation'
 
@@ -18,6 +18,20 @@ describe('answers to the voice and the name', () => {
     expect(nameCardAnswer({ kind: 'typed', name: ' Juniper ' }, copy).answer).toEqual({ name: 'Juniper', how: 'typed' })
     expect(nameCardAnswer({ kind: 'skip' }, copy).answer).toEqual({ skip: true })
     expect(voiceCardAnswer({ kind: 'skip' }, copy).answer).toEqual({ skip: true })
+  })
+})
+
+describe('a question card that was answered', () => {
+  const brief = (status: string) => ({ slots: [{ key: 'procedure', status }, { key: 'first_question', status: 'settled' }] })
+
+  it('is answered by its own data, or by the brief once the slot is settled or skipped', () => {
+    expect(isQuestionAnswered({ slot: 'procedure', status: 'pending' }, brief('proposed'))).toBe(false)
+    expect(isQuestionAnswered({ slot: 'procedure', status: 'pending' }, brief('settled'))).toBe(true)
+    expect(isQuestionAnswered({ slot: 'procedure', status: 'pending' }, brief('skipped'))).toBe(true)
+    expect(isQuestionAnswered({ slot: 'procedure', status: 'settled' }, { slots: [] })).toBe(true)
+    // Another question's answer does not answer this one.
+    expect(isQuestionAnswered({ slot: 'procedure', status: 'pending' }, { slots: [{ key: 'first_question', status: 'settled' }] })).toBe(false)
+    expect(isQuestionAnswered({ status: 'pending' }, brief('settled'))).toBe(false)
   })
 })
 

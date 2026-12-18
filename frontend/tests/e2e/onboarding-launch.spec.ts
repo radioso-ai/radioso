@@ -11,6 +11,7 @@ import {
   nextId,
   outcomes,
   pollNow,
+  questionCard,
   rayMessage,
   voiceCard,
   type OnboardingWorld,
@@ -217,6 +218,35 @@ test("the voice and the name are chosen on their cards, and a stale signing name
 
   await page.locator('[data-job-description="open"]').getByRole("button", { name: "Sign off" }).click();
   await expect(page.locator('[data-job-description="open"]').getByRole("alert")).toContainText("Your answers changed since it was drafted.");
+});
+
+test("an answered question card offers no controls, typed live or after a reload", async ({ page }) => {
+  const world = createWorld();
+  const question = questionCard("procedure", ["Collect the dates and email, then send them to the desk"]);
+  world.messages.push(rayMessage("What should happen when a guest wants a room?", [question]));
+  world.onTurn = (turn, current) => {
+    // Typed words answer the brief's question without answering the card.
+    current.brief.slots = [{ key: "procedure", status: "settled", origin: "operator", value: { text: turn.message }, sourceRef: null, updatedAt: nowIso }];
+    current.brief.version = 2;
+    return { reply: "Recorded." };
+  };
+  await installOnboardingMocks(page, world);
+
+  await page.goto(`/w/${workspaceKey}/onboarding`);
+  const card = page.locator('[data-card-type="question"]');
+  await expect(card.getByRole("button", { name: "Skip" })).toBeVisible();
+  const composer = page.getByRole("textbox", { name: "Message Ray" });
+  await composer.fill("Take the dates and send them to the front desk.");
+  await composer.press("Enter");
+  await expect.poll(() => world.turns.length).toBe(1);
+  await expect(card.getByRole("button", { name: "Skip" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Collect the dates and email, then send them to the desk" })).toHaveCount(0);
+
+  // After a reload the server presents the card as settled.
+  Object.assign(question.data, { status: "settled" });
+  await page.reload();
+  await expect(page.getByRole("main").getByText("Recorded.")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Skip" })).toHaveCount(0);
 });
 
 test.describe("on a phone", () => {

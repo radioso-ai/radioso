@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCopilotTurnInput } from "../../../src/modules/operatorCopilot/turnPrompt.js";
+import type { CopilotPageContext } from "../../../src/modules/operatorCopilot/contracts.js";
 
-const page = { view: "copilot", agentId: null, conversationId: null, selection: null, entities: [] } as const;
+const page: CopilotPageContext = { view: "copilot", agentId: null, conversationId: null, selection: null, entities: [] };
 
 describe("what a card-answer turn tells Ray about cards", () => {
   it("after the name answer names the one question still open, by its slot, and calls the answered card done", () => {

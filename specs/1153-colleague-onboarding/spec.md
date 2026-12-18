@@ -315,6 +315,8 @@ New tools, each `modes: ["onboarding"]`, `surfaces: ["dashboard"]`, MCP disposit
 | `show_onboarding_card` | act | `{card: question \| voice \| name \| never_list \| go_live, slot?}` | `{cardId, cardType}` | `workspace.agents.manage` | The card is in the plan's `allowedCards` |
 | `propose_job_description` | propose | `{}` | `{proposalId, targetType, targetLabel, summary}` or `{status: "not_ready", waitingFor}` | `workspace.agents.manage`, `workspace.documents.manage` | The brief is complete and the assemble job is done |
 
+A guard that does not pass, or a 4xx refusal from the brief, returns `{refused: {code, reason}}` as the call's result, so Ray reads the reason and carries on in the same turn. The turn's activity shows the step as failed. Its `copilot.turn.*` audit names each refused, rejected or failed call as `tool:code`, never with error text. A question card that names no slot is the question the plan asks now. Ray's reply streams once, as the turn's final message.
+
 Reused, with `modes` widened to both: `product_docs`, `product_doc_page`, `list_documents`, `document_status`, `document_search`, `operator_notice_destinations`, `list_notification_deliveries`, `test_chat_transcript`.
 
 Not available in onboarding: every other `propose_*` (the job description is the one approval), all publication tools, `send_test_chat_message` and `test_agent_turn` (the first answer is a job), and `propose_workspace_setting`. That tool can enable anonymous chat, but only on the default agent (spike-golive §1), and the Go live card makes the link part of the Go live click.

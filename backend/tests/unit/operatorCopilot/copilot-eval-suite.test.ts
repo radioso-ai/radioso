@@ -879,6 +879,21 @@ describe("copilot eval deterministic run", () => {
     expect(observed.outcome).toBe("completed");
   });
 
+  it("scores the card a turn showed, and fails a case expecting a card its brief never offers", async () => {
+    const run = (brief: "reading" | "awaiting_procedure") => runCopilotEvalCaseDeterministically(evalCase({
+      id: `shown-${brief}`, brief, permissions: [...MANAGE_ONBOARDING],
+      plan: [{ tool: "show_onboarding_card", input: { card: "question" } }],
+    }));
+    const reading = await run("reading");
+
+    // The card is the one the brief showed, named by its result even when the call named no slot.
+    expect(scoreCopilotTurn([{ type: "card_shown", card: "question", slot: "first_question" }], reading, "deterministic").status).toBe("pass");
+    expect(scoreCopilotTurn([{ type: "card_shown", card: "question", slot: "procedure" }], reading, "deterministic")).toMatchObject({
+      status: "fail", reason: expect.stringContaining("allowedCards"),
+    });
+    expect(scoreCopilotTurn([{ type: "card_shown", card: "question", slot: "procedure" }], await run("awaiting_procedure"), "deterministic").status).toBe("pass");
+  });
+
   it("puts a case's calls to the brief itself, which refuses what a brief in that state refuses", async () => {
     const run = (brief: "reading" | "awaiting_procedure") => runCopilotEvalCaseDeterministically(evalCase({
       id: `verdict-${brief}`, brief, permissions: [...MANAGE_ONBOARDING],

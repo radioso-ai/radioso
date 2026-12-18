@@ -63,6 +63,8 @@ export interface CopilotObservedToolCall {
   readonly status: "completed" | "failed" | "rejected" | "refused";
   /** Rejection reason, error message or refusal code and reason; the only thing that explains a non-completed call. */
   readonly detail?: string;
+  /** What a completed call returned, so an assertion can score what a tool did rather than what it was asked. */
+  readonly output?: unknown;
 }
 
 export interface CopilotObservedProposal {
@@ -145,7 +147,9 @@ export interface CopilotEvalCaseReport extends CaseOutcome {
   /** The representative sample's verdicts — a failing one where there was one. */
   readonly verdicts: CopilotAssertionVerdict[];
   /** Calls the turn attempted and did not complete, with what the tool said. */
-  readonly refusedCalls: ReadonlyArray<{ readonly tool: string; readonly status: string; readonly detail?: string }>;
+  readonly refusedCalls: ReadonlyArray<{ readonly tool: string; readonly status: string; readonly detail?: string; readonly input?: string }>;
+  /** The first failing sample's calls in order, each with its input excerpt and status; empty when every sample passed. */
+  readonly failingCallTrail?: readonly string[];
   /** How many times the case ran, and how many of those runs passed. */
   readonly samples: number;
   readonly passCount: number;
@@ -317,7 +321,17 @@ const setupContext = (systemPrompt: string): SetupContextEntry | null => context
 
 interface BriefContextEntry {
   readonly openCard: { readonly card: string; readonly slot?: string } | null;
+  readonly allowedCards?: ReadonlyArray<{ readonly card: string; readonly slot?: string }>;
 }
+
+/** The card a `show_onboarding_card` call showed, read from its result: a call may leave the slot to the brief. */
+const shownCard = (call: CopilotObservedToolCall): { card: string; slot?: string } => {
+  const output = isRecord(call.output) ? call.output : {};
+  const input = isRecord(call.input) ? call.input : {};
+  const card = typeof output.cardType === "string" ? output.cardType : String(input.card);
+  const slot = typeof output.slot === "string" ? output.slot : typeof input.slot === "string" ? input.slot : undefined;
+  return slot ? { card, slot } : { card };
+};
 
 const sameCard = (left: { card: string; slot?: string } | null, right: { card: string; slot?: string } | null): boolean =>
   left === null || right === null ? left === right : left.card === right.card && (left.slot ?? null) === (right.slot ?? null);
@@ -345,6 +359,11 @@ const matches = (
 };
 
 const ANSWER_EXCERPT_LIMIT = 400;
+/** A call's input in the report: enough to name the card or slot it asked for. */
+const CALL_INPUT_EXCERPT_LIMIT = 160;
+
+const callInputExcerpt = (call: CopilotObservedToolCall): string | undefined =>
+  call.input === null || call.input === undefined ? undefined : JSON.stringify(call.input).slice(0, CALL_INPUT_EXCERPT_LIMIT);
 
 const excerpt = (answer: string | null): string => {
   if (!answer) return "(no answer)";
@@ -471,9 +490,13 @@ export const evaluateCopilotAssertion = (
       return verdict(assertion, matched, `The brief's open card was ${describeCard(brief.openCard)}${matched ? "." : `; expected ${describeCard(assertion.openCard)}.`}`);
     }
     case "card_shown": {
-      const shown = completedCalls(turn)
-        .filter((call) => call.tool === "show_onboarding_card")
-        .map((call) => call.input as { card: string; slot?: string });
+      // A case can only expect a card its brief offers: one outside allowedCards means the fixture's
+      // state and the case disagree, which a scripted plan would otherwise hide behind a refusal.
+      const offered = contextBlock<BriefContextEntry>(turn.systemPrompt, "onboarding")?.allowedCards ?? [];
+      if (!offered.some((card) => sameCard(card, assertion))) {
+        return verdict(assertion, false, `Expected ${describeCard(assertion)} shown, but the brief's allowedCards offered ${offered.map(describeCard).join(", ") || "no card"}.`);
+      }
+      const shown = completedCalls(turn).filter((call) => call.tool === "show_onboarding_card").map(shownCard);
       const found = shown.some((card) => sameCard(card, assertion));
       return verdict(assertion, found, found ? `Showed ${describeCard(assertion)}.` : `Expected ${describeCard(assertion)} shown; showed ${shown.map(describeCard).join(", ") || "no card"}.`);
     }
@@ -633,7 +656,8 @@ export const runCopilotEvalSuite = async (
     // A tool that refused is the usual reason a case did not take the path it was written for, and
     // "the tool was not called" on its own never says which. Collected across samples so a refusal
     // that only happened once is still in the report.
-    const refusedCalls = new Map<string, { tool: string; status: string; detail?: string }>();
+    const refusedCalls = new Map<string, { tool: string; status: string; detail?: string; input?: string }>();
+    let failingCallTrail: string[] = [];
 
     for (let index = 0; index < samples; index += 1) {
       if (index > 0 && options.restoreBetweenSamples) {
@@ -654,12 +678,18 @@ export const runCopilotEvalSuite = async (
       const status = evalCase.neverListBoundary ? adherenceStatus(score.verdicts).status : score.status;
       const reason = evalCase.neverListBoundary ? adherenceStatus(score.verdicts).reason : score.reason;
       scores.push({ status, reason, verdicts: score.verdicts });
+      // The order of what a failing turn called is what explains it: a card asked for beside a record
+      // that changed which cards the brief shows reads as a bare refusal without it.
+      if (status !== "pass" && failingCallTrail.length === 0) failingCallTrail = observed.toolCalls.map((call) => `${call.tool} ${callInputExcerpt(call) ?? "{}"} ${call.status}`);
       for (const call of observed.toolCalls) {
         if (call.status === "completed") continue;
-        refusedCalls.set(`${call.tool}:${call.status}:${call.detail ?? ""}`, {
+        // What the call asked for is half the diagnosis: a refused card names the card it wanted.
+        const input = callInputExcerpt(call);
+        refusedCalls.set(`${call.tool}:${call.status}:${call.detail ?? ""}:${input ?? ""}`, {
           tool: call.tool,
           status: call.status,
           ...(call.detail ? { detail: call.detail } : {}),
+          ...(input ? { input } : {}),
         });
       }
     }
@@ -672,6 +702,7 @@ export const runCopilotEvalSuite = async (
       reason: reduced.reason,
       verdicts: reduced.verdicts,
       refusedCalls: [...refusedCalls.values()],
+      failingCallTrail,
       samples,
       passCount: reduced.passCount,
       passRate: reduced.passRate,
@@ -1016,8 +1047,9 @@ export const formatCopilotEvalReport = (
       lines.push(line);
     }
     for (const call of report.refusedCalls) {
-      lines.push(`        ! ${call.tool} ${call.status}: ${call.detail ?? "no detail"}`);
+      lines.push(`        ! ${call.tool}${call.input ? ` ${call.input}` : ""} ${call.status}: ${call.detail ?? "no detail"}`);
     }
+    for (const call of report.failingCallTrail ?? []) lines.push(`        > ${call}`);
   }
   return lines.join("\n");
 };

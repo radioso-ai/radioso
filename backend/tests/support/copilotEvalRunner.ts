@@ -223,7 +223,7 @@ const toolCallsFromTrace = (events: ReadonlyArray<AgentTraceEvent>): CopilotObse
       const refusal = copilotToolRefusalOf(event.output);
       calls.push(refusal
         ? { tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "refused", detail: `${refusal.code}: ${refusal.reason}` }
-        : { tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "completed" });
+        : { tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "completed", output: event.output });
     }
     if (event.kind === "tool_call_failed") calls.push({ tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "failed", detail: event.error });
     if (event.kind === "tool_call_rejected") calls.push({ tool: event.toolName, input: null, status: "rejected", detail: `${event.reason}: ${event.details}` });

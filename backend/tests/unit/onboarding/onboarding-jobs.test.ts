@@ -20,6 +20,7 @@ const SESSION = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const TURN = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
 const ATTEMPT = "3c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f";
 const QUESTION = "Is there parking, and a shuttle from the station?";
+const THREAD = "8e7d6c5b-4a3f-4e2d-9c1b-0a9f8e7d6c5b";
 
 const context = (attempt = 1) => ({ jobId: "job", attempt, signal: new AbortController().signal });
 
@@ -372,10 +373,43 @@ describe("onboarding.first_answer", () => {
     w.progress.positions.set(PAGE_DOC, { position: 2, of: 41 });
     const probe = { ask: vi.fn(async () => answer) };
     const excerpts = { firstExcerpts: vi.fn(), chunkPages: vi.fn(async () => new Map<string, number | null>([["chunk-page", null], ["chunk-page-2", 7], ["chunk-brochure", 12]])) };
-    const handler = createFirstAnswerJobHandler({ ...w.observability, briefs: w.briefs, progress: w.progress, probe, excerpts, jobs: w.jobs });
+    const messages = { openThread: vi.fn(), post: vi.fn(async () => undefined) };
+    await w.briefs.bindConversation({ briefId: w.brief.id, conversationId: THREAD });
+    const handler = createFirstAnswerJobHandler({ ...w.observability, briefs: w.briefs, progress: w.progress, probe, excerpts, jobs: w.jobs, messages });
     const payload = { workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: questionDigest(QUESTION) };
-    return { ...w, probe, handler, payload };
+    return { ...w, probe, handler, payload, messages };
   };
+
+  it("posts the first-answer card to the brief's thread once the answer is on the brief", async () => {
+    const w = await ready();
+    await w.handler.run(w.payload, context());
+    expect(w.messages.post).toHaveBeenCalledWith({
+      workspaceId: WORKSPACE,
+      conversationId: THREAD,
+      operatorUserId: OPERATOR,
+      eventId: `onboarding.first_answer_ready:${questionDigest(QUESTION)}`,
+      event: { kind: "onboarding.first_answer_ready", facts: { citedSources: 2, pagesRead: 2, filesRead: 1 } },
+      language: "en",
+      card: { cardType: "first_answer", cardRef: { briefId: w.brief.id, questionDigest: questionDigest(QUESTION) } },
+    });
+  });
+
+  it("posts the card again on a retry that finds the answer stored, and never asks the draft twice", async () => {
+    const w = await ready();
+    w.messages.post.mockRejectedValueOnce(new Error("queue unavailable"));
+    await expect(w.handler.run(w.payload, context())).rejects.toThrow("queue unavailable");
+    await expect(w.handler.run(w.payload, context(2))).resolves.toEqual({ skipped: "already_done" });
+    expect(w.probe.ask).toHaveBeenCalledTimes(1);
+    expect(w.messages.post).toHaveBeenCalledTimes(2);
+  });
+
+  it("posts nothing for a brief with no thread", async () => {
+    const w = await ready();
+    w.briefs.briefs.set(w.brief.id, { ...w.current(), copilotConversationId: null });
+    await w.handler.run(w.payload, context());
+    expect(w.messages.post).not.toHaveBeenCalled();
+    expect(w.briefs.slotValue(w.brief.id, "first_answer")).toBeDefined();
+  });
 
   it("asks the draft once its gate is open and keeps the answer's sources and what was read so far", async () => {
     const w = await ready();

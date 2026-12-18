@@ -6,6 +6,7 @@ import type {
   BriefSlotRecord,
   BriefSourceRecord,
   BriefStore,
+  CardAnswerClaim,
   FirstAnswerEndReason,
   NotesIngestEndReason,
   RankedPagesEntry,
@@ -54,6 +55,21 @@ export class InMemoryBriefStore implements BriefStore {
   async find({ workspaceId, briefId }: { workspaceId: string; briefId: string }) {
     const brief = this.briefs.get(briefId);
     return brief && brief.workspaceId === workspaceId ? brief : null;
+  }
+
+  async findByConversation({ workspaceId, conversationId }: { workspaceId: string; conversationId: string }) {
+    return [...this.briefs.values()].find((brief) => brief.workspaceId === workspaceId && brief.copilotConversationId === conversationId) ?? null;
+  }
+
+  async listConversationIds(workspaceId: string) {
+    return [...this.briefs.values()].flatMap((brief) => brief.workspaceId === workspaceId && brief.copilotConversationId ? [brief.copilotConversationId] : []);
+  }
+
+  async bindConversation({ briefId, conversationId }: { briefId: string; conversationId: string }) {
+    const brief = this.briefs.get(briefId);
+    if (!brief || brief.copilotConversationId !== null) return false;
+    this.briefs.set(briefId, { ...brief, copilotConversationId: conversationId });
+    return true;
   }
 
   async listSources(briefId: string) {
@@ -167,6 +183,22 @@ export class InMemoryBriefStore implements BriefStore {
   async recordNotesIngestEnded({ briefId, reason }: { briefId: string; reason: NotesIngestEndReason }) {
     const brief = this.briefs.get(briefId);
     if (brief) this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, notesIngestEnded: { reason } } });
+  }
+
+  async claimCardAnswer({ briefId, cardId, answerDigest }: { briefId: string; cardId: string; answerDigest: string }): Promise<CardAnswerClaim> {
+    const brief = this.briefs.get(briefId);
+    if (!brief) return "different";
+    const kept = brief.observed.cardAnswers?.[cardId];
+    if (kept !== undefined) return kept === answerDigest ? "same" : "different";
+    this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, cardAnswers: { ...brief.observed.cardAnswers, [cardId]: answerDigest } } });
+    return "claimed";
+  }
+
+  async releaseCardAnswer({ briefId, cardId, answerDigest }: { briefId: string; cardId: string; answerDigest: string }) {
+    const brief = this.briefs.get(briefId);
+    if (brief?.observed.cardAnswers?.[cardId] !== answerDigest) return;
+    const { [cardId]: _released, ...cardAnswers } = brief.observed.cardAnswers;
+    this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, cardAnswers } });
   }
 
   slotValue(briefId: string, key: string): unknown {

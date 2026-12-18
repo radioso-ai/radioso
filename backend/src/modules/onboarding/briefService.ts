@@ -3,7 +3,7 @@ import { AppError, badRequest, conflict, notFound, tooManyRequests } from "../..
 import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
 import { traceOperation } from "../../shared/observability/tracing/operations.js";
 import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
-import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore } from "./contracts/briefs.js";
+import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore, OnboardingMessages } from "./contracts/briefs.js";
 import type { DocumentIntake, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import { answerTextMaxLength, NOTES_MAX_ITEMS, slotSkipReasonOf, slotValueSchemas, type AnswerableSlotKey } from "./contracts/slots.js";
@@ -40,6 +40,8 @@ export interface OnboardingServiceDependencies {
   readonly jobs: Pick<BackgroundJobQueue, "enqueue">;
   readonly outcomes: SetupOutcomesReader;
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
+  /** The brief's Ray thread. Without it a brief is worked through the routes alone. */
+  readonly messages?: OnboardingMessages | null;
   readonly now?: () => Date;
 }
 
@@ -56,7 +58,8 @@ export class OnboardingService {
     if (agentId === null) throw notFound(input.agentId ? "Agent not found" : "The workspace has no default agent to set up");
     const { brief, created } = await this.deps.briefs.findOrCreate({ workspaceId: input.workspaceId, agentId, operatorUserId: input.operatorUserId, operatorLanguage: input.operatorLanguage });
     if (created) this.emit("onboarding.brief_started", brief, {});
-    return { created, brief: await this.view(brief) };
+    const bound = brief.operatorUserId === input.operatorUserId ? await this.openThread(brief) : brief;
+    return { created, brief: await this.view(bound) };
   }
 
   async getBrief(input: { workspaceId: string; briefId: string }): Promise<OnboardingBriefView> {
@@ -258,6 +261,29 @@ export class OnboardingService {
         return [known ? known.id : (await add({ kind: "tell_myself" })).id];
       }
     }
+  }
+
+  /**
+   * A brief without a thread gets one, bound to its operator, with the sources card posted there:
+   * a new brief, or one whose thread was deleted. A thread another start bound first is kept.
+   */
+  private async openThread(brief: BriefRecord): Promise<BriefRecord> {
+    const { messages } = this.deps;
+    if (!messages || brief.copilotConversationId !== null) return brief;
+    const target = { workspaceId: brief.workspaceId, briefId: brief.id };
+    const { conversationId } = await messages.openThread({ workspaceId: brief.workspaceId, operatorUserId: brief.operatorUserId });
+    if (!(await this.deps.briefs.bindConversation({ briefId: brief.id, conversationId }))) return this.requireBrief(target);
+    const sources = await this.deps.briefs.listSources(brief.id);
+    await messages.post({
+      workspaceId: brief.workspaceId,
+      conversationId,
+      operatorUserId: brief.operatorUserId,
+      eventId: `onboarding.opened:${conversationId}`,
+      event: { kind: "onboarding.opened", facts: { sourcesGiven: sources.length } },
+      language: brief.operatorLanguage,
+      card: { cardType: "sources", cardRef: { briefId: brief.id } },
+    });
+    return this.requireBrief(target);
   }
 
   /** The question decides each site's crawl: ranked pages first when it was answered, unseeded at once when skipped. */

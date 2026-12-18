@@ -60,7 +60,7 @@ export interface OnboardingBriefView {
   readonly waiting: readonly OnboardingWaitingItem[];
 }
 
-const waitingItems = (facts: BriefFacts): OnboardingWaitingItem[] => [
+export const waitingItems = (facts: BriefFacts): OnboardingWaitingItem[] => [
   ...facts.sources.flatMap((source): OnboardingWaitingItem[] => isSourceInFlight(source.state) ? [{ kind: "source", sourceId: source.record.id }] : []),
   ...(facts.gate.state === "waiting"
     ? facts.gate.waitingFor.flatMap((wait): OnboardingWaitingItem[] => wait.kind === "ranking" ? [{ kind: "ranking", sourceId: wait.sourceId }] : [])

@@ -12,6 +12,7 @@ import {
   type BriefSourceRecord,
   type BriefStore,
   type BriefStoreTransaction,
+  type CardAnswerClaim,
   type FirstAnswerEndReason,
   type NotesIngestEndReason,
   type RankedPagesEntry,
@@ -47,6 +48,11 @@ const toNotesIngestEnded = (value: unknown): BriefObserved["notesIngestEnded"] =
   return known ? { reason: known } : undefined;
 };
 
+const toCardAnswers = (value: unknown): Record<string, string> | undefined => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+};
+
 const toObserved = (value: unknown): BriefObserved => {
   if (typeof value !== "object" || value === null) return {};
   const raw = value as Record<string, unknown>;
@@ -56,6 +62,7 @@ const toObserved = (value: unknown): BriefObserved => {
   const crawlStartFailedSourceIds = stringList(raw.crawlStartFailedSourceIds);
   const firstAnswerEnded = toFirstAnswerEnded(raw.firstAnswerEnded);
   const notesIngestEnded = toNotesIngestEnded(raw.notesIngestEnded);
+  const cardAnswers = toCardAnswers(raw.cardAnswers);
   return {
     ...(outcomes ? { outcomes } : {}),
     ...(firstReadDocumentIds ? { firstReadDocumentIds } : {}),
@@ -63,6 +70,7 @@ const toObserved = (value: unknown): BriefObserved => {
     ...(crawlStartFailedSourceIds ? { crawlStartFailedSourceIds } : {}),
     ...(firstAnswerEnded ? { firstAnswerEnded } : {}),
     ...(notesIngestEnded ? { notesIngestEnded } : {}),
+    ...(cardAnswers ? { cardAnswers } : {}),
   };
 };
 
@@ -146,6 +154,26 @@ export class OnboardingBriefRepository implements BriefStore, BriefSigning {
   async find({ workspaceId, briefId }: { workspaceId: string; briefId: string }): Promise<BriefRecord | null> {
     const row = await this.db.selectFrom("onboarding_briefs").selectAll().where("workspace_id", "=", workspaceId).where("id", "=", briefId).executeTakeFirst();
     return row ? toBrief(row) : null;
+  }
+
+  async findByConversation({ workspaceId, conversationId }: { workspaceId: string; conversationId: string }): Promise<BriefRecord | null> {
+    const row = await this.db.selectFrom("onboarding_briefs").selectAll().where("workspace_id", "=", workspaceId).where("copilot_conversation_id", "=", conversationId).executeTakeFirst();
+    return row ? toBrief(row) : null;
+  }
+
+  async listConversationIds(workspaceId: string): Promise<string[]> {
+    const rows = await this.db.selectFrom("onboarding_briefs").select("copilot_conversation_id").where("workspace_id", "=", workspaceId).where("copilot_conversation_id", "is not", null).execute();
+    return rows.flatMap((row) => (row.copilot_conversation_id ? [row.copilot_conversation_id] : []));
+  }
+
+  async bindConversation({ briefId, conversationId }: { briefId: string; conversationId: string }): Promise<boolean> {
+    const updated = await this.db
+      .updateTable("onboarding_briefs")
+      .set({ copilot_conversation_id: conversationId, updated_at: currentTimestamp() })
+      .where("id", "=", briefId)
+      .where("copilot_conversation_id", "is", null)
+      .executeTakeFirst();
+    return Number(updated.numUpdatedRows) > 0;
   }
 
   async listSources(briefId: string): Promise<BriefSourceRecord[]> {
@@ -397,6 +425,35 @@ export class OnboardingBriefRepository implements BriefStore, BriefSigning {
       .updateTable("onboarding_briefs")
       .set({ observed: sql`jsonb_set(observed, '{notesIngestEnded}', jsonb_build_object('reason', ${reason}::text))`, updated_at: currentTimestamp() })
       .where("id", "=", briefId)
+      .execute();
+  }
+
+  async claimCardAnswer({ briefId, cardId, answerDigest }: { briefId: string; cardId: string; answerDigest: string }): Promise<CardAnswerClaim> {
+    // One statement, so two clicks on the same card cannot both claim it.
+    const claimed = await this.db
+      .updateTable("onboarding_briefs")
+      .set({
+        observed: sql`jsonb_set(observed, '{cardAnswers}', COALESCE(observed -> 'cardAnswers', '{}'::jsonb) || jsonb_build_object(${cardId}::text, ${answerDigest}::text))`,
+        updated_at: currentTimestamp(),
+      })
+      .where("id", "=", briefId)
+      .where(sql<boolean>`NOT (COALESCE(observed -> 'cardAnswers', '{}'::jsonb) ? ${cardId}::text)`)
+      .executeTakeFirst();
+    if (Number(claimed.numUpdatedRows) > 0) return "claimed";
+    const row = await this.db
+      .selectFrom("onboarding_briefs")
+      .select(sql<string | null>`observed -> 'cardAnswers' ->> ${cardId}::text`.as("digest"))
+      .where("id", "=", briefId)
+      .executeTakeFirst();
+    return row?.digest === answerDigest ? "same" : "different";
+  }
+
+  async releaseCardAnswer({ briefId, cardId, answerDigest }: { briefId: string; cardId: string; answerDigest: string }): Promise<void> {
+    await this.db
+      .updateTable("onboarding_briefs")
+      .set({ observed: sql`observed #- ARRAY['cardAnswers', ${cardId}::text]`, updated_at: currentTimestamp() })
+      .where("id", "=", briefId)
+      .where(sql<boolean>`observed -> 'cardAnswers' ->> ${cardId}::text = ${answerDigest}::text`)
       .execute();
   }
 

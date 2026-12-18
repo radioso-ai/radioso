@@ -153,6 +153,11 @@ export interface DraftAnswerProbe {
   readAnswer(input: { workspaceId: string; agentId: string; testSessionId: string; turnId: string }): Promise<string | null>;
 }
 
+/** The words of the draft's first answer, read back from Test Chat for the first-answer card; null once Test Chat's retention removed the turn. */
+export interface DraftAnswerReader {
+  read(input: { workspaceId: string; agentId: string; testSessionId: string; turnId: string }): Promise<{ readonly text: string } | null>;
+}
+
 export type OnboardingModelOperation = "first_read" | "rank_pages" | "purpose" | "identity_options";
 
 /** One structured call on the cheap tier; the answer is the model's raw text, validated by the caller. */

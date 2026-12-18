@@ -191,4 +191,10 @@ describe("a source's reading state", () => {
     expect(sourceStateOf(notes, false)).toBe("waiting_for_notes");
     expect(sourceStateOf(notes, true)).toBe("noted");
   });
+
+  it("shows signed notes the plan had no room for, or that never became a document", () => {
+    const notes: SourceFacts = { kind: "tell_myself", sourceId: "notes", beforeFirstQuestion: true };
+    expect(sourceStateOf(notes, true, "limited_by_plan")).toBe("limited_by_plan");
+    expect(sourceStateOf(notes, true, "failed")).toBe("failed");
+  });
 });

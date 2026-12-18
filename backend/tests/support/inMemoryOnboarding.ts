@@ -7,6 +7,7 @@ import type {
   BriefSourceRecord,
   BriefStore,
   FirstAnswerEndReason,
+  NotesIngestEndReason,
   RankedPagesEntry,
 } from "../../src/modules/onboarding/contracts/briefs.js";
 import type {
@@ -161,6 +162,11 @@ export class InMemoryBriefStore implements BriefStore {
     if (!brief?.observed.firstAnswerEnded) return;
     const { firstAnswerEnded: _ended, ...observed } = brief.observed;
     this.briefs.set(briefId, { ...brief, observed });
+  }
+
+  async recordNotesIngestEnded({ briefId, reason }: { briefId: string; reason: NotesIngestEndReason }) {
+    const brief = this.briefs.get(briefId);
+    if (brief) this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, notesIngestEnded: { reason } } });
   }
 
   slotValue(briefId: string, key: string): unknown {

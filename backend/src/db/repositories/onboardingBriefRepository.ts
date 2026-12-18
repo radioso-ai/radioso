@@ -4,6 +4,7 @@ import { sql, type Selectable } from "kysely";
 
 import {
   firstAnswerEndReasons,
+  notesIngestEndReasons,
   type BriefObserved,
   type BriefRecord,
   type BriefSlotRecord,
@@ -12,6 +13,7 @@ import {
   type BriefStore,
   type BriefStoreTransaction,
   type FirstAnswerEndReason,
+  type NotesIngestEndReason,
   type RankedPagesEntry,
 } from "../../modules/onboarding/contracts/briefs.js";
 import type { BriefSigning } from "../../modules/onboarding/contracts/jobDescription.js";
@@ -39,6 +41,12 @@ const toFirstAnswerEnded = (value: unknown): BriefObserved["firstAnswerEnded"] =
   return typeof questionDigest === "string" && known && typeof sources === "number" ? { questionDigest, reason: known, sources } : undefined;
 };
 
+const toNotesIngestEnded = (value: unknown): BriefObserved["notesIngestEnded"] => {
+  if (typeof value !== "object" || value === null) return undefined;
+  const known = notesIngestEndReasons.find((candidate) => candidate === (value as Record<string, unknown>).reason);
+  return known ? { reason: known } : undefined;
+};
+
 const toObserved = (value: unknown): BriefObserved => {
   if (typeof value !== "object" || value === null) return {};
   const raw = value as Record<string, unknown>;
@@ -47,12 +55,14 @@ const toObserved = (value: unknown): BriefObserved => {
   const crawlRefusedSourceIds = stringList(raw.crawlRefusedSourceIds);
   const crawlStartFailedSourceIds = stringList(raw.crawlStartFailedSourceIds);
   const firstAnswerEnded = toFirstAnswerEnded(raw.firstAnswerEnded);
+  const notesIngestEnded = toNotesIngestEnded(raw.notesIngestEnded);
   return {
     ...(outcomes ? { outcomes } : {}),
     ...(firstReadDocumentIds ? { firstReadDocumentIds } : {}),
     ...(crawlRefusedSourceIds ? { crawlRefusedSourceIds } : {}),
     ...(crawlStartFailedSourceIds ? { crawlStartFailedSourceIds } : {}),
     ...(firstAnswerEnded ? { firstAnswerEnded } : {}),
+    ...(notesIngestEnded ? { notesIngestEnded } : {}),
   };
 };
 
@@ -379,6 +389,14 @@ export class OnboardingBriefRepository implements BriefStore, BriefSigning {
       .set({ observed: sql`observed - 'firstAnswerEnded'`, updated_at: currentTimestamp() })
       .where("id", "=", briefId)
       .where(sql<boolean>`observed ? 'firstAnswerEnded'`)
+      .execute();
+  }
+
+  async recordNotesIngestEnded({ briefId, reason }: { briefId: string; reason: NotesIngestEndReason }, transaction?: BriefStoreTransaction): Promise<void> {
+    await (transaction ?? this.db)
+      .updateTable("onboarding_briefs")
+      .set({ observed: sql`jsonb_set(observed, '{notesIngestEnded}', jsonb_build_object('reason', ${reason}::text))`, updated_at: currentTimestamp() })
+      .where("id", "=", briefId)
       .execute();
   }
 

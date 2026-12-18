@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { AppError } from "../../../src/shared/domain/errors.js";
+import { USAGE_LIMIT_EXCEEDED_CODE } from "../../../src/shared/domain/usageLimitPolicy.js";
+
 import type { OnboardingModelCalls } from "../../../src/modules/onboarding/contracts/reading.js";
 import { VOICE_STYLE_MAX_LENGTH, type SlotKey } from "../../../src/modules/onboarding/contracts/slots.js";
 import { createIdentityOptionsJobHandler } from "../../../src/modules/onboarding/identityOptionsJob.js";
@@ -118,6 +121,38 @@ describe("onboarding.identity_options", () => {
     const emptyHandler = handlerFor(empty).handler;
     await expect(emptyHandler.run({ workspaceId: WORKSPACE, briefId: empty.brief.id, questionDigest: null }, context())).resolves.toEqual({ skipped: "not_ready" });
     expect(models.complete).not.toHaveBeenCalled();
+    // Nothing to suggest from: the options are skipped with that reason, so the job description stops waiting.
+    expect((await empty.briefs.listSlots(empty.brief.id)).find((slot) => slot.key === "voice_options")).toMatchObject({ status: "skipped", value: { skipReason: "nothing_to_suggest_from" } });
+  });
+
+  it("never turns options already written into skipped ones", async () => {
+    const w = await world();
+    const { sourceSample: _sourceSample, ...voice } = modelVoice("Warm");
+    await w.write("voice_options", { voices: [{ ...voice, sourceRef: null }], names: [{ text: "Mira", reason: "Kurz." }], noVoiceInSource: true }, "generated");
+    const { handler } = handlerFor(w);
+
+    await handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: null }, context());
+    await handler.onDeadLetter?.({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: null }, { jobId: "job", attempt: 3, error: new Error("x") } as never);
+
+    expect((await w.briefs.listSlots(w.brief.id)).find((slot) => slot.key === "voice_options")).toMatchObject({ status: "proposed" });
+  });
+
+  it("asks for as many output tokens as the voices it requests can take, more with sample replies", async () => {
+    const withAnswer = await world();
+    await seed(withAnswer);
+    const asked = handlerFor(withAnswer);
+    await asked.handler.run({ workspaceId: WORKSPACE, briefId: withAnswer.brief.id, questionDigest: questionDigest(QUESTION) }, context());
+
+    const without = await world();
+    await without.write("voice_samples", { found: false, samples: [] });
+    const unasked = handlerFor(without, async () => modelOutput({ voices: [modelVoice("Warm", { sample: null })] }));
+    await unasked.handler.run({ workspaceId: WORKSPACE, briefId: without.brief.id, questionDigest: null }, context());
+
+    const budget = (models: typeof asked.models) => vi.mocked(models.complete).mock.calls[0]?.[0].maxOutputTokens ?? 0;
+    // One token per requested character at most, so a script that takes a token for every letter or two still fits.
+    expect(budget(asked.models)).toBeGreaterThanOrEqual(3 * (80 + 200 + 599 + 500 + 1500) + 3 * (200 + 300));
+    expect(budget(unasked.models)).toBeLessThan(budget(asked.models));
+    expect(budget(unasked.models)).toBeGreaterThanOrEqual(3 * (80 + 200 + 599 + 500) + 3 * (200 + 300));
   });
 
   it("retries an answer out of shape, and leaves the options skipped once it gives up", async () => {
@@ -128,7 +163,7 @@ describe("onboarding.identity_options", () => {
     expect(w.observability.logger.warn).toHaveBeenCalledWith(expect.objectContaining({ failure: "invalid_output" }), expect.any(String));
 
     await handler.onDeadLetter?.({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: questionDigest(QUESTION) }, { transaction: undefined as never, jobId: "job", attempt: 3, error: new Error("x") } as never);
-    expect((await w.briefs.listSlots(w.brief.id)).find((slot) => slot.key === "voice_options")).toMatchObject({ status: "skipped" });
+    expect((await w.briefs.listSlots(w.brief.id)).find((slot) => slot.key === "voice_options")).toMatchObject({ status: "skipped", value: { skipReason: "options_failed" } });
   });
 });
 
@@ -165,11 +200,33 @@ describe("what asks for the identity options", () => {
     await service.sync({ workspaceId: WORKSPACE, briefId: w.brief.id });
     expect(w.jobs.ofKind("onboarding.identity_options")).toEqual([]);
   });
+
+  it("sync asks when nothing could be read, and again once a first read lands on options skipped for want of material", async () => {
+    const w = await world();
+    const progress = new FakeSourceProgress();
+    // A scanned-only file: the reading failed, so no first read will come and no answer either.
+    progress.documentsById.set(PAGE_DOC, { documentId: PAGE_DOC, title: "scan.pdf", status: "failed", failure: null });
+    await w.briefs.addSource({ briefId: w.brief.id, kind: "file", documentId: PAGE_DOC, beforeFirstQuestion: true });
+    await w.write("first_question", { text: QUESTION, language: null }, "operator", "settled");
+    const service = inMemoryOnboardingService({ briefs: w.briefs, jobs: w.jobs, progress });
+
+    await service.sync({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    expect(w.jobs.ofKind("onboarding.identity_options")).toHaveLength(1);
+
+    await w.briefs.writeSlot({ briefId: w.brief.id, key: "voice_options", value: { skipReason: "nothing_to_suggest_from" }, origin: "generated", status: "skipped", sourceRef: null });
+    w.jobs.requests.length = 0;
+    await service.sync({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    expect(w.jobs.ofKind("onboarding.identity_options")).toEqual([]);
+
+    await w.write("business_name", { text: "Stillwater Retreat", confidence: "high" });
+    await service.sync({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    expect(w.jobs.ofKind("onboarding.identity_options")).toHaveLength(1);
+  });
 });
 
 describe("onboarding.notes_ingest", () => {
   const handlerFor = (w: Awaited<ReturnType<typeof world>>) => {
-    const documents = { createText: vi.fn(async () => ({ documentId: "doc-notes" })) };
+    const documents = { createText: vi.fn<(input: unknown) => Promise<{ documentId: string }>>(async () => ({ documentId: "doc-notes" })) };
     return { handler: createNotesIngestJobHandler({ ...w.observability, briefs: w.briefs, documents }), documents };
   };
 
@@ -204,5 +261,26 @@ describe("onboarding.notes_ingest", () => {
     await w.briefs.writeSlot({ briefId: w.brief.id, key: "notes", value: { items: [{ text: "Check-in from 3 pm.", origin: "operator" }] }, origin: "operator", status: "declined", sourceRef: null });
     await expect(handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id }, context())).resolves.toEqual({ skipped: "not_ready" });
     expect(documents.createText).not.toHaveBeenCalled();
+  });
+
+  it("records notes the plan has no room for, so the brief shows them limited by the plan", async () => {
+    const w = await world();
+    await w.write("notes", { items: [{ text: "Check-in from 3 pm.", origin: "operator" }] }, "operator", "settled");
+    sign(w);
+    const { handler, documents } = handlerFor(w);
+    documents.createText.mockRejectedValueOnce(new AppError(429, USAGE_LIMIT_EXCEEDED_CODE, "The plan stores no more documents."));
+
+    await expect(handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id }, context())).resolves.toEqual({ skipped: "limited_by_plan" });
+
+    expect(w.briefs.briefs.get(w.brief.id)?.observed.notesIngestEnded).toEqual({ reason: "limited_by_plan" });
+  });
+
+  it("records notes that never became a document once the job gives up", async () => {
+    const w = await world();
+    const { handler } = handlerFor(w);
+
+    await handler.onDeadLetter?.({ workspaceId: WORKSPACE, briefId: w.brief.id }, { jobId: "job", attempt: 3, error: new Error("x") } as never);
+
+    expect(w.briefs.briefs.get(w.brief.id)?.observed.notesIngestEnded).toEqual({ reason: "failed" });
   });
 });

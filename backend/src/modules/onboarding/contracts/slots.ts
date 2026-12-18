@@ -181,15 +181,29 @@ export class InvalidSlotValueError extends Error {
 const isEmptyObject = (value: unknown): boolean =>
   typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0;
 
+/** Why a job left a slot skipped: it had nothing to work from, or it gave up. */
+export const slotSkipReasons = ["nothing_to_suggest_from", "options_failed"] as const;
+export type SlotSkipReason = (typeof slotSkipReasons)[number];
+const skippedValueSchema = z.object({ skipReason: z.enum(slotSkipReasons) }).strict();
+
+/** The reason a skipped slot holds; null for one skipped without a reason. */
+export const slotSkipReasonOf = (value: unknown): SlotSkipReason | null => {
+  const parsed = skippedValueSchema.safeParse(value);
+  return parsed.success ? parsed.data.skipReason : null;
+};
+
 /**
  * The value a slot write stores, checked before it is stored: every slot write goes through this.
  * A proposed or settled value matches its key's schema; a pending, skipped or declined slot may
- * hold the empty value `{}` instead.
+ * hold the empty value `{}`, or `{ skipReason }` instead.
  */
 export const slotValueToStore = (input: { key: SlotKey; status: SlotStatus; value: unknown }): unknown => {
   const parsed = slotValueSchemas[input.key].safeParse(input.value);
   if (parsed.success) return parsed.data;
-  if (input.status !== "proposed" && input.status !== "settled" && isEmptyObject(input.value)) return {};
+  if (input.status !== "proposed" && input.status !== "settled") {
+    if (isEmptyObject(input.value)) return {};
+    if (slotSkipReasonOf(input.value) !== null) return input.value;
+  }
   throw new InvalidSlotValueError(input.key);
 };
 

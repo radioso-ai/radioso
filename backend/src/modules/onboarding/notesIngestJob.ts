@@ -1,4 +1,5 @@
 import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../../shared/background-jobs/index.js";
+import { isUsageLimitExceededError } from "../../shared/domain/usageLimitPolicy.js";
 import { slotOf } from "./briefFacts.js";
 import type { BriefStore } from "./contracts/briefs.js";
 import type { DocumentIntake } from "./contracts/reading.js";
@@ -6,7 +7,7 @@ import { notesIngestJob } from "./jobs.js";
 import { completed, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 
 interface NotesIngestJobDependencies extends OnboardingObservability {
-  readonly briefs: Pick<BriefStore, "find" | "listSlots">;
+  readonly briefs: Pick<BriefStore, "find" | "listSlots" | "recordNotesIngestEnded">;
   readonly documents: DocumentIntake;
 }
 
@@ -26,12 +27,19 @@ const ingestNotes = async (deps: NotesIngestJobDependencies, payload: { workspac
   // Unticked on the job description, the notes stay on the brief and become no document.
   const items = notes?.record.status === "settled" ? notes.value?.items ?? [] : [];
   if (items.length === 0) return skipped("not_ready");
-  await deps.documents.createText({
-    workspaceId: brief.workspaceId,
-    title: notesTitle(brief.operatorLanguage),
-    content: items.map((note) => note.text).join("\n\n"),
-    key: notesDocumentKey(brief.id),
-  });
+  try {
+    await deps.documents.createText({
+      workspaceId: brief.workspaceId,
+      title: notesTitle(brief.operatorLanguage),
+      content: items.map((note) => note.text).join("\n\n"),
+      key: notesDocumentKey(brief.id),
+    });
+  } catch (error) {
+    // The plan has no room for another document: retrying cannot help, and the brief says so.
+    if (!isUsageLimitExceededError(error)) throw error;
+    await deps.briefs.recordNotesIngestEnded({ briefId: brief.id, reason: "limited_by_plan" });
+    return skipped("limited_by_plan");
+  }
   return completed;
 };
 
@@ -40,4 +48,11 @@ export const createNotesIngestJobHandler = (deps: NotesIngestJobDependencies): B
   backgroundJobHandler(
     notesIngestJob,
     (payload, context) => runOnboardingJob(deps, { kind: notesIngestJob.kind, ...payload }, context, () => ingestNotes(deps, payload)),
+    {
+      // Notes that never became a document say so on the brief, committed with the park.
+      onDeadLetter: async (payload, context) => {
+        if (!payload || !(await deps.briefs.find(payload))) return;
+        await deps.briefs.recordNotesIngestEnded({ briefId: payload.briefId, reason: "failed" }, context.transaction);
+      },
+    },
   );

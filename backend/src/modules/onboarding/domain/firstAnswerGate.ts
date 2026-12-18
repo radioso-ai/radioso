@@ -1,4 +1,4 @@
-import type { FirstAnswerEndReason } from "../contracts/briefs.js";
+import type { FirstAnswerEndReason, NotesIngestEndReason } from "../contracts/briefs.js";
 import type { CrawlProgress, DocumentProgress, RankedPageState } from "../contracts/reading.js";
 
 /** With nothing ranked, the first answer waits for this many ready pages, or the end of the crawl. */
@@ -119,7 +119,8 @@ export const decideFirstAnswer = (input: {
 export const sourceReadingStates = ["waiting_to_start", "reading", "read", "nothing_read", "limited_by_plan", "failed", "waiting_for_notes", "noted"] as const;
 export type SourceReadingState = (typeof sourceReadingStates)[number];
 
-export const sourceStateOf = (source: SourceFacts, notesSettled: boolean): SourceReadingState => {
+/** `notesEnded` is why the signed notes became no document, when they did not. */
+export const sourceStateOf = (source: SourceFacts, notesSettled: boolean, notesEnded: NotesIngestEndReason | null = null): SourceReadingState => {
   switch (source.kind) {
     case "website": {
       if (source.refused) return "limited_by_plan";
@@ -133,6 +134,7 @@ export const sourceStateOf = (source: SourceFacts, notesSettled: boolean): Sourc
       if (source.document === null || source.document.status === "failed") return "failed";
       return source.document.status === "ready" ? "read" : "reading";
     case "tell_myself":
+      if (notesEnded) return notesEnded;
       return notesSettled ? "noted" : "waiting_for_notes";
   }
 };

@@ -9,9 +9,10 @@ interface PollFailureTracker {
   /**
    * Records a failed read. Returns the delay before the next attempt, or null when the poll must
    * stop; a 401 also ends the session through the app's session-ended handling. Call it only for
-   * a poll that is still live, so an unmounted poll never ends the session.
+   * a poll that is still live, so an unmounted poll never ends the session. A poll whose interval
+   * changes as it runs passes the current one to back off from.
    */
-  onFailure: (error: unknown) => number | null
+  onFailure: (error: unknown, currentIntervalMs?: number) => number | null
   /** Records a good read (or a fresh start), so the next failure backs off from the interval. */
   onSuccess: () => void
 }
@@ -31,9 +32,9 @@ export function usePollFailure(intervalMs: number, maxDelayMs?: number): PollFai
 
   return useMemo(() => {
     return {
-      onFailure: (error: unknown) => {
+      onFailure: (error: unknown, currentIntervalMs = intervalMs) => {
         consecutiveFailures.current += 1
-        const decision = decidePollRetry({ error, consecutiveFailures: consecutiveFailures.current, intervalMs, maxDelayMs })
+        const decision = decidePollRetry({ error, consecutiveFailures: consecutiveFailures.current, intervalMs: currentIntervalMs, maxDelayMs })
         if (decision.action === 'retry') return decision.delayMs
         if (decision.reason === 'unauthenticated') discardSessionRef.current()
         return null

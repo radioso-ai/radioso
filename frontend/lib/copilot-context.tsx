@@ -14,9 +14,9 @@ import {
 } from 'react'
 
 import {
-  COPILOT_PAGE_ENTITY_TYPES,
   type CopilotActivityEvent,
   type CopilotAvailability,
+  type CopilotCardAnswer,
   type CopilotConversationSummary,
   type CopilotMessage,
   type CopilotPageEntity,
@@ -27,15 +27,18 @@ import {
 // shape useCopilotEntity below builds before buildCopilotPageContext sends it to the backend, so
 // it must accept the same entity types the backend's copilotPageContextSchema does (see the
 // comment on COPILOT_PAGE_ENTITY_TYPES in api-copilot.ts).
-export const COPILOT_ENTITY_TYPES = COPILOT_PAGE_ENTITY_TYPES
-
-export type CopilotEntityType = CopilotPageEntityType
+type CopilotEntityType = CopilotPageEntityType
 
 export type CopilotEntity = CopilotPageEntity
 
 export type CopilotLocalMessage = CopilotMessage & {
   streaming?: boolean
   liveActivity?: CopilotActivityEvent[]
+  /**
+   * On an operator message sent as a card's answer: the answer it carried, which names the card it
+   * is the receipt of until the server's read does, and which a retry of its turn sends again.
+   */
+  cardAnswer?: CopilotCardAnswer
 }
 
 export interface CopilotSessionState {
@@ -99,7 +102,7 @@ export const registerCopilotEntity = (
   return ordered.slice(0, 30)
 }
 
-export const unregisterCopilotEntity = (
+const unregisterCopilotEntity = (
   current: readonly CopilotEntity[],
   entity: Pick<CopilotEntity, 'type' | 'id'>,
 ): CopilotEntity[] => current.filter((candidate) => entityKey(candidate) !== entityKey(entity))

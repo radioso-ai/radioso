@@ -72,7 +72,11 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   A new site is refused with `usage_limit_exceeded` when the plan has no document
   left beyond the ten it holds back for uploads, and with
   `website_crawling_disabled` when `WEBSITE_CRAWLER_ENABLED` is off. Giving a site
-  again whose crawl start gave up starts it again.
+  again whose crawl start gave up starts it again. Pasted text is stored under a key
+  of the brief and its words (`documentKeys` reads it back), so the same words given
+  again, however they are spaced, return the source the brief holds and leave its
+  document as it is; a file already on the brief is kept once the same way. Ray's
+  `add_brief_source` reads `alreadyOnBrief` then.
 - `recordAnswer` records `first_question`, `procedure` or `notes`, or skips one.
   An answer longer than its slot stores (2,000 characters, 1,000 a note) or a 51st
   note is refused with a 400.
@@ -283,7 +287,10 @@ answer: `claimCardAnswer` stores the answer's digest under the card in
 `onboarding_briefs.observed.cardAnswers` in one update, a different answer reads
 `already_answered`, and a repeat of the same one is applied again, because the first
 try may have stopped between claiming and recording. An answer that fails to apply
-gives the card back.
+gives the card back. The turn that carries a card's answer records nothing more: its
+message is only the card's label, so `add_brief_source` and `record_brief_answer`
+(descriptors marked `recordsOperatorWords`) stay offered, change nothing on it and
+complete as `{ alreadyRecorded: true }`, so the activity reads as done.
 
 ## What the outcomes mean
 

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 import { AppError, badRequest, conflict, notFound, tooManyRequests } from "../../shared/domain/errors.js";
 import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
@@ -33,6 +35,15 @@ export type BriefAnswerInput =
 const PASTED_TEXT_TITLES: Readonly<Record<string, string>> = { en: "Pasted text", de: "Eingefügter Text" };
 const pastedTextTitle = (language: string | null): string =>
   PASTED_TEXT_TITLES[(language ?? "en").split("-")[0]?.toLowerCase() ?? "en"] ?? "Pasted text";
+
+/**
+ * Pasted text is stored under a key of the brief and its words, so the same words given again find
+ * the document they already became. Spacing and line breaks are not words, so they leave the key as it is.
+ */
+const pastedTextKey = (briefId: string, text: string): string => {
+  const words = text.normalize("NFC").replace(/\s+/gu, " ").trim();
+  return `onboarding-text:${briefId}:${createHash("sha256").update(words).digest("hex").slice(0, 32)}`;
+};
 
 export interface OnboardingServiceDependencies {
   readonly briefs: BriefStore;
@@ -254,10 +265,15 @@ export class OnboardingService {
         return ids;
       }
       case "text": {
+        const key = pastedTextKey(brief.id, source.text);
+        // Words the brief already holds keep their source and document as they are, title included.
+        const known = await this.textSourceUnder(brief.workspaceId, existing, key);
+        if (known) return [known.id];
         const { documentId } = await this.deps.documents.createText({
           workspaceId: brief.workspaceId,
           title: source.title?.trim() || pastedTextTitle(brief.operatorLanguage),
           content: source.text,
+          key,
         });
         return [(await add({ kind: "text", documentId })).id];
       }
@@ -266,6 +282,14 @@ export class OnboardingService {
         return [known ? known.id : (await add({ kind: "tell_myself" })).id];
       }
     }
+  }
+
+  /** The brief's text source whose document is stored under `key`: the same words, given before. */
+  private async textSourceUnder(workspaceId: string, existing: readonly BriefSourceRecord[], key: string): Promise<BriefSourceRecord | null> {
+    const texts = existing.flatMap((row) => (row.kind === "text" && row.documentId !== null ? [{ row, documentId: row.documentId }] : []));
+    if (texts.length === 0) return null;
+    const keys = await this.deps.progress.documentKeys({ workspaceId, documentIds: texts.map((text) => text.documentId) });
+    return texts.find((text) => keys.get(text.documentId) === key)?.row ?? null;
   }
 
   /**

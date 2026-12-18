@@ -5,6 +5,7 @@ import { isReportableFault, usageLimitExceeded } from "../../shared/domain/error
 import type { AnswerUsageKind, UsageLimitPolicy, UsageLimitReservation } from "../../shared/domain/usageLimitPolicy.js";
 import { setTraceAttributes, traceAsyncIterable } from "../../shared/observability/tracing/operations.js";
 import {
+  COPILOT_ALREADY_RECORDED,
   withCopilotActor,
   type CopilotActor,
   type CopilotAuditPort,
@@ -142,7 +143,7 @@ export class CopilotTurnRunner {
       // Resolved after the operator message exists, not before: a tool that reads or records
       // through usage (document_search's retrieval pipeline) needs this turn's own message id on
       // its invocation context the same way the turn's own model calls already carry it.
-      const tools = this.resolveTools({ ...input, copilotConversationId: conversation.id, copilotMessageId: operatorMessage.id }, mode, probeBudget, failures.thrown);
+      const tools = this.resolveTools({ ...input, copilotConversationId: conversation.id, copilotMessageId: operatorMessage.id }, { mode, answersCard: answeredCard !== null }, probeBudget, failures.thrown);
       await this.audit(input, {
         accountId: input.accountId,
         workspaceId: input.workspaceId,
@@ -336,18 +337,22 @@ export class CopilotTurnRunner {
     return this.deps.repository.acquireTurn({ id: conversation.id, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
   }
 
-  private resolveTools(input: CopilotTurnInput & { copilotConversationId: string; copilotMessageId: string }, mode: CopilotTurnMode, probeBudget: CopilotProbeBudget, thrown: TurnFailures["thrown"]): ReadonlyArray<AgentTool> {
+  private resolveTools(input: CopilotTurnInput & { copilotConversationId: string; copilotMessageId: string }, turn: { mode: CopilotTurnMode; answersCard: boolean }, probeBudget: CopilotProbeBudget, thrown: TurnFailures["thrown"]): ReadonlyArray<AgentTool> {
     return this.deps.tools
       .filter((descriptor) => hasAllCopilotToolPermissions(descriptor.requiredPermissions, input.permissions))
       .filter((descriptor) => !descriptor.surfaces || descriptor.surfaces.includes(input.surface))
-      .filter((descriptor) => isCopilotToolInMode(descriptor, mode.mode))
-      .map((descriptor) => endingToolUseOnSuccess(descriptor, recordingThrownCodes(meteredCopilotTool(
-        descriptor.createTool({ workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, surface: input.surface, copilotConversationId: input.copilotConversationId, copilotMessageId: input.copilotMessageId, permissions: input.permissions, currentAuthorization: this.deps.currentAuthorization, pageContext: input.pageContext }),
-        // Bound to its descriptor, not handed over bare: the contract declares a method, so a
-        // contributed descriptor may legitimately be class-backed and read `this` to answer.
-        (toolInput) => descriptor.verificationCost(toolInput),
-        probeBudget,
-      ), thrown)));
+      .filter((descriptor) => isCopilotToolInMode(descriptor, turn.mode.mode))
+      .map((descriptor) => {
+        const tool = descriptor.createTool({ workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, surface: input.surface, copilotConversationId: input.copilotConversationId, copilotMessageId: input.copilotMessageId, permissions: input.permissions, currentAuthorization: this.deps.currentAuthorization, pageContext: input.pageContext });
+        return recordingThrownCodes(meteredCopilotTool(
+          // The card-label no-op never ends tool use: it did no work, so Ray keeps its tools for the turn's real step.
+          turn.answersCard && descriptor.recordsOperatorWords ? recordingNothingFromCardLabel(tool) : endingToolUseOnSuccess(descriptor, tool),
+          // Bound to its descriptor, not handed over bare: the contract declares a method, so a
+          // contributed descriptor may legitimately be class-backed and read `this` to answer.
+          (toolInput) => descriptor.verificationCost(toolInput),
+          probeBudget,
+        ), thrown);
+      });
   }
 
   private async buildPriorTranscript(conversationId: string): Promise<string | null> {
@@ -408,6 +413,17 @@ const recordingThrownCodes = (tool: AgentTool, thrown: TurnFailures["thrown"]): 
 /** A descriptor that ends tool use ends it only on a call that did its work; a refusal leaves Ray its tools. */
 const endingToolUseOnSuccess = (descriptor: CopilotToolDescriptor, tool: AgentTool): AgentTool =>
   descriptor.endsToolUse ? { ...tool, endsToolUse: (output) => copilotToolRefusalOf(output) === null } : tool;
+
+/**
+ * A tool that records the operator's words, on a turn whose message is the label of a card they
+ * answered: the card's answer is recorded already, and the label holds nothing more to record. The
+ * call changes nothing and completes as `alreadyRecorded`, so its activity reads as done, which it
+ * is: the operator's answer landed through the card.
+ */
+const recordingNothingFromCardLabel = (tool: AgentTool): AgentTool => ({
+  ...tool,
+  invoke: async () => COPILOT_ALREADY_RECORDED,
+});
 
 const trackActivity = (trace: AgentTraceEvent, labels: ReadonlyMap<string, string>, entitiesByToolCall: ReadonlyMap<string, CopilotEntityReference>, activity: TurnActivity): void => {
   if (trace.kind === "tool_call_completed" && copilotToolRefusalOf(trace.output)) {

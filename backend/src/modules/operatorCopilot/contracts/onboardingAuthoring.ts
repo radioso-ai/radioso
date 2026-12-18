@@ -78,7 +78,8 @@ export type CopilotOnboardingBundlePort = Pick<OnboardingBundle, "versionToken" 
  * open, and which cards its plan allows.
  */
 export interface CopilotOnboardingPort {
-  addSource(thread: CopilotOnboardingThread, source: CopilotBriefSource): Promise<{ readonly sourceId: string; readonly kind: string; readonly state: string }>;
+  /** A source the brief already holds comes back as it is, with `alreadyOnBrief`. */
+  addSource(thread: CopilotOnboardingThread, source: CopilotBriefSource): Promise<{ readonly sourceId: string; readonly kind: string; readonly state: string; readonly alreadyOnBrief: boolean }>;
   recordAnswer(
     thread: CopilotOnboardingThread,
     answer: CopilotBriefAnswer,

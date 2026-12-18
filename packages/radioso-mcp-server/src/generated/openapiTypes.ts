@@ -35333,12 +35333,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Conversation already running, the card was already answered (`card_already_answered`), or the card asks what the brief no longer asks (`card_stale`). */
+            /** @description The conversation is still running a turn (`turn_in_progress`), the card was already answered (`card_already_answered`), the card asks what the brief no longer asks (`card_stale`), or the brief refuses the answer (`slot_not_open`, `website_crawling_disabled`, or `conflict` once the job description is signed). Every refusal arrives before the stream starts, so the turn did not run. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
             };
             /** @description Copilot turn rate limit exceeded for this operator, workspace, and account, the workspace answer allowance is exhausted, or the operator turns in the workspace's onboarding threads have reached the plan's onboarding turn cap (`details.resource: onboarding_turns`). The rate limit clears on its own; the allowance does not until the billing period turns over. */
             429: {

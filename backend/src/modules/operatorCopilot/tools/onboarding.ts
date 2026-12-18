@@ -3,7 +3,7 @@ import { z } from "zod";
 import { jobDescriptionNextSteps, jobDescriptionWaits, PASTED_TEXT_MAX_CHARS, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
 import { AppError, isStructuredAppError } from "../../../shared/domain/errors.js";
 import { requireCurrentCopilotPermissions } from "../authorization.js";
-import type { CopilotMode, CopilotToolDescriptor, CopilotToolInvocationContext } from "../contracts.js";
+import { copilotAlreadyRecordedSchema, type CopilotMode, type CopilotToolDescriptor, type CopilotToolInvocationContext } from "../contracts.js";
 import type { CopilotBriefAnswer, CopilotModeContribution, CopilotOnboardingThread } from "../contracts/onboardingAuthoring.js";
 import { copilotToolRefusal, copilotToolRefusalSchema, type CopilotToolRefusal } from "../toolRefusal.js";
 import { createOnboardingBundleProposal } from "../onboardingBundleProposalAdapter.js";
@@ -66,7 +66,7 @@ const addSourceInput = z.object({
   text: z.string().trim().min(1).max(PASTED_TEXT_MAX_CHARS).optional().describe("The pasted text, for kind text."),
   title: z.string().trim().min(1).max(200).optional().describe("A title for pasted text, when the operator named one."),
 }).strict();
-const addSourceOutput = z.union([z.object({ sourceId: z.string(), kind: z.string(), state: z.string() }).strict(), copilotToolRefusalSchema]);
+const addSourceOutput = z.union([z.object({ sourceId: z.string(), kind: z.string(), state: z.string(), alreadyOnBrief: z.boolean() }).strict(), copilotAlreadyRecordedSchema, copilotToolRefusalSchema]);
 
 const recordAnswerInput = z.object({
   slot: z.enum(rayAnswerSlots).describe("The brief's question this message answers."),
@@ -80,6 +80,7 @@ const recordAnswerOutput = z.union([
     slot: z.string(), status: z.string(), origin: z.string(), nextCards: z.array(cardChoice),
     openCard: cardChoice.nullable(), jobDescription: z.object({ next: z.enum(jobDescriptionNextSteps) }).strict(),
   }).strict(),
+  copilotAlreadyRecordedSchema,
   copilotToolRefusalSchema,
 ]);
 
@@ -90,8 +91,10 @@ const showCardOutput = z.union([z.object({ cardId: z.string(), cardType: z.strin
 
 const ADD_SOURCE_DESCRIPTION = "Put material the operator gives in this onboarding thread on the brief: a website address (kind url), "
   + "text they paste (kind text, with a title when they name one), or their choice to describe the business themselves (kind tell_myself). "
-  + "The assistant reads it in the background; a site is crawled once, and giving the same site again reuses it. "
-  + "Returns the source and where its reading stands. Files arrive through the sources card, which show_onboarding_card shows. "
+  + "The assistant reads it in the background; a site is crawled once. "
+  + "Returns the source and where its reading stands; alreadyOnBrief: the brief held this site or these words already, and nothing was added. "
+  + "Files arrive through the sources card, which show_onboarding_card shows. "
+  + "On a turn that answers a card the card's answer is already recorded: a call adds nothing and returns alreadyRecorded. "
   + "A source the brief declines returns refused, with a code and the reason.";
 
 const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the brief's open question before you reply; it records what they said, never a question you ask next. "
@@ -99,6 +102,7 @@ const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the br
   + "notes: a fact they want the assistant to know. voice_adjustment: their own words on the voice they chose, such as a word it never uses; skip: true clears them. first_answer: their verdict on the assistant's first answer, verdict right or not_quite, with what was wrong as text. "
   + "Pass their own words as text, or skip: true when they decline a question. Never record a side question as an answer. "
   + "Returns the slot's status; nextCards, the cards the brief shows from now on; openCard, the card it asks next, the only one to show after this call; and jobDescription.next, propose when the job description is ready to propose. "
+  + "On a turn that answers a card the card's answer is already recorded: a call records nothing and returns alreadyRecorded. "
   + "An answer the brief declines returns refused, with a code and the reason, and records nothing.";
 
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "
@@ -161,7 +165,7 @@ const sameRef = (left: Readonly<Record<string, unknown>>, right: Readonly<Record
 export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependencies): ReadonlyArray<CopilotToolDescriptor> => [
   {
     name: "add_brief_source", shape: "act", verificationCost: () => 0, uiLabel: "Adding material to the brief", contributingModule: "onboarding",
-    dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage", "workspace.documents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"],
+    dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage", "workspace.documents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"], recordsOperatorWords: true,
     description: ADD_SOURCE_DESCRIPTION, inputSchema: addSourceInput, outputSchema: addSourceOutput,
     createTool: (context) => ({
       name: "add_brief_source", description: ADD_SOURCE_DESCRIPTION, inputSchema: addSourceInput, outputSchema: addSourceOutput,
@@ -173,7 +177,7 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
   },
   {
     name: "record_brief_answer", shape: "act", verificationCost: () => 0, uiLabel: "Recording an answer on the brief", contributingModule: "onboarding",
-    dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"],
+    dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"], recordsOperatorWords: true,
     description: RECORD_ANSWER_DESCRIPTION, inputSchema: recordAnswerInput, outputSchema: recordAnswerOutput,
     createTool: (context) => ({
       name: "record_brief_answer", description: RECORD_ANSWER_DESCRIPTION, inputSchema: recordAnswerInput, outputSchema: recordAnswerOutput,

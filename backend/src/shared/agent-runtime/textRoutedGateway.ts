@@ -21,6 +21,9 @@ When tool_calls is non-empty, "text" MUST be empty. When tool_calls is empty, "t
 
 const KEEP_RECENT_STEPS_FULL = 2;
 
+/** A whole text that is one Markdown code fence, optionally tagged `json`; its body is group 1. */
+const FENCED_JSON = /^```(?:json)?\s*\n?([\s\S]*?)\n?```\s*$/;
+
 /**
  * Provider-agnostic `ModelToolCallingGateway` that routes through the shared
  * inference pipeline. The model is asked to respond with a single JSON
@@ -309,6 +312,43 @@ const tryParseArgs = (raw: string): unknown => {
   }
 };
 
+/** The protocol's object a reply writes, nested this many times at most, is read through. */
+const NESTED_REPLY_DEPTH_MAX = 3;
+
+/** A whole text, or a fenced one, that is the protocol's object and nothing else: `text` and `tool_calls`. */
+const protocolObjectOf = (text: string): { text: string; tool_calls: unknown[] } | null => {
+  const trimmed = text.trim();
+  const candidate = trimmed.match(FENCED_JSON)?.[1]?.trim() ?? trimmed;
+  if (!candidate.startsWith("{") || !candidate.endsWith("}")) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const fields = parsed as Record<string, unknown>;
+  const onlyProtocolFields = Object.keys(fields).every((key) => key === "text" || key === "tool_calls");
+  return onlyProtocolFields && typeof fields.text === "string" && Array.isArray(fields.tool_calls)
+    ? { text: fields.text, tool_calls: fields.tool_calls }
+    : null;
+};
+
+/**
+ * A reply whose text is itself the protocol's object: the reply and calls the model meant, written
+ * as the text of a reply. Read as text, it would reach the operator as raw JSON and its calls would
+ * never run, so it is read through. The reply's own calls, when it makes any, are the ones kept.
+ */
+const readThroughNestedReply = (response: ModelToolCallResponse): ModelToolCallResponse => {
+  let current = response;
+  for (let depth = 0; depth < NESTED_REPLY_DEPTH_MAX; depth += 1) {
+    const nested = protocolObjectOf(current.assistantMessage);
+    if (!nested) return current;
+    current = { assistantMessage: nested.text, toolCalls: current.toolCalls.length > 0 ? current.toolCalls : parseToolCalls(nested.tool_calls) };
+  }
+  return current;
+};
+
 export const parseModelResponse = (raw: string): ModelToolCallResponse => {
   const block = extractJsonBlock(raw);
   if (!block) {
@@ -326,7 +366,7 @@ export const parseModelResponse = (raw: string): ModelToolCallResponse => {
   const obj = parsed as { text?: unknown; tool_calls?: unknown };
   const text = typeof obj.text === "string" ? obj.text : "";
   const toolCalls = parseToolCalls(obj.tool_calls);
-  return { assistantMessage: text, toolCalls };
+  return readThroughNestedReply({ assistantMessage: text, toolCalls });
 };
 
 export const extractJsonBlock = (raw: string): string | null => {
@@ -334,7 +374,7 @@ export const extractJsonBlock = (raw: string): string | null => {
   if (trimmed.length === 0) {
     return null;
   }
-  const fenced = trimmed.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```\s*$/);
+  const fenced = trimmed.match(FENCED_JSON);
   if (fenced) {
     return fenced[1].trim();
   }

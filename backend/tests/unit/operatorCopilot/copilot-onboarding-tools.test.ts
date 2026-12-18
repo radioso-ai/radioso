@@ -4,6 +4,7 @@ import { buildOnboardingCopilot, createOnboardingThreadMessages, onboardingBundl
 import { OnboardingInterview, OnboardingService, interviewCardTypes, type SetupOutcomesReader } from "../../../src/modules/onboarding/public.js";
 import { questionDigest } from "../../../src/modules/onboarding/jobs.js";
 import {
+  COPILOT_ALREADY_RECORDED,
   OperatorCopilotService,
   type CopilotModeContribution,
   type CopilotToolDescriptor,
@@ -13,10 +14,12 @@ import { copilotCardFromTrace, withCopilotCards, type CopilotCardView } from "..
 import { copilotProactiveMessageJob, createCopilotProactiveMessageHandler } from "../../../src/modules/operatorCopilot/proactiveMessages.js";
 import { createOnboardingCopilotTools } from "../../../src/modules/operatorCopilot/tools/onboarding.js";
 import { noContributedCopilotProposals } from "../../../src/modules/operatorCopilot/proposalContribution.js";
-import { AgenticCapabilityRunner, DefaultAgentRuntime, type ModelToolCallingGateway, type ModelToolCallResponse } from "../../../src/shared/agent-runtime/index.js";
+import { AgenticCapabilityRunner, DefaultAgentRuntime, TextRoutedToolCallingGateway, type ModelToolCallingGateway, type ModelToolCallResponse } from "../../../src/shared/agent-runtime/index.js";
 import { AppError } from "../../../src/shared/domain/errors.js";
+import type { TextGenerationClient } from "../../../src/shared/infra/llm/providerTypes.js";
 import { scriptedToolCallingGateway } from "../../support/copilotEvalRunner.js";
 import { InMemoryCopilotRepository } from "../../support/inMemoryCopilotRepository.js";
+import { streamResult, textResult } from "../../support/llmStubs.js";
 import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "../../support/inMemoryOnboarding.js";
 
 const WORKSPACE = "6f1c2a8e-0b7d-4c55-9a3e-1d2f3a4b5c6d";
@@ -47,7 +50,7 @@ const invocation = (copilotConversationId: string | null = THREAD): CopilotToolI
 type CopilotOnboardingPort = CopilotModeContribution["tools"]["onboarding"];
 
 const recordingPort = () => ({
-  addSource: vi.fn<CopilotOnboardingPort["addSource"]>(async () => ({ sourceId: SESSION, kind: "website", state: "reading" })),
+  addSource: vi.fn<CopilotOnboardingPort["addSource"]>(async () => ({ sourceId: SESSION, kind: "website", state: "reading", alreadyOnBrief: false })),
   recordAnswer: vi.fn<CopilotOnboardingPort["recordAnswer"]>(async (_thread, answer) => ({ slot: answer.slot, status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }], openCard: { card: "question", slot: "procedure" }, jobDescription: { next: "wait" } })),
   cardFor: vi.fn<CopilotOnboardingPort["cardFor"]>(async () => ({ cardType: "question", cardRef: { briefId: SESSION, slot: "first_question" } })),
   jobDescription: vi.fn<CopilotOnboardingPort["jobDescription"]>(async () => ({ state: "not_ready", waitingFor: ["procedure"] })),
@@ -77,6 +80,13 @@ describe("Ray's onboarding tools", () => {
     const { tools } = toolsOver(recordingPort());
 
     expect([...tools.values()].filter((descriptor) => descriptor.endsToolUse).map((descriptor) => descriptor.name).sort()).toEqual(["propose_job_description", "show_onboarding_card"]);
+  });
+
+  it("each tool that records the operator's words admits the result a turn that answers a card returns", () => {
+    const { tools } = toolsOver(recordingPort());
+    const recording = [...tools.values()].filter((tool) => tool.recordsOperatorWords);
+    expect(recording.map((tool) => tool.name).sort()).toEqual(["add_brief_source", "record_brief_answer"]);
+    for (const tool of recording) expect(tool.outputSchema.safeParse(COPILOT_ALREADY_RECORDED).success).toBe(true);
   });
 
   it("maps pasted text with its title and the operator's choice to describe the business", async () => {
@@ -223,7 +233,13 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
   const websites = { crawlingEnabled: true, register: vi.fn(async ({ url }: { url: string }) => ({ documentSourceId: SESSION, url })) };
   const jobDescription = draftingJobDescription(briefs);
   const threadMessages = createOnboardingThreadMessages(repository, { proposals: { proposalRepository: repository, auditService: { record: async () => {} } }, accountOf: async () => ACCOUNT });
-  const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: SESSION }) }, jobs, outcomes, messages: threadMessages.messages });
+  // Pasted text becomes one document, held under the key it was stored with.
+  const createText = async ({ title, key }: { title: string; key?: string }) => {
+    progress.documentsById.set(SESSION, { documentId: SESSION, title, status: "processing", failure: null });
+    if (key) progress.keysById.set(SESSION, key);
+    return { documentId: SESSION };
+  };
+  const service = new OnboardingService({ briefs, progress, websites, documents: { createText }, jobs, outcomes, messages: threadMessages.messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn.") };
   const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription, proposals: onboardingBundleProposals(repository) });
   const copilot = buildOnboardingCopilot({ interview, threads: repository, queue: jobs, messages: threadMessages });
@@ -332,6 +348,62 @@ describe("the onboarding thread as composition wires it", () => {
     expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
   });
 
+  it("tells Ray that text it gives again is already on the brief, and keeps one source", async () => {
+    const world = composed();
+    const brief = await world.start();
+    const tool = createOnboardingCopilotTools({ ...world.copilot.tools, proposalRepository: world.repository, auditService: { record: async () => {} } }).find((descriptor) => descriptor.name === "add_brief_source")!;
+    const add = () => tool.createTool(invocation(brief.copilotConversationId)).invoke(tool.inputSchema.parse({ kind: "text", text: "Breakfast runs from seven to ten." }), { signal: new AbortController().signal } as never);
+
+    const first = await add();
+    const again = await add();
+
+    expect(first).toMatchObject({ kind: "text", alreadyOnBrief: false });
+    expect(again).toEqual({ ...(first as object), alreadyOnBrief: true });
+    expect(tool.outputSchema.safeParse(again).success).toBe(true);
+    expect(await world.briefs.listSources(brief.id)).toHaveLength(1);
+  });
+
+  it("records nothing more from a turn that answers a card, so text pasted on the sources card is added once and nothing reads as failed", async () => {
+    const world = composed();
+    const brief = await world.start();
+    await world.deliver();
+    const thread = brief.copilotConversationId!;
+    const opening = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread }))[0];
+    // What Ray sent live: the paste added again, with words made up from the card's label.
+    const service = world.copilotService([{ tool: "add_brief_source", input: { kind: "text", text: "Guest guide", title: "Guest guide" } }]);
+
+    const events = await world.turn(service, thread, { message: "Pasted text: Guest guide", cardAnswer: { cardId: opening.id, answer: { text: "Breakfast runs from seven to ten.", title: "Guest guide" } } });
+
+    expect((await world.briefs.listSources(brief.id)).map((source) => source.kind)).toEqual(["text"]);
+    expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
+    expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "completed"]);
+    expect(world.audits.find((audit) => audit.eventType === "copilot.turn.completed")?.metadata).toMatchObject({ toolCalls: 1, toolFailures: 0, toolFailureCodes: [] });
+    const reloaded = await world.copilotService([]).get(WORKSPACE, OPERATOR, thread);
+    expect(reloaded?.messages.at(-1)?.activity).toEqual([{ tool: "Adding material to the brief", outcome: "completed" }]);
+
+    // A message the operator writes is theirs to record.
+    await world.turn(world.copilotService([{ tool: "add_brief_source", input: { kind: "text", text: "Check-out is at eleven." } }]), thread, { message: "Check-out is at eleven." });
+    expect((await world.briefs.listSources(brief.id)).map((source) => source.kind)).toEqual(["text", "text"]);
+  });
+
+  it("keeps Ray's tools after a record a card's answer made a no-op, so the card it shows next still runs", async () => {
+    const world = composed();
+    const brief = await world.start();
+    await world.deliver();
+    const thread = brief.copilotConversationId!;
+    const opening = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread }))[0];
+    const service = world.copilotService([
+      { tool: "add_brief_source", input: { kind: "url", url: "https://inn.example" } },
+      { tool: "show_onboarding_card", input: { card: "sources" } },
+    ]);
+
+    const events = await world.turn(service, thread, { message: "Here is our site.", cardAnswer: { cardId: opening.id, answer: { url: "https://inn.example" } } });
+
+    expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { tool: string; stage: string }).stage)).toEqual(["started", "completed", "started", "completed"]);
+    expect(events.filter((event) => event.event === "card").map((event) => (event.data as CopilotCardView).cardType)).toEqual(["sources"]);
+    expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
+  });
+
   it("shows the sources card again once the opening one is answered, so files can follow a site", async () => {
     const world = composed();
     const brief = await world.start();
@@ -350,8 +422,8 @@ describe("the onboarding thread as composition wires it", () => {
     expect((await world.briefs.listSources(brief.id)).map((source) => source.kind)).toEqual(["website", "file"]);
   });
 
-  it("answers the first-answer card, completes the turn whose record of the next question the brief refuses, and streams its reply once", async () => {
-    const world = composed();
+  /** A brief whose first answer is ready, and the card its thread shows it on. */
+  const firstAnswerCard = async (world: ReturnType<typeof composed>) => {
     const brief = await world.start();
     await world.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "tell_myself" } });
     await world.briefs.writeSlot({ briefId: brief.id, key: "first_question", value: { text: QUESTION, language: null }, origin: "operator", status: "settled", sourceRef: null });
@@ -360,8 +432,15 @@ describe("the onboarding thread as composition wires it", () => {
     await world.deliver();
     const thread = brief.copilotConversationId!;
     const card = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread })).find((row) => row.cardType === "first_answer")!;
+    return { brief, thread, card };
+  };
+
+  it("answers the first-answer card, records nothing more from its turn, and streams its reply once", async () => {
+    const world = composed();
+    const { brief, thread, card } = await firstAnswerCard(world);
     const reply = "Noted that the first answer is right. What should happen when a guest needs a person?";
     // What Ray sent live: its reply alongside a record of the next question that holds no answer, twice over.
+    // The turn answers a card, so each record records nothing and reads as done.
     const askingThroughTheTool: ModelToolCallResponse = { assistantMessage: reply, toolCalls: [{ callId: "record-procedure", toolName: "record_brief_answer", rawArguments: JSON.stringify({ slot: "procedure" }) }] };
     const steps = [askingThroughTheTool, askingThroughTheTool, { assistantMessage: reply, toolCalls: [] }];
     const gateway: ModelToolCallingGateway = { request: async () => steps.shift() ?? { assistantMessage: reply, toolCalls: [] } };
@@ -369,10 +448,10 @@ describe("the onboarding thread as composition wires it", () => {
     const events = await world.turn(world.copilotServiceOver(gateway), thread, { message: "That's right", cardAnswer: { cardId: card.id, answer: { verdict: "right" } } });
 
     expect(events.filter((event) => event.event === "chunk")).toEqual([{ event: "chunk", data: { text: reply } }]);
-    expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "failed", "started", "failed"]);
+    expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "completed", "started", "completed"]);
     expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
     expect(world.audits.find((audit) => audit.eventType === "copilot.turn.completed")?.metadata).toMatchObject({
-      toolFailures: 2, toolFailureCodes: ["record_brief_answer:answer_missing", "record_brief_answer:answer_missing"],
+      toolFailures: 0, toolFailureCodes: [],
     });
     const reloaded = await world.copilotService([]).get(WORKSPACE, OPERATOR, thread);
     expect(reloaded?.messages.at(-1)).toMatchObject({ role: "copilot", content: reply, outcome: "completed" });
@@ -385,6 +464,30 @@ describe("the onboarding thread as composition wires it", () => {
     expect(followUp).toContainEqual({ event: "outcome", data: { status: "completed" } });
     expect(followUp.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "completed"]);
     expect((await world.briefs.listSlots(brief.id)).find((slot) => slot.key === "procedure")).toMatchObject({ status: "settled", value: { text: "The front desk takes over, by email." } });
+  });
+
+  it("stores the reply a model wrote inside the protocol's own object as its words, never as the object", async () => {
+    const world = composed();
+    const { thread, card } = await firstAnswerCard(world);
+    // What Ray stored live after "That's right": its reply and a record of the verdict, written as the text of a reply that called nothing.
+    const meant = {
+      text: "Got it.\n\nWhat should your assistant do when a guest needs a person: **transfer to you**, **collect a message**, or something else?",
+      tool_calls: [{ id: "record1", name: "record_brief_answer", arguments: { slot: "first_answer", verdict: "right" } }],
+    };
+    const reply = "Thanks. What should your assistant do when a guest needs a person?";
+    const completions = [JSON.stringify({ text: JSON.stringify(meant), tool_calls: [] }), JSON.stringify({ text: reply, tool_calls: [] })];
+    const model: TextGenerationClient = {
+      metadata: { capability: "chat", provider: "openai", model: "test-model" },
+      complete: async () => textResult(completions.shift() ?? JSON.stringify({ text: reply, tool_calls: [] })),
+      stream: () => streamResult([]),
+    };
+
+    const events = await world.turn(world.copilotServiceOver(new TextRoutedToolCallingGateway(model)), thread, { message: "That's right", cardAnswer: { cardId: card.id, answer: { verdict: "right" } } });
+
+    expect(events.filter((event) => event.event === "chunk")).toEqual([{ event: "chunk", data: { text: reply } }]);
+    expect(world.audits.find((audit) => audit.eventType === "copilot.turn.completed")?.metadata).toMatchObject({ toolCalls: 1, toolFailures: 0, toolFailureCodes: [] });
+    const reloaded = await world.copilotService([]).get(WORKSPACE, OPERATOR, thread);
+    expect(reloaded?.messages.at(-1)).toMatchObject({ role: "copilot", content: reply, outcome: "completed" });
   });
 
   it("presents each of the brief's cards live exactly as a reload presents it", async () => {

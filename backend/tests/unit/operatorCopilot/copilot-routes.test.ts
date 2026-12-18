@@ -500,7 +500,7 @@ describe("createCopilotRoutes", () => {
     expect(applyProposal).toHaveBeenNthCalledWith(2, expect.not.objectContaining({ excludedItemKeys: expect.anything() }));
   });
 
-  it("returns a JSON conflict before committing SSE headers when a turn cannot be acquired", async () => {
+  it("refuses a turn on a conversation that is still running with turn_in_progress, before committing SSE headers", async () => {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
@@ -548,7 +548,8 @@ describe("createCopilotRoutes", () => {
 
     expect(response.status).toBe(409);
     expect(response.headers["content-type"]).toContain("application/json");
-    expect(response.body).toEqual({ code: "conflict" });
+    // Its own code, so a client tells "Ray is still answering" from the turn's other 409 refusals.
+    expect(response.body).toEqual({ error: { code: "turn_in_progress", message: expect.any(String) } });
   });
   it("resolves the permissions a contributed tool declares, not only the module's own baseline", async () => {
     // A permission the turn route never resolves filters its tool out of every live turn while

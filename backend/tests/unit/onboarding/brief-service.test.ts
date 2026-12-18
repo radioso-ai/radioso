@@ -28,7 +28,7 @@ const setup = (options: { now?: Date; crawlingEnabled?: boolean } = {}) => {
     crawlingEnabled: options.crawlingEnabled ?? true,
     register: vi.fn(async ({ url }: { workspaceId: string; url: string; reserveDocuments: number }) => ({ documentSourceId: SITE_SOURCE, url })),
   };
-  const documents = { createText: vi.fn(async () => ({ documentId: PRICES })) };
+  const documents = { createText: vi.fn(async (_input: { workspaceId: string; title: string; content: string; key?: string }) => ({ documentId: PRICES })) };
   const telemetry = { emit: vi.fn(async () => null) };
   const outcomes = outcomesReader();
   const service = new OnboardingService({ briefs, progress, websites, documents, jobs, outcomes, telemetry, now: clock });
@@ -85,12 +85,13 @@ describe("adding sources", () => {
   });
 
   it("keeps one source for a site given twice, so it gets one crawl", async () => {
-    const { service, start, briefs } = setup();
+    const { service, start, briefs, jobs } = setup();
     const brief = await start();
     const first = await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example" } });
     const second = await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example/" } });
     expect(second.sourceIds).toEqual(first.sourceIds);
     expect(briefs.sources).toHaveLength(1);
+    expect(jobs.ofKind("onboarding.start_crawl")).toHaveLength(1);
   });
 
   it("starts a site's crawl again when the operator gives a site whose crawl could not start", async () => {
@@ -178,8 +179,42 @@ describe("adding sources", () => {
     const brief = await start();
     await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "text", text: "Rooms from 120 a night." } });
     await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "text", text: "Breakfast from 7.", title: "Breakfast" } });
-    expect(documents.createText).toHaveBeenNthCalledWith(1, { workspaceId: WORKSPACE, title: "Pasted text", content: "Rooms from 120 a night." });
-    expect(documents.createText).toHaveBeenNthCalledWith(2, { workspaceId: WORKSPACE, title: "Breakfast", content: "Breakfast from 7." });
+    expect(documents.createText).toHaveBeenNthCalledWith(1, { workspaceId: WORKSPACE, title: "Pasted text", content: "Rooms from 120 a night.", key: expect.any(String) });
+    expect(documents.createText).toHaveBeenNthCalledWith(2, { workspaceId: WORKSPACE, title: "Breakfast", content: "Breakfast from 7.", key: expect.any(String) });
+    expect(documents.createText.mock.calls[0]?.[0].key).not.toBe(documents.createText.mock.calls[1]?.[0].key);
+  });
+
+  it("keeps one source for the same words pasted twice, whatever their spacing or title, and stores them once", async () => {
+    const { service, start, documents, progress, briefs } = setup();
+    // The document the text becomes, held under the key it was stored with.
+    documents.createText.mockImplementation(async ({ title, key }) => {
+      progress.documentsById.set(PRICES, { documentId: PRICES, title, status: "processing", failure: null });
+      if (key) progress.keysById.set(PRICES, key);
+      return { documentId: PRICES };
+    });
+    const brief = await start();
+    const first = await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "text", text: "Rooms from 120 a night.\r\nBreakfast from 7.", title: "Prices" } });
+
+    const again = await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "text", text: "Rooms from 120 a night.\n\nBreakfast  from 7." } });
+
+    expect(again.sourceIds).toEqual(first.sourceIds);
+    expect(briefs.sources).toHaveLength(1);
+    expect(documents.createText).toHaveBeenCalledTimes(1);
+    expect(again.brief.sources).toEqual([expect.objectContaining({ kind: "text", document: expect.objectContaining({ title: "Prices" }) })]);
+  });
+
+  it("adds other words pasted on the same brief as a source of their own", async () => {
+    const { service, start, documents, progress, briefs } = setup();
+    documents.createText.mockImplementation(async ({ title, content, key }) => {
+      const documentId = content.startsWith("Rooms") ? PRICES : BROCHURE;
+      progress.documentsById.set(documentId, { documentId, title, status: "processing", failure: null });
+      if (key) progress.keysById.set(documentId, key);
+      return { documentId };
+    });
+    const brief = await start();
+    await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "text", text: "Rooms from 120 a night." } });
+    await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "text", text: "Breakfast from 7." } });
+    expect(briefs.sources.map((source) => source.documentId)).toEqual([PRICES, BROCHURE]);
   });
 
   it("records \"I'll tell you myself\" once", async () => {

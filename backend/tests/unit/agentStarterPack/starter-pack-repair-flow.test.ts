@@ -62,7 +62,7 @@ const world = (routineAnswers: string[], fallback: FallbackRoutineText | null = 
       })),
     },
   };
-  return { service: new StarterPackDraftService(options), routineModel, write };
+  return { service: new StarterPackDraftService(options), drafter, routineModel, write };
 };
 
 describe("the routine draft's model calls, through the real drafter", () => {
@@ -209,6 +209,17 @@ describe("an onboarding booking procedure, through the real drafter", () => {
     expect(Object.fromEntries(collectedSlotsByStep(routine?.routine.steps ?? []))).toEqual({
       "collect-booking-details": ["arrival_date", "nights", "guests", "guest_email"],
     });
+  });
+
+  // The editor's draft assist and Ray's proposals show the drafter's validation, which a saved or
+  // published routine would get: the drafting finding stays out of it.
+  it("keeps the finding out of the validation the editor and Ray show", async () => {
+    const { drafter } = world([asksInProse, asksInProse]);
+
+    const result = await drafter.draft(workspaceId, agentId, { prose: procedure });
+
+    expect(result.validation).toEqual({ ok: true, diagnostics: [] });
+    expect(result.draftingDiagnostics.map((diagnostic) => diagnostic.code)).toEqual(["slot_filled_guard_slot_not_collected"]);
   });
 
   it("falls back to taking a message when the repair still asks in prose", async () => {

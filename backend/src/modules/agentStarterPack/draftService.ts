@@ -44,7 +44,13 @@ export interface StarterPackDraftServiceOptions {
       agentId: string,
       input: { prose: string },
       options: { outputLanguage?: string; name: string; signal?: AbortSignal },
-    ): Promise<{ draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult; source: "first" | "validation_retry" }>;
+    ): Promise<{
+      draft: RoutineDefinitionDraftInput;
+      validation: RoutineValidationResult;
+      /** What the drafting checks still find: a draft holding any is replaced like an invalid one. */
+      draftingDiagnostics: RoutineValidationResult["diagnostics"];
+      source: "first" | "validation_retry";
+    }>;
   };
   chatReadiness: { assertChatConfigured(workspaceId: string): Promise<void> };
   /** Writes the words of the message-taking routine the draft falls back to. */
@@ -68,7 +74,7 @@ interface StarterPackDraftRequestOptions {
   brief?: StarterPackBriefInput;
 }
 
-type RoutineAttempt = { draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult; source: "first" | "validation_retry" };
+type RoutineAttempt = Awaited<ReturnType<StarterPackDraftServiceOptions["routineDrafter"]["draft"]>>;
 
 const llmUnavailable = (): AppError =>
   new AppError(
@@ -151,12 +157,15 @@ export class StarterPackDraftService {
       attempt = null;
     }
 
-    let routineOrigin: StarterPackRoutineOrigin | null = attempt?.validation.ok
-      ? (attempt.source === "validation_retry" ? "repaired" : "drafted")
+    // A draft that validates but still fails a drafting check, such as a rule waiting for a field no
+    // step asks for, would never finish, so it is replaced like an invalid one.
+    const accepted = attempt?.validation.ok === true && attempt.draftingDiagnostics.length === 0 ? attempt : null;
+    let routineOrigin: StarterPackRoutineOrigin | null = accepted
+      ? (accepted.source === "validation_retry" ? "repaired" : "drafted")
       : "fallback";
-    const diagnostics = attempt && !attempt.validation.ok ? attempt.validation.diagnostics : [];
-    let routine: { draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult; procedure: string } | null = attempt?.validation.ok
-      ? { draft: attempt.draft, validation: attempt.validation, procedure: prose }
+    const diagnostics = attempt && !accepted ? [...attempt.validation.diagnostics, ...attempt.draftingDiagnostics] : [];
+    let routine: { draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult; procedure: string } | null = accepted
+      ? { draft: accepted.draft, validation: accepted.validation, procedure: prose }
       : null;
     if (routine === null) {
       const text = await this.options.fallbackText

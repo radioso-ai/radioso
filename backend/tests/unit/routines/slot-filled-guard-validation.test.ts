@@ -113,22 +113,22 @@ describe("validateRoutineDefinition slot-filled guards", () => {
     expect(validateRoutineDefinition(collectedOverTwoSteps(null))).toEqual({ ok: true, diagnostics: [] });
   });
 
-  it("refuses a slot-filled rule that waits for slots no step collects: it never passes", () => {
-    const result = validateRoutineDefinition(collectedByNoStep("{{slot.arrival}} {{slot.guest_email}}"));
+  // The opening message or an invocation's input can fill a slot no step asks for, so only a fresh
+  // draft is judged on it.
+  it("reports a slot-filled rule waiting for slots no step collects to the drafting checks only", () => {
+    const routine = collectedByNoStep("{{slot.arrival}} {{slot.guest_email}}");
 
-    expect(result.ok).toBe(false);
-    expect(result.diagnostics).toEqual([notCollected]);
+    expect(validateRoutineDefinition(routine, { draftingChecks: true })).toEqual({ ok: false, diagnostics: [notCollected] });
+    expect(validateRoutineDefinition(routine)).toEqual({ ok: true, diagnostics: [] });
   });
 
-  it("tells an operator what to fix in a rule waiting for a field no step asks for", () => {
-    expect(toSafeRoutineValidationDiagnostic(notCollected).message)
-      .toBe("This slot-filled rule waits for a field that no step asks for, so it never passes. Ask for the field in a step, or take it out of the rule.");
+  it("finds nothing for the drafting checks in a rule whose fields an earlier step collects", () => {
+    expect(validateRoutineDefinition(collectedOverTwoSteps("{{slot.arrival}} {{slot.guest_email}}"), { draftingChecks: true })).toEqual({ ok: true, diagnostics: [] });
   });
 
   // A revision published before the rule may hold one; it compiles to a guard that never passes, as it always has.
   it("accepts one on the compile path, so a published revision holding it keeps compiling", () => {
     expect(validateRoutineDefinition(optionalOnly(null), { acceptDeadSlotFilledGuards: true })).toEqual({ ok: true, diagnostics: [] });
-    expect(validateRoutineDefinition(collectedByNoStep("{{slot.arrival}} {{slot.guest_email}}"), { acceptDeadSlotFilledGuards: true })).toEqual({ ok: true, diagnostics: [] });
   });
 });
 
@@ -157,11 +157,4 @@ describe("the release gate and slot-filled guards", () => {
     }));
   });
 
-  it("refuses one waiting for slots no step collects", () => {
-    expect(releasing(collectedByNoStep("{{slot.arrival}} {{slot.guest_email}}"))).toThrow(expect.objectContaining({
-      details: expect.objectContaining({
-        diagnostics: [expect.objectContaining({ code: "slot_filled_guard_slot_not_collected", location: "transition:collect->front_desk" })],
-      }),
-    }));
-  });
 });

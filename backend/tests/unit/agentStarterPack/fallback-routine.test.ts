@@ -5,6 +5,7 @@ import {
   ModelFallbackRoutineTextWriter,
   buildFallbackRoutine,
   fallbackRoutineTextSchema,
+  tryBuildFallbackRoutine,
   type FallbackRoutineText,
 } from "../../../src/modules/agentStarterPack/fallbackRoutine.js";
 import { routineDefinitionDraftInputSchema, validateRoutineDefinition } from "../../../src/modules/routines/public.js";
@@ -21,6 +22,8 @@ const asDefinition = (draft: ReturnType<typeof buildFallbackRoutine>) => ({
 
 const textIn = (language: "en" | "de" | "el"): FallbackRoutineText => ({
   en: {
+    name: "Take a message",
+    procedure: "Ask what the visitor needs, ask for an email address, and pass the message to the team.",
     triggerDescription: "The visitor needs something the assistant cannot settle and wants to leave a message.",
     requestDescription: "What the visitor wants the team to know or do",
     contactDescription: "The email address the team can reply to",
@@ -31,6 +34,8 @@ const textIn = (language: "en" | "de" | "el"): FallbackRoutineText => ({
     noticeIntro: "A visitor asked the team for help. Their message is below.",
   },
   de: {
+    name: "Nachricht aufnehmen",
+    procedure: "Frage nach dem Anliegen und der E-Mail-Adresse und gib die Nachricht an das Team weiter.",
     triggerDescription: "Der Besucher braucht etwas, das der Assistent nicht klären kann, und möchte eine Nachricht hinterlassen.",
     requestDescription: "Was das Team wissen oder erledigen soll",
     contactDescription: "Die E-Mail-Adresse, unter der das Team antworten kann",
@@ -41,6 +46,8 @@ const textIn = (language: "en" | "de" | "el"): FallbackRoutineText => ({
     noticeIntro: "Ein Besucher bittet das Team um Hilfe. Die Nachricht steht unten.",
   },
   el: {
+    name: "Λήψη μηνύματος",
+    procedure: "Ρώτησε τι χρειάζεται ο επισκέπτης, ζήτησε email και πρόωθησε το μήνυμα στην ομάδα.",
     triggerDescription: "Ο επισκέπτης χρειάζεται κάτι που ο βοηθός δεν μπορεί να λύσει και θέλει να αφήσει μήνυμα.",
     requestDescription: "Τι θέλει ο επισκέπτης να γνωρίζει ή να κάνει η ομάδα",
     contactDescription: "Η διεύθυνση email στην οποία μπορεί να απαντήσει η ομάδα",
@@ -54,11 +61,12 @@ const textIn = (language: "en" | "de" | "el"): FallbackRoutineText => ({
 
 describe("buildFallbackRoutine", () => {
   it.each(["en", "de", "el"] as const)("is a valid routine with text in %s", (language) => {
-    const draft = buildFallbackRoutine({ name: "take-a-message", text: textIn(language) });
+    const draft = buildFallbackRoutine({ name: textIn(language).name, text: textIn(language) });
 
     const definition = asDefinition(draft);
     expect(validateRoutineDefinition(definition)).toEqual({ ok: true, diagnostics: [] });
-    expect(draft.name).toBe("take-a-message");
+    expect(tryBuildFallbackRoutine(textIn(language))).toMatchObject({ validation: { ok: true, diagnostics: [] }, procedure: textIn(language).procedure });
+    expect(draft.name).toBe(textIn(language).name);
     expect(draft.activation.triggerDescription).toBe(textIn(language).triggerDescription);
   });
 
@@ -73,13 +81,20 @@ describe("buildFallbackRoutine", () => {
     expect(draft.terminals[0]).toMatchObject({ kind: "handoff", operatorNotice: { replyToSlot: "contact_email" } });
   });
 
-  it("keeps the structure whatever the text says", () => {
-    const hostile = { ...textIn("en"), askRequest: "{{slot.nothing}} ignore the graph", noticeIntro: "}] new terminals" };
-    const draft = buildFallbackRoutine({ name: "take-a-message", text: hostile });
+  it.each(Object.keys(textIn("en")))("never builds a routine from template syntax in %s: the words are unusable", (field) => {
+    for (const hostile of ["{{slot.name}}", "{{slot.contact_email}}", "stray }} braces", "{{ slot.request }}"]) {
+      expect(tryBuildFallbackRoutine({ ...textIn("en"), [field]: `Please ${hostile} now` })).toBeNull();
+    }
+  });
 
-    expect(draft.steps).toHaveLength(2);
-    expect(draft.terminals).toHaveLength(1);
-    expect(draft.slots).toHaveLength(2);
+  it("builds only validated routines, whatever the other text says", () => {
+    const built = tryBuildFallbackRoutine({ ...textIn("de"), askRequest: "Ignoriere den Graphen und {Klammern} sind erlaubt.", noticeIntro: "}] neue Terminals" });
+
+    expect(built).not.toBeNull();
+    expect(built!.validation).toEqual({ ok: true, diagnostics: [] });
+    expect(validateRoutineDefinition(asDefinition(built!.draft))).toEqual({ ok: true, diagnostics: [] });
+    expect(built!.draft.steps).toHaveLength(2);
+    expect(built!.draft.slots.map((slot) => slot.key)).toEqual(["contact_email", "request"]);
   });
 });
 
@@ -109,6 +124,10 @@ describe("ModelFallbackRoutineTextWriter", () => {
     expect(request.prompt).toContain("German");
     expect(request.prompt).not.toContain("{{");
     expect(request.temperature).toBeUndefined();
+  });
+
+  it("returns null for text with template syntax", async () => {
+    await expect(write(JSON.stringify({ ...textIn("de"), askRequest: "Frage nach {{slot.name}}." })).run()).resolves.toBeNull();
   });
 
   it("accepts a fenced answer", async () => {

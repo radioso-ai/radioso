@@ -63,6 +63,8 @@ const runCase = async (evalCase: StarterPackDraftQualityCase) => {
     chatReadiness: { assertChatConfigured: async () => undefined },
     fallbackText: {
       write: async () => ({
+        name: "Nachricht aufnehmen",
+        procedure: "Frage nach dem Anliegen und der E-Mail-Adresse und gib die Nachricht weiter.",
         triggerDescription: "Der Besucher möchte dem Team eine Nachricht hinterlassen.",
         requestDescription: "Das Anliegen",
         contactDescription: "Die E-Mail-Adresse",
@@ -128,6 +130,8 @@ const scoreCase = async (evalCase: StarterPackDraftQualityCase): Promise<string[
   check(new Set(directiveNames).size === directiveNames.length, "directive names are unique");
   check(response.items.every((item) => item.conflict === null), "no suggestion reuses a name already on the agent");
   check(directives.every((item) => applyableDirective.safeParse(item.directive).success), "every directive passes the apply contract");
+  // A drafter regression that lands in the message-taking routine is a failure here, not a pass.
+  check(response.routineOrigin === "drafted", `routine origin: expected drafted, got ${String(response.routineOrigin)}`);
   const routine = routines[0];
   if (routine) {
     check(routine.validation.ok && routine.validation.diagnostics.length === 0, `routine validates: ${routine.validation.diagnostics.map((diagnostic) => diagnostic.code).join(", ")}`);
@@ -170,6 +174,7 @@ describe("starter pack draft-quality scorer", () => {
     const failures = await scoreCase({ ...base, recordedRoutineOutputs: [unusedSlot, unusedSlot] });
 
     expect(failures.some((failure) => failure.startsWith("routine validates"))).toBe(false);
+    expect(failures).toContain("routine origin: expected drafted, got fallback");
   });
 
   it("flags a suggestion that reuses a name already on the agent", async () => {

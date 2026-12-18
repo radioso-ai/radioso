@@ -3,7 +3,12 @@ import { z } from "zod";
 import type { ModelCallUsageContext } from "../../shared/domain/modelCallUsageContext.js";
 import { renderOutputLanguageInstruction } from "../../shared/domain/outputLanguageInstruction.js";
 import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
-import type { RoutineDefinitionDraftInput } from "../routines/public.js";
+import {
+  routineDefinitionDraftInputSchema,
+  validateRoutineDefinition,
+  type RoutineDefinitionDraftInput,
+  type RoutineValidationResult,
+} from "../routines/public.js";
 
 const FALLBACK_ROUTINE_TEXT_PROMPT_PATH = "agent-setup/fallback-routine-text.md";
 
@@ -13,9 +18,16 @@ const FALLBACK_ROUTINE_TEXT_PROMPT_PATH = "agent-setup/fallback-routine-text.md"
  * model, in the visitors' language, through `fallbackRoutineTextSchema`, which has no structural
  * field.
  */
-const clipped = (max: number) => z.string().trim().min(1).transform((value) => value.slice(0, max));
+// Template syntax is structure: a `{{slot.key}}` the model writes would reference a slot the
+// routine does not declare, or move a collection into the wrong step. Words never carry it.
+const TEMPLATE_SYNTAX = /\{\{|\}\}/u;
+const clipped = (max: number) => z.string().trim().min(1).refine((value) => !TEMPLATE_SYNTAX.test(value), "template syntax is not text").transform((value) => value.slice(0, max));
 
 export const fallbackRoutineTextSchema = z.object({
+  /** The routine's name, in the visitors' language. */
+  name: clipped(120),
+  /** One or two sentences saying what the routine does, in the visitors' language. */
+  procedure: clipped(1_000),
   triggerDescription: clipped(1_000),
   requestDescription: clipped(500),
   contactDescription: clipped(500),
@@ -40,6 +52,12 @@ export interface FallbackRoutineTextWriter {
     context: string;
     signal: AbortSignal | undefined;
   }): Promise<FallbackRoutineText | null>;
+}
+
+interface FallbackRoutine {
+  readonly draft: RoutineDefinitionDraftInput;
+  readonly validation: RoutineValidationResult;
+  readonly procedure: string;
 }
 
 const EMAIL_SLOT = "contact_email";
@@ -75,6 +93,27 @@ export const buildFallbackRoutine = (input: { name: string; text: FallbackRoutin
       ordinal: 0,
     }],
   };
+};
+
+/**
+ * The fallback routine for the model's words, or null when the words are unusable: they carry
+ * template syntax, or the built routine does not pass the real validator and the routine schema.
+ */
+export const tryBuildFallbackRoutine = (text: unknown): FallbackRoutine | null => {
+  const parsed = fallbackRoutineTextSchema.safeParse(text);
+  if (!parsed.success) return null;
+  const draft = routineDefinitionDraftInputSchema.safeParse(buildFallbackRoutine({ name: parsed.data.name, text: parsed.data }));
+  if (!draft.success) return null;
+  const validation = validateRoutineDefinition({
+    ...draft.data,
+    id: "fallback",
+    agentId: "fallback",
+    lineageId: "fallback",
+    version: 1,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  });
+  return validation.ok ? { draft: draft.data, validation, procedure: parsed.data.procedure } : null;
 };
 
 interface TextGenerationPort {

@@ -1,4 +1,7 @@
+import { routineDefinitionDraftInputSchema, routineValidationCodes } from "@radioso/routine-definition";
 import { z } from "zod";
+
+import { routineOrigins } from "../../../shared/domain/routineOrigin.js";
 
 /**
  * The brief's slots: the closed set of keys, and each value's schema. The table accepts any
@@ -45,16 +48,7 @@ const citedSourceSchema = z.object({
 /** The budget the purpose has in the agent's instruction. */
 export const PURPOSE_MAX_LENGTH = 600;
 
-/** How the job description's routine came to be: drafted as written, redrafted once, or the fixed message-taking routine. */
-const routineOrigins = ["drafted", "repaired", "fallback"] as const;
-
-
-/**
- * Onboarding carries a drafted routine and its rules without owning their shape: the routines and
- * agents modules validate them when they are applied, so the brief keeps them as the objects the
- * starter pack returned and reads only the fields it shows.
- */
-const opaqueObject = z.record(z.string(), z.unknown());
+/** A rule as the starter pack drafts it. The agents module validates it when it is applied. */
 const neverListDirectiveSchema = z.object({
   name: z.string().min(1),
   condition: z.union([z.object({ kind: z.literal("always") }), z.object({ kind: z.literal("contextual"), description: z.string().min(1) })]),
@@ -62,7 +56,7 @@ const neverListDirectiveSchema = z.object({
 }).passthrough();
 const routineValidationSchema = z.object({
   ok: z.boolean(),
-  diagnostics: z.array(z.object({ code: z.string(), location: z.string(), message: z.string() })),
+  diagnostics: z.array(z.object({ code: z.enum(routineValidationCodes), location: z.string(), message: z.string() })),
 });
 
 export const slotValueSchemas = {
@@ -107,7 +101,7 @@ export const slotValueSchemas = {
   procedure: z.object({ text: z.string().min(1).max(2000) }),
   /** The routine drafted from the procedure, with how it came to be and what the validator said. Skipped when none could be written. */
   routine: z.object({
-    draft: opaqueObject,
+    draft: routineDefinitionDraftInputSchema,
     origin: z.enum(routineOrigins),
     validation: routineValidationSchema,
   }),

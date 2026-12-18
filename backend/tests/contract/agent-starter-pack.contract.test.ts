@@ -80,6 +80,8 @@ const fakeModel = vi.fn(async (input: ModelInferenceRequest) => {
 });
 
 const germanFallbackText = {
+  name: "Nachricht aufnehmen",
+  procedure: "Frage nach dem Anliegen und der E-Mail-Adresse und gib die Nachricht an das Team weiter.",
   triggerDescription: "Der Besucher möchte dem Team eine Nachricht hinterlassen.",
   requestDescription: "Das Anliegen des Besuchers",
   contactDescription: "Die E-Mail-Adresse für die Antwort",
@@ -121,7 +123,8 @@ describe("starter pack draft contract", () => {
     const routine = draft.body.items.find((item: { kind: string }) => item.kind === "routine");
     expect(routine).toMatchObject({
       validation: { ok: true, diagnostics: [] },
-      routine: { name: "termin-buchen", activation: { triggerDescription: germanFallbackText.triggerDescription }, terminals: [expect.objectContaining({ kind: "handoff" })] },
+      procedure: germanFallbackText.procedure,
+      routine: { name: germanFallbackText.name, activation: { triggerDescription: germanFallbackText.triggerDescription }, terminals: [expect.objectContaining({ kind: "handoff" })] },
     });
   });
 

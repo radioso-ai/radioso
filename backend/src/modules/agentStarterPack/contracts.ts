@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { routineOrigins, type RoutineOrigin } from "../../shared/domain/routineOrigin.js";
 import { authoredDirectiveInputSchema, authoredDirectiveSurfaceValues } from "../agents/public.js";
 import {
   routineDefinitionDraftInputSchema,
@@ -52,7 +53,8 @@ const starterPackDirectiveDraftSchema = z.object({
  */
 const starterPackRoutineDraftSchema = z.object({
   name: routineDefinitionDraftInputSchema.shape.name,
-  procedure: nonEmpty().max(STARTER_PACK_LIMITS.procedure),
+  // Absent when the caller supplied the operator's own procedure, which replaces it.
+  procedure: nonEmpty().max(STARTER_PACK_LIMITS.procedure).optional(),
 });
 
 /** The model's answer before its directives are read one by one. */
@@ -103,8 +105,8 @@ export const parseStarterPackDraftModelOutput = (
 };
 
 /** How the pack's routine came to be: drafted as written, redrafted once after validation, or the fixed message-taking routine. */
-export const starterPackRoutineOrigins = ["drafted", "repaired", "fallback"] as const;
-export type StarterPackRoutineOrigin = (typeof starterPackRoutineOrigins)[number];
+export const starterPackRoutineOrigins = routineOrigins;
+export type StarterPackRoutineOrigin = RoutineOrigin;
 
 /** What a caller that already knows the business hands the drafter, so the pack fits it. The operator's own facts only. */
 export const starterPackFactsSchema = z.object({

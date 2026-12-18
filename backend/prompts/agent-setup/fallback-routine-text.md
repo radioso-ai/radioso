@@ -12,6 +12,8 @@ Context:
 
 Return one JSON object with exactly these string fields and no others:
 
+- `name`: a short name for the routine, two to four words, such as taking a message for the team.
+- `procedure`: one or two sentences describing, as plain prose, what the routine does: asks what the visitor needs, asks for an email address, and passes the message to the team.
 - `triggerDescription`: one sentence describing when this routine starts: the visitor needs something the assistant cannot settle itself and wants to leave a message for the team.
 - `requestDescription`: a few words naming what the first value holds, the visitor's request for the team.
 - `contactDescription`: a few words naming what the second value holds, the visitor's email address.
@@ -21,4 +23,4 @@ Return one JSON object with exactly these string fields and no others:
 - `noticeSubject`: a short subject line for the notice the team receives, saying a visitor left a message.
 - `noticeIntro`: one or two sentences to the team introducing the visitor's message, which is appended below.
 
-Do not write placeholders, braces, JSON inside values, or markup. Return ONLY valid JSON, with no markdown fences and no commentary.
+Do not write placeholders, curly braces or double braces, JSON inside values, or markup. Return ONLY valid JSON, with no markdown fences and no commentary.

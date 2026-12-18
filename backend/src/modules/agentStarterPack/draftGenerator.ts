@@ -134,7 +134,12 @@ export const buildStarterPackDraftPrompt = (input: {
       routines: [...(input.existingRoutineNames ?? [])],
     }),
     purpose: stripPromptBlockTags(input.purpose),
-    brief_context: serializePromptData({ procedure: input.procedure ?? null, facts: input.facts ?? null }),
+    // The purpose is already in its own block; a procedure that is the purpose is not sent twice.
+    brief_context: serializePromptData({
+      procedureGiven: input.procedure !== undefined,
+      procedure: input.procedure !== undefined && input.procedure !== input.purpose ? input.procedure : null,
+      facts: input.facts ?? null,
+    }),
   });
 
 export const invalidStarterPackDraftError = (): AppError =>
@@ -184,7 +189,8 @@ export class StarterPackDraftGenerator {
         outputLanguage,
         signal: input.signal,
       });
-      if (parsed) {
+      // Without the operator's own procedure, the pack must carry the routine's procedure itself.
+      if (parsed && (input.procedure !== undefined || parsed.draft.routine.procedure)) {
         return { ...parsed.draft, outputLanguage };
       }
       this.options.logger.warn({

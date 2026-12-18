@@ -397,14 +397,16 @@ one of the routine's slots. `validation` is the routine validator's result, and
 applying a pack that includes it is refused.
 
 `routineOrigin` is `drafted` when the model's first draft of the routine
-validates. It is `repaired` when the first draft did not validate and a second
-draft, written with the first one's validation diagnostics in front of the
-model, does. When neither validates, it is `fallback`: the routine is a
-message-taking routine whose structure is fixed. It collects the visitor's
-request and email address, then hands off to your team with replies going to
-that address. Its text is written in the language of the suggestions. A
-`fallback` routine always validates, and you can edit it like any other draft
-item.
+validates. It is `repaired` when the first draft did not validate and the
+drafter's single retry, written with the validator's diagnostics in front of the
+model, produced a draft that does. When neither validates, or the procedure
+cannot be drafted at all, it is `fallback`: the routine is a message-taking
+routine whose structure is fixed. It collects the visitor's request and email
+address, then hands off to your team with replies going to that address. Its
+name, procedure text and wording are written in the language of the suggestions,
+and the routine passes the same validation as any other routine before it is
+returned; if its text cannot be used, the draft fails with `422`. You can edit a
+`fallback` routine like any other draft item.
 
 Apply the items you keep with `POST /api/v1/agents/{agentId}/starter-pack/apply`.
 Send only the selected items, and an `idempotencyKey` you choose: 8 to 128

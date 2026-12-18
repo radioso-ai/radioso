@@ -50,13 +50,13 @@ export type RoutineDraftAssistActionCatalogEntry = z.infer<typeof routineDraftAs
 type RoutineDraftAssistOptions = {
   outputLanguage?: string;
   name?: string;
-  /** Diagnostics from an earlier draft of the same procedure; the first prompt asks the model to revise against them. */
-  repair?: RoutineValidationDiagnostic[];
   signal?: AbortSignal;
 };
 type RoutineDraftAssistResponse = {
   draft: RoutineDefinitionDraftInput;
   validation: RoutineValidationResult;
+  /** `validation_retry` when the retry with the diagnostics produced the returned draft. */
+  source: "first" | "validation_retry";
 };
 
 type RoutineDraftAssistAgentContext = {
@@ -334,8 +334,8 @@ export class RoutineDraftAssistService {
    * `options.outputLanguage` is a language label a caller already detected (for example
    * "German"). Without one, the draft mirrors the procedure's own language. `options.name` is a
    * name the caller already chose: every attempt takes it before validation, so the returned
-   * validation describes the routine under that name. `options.repair` carries the diagnostics of
-   * an earlier draft, so the model revises against them. `options.signal` aborts the model calls.
+   * validation describes the routine under that name. `source` says whether the returned draft is
+   * the first valid-schema one or the validation retry's. `options.signal` aborts the model calls.
    */
   async draft(
     workspaceId: string,
@@ -348,14 +348,13 @@ export class RoutineDraftAssistService {
     const actionCatalog = await this.resolveActionCatalog(workspaceId, agentId);
     const requestId = randomUUID();
     const variableHints = extractVariableHints(parsedInput.prose, actionCatalog);
-    const basePrompt = this.buildPrompt(
+    const prompt = this.buildPrompt(
       agent,
       parsedInput,
       variableHints,
       actionCatalog,
       renderOutputLanguageInstruction(options.outputLanguage, "the procedure"),
     );
-    const prompt = options.repair?.length ? appendValidationDiagnosticsToPrompt(basePrompt, options.repair) : basePrompt;
 
     const primary = await this.callLlm({
       workspaceId,
@@ -465,7 +464,7 @@ export class RoutineDraftAssistService {
 
     const corrected = this.finalizeDraft(input.agentId, retryDraft, input.actionCatalog, input.options.name);
     return corrected.validation.diagnostics.length < original.validation.diagnostics.length
-      ? corrected
+      ? { ...corrected, source: "validation_retry" }
       : original;
   }
 
@@ -623,6 +622,7 @@ export class RoutineDraftAssistService {
         ok: diagnostics.length === 0,
         diagnostics,
       },
+      source: "first",
     };
   }
 

@@ -120,23 +120,6 @@ const createService = (
   return { service, repository, logger, telemetryService };
 };
 
-describe("RoutineDraftAssistService repair", () => {
-  const prose = "Frage nach der E-Mail-Adresse des Besuchers und sende die Anfrage.";
-
-  it("puts an earlier draft's diagnostics in the first prompt, and leaves the prompt alone without them", async () => {
-    const plain = new FakeTextClient([completion(validDraft())]);
-    await createService(plain).service.draft(workspaceId, agentId, { prose });
-    const repaired = new FakeTextClient([completion(validDraft())]);
-
-    await createService(repaired).service.draft(workspaceId, agentId, { prose }, {
-      repair: [{ code: "unreachable_step", location: "step:done", message: "terminal unreachable: done" }],
-    });
-
-    expect(plain.calls[0]?.prompt).not.toContain("validation diagnostics");
-    expect(repaired.calls[0]?.prompt).toContain("- terminal unreachable: done");
-  });
-});
-
 describe("RoutineDraftAssistService output language", () => {
   const prose = "Frage nach der E-Mail-Adresse des Besuchers und sende die Anfrage.";
 

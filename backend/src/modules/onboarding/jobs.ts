@@ -92,6 +92,9 @@ export const assembleJob = defineBackgroundJob({
   payload: briefPayload.extend({ procedureDigest: z.string().regex(/^[0-9a-f]{16}$/) }),
   onDuplicateKey: "ignore",
   maxAttempts: 3,
+  // The worst case is six sequential model calls (language, two for the pack, two for the routine, the
+  // fallback's words) beside the purpose call, which runs in parallel. 240 s is the longest deadline a
+  // worker drain holds.
   leaseSeconds: 300,
   timeoutSeconds: 240,
   retryBaseDelaySeconds: 20,

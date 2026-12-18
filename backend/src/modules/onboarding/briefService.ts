@@ -102,9 +102,6 @@ export class OnboardingService {
     if (answer.slot === "procedure" && "text" in answer) {
       await this.deps.jobs.enqueue(onboardingJobRequests.assemble({ workspaceId: brief.workspaceId, briefId: brief.id, procedureDigest: procedureDigest(answer.text) }));
     }
-    if (answer.slot === "procedure" && !skip) {
-      await this.deps.jobs.enqueue(onboardingJobRequests.assemble({ workspaceId: brief.workspaceId, briefId: brief.id, procedureDigest: procedureDigest(answer.text) }));
-    }
     this.emit("onboarding.answer_recorded", brief, { slot: answer.slot, answerKind: skip ? "skip" : "typed" });
     return this.view(await this.requireBrief(input));
   }

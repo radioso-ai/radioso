@@ -14,7 +14,7 @@ import type {
   StarterPackItemConflict,
   StarterPackRoutineOrigin,
 } from "./contracts.js";
-import { buildFallbackRoutine, type FallbackRoutineTextWriter } from "./fallbackRoutine.js";
+import { tryBuildFallbackRoutine, type FallbackRoutineTextWriter } from "./fallbackRoutine.js";
 import { invalidStarterPackDraftError, type StarterPackAgentContext, type StarterPackDraftGenerator } from "./draftGenerator.js";
 
 /**
@@ -43,8 +43,8 @@ export interface StarterPackDraftServiceOptions {
       workspaceId: string,
       agentId: string,
       input: { prose: string },
-      options: { outputLanguage?: string; name: string; repair?: RoutineValidationDiagnostic[]; signal?: AbortSignal },
-    ): Promise<{ draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult }>;
+      options: { outputLanguage?: string; name: string; signal?: AbortSignal },
+    ): Promise<{ draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult; source: "first" | "validation_retry" }>;
   };
   chatReadiness: { assertChatConfigured(workspaceId: string): Promise<void> };
   /** Writes the words of the message-taking routine the draft falls back to. */
@@ -68,7 +68,7 @@ interface StarterPackDraftRequestOptions {
   brief?: StarterPackBriefInput;
 }
 
-type RoutineAttempt = { draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult };
+type RoutineAttempt = { draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult; source: "first" | "validation_retry" };
 
 const llmUnavailable = (): AppError =>
   new AppError(
@@ -124,41 +124,41 @@ export class StarterPackDraftService {
     // when the caller has one. The language detected for the pack goes with it, so the routine's
     // user-facing text matches the directives'. The pack's routine name was chosen with the agent's
     // taken names in view, so the drafter uses it, and validates under it, instead of suggesting
-    // its own.
+    // its own. The drafter retries once on its own with the validator's diagnostics, and that retry
+    // is the repair: a draft that is still invalid after it, or none at all, ends in the fallback.
     const prose = brief?.procedure ?? pack.routine.procedure;
+    if (!prose) {
+      throw invalidStarterPackDraftError();
+    }
     const outputLanguage = pack.outputLanguage ?? undefined;
-    const attempt = async (repair?: RoutineValidationDiagnostic[]): Promise<RoutineAttempt | null> => {
-      try {
-        return await this.options.routineDrafter.draft(
-          workspaceId,
-          agentId,
-          { prose },
-          {
-            ...(outputLanguage ? { outputLanguage } : {}),
-            name: pack.routine.name,
-            ...(repair ? { repair } : {}),
-            ...(signal ? { signal } : {}),
-          },
-        );
-      } catch (error) {
-        // A procedure the drafter cannot turn into a routine is a failed attempt, not a failed request.
-        if (error instanceof AppError && error.code === INVALID_ROUTINE_DRAFT_CODE) {
-          return null;
-        }
+    let attempt: RoutineAttempt | null;
+    try {
+      attempt = await this.options.routineDrafter.draft(
+        workspaceId,
+        agentId,
+        { prose },
+        {
+          ...(outputLanguage ? { outputLanguage } : {}),
+          name: pack.routine.name,
+          ...(signal ? { signal } : {}),
+        },
+      );
+    } catch (error) {
+      // A procedure the drafter cannot turn into a routine is a failed draft, not a failed request.
+      if (!(error instanceof AppError && error.code === INVALID_ROUTINE_DRAFT_CODE)) {
         throw asModelFailure(error);
       }
-    };
-
-    let routineOrigin: StarterPackRoutineOrigin | null = "drafted";
-    let routineDraft = await attempt();
-    const repairAttempted = routineDraft === null || !routineDraft.validation.ok;
-    const diagnostics = routineDraft?.validation.diagnostics ?? [];
-    if (repairAttempted) {
-      const repaired = await attempt(diagnostics);
-      routineDraft = repaired?.validation.ok ? repaired : null;
-      routineOrigin = routineDraft ? "repaired" : "fallback";
+      attempt = null;
     }
-    if (routineDraft === null) {
+
+    let routineOrigin: StarterPackRoutineOrigin | null = attempt?.validation.ok
+      ? (attempt.source === "validation_retry" ? "repaired" : "drafted")
+      : "fallback";
+    const diagnostics = attempt && !attempt.validation.ok ? attempt.validation.diagnostics : [];
+    let routine: { draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult; procedure: string } | null = attempt?.validation.ok
+      ? { draft: attempt.draft, validation: attempt.validation, procedure: prose }
+      : null;
+    if (routine === null) {
       const text = await this.options.fallbackText
         .write({ workspaceId, agentId, outputLanguage: outputLanguage ?? null, context: prose, signal })
         .catch((error: unknown) => {
@@ -168,19 +168,20 @@ export class StarterPackDraftService {
           }
           throw asModelFailure(error);
         });
-      if (text) {
-        const fallback = buildFallbackRoutine({ name: pack.routine.name, text });
-        routineDraft = { draft: fallback, validation: { ok: true, diagnostics: [] } };
+      // The words are checked, and the built routine runs through the real validator, before it is offered.
+      const fallback = text ? tryBuildFallbackRoutine(text) : null;
+      if (fallback) {
+        routine = fallback;
       } else if (brief?.routineOptional) {
         routineOrigin = null;
       } else {
         throw invalidStarterPackDraftError();
       }
     }
-    await this.recordOrigin({ workspaceId, agentId, routineOrigin, repairAttempted, diagnostics });
+    await this.recordOrigin({ workspaceId, agentId, routineOrigin, diagnostics });
 
-    const routineNameTaken = routineDraft
-      ? await this.options.routines.findCreateConflict(workspaceId, agentId, routineDraft.draft.name) !== null
+    const routineNameTaken = routine
+      ? await this.options.routines.findCreateConflict(workspaceId, agentId, routine.draft.name) !== null
       : false;
 
     const items: StarterPackDraftItem[] = [
@@ -190,12 +191,12 @@ export class StarterPackDraftService {
         directive,
         conflict: conflictFor(directive.name, directiveNames),
       })),
-      ...(routineDraft ? [{
+      ...(routine ? [{
         itemKey: "routine-1",
         kind: "routine" as const,
-        routine: routineDraft.draft,
-        procedure: prose,
-        validation: routineDraft.validation,
+        routine: routine.draft,
+        procedure: routine.procedure,
+        validation: routine.validation,
         conflict: routineNameTaken ? "name_exists" as const : null,
       }] : []),
     ];
@@ -207,7 +208,6 @@ export class StarterPackDraftService {
     workspaceId: string;
     agentId: string;
     routineOrigin: StarterPackRoutineOrigin | null;
-    repairAttempted: boolean;
     diagnostics: readonly RoutineValidationDiagnostic[];
   }): Promise<void> {
     const diagnosticCodes = [...new Set(input.diagnostics.map((diagnostic) => diagnostic.code))];
@@ -215,7 +215,6 @@ export class StarterPackDraftService {
       workspaceId: input.workspaceId,
       agentId: input.agentId,
       routineOrigin: input.routineOrigin ?? "none",
-      repairAttempted: input.repairAttempted,
       diagnosticCodes,
     }, "starter_pack_routine_origin");
     await this.options.telemetryService?.emit({
@@ -223,7 +222,7 @@ export class StarterPackDraftService {
       severity: input.routineOrigin === "drafted" ? "info" : "warn",
       correlation: { workspaceId: input.workspaceId },
       metrics: { diagnosticCount: input.diagnostics.length },
-      tags: { routine_origin: input.routineOrigin ?? "none", repair_attempted: String(input.repairAttempted) },
+      tags: { routine_origin: input.routineOrigin ?? "none" },
       metadata: { agentId: input.agentId },
     }).catch(() => undefined);
   }

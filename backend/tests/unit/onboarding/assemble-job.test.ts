@@ -59,8 +59,9 @@ describe("onboarding.assemble", () => {
     expect(w.metrics.incrementCounter).toHaveBeenCalledWith("onboarding_routine_origin_total", expect.objectContaining({ labels: { origin: "repaired" } }));
   });
 
-  it("asks for the purpose in the operator's language, from facts, and clips it to 600 characters", async () => {
-    const w = await world({ purpose: "x".repeat(900) });
+  it("asks for the purpose in the operator's language, from facts, and cuts it at a sentence of at most 600 characters", async () => {
+    const sentence = "Der Assistent beantwortet Fragen zum Haus. ";
+    const w = await world({ purpose: sentence.repeat(30) });
 
     await w.handler.run(w.payload, context());
 
@@ -69,7 +70,25 @@ describe("onboarding.assemble", () => {
     expect(call.prompt).toContain("\"de\"");
     expect(call.prompt).toContain(PROCEDURE);
     expect(call.prompt).not.toContain("{{");
-    expect((w.briefs.slotValue(w.brief.id, "purpose") as { text: string }).text).toHaveLength(600);
+    const purpose = (w.briefs.slotValue(w.brief.id, "purpose") as { text: string }).text;
+    expect(purpose.length).toBeLessThanOrEqual(600);
+    expect(purpose.endsWith("Haus.")).toBe(true);
+  });
+
+  it.each([
+    ["Greek", "Ο βοηθός απαντά σε ερωτήσεις για το σπίτι. ".repeat(20), "el"],
+    ["emoji", "Der Assistent hilft gern 😀 mit Fragen. ".repeat(30), "de"],
+    ["one very long sentence with emoji", "Hilfe 😀 ".repeat(200), "de"],
+  ])("never cuts a %s purpose through a character or surrogate pair", async (_name, purposeText, language) => {
+    const w = await world({ purpose: purposeText });
+    await w.briefs.setAgentLanguage({ briefId: w.brief.id, tag: language });
+
+    await w.handler.run(w.payload, context());
+
+    const purpose = (w.briefs.slotValue(w.brief.id, "purpose") as { text: string }).text;
+    expect(purpose.length).toBeLessThanOrEqual(600);
+    expect(purpose).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u);
+    expect(JSON.parse(JSON.stringify(purpose))).toBe(purpose);
   });
 
   it("marks the routine skipped, and keeps the never list, when no routine could be written", async () => {
@@ -119,12 +138,35 @@ describe("onboarding.assemble", () => {
     expect(w.briefs.slotValue(w.brief.id, "routine")).toBeUndefined();
   });
 
-  it("lets a failed purpose call retry the job before any draft is paid for", async () => {
+  it("keeps the routine and the rules when the purpose call fails, and retries the job for the purpose", async () => {
     const w = await world();
     w.models.complete.mockRejectedValueOnce(new Error("provider down"));
 
     await expect(w.handler.run(w.payload, context())).rejects.toThrow("provider down");
-    expect(w.drafter.draft).not.toHaveBeenCalled();
+
+    expect(w.briefs.slotValue(w.brief.id, "routine")).toMatchObject({ origin: "repaired" });
+    expect(w.briefs.slotValue(w.brief.id, "never_list")).toMatchObject({ items: [expect.anything()] });
+    expect(w.briefs.slotValue(w.brief.id, "purpose")).toBeUndefined();
+  });
+
+  it("on dead letter, marks what is still missing as skipped and leaves what exists", async () => {
+    const w = await world();
+    await w.briefs.writeSlot({ briefId: w.brief.id, key: "purpose", value: { text: "Already here." }, origin: "generated", status: "proposed", sourceRef: null });
+
+    await w.handler.onDeadLetter?.(w.payload, { attempt: 3 } as never);
+
+    const slots = await w.briefs.listSlots(w.brief.id);
+    expect(slots.find((slot) => slot.key === "routine")).toMatchObject({ status: "skipped" });
+    expect(slots.find((slot) => slot.key === "never_list")).toMatchObject({ status: "skipped" });
+    expect(slots.find((slot) => slot.key === "purpose")).toMatchObject({ status: "proposed", value: { text: "Already here." } });
+  });
+
+  it("on dead letter, does not touch the brief when the procedure has since changed", async () => {
+    const w = await world();
+
+    await w.handler.onDeadLetter?.({ ...w.payload, procedureDigest: procedureDigest("an older procedure") }, { attempt: 3 } as never);
+
+    expect(w.briefs.slotValue(w.brief.id, "routine")).toBeUndefined();
   });
 
   it("is enqueued once per procedure", () => {

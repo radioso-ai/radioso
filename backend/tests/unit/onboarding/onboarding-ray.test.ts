@@ -594,12 +594,12 @@ describe("what the context says is open", () => {
   it("lists the sources card as a card to show only while the brief holds no material", async () => {
     const w = world();
     const brief = await w.start();
-    const before = await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id });
+    const before = (await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))!;
     expect(before).toMatchObject({ openCard: { card: "sources" }, moreMaterial: false });
     expect(before.allowedCards).toContainEqual({ card: "sources" });
 
     await w.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "text", text: "Check-in is at 15:00." } });
-    const after = await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id });
+    const after = (await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))!;
     expect(after.allowedCards).not.toContainEqual({ card: "sources" });
     expect(after.moreMaterial).toBe(true);
   });
@@ -610,7 +610,7 @@ describe("what the context says is open", () => {
     await w.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "text", text: "Check-in is at 15:00." } });
     await w.slot(brief.id, "first_question", { text: "When is check-in?", language: null }, "operator", "settled");
     await w.slot(brief.id, "procedure", { text: "Collect the dates and hand them to the desk.", language: null }, "operator", "settled");
-    const context = await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id });
+    const context = (await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))!;
     expect(context.openCard).toBeNull();
     expect(context.allowedCards).toEqual([]);
     expect(context.moreMaterial).toBe(true);

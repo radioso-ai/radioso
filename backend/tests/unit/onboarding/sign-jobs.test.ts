@@ -87,6 +87,17 @@ describe("onboarding.identity_options", () => {
     expect((await w.briefs.listSlots(w.brief.id)).find((slot) => slot.key === "voice_options")).toMatchObject({ origin: "generated", status: "proposed" });
   });
 
+  it("names the operator's language where it asks for each name's reason, so the language a name comes from never sets it", async () => {
+    const w = await world();
+    await seed(w);
+    const { handler, models } = handlerFor(w);
+
+    await handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: questionDigest(QUESTION) }, context());
+
+    const prompt = vi.mocked(models.complete).mock.calls[0]?.[0].prompt ?? "";
+    expect(prompt.split("\n").find((line) => line.includes("`reason`"))).toContain("\"de\"");
+  });
+
   it("keeps a voice's style within its share of the instruction", async () => {
     const w = await world();
     await seed(w);

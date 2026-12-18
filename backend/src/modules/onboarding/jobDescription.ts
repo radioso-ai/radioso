@@ -12,7 +12,7 @@ import type {
 import { jobDescriptionStaleReason, jobDescriptionToken, planSigning, readJobDescription, type JobDescriptionReading } from "./domain/jobDescription.js";
 import { onboardingJobRequests } from "./jobs.js";
 
-export interface JobDescriptionServiceDependencies {
+interface JobDescriptionServiceDependencies {
   readonly briefs: Pick<BriefStore, "find" | "listSlots">;
   readonly agents: JobDescriptionAgentFacts;
   readonly unitOfWork: JobDescriptionUnitOfWork;

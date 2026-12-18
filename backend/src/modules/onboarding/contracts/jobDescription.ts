@@ -7,12 +7,10 @@ import type { SlotKey, SlotOrigin, SlotSourceRef, SlotStatus, SlotValue } from "
  * Composition reads the agent's state and runs the signing as one transaction.
  */
 
-export const jobDescriptionItemKinds = ["name", "ai_disclosure", "instruction", "greeting", "language", "rule", "routine", "notes", "hand_off"] as const;
-export type JobDescriptionItemKind = (typeof jobDescriptionItemKinds)[number];
+export type JobDescriptionItemKind = "name" | "ai_disclosure" | "instruction" | "greeting" | "language" | "rule" | "routine" | "notes" | "hand_off";
 
 /** `draft` ships with Go live, `live` applies at signing, `fixed` is a product default signing writes nothing for. */
-export const jobDescriptionLifecycles = ["draft", "live", "fixed"] as const;
-export type JobDescriptionLifecycle = (typeof jobDescriptionLifecycles)[number];
+export type JobDescriptionLifecycle = "draft" | "live" | "fixed";
 
 export interface JobDescriptionItem {
   readonly itemKey: string;

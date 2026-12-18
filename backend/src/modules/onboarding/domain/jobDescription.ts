@@ -18,7 +18,7 @@ import { readSlotValue, type SlotKey, type SlotOrigin, type SlotValue } from "..
  * makes, the version token, and the unticked items signing leaves declined. Pure.
  */
 
-export interface JobDescriptionFacts {
+interface JobDescriptionFacts {
   readonly brief: Pick<BriefRecord, "id" | "version" | "agentLanguage" | "signedAt">;
   readonly slots: readonly BriefSlotRecord[];
   readonly agent: Pick<JobDescriptionAgentState, "name" | "assistantDefaultLocale" | "published">;
@@ -149,7 +149,7 @@ export const readJobDescription = (facts: JobDescriptionFacts): JobDescriptionRe
   return { state: "ready", payload, content: { ...content, payload } };
 };
 
-export type SigningPlan =
+type SigningPlan =
   | { readonly outcome: "planned"; readonly writes: JobDescriptionWrites; readonly notes: boolean; readonly excluded: ReadonlySet<string> }
   | { readonly outcome: "refused"; readonly reason: JobDescriptionRefusal };
 

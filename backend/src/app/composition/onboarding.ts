@@ -25,7 +25,7 @@ import {
   type SiteUrlDiscovery,
   type WebsiteSources,
 } from "../../modules/onboarding/public.js";
-import { createKeyedTestTurns } from "../../modules/test-execution/public.js";
+import { createKeyedTestTurns, type KeyedTestTurns } from "../../modules/test-execution/public.js";
 import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
 import type { SiteUrlDiscoveryPort, WebsiteCrawlJobService } from "../../modules/websiteCrawler/public.js";
 import type { BackgroundJobHandlerRegistration, BackgroundJobQueue } from "../../shared/background-jobs/index.js";
@@ -91,7 +91,7 @@ const documentIntake = (documents: OnboardingDocumentIngestion, accountOf: Accou
 
 /** The draft's answer through Test Chat, one keyed turn per question, skill effects suppressed. */
 const draftAnswerProbe = (executions: OnboardingCompositionInput["executions"], accountOf: AccountOf): DraftAnswerProbe => {
-  const turns = createKeyedTestTurns(executions);
+  const turns: KeyedTestTurns = createKeyedTestTurns(executions);
   return {
     ask: async ({ workspaceId, agentId, question, idempotencyKey, signal }): Promise<DraftAnswer> => {
       // The brief's first answer is part of onboarding, so it is charged as onboarding, not as a test run.

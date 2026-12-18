@@ -49,7 +49,7 @@ const citedSourceSchema = z.object({
 export const PURPOSE_MAX_LENGTH = 600;
 
 /** The budget the voice has in the agent's instruction: its line and its style, joined by a line break. */
-export const VOICE_MAX_LENGTH = 800;
+const VOICE_MAX_LENGTH = 800;
 export const VOICE_LINE_MAX_LENGTH = 200;
 export const VOICE_STYLE_MAX_LENGTH = VOICE_MAX_LENGTH - VOICE_LINE_MAX_LENGTH - 1;
 /** The budget the operator's own adjustment to the voice has, kept as they wrote it. */

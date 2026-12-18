@@ -202,10 +202,13 @@ brief as the job description Ray proposes and the operator signs. `draft` answer
   stale apply names what moved: `brief_changed` for any slot or source write,
   `agent_draft_changed` for the draft generation or the directive and routine names,
   `agent_changed` for the agent's `updated_at` or name.
-- A brief keeps the proposal that signed it (`signedProposalId`), so an apply of
-  that same proposal retried after its signing committed returns `applied` with
-  `{briefId, agentId, alreadySigned: true}` and writes nothing; any other proposal
-  is stale.
+- A brief keeps the proposal that signed it (`signedProposalId`). Applying a
+  proposal that is no longer pending, the signing one included, is refused by the
+  copilot's apply claim with 409 `conflict` before signing runs. Only an apply
+  whose earlier claim was interrupted after its signing committed, and reclaimed
+  once its lease lapsed, reaches signing again: that same proposal returns
+  `applied` with `{briefId, agentId, alreadySigned: true}` and writes nothing, and
+  any other proposal is stale.
 
 Signing (`app/composition/onboardingBundleApply.ts`) runs the rules' coherence calls
 first, with no lock held. It then takes the agent's draft lock and its row lock

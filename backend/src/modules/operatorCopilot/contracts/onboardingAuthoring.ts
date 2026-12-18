@@ -1,5 +1,6 @@
-import type { questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
+import type { JobDescriptionPayload, JobDescriptionWait, OnboardingBundle, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
 import type { CopilotContextContributor } from "../context/contributor.js";
+import type { CopilotOnboardingBundleProposalAdapter } from "../contracts.js";
 import type { CopilotCardRegistry } from "../messageCards.js";
 import type { CopilotThreadStore } from "../threadStore.js";
 
@@ -64,6 +65,14 @@ interface CopilotOnboardingCardChoice {
   readonly slot?: string;
 }
 
+/** The job description of the thread's brief, ready to propose, or what it still waits for. */
+export type CopilotJobDescriptionDraft =
+  | { readonly state: "ready"; readonly briefId: string; readonly payload: JobDescriptionPayload; readonly versionToken: string }
+  | { readonly state: "not_ready"; readonly waitingFor: readonly JobDescriptionWait[] };
+
+/** What the job description proposal reads and applies through: its token as the brief stands, and the signing. */
+export type CopilotOnboardingBundlePort = Pick<OnboardingBundle, "versionToken" | "apply">;
+
 /**
  * What Ray's onboarding tools ask of the brief. Each call names the thread, and the brief's owner
  * finds the brief bound to it and applies its own rules: which sources it takes, which slots are
@@ -77,18 +86,22 @@ export interface CopilotOnboardingPort {
   ): Promise<{ readonly slot: string; readonly status: string; readonly origin: string; readonly nextCards: readonly CopilotOnboardingCardChoice[] }>;
   /** The type and reference of the card row to create, once the plan allows the card; a refusal otherwise. */
   cardFor(thread: CopilotOnboardingThread, card: CopilotOnboardingCardRequest): Promise<{ readonly cardType: string; readonly cardRef: Readonly<Record<string, unknown>> }>;
+  /** The job description to propose; a refusal once the brief is signed. */
+  jobDescription(thread: CopilotOnboardingThread): Promise<CopilotJobDescriptionDraft>;
 }
 
 /**
  * Everything the onboarding mode brings to Ray, as one object composition builds once: the card
- * types its tools and posts show, which turns run in it, the brief block those turns read, and the
- * ports its own tools call. The catalog builds the tools from `tools`, so they are governed and
+ * types its tools and posts show, which turns run in it, the brief block those turns read, the
+ * proposal it drafts, and the ports its own tools call. The catalog builds the tools from `tools`, so they are governed and
  * reviewed with every other tool; the turn loop and the proactive job read the rest.
  */
 export interface CopilotModeContribution {
   readonly cards: CopilotCardRegistry;
   readonly modes: CopilotTurnModePort;
   readonly context: CopilotContextContributor;
+  /** The job description proposal, read and applied through the same service path as every other proposal. */
+  readonly proposals: readonly [CopilotOnboardingBundleProposalAdapter];
   readonly tools: {
     readonly onboarding: CopilotOnboardingPort;
     /** Where a shown card's row lives until the turn's message carries it, and where an open one is found again. */

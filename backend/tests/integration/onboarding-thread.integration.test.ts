@@ -13,7 +13,7 @@ import { OperatorCopilotService } from "../../src/modules/operatorCopilot/public
 import { copilotProactiveMessageJob, createCopilotProactiveMessageHandler } from "../../src/modules/operatorCopilot/proactiveMessages.js";
 import { firstPartyCopilotProposalTargetTypes, noContributedCopilotProposals } from "../../src/modules/operatorCopilot/proposalContribution.js";
 import { Database } from "../../src/shared/infra/database.js";
-import { RecordingJobQueue } from "../support/inMemoryOnboarding.js";
+import { draftingJobDescription, RecordingJobQueue } from "../support/inMemoryOnboarding.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
 const { describeIntegration, integrationDatabaseUrl } = await resolveIntegrationDatabase();
@@ -65,8 +65,9 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
     const websites = { crawlingEnabled: false, register: async () => { throw new Error("no site in this test"); } };
     const threadMessages = createOnboardingThreadMessages(conversations);
     const service = new OnboardingService({ briefs, progress: material, websites, documents: { createText: async () => ({ documentId }) }, jobs, outcomes, messages: threadMessages.messages });
-    const interview = new OnboardingInterview({ briefs, progress: material, outcomes, service, answers: { readAnswer: async () => ANSWER }, websites });
-    const copilot = buildOnboardingCopilot({ interview, threads, queue: jobs, messages: threadMessages });
+    const jobDescription = draftingJobDescription(briefs);
+    const interview = new OnboardingInterview({ briefs, progress: material, outcomes, service, answers: { readAnswer: async () => ANSWER }, websites, jobDescription });
+    const copilot = buildOnboardingCopilot({ interview, jobDescription, threads, queue: jobs, messages: threadMessages });
     const probe = { ask: async () => ({ outcome: "answered" as const, testSessionId: randomUUID(), turnId: randomUUID(), attemptId: randomUUID(), citations: [] }) };
     const firstAnswer = createFirstAnswerJobHandler({ briefs, progress: material, probe, excerpts: material, jobs, messages: threadMessages.messages });
     const proactive = createCopilotProactiveMessageHandler({

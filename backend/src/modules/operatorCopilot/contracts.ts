@@ -183,7 +183,7 @@ export const withCopilotActor = (
  * `proposalContribution.ts`). The published OpenAPI enum stays this array: the contract this
  * repository publishes describes this repository's surfaces.
  */
-export const copilotProposalTargetTypes = ["directive", "agent", "agent_setting", "routine", "agent_skill", "context_variable", "document", "document_operation", "ingestion_settings", "website_crawl", "workspace_setting", "agent_publication", "agent_greeting", "privacy_setting", "time_zone_setting"] as const;
+export const copilotProposalTargetTypes = ["directive", "agent", "agent_setting", "routine", "agent_skill", "context_variable", "document", "document_operation", "ingestion_settings", "website_crawl", "workspace_setting", "agent_publication", "agent_greeting", "privacy_setting", "time_zone_setting", "onboarding_bundle"] as const;
 export type CopilotProposalTargetType = (typeof copilotProposalTargetTypes)[number];
 /**
  * A stored or streamed proposal's target type: a first-party {@link CopilotProposalTargetType}, or
@@ -216,6 +216,8 @@ export const copilotProposalPermissions = {
   // A shorter retention window erases conversations, so applying one takes what deleting one takes.
   privacy_setting: { read: ["workspace.settings.read"], manage: ["workspace.settings.manage", "workspace.history.delete"] },
   time_zone_setting: { read: ["workspace.settings.read"], manage: ["workspace.settings.manage"] },
+  // Signing writes the agent's drafts and turns the operator's notes into a document, so it takes what both take.
+  onboarding_bundle: { read: ["workspace.agents.read"], manage: ["workspace.agents.manage", "workspace.documents.manage"] },
 } as const satisfies Record<CopilotProposalTargetType, {
   readonly read: readonly [AccountPermission, ...AccountPermission[]];
   readonly manage: readonly [AccountPermission, ...AccountPermission[]];
@@ -602,6 +604,15 @@ export interface CopilotDocumentOperationProposalAdapter extends CopilotProposal
 }
 
 /**
+ * The job description of an onboarding brief, signed as one approval. The brief drafts it and
+ * signs it; the adapter reads its token through the brief and takes the items the operator
+ * unticked, each one an item the payload marks excludable.
+ */
+export interface CopilotOnboardingBundleProposalAdapter extends CopilotProposalAdapter {
+  readonly targetType: "onboarding_bundle";
+}
+
+/**
  * Every adapter a tool factory may be handed, discriminated by `targetType`. One declaration so a
  * new target type reaches every proposal tool at once instead of being added to each one by hand.
  */
@@ -620,7 +631,8 @@ export type CopilotAnyProposalAdapter =
   | CopilotAgentPublicationProposalAdapter
   | CopilotAgentGreetingProposalAdapter
   | CopilotPrivacySettingProposalAdapter
-  | CopilotTimeZoneSettingProposalAdapter;
+  | CopilotTimeZoneSettingProposalAdapter
+  | CopilotOnboardingBundleProposalAdapter;
 
 export type CopilotProposalAdapterRegistry = ReadonlyArray<CopilotAnyProposalAdapter>;
 

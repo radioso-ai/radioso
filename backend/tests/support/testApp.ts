@@ -2962,7 +2962,7 @@ export const createTestDependencies = (overrides: {
   };
   const copilotToolCatalog = createCopilotToolCatalog({
     // No turn here runs in the onboarding mode, so no model is handed the onboarding tools.
-    mode: { tools: { onboarding: { addSource: unreachableOnboarding, recordAnswer: unreachableOnboarding, cardFor: unreachableOnboarding }, onboardingCards: copilotRepository } },
+    mode: { tools: { onboarding: { addSource: unreachableOnboarding, recordAnswer: unreachableOnboarding, cardFor: unreachableOnboarding, jobDescription: unreachableOnboarding }, onboardingCards: copilotRepository } },
     emailChannel: null,
     deliveryFailures: deliveryFailureRecords,
     heldReplies,

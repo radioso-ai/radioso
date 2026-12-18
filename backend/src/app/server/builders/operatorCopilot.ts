@@ -1,7 +1,7 @@
 import { CopilotThreadRepository } from "../../../db/repositories/copilotThreadRepository.js";
 import { OperatorMcpAuthorizationRepository } from "../../../db/repositories/operatorMcpAuthorizationRepository.js";
 import type { AccountAccessService } from "../../../modules/account/public.js";
-import { OperatorCopilotService, createCopilotCardRegistry, createCopilotProactiveMessageHandler } from "../../../modules/operatorCopilot/public.js";
+import { OperatorCopilotService, createCopilotCardRegistry, createCopilotProactiveMessageHandler, type CopilotModeContribution } from "../../../modules/operatorCopilot/public.js";
 import type { BackgroundJobHandlerRegistration } from "../../../shared/background-jobs/index.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
@@ -11,11 +11,12 @@ type OperatorCopilotServiceDeps = ConstructorParameters<typeof OperatorCopilotSe
 
 /**
  * Ray's service over Postgres, and the job that posts Ray's lines outside a turn: the turn loop's
- * thread store, the prompt section each mode adds, the OAuth owner that attributes reviewed
+ * thread store, the prompt section and the proposals each mode adds, the OAuth owner that attributes reviewed
  * approvals, and the workspace authorization every protected hook re-reads.
  */
 export const buildOperatorCopilot = (
-  input: Omit<OperatorCopilotServiceDeps, "threads" | "modePrompts" | "reviewedGrantClient" | "reviewedApprovalMetrics" | "currentAuthorization"> & {
+  input: Omit<OperatorCopilotServiceDeps, "threads" | "modePrompts" | "reviewedGrantClient" | "reviewedApprovalMetrics" | "currentAuthorization" | "mode"> & {
+    readonly mode?: CopilotModeContribution;
     readonly db: Db;
     readonly accountAccessService: Pick<AccountAccessService, "hasAllWorkspacePermissions">;
     readonly metricsRegistry: MetricsRegistry | null;
@@ -27,6 +28,8 @@ export const buildOperatorCopilot = (
   const cards = deps.mode?.cards ?? createCopilotCardRegistry([]);
   const service = new OperatorCopilotService({
     ...deps,
+    // The mode's proposal is read and applied by the same service path as every other one.
+    proposalAdapters: [...(deps.proposalAdapters ?? []), ...(deps.mode?.proposals ?? [])],
     threads,
     modePrompts: { onboarding: loadPromptTemplate("copilot/onboarding.md") },
     reviewedGrantClient: new OperatorMcpAuthorizationRepository(db),

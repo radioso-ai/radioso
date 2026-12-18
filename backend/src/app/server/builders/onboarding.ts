@@ -71,9 +71,11 @@ export const buildOnboardingServices = (input: {
     telemetry: infrastructure.telemetryService,
     logger: input.logger,
     messages: threadMessages.messages,
+    jobDescription,
   });
   const copilot = buildOnboardingCopilot({
     interview: onboarding.interview,
+    jobDescription,
     threads: new CopilotThreadRepository(infrastructure.database.kysely),
     queue: input.queue,
     messages: threadMessages,

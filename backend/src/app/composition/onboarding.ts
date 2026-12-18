@@ -19,6 +19,7 @@ import {
   type DraftAnswerProbe,
   type KeyPageReader,
   type LanguageDetector,
+  type OnboardingBundle,
   type OnboardingMessages,
   type OnboardingModelCalls,
   type OnboardingObservability,
@@ -194,6 +195,8 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly starterPackDraftService: Pick<StarterPackDraftService, "draft">;
   /** The brief's Ray thread; without it a brief opens none and its jobs post nothing. */
   readonly messages?: OnboardingMessages | null;
+  /** The job description Ray's thread proposes. */
+  readonly jobDescription: Pick<OnboardingBundle, "draft">;
 }
 
 /**
@@ -232,6 +235,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
     service,
     answers,
     websites,
+    jobDescription: input.jobDescription,
     telemetry: input.telemetry ?? null,
   });
   return {

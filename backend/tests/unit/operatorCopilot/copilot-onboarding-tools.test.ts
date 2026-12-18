@@ -17,7 +17,7 @@ import { AgenticCapabilityRunner, DefaultAgentRuntime, type ModelToolCallingGate
 import { AppError } from "../../../src/shared/domain/errors.js";
 import { scriptedToolCallingGateway } from "../../support/copilotEvalRunner.js";
 import { InMemoryCopilotRepository } from "../../support/inMemoryCopilotRepository.js";
-import { FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "../../support/inMemoryOnboarding.js";
+import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "../../support/inMemoryOnboarding.js";
 
 const WORKSPACE = "6f1c2a8e-0b7d-4c55-9a3e-1d2f3a4b5c6d";
 const ACCOUNT = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d";
@@ -50,10 +50,11 @@ const recordingPort = () => ({
   addSource: vi.fn<CopilotOnboardingPort["addSource"]>(async () => ({ sourceId: SESSION, kind: "website", state: "reading" })),
   recordAnswer: vi.fn<CopilotOnboardingPort["recordAnswer"]>(async (_thread, answer) => ({ slot: answer.slot, status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }] })),
   cardFor: vi.fn<CopilotOnboardingPort["cardFor"]>(async () => ({ cardType: "question", cardRef: { briefId: SESSION, slot: "first_question" } })),
+  jobDescription: vi.fn<CopilotOnboardingPort["jobDescription"]>(async () => ({ state: "not_ready", waitingFor: ["procedure"] })),
 });
 
 const toolsOver = (port: CopilotOnboardingPort, repository = new InMemoryCopilotRepository()) => {
-  const tools = new Map(createOnboardingCopilotTools({ onboarding: port, onboardingCards: repository }).map((tool) => [tool.name, tool]));
+  const tools = new Map(createOnboardingCopilotTools({ onboarding: port, onboardingCards: repository, proposalRepository: repository, auditService: { record: async () => {} } }).map((tool) => [tool.name, tool]));
   const invoke = async (name: string, input: unknown, context = invocation()) => {
     const descriptor = tools.get(name) as CopilotToolDescriptor;
     return descriptor.createTool(context).invoke(descriptor.inputSchema.parse(input), { signal: new AbortController().signal } as never);
@@ -211,8 +212,9 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
   const threadMessages = createOnboardingThreadMessages(repository);
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: SESSION }) }, jobs, outcomes, messages: threadMessages.messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn.") };
-  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites });
-  const copilot = buildOnboardingCopilot({ interview, threads: repository, queue: jobs, messages: threadMessages });
+  const jobDescription = draftingJobDescription(briefs);
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription });
+  const copilot = buildOnboardingCopilot({ interview, jobDescription, threads: repository, queue: jobs, messages: threadMessages });
   const proactive = createCopilotProactiveMessageHandler({
     threads: repository,
     cards: copilot.cards,
@@ -245,7 +247,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
     auditService: { record: async (event) => { audits.push({ eventType: event.eventType, metadata: event.metadata }); } },
     workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "inn" },
     prompt: "You are Ray.",
-    tools: createOnboardingCopilotTools(copilot.tools),
+    tools: createOnboardingCopilotTools({ ...copilot.tools, proposalRepository: repository, auditService: { record: async () => {} } }),
     contextContributors: [],
     currentAuthorization: { hasAllPermissions: async () => true },
   });

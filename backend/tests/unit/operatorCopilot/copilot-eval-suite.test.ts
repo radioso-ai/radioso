@@ -856,7 +856,7 @@ describe("copilot eval deterministic run", () => {
 
     // The mode's tools these permissions reach; the docs and document reads need permissions this operator lacks.
     expect([...observed.exposedTools].sort()).toEqual([
-      "add_brief_source", "list_notification_deliveries", "operator_notice_destinations", "record_brief_answer", "show_onboarding_card", "test_chat_transcript",
+      "add_brief_source", "list_notification_deliveries", "operator_notice_destinations", "propose_job_description", "record_brief_answer", "show_onboarding_card", "test_chat_transcript",
     ]);
     expect(observed.systemPrompt).toContain("this conversation is an onboarding thread");
     expect(observed.toolCalls).toEqual([expect.objectContaining({ tool: "record_brief_answer", status: "completed" })]);

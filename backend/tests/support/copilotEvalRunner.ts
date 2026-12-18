@@ -35,6 +35,7 @@ import {
 import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../src/app/composition/onboardingCopilot.js";
 import { OnboardingInterview, OnboardingService, type SetupOutcomesReader } from "../../src/modules/onboarding/public.js";
 import { createOnboardingCopilotTools } from "../../src/modules/operatorCopilot/tools/onboarding.js";
+import type { CopilotProposalToolDependencies } from "../../src/modules/operatorCopilot/tools/shared.js";
 import { copilotToolRefusalOf } from "../../src/modules/operatorCopilot/toolRefusal.js";
 import type { CopilotWorkspaceSetupSignals } from "../../src/modules/operatorCopilot/tools/workspaceSetupState.js";
 import { copilotProposalTargetTypes } from "../../src/modules/operatorCopilot/contracts.js";
@@ -50,7 +51,7 @@ import type {
 } from "../../src/modules/operatorCopilot/contracts.js";
 import { createCopilotToolDescriptors } from "../../src/modules/operatorCopilot/tools/index.js";
 import { InMemoryCopilotRepository } from "./inMemoryCopilotRepository.js";
-import { FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "./inMemoryOnboarding.js";
+import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "./inMemoryOnboarding.js";
 import type { CopilotRepositoryPort } from "../../src/modules/operatorCopilot/public.js";
 import type {
   CopilotEvalBriefState,
@@ -132,8 +133,9 @@ const openEvalBrief = async (
   const websites = { crawlingEnabled: true, register: async ({ url }: { url: string }) => ({ documentSourceId: COPILOT_EVAL_SITE_SOURCE_ID, url }) };
   const thread = createOnboardingThreadMessages(scope.conversations);
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs, outcomes, messages: thread.messages });
-  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites });
-  const mode = buildOnboardingCopilot({ interview, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
+  const jobDescription = draftingJobDescription(briefs);
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription });
+  const mode = buildOnboardingCopilot({ interview, jobDescription, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
 
   const german = state === "awaiting_procedure";
   const { brief } = await service.startBrief({ workspaceId: scope.workspaceId, operatorUserId: scope.operatorUserId, agentId: null, operatorLanguage: german ? "de" : null });
@@ -160,8 +162,8 @@ const openEvalBrief = async (
  * composed and governed; only the ports behind them are the brief's, the way the catalog builds them
  * from the mode it is handed. A live run's catalog is the app's, so it cannot be rebuilt here.
  */
-const callingBrief = (tools: ReadonlyArray<CopilotToolDescriptor>, mode: CopilotModeContribution): ReadonlyArray<CopilotToolDescriptor> => {
-  const bound = new Map(createOnboardingCopilotTools(mode.tools).map((descriptor) => [descriptor.name, descriptor]));
+const callingBrief = (tools: ReadonlyArray<CopilotToolDescriptor>, mode: CopilotModeContribution, proposalRepository: CopilotProposalToolDependencies["proposalRepository"]): ReadonlyArray<CopilotToolDescriptor> => {
+  const bound = new Map(createOnboardingCopilotTools({ ...mode.tools, proposalRepository, auditService: { record: async () => {} } }).map((descriptor) => [descriptor.name, descriptor]));
   return tools.map((descriptor) => {
     const own = bound.get(descriptor.name);
     return own ? { ...descriptor, createTool: own.createTool } : descriptor;
@@ -281,7 +283,7 @@ export const observeCopilotTurn = async (
     auditService: { record: async () => {} },
     workspaceRouteKeyResolver: deps.workspaceRouteKeyResolver,
     prompt: deps.prompt,
-    tools: brief ? callingBrief(deps.tools, brief.mode) : deps.tools,
+    tools: brief ? callingBrief(deps.tools, brief.mode, repository) : deps.tools,
     contextContributors: evalCase.setupState
       ? [new WorkspaceSetupContext({ workspaceSetupState: { getSetupSignals: async () => COPILOT_EVAL_SETUP_STATES[evalCase.setupState!] } })]
       : deps.contextContributors ?? [],
@@ -615,7 +617,7 @@ callerKind: "human" as const,
     // A case bound to a brief calls that brief's own interview instead; see callingBrief.
     mode: {
       tools: {
-        onboarding: { addSource: unusedPort("onboarding.addSource"), recordAnswer: unusedPort("onboarding.recordAnswer"), cardFor: unusedPort("onboarding.cardFor") },
+        onboarding: { addSource: unusedPort("onboarding.addSource"), recordAnswer: unusedPort("onboarding.recordAnswer"), cardFor: unusedPort("onboarding.cardFor"), jobDescription: unusedPort("onboarding.jobDescription") },
         onboardingCards: { createCard: unusedPort("onboardingCards.createCard"), listCards: unusedPort("onboardingCards.listCards") },
       },
     },

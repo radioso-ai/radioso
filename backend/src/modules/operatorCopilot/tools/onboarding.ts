@@ -1,12 +1,15 @@
 import { z } from "zod";
 
-import { PASTED_TEXT_MAX_CHARS, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
+import { jobDescriptionWaits, PASTED_TEXT_MAX_CHARS, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
 import { AppError, isStructuredAppError } from "../../../shared/domain/errors.js";
+import { requireCurrentCopilotPermissions } from "../authorization.js";
 import type { CopilotMode, CopilotToolDescriptor, CopilotToolInvocationContext } from "../contracts.js";
 import type { CopilotBriefAnswer, CopilotModeContribution, CopilotOnboardingThread } from "../contracts/onboardingAuthoring.js";
 import { copilotToolRefusal, copilotToolRefusalSchema, type CopilotToolRefusal } from "../toolRefusal.js";
+import { createOnboardingBundleProposal } from "../onboardingBundleProposalAdapter.js";
+import { proposalOutputSchema, type CopilotProposalToolDependencies } from "./shared.js";
 
-type OnboardingCopilotToolDependencies = CopilotModeContribution["tools"];
+type OnboardingCopilotToolDependencies = CopilotModeContribution["tools"] & Pick<CopilotProposalToolDependencies, "proposalRepository" | "auditService">;
 
 /** The onboarding tools run in the onboarding mode, on the dashboard thread the brief is bound to. */
 const ONBOARDING_ONLY: readonly CopilotMode[] = ["onboarding"];
@@ -97,6 +100,22 @@ const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the ope
   + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it. "
   + "A card the brief does not ask now returns refused, with a code and a reason naming the cards it shows, and shows nothing.";
 
+const proposeJobDescriptionInput = z.object({}).strict();
+const proposeJobDescriptionOutput = z.union([
+  proposalOutputSchema,
+  z.object({ status: z.literal("not_ready"), waitingFor: z.array(z.enum(jobDescriptionWaits)) }).strict(),
+  copilotToolRefusalSchema,
+]);
+/** Signing writes the agent's drafts and turns the notes into a document. */
+const SIGNING_PERMISSIONS = ["workspace.agents.manage", "workspace.documents.manage"] as const;
+
+const PROPOSE_JOB_DESCRIPTION_DESCRIPTION = "Draft the brief's job description as one proposal the operator reviews and signs: the assistant's name, its instruction, the exact greeting, the rules, the hand-off routine and the notes, each line marked as a draft or as applying now. "
+  + "Signing writes the drafts for Go live and applies the name at once; the operator can untick an item before signing. "
+  + "Returns the proposal, whose card appears with your reply, so your reply introduces it in a sentence; tell the operator only what the card holds. "
+  + "status not_ready: waitingFor names what the brief still needs (procedure: the hand-off answer; assemble: the drafts being written; purpose_missing: what the assistant is for; identity_options: the voices and names being drafted; name: the operator's choice of name). "
+  + "The card is offered when it is ready, so tell the operator it is on its way rather than calling again this turn. "
+  + "A brief that is signed already returns refused, with a code and the reason.";
+
 /** The answer a call records, or why it records nothing: what one field means depends on another, so the schema cannot say it. */
 const briefAnswerOf = (input: z.infer<typeof recordAnswerInput>): CopilotBriefAnswer | CopilotToolRefusal => {
   if (input.slot === "first_answer") {
@@ -126,7 +145,7 @@ const sameRef = (left: Readonly<Record<string, unknown>>, right: Readonly<Record
   return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
 };
 
-/** Ray's three onboarding tools: each a schema, a guard and a mapping onto the brief's owner. */
+/** Ray's four onboarding tools: each a schema, a guard and a mapping onto the brief's owner. */
 export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependencies): ReadonlyArray<CopilotToolDescriptor> => [
   {
     name: "add_brief_source", shape: "act", verificationCost: () => 0, uiLabel: "Adding material to the brief", contributingModule: "onboarding",
@@ -179,5 +198,20 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
         }),
       };
     },
+  },
+  {
+    name: "propose_job_description", shape: "propose", verificationCost: () => 0, uiLabel: "Drafting the job description", contributingModule: "onboarding",
+    dashboardSubject: { type: "proposal" }, requiredPermissions: [...SIGNING_PERMISSIONS], modes: ONBOARDING_ONLY, surfaces: ["dashboard"],
+    description: PROPOSE_JOB_DESCRIPTION_DESCRIPTION, inputSchema: proposeJobDescriptionInput, outputSchema: proposeJobDescriptionOutput,
+    createTool: (context) => ({
+      name: "propose_job_description", description: PROPOSE_JOB_DESCRIPTION_DESCRIPTION, inputSchema: proposeJobDescriptionInput, outputSchema: proposeJobDescriptionOutput,
+      invoke: async () => {
+        const draft = await refusingAsResult(() => deps.onboarding.jobDescription(threadOf(context)));
+        if (isRefusal(draft)) return draft;
+        if (draft.state === "not_ready") return { status: "not_ready" as const, waitingFor: [...draft.waitingFor] };
+        await requireCurrentCopilotPermissions(context, [...SIGNING_PERMISSIONS]);
+        return createOnboardingBundleProposal(deps, { ...threadOf(context), accountId: context.accountId, surface: context.surface }, draft);
+      },
+    }),
   },
 ];

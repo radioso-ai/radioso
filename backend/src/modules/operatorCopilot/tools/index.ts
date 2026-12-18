@@ -195,7 +195,7 @@ export const createCopilotToolDescriptors = (
   createReviewedProposalExecutionTool(deps.reviewedProposalExecution),
   createReviewedProposalOutcomeTool(deps.reviewedProposalOutcome),
   createCancelReviewedProposalTool(deps.cancelReviewedProposal),
-  ...createOnboardingCopilotTools(deps.mode.tools),
+  ...createOnboardingCopilotTools({ ...deps.mode.tools, proposalRepository: deps.proposalRepository, auditService: deps.auditService }),
 ])));
 };
 

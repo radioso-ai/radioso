@@ -3,6 +3,7 @@ import {
   cardAnswerSchemas,
   interviewCardTypes,
   type InterviewCardType,
+  type OnboardingBundle,
   type OnboardingInterview,
   type OnboardingMessages,
 } from "../../modules/onboarding/public.js";
@@ -10,6 +11,7 @@ import {
   OnboardingContext,
   createCopilotCardRegistry,
   createCopilotProactiveMessages,
+  createOnboardingBundleProposalAdapter,
   type CopilotCardType,
   type CopilotModeContribution,
 } from "../../modules/operatorCopilot/public.js";
@@ -57,12 +59,13 @@ const interviewCard = (interview: OnboardingInterview, cardType: InterviewCardTy
 
 /**
  * Ray's onboarding mode, over the brief's interview: which turns run in it, the brief block they
- * read, the ports the onboarding tools call, and the three card types, for the turn loop and the
- * proactive job alike. Binds the brief's thread messages to Ray's proactive messages over the same
+ * read, the ports the onboarding tools call, the job description proposal signed through the brief,
+ * and the card types, for the turn loop and the proactive job alike. Binds the brief's thread messages to Ray's proactive messages over the same
  * registry.
  */
 export const buildOnboardingCopilot = (input: {
   readonly interview: OnboardingInterview;
+  readonly jobDescription: Pick<OnboardingBundle, "versionToken" | "apply">;
   readonly threads: CopilotModeContribution["tools"]["onboardingCards"];
   readonly queue: Pick<BackgroundJobQueue, "enqueue">;
   readonly messages: { bind(poster: ProactiveMessages): void };
@@ -86,11 +89,13 @@ export const buildOnboardingCopilot = (input: {
         },
       },
     }),
+    proposals: [createOnboardingBundleProposalAdapter({ bundle: input.jobDescription })],
     tools: {
       onboarding: {
         addSource: (thread, source) => interview.addSource(thread, source.kind === "url" ? { kind: "website", url: source.url } : source),
         recordAnswer: (thread, answer) => interview.recordAnswer(thread, answer),
         cardFor: (thread, card) => interview.cardFor(thread, card),
+        jobDescription: (thread) => interview.jobDescription(thread),
       },
       onboardingCards: input.threads,
     },

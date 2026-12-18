@@ -149,6 +149,7 @@ export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposit
   },
   set_conversation_attribute: conversationAttributeEdit,
   show_onboarding_card: onboardingThreadOnly,
+  propose_job_description: onboardingThreadOnly,
   reset_conversation_attribute: conversationAttributeEdit,
   test_agent_turn: contextDependent,
   // Test Chat's reads scope by the request's own agent and session ids, the same explicit shape as

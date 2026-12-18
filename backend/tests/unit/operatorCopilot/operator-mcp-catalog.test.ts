@@ -339,6 +339,7 @@ describe("the production catalog's modes", () => {
       "operator_notice_destinations",
       "product_doc_page",
       "product_docs",
+      "propose_job_description",
       "record_brief_answer",
       "show_onboarding_card",
       "test_chat_transcript",
@@ -346,8 +347,8 @@ describe("the production catalog's modes", () => {
   });
 
   it("keeps the brief's own tools out of default turns and off MCP", () => {
-    const own = realCatalog().filter((tool) => ["add_brief_source", "record_brief_answer", "show_onboarding_card"].includes(tool.name));
-    expect(own).toHaveLength(3);
+    const own = realCatalog().filter((tool) => ["add_brief_source", "record_brief_answer", "show_onboarding_card", "propose_job_description"].includes(tool.name));
+    expect(own).toHaveLength(4);
     for (const tool of own) {
       expect(isCopilotToolInMode(tool, "default")).toBe(false);
       expect(tool.surfaces).toEqual(["dashboard"]);

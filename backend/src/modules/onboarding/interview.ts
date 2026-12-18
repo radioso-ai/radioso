@@ -6,6 +6,7 @@ import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { AddSourceInput, BriefAnswerInput as BriefAnswer, OnboardingService } from "./briefService.js";
 import { waitingItems, type OnboardingWaitingItem } from "./briefView.js";
 import { FILES_PER_SOURCE, PASTED_TEXT_MAX_CHARS, type BriefRecord, type BriefSourceKind, type BriefStore } from "./contracts/briefs.js";
+import type { JobDescriptionPayload, JobDescriptionWait, OnboardingBundle } from "./contracts/jobDescription.js";
 import type { DraftAnswerProbe, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcomeId, SetupOutcomeState, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import { answerableSlotKeys, answerTextMaxLength, type AnswerableSlotKey, type SlotOrigin, type SlotStatus, type SlotValue } from "./contracts/slots.js";
@@ -74,6 +75,7 @@ const cardNotAllowed = (allowed: readonly ShowableCard[]): AppError => new AppEr
 );
 const slotNotOpen = (message: string): AppError => new AppError(409, "slot_not_open", message);
 const cardStale = (message: string): AppError => new AppError(409, "card_stale", message);
+const jobDescriptionSigned = (): AppError => new AppError(409, "job_description_signed", "The operator signed this brief's job description already; there is none to propose.");
 
 const digestOf = (answer: unknown): string => createHash("sha256").update(JSON.stringify(answer)).digest("hex").slice(0, 32);
 
@@ -90,6 +92,7 @@ interface OnboardingInterviewDependencies {
   readonly service: Pick<OnboardingService, "addSource" | "recordAnswer">;
   readonly answers: Pick<DraftAnswerProbe, "readAnswer">;
   readonly websites: Pick<WebsiteSources, "crawlingEnabled">;
+  readonly jobDescription: Pick<OnboardingBundle, "draft">;
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
 }
 
@@ -174,6 +177,17 @@ export class OnboardingInterview {
     const allowed = allowedCards.find((card) => card.card === request.card && (request.slot === undefined || (card.card === "question" && card.slot === request.slot)));
     if (!allowed) throw cardNotAllowed(allowedCards);
     return { cardType: allowed.card, cardRef: allowed.card === "question" ? { briefId: brief.id, slot: allowed.slot } : { briefId: brief.id } };
+  }
+
+  /** The thread brief's job description to propose, or what it still waits for. */
+  async jobDescription(scope: OnboardingThreadScope): Promise<
+    | { state: "ready"; briefId: string; payload: JobDescriptionPayload; versionToken: string }
+    | { state: "not_ready"; waitingFor: readonly JobDescriptionWait[] }
+  > {
+    const brief = await this.requireThreadBrief(scope);
+    const draft = await this.deps.jobDescription.draft({ workspaceId: brief.workspaceId, briefId: brief.id });
+    if (draft.state === "signed") throw jobDescriptionSigned();
+    return draft.state === "ready" ? { ...draft, briefId: brief.id } : draft;
   }
 
   /** What a card shows, from the brief as it stands; null when its brief or its question is gone. */

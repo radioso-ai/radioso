@@ -72,7 +72,7 @@ export const copilotProactiveMessageJob = defineBackgroundJob({
 });
 
 /** What the onboarding composition asks of Ray: write this line into that thread. */
-export interface CopilotProactiveMessages {
+interface CopilotProactiveMessages {
   post(message: CopilotProactiveMessage): Promise<void>;
 }
 

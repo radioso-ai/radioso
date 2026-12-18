@@ -70,7 +70,7 @@ const invalidCardAnswer = (issues: ReadonlyArray<{ path: ReadonlyArray<PropertyK
   });
 
 /** What card handling reads: the store the rows live in and the types this deployment registers. */
-export interface CopilotCardDeps {
+interface CopilotCardDeps {
   readonly threads: CopilotThreadStore;
   readonly cards: CopilotCardRegistry;
 }

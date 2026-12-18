@@ -1,12 +1,13 @@
 import { z } from "zod";
 
 import type { RoutineDefinition } from "./domain.js";
-import { collectContextVariableRefs, presentBindingOf, routineExposureToolNamePattern, routineValidationCodes, slotFilledGuardSlots, type RoutineValidationCode } from "@radioso/routine-definition";
+import { collectContextVariableRefs, presentBindingOf, routineExposureToolNamePattern, routineValidationCodes, type RoutineValidationCode } from "@radioso/routine-definition";
 import type { SkillAuthoringDescriptor, SkillAuthoringInput } from "../skills/public.js";
 import type { AvailableContextVariable, ContextVariableValueType } from "../context-variables/public.js";
 import { consentDiagnostics, safeConsentValidationMessages } from "./consentValidation.js";
 import { presentBindingDiagnostics, safePresentBindingValidationMessages } from "./presentBindingValidation.js";
 import { safeSaveTargetValidationMessages, saveTargetDiagnostics } from "./saveTargetValidation.js";
+import { safeSlotFilledGuardValidationMessages, slotFilledGuardDiagnostics } from "./slotFilledGuardValidation.js";
 import { reservedRoutineToolNames } from "./exposure/reservedToolNames.js";
 import { analyzeGuaranteedVariablesOnEntry } from "./variablePopulation.js";
 
@@ -109,10 +110,10 @@ const safeRoutineValidationMessages: Partial<Record<RoutineValidationCode, strin
   operator_notice_skill_unavailable: "An ending's operator notice is sent with a skill that is not one of this agent's enabled notify skills.",
   operator_notice_reply_to_slot_invalid: "An ending's operator notice sends replies to a field that is not one of this routine's email fields, or to one marked sensitive.",
   context_variable_option_not_accepted: "A Choice attribute is bound to a skill input that does not accept every one of its option keys.",
-  slot_filled_guard_waits_for_nothing: "This slot-filled rule waits for fields, but its step collects no required field, so it never passes. Pick the fields it waits for.",
   ...safeConsentValidationMessages,
   ...safePresentBindingValidationMessages,
   ...safeSaveTargetValidationMessages,
+  ...safeSlotFilledGuardValidationMessages,
 };
 
 const replyToSlotInvalidMessage = (
@@ -170,10 +171,10 @@ export interface RoutineValidationContext {
    */
   agentDefaultLocale?: string;
   /**
-   * Set by the compile path only. Everywhere else a `slot_filled` guard that waits for nothing
-   * (it names no slot and its step collects no required one) is a diagnostic, so a draft is
-   * repaired and a release refused. A revision published before that rule may still hold one; it
-   * compiles to a guard that never passes, as it always has.
+   * Set by the compile path only. Everywhere else a `slot_filled` guard that never passes (it waits
+   * for nothing, or for a slot no step collects) is a diagnostic, so a draft is repaired and a
+   * release refused. A revision published before those rules may still hold one; it compiles to a
+   * guard that never passes, as it always has.
    */
   acceptDeadSlotFilledGuards?: boolean;
 }
@@ -653,19 +654,6 @@ export const validateRoutineDefinition = (
         });
       }
     }
-    // A guard that names no slot waits for its step's required slots; with none, it never passes.
-    if (
-      transition.guardKind === "slot_filled" &&
-      !context.acceptDeadSlotFilledGuards &&
-      stepIds.has(transition.fromStep) &&
-      slotFilledGuardSlots(definition, transition).length === 0
-    ) {
-      diagnostics.push({
-        code: "slot_filled_guard_waits_for_nothing",
-        location: `transition:${transition.fromStep}->${transition.toRef}`,
-        message: `slot-filled guard waits for nothing: the guard from "${transition.fromStep}" names no slot and its step collects no required slot, so it never passes. Name the slots it waits for as {{slot.key}} references in its guard text.`,
-      });
-    }
     if (transition.guardKind === "counter" && !transition.counterLimit && parsePositiveInteger(transition.guardText) === null) {
       diagnostics.push({
         code: "structured_guard_missing_parameter",
@@ -928,6 +916,9 @@ export const validateRoutineDefinition = (
   }
   diagnostics.push(...presentBindingDiagnostics(definition));
   diagnostics.push(...saveTargetDiagnostics(definition, context.saveTargetAttributes ?? context.availableContextVariables));
+  if (!context.acceptDeadSlotFilledGuards) {
+    diagnostics.push(...slotFilledGuardDiagnostics(definition));
+  }
 
   // Slice 3 seam: validate referenced action types against the action registry and
   // per-agent capability policy before publish.

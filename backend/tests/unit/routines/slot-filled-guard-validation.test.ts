@@ -47,6 +47,38 @@ const optionalOnly = (guardText: string | null): RoutineDefinition => {
   };
 };
 
+// The same routine with the stay asked for in prose: the rule names the fields, but no step's
+// instruction references them, so no step collects them.
+const collectedByNoStep = (guardText: string | null): RoutineDefinition => {
+  const booking = bookingWith(guardText);
+  return {
+    ...booking,
+    steps: [{ ...booking.steps[0], instruction: "Ask for the arrival date and an email address." }],
+  };
+};
+
+// The same routine with the stay asked for over two steps, the rule on the second.
+const collectedOverTwoSteps = (guardText: string | null): RoutineDefinition => {
+  const booking = bookingWith(guardText);
+  return {
+    ...booking,
+    steps: [
+      { stableStepId: "ask_arrival", kind: "chat", instruction: "Ask for {{slot.arrival}}.", toolRef: null, ordinal: 0, metadata: {} },
+      { stableStepId: "collect", kind: "chat", instruction: "Ask for {{slot.guest_email}}.", toolRef: null, ordinal: 1, metadata: {} },
+    ],
+    transitions: [
+      { fromStep: "ask_arrival", toRef: "collect", guardKind: "default", guardText: null, ordinal: 0 },
+      { fromStep: "collect", toRef: "front_desk", guardKind: "slot_filled", guardText, ordinal: 1 },
+    ],
+  };
+};
+
+const notCollected = {
+  code: "slot_filled_guard_slot_not_collected",
+  location: "transition:collect->front_desk",
+  message: 'slot-filled guard waits for a slot no step collects: the guard from "collect" waits for "arrival", "guest_email", which no step asks for, so it never passes. Reference each one as {{slot.key}} in the instruction of the chat step that asks for it.',
+};
+
 const waitsForNothing = {
   code: "slot_filled_guard_waits_for_nothing",
   location: "transition:extras->front_desk",
@@ -76,9 +108,27 @@ describe("validateRoutineDefinition slot-filled guards", () => {
       .toBe("This slot-filled rule waits for fields, but its step collects no required field, so it never passes. Pick the fields it waits for.");
   });
 
+  it("accepts a slot-filled rule that waits for a slot an earlier step collects", () => {
+    expect(validateRoutineDefinition(collectedOverTwoSteps("{{slot.arrival}} {{slot.guest_email}}"))).toEqual({ ok: true, diagnostics: [] });
+    expect(validateRoutineDefinition(collectedOverTwoSteps(null))).toEqual({ ok: true, diagnostics: [] });
+  });
+
+  it("refuses a slot-filled rule that waits for slots no step collects: it never passes", () => {
+    const result = validateRoutineDefinition(collectedByNoStep("{{slot.arrival}} {{slot.guest_email}}"));
+
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics).toEqual([notCollected]);
+  });
+
+  it("tells an operator what to fix in a rule waiting for a field no step asks for", () => {
+    expect(toSafeRoutineValidationDiagnostic(notCollected).message)
+      .toBe("This slot-filled rule waits for a field that no step asks for, so it never passes. Ask for the field in a step, or take it out of the rule.");
+  });
+
   // A revision published before the rule may hold one; it compiles to a guard that never passes, as it always has.
   it("accepts one on the compile path, so a published revision holding it keeps compiling", () => {
     expect(validateRoutineDefinition(optionalOnly(null), { acceptDeadSlotFilledGuards: true })).toEqual({ ok: true, diagnostics: [] });
+    expect(validateRoutineDefinition(collectedByNoStep("{{slot.arrival}} {{slot.guest_email}}"), { acceptDeadSlotFilledGuards: true })).toEqual({ ok: true, diagnostics: [] });
   });
 });
 
@@ -103,6 +153,14 @@ describe("the release gate and slot-filled guards", () => {
           location: "transition:extras->front_desk",
           message: "This slot-filled rule waits for fields, but its step collects no required field, so it never passes. Pick the fields it waits for.",
         })],
+      }),
+    }));
+  });
+
+  it("refuses one waiting for slots no step collects", () => {
+    expect(releasing(collectedByNoStep("{{slot.arrival}} {{slot.guest_email}}"))).toThrow(expect.objectContaining({
+      details: expect.objectContaining({
+        diagnostics: [expect.objectContaining({ code: "slot_filled_guard_slot_not_collected", location: "transition:collect->front_desk" })],
       }),
     }));
   });

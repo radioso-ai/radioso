@@ -186,6 +186,11 @@ describe('documentDiagnosticText', () => {
       location: 'transition:extras->front_desk',
       message: 'slot-filled guard waits for nothing: the guard from "extras" names no slot and its step collects no required slot, so it never passes.',
     })).toBe('This rule waits for fields, but this step collects no required field.')
+    expect(documentDiagnosticText({
+      code: 'slot_filled_guard_slot_not_collected',
+      location: 'transition:collect->front_desk',
+      message: 'slot-filled guard waits for a slot no step collects: the guard from "collect" waits for "arrival", which no step asks for, so it never passes.',
+    })).toBe('This rule waits for a field no step asks for.')
   })
 
   it('falls back to the validator message for unmapped codes', () => {

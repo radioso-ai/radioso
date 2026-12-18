@@ -78,7 +78,7 @@ steps:
 - Each step is a declared conversational beat from the procedure.
 - stableStepId is a short slug of the step label, matching ^[A-Za-z_][A-Za-z0-9_.-]*$.
 - Put the author-facing step label in metadata.outlineLabel.
-- instruction is the human-facing instruction for that step. Use {{slot.key}} when referring to variables.
+- instruction is the human-facing instruction for that step. A step that asks for variables references each one it asks for as {{slot.key}}: a variable is collected only by a step whose instruction references it. Use {{slot.key}} whenever the instruction refers to a variable.
 - kind is "chat" unless the step uses a permitted action.
 - For a permitted action with kind "action", set kind to "action", actionType to the catalog type, and toolRef to null.
 - For a permitted action with kind "tool", set kind to "tool", toolRef to the catalog type, and actionType to null. This is how routine skills are authored.
@@ -97,7 +97,7 @@ transitions:
   - "outcome" only for an outcome status from a permitted tool action.
   - "counter" for a bounded retry/loop with a positive counterLimit.
   - "slot_filled" only when the procedure structurally depends on declared variables being filled.
-- guardText is the semantic condition for "llm". For "slot_filled" it is the {{slot.key}} reference of every declared variable the branch waits for, such as "{{slot.email}} {{slot.order_number}}". Otherwise it is null. Do not encode language-specific keyword lists.
+- guardText is the semantic condition for "llm". For "slot_filled" it is the {{slot.key}} reference of every declared variable the branch waits for, such as "{{slot.email}} {{slot.order_number}}", and each of them is also referenced in the instruction of this step or an earlier step that asks for it. Otherwise it is null. Do not encode language-specific keyword lists.
 - outcomeStatus is set only for "outcome"; otherwise null.
 - counterLimit is set only for "counter"; otherwise null.
 - ordinal is zero-based precedence order.

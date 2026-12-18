@@ -747,7 +747,8 @@ For a collection checkpoint, add a slot-filled rule that waits for the selected
 required value its step asks for, and the editor shows those values as picked.
 On a step that asks for no required value it
 would wait forever, so it gets a validation note and the routine doesn't publish
-until you pick the values.
+until you pick the values. A rule that waits for a value no step asks for gets the
+same note: ask for the value with `@` in the step that collects it.
 
 ### Add approval decisions
 

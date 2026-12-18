@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { StarterPackDraftService, type StarterPackDraftServiceOptions } from "../../../src/modules/agentStarterPack/public.js";
 import type { FallbackRoutineText } from "../../../src/modules/agentStarterPack/fallbackRoutine.js";
+import { collectedSlotsByStep } from "@radioso/routine-definition";
+
 import { RoutineDraftAssistService, validateRoutineDefinition } from "../../../src/modules/routines/public.js";
 
 const workspaceId = "11111111-1111-4111-8111-111111111111";
@@ -165,5 +167,58 @@ describe("the routine draft's model calls, through the real drafter", () => {
     const optional = await world([invalid, invalid], poisoned).service.draft(workspaceId, agentId, "Change bookings.", { brief: { routineOptional: true } });
     expect(optional.routineOrigin).toBeNull();
     expect(optional.items.every((item) => item.kind === "directive")).toBe(true);
+  });
+});
+
+describe("an onboarding booking procedure, through the real drafter", () => {
+  const procedure = "To book a room, the guest should email the front desk at desk@stillwater.example. Collect arrival date, nights, guests and their email, then hand it to the front desk at that address.";
+  const none = { outcomeStatus: null, counterLimit: null };
+  const slot = (key: string, type: string, ordinal: number) => ({ stableSlotId: key, key, type, required: true, description: key, ordinal });
+  // The draft a real-stack run produced: its rule names the four fields, but its step asks for them
+  // in prose, so no step collects them and the rule never passes.
+  const bookingDraft = (instruction: string) => JSON.stringify({ draft: {
+    name: "change-booking",
+    activation: { triggerDescription: "A guest wants to book a room.", gateRef: null, priority: 0 },
+    slots: [slot("arrival_date", "date", 0), slot("nights", "number", 1), slot("guests", "number", 2), slot("guest_email", "email", 3)],
+    steps: [{ stableStepId: "collect-booking-details", kind: "chat", instruction, toolRef: null, actionType: null, ordinal: 0, metadata: {} }],
+    transitions: [{ fromStep: "collect-booking-details", toRef: "send-to-front-desk", guardKind: "slot_filled", guardText: "{{slot.arrival_date}} {{slot.nights}} {{slot.guests}} {{slot.guest_email}}", ...none, ordinal: 0 }],
+    terminals: [{ stableStepId: "send-to-front-desk", kind: "handoff", instruction: "Say the front desk checks availability and confirms by email.", operatorNotice: { subject: "Booking request", intro: null, replyToSlot: "guest_email" }, ordinal: 0 }],
+  } });
+  const asksInProse = bookingDraft("Ask the guest for their arrival date, the number of nights, the number of guests and their email address.");
+  const asksBySlot = bookingDraft("Ask the guest for {{slot.arrival_date}}, {{slot.nights}}, {{slot.guests}} and {{slot.guest_email}}.");
+  const brief = { procedure, routineOptional: true };
+
+  it("sends the run's draft to the repair, naming the fields no step asks for", async () => {
+    const { service, routineModel } = world([asksInProse, asksBySlot]);
+
+    await service.draft(workspaceId, agentId, "Take room bookings.", { brief });
+
+    expect(routineModel.complete).toHaveBeenCalledTimes(2);
+    const repairPrompt = (routineModel.complete.mock.calls as unknown as Array<[{ prompt: string }]>)[1]?.[0].prompt ?? "";
+    expect(repairPrompt).toContain('the guard from "collect-booking-details" waits for "arrival_date", "nights", "guests", "guest_email", which no step asks for');
+  });
+
+  it("keeps a repair whose step asks for the fields its rule waits for", async () => {
+    const { service, write } = world([asksInProse, asksBySlot]);
+
+    const result = await service.draft(workspaceId, agentId, "Take room bookings.", { brief });
+
+    expect(result.routineOrigin).toBe("repaired");
+    expect(write).not.toHaveBeenCalled();
+    const routine = result.items.find((item) => item.kind === "routine") as { routine: { steps: Parameters<typeof collectedSlotsByStep>[0] } } | undefined;
+    expect(Object.fromEntries(collectedSlotsByStep(routine?.routine.steps ?? []))).toEqual({
+      "collect-booking-details": ["arrival_date", "nights", "guests", "guest_email"],
+    });
+  });
+
+  it("falls back to taking a message when the repair still asks in prose", async () => {
+    const { service, write } = world([asksInProse, asksInProse]);
+
+    const result = await service.draft(workspaceId, agentId, "Take room bookings.", { brief });
+
+    expect(result.routineOrigin).toBe("fallback");
+    expect(write).toHaveBeenCalledTimes(1);
+    const routine = result.items.find((item) => item.kind === "routine");
+    expect(routine).toMatchObject({ routine: { name: text.name }, validation: { ok: true, diagnostics: [] } });
   });
 });

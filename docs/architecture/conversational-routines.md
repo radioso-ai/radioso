@@ -63,7 +63,9 @@ are resolved without a model call, so the flow is predictable:
   from the guard's words, and the routine drafter writes those slots into the
   guard. On a step that collects no required slot, such a guard never passes:
   validation reports it as `slot_filled_guard_waits_for_nothing`, and the release
-  gate refuses it.
+  gate refuses it. A slot is read only on the step that collects it, so a guard
+  that waits for a declared slot no step collects and no tool step sets never
+  passes either: validation reports it as `slot_filled_guard_slot_not_collected`.
 - `outcome` — take it based on the result of the preceding action.
 - `counter` — allow a bounded retry while a step is still under its attempt
   limit. Once the counter is exhausted, the default edge is forced. This is how

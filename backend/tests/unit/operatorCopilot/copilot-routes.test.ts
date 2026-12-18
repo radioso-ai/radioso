@@ -656,3 +656,65 @@ describe("copilot turn rate limit", () => {
     }));
   });
 });
+
+describe("the onboarding thread's routes", () => {
+  const appWith = (operatorCopilotService: Record<string, unknown>) => {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.cookies = Object.fromEntries((req.header("cookie") ?? "").split(";").map((part) => part.trim().split("=")).filter((part): part is [string, string] => part.length === 2));
+      next();
+    });
+    app.use("/api/v1/copilot", createCopilotRoutes({
+      env: { SESSION_COOKIE_NAME: "radioso_session" },
+      authService: { async authenticateSession() { return { accountId: ACCOUNT_ID, userId: USER_ID, sessionId: "session-id" }; } },
+      workspaceSessionService: { async resolve() { return { accountId: ACCOUNT_ID, workspaceId: WORKSPACE_ID }; } },
+      accountAccessService: { async requireActiveMembership() {}, async requirePermission() {}, hasPermission: vi.fn(async () => true) },
+      chatReadiness: { isChatConfigured: async () => true },
+      operatorCopilotService,
+      copilotToolCatalog: [], copilotProposalTargetTypes: firstPartyCopilotProposalTargetTypes,
+      abuseControlService: { enforce: vi.fn(async () => admittedAbuseControlDecision()) },
+      auditService: { record: vi.fn(async () => {}) },
+    } as never));
+    app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+      const appError = error as { statusCode?: number; code?: string };
+      res.status(appError.statusCode ?? 500).json({ error: { code: appError.code ?? "internal_error" } });
+    });
+    return app;
+  };
+  const pageContext = { view: "copilot", agentId: null, conversationId: null, selection: null, entities: [] };
+
+  it("answers the head of the operator's own conversation, and 404 for any other", async () => {
+    const head = vi.fn(async (_workspaceId: string, _userId: string, conversationId: string) =>
+      conversationId === CONVERSATION_ID ? { latestMessageId: "55555555-5555-4555-8555-555555555555", status: "idle" } : null);
+    const app = appWith({ head });
+
+    const own = await request(app).get(`/api/v1/copilot/conversations/${CONVERSATION_ID}/head`).set("Cookie", "radioso_session=valid-session");
+    const other = await request(app).get("/api/v1/copilot/conversations/66666666-6666-4666-8666-666666666666/head").set("Cookie", "radioso_session=valid-session");
+
+    expect(own.status).toBe(200);
+    expect(own.body).toEqual({ latestMessageId: "55555555-5555-4555-8555-555555555555", status: "idle" });
+    expect(head).toHaveBeenCalledWith(WORKSPACE_ID, USER_ID, CONVERSATION_ID);
+    expect(other.status).toBe(404);
+  });
+
+  it("hands a card answer to the turn", async () => {
+    const runTurn = vi.fn(async function* () { yield { event: "done", data: {} }; });
+    const cardAnswer = { cardId: "77777777-7777-4777-8777-777777777777", answer: { chip: 1 } };
+
+    const response = await request(appWith({ runTurn })).post("/api/v1/copilot/turns").set("Cookie", "radioso_session=valid-session")
+      .send({ conversationId: CONVERSATION_ID, message: "Parking", pageContext, cardAnswer });
+
+    expect(response.status).toBe(200);
+    expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ conversationId: CONVERSATION_ID, message: "Parking", cardAnswer }));
+  });
+
+  it("refuses a card answer outside a conversation", async () => {
+    const runTurn = vi.fn();
+    const response = await request(appWith({ runTurn })).post("/api/v1/copilot/turns").set("Cookie", "radioso_session=valid-session")
+      .send({ conversationId: null, message: "Parking", pageContext, cardAnswer: { cardId: "77777777-7777-4777-8777-777777777777", answer: { chip: 1 } } });
+
+    expect(response.status).toBe(400);
+    expect(runTurn).not.toHaveBeenCalled();
+  });
+});

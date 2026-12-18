@@ -23,12 +23,13 @@ import { hasAllCopilotToolPermissions, hasCurrentCopilotToolPermissions, isCopil
 import { collectCopilotContext, type CopilotContextContributor } from "./context/contributor.js";
 import type { CopilotTurnMode, CopilotTurnModePort } from "./contracts/onboardingAuthoring.js";
 import { CopilotConflictError, CopilotNotFoundError } from "./errors.js";
+import { copilotCardFromTrace, settleCopilotCardAnswer, type CopilotCardRegistry } from "./messageCards.js";
 import { COPILOT_PROBE_BUDGET_PER_TURN_DEFAULT, createCopilotProbeBudget, meteredCopilotTool, type CopilotProbeBudget } from "./probeBudget.js";
 import { proposalCardFromTrace } from "./proposalCard.js";
 import type { ResolvedCopilotProposalContributions } from "./proposalContribution.js";
 import type { CopilotConversation, CopilotRepositoryPort } from "./service.js";
 import { mapCopilotTraceEvent, outcomeFromTerminatedReason } from "./sse.js";
-import type { CopilotThreadStore } from "./threadStore.js";
+import type { CopilotStoredCard, CopilotThreadStore } from "./threadStore.js";
 import { COPILOT_TURN_BUDGET } from "./turnBudget.js";
 import { buildCopilotSystemPrompt, buildCopilotTurnInput } from "./turnPrompt.js";
 
@@ -54,6 +55,8 @@ export interface CopilotTurnInput {
   readonly message: string;
   readonly pageContext: CopilotPageContext;
   readonly permissions: ReadonlySet<string>;
+  /** A click on a card in this conversation, settled before the model runs. */
+  readonly cardAnswer?: { readonly cardId: string; readonly answer: unknown };
 }
 
 export interface CopilotTurnRunnerDeps {
@@ -67,8 +70,10 @@ export interface CopilotTurnRunnerDeps {
   readonly modePrompts?: Readonly<Partial<Record<CopilotMode, string>>>;
   /** Decides each turn's mode from its conversation. Without it every turn runs in the default mode. */
   readonly modes?: CopilotTurnModePort;
-  /** Counts the turns the onboarding cap bounds. Without it the cap is not enforced. */
+  /** The cards on Ray's messages and what the onboarding cap counts. Without it no card is shown and the cap is not enforced. */
   readonly threads?: CopilotThreadStore;
+  /** The card types this deployment registers; a card of any other type is neither shown nor answered. */
+  readonly cards?: CopilotCardRegistry;
   readonly tools: ReadonlyArray<CopilotToolDescriptor>;
   /** Facts the runtime reads for Ray on every turn, so they hold in every answer. */
   readonly contextContributors?: ReadonlyArray<CopilotContextContributor>;
@@ -109,7 +114,7 @@ export class CopilotTurnRunner {
     const turnId = randomUUID();
     const now = this.deps.now ?? (() => new Date());
     const startedAt = now();
-    const { mode, reservation } = await this.admit(input, conversation.id);
+    const { mode, reservation, answeredCard } = await this.admit(input, conversation.id);
     let terminalPersisted = false;
     const activity: TurnActivity = [];
     const labels = new Map(this.deps.tools.map((tool) => [tool.name, tool.uiLabel]));
@@ -120,9 +125,11 @@ export class CopilotTurnRunner {
     const descriptors = new Map(this.deps.tools.map((tool) => [tool.name, tool]));
     const entitiesByToolCall = new Map<string, CopilotEntityReference>();
     const proposals: CopilotProposalCard[] = [];
+    const cardIds: string[] = [];
     try {
       const priorTranscript = await this.buildPriorTranscript(conversation.id);
       const operatorMessage = await this.deps.repository.createMessage({ conversationId: conversation.id, role: "operator", content: input.message });
+      if (answeredCard) await this.deps.threads?.recordCardAnswerMessage({ workspaceId: input.workspaceId, cardId: answeredCard.id, answerMessageId: operatorMessage.id });
       // Resolved after the operator message exists, not before: a tool that reads or records
       // through usage (document_search's retrieval pipeline) needs this turn's own message id on
       // its invocation context the same way the turn's own model calls already carry it.
@@ -144,7 +151,7 @@ export class CopilotTurnRunner {
       const stream = this.deps.capabilityRunner.runStreaming(
         {
           systemPrompt: buildCopilotSystemPrompt(this.deps.prompt, workspaceKey, context, this.deps.modePrompts?.[mode.mode] ?? null),
-          userMessage: buildCopilotTurnInput(input.pageContext, priorTranscript, input.message),
+          userMessage: buildCopilotTurnInput(input.pageContext, priorTranscript, input.message, answeredCard ? { cardType: answeredCard.cardType } : null),
           usageContext: {
             workspaceId: input.workspaceId,
             // Ray's own conversation and this turn's operator message -- never conversationId or
@@ -184,6 +191,13 @@ export class CopilotTurnRunner {
         const event = mapCopilotTraceEvent(trace, labels, entitiesByToolCall);
         trackActivity(trace, labels, entitiesByToolCall, activity);
         if (event) yield event;
+        const card = this.deps.threads && this.deps.cards
+          ? await copilotCardFromTrace({ threads: this.deps.threads, cards: this.deps.cards }, trace, { workspaceId: input.workspaceId, conversationId: conversation.id }, (error) => this.deps.logger?.warn({ err: error, workspaceId: input.workspaceId, conversationId: conversation.id }, "operator_copilot_card_present_failed"))
+          : null;
+        if (card) {
+          cardIds.push(card.cardId);
+          yield { event: "card", data: card };
+        }
         const proposal = proposalCardFromTrace(trace, this.deps.contributedProposals.targetTypes);
         if (proposal) {
           proposals.push(proposal);
@@ -192,14 +206,14 @@ export class CopilotTurnRunner {
       }
       const result = await stream.result;
       const outcome = outcomeFromTerminatedReason(result.terminatedReason);
-      await this.persistTerminal(conversation, result.finalMessage ?? "", outcome, activity, proposals);
+      await this.persistTerminal(conversation, result.finalMessage ?? "", outcome, activity, proposals, cardIds);
       terminalPersisted = true;
       await reservation.commit();
       await this.recordTerminal(input, { conversationId: conversation.id, turnId, mode }, outcome, startedAt, now(), activity);
       yield { event: "outcome", data: { status: outcome } };
     } catch {
       if (!terminalPersisted) {
-        await this.persistTerminal(conversation, "", "failed", activity, proposals);
+        await this.persistTerminal(conversation, "", "failed", activity, proposals, cardIds);
         terminalPersisted = true;
         await reservation.commit();
         await this.recordTerminal(input, { conversationId: conversation.id, turnId, mode }, "failed", startedAt, now(), activity);
@@ -217,24 +231,36 @@ export class CopilotTurnRunner {
    * A refusal here reaches the operator as the request's error, so the conversation is freed first;
    * a held lock would answer every later turn on it with a conflict.
    */
-  private async admit(input: CopilotTurnInput, conversationId: string): Promise<{ mode: CopilotTurnMode; reservation: UsageLimitReservation }> {
+  private async admit(input: CopilotTurnInput, conversationId: string): Promise<{ mode: CopilotTurnMode; reservation: UsageLimitReservation; answeredCard: CopilotStoredCard | null }> {
+    let reservation: UsageLimitReservation | null = null;
     try {
       const mode = this.deps.modes
         ? await this.deps.modes.modeFor({ workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, conversationId })
         : DEFAULT_MODE;
       setTraceAttributes({ "copilot.mode": mode.mode, "radioso.copilot_conversation_id": conversationId });
       if (mode.mode === "onboarding") await this.assertOnboardingRoom(input, conversationId, mode.threadIds);
-      const reservation = await this.deps.usageLimitPolicy.reserveAnswer({
+      reservation = await this.deps.usageLimitPolicy.reserveAnswer({
         accountId: input.accountId,
         workspaceId: input.workspaceId,
         surface: "operator_copilot",
         usage: MODE_USAGE[mode.mode],
       });
-      return { mode, reservation };
+      const answeredCard = input.cardAnswer ? await this.settleCardAnswer(input, conversationId, input.cardAnswer) : null;
+      return { mode, reservation, answeredCard };
     } catch (error) {
+      await reservation?.release();
       await this.deps.repository.finishTurn({ id: conversationId, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
       throw error;
     }
+  }
+
+  private async settleCardAnswer(input: CopilotTurnInput, conversationId: string, cardAnswer: { cardId: string; answer: unknown }): Promise<CopilotStoredCard> {
+    const { threads, cards } = this.deps;
+    if (!threads || !cards) throw new CopilotNotFoundError();
+    return settleCopilotCardAnswer(
+      { threads, cards, currentAuthorization: this.deps.currentAuthorization, now: this.deps.now ?? (() => new Date()) },
+      { workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, conversationId, cardId: cardAnswer.cardId, answer: cardAnswer.answer },
+    );
   }
 
   /** Onboarding turns are free, so the plan bounds them by count: the operator turns across the workspace's onboarding threads. */
@@ -324,9 +350,10 @@ export class CopilotTurnRunner {
     return `Earlier messages in this copilot conversation:\n${lines.join("\n")}\n\n`;
   }
 
-  private async persistTerminal(conversation: CopilotConversation, content: string, outcome: CopilotTurnOutcome, activity: TurnActivity, proposals: ReadonlyArray<CopilotProposalCard>): Promise<void> {
+  private async persistTerminal(conversation: CopilotConversation, content: string, outcome: CopilotTurnOutcome, activity: TurnActivity, proposals: ReadonlyArray<CopilotProposalCard>, cardIds: readonly string[]): Promise<void> {
     const message = await this.deps.repository.createMessage({ conversationId: conversation.id, role: "copilot", content, outcome, activity });
     if (proposals.length > 0) await this.deps.repository.attachProposalsToMessage({ proposalIds: proposals.map((proposal) => proposal.id), messageId: message.id, conversationId: conversation.id });
+    if (cardIds.length > 0) await this.deps.threads?.attachCardsToMessage({ workspaceId: conversation.workspaceId, conversationId: conversation.id, cardIds, messageId: message.id });
   }
 
   private async recordTerminal(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface }, turn: { conversationId: string; turnId: string; mode: CopilotTurnMode }, outcome: CopilotTurnOutcome, startedAt: Date, completedAt: Date, activity: TurnActivity): Promise<void> {

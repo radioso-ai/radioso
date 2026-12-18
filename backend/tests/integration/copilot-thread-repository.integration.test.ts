@@ -47,4 +47,46 @@ describeIntegration("CopilotThreadRepository (Postgres)", () => {
     expect(await threads.countOperatorMessages({ workspaceId, conversationIds: [first.id, second.id, elsewhere.id] })).toBe(2);
     expect(await threads.countOperatorMessages({ workspaceId, conversationIds: [] })).toBe(0);
   });
+
+  it("reads the head the conversation ends on, and nothing for another operator", async () => {
+    const conversation = await conversations.createConversation({ workspaceId, operatorUserId, title: "Head" });
+    expect(await threads.head({ workspaceId, operatorUserId, conversationId: conversation.id })).toEqual({ latestMessageId: null, status: "idle" });
+    await conversations.createMessage({ conversationId: conversation.id, role: "operator", content: "Parking." });
+    const reply = await conversations.createMessage({ conversationId: conversation.id, role: "copilot", content: "Noted.", outcome: "completed" });
+    await conversations.acquireTurn({ id: conversation.id, workspaceId, operatorUserId });
+
+    expect(await threads.head({ workspaceId, operatorUserId, conversationId: conversation.id })).toEqual({ latestMessageId: reply.id, status: "running" });
+    expect(await threads.head({ workspaceId, operatorUserId: randomUUID(), conversationId: conversation.id })).toBeNull();
+  });
+
+  it("keeps a card on the message that showed it, and answers it once", async () => {
+    const conversation = await conversations.createConversation({ workspaceId, operatorUserId, title: "Cards" });
+    const card = await threads.createCard({ workspaceId, conversationId: conversation.id, cardType: "question", cardRef: { briefId: randomUUID(), slot: "first_question" } });
+    expect(card).toMatchObject({ messageId: null, answeredAt: null, answerMessageId: null, cardType: "question" });
+
+    const reply = await conversations.createMessage({ conversationId: conversation.id, role: "copilot", content: "Which question comes up most?", outcome: "completed" });
+    await threads.attachCardsToMessage({ workspaceId, conversationId: conversation.id, cardIds: [card.id], messageId: reply.id });
+    const later = await conversations.createMessage({ conversationId: conversation.id, role: "copilot", content: "Later.", outcome: "completed" });
+    await threads.attachCardsToMessage({ workspaceId, conversationId: conversation.id, cardIds: [card.id], messageId: later.id });
+    expect((await threads.findCard({ workspaceId, conversationId: conversation.id, cardId: card.id }))?.messageId).toBe(reply.id);
+    expect(await threads.findCard({ workspaceId: otherWorkspaceId, conversationId: conversation.id, cardId: card.id })).toBeNull();
+
+    expect(await threads.claimCardAnswer({ workspaceId, cardId: card.id, answeredAt: new Date() })).toBe(true);
+    expect(await threads.claimCardAnswer({ workspaceId, cardId: card.id, answeredAt: new Date() })).toBe(false);
+    await threads.releaseCardAnswer({ workspaceId, cardId: card.id });
+    expect(await threads.claimCardAnswer({ workspaceId, cardId: card.id, answeredAt: new Date() })).toBe(true);
+    const receipt = await conversations.createMessage({ conversationId: conversation.id, role: "operator", content: "Parking" });
+    await threads.recordCardAnswerMessage({ workspaceId, cardId: card.id, answerMessageId: receipt.id });
+
+    expect(await threads.listCards({ workspaceId, conversationId: conversation.id })).toEqual([
+      expect.objectContaining({ id: card.id, messageId: reply.id, answeredAt: expect.any(Date), answerMessageId: receipt.id, cardRef: card.cardRef }),
+    ]);
+  });
+
+  it("goes with its conversation", async () => {
+    const conversation = await conversations.createConversation({ workspaceId, operatorUserId, title: "Deleted" });
+    await threads.createCard({ workspaceId, conversationId: conversation.id, cardType: "sources", cardRef: {} });
+    await conversations.deleteConversation({ id: conversation.id, workspaceId, operatorUserId });
+    expect(await threads.listCards({ workspaceId, conversationId: conversation.id })).toEqual([]);
+  });
 });

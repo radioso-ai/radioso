@@ -20,6 +20,8 @@ import type { CopilotProposalTargetTypeSet } from "./proposalContribution.js";
 import { compactForBudget } from "./payloadCompaction.js";
 import { CopilotAuthorizationError, CopilotConflictError, CopilotNotFoundError } from "./errors.js";
 import { CopilotTurnRunner, type CopilotTurnInput, type CopilotTurnRunnerDeps } from "./turnRunner.js";
+import { withCopilotCards, type CopilotCardView } from "./messageCards.js";
+import type { CopilotThreadHead } from "./threadStore.js";
 import {
   awaitReviewedApproval,
   reviewCodeFor,
@@ -85,6 +87,8 @@ export interface CopilotMessage {
   readonly outcome?: CopilotTurnOutcome;
   readonly activity?: ReadonlyArray<{ tool: string; outcome: "completed" | "failed"; entity?: CopilotEntityReference }>;
   readonly proposals?: ReadonlyArray<CopilotProposalCard>;
+  /** The cards the message carries, presented the same way the turn that showed them streamed them. */
+  readonly cards?: ReadonlyArray<CopilotCardView>;
   readonly createdAt: Date;
 }
 
@@ -318,7 +322,17 @@ export class OperatorCopilotService {
   } | null> {
     const conversation = await this.deps.repository.findConversation({ id, workspaceId, operatorUserId });
     if (!conversation) return null;
-    return { conversation, messages: await this.deps.repository.listMessages({ conversationId: id }) };
+    const messages = await this.deps.repository.listMessages({ conversationId: id });
+    const { threads, cards } = this.deps;
+    if (!threads || !cards) return { conversation, messages };
+    const withCards = await withCopilotCards({ threads, cards }, { workspaceId, conversationId: id }, messages, (error) =>
+      this.deps.logger?.warn({ err: error, workspaceId, conversationId: id }, "operator_copilot_card_present_failed"));
+    return { conversation, messages: withCards };
+  }
+
+  /** What an open thread polls; null for a conversation that is not this operator's. */
+  async head(workspaceId: string, operatorUserId: string, id: string): Promise<CopilotThreadHead | null> {
+    return (await this.deps.threads?.head({ workspaceId, operatorUserId, conversationId: id })) ?? null;
   }
 
   async delete(workspaceId: string, operatorUserId: string, id: string): Promise<boolean> {

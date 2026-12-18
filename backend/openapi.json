@@ -68628,6 +68628,47 @@
                                     "status"
                                   ]
                                 }
+                              },
+                              "cards": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "cardId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    },
+                                    "cardType": {
+                                      "type": "string",
+                                      "description": "The card's type, a lowercase identifier the deployment's card types define."
+                                    },
+                                    "data": {
+                                      "type": "object",
+                                      "additionalProperties": {}
+                                    },
+                                    "answeredAt": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "answerMessageId": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "format": "uuid",
+                                      "description": "The operator message that answered the card, shown as its receipt."
+                                    }
+                                  },
+                                  "required": [
+                                    "cardId",
+                                    "cardType",
+                                    "data",
+                                    "answeredAt",
+                                    "answerMessageId"
+                                  ]
+                                }
                               }
                             },
                             "required": [
@@ -68637,7 +68678,8 @@
                               "createdAt",
                               "outcome",
                               "activity",
-                              "proposals"
+                              "proposals",
+                              "cards"
                             ]
                           }
                         ]
@@ -68692,13 +68734,75 @@
         }
       }
     },
+    "/api/v1/copilot/conversations/{conversationId}/head": {
+      "get": {
+        "tags": [
+          "Copilot"
+        ],
+        "summary": "Read the newest message of a copilot conversation",
+        "description": "Dashboard session only. An open thread polls this and reads the conversation again when `latestMessageId` changes, which is how a message the server writes while no turn streams reaches it.",
+        "operationId": "getCopilotConversationHead",
+        "security": [
+          {
+            "sessionCookie": [],
+            "workspaceSelection": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "conversationId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Conversation head",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "latestMessageId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "running"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "latestMessageId",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
     "/api/v1/copilot/turns": {
       "post": {
         "tags": [
           "Copilot"
         ],
         "summary": "Start a streaming operator copilot turn",
-        "description": "Returns the fixed copilot SSE event stream. A turn may persist Ray-owned evaluation records and pending proposals; applying a proposal remains a separately authorized operation. Dashboard session only; bearer API tokens are rejected.",
+        "description": "Returns the fixed copilot SSE event stream. A turn may persist Ray-owned evaluation records and pending proposals; applying a proposal remains a separately authorized operation. A `card` event carries a card a tool showed, with the same `cardId`, `cardType`, `data`, `answeredAt` and `answerMessageId` the conversation read returns on the message. Dashboard session only; bearer API tokens are rejected.",
         "operationId": "createCopilotTurn",
         "security": [
           {
@@ -68808,6 +68912,25 @@
                       "agentId",
                       "conversationId"
                     ]
+                  },
+                  "cardAnswer": {
+                    "type": "object",
+                    "properties": {
+                      "cardId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "answer": {
+                        "type": "object",
+                        "additionalProperties": {},
+                        "description": "The answer in the shape the card's type defines; it is checked against that type before the model runs."
+                      }
+                    },
+                    "required": [
+                      "cardId",
+                      "answer"
+                    ],
+                    "description": "A click on a card in this conversation. Requires `conversationId`. It is settled before Ray's turn runs, and `message` is the label the operator clicked."
                   }
                 },
                 "required": [
@@ -68830,11 +68953,27 @@
               }
             }
           },
+          "400": {
+            "description": "The card answer does not fit the card (`invalid_card_answer`, with the failing paths in `details.issues`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The operator does not hold the permissions the answered card requires."
+          },
+          "404": {
+            "description": "The conversation, or the answered card in it, was not found (`card_not_found`)."
+          },
           "409": {
-            "description": "Conversation already running"
+            "description": "Conversation already running, or the card was already answered (`card_already_answered`)."
           },
           "429": {
-            "description": "Copilot turn rate limit exceeded for this operator, workspace, and account, or the workspace answer allowance is exhausted. The rate limit clears on its own; the allowance does not until the billing period turns over.",
+            "description": "Copilot turn rate limit exceeded for this operator, workspace, and account, the workspace answer allowance is exhausted, or the workspace's onboarding threads have taken the plan's onboarding turns (`details.resource: onboarding_turns`). The rate limit clears on its own; the allowance does not until the billing period turns over, and the onboarding turns do not reset.",
             "content": {
               "application/json": {
                 "schema": {

@@ -92,7 +92,7 @@ transitions:
 - Use structural branches and fall-throughs from the procedure.
 - fromStep and toRef refer to stable step ids or terminal stableStepIds.
 - Transitions must form at least one path from the first step to a terminal.
-- If a final step has no explicit branch, add a default transition from that step to a complete terminal.
+- If a final step has no explicit branch, add a default transition from that step to its ending: a handoff terminal when the procedure or an ending requirement calls for one, otherwise a complete terminal.
 - guardKind is:
   - "llm" for prose conditions.
   - "default" for otherwise/fall-through.
@@ -108,7 +108,7 @@ terminals:
 - Ends of the routine only.
 - Declare at least one terminal in terminals[].
 - At least one terminal must be reachable from the first step through transitions.
-- kind is "handoff" only when the procedure says to hand off or escalate to a human; otherwise "complete".
+- kind is "handoff" when the procedure says to hand off or escalate to a human, or when an ending requirement asks for a hand-off; otherwise "complete".
 - instruction is the terminal instruction or null.
 - operatorNotice is either null or an object with nullable subject and intro strings. A hand-off ending
   always notifies the team. Set a notice on a complete ending when the procedure says the team

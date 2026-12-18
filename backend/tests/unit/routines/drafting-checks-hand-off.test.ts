@@ -49,6 +49,20 @@ describe("the drafting check for a routine that must hand off", () => {
     expect(validateRoutineDefinition(bookingEndingAt("front_desk"), handOffRequired)).toEqual({ ok: true, diagnostics: [] });
   });
 
+  // Which branch carries the procedure out is the meaning of its guard, which the check can't read:
+  // the escalation leaves the same step as the path that completes. So any reachable hand-off passes.
+  it("accepts a draft whose only hand-off is a conditional escalation beside a path that completes", () => {
+    const escalatesOnRequest: RoutineDefinition = {
+      ...bookingEndingAt("confirmed"),
+      transitions: [
+        { fromStep: "collect", toRef: "front_desk", guardKind: "llm", guardText: "The visitor asks for a person.", ordinal: 0 },
+        { fromStep: "collect", toRef: "confirmed", guardKind: "default", guardText: null, ordinal: 1 },
+      ],
+    };
+
+    expect(validateRoutineDefinition(escalatesOnRequest, handOffRequired)).toEqual({ ok: true, diagnostics: [] });
+  });
+
   it("leaves a draft alone when nothing requires a hand-off", () => {
     expect(validateRoutineDefinition(bookingEndingAt("confirmed"), { draftingChecks: { requiresHandOff: false } })).toEqual({ ok: true, diagnostics: [] });
   });

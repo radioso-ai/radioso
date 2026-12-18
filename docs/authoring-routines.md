@@ -1,7 +1,7 @@
 ---
 title: "Authoring Routines"
 description: "Create and edit dashboard routines in the Document view, read the Map, connect skills, and try a change in a test chat before it ships."
-last_updated: 2026-12-12
+last_updated: 2026-12-18
 ---
 
 # Authoring Routines
@@ -743,7 +743,11 @@ has a bounded number of passes.
 A skill step can also branch on an outcome status, such as `succeeded` or
 `failed`. The outcome row belongs under the skill that produces that status.
 For a collection checkpoint, add a slot-filled rule that waits for the selected
-`@` values before taking its target.
+`@` values before taking its target. A rule with no values picked waits for every
+required value its step asks for, and the editor shows those values as picked.
+On a step that asks for no required value it
+would wait forever, so it gets a validation note and the routine doesn't publish
+until you pick the values.
 
 ### Add approval decisions
 

@@ -180,6 +180,7 @@ export function sanitizeDraftContentForSave(draft: RoutineDefinitionDraft): Rout
 // mapping fall back to the validator's own message rather than hiding.
 const DOCUMENT_DIAGNOSTIC_COPY: Partial<Record<RoutineValidationDiagnostic['code'], string>> = {
   structured_guard_missing_parameter: 'This rule needs a variable and a comparison.',
+  slot_filled_guard_waits_for_nothing: 'This rule waits for fields, but this step collects no required field.',
   field_guard_unknown_reference: 'This rule points at information the routine does not collect.',
   field_guard_incompatible_type: "This rule's comparison does not fit the variable's type.",
   unreachable_step: 'Nothing leads to this step.',

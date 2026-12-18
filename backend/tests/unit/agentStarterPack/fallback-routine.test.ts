@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { ConversationModelGateway, ProcessTurnInput, RoutineState } from "@radioso/conversation-contract";
+import { DefaultConversationEngine, DefaultRoutineRunner } from "@radioso/conversation-engine";
+import { RoutineNextStepSelector } from "@radioso/conversation-defaults";
+
 import {
   FALLBACK_ROUTINE_TEXT_FIELDS,
   ModelFallbackRoutineTextWriter,
@@ -8,7 +12,11 @@ import {
   tryBuildFallbackRoutine,
   type FallbackRoutineText,
 } from "../../../src/modules/agentStarterPack/fallbackRoutine.js";
-import { routineDefinitionDraftInputSchema, validateRoutineDefinition } from "../../../src/modules/routines/public.js";
+import { assertCandidateSnapshotIsRunnable, parseAgentRevisionSnapshot } from "../../../src/modules/agents/public.js";
+import type { PreparedSession } from "../../../src/modules/chat/services/chatSessionPreparer.js";
+import { routineEndingEffectsForTurn } from "../../../src/modules/chat/services/routineEndingEffects.js";
+import { HANDOFF_NOTIFY_ACTION_TYPE } from "../../../src/modules/chat/services/routines/contactRoutine.js";
+import { compileRoutineDefinition, routineDefinitionDraftInputSchema, validateRoutineDefinition } from "../../../src/modules/routines/public.js";
 
 const asDefinition = (draft: ReturnType<typeof buildFallbackRoutine>) => ({
   ...routineDefinitionDraftInputSchema.parse(draft),
@@ -95,6 +103,55 @@ describe("buildFallbackRoutine", () => {
     expect(validateRoutineDefinition(asDefinition(built!.draft))).toEqual({ ok: true, diagnostics: [] });
     expect(built!.draft.steps).toHaveLength(2);
     expect(built!.draft.slots.map((slot) => slot.key)).toEqual(["contact_email", "request"]);
+  });
+
+  // Every exit it has passes once the visitor gave what it asks, so the run reaches its hand-off.
+  it("hands off and queues handoff.notify once the visitor gave the request and an email address", async () => {
+    const compiled = compileRoutineDefinition(asDefinition(buildFallbackRoutine({ name: "take-a-message", text: textIn("en") })));
+    const variables = { request: "Please call me about a group booking.", contact_email: "ada@guests.example" };
+    // The selector's reading of the visitor's message: the fields it holds.
+    const selectorModel: ConversationModelGateway = {
+      complete: vi.fn(async () => ({ text: JSON.stringify({ claimsAuthority: false, condition: 1, offTopic: false, variables }) })),
+    };
+    const active: RoutineState = { sessionId: "s1", routineId: compiled.id, path: ["ask_request"], variables: {}, status: "active" };
+    const input: ProcessTurnInput = {
+      agent: { id: "agent-1", name: "Front desk" },
+      sessionId: "s1",
+      inputEvent: { id: "message-1", kind: "message", content: "A group booking, please. ada@guests.example" },
+      skills: [],
+      directives: [],
+      stores: { loadHistory: vi.fn(async () => []), appendEvent: vi.fn(async () => {}) },
+      modelGateway: { complete: vi.fn() },
+      dispatcher: { dispatch: vi.fn() },
+      directiveMatcher: { match: vi.fn(async () => []) },
+      selector: { select: vi.fn(async () => ({ selected: [], reason: "none" })) },
+      composer: { compose: vi.fn(async () => ({ answer: "", metadata: {} })) },
+      routineStore: { loadActive: vi.fn(async () => active), save: vi.fn(async () => {}), clear: vi.fn(async () => {}) },
+      routineRunner: new DefaultRoutineRunner([compiled], new RoutineNextStepSelector(selectorModel), {
+        render: vi.fn(async ({ step }) => ({ answer: `[${step.id}]`, metadata: {} })),
+      }),
+    };
+    const session = { conversation: { id: "conv-1" }, agent: { id: "agent-1" }, userMessage: { id: "message-1" } } as unknown as PreparedSession;
+
+    const result = await new DefaultConversationEngine().processTurn(input);
+    const effects = routineEndingEffectsForTurn({ session, workspaceId: "ws-1", turn: result });
+
+    expect(result.handoff).toMatchObject({ routineId: compiled.id, stepId: "hand_off", collected: variables });
+    expect(effects.ownershipHandoff).toMatchObject({ reason: "routine_handoff", routineId: compiled.id, stepId: "hand_off" });
+    expect(effects.actions?.map((action) => action.type)).toEqual([HANDOFF_NOTIFY_ACTION_TYPE]);
+    expect(effects.actions?.[0]?.payload).toMatchObject({ notice: { subject: "A visitor left a message", replyToSlot: "contact_email" } });
+  });
+
+  it("is released as it is built", () => {
+    const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const routine = { ...asDefinition(buildFallbackRoutine({ name: "take-a-message", text: textIn("en") })), id: "11111111-1111-4111-8111-111111111111", agentId, lineageId: "22222222-2222-4222-8222-222222222222" };
+
+    expect(() => assertCandidateSnapshotIsRunnable(parseAgentRevisionSnapshot({
+      customInstruction: "Answer guests warmly.",
+      directives: [],
+      routines: [routine],
+      contextVariableEnablements: [],
+    }))).not.toThrow();
   });
 });
 

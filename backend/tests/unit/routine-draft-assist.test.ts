@@ -763,6 +763,76 @@ describe("RoutineDraftAssistService", () => {
   });
 });
 
+// A slot-filled rule that names no field waits for its step's required fields; the drafter names them.
+describe("RoutineDraftAssistService slot-filled rules", () => {
+  const prose = "Ask for email, send the contact request, then confirm.";
+  const slotFilledFrom = (fromStep: string, guardText: string | null) => ({
+    ...validDraft().transitions[0], fromStep, toRef: "complete", guardKind: "slot_filled", guardText,
+  });
+  // Collects the email, then a step that collects nothing leads to the end.
+  const confirmStep = { ...validDraft().steps[0], stableStepId: "confirm", instruction: "Confirm the request.", ordinal: 1, metadata: {} };
+  const unnamedAfterConfirm = validDraft({
+    steps: [validDraft().steps[0], confirmStep],
+    transitions: [{ ...validDraft().transitions[0], toRef: "confirm" }, slotFilledFrom("confirm", null)],
+  });
+
+  it("names the fields its step collects when the draft's guard names none", async () => {
+    const textGenerationClient = new FakeTextClient([
+      completion(validDraft({ steps: [validDraft().steps[0]], transitions: [slotFilledFrom("collect_email", null)] })),
+    ]);
+    const { service } = createService(textGenerationClient);
+
+    const result = await service.draft(workspaceId, agentId, { prose });
+
+    expect(result.draft.transitions).toEqual([expect.objectContaining({ guardKind: "slot_filled", guardText: "{{slot.email}}" })]);
+    expect(result.validation).toEqual({ ok: true, diagnostics: [] });
+    expect(textGenerationClient.calls).toHaveLength(1);
+  });
+
+  it("keeps the fields a guard already names", async () => {
+    const textGenerationClient = new FakeTextClient([
+      completion(validDraft({ steps: [validDraft().steps[0]], transitions: [slotFilledFrom("collect_email", "once {{email}} is given")] })),
+    ]);
+    const { service } = createService(textGenerationClient);
+
+    const result = await service.draft(workspaceId, agentId, { prose });
+
+    expect(result.draft.transitions[0]?.guardText).toBe("once {{slot.email}} is given");
+  });
+
+  it("names them in the validation retry's draft too, which then repairs the first", async () => {
+    const textGenerationClient = new FakeTextClient([
+      completion(validDraft({ transitions: [validDraft().transitions[0]] })),
+      completion(validDraft({ steps: [validDraft().steps[0]], transitions: [slotFilledFrom("collect_email", null)] })),
+    ]);
+    const { service } = createService(textGenerationClient);
+
+    const result = await service.draft(workspaceId, agentId, { prose });
+
+    expect(result.source).toBe("validation_retry");
+    expect(result.draft.transitions).toEqual([expect.objectContaining({ guardKind: "slot_filled", guardText: "{{slot.email}}" })]);
+    expect(result.validation).toEqual({ ok: true, diagnostics: [] });
+  });
+
+  it("reports a rule whose step collects nothing to wait for, and puts it in front of the repair", async () => {
+    const textGenerationClient = new FakeTextClient([
+      completion(unnamedAfterConfirm),
+      completion(unnamedAfterConfirm),
+    ]);
+    const { service } = createService(textGenerationClient);
+
+    const result = await service.draft(workspaceId, agentId, { prose });
+
+    expect(textGenerationClient.calls[1]?.operation.attemptKey).toBe("validation_retry");
+    expect(textGenerationClient.calls[1]?.prompt).toContain('the guard from "confirm" names no slot and its step collects no required slot');
+    expect(result.validation.ok).toBe(false);
+    expect(result.validation.diagnostics).toEqual([expect.objectContaining({
+      code: "slot_filled_guard_waits_for_nothing",
+      location: "transition:confirm->complete",
+    })]);
+  });
+});
+
 describe("RoutineDraftAssistService caller options", () => {
   const prose = "Ask for the visitor's email, send the support request, then confirm.";
 

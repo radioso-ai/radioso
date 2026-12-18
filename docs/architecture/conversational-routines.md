@@ -1,7 +1,7 @@
 ---
 title: "Conversational Routines"
 description: "The engine-level design of multi-turn flows with slots, steps, guards, terminals, activation ranking, and runtime slot extraction mechanics."
-last_updated: 2026-12-09
+last_updated: 2026-12-18
 ---
 
 # Conversational Routines
@@ -57,7 +57,18 @@ are resolved without a model call, so the flow is predictable:
 - `default` — the unconditioned edge. If it is the only exit, the engine takes
   it immediately. If there are conditioned sibling edges, it is the last resort
   after those siblings do not match.
-- `slot_filled` — take it once the named slots are present.
+- `slot_filled` — take it once the slots its guard text names, as `{{slot.key}}`
+  references, are present. A guard that names none waits for every required slot
+  its step collects; the compiler reads that from where the steps collect, never
+  from the guard's words, and the routine drafter writes those slots into the
+  guard. On a step that collects no required slot, such a guard never passes:
+  validation reports it as `slot_filled_guard_waits_for_nothing`, and the release
+  gate refuses it. The routine drafter also checks a fresh draft for a guard
+  that waits for a declared slot no step collects and no tool step sets
+  (`slot_filled_guard_slot_not_collected`, reported only with `draftingChecks`).
+  A draft holding one goes to the drafter's repair, and the starter pack replaces
+  it with its fallback routine. Stored routines aren't judged on it: the opening
+  message or an invocation's input can fill such a slot.
 - `outcome` — take it based on the result of the preceding action.
 - `counter` — allow a bounded retry while a step is still under its attempt
   limit. Once the counter is exhausted, the default edge is forced. This is how

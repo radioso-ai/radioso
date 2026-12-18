@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { collectSlotKeys, collectedSlotsByStep, type SlotCollectionStep } from "../src/index.js";
+import {
+  collectSlotKeys,
+  collectedSlotsByStep,
+  slotFilledGuardSlots,
+  slotFilledGuardText,
+  slotsHoldingStep,
+  type SlotCollectionStep,
+} from "../src/index.js";
 
 const step = (
   stableStepId: string,
@@ -71,5 +78,69 @@ describe("collectedSlotsByStep", () => {
     const steps = [step("b", 1, "{{slot.two}}"), step("a", 0, "{{slot.one}}")];
     collectedSlotsByStep(steps);
     expect(steps.map((entry) => entry.stableStepId)).toEqual(["b", "a"]);
+  });
+});
+
+describe("slotsHoldingStep", () => {
+  const slots = [
+    { key: "arrival", required: true },
+    { key: "nights", required: true },
+    { key: "note", required: false },
+  ];
+
+  it("is the step's required slots: an optional one never holds it", () => {
+    expect(slotsHoldingStep(["arrival", "note", "nights"], slots)).toEqual(["arrival", "nights"]);
+  });
+
+  it("is every slot the step collects when it collects only optional ones", () => {
+    expect(slotsHoldingStep(["note"], slots)).toEqual(["note"]);
+  });
+
+  it("is empty for a step that collects nothing", () => {
+    expect(slotsHoldingStep([], slots)).toEqual([]);
+  });
+});
+
+describe("slotFilledGuardSlots", () => {
+  const definition = {
+    slots: [
+      { key: "arrival", required: true },
+      { key: "guests", required: true },
+      { key: "note", required: false },
+    ],
+    steps: [
+      step("collect", 0, "Ask for {{slot.arrival}}, {{slot.guests}} and anything else: {{slot.note}}"),
+      step("lookup", 1, "Check the dates.", "tool"),
+    ],
+  };
+
+  it("is the slots the guard names", () => {
+    expect(slotFilledGuardSlots(definition, { fromStep: "collect", guardText: "{{slot.guests}}" })).toEqual(["guests"]);
+  });
+
+  it.each([null, "", "   "])("is the required slots its step collects when the guard text %j names none", (guardText) => {
+    expect(slotFilledGuardSlots(definition, { fromStep: "collect", guardText })).toEqual(["arrival", "guests"]);
+  });
+
+  it("reads the step's slots, never the guard's words", () => {
+    expect(slotFilledGuardSlots(definition, { fromStep: "collect", guardText: "when the guests and arrival are given" }))
+      .toEqual(["arrival", "guests"]);
+  });
+
+  it("is empty when the guard names none and its step collects nothing", () => {
+    expect(slotFilledGuardSlots(definition, { fromStep: "lookup", guardText: null })).toEqual([]);
+  });
+
+  it("is empty when the guard names none and its step collects only optional slots", () => {
+    const optionalOnly = { ...definition, steps: [step("collect", 0, "Anything else? {{slot.note}}")] };
+    expect(slotFilledGuardSlots(optionalOnly, { fromStep: "collect", guardText: null })).toEqual([]);
+  });
+});
+
+describe("slotFilledGuardText", () => {
+  it("names each slot as a reference that reads back as the same slots", () => {
+    const text = slotFilledGuardText(["arrival", "guests"]);
+    expect(text).toBe("{{slot.arrival}} {{slot.guests}}");
+    expect(collectSlotKeys(text)).toEqual(["arrival", "guests"]);
   });
 });

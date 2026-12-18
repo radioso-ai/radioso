@@ -117,7 +117,9 @@ describeIntegration("the first conversation (Postgres)", () => {
         const rows = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN ${query.sql}`, [...query.parameters]);
         return rows.rows.map((row) => row["QUERY PLAN"]).join("\n");
       });
-      expect(plan).toMatch(/idx_conversations_workspace_(agent_updated_id|created_at)/u);
+      // Which index the planner picks is its call; the read only has to avoid the whole table.
+      expect(plan).not.toMatch(/Seq Scan on conversations\b/u);
+      expect(plan).toMatch(/(?:Index Scan|Index Only Scan) using \S+ on conversations\b|Bitmap Heap Scan on conversations\b/u);
     });
   });
 

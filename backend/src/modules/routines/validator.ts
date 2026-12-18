@@ -7,6 +7,7 @@ import type { AvailableContextVariable, ContextVariableValueType } from "../cont
 import { consentDiagnostics, safeConsentValidationMessages } from "./consentValidation.js";
 import { presentBindingDiagnostics, safePresentBindingValidationMessages } from "./presentBindingValidation.js";
 import { safeSaveTargetValidationMessages, saveTargetDiagnostics } from "./saveTargetValidation.js";
+import { safeSlotFilledGuardValidationMessages, slotFilledGuardDiagnostics } from "./slotFilledGuardValidation.js";
 import { reservedRoutineToolNames } from "./exposure/reservedToolNames.js";
 import { analyzeGuaranteedVariablesOnEntry } from "./variablePopulation.js";
 
@@ -112,6 +113,7 @@ const safeRoutineValidationMessages: Partial<Record<RoutineValidationCode, strin
   ...safeConsentValidationMessages,
   ...safePresentBindingValidationMessages,
   ...safeSaveTargetValidationMessages,
+  ...safeSlotFilledGuardValidationMessages,
 };
 
 const replyToSlotInvalidMessage = (
@@ -168,6 +170,21 @@ export interface RoutineValidationContext {
    * compiles.
    */
   agentDefaultLocale?: string;
+  /**
+   * Set by the compile path only. Everywhere else a `slot_filled` guard that waits for nothing (it
+   * names no slot and its step collects no required one) is a diagnostic, so a draft is repaired and
+   * a release refused. A revision published before that rule may still hold one; it compiles to a
+   * guard that never passes, as it always has.
+   */
+  acceptDeadSlotFilledGuards?: boolean;
+  /**
+   * Set by the routine drafter only. Also reports what judges a fresh draft but not a stored
+   * routine: a `slot_filled` guard waiting for a slot no step asks for
+   * (`slot_filled_guard_slot_not_collected`). A stored routine can have that slot filled from the
+   * message that starts it or from an invocation's input, so the release gate, serving and the
+   * editor never set this.
+   */
+  draftingChecks?: boolean;
 }
 
 const slotReferencePattern = /\{\{\s*slot\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/gu;
@@ -907,6 +924,9 @@ export const validateRoutineDefinition = (
   }
   diagnostics.push(...presentBindingDiagnostics(definition));
   diagnostics.push(...saveTargetDiagnostics(definition, context.saveTargetAttributes ?? context.availableContextVariables));
+  if (!context.acceptDeadSlotFilledGuards) {
+    diagnostics.push(...slotFilledGuardDiagnostics(definition, { draftingChecks: context.draftingChecks === true }));
+  }
 
   // Slice 3 seam: validate referenced action types against the action registry and
   // per-agent capability policy before publish.

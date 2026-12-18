@@ -104,6 +104,7 @@ const setup = (input: {
     draft: vi.fn(input.routineDraft ?? (async (_ws: string, _agent: string, request: { prose: string }, options: { name?: string }) => ({
       draft: routineDefinition(options.name ?? (request.prose.startsWith("Frage") ? "termin-buchen-entwurf" : "assist-chosen-name")),
       validation: { ok: true, diagnostics: [] },
+      draftingDiagnostics: [],
       source: "first" as const,
     }))),
   };
@@ -439,6 +440,7 @@ describe("StarterPackDraftService repair and fallback", () => {
       return {
         draft: routineDefinition(name),
         validation: next.ok ? validValidation : invalidValidation,
+        draftingDiagnostics: [],
         source: next.source ?? "first",
       };
     };

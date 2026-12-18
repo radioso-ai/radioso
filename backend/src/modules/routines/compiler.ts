@@ -1,10 +1,16 @@
 import type { Routine, RoutineGuard, RoutineOperatorNoticeTemplate, RoutineSlotSchema, RoutineStep, RoutineTransition } from "@radioso/conversation-contract";
-import { collectContextVariableRefs, endingNotifiesOperators, routineEntryStepId } from "@radioso/routine-definition";
+import {
+  collectContextVariableRefs,
+  endingNotifiesOperators,
+  routineEntryStepId,
+  slotFilledGuardSlots,
+  slotsHoldingStep,
+} from "@radioso/routine-definition";
 
 import { consentWordingMetadata } from "./consent/consentWording.js";
 import { withConsentGates } from "./consentGates.js";
 import type { RoutineDefinition, RoutineStepMetadata } from "./domain.js";
-import { collectSlotKeys, collectedSlotsByStep } from "./slotCollection.js";
+import { collectedSlotsByStep } from "./slotCollection.js";
 import { validateRoutineDefinition } from "./validator.js";
 
 // The compiled routine id IS the definition id. Directive scope tags
@@ -40,12 +46,15 @@ const parsePositiveInteger = (value: string | null): number | null => {
   return Number.isInteger(parsed) && parsed > 0 && String(parsed) === value.trim() ? parsed : null;
 };
 
-const guardFor = (transition: RoutineDefinition["transitions"][number]): RoutineGuard | undefined => {
+const guardFor = (
+  definition: RoutineDefinition,
+  transition: RoutineDefinition["transitions"][number],
+): RoutineGuard | undefined => {
   switch (transition.guardKind) {
-    case "slot_filled": {
-      const slots = collectSlotKeys(transition.guardText ?? "");
-      return { kind: "slot_filled", slots };
-    }
+    case "slot_filled":
+      // A guard that names no slot waits for every required slot its step collects (`slotFilledGuardSlots`).
+      // Required only: unlike `slotsHoldingStep`, it never falls back to optional slots.
+      return { kind: "slot_filled", slots: slotFilledGuardSlots(definition, transition) };
     case "outcome": {
       const status = transition.outcomeStatus ?? transition.guardText;
       return status ? { kind: "outcome", status: status } : undefined;
@@ -100,7 +109,8 @@ const operatorNoticeTemplate = (
 });
 
 export const compileRoutineDefinition = (definition: RoutineDefinition): Routine => {
-  const validation = validateRoutineDefinition(definition);
+  // A revision published before a slot-filled guard that waits for nothing was refused still compiles.
+  const validation = validateRoutineDefinition(definition, { acceptDeadSlotFilledGuards: true });
   if (!validation.ok) {
     const details = validation.diagnostics.map((diagnostic) => `${diagnostic.location}: ${diagnostic.message}`).join("; ");
     throw new Error(`routine_definition_invalid:${details}`);
@@ -155,12 +165,8 @@ export const compileRoutineDefinition = (definition: RoutineDefinition): Routine
   // selector can judge "did the user answer?" by meaning (no keyword matching). It names
   // the step's required slots — an optional slot never holds a step (#1371) — and falls
   // back to every collected slot when the step collects only optional ones.
-  const requiredSlotKeys = new Set(definition.slots.filter((slot) => slot.required).map((slot) => slot.key));
-  const autoGateCondition = (collected: string[]): string => {
-    const required = collected.filter((slot) => requiredSlotKeys.has(slot));
-    const gating = required.length > 0 ? required : collected;
-    return `The user provided ${gating.map((slot) => `{{slot.${slot}}}`).join(" and ")}.`;
-  };
+  const autoGateCondition = (collected: string[]): string =>
+    `The user provided ${slotsHoldingStep(collected, definition.slots).map((slot) => `{{slot.${slot}}}`).join(" and ")}.`;
 
   const slots: RoutineSlotSchema[] = [...definition.slots]
     .sort((left, right) => left.ordinal - right.ordinal)
@@ -246,7 +252,7 @@ export const compileRoutineDefinition = (definition: RoutineDefinition): Routine
           origin: "compiler_slot_gate",
         };
       }
-      const guard = guardFor(transition);
+      const guard = guardFor(definition, transition);
       return {
         from: transition.fromStep,
         to: transition.toRef,

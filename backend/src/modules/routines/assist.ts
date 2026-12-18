@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { collectSlotKeys, slotFilledGuardSlots, slotFilledGuardText } from "@radioso/routine-definition";
 import { z } from "zod";
 
 import type { AgentRepositoryPort } from "../../db/repositories/agentRepository.js";
@@ -21,6 +22,7 @@ import {
   type RoutineValidationDiagnostic,
   type RoutineValidationResult,
 } from "./validator.js";
+import { isDraftingCheckDiagnostic } from "./slotFilledGuardValidation.js";
 
 export interface RoutineDraftAssistTextGenerationPort {
   complete(input: {
@@ -54,10 +56,20 @@ type RoutineDraftAssistOptions = {
 };
 type RoutineDraftAssistResponse = {
   draft: RoutineDefinitionDraftInput;
+  /** The draft's validation as saving and publishing report it. */
   validation: RoutineValidationResult;
+  /**
+   * What the drafting checks (`draftingChecks`) still find on the returned draft: a rule that
+   * judges a fresh draft but not a stored routine. Never part of `validation`; a caller that
+   * replaces a bad draft reads it.
+   */
+  draftingDiagnostics: RoutineValidationDiagnostic[];
   /** `validation_retry` when the retry with the diagnostics produced the returned draft. */
   source: "first" | "validation_retry";
 };
+
+const findingsOf = (response: RoutineDraftAssistResponse): RoutineValidationDiagnostic[] =>
+  [...response.validation.diagnostics, ...response.draftingDiagnostics];
 
 type RoutineDraftAssistAgentContext = {
   id: string;
@@ -213,6 +225,22 @@ const hintedSlotKeysUsedInDraft = (
   return variableHints.filter((key) => new RegExp(`(^|[^A-Za-z0-9_])@${key}\\b`, "u").test(text));
 };
 
+// A slot-filled rule whose guard names no field waits for every required field its step collects.
+// The model can leave the fields out, so the draft names them and the rule reads as it runs. A rule
+// whose step collects no required field waits for nothing: it stays as written, and validation
+// reports it to the repair.
+const withSlotFilledGuardNamed = <TTransition extends RoutineDefinitionDraftInput["transitions"][number]>(
+  draft: Pick<RoutineDefinitionDraftInput, "slots" | "steps">,
+  transition: TTransition,
+): TTransition => {
+  if (transition.guardKind !== "slot_filled" || collectSlotKeys(transition.guardText ?? "").length > 0) {
+    return transition;
+  }
+  const waitsFor = slotFilledGuardSlots(draft, transition);
+  // A step that collects no required slot is left as written, for validation to refuse.
+  return waitsFor.length > 0 ? { ...transition, guardText: slotFilledGuardText(waitsFor) } : transition;
+};
+
 const normalizeDraftSlotReferences = (
   draft: RoutineDefinitionDraftInput,
   variableHints: string[] = [],
@@ -235,14 +263,15 @@ const normalizeDraftSlotReferences = (
   if (slotKeys.size === 0) {
     return draft;
   }
+  const steps = draft.steps.map((step) => ({
+    ...step,
+    instruction: normalizeSlotReferencesInText(step.instruction, slotKeys) ?? step.instruction,
+  }));
   return {
     ...draft,
     slots,
-    steps: draft.steps.map((step) => ({
-      ...step,
-      instruction: normalizeSlotReferencesInText(step.instruction, slotKeys) ?? step.instruction,
-    })),
-    transitions: draft.transitions.map((transition) => ({
+    steps,
+    transitions: draft.transitions.map((transition) => withSlotFilledGuardNamed({ slots, steps }, {
       ...transition,
       guardText: normalizeSlotReferencesInText(transition.guardText, slotKeys),
     })),
@@ -436,7 +465,7 @@ export class RoutineDraftAssistService {
     options: RoutineDraftAssistOptions;
   }): Promise<RoutineDraftAssistResponse> {
     const original = this.finalizeDraft(input.agentId, input.draft, input.actionCatalog, input.options.name);
-    if (original.validation.diagnostics.length === 0) {
+    if (findingsOf(original).length === 0) {
       return original;
     }
 
@@ -444,7 +473,7 @@ export class RoutineDraftAssistService {
       workspaceId: input.workspaceId,
       agentId: input.agentId,
       requestId: input.requestId,
-      prompt: appendValidationDiagnosticsToPrompt(input.prompt, original.validation.diagnostics),
+      prompt: appendValidationDiagnosticsToPrompt(input.prompt, findingsOf(original)),
       proseLength: input.proseLength,
       attemptKey: "validation_retry",
       catalogSize: input.actionCatalog.length,
@@ -463,7 +492,7 @@ export class RoutineDraftAssistService {
     }
 
     const corrected = this.finalizeDraft(input.agentId, retryDraft, input.actionCatalog, input.options.name);
-    return corrected.validation.diagnostics.length < original.validation.diagnostics.length
+    return findingsOf(corrected).length < findingsOf(original).length
       ? { ...corrected, source: "validation_retry" }
       : original;
   }
@@ -613,15 +642,16 @@ export class RoutineDraftAssistService {
     name: string | undefined,
   ): RoutineDraftAssistResponse {
     const normalizedDraft = normalizeDraftSlotReferences(name === undefined ? draft : { ...draft, name });
-    const validation = validateRoutineDefinition(draftDefinitionFromInput(agentId, normalizedDraft));
+    const checked = validateRoutineDefinition(draftDefinitionFromInput(agentId, normalizedDraft), { draftingChecks: true });
     const catalogValidationDiagnostics = catalogDiagnostics(normalizedDraft, actionCatalog);
-    const diagnostics = [...validation.diagnostics, ...catalogValidationDiagnostics];
+    const diagnostics = [...checked.diagnostics.filter((diagnostic) => !isDraftingCheckDiagnostic(diagnostic)), ...catalogValidationDiagnostics];
     return {
       draft: normalizedDraft,
       validation: {
         ok: diagnostics.length === 0,
         diagnostics,
       },
+      draftingDiagnostics: checked.diagnostics.filter(isDraftingCheckDiagnostic),
       source: "first",
     };
   }

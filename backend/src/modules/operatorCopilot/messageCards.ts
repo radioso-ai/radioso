@@ -25,8 +25,13 @@ export interface CopilotCardType<TAnswer = unknown> {
   readonly answerSchema: ZodType<TAnswer>;
   /** Null when the card's subject is gone; the card is then left out of the thread. */
   present(input: { workspaceId: string; cardRef: CopilotCardData }): Promise<CopilotCardData | null>;
-  /** Settles the answer with the card's owner. Runs once per card: a second answer is refused before it gets here. */
-  answer(input: { workspaceId: string; operatorUserId: string; cardRef: CopilotCardData; answer: TAnswer }): Promise<void>;
+  /**
+   * Settles the answer with the card's owner, before the card is marked answered, so a failure
+   * between the two leaves the owner told and the card open. Idempotent per `cardId`: the owner
+   * keeps the first answer, reports a repeat of it as `recorded` again, and a different later
+   * answer as `already_answered`. A throw refuses the answer and leaves the card open.
+   */
+  answer(input: { workspaceId: string; operatorUserId: string; cardId: string; cardRef: CopilotCardData; answer: TAnswer }): Promise<"recorded" | "already_answered">;
 }
 
 /** A card as the operator sees it, live on the `card` event and on every reload of its message. */
@@ -124,28 +129,27 @@ export const withCopilotCards = async <TMessage extends { readonly id: string }>
 };
 
 /**
- * Settles a card answer with the card's owner before the model runs: the card must be this
- * conversation's and of a registered type, the operator must hold its permissions now, the answer
- * must fit its schema, and the card must still be open. The claim is taken first so two clicks
- * cannot both answer, and given back if the owner refuses the answer.
+ * Settles a card answer with the card's owner before the model runs: the card must be on one of
+ * this conversation's messages and of a registered type, the operator must hold its permissions
+ * now, the answer must fit its schema, and the card must still be open. The owner hears first and
+ * keeps the first answer, so two clicks cannot both answer and a failure before the card is marked
+ * loses nothing: answering again settles it. Without a store or registry no card is found.
  */
 export const settleCopilotCardAnswer = async (
-  deps: CopilotCardDeps & { readonly currentAuthorization: CopilotCurrentAuthorizationPort; readonly now: () => Date },
+  deps: { readonly threads: CopilotThreadStore | undefined; readonly cards: CopilotCardRegistry | undefined; readonly currentAuthorization: CopilotCurrentAuthorizationPort; readonly now: () => Date },
   input: { workspaceId: string; accountId: string; operatorUserId: string; conversationId: string; cardId: string; answer: unknown },
 ): Promise<CopilotStoredCard> => {
-  const card = await deps.threads.findCard({ workspaceId: input.workspaceId, conversationId: input.conversationId, cardId: input.cardId });
-  const type = card ? deps.cards.get(card.cardType) : undefined;
-  if (!card || !type) throw cardNotFound();
+  const { threads, cards } = deps;
+  const card = threads && cards ? await threads.findCard({ workspaceId: input.workspaceId, conversationId: input.conversationId, cardId: input.cardId }) : null;
+  const type = card ? cards?.get(card.cardType) : undefined;
+  if (!threads || !card || !type || card.messageId === null) throw cardNotFound();
   const permitted = await deps.currentAuthorization.hasAllPermissions({ workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, requiredPermissions: type.permissions });
   if (!permitted) throw forbidden("You do not have permission to answer this card.");
   const parsed = type.answerSchema.safeParse(input.answer);
   if (!parsed.success) throw invalidCardAnswer(parsed.error.issues);
-  if (card.answeredAt !== null || !(await deps.threads.claimCardAnswer({ workspaceId: input.workspaceId, cardId: card.id, answeredAt: deps.now() }))) throw cardAlreadyAnswered();
-  try {
-    await type.answer({ workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, cardRef: card.cardRef, answer: parsed.data });
-  } catch (error) {
-    await deps.threads.releaseCardAnswer({ workspaceId: input.workspaceId, cardId: card.id });
-    throw error;
-  }
+  if (card.answeredAt !== null) throw cardAlreadyAnswered();
+  const outcome = await type.answer({ workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, cardId: card.id, cardRef: card.cardRef, answer: parsed.data });
+  await threads.markCardAnswered({ workspaceId: input.workspaceId, cardId: card.id, answeredAt: deps.now() });
+  if (outcome === "already_answered") throw cardAlreadyAnswered();
   return card;
 };

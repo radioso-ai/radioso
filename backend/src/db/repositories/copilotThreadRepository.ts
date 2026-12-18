@@ -114,24 +114,13 @@ export class CopilotThreadRepository implements CopilotThreadStore {
     return rows.map(mapCard);
   }
 
-  async claimCardAnswer(input: { workspaceId: string; cardId: string; answeredAt: Date }): Promise<boolean> {
-    const claimed = await this.db
+  async markCardAnswered(input: { workspaceId: string; cardId: string; answeredAt: Date }): Promise<void> {
+    await this.db
       .updateTable("copilot_message_cards")
       .set({ answered_at: input.answeredAt })
       .where("id", "=", input.cardId)
       .where("workspace_id", "=", input.workspaceId)
       .where("answered_at", "is", null)
-      .returning(["id"])
-      .executeTakeFirst();
-    return claimed !== undefined;
-  }
-
-  async releaseCardAnswer(input: { workspaceId: string; cardId: string }): Promise<void> {
-    await this.db
-      .updateTable("copilot_message_cards")
-      .set({ answered_at: null, answer_message_id: null })
-      .where("id", "=", input.cardId)
-      .where("workspace_id", "=", input.workspaceId)
       .execute();
   }
 

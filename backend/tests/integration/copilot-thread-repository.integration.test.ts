@@ -71,10 +71,12 @@ describeIntegration("CopilotThreadRepository (Postgres)", () => {
     expect((await threads.findCard({ workspaceId, conversationId: conversation.id, cardId: card.id }))?.messageId).toBe(reply.id);
     expect(await threads.findCard({ workspaceId: otherWorkspaceId, conversationId: conversation.id, cardId: card.id })).toBeNull();
 
-    expect(await threads.claimCardAnswer({ workspaceId, cardId: card.id, answeredAt: new Date() })).toBe(true);
-    expect(await threads.claimCardAnswer({ workspaceId, cardId: card.id, answeredAt: new Date() })).toBe(false);
-    await threads.releaseCardAnswer({ workspaceId, cardId: card.id });
-    expect(await threads.claimCardAnswer({ workspaceId, cardId: card.id, answeredAt: new Date() })).toBe(true);
+    const firstAnswer = new Date("2026-12-18T10:00:00.000Z");
+    await threads.markCardAnswered({ workspaceId: otherWorkspaceId, cardId: card.id, answeredAt: firstAnswer });
+    expect((await threads.findCard({ workspaceId, conversationId: conversation.id, cardId: card.id }))?.answeredAt).toBeNull();
+    await threads.markCardAnswered({ workspaceId, cardId: card.id, answeredAt: firstAnswer });
+    await threads.markCardAnswered({ workspaceId, cardId: card.id, answeredAt: new Date("2026-12-18T11:00:00.000Z") });
+    expect((await threads.findCard({ workspaceId, conversationId: conversation.id, cardId: card.id }))?.answeredAt).toEqual(firstAnswer);
     const receipt = await conversations.createMessage({ conversationId: conversation.id, role: "operator", content: "Parking" });
     await threads.recordCardAnswerMessage({ workspaceId, cardId: card.id, answerMessageId: receipt.id });
 

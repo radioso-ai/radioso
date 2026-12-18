@@ -145,15 +145,8 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
     return this.cards.filter((card) => card.workspaceId === input.workspaceId && card.conversationId === input.conversationId);
   }
 
-  async claimCardAnswer(input: { workspaceId: string; cardId: string; answeredAt: Date }): Promise<boolean> {
-    const open = this.cards.find((card) => card.id === input.cardId && card.workspaceId === input.workspaceId && card.answeredAt === null);
-    if (!open) return false;
-    this.replaceCards((card) => card.id === open.id, (card) => ({ ...card, answeredAt: input.answeredAt }));
-    return true;
-  }
-
-  async releaseCardAnswer(input: { workspaceId: string; cardId: string }): Promise<void> {
-    this.replaceCards((card) => card.id === input.cardId && card.workspaceId === input.workspaceId, (card) => ({ ...card, answeredAt: null, answerMessageId: null }));
+  async markCardAnswered(input: { workspaceId: string; cardId: string; answeredAt: Date }): Promise<void> {
+    this.replaceCards((card) => card.id === input.cardId && card.workspaceId === input.workspaceId && card.answeredAt === null, (card) => ({ ...card, answeredAt: input.answeredAt }));
   }
 
   async recordCardAnswerMessage(input: { workspaceId: string; cardId: string; answerMessageId: string }): Promise<void> {

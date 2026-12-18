@@ -50,10 +50,8 @@ export interface CopilotThreadStore {
   findCard(input: { workspaceId: string; conversationId: string; cardId: string }): Promise<CopilotStoredCard | null>;
   /** The conversation's cards, oldest first. */
   listCards(input: { workspaceId: string; conversationId: string }): Promise<ReadonlyArray<CopilotStoredCard>>;
-  /** Marks the card answered unless it already is; false when another answer got there first. */
-  claimCardAnswer(input: { workspaceId: string; cardId: string; answeredAt: Date }): Promise<boolean>;
-  /** Gives the claim back when the owner refused the answer, so the operator can answer again. */
-  releaseCardAnswer(input: { workspaceId: string; cardId: string }): Promise<void>;
+  /** Marks the card answered once its owner holds an answer; a card already marked keeps its time. */
+  markCardAnswered(input: { workspaceId: string; cardId: string; answeredAt: Date }): Promise<void>;
   recordCardAnswerMessage(input: { workspaceId: string; cardId: string; answerMessageId: string }): Promise<void>;
   /**
    * Writes a completed Ray message and its card or proposal in one transaction. `duplicate` when a

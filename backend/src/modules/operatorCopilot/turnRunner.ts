@@ -260,10 +260,8 @@ export class CopilotTurnRunner {
   }
 
   private async settleCardAnswer(input: CopilotTurnInput, conversationId: string, cardAnswer: { cardId: string; answer: unknown }): Promise<CopilotStoredCard> {
-    const { threads, cards } = this.deps;
-    if (!threads || !cards) throw new CopilotNotFoundError();
     return settleCopilotCardAnswer(
-      { threads, cards, currentAuthorization: this.deps.currentAuthorization, now: this.deps.now ?? (() => new Date()) },
+      { threads: this.deps.threads, cards: this.deps.cards, currentAuthorization: this.deps.currentAuthorization, now: this.deps.now ?? (() => new Date()) },
       { workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, conversationId, cardId: cardAnswer.cardId, answer: cardAnswer.answer },
     );
   }

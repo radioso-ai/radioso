@@ -19,11 +19,11 @@ const questionCard = (overrides: Partial<CopilotCardType<{ chip: number }>> = {}
   permissions: ["workspace.agents.manage"],
   answerSchema: z.object({ chip: z.number().int().min(0).max(2) }).strict(),
   present: async ({ cardRef }) => ({ slot: cardRef.slot, guesses: ["Parking", "Shuttle", "Breakfast"] }),
-  answer: vi.fn(async () => {}),
+  answer: vi.fn(async () => "recorded" as const),
   ...overrides,
 });
 
-const setup = (options: { cardTypes?: ReadonlyArray<CopilotCardType<{ chip: number }>>; trace?: (cardId: string | null) => AgentTraceEvent[]; permitted?: boolean; reserveRelease?: () => Promise<void> } = {}) => {
+const setup = (options: { cardTypes?: ReadonlyArray<CopilotCardType<{ chip: number }>>; trace?: (cardId: string | null) => AgentTraceEvent[]; permitted?: boolean; reserveRelease?: () => Promise<void>; registry?: false } = {}) => {
   const repository = new InMemoryCopilotRepository();
   const order: string[] = [];
   let showCardId: string | null = null;
@@ -40,7 +40,7 @@ const setup = (options: { cardTypes?: ReadonlyArray<CopilotCardType<{ chip: numb
     contributedProposals: noContributedCopilotProposals,
     repository,
     threads: repository,
-    cards: createCopilotCardRegistry(options.cardTypes ?? [questionCard()]),
+    ...(options.registry === false ? {} : { cards: createCopilotCardRegistry(options.cardTypes ?? [questionCard()]) }),
     capabilityRunner: { runStreaming },
     usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn() },
     auditService: { record: vi.fn(async () => {}) },
@@ -70,7 +70,14 @@ const setup = (options: { cardTypes?: ReadonlyArray<CopilotCardType<{ chip: numb
     showCardId = card.id;
     return card;
   };
-  return { service, repository, runStreaming, release, order, turn, thread, showCard };
+  /** A card on a Ray message already in the thread: the one an operator can answer. */
+  const postedCard = async (conversationId: string) => {
+    const card = await showCard(conversationId);
+    const message = await repository.createMessage({ conversationId, role: "copilot", content: "Which of these comes up most?", outcome: "completed" });
+    await repository.attachCardsToMessage({ workspaceId, conversationId, cardIds: [card.id], messageId: message.id });
+    return card;
+  };
+  return { service, repository, runStreaming, release, order, turn, thread, showCard, postedCard };
 };
 
 const shown = (cardId: string | null): AgentTraceEvent[] => [
@@ -110,25 +117,25 @@ describe("cards on Ray's messages", () => {
 
 describe("a card answer", () => {
   it("is settled with the card's owner before the model runs, and the turn's operator message becomes its receipt", async () => {
-    const answer = vi.fn(async () => { harness.order.push("answer"); });
+    const answer = vi.fn(async () => { harness.order.push("answer"); return "recorded" as const; });
     const harness = setup({ cardTypes: [questionCard({ answer })] });
     const conversationId = await harness.thread();
-    const card = await harness.showCard(conversationId);
+    const card = await harness.postedCard(conversationId);
 
     await harness.turn(conversationId, { cardId: card.id, answer: { chip: 1 } });
 
     expect(harness.order).toEqual(["answer", "model"]);
-    expect(answer).toHaveBeenCalledWith({ workspaceId, operatorUserId, cardRef: { briefId: "brief-1", slot: "first_question" }, answer: { chip: 1 } });
+    expect(answer).toHaveBeenCalledWith({ workspaceId, operatorUserId, cardId: card.id, cardRef: { briefId: "brief-1", slot: "first_question" }, answer: { chip: 1 } });
     const operatorMessage = harness.repository.messages.find((message) => message.role === "operator");
     expect(harness.repository.cards[0]).toMatchObject({ answeredAt: expect.any(Date), answerMessageId: operatorMessage?.id });
     expect(harness.runStreaming.mock.calls[0][0].userMessage).toContain('"question"');
   });
 
   it("is refused when it does not fit the card, naming where without echoing it", async () => {
-    const answer = vi.fn(async () => {});
+    const answer = vi.fn(async () => "recorded" as const);
     const harness = setup({ cardTypes: [questionCard({ answer })] });
     const conversationId = await harness.thread();
-    const card = await harness.showCard(conversationId);
+    const card = await harness.postedCard(conversationId);
 
     await expect(harness.turn(conversationId, { cardId: card.id, answer: { chip: 7 } })).rejects.toMatchObject({ statusCode: 400, code: "invalid_card_answer", details: { issues: [{ path: "chip", code: "too_big" }] } });
     expect(answer).not.toHaveBeenCalled();
@@ -140,7 +147,7 @@ describe("a card answer", () => {
   it("is taken once: a second answer to the same card is a conflict", async () => {
     const harness = setup();
     const conversationId = await harness.thread();
-    const card = await harness.showCard(conversationId);
+    const card = await harness.postedCard(conversationId);
     await harness.turn(conversationId, { cardId: card.id, answer: { chip: 0 } });
 
     await expect(harness.turn(conversationId, { cardId: card.id, answer: { chip: 2 } })).rejects.toMatchObject({ statusCode: 409, code: "card_already_answered" });
@@ -150,7 +157,7 @@ describe("a card answer", () => {
   it("leaves the card open when its owner refuses the answer, so the operator can answer again", async () => {
     const harness = setup({ cardTypes: [questionCard({ answer: async () => { throw new Error("brief is signed"); } })] });
     const conversationId = await harness.thread();
-    const card = await harness.showCard(conversationId);
+    const card = await harness.postedCard(conversationId);
 
     await expect(harness.turn(conversationId, { cardId: card.id, answer: { chip: 0 } })).rejects.toThrow("brief is signed");
     expect(harness.repository.cards[0].answeredAt).toBeNull();
@@ -160,7 +167,7 @@ describe("a card answer", () => {
   it("finds only the conversation's own cards", async () => {
     const harness = setup();
     const other = await harness.thread();
-    const card = await harness.showCard(other);
+    const card = await harness.postedCard(other);
     const conversationId = await harness.thread();
 
     await expect(harness.turn(conversationId, { cardId: card.id, answer: { chip: 0 } })).rejects.toMatchObject({ statusCode: 404, code: "card_not_found" });
@@ -169,10 +176,59 @@ describe("a card answer", () => {
   it("is refused for an operator who does not hold the card's permissions", async () => {
     const harness = setup({ permitted: false });
     const conversationId = await harness.thread();
-    const card = await harness.showCard(conversationId);
+    const card = await harness.postedCard(conversationId);
 
     await expect(harness.turn(conversationId, { cardId: card.id, answer: { chip: 0 } })).rejects.toMatchObject({ statusCode: 403 });
     expect(harness.repository.cards[0].answeredAt).toBeNull();
+  });
+
+  it("is refused for a card no message carries yet, before its owner hears of it", async () => {
+    const answer = vi.fn(async () => "recorded" as const);
+    const harness = setup({ cardTypes: [questionCard({ answer })] });
+    const conversationId = await harness.thread();
+    const card = await harness.showCard(conversationId);
+
+    await expect(harness.turn(conversationId, { cardId: card.id, answer: { chip: 0 } })).rejects.toMatchObject({ statusCode: 404, code: "card_not_found" });
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it("is a card that is not found when the deployment registers no card types", async () => {
+    const harness = setup({ registry: false });
+    const conversationId = await harness.thread();
+    const card = await harness.postedCard(conversationId);
+
+    await expect(harness.turn(conversationId, { cardId: card.id, answer: { chip: 0 } })).rejects.toMatchObject({ statusCode: 404, code: "card_not_found" });
+    expect(harness.repository.conversations[0].status).toBe("idle");
+  });
+
+  it("reaches the owner before the card is marked, so an answer cut off between the two settles when the operator answers again", async () => {
+    const kept = new Map<string, number>();
+    const answer = vi.fn(async ({ cardId, answer: given }: { cardId: string; answer: { chip: number } }) => {
+      const first = kept.get(cardId);
+      if (first === undefined) kept.set(cardId, given.chip);
+      return first === undefined || first === given.chip ? "recorded" as const : "already_answered" as const;
+    });
+    const harness = setup({ cardTypes: [questionCard({ answer })] });
+    const conversationId = await harness.thread();
+    const card = await harness.postedCard(conversationId);
+    vi.spyOn(harness.repository, "markCardAnswered").mockRejectedValueOnce(new Error("connection reset"));
+
+    await expect(harness.turn(conversationId, { cardId: card.id, answer: { chip: 1 } })).rejects.toThrow("connection reset");
+    expect(kept.get(card.id)).toBe(1);
+    expect(harness.repository.cards[0].answeredAt).toBeNull();
+
+    await harness.turn(conversationId, { cardId: card.id, answer: { chip: 1 } });
+    expect(harness.repository.cards[0].answeredAt).toEqual(expect.any(Date));
+  });
+
+  it("is a conflict when the owner already holds another answer, and the card then shows as answered", async () => {
+    const harness = setup({ cardTypes: [questionCard({ answer: vi.fn(async () => "already_answered" as const) })] });
+    const conversationId = await harness.thread();
+    const card = await harness.postedCard(conversationId);
+
+    await expect(harness.turn(conversationId, { cardId: card.id, answer: { chip: 2 } })).rejects.toMatchObject({ statusCode: 409, code: "card_already_answered" });
+    expect(harness.repository.cards[0].answeredAt).toEqual(expect.any(Date));
+    expect(harness.runStreaming).not.toHaveBeenCalled();
   });
 });
 

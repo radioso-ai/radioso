@@ -99,6 +99,25 @@ test("an operator sees who each notice was sent to, why one was not, and asks an
     .toHaveAttribute("href", new RegExp(`/w/${workspaceKey}/activity\\?.*itemId=${conversationId}`));
 });
 
+test("a test notice shows when its recipient confirmed it arrived, and only then", async ({ page }) => {
+  await seedDashboardStorage(page);
+  await installDashboardApiMocks(page, {
+    notificationDeliveries: [
+      delivery(1, { kind: "test", conversationId: null, recipientEmail: "maya@stillwater.example", receivedAt: "2026-11-07T12:05:00.000Z" }),
+      delivery(2, { kind: "test", conversationId: null, recipientEmail: "jo@stillwater.example" }),
+    ],
+  });
+  await installEffectiveRole(page, "admin");
+
+  await openSkills(page);
+
+  const recent = page.getByRole("region", { name: "Recent notifications" });
+  await expect(recent.getByText("maya@stillwater.example")).toBeVisible();
+  await expect(recent.getByText("jo@stillwater.example")).toBeVisible();
+  await expect(recent.getByText(/^Received /)).toHaveCount(1);
+  await expect(recent.getByRole("link", { name: "Open conversation" })).toHaveCount(0);
+});
+
 test("recent notifications page through a long log and say plainly when a resend was not sent", async ({ page }) => {
   const resends: Array<{ agentId: string; email: string }> = [];
   await seedDashboardStorage(page);

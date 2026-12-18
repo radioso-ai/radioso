@@ -11,7 +11,7 @@ import type { DocumentIntake, SourceProgress, WebsiteSources } from "./contracts
 import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import { answerTextMaxLength, NOTES_MAX_ITEMS, slotSkipReasonOf, slotValueSchemas, type AnswerableSlotKey } from "./contracts/slots.js";
 import { isSourceInFlight } from "./domain/firstAnswerGate.js";
-import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, procedureDigest, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
+import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, procedureDigest, questionDigest, SKIPPED_PROCEDURE, UPLOAD_RESERVE } from "./jobs.js";
 import { markJobDescriptionAwaited, requestJobDescriptionOffer } from "./jobDescriptionOffer.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
 import { announceFirstConversation, postFirstAnswerReady, postThreadOpened } from "./threadPosts.js";
@@ -119,11 +119,16 @@ export class OnboardingService {
       await this.deps.briefs.writeSlot({ briefId: brief.id, key: answer.slot, value, origin: "operator", status: "settled", sourceRef: null });
     }
     if (answer.slot === "first_question") await this.afterFirstQuestion(brief, skip);
-    if (answer.slot === "procedure" && "text" in answer) {
+    if (answer.slot === "procedure") {
       // The procedure is the interview's last question, so nobody asks for the job description its
-      // assembly makes ready: the assembly that finishes offers it in the thread.
+      // assembly makes ready: the assembly that finishes offers it in the thread. A skipped
+      // procedure is assembled too, into the message-taking routine.
       await markJobDescriptionAwaited(this.deps.briefs, await this.requireBrief(input), true);
-      await this.deps.jobs.enqueue(onboardingJobRequests.assemble({ workspaceId: brief.workspaceId, briefId: brief.id, procedureDigest: procedureDigest(answer.text) }));
+      await this.deps.jobs.enqueue(onboardingJobRequests.assemble({
+        workspaceId: brief.workspaceId,
+        briefId: brief.id,
+        procedureDigest: "text" in answer ? procedureDigest(answer.text) : SKIPPED_PROCEDURE,
+      }));
     }
     this.emit("onboarding.answer_recorded", brief, { slot: answer.slot, answerKind: skip ? "skip" : "typed" });
     await this.askForJobDescriptionOffer(input);

@@ -553,6 +553,27 @@ describe("StarterPackDraftService repair and fallback", () => {
     expect(result.items.at(-1)).toMatchObject({ procedure: germanPack.routine.procedure });
   });
 
+  it("takes the message-taking routine, valid and handing off, when the caller has no procedure to draft from", async () => {
+    const { service, routineDrafter, fallbackText } = setup({ draftAnswers: [JSON.stringify(germanPack)] });
+
+    const result = await service.draft(workspaceId, agentId, "Stillwater Retreat", { brief: { messageTakingRoutine: true, requiresHandOff: true, routineOptional: true } });
+
+    expect(routineDrafter.draft).not.toHaveBeenCalled();
+    expect(fallbackText.write).toHaveBeenCalledWith(expect.objectContaining({ context: "Stillwater Retreat", workspaceId, agentId }));
+    expect(result.routineOrigin).toBe("fallback");
+    const routine = result.items.find((item) => item.kind === "routine");
+    expect(routine).toMatchObject({ kind: "routine", validation: { ok: true } });
+    expect(routine?.kind === "routine" && routine.routine.terminals.map((terminal) => terminal.kind)).toEqual(["handoff"]);
+  });
+
+  it("names the agent as the fallback's context when the caller's purpose is blank", async () => {
+    const { service, fallbackText } = setup({ draftAnswers: [JSON.stringify(germanPack)] });
+
+    await service.draft(workspaceId, agentId, "  ", { brief: { messageTakingRoutine: true } });
+
+    expect(fallbackText.write).toHaveBeenCalledWith(expect.objectContaining({ context: "Front desk" }));
+  });
+
   it("logs and emits the routine's origin and the diagnostic codes, never the procedure or the words", async () => {
     const { service, logger, telemetry } = setup({ routineDraft: drafts({ ok: false }) });
 

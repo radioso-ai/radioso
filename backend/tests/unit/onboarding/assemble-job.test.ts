@@ -6,7 +6,7 @@ import type { PackDrafter } from "../../../src/modules/onboarding/contracts/read
 import { createAssembleJobHandler } from "../../../src/modules/onboarding/assembleJob.js";
 import type { InterviewCard } from "../../../src/modules/onboarding/domain/interviewCards.js";
 import { createJobDescriptionOffer } from "../../../src/modules/onboarding/jobDescriptionOffer.js";
-import { onboardingJobRequests, procedureDigest } from "../../../src/modules/onboarding/jobs.js";
+import { onboardingJobRequests, procedureDigest, SKIPPED_PROCEDURE } from "../../../src/modules/onboarding/jobs.js";
 import { InMemoryBriefStore } from "../../support/inMemoryOnboarding.js";
 
 const WORKSPACE = "6f1c2a8e-0b7d-4c55-9a3e-1d2f3a4b5c6d";
@@ -149,11 +149,80 @@ describe("onboarding.assemble", () => {
     expect(w.drafter.draft).not.toHaveBeenCalled();
   });
 
-  it("skips when the operator gave no procedure", async () => {
+  it("skips a typed procedure's job once the operator has skipped the procedure instead", async () => {
     const w = await world();
     await w.briefs.writeSlot({ briefId: w.brief.id, key: "procedure", value: {}, origin: "operator", status: "skipped", sourceRef: null });
 
+    await expect(w.handler.run(w.payload, context())).resolves.toEqual({ skipped: "stale_answer" });
+    expect(w.drafter.draft).not.toHaveBeenCalled();
+  });
+
+  it("skips while the procedure is still unanswered", async () => {
+    const w = await world();
+    await w.briefs.writeSlot({ briefId: w.brief.id, key: "procedure", value: {}, origin: "assumed", status: "pending", sourceRef: null });
+
     await expect(w.handler.run(w.payload, context())).resolves.toEqual({ skipped: "not_ready" });
+  });
+
+  describe("when the operator skipped the procedure", () => {
+    const skippedWorld = async (options: Parameters<typeof world>[0] = {}) => {
+      const w = await world(options);
+      await w.briefs.writeSlot({ briefId: w.brief.id, key: "procedure", value: {}, origin: "operator", status: "skipped", sourceRef: null });
+      return { ...w, payload: { ...w.payload, procedureDigest: SKIPPED_PROCEDURE } };
+    };
+
+    it("drafts the pack with no procedure, from the business facts, and writes the routine, the rules and the purpose", async () => {
+      const w = await skippedWorld();
+
+      await expect(w.handler.run(w.payload, context())).resolves.toBeUndefined();
+
+      const request = w.drafter.draft.mock.calls[0]?.[0];
+      if (!request) throw new Error("the pack was not drafted");
+      expect(request).not.toHaveProperty("procedure");
+      expect(request).toMatchObject({
+        workspaceId: WORKSPACE,
+        agentId: AGENT,
+        language: "el",
+        facts: { businessName: "Stillwater Retreat", firstQuestion: "Gibt es Parkplätze?", handOffSituations: ["Gruppenbuchungen"] },
+        requiresHandOff: true,
+      });
+      expect(request.purpose).toContain("Stillwater Retreat");
+      expect(request.purpose).toContain("Gibt es Parkplätze?");
+      expect(w.briefs.slotValue(w.brief.id, "routine")).toMatchObject({ validation: { ok: true } });
+      expect(w.briefs.slotValue(w.brief.id, "never_list")).toMatchObject({ items: [expect.objectContaining({ itemKey: "directive-1" })] });
+      expect(w.briefs.slotValue(w.brief.id, "purpose")).toEqual({ text: expect.any(String) });
+    });
+
+    it("asks for the purpose with no procedure in the prompt", async () => {
+      const w = await skippedWorld();
+
+      await w.handler.run(w.payload, context());
+
+      const call = (w.models.complete.mock.calls as unknown as [{ prompt: string }][])[0][0];
+      expect(call.prompt).not.toContain("{{");
+      expect(call.prompt).toMatch(/<procedure>\s*null\s*<\/procedure>/);
+      expect(call.prompt).toContain("Stillwater Retreat");
+    });
+
+    it("still skips when the operator types a procedure meanwhile, leaving the typed procedure's own job to write", async () => {
+      const w = await skippedWorld();
+      w.drafter.draft.mockImplementationOnce(async () => {
+        await w.briefs.writeSlot({ briefId: w.brief.id, key: "procedure", value: { text: PROCEDURE }, origin: "operator", status: "settled", sourceRef: null });
+        return { directives: [directive], routine: draftedRoutine };
+      });
+
+      await expect(w.handler.run(w.payload, context())).resolves.toEqual({ skipped: "stale_answer" });
+      expect(w.briefs.slotValue(w.brief.id, "routine")).toBeUndefined();
+    });
+
+    it("on dead letter, marks what is missing skipped so the brief stops waiting", async () => {
+      const w = await skippedWorld();
+
+      await w.handler.onDeadLetter?.(w.payload, { attempt: 3 } as never);
+
+      const slots = await w.briefs.listSlots(w.brief.id);
+      for (const key of ["routine", "never_list", "purpose"] as const) expect(slots.find((slot) => slot.key === key)).toMatchObject({ status: "skipped" });
+    });
   });
 
   it("writes nothing when the procedure changes while the draft runs", async () => {

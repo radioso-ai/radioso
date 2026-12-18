@@ -193,14 +193,18 @@ export interface PackDraft {
   readonly routine: SlotValue<"routine"> | null;
 }
 
-/** The starter pack drafted from the operator's own procedure, repaired once or replaced by the message-taking routine. */
+/**
+ * The starter pack drafted from the operator's own procedure, repaired once or replaced by the
+ * message-taking routine. Without a procedure, the routine is the message-taking one.
+ */
 export interface PackDrafter {
   draft(input: {
     workspaceId: string;
     agentId: string;
-    /** What the agent is for, as the operator wrote it. */
+    /** What the agent is for: the operator's procedure when there is one, else the business facts as text. */
     purpose: string;
-    procedure: string;
+    /** The operator's procedure; absent when they skipped it. */
+    procedure?: string;
     facts: PackFacts;
     /** The visitors' language as a BCP 47 tag, or null to mirror the procedure's. */
     language: string | null;

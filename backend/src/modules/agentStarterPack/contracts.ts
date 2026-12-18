@@ -131,6 +131,8 @@ export interface StarterPackBriefInput {
   outputLanguage?: string;
   routineOptional?: boolean;
   requiresHandOff?: boolean;
+  /** No procedure to draft from: the routine is the message-taking one, written in the visitors' language. */
+  messageTakingRoutine?: boolean;
 }
 
 export interface StarterPackDraft extends StarterPackDraftModelOutput {

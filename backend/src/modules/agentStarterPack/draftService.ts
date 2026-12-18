@@ -114,10 +114,15 @@ export class StarterPackDraftService {
     const directiveNames = new Set(directives.map((directive) => directive.name));
     const routineNames = new Set(routines.map((routine) => routine.name));
 
+    // A caller with no procedure asks for the message-taking routine, so nothing is drafted for it,
+    // and the purpose it gives may be blank: the agent's name stands for what the agent is for.
+    const messageTaking = brief?.messageTakingRoutine === true;
+    const subject = messageTaking && purpose.trim().length === 0 ? agent.name : purpose;
+
     const pack = await this.options.generator.generate({
       workspaceId,
       agent,
-      purpose,
+      purpose: subject,
       existingDirectiveNames: [...directiveNames],
       existingRoutineNames: [...routineNames],
       ...(brief?.procedure ? { procedure: brief.procedure } : {}),
@@ -132,13 +137,13 @@ export class StarterPackDraftService {
     // taken names in view, so the drafter uses it, and validates under it, instead of suggesting
     // its own. The drafter retries once on its own with the validator's diagnostics, and that retry
     // is the repair: a draft that is still invalid after it, or none at all, ends in the fallback.
-    const prose = brief?.procedure ?? pack.routine.procedure;
+    const prose = messageTaking ? subject : brief?.procedure ?? pack.routine.procedure;
     if (!prose) {
       throw invalidStarterPackDraftError();
     }
     const outputLanguage = pack.outputLanguage ?? undefined;
-    let attempt: RoutineAttempt | null;
-    try {
+    let attempt: RoutineAttempt | null = null;
+    if (!messageTaking) try {
       attempt = await this.options.routineDrafter.draft(
         workspaceId,
         agentId,

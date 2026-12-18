@@ -66,7 +66,7 @@ const setup = (options: {
     auditService: { record: audit },
     prompt: "SYSTEM PROMPT",
     modePrompts: { onboarding: "ONBOARDING SECTION" },
-    ...(mode === undefined ? {} : { modes: { modeFor } }),
+    ...(mode === undefined ? {} : { mode: { modes: { modeFor }, cards: new Map(), context: { id: "brief", contribute: async () => null } } }),
     workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "acme" },
     currentAuthorization: { hasAllPermissions: async () => true },
     tools: options.tools ?? [],

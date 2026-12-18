@@ -82,8 +82,7 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
       contributedProposals: noContributedCopilotProposals,
       repository: conversations,
       threads,
-      cards: copilot.cards,
-      modes: copilot.modes,
+      mode: copilot,
       capabilityRunner: { runStreaming: () => { throw new Error("no turn runs in this test"); } },
       usageLimitPolicy: { reserveAnswer: async () => ({ commit: async () => {}, release: async () => {} }) } as unknown as ConstructorParameters<typeof OperatorCopilotService>[0]["usageLimitPolicy"],
       auditService: { record: async () => {} },
@@ -159,5 +158,12 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
       cards: [{ cardType: "first_answer", answeredAt: null, data: expect.objectContaining({ question: QUESTION, answer: ANSWER }) }],
     });
     await expect(w.copilot.modes.modeFor({ workspaceId, operatorUserId, conversationId: thread })).resolves.toMatchObject({ mode: "onboarding", briefId: brief.id });
+
+    // The operator deletes the thread; the next start opens another, and the first answer arrives there too.
+    await conversations.deleteConversation({ id: thread, workspaceId, operatorUserId });
+    const reopened = (await w.start()).copilotConversationId!;
+    await w.run(copilotProactiveMessageJob.kind, w.proactive);
+    expect(reopened).not.toBe(thread);
+    expect((await w.ray.get(workspaceId, operatorUserId, reopened))?.messages.map((message) => message.cards?.map((card) => card.cardType))).toEqual([["sources"], ["first_answer"]]);
   });
 });

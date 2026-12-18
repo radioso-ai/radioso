@@ -2962,8 +2962,7 @@ export const createTestDependencies = (overrides: {
   };
   const copilotToolCatalog = createCopilotToolCatalog({
     // No turn here runs in the onboarding mode, so no model is handed the onboarding tools.
-    onboarding: { addSource: unreachableOnboarding, recordAnswer: unreachableOnboarding, cardFor: unreachableOnboarding },
-    onboardingCards: copilotRepository,
+    mode: { tools: { onboarding: { addSource: unreachableOnboarding, recordAnswer: unreachableOnboarding, cardFor: unreachableOnboarding }, onboardingCards: copilotRepository } },
     emailChannel: null,
     deliveryFailures: deliveryFailureRecords,
     heldReplies,
@@ -3151,7 +3150,7 @@ export const createTestDependencies = (overrides: {
   // `copilotToolCatalog` and `operatorCopilotService` are mutually dependent (its reviewed-proposal
   // tools call back into this service; the service runs the tools), so the closures above reference
   // this `const` ahead of its declaration, mirroring production wiring in `app/server/dependencies.ts`.
-  const copilotContext = createCopilotContext({ workspaceSetupState: workspaceSummaryService, onboarding: { context: async () => null }, capabilityRunner: copilotCapabilityRunner, usageLimitPolicy, prompt: copilotPrompt, workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver, logger });
+  const copilotContext = createCopilotContext({ workspaceSetupState: workspaceSummaryService, capabilityRunner: copilotCapabilityRunner, usageLimitPolicy, prompt: copilotPrompt, workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver, logger });
   const operatorCopilotService: OperatorCopilotService = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
     contextContributors: copilotContext.contributors,
     repository: copilotRepository,

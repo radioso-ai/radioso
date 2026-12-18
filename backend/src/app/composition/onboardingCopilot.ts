@@ -7,14 +7,11 @@ import {
   type OnboardingMessages,
 } from "../../modules/onboarding/public.js";
 import {
+  OnboardingContext,
   createCopilotCardRegistry,
   createCopilotProactiveMessages,
-  type CopilotCardRegistry,
   type CopilotCardType,
-  type CopilotOnboardingContextPort,
-  type CopilotOnboardingPort,
-  type CopilotThreadStore,
-  type CopilotTurnModePort,
+  type CopilotModeContribution,
 } from "../../modules/operatorCopilot/public.js";
 import type { BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 
@@ -58,25 +55,18 @@ const interviewCard = (interview: OnboardingInterview, cardType: InterviewCardTy
   answer: ({ workspaceId, cardId, cardRef, answer }) => interview.answerCard({ workspaceId, cardId, cardType, cardRef, answer }),
 });
 
-interface OnboardingCopilot {
-  /** Ray's card registry: the onboarding cards, for the turn loop and the proactive job alike. */
-  readonly cards: CopilotCardRegistry;
-  readonly modes: CopilotTurnModePort;
-  readonly context: CopilotOnboardingContextPort;
-  readonly tools: { readonly onboarding: CopilotOnboardingPort; readonly onboardingCards: Pick<CopilotThreadStore, "createCard"> };
-}
-
 /**
- * Ray's side of the brief, over the brief's interview: which turns run in onboarding mode, the
- * context block they read, the port the onboarding tools call, and the three card types. Binds the
- * brief's thread messages to Ray's proactive messages over the same registry.
+ * Ray's onboarding mode, over the brief's interview: which turns run in it, the brief block they
+ * read, the ports the onboarding tools call, and the three card types, for the turn loop and the
+ * proactive job alike. Binds the brief's thread messages to Ray's proactive messages over the same
+ * registry.
  */
 export const buildOnboardingCopilot = (input: {
   readonly interview: OnboardingInterview;
-  readonly threads: Pick<CopilotThreadStore, "createCard">;
+  readonly threads: CopilotModeContribution["tools"]["onboardingCards"];
   readonly queue: Pick<BackgroundJobQueue, "enqueue">;
   readonly messages: { bind(poster: ProactiveMessages): void };
-}): OnboardingCopilot => {
+}): CopilotModeContribution => {
   const { interview } = input;
   const cards = createCopilotCardRegistry(interviewCardTypes.map((cardType) => interviewCard(interview, cardType)));
   input.messages.bind(createCopilotProactiveMessages(input.queue, cards));
@@ -88,12 +78,14 @@ export const buildOnboardingCopilot = (input: {
         return onboarding ? { mode: "onboarding", briefId: onboarding.briefId, threadIds: onboarding.threadIds } : { mode: "default" };
       },
     },
-    context: {
-      context: async (scope) => {
-        const context = await interview.context(scope);
-        return context ? { ...context } : null;
+    context: new OnboardingContext({
+      onboarding: {
+        context: async (scope) => {
+          const context = await interview.context(scope);
+          return context ? { ...context } : null;
+        },
       },
-    },
+    }),
     tools: {
       onboarding: {
         addSource: (thread, source) => interview.addSource(thread, source.kind === "url" ? { kind: "website", url: source.url } : source),

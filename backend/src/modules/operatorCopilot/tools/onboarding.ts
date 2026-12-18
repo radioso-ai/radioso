@@ -1,21 +1,11 @@
 import { z } from "zod";
 
-import { PASTED_TEXT_MAX_CHARS } from "../../onboarding/public.js";
-import { AppError } from "../../../shared/domain/errors.js";
+import { PASTED_TEXT_MAX_CHARS, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
+import { AppError, badRequest } from "../../../shared/domain/errors.js";
 import type { CopilotMode, CopilotToolDescriptor, CopilotToolInvocationContext } from "../contracts.js";
-import {
-  copilotBriefAnswerSlots,
-  copilotOnboardingCards,
-  type CopilotOnboardingPort,
-  type CopilotOnboardingThread,
-} from "../contracts/onboardingAuthoring.js";
-import type { CopilotThreadStore } from "../threadStore.js";
+import type { CopilotBriefAnswer, CopilotModeContribution, CopilotOnboardingThread } from "../contracts/onboardingAuthoring.js";
 
-export interface OnboardingCopilotToolDependencies {
-  readonly onboarding: CopilotOnboardingPort;
-  /** Where a shown card's row lives until the turn's message carries it. */
-  readonly onboardingCards: Pick<CopilotThreadStore, "createCard">;
-}
+type OnboardingCopilotToolDependencies = CopilotModeContribution["tools"];
 
 /** The onboarding tools run in the onboarding mode, on the dashboard thread the brief is bound to. */
 const ONBOARDING_ONLY: readonly CopilotMode[] = ["onboarding"];
@@ -61,35 +51,57 @@ const addSourceInput = z.object({
 const addSourceOutput = z.object({ sourceId: z.string(), kind: z.string(), state: z.string() }).strict();
 
 const recordAnswerInput = z.object({
-  slot: z.enum(copilotBriefAnswerSlots).describe("The brief's question this message answers."),
-  text: z.string().trim().min(1).max(ANSWER_MAX_CHARS).optional().describe("The operator's answer, in their own words."),
+  slot: z.enum(rayAnswerSlots).describe("The brief's question this message answers."),
+  text: z.string().trim().min(1).max(ANSWER_MAX_CHARS).optional().describe("The operator's answer, in their own words; for first_answer, what they said was wrong."),
   skip: z.literal(true).optional().describe("The operator declines to answer this question."),
+  verdict: z.enum(["right", "not_quite"]).optional().describe("For first_answer only: whether the operator says the first answer is right."),
 }).strict().superRefine((input, context) => {
+  if (input.slot === "first_answer") {
+    if (input.verdict === undefined) context.addIssue({ code: "custom", path: ["verdict"], message: "A first_answer verdict is right or not_quite" });
+    if (input.skip !== undefined) context.addIssue({ code: "custom", path: ["skip"], message: "A verdict on the first answer cannot be skipped" });
+    return;
+  }
+  if (input.verdict !== undefined) context.addIssue({ code: "custom", path: ["verdict"], message: "Only first_answer takes a verdict" });
   if ((input.text === undefined) === (input.skip === undefined)) context.addIssue({ code: "custom", path: ["text"], message: "Give the answer's text or skip: true, not both" });
 });
 const cardChoice = z.object({ card: z.string(), slot: z.string().optional() }).strict();
 const recordAnswerOutput = z.object({ slot: z.string(), status: z.string(), origin: z.string(), nextCards: z.array(cardChoice) }).strict();
 
 const showCardInput = z.object({
-  card: z.enum(copilotOnboardingCards).describe("The card to show; it must be one allowedCards lists."),
-  slot: z.enum(["first_question", "procedure"]).optional().describe("The question a question card asks."),
+  card: z.enum(showableCardTypes).describe("The card to show; it must be one allowedCards lists."),
+  slot: z.enum(questionSlots).optional().describe("The question a question card asks."),
 }).strict();
-const showCardOutput = z.object({ cardId: z.string(), cardType: z.string() }).strict();
+const showCardOutput = z.object({ cardId: z.string(), cardType: z.string(), alreadyOpen: z.boolean() }).strict();
 
 const ADD_SOURCE_DESCRIPTION = "Put material the operator gives in this onboarding thread on the brief: a website address (kind url), "
   + "text they paste (kind text, with a title when they name one), or their choice to describe the business themselves (kind tell_myself). "
   + "The assistant reads it in the background; a site is crawled once, and giving the same site again reuses it. "
-  + "Returns the source and where its reading stands. Files arrive through the sources card, not this tool.";
+  + "Returns the source and where its reading stands. Files arrive through the sources card, which show_onboarding_card shows.";
 
 const RECORD_ANSWER_DESCRIPTION = "Record the operator's answer to the brief's open question before you reply. "
   + "first_question: the question they most want the assistant to answer. procedure: what should happen when a guest needs a person. "
-  + "notes: a fact they want the assistant to know. correction: what was wrong with the first answer. voice_adjustment: a change to the chosen voice. "
-  + "Pass their own words as text, or skip: true when they decline the question. Never record a side question as an answer. "
+  + "notes: a fact they want the assistant to know. first_answer: their verdict on the assistant's first answer, verdict right or not_quite, with what was wrong as text. "
+  + "Pass their own words as text, or skip: true when they decline a question. Never record a side question as an answer. "
   + "Returns the slot's status and nextCards, the cards you may show next.";
 
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "
-  + "Only a card the onboarding context's allowedCards lists is shown; a question card names its slot and offers the brief's guesses as choices. "
-  + "Returns the card's id; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices.";
+  + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; a question card names its slot and offers the brief's guesses as choices. "
+  + "Returns the card's id; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
+  + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it.";
+
+const briefAnswerOf = (input: z.infer<typeof recordAnswerInput>): CopilotBriefAnswer => {
+  if (input.slot === "first_answer") {
+    // The input schema refuses a first_answer without a verdict; this narrows it.
+    if (!input.verdict) throw badRequest("A first_answer verdict is right or not_quite.");
+    return { slot: input.slot, verdict: input.verdict, ...(input.text ? { correction: input.text } : {}) };
+  }
+  return input.skip ? { slot: input.slot, skip: true } : { slot: input.slot, text: input.text ?? "" };
+};
+
+const sameRef = (left: Readonly<Record<string, unknown>>, right: Readonly<Record<string, unknown>>): boolean => {
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
+};
 
 /** Ray's three onboarding tools: each a schema, a guard and a mapping onto the brief's owner. */
 export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependencies): ReadonlyArray<CopilotToolDescriptor> => [
@@ -114,7 +126,7 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
     createTool: (context) => ({
       name: "record_brief_answer", description: RECORD_ANSWER_DESCRIPTION, inputSchema: recordAnswerInput, outputSchema: recordAnswerOutput,
       invoke: async (input: z.infer<typeof recordAnswerInput>) => {
-        const result = await deps.onboarding.recordAnswer(threadOf(context), input.skip ? { slot: input.slot, skip: true } : { slot: input.slot, text: input.text ?? "" });
+        const result = await deps.onboarding.recordAnswer(threadOf(context), briefAnswerOf(input));
         return { ...result, nextCards: result.nextCards.map((card) => ({ card: card.card, ...(card.slot ? { slot: card.slot } : {}) })) };
       },
     }),
@@ -128,8 +140,11 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
       invoke: async (input: z.infer<typeof showCardInput>) => {
         const thread = threadOf(context);
         const { cardType, cardRef } = await deps.onboarding.cardFor(thread, input.slot ? { card: input.card, slot: input.slot } : { card: input.card });
-        const card = await deps.onboardingCards.createCard({ workspaceId: thread.workspaceId, conversationId: thread.conversationId, cardType, cardRef });
-        return { cardId: card.id, cardType: card.cardType };
+        const scope = { workspaceId: thread.workspaceId, conversationId: thread.conversationId };
+        // One open card per question: showing it again points at the one still unanswered.
+        const open = (await deps.onboardingCards.listCards(scope)).find((card) => card.answeredAt === null && card.cardType === cardType && sameRef(card.cardRef, cardRef));
+        const card = open ?? await deps.onboardingCards.createCard({ ...scope, cardType, cardRef });
+        return { cardId: card.id, cardType: card.cardType, alreadyOpen: open !== undefined };
       },
     }),
   },

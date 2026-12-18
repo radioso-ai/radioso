@@ -80,7 +80,7 @@ import type { EmailChannelCopilotToolDependencies } from "./emailChannel.js";
 import { createWorkspaceSetupStateCopilotTools } from "./workspaceSetupState.js";
 import type { CopilotWorkspaceSetupStatePort } from "./workspaceSetupState.js";
 import { createOnboardingCopilotTools, withOnboardingModes } from "./onboarding.js";
-import type { OnboardingCopilotToolDependencies } from "./onboarding.js";
+import type { CopilotModeContribution } from "../contracts/onboardingAuthoring.js";
 
 export type CopilotAgentPort = CopilotAgentConfigurationPort & CopilotAgentSkillsAgentPort & CopilotContextVariablesAgentPort;
 
@@ -127,7 +127,8 @@ type CopilotToolCatalogDependencies = AgentConfigurationCopilotToolDependencies
   & RetrievalAuthoringCopilotToolDependencies
   & DocumentReviewedOperationToolDependencies
   & EmailChannelCopilotToolDependencies
-  & OnboardingCopilotToolDependencies
+  /** The onboarding mode, whose own tools are built here from its ports so they are governed with the rest. */
+  & { readonly mode: Pick<CopilotModeContribution, "tools"> }
   & { readonly workspaceSetupState: CopilotWorkspaceSetupStatePort }
   & { readonly reviewedProposalExecution: ReviewedProposalExecutionPort; readonly reviewedProposalOutcome: ReviewedProposalOutcomePort; readonly cancelReviewedProposal: CancelReviewedProposalPort; readonly proposalDetail: CopilotProposalDetailReadPort }
   /** The deployment's assembled target types; the first-party list when omitted. */
@@ -194,7 +195,7 @@ export const createCopilotToolDescriptors = (
   createReviewedProposalExecutionTool(deps.reviewedProposalExecution),
   createReviewedProposalOutcomeTool(deps.reviewedProposalOutcome),
   createCancelReviewedProposalTool(deps.cancelReviewedProposal),
-  ...createOnboardingCopilotTools(deps),
+  ...createOnboardingCopilotTools(deps.mode.tools),
 ])));
 };
 

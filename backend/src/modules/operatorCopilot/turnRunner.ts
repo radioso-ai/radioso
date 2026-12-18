@@ -21,9 +21,9 @@ import {
 } from "./contracts.js";
 import { hasAllCopilotToolPermissions, hasCurrentCopilotToolPermissions, isCopilotToolInMode } from "./catalog.js";
 import { collectCopilotContext, type CopilotContextContributor } from "./context/contributor.js";
-import type { CopilotTurnMode, CopilotTurnModePort } from "./contracts/onboardingAuthoring.js";
+import type { CopilotModeContribution, CopilotTurnMode } from "./contracts/onboardingAuthoring.js";
 import { CopilotConflictError, CopilotNotFoundError } from "./errors.js";
-import { copilotCardFromTrace, settleCopilotCardAnswer, type CopilotCardRegistry } from "./messageCards.js";
+import { copilotCardFromTrace, settleCopilotCardAnswer } from "./messageCards.js";
 import { COPILOT_PROBE_BUDGET_PER_TURN_DEFAULT, createCopilotProbeBudget, meteredCopilotTool, type CopilotProbeBudget } from "./probeBudget.js";
 import { proposalCardFromTrace } from "./proposalCard.js";
 import type { ResolvedCopilotProposalContributions } from "./proposalContribution.js";
@@ -72,12 +72,14 @@ export interface CopilotTurnRunnerDeps {
   readonly prompt: string;
   /** The section each mode adds between the system prompt and the context; the default mode has none. */
   readonly modePrompts?: Readonly<Partial<Record<CopilotMode, string>>>;
-  /** Decides each turn's mode from its conversation. Without it every turn runs in the default mode. */
-  readonly modes?: CopilotTurnModePort;
+  /**
+   * The onboarding mode: which turns run in it, the card types it registers (a card of any other
+   * type is neither shown nor answered) and the block its turns read. Its tools are in `tools`.
+   * Without it every turn runs in the default mode and no card is shown.
+   */
+  readonly mode?: Pick<CopilotModeContribution, "cards" | "modes" | "context">;
   /** The cards on Ray's messages and what the onboarding cap counts. Without it no card is shown and the cap is not enforced. */
   readonly threads?: CopilotThreadStore;
-  /** The card types this deployment registers; a card of any other type is neither shown nor answered. */
-  readonly cards?: CopilotCardRegistry;
   readonly tools: ReadonlyArray<CopilotToolDescriptor>;
   /** Facts the runtime reads for Ray on every turn, so they hold in every answer. */
   readonly contextContributors?: ReadonlyArray<CopilotContextContributor>;
@@ -149,7 +151,7 @@ export class CopilotTurnRunner {
       yield { event: "conversation", data: { conversationId: conversation.id, turnId } };
       const workspaceKey = await this.deps.workspaceRouteKeyResolver.resolveWorkspaceKey(input.workspaceId);
       const context = await collectCopilotContext(
-        this.deps.contextContributors ?? [],
+        [...(this.deps.contextContributors ?? []), ...(this.deps.mode ? [this.deps.mode.context] : [])],
         { workspaceId: input.workspaceId, workspaceKey, permissions: input.permissions, conversationId: conversation.id, mode },
         (contributorId, error) => this.deps.logger?.warn({ err: error, contributorId, workspaceId: input.workspaceId }, "operator_copilot_context_contributor_failed"),
       );
@@ -196,8 +198,8 @@ export class CopilotTurnRunner {
         const event = mapCopilotTraceEvent(trace, labels, entitiesByToolCall);
         trackActivity(trace, labels, entitiesByToolCall, activity);
         if (event) yield event;
-        const card = this.deps.threads && this.deps.cards
-          ? await copilotCardFromTrace({ threads: this.deps.threads, cards: this.deps.cards }, trace, { workspaceId: input.workspaceId, conversationId: conversation.id }, (error) => this.deps.logger?.warn({ err: error, workspaceId: input.workspaceId, conversationId: conversation.id }, "operator_copilot_card_present_failed"))
+        const card = this.deps.threads && this.deps.mode
+          ? await copilotCardFromTrace({ threads: this.deps.threads, cards: this.deps.mode.cards }, trace, { workspaceId: input.workspaceId, conversationId: conversation.id }, (error) => this.deps.logger?.warn({ err: error, workspaceId: input.workspaceId, conversationId: conversation.id }, "operator_copilot_card_present_failed"))
           : null;
         if (card) {
           cardIds.push(card.cardId);
@@ -239,8 +241,8 @@ export class CopilotTurnRunner {
   private async admit(input: CopilotTurnInput, conversationId: string): Promise<{ mode: CopilotTurnMode; reservation: UsageLimitReservation; answeredCard: CopilotStoredCard | null }> {
     let reservation: UsageLimitReservation | null = null;
     try {
-      const mode = this.deps.modes
-        ? await this.deps.modes.modeFor({ workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, conversationId })
+      const mode = this.deps.mode
+        ? await this.deps.mode.modes.modeFor({ workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, conversationId })
         : DEFAULT_MODE;
       setTraceAttributes({ "copilot.mode": mode.mode, "radioso.copilot_conversation_id": conversationId });
       if (mode.mode === "onboarding") await this.assertOnboardingRoom(input, conversationId, mode.threadIds);
@@ -261,7 +263,7 @@ export class CopilotTurnRunner {
 
   private async settleCardAnswer(input: CopilotTurnInput, conversationId: string, cardAnswer: { cardId: string; answer: unknown }): Promise<CopilotStoredCard> {
     return settleCopilotCardAnswer(
-      { threads: this.deps.threads, cards: this.deps.cards, currentAuthorization: this.deps.currentAuthorization, now: this.deps.now ?? (() => new Date()) },
+      { threads: this.deps.threads, cards: this.deps.mode?.cards, currentAuthorization: this.deps.currentAuthorization, now: this.deps.now ?? (() => new Date()) },
       { workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, conversationId, cardId: cardAnswer.cardId, answer: cardAnswer.answer },
     );
   }

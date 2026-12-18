@@ -49,6 +49,7 @@ export const realCatalogDependencies = () => {
     })),
     auditService: { record: stub() },
     workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "acme" },
+    mode: { tools: { onboarding: { addSource: stub(), recordAnswer: stub(), cardFor: stub() }, onboardingCards: { createCard: stub(), listCards: stub() } } },
   } as unknown as Parameters<typeof createCopilotToolCatalog>[0];
 };
 

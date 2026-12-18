@@ -3,13 +3,14 @@ import { AppError, badRequest, conflict, notFound, tooManyRequests } from "../..
 import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
 import { traceOperation } from "../../shared/observability/tracing/operations.js";
 import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
-import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore } from "./contracts/briefs.js";
+import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore, OnboardingMessages } from "./contracts/briefs.js";
 import type { DocumentIntake, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import { answerTextMaxLength, NOTES_MAX_ITEMS, slotSkipReasonOf, slotValueSchemas, type AnswerableSlotKey } from "./contracts/slots.js";
 import { isSourceInFlight } from "./domain/firstAnswerGate.js";
 import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, procedureDigest, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
+import { postFirstAnswerReady, postThreadOpened } from "./threadPosts.js";
 
 /** Typed, so a caller can tell "this deployment reads no sites" from a bad address. */
 const WEBSITE_CRAWLING_DISABLED_CODE = "website_crawling_disabled";
@@ -40,6 +41,8 @@ export interface OnboardingServiceDependencies {
   readonly jobs: Pick<BackgroundJobQueue, "enqueue">;
   readonly outcomes: SetupOutcomesReader;
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
+  /** The brief's Ray thread. Without it a brief is worked through the routes alone. */
+  readonly messages?: OnboardingMessages | null;
   readonly now?: () => Date;
 }
 
@@ -56,7 +59,8 @@ export class OnboardingService {
     if (agentId === null) throw notFound(input.agentId ? "Agent not found" : "The workspace has no default agent to set up");
     const { brief, created } = await this.deps.briefs.findOrCreate({ workspaceId: input.workspaceId, agentId, operatorUserId: input.operatorUserId, operatorLanguage: input.operatorLanguage });
     if (created) this.emit("onboarding.brief_started", brief, {});
-    return { created, brief: await this.view(brief) };
+    const bound = brief.operatorUserId === input.operatorUserId ? await this.openThread(brief) : brief;
+    return { created, brief: await this.view(bound) };
   }
 
   async getBrief(input: { workspaceId: string; briefId: string }): Promise<OnboardingBriefView> {
@@ -258,6 +262,30 @@ export class OnboardingService {
         return [known ? known.id : (await add({ kind: "tell_myself" })).id];
       }
     }
+  }
+
+  /**
+   * The brief's thread: a brief without one gets one bound to its operator (a new brief, or one
+   * whose thread was deleted); a thread another start bound first is kept. Every start posts the
+   * thread's sources card and, once the brief holds it, the first answer. Each post is keyed by its
+   * thread, so a post already there adds nothing, and one a stop or a missing thread lost arrives.
+   */
+  private async openThread(brief: BriefRecord): Promise<BriefRecord> {
+    const { messages } = this.deps;
+    if (!messages) return brief;
+    let bound = brief;
+    if (brief.copilotConversationId === null) {
+      const { conversationId } = await messages.openThread({ workspaceId: brief.workspaceId, operatorUserId: brief.operatorUserId });
+      await this.deps.briefs.bindConversation({ briefId: brief.id, conversationId });
+      bound = await this.requireBrief({ workspaceId: brief.workspaceId, briefId: brief.id });
+    }
+    const { copilotConversationId } = bound;
+    if (copilotConversationId === null) return bound;
+    const thread = { ...bound, copilotConversationId };
+    const facts = await readBriefFacts(this.deps, bound);
+    await postThreadOpened(messages, thread, facts.sources.length);
+    if (facts.firstAnswer) await postFirstAnswerReady(messages, thread, facts.firstAnswer);
+    return bound;
   }
 
   /** The question decides each site's crawl: ranked pages first when it was answered, unseeded at once when skipped. */

@@ -1,7 +1,12 @@
+import type { questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
+import type { CopilotContextContributor } from "../context/contributor.js";
+import type { CopilotCardRegistry } from "../messageCards.js";
+import type { CopilotThreadStore } from "../threadStore.js";
+
 /**
  * The ports Ray's onboarding mode reads through. The onboarding module owns the brief and decides
  * what it holds; composition implements these over its public service, so the copilot knows a
- * brief only by id and the context it is handed.
+ * brief only by id and the context it is handed. The slot and card names are the brief's own.
  */
 
 /** What a turn's conversation is for, decided before the model runs. */
@@ -28,4 +33,65 @@ export interface CopilotTurnModePort {
  */
 export interface CopilotOnboardingContextPort {
   context(input: { workspaceId: string; briefId: string }): Promise<Readonly<Record<string, unknown>> | null>;
+}
+
+/** The onboarding thread a tool call runs in; the brief is the one bound to it, never one the model names. */
+export interface CopilotOnboardingThread {
+  readonly workspaceId: string;
+  readonly operatorUserId: string;
+  readonly conversationId: string;
+}
+
+type CopilotBriefSource =
+  | { readonly kind: "url"; readonly url: string }
+  | { readonly kind: "text"; readonly text: string; readonly title?: string }
+  | { readonly kind: "tell_myself" };
+
+type CopilotBriefAnswerSlot = (typeof rayAnswerSlots)[number];
+
+/** An answer to one of the brief's questions, a skip of it, or the operator's verdict on the first answer. */
+export type CopilotBriefAnswer =
+  | { readonly slot: Exclude<CopilotBriefAnswerSlot, "first_answer">; readonly text: string }
+  | { readonly slot: Exclude<CopilotBriefAnswerSlot, "first_answer">; readonly skip: true }
+  | { readonly slot: "first_answer"; readonly verdict: "right" | "not_quite"; readonly correction?: string };
+
+/** A card Ray asks the brief to show: the sources card, or a question card naming its question. */
+type CopilotOnboardingCardRequest = { readonly card: (typeof showableCardTypes)[number]; readonly slot?: (typeof questionSlots)[number] };
+
+/** A card the brief's interview may show next. */
+interface CopilotOnboardingCardChoice {
+  readonly card: string;
+  readonly slot?: string;
+}
+
+/**
+ * What Ray's onboarding tools ask of the brief. Each call names the thread, and the brief's owner
+ * finds the brief bound to it and applies its own rules: which sources it takes, which slots are
+ * open, and which cards its plan allows.
+ */
+export interface CopilotOnboardingPort {
+  addSource(thread: CopilotOnboardingThread, source: CopilotBriefSource): Promise<{ readonly sourceId: string; readonly kind: string; readonly state: string }>;
+  recordAnswer(
+    thread: CopilotOnboardingThread,
+    answer: CopilotBriefAnswer,
+  ): Promise<{ readonly slot: string; readonly status: string; readonly origin: string; readonly nextCards: readonly CopilotOnboardingCardChoice[] }>;
+  /** The type and reference of the card row to create, once the plan allows the card; a refusal otherwise. */
+  cardFor(thread: CopilotOnboardingThread, card: CopilotOnboardingCardRequest): Promise<{ readonly cardType: string; readonly cardRef: Readonly<Record<string, unknown>> }>;
+}
+
+/**
+ * Everything the onboarding mode brings to Ray, as one object composition builds once: the card
+ * types its tools and posts show, which turns run in it, the brief block those turns read, and the
+ * ports its own tools call. The catalog builds the tools from `tools`, so they are governed and
+ * reviewed with every other tool; the turn loop and the proactive job read the rest.
+ */
+export interface CopilotModeContribution {
+  readonly cards: CopilotCardRegistry;
+  readonly modes: CopilotTurnModePort;
+  readonly context: CopilotContextContributor;
+  readonly tools: {
+    readonly onboarding: CopilotOnboardingPort;
+    /** Where a shown card's row lives until the turn's message carries it, and where an open one is found again. */
+    readonly onboardingCards: Pick<CopilotThreadStore, "createCard" | "listCards">;
+  };
 }

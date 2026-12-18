@@ -10,6 +10,11 @@ import type { SetupOutcomeId, SetupOutcomeState } from "./setupOutcomes.js";
 export const briefSourceKinds = ["website", "file", "text", "tell_myself"] as const;
 export type BriefSourceKind = (typeof briefSourceKinds)[number];
 
+/** Pasted text is a document; above this it belongs in an uploaded file. */
+export const PASTED_TEXT_MAX_CHARS = 20_000;
+/** The files one source adds at once. */
+export const FILES_PER_SOURCE = 10;
+
 /** Why a first answer ended without an answer: the plan refused its turn, or its job gave up. */
 export const firstAnswerEndReasons = ["usage_limit", "answer_failed"] as const;
 export type FirstAnswerEndReason = (typeof firstAnswerEndReasons)[number];
@@ -37,6 +42,8 @@ export interface BriefObserved {
   readonly firstAnswerEnded?: { readonly questionDigest: string; readonly reason: FirstAnswerEndReason; readonly sources: number };
   /** The signed notes became no document, and why. */
   readonly notesIngestEnded?: { readonly reason: NotesIngestEndReason };
+  /** The cards answered on the brief's thread, each with its answer's digest, so a card keeps its first answer. */
+  readonly cardAnswers?: Readonly<Record<string, string>>;
 }
 
 export interface BriefRecord {
@@ -81,6 +88,28 @@ export interface RankedPagesEntry {
   readonly outcome: "ranked" | "no_picks" | "no_candidates" | "model_failed";
 }
 
+/**
+ * The brief's Ray thread, as onboarding uses it: open one for the brief's operator, and post a
+ * server-written line with its card there. Ray owns the thread; composition implements this over
+ * it. Facts are ids, counts, enums and names the operator gave, never page or document text.
+ */
+export interface OnboardingMessages {
+  openThread(input: { workspaceId: string; operatorUserId: string }): Promise<{ readonly conversationId: string }>;
+  /** Once per event id and thread: a repeat of the same event posts nothing more. */
+  post(input: {
+    workspaceId: string;
+    conversationId: string;
+    operatorUserId: string;
+    eventId: string;
+    event: { kind: string; facts: Readonly<Record<string, string | number | boolean | null>> };
+    language: string | null;
+    card: { cardType: string; cardRef: Readonly<Record<string, string>> };
+  }): Promise<void>;
+}
+
+/** What a card answer met on the brief: the first answer to the card, the same answer again, or another one. */
+export type CardAnswerClaim = "claimed" | "same" | "different";
+
 /** Every read names the workspace or a brief already read in it. Every slot or source write bumps the brief's version. */
 export interface BriefStore {
   /** The agent a brief is for: the one named, if the workspace has it, else the workspace's default agent. */
@@ -88,6 +117,12 @@ export interface BriefStore {
   /** One brief per agent: the existing one, or a new one bound to this operator. */
   findOrCreate(input: { workspaceId: string; agentId: string; operatorUserId: string; operatorLanguage: string | null }): Promise<{ brief: BriefRecord; created: boolean }>;
   find(input: { workspaceId: string; briefId: string }): Promise<BriefRecord | null>;
+  /** The brief bound to this Ray conversation, open or not. */
+  findByConversation(input: { workspaceId: string; conversationId: string }): Promise<BriefRecord | null>;
+  /** Every Ray conversation one of the workspace's briefs is bound to. */
+  listConversationIds(workspaceId: string): Promise<string[]>;
+  /** Binds the brief to a Ray conversation while it has none; false when one is bound already. */
+  bindConversation(input: { briefId: string; conversationId: string }): Promise<boolean>;
   listSources(briefId: string): Promise<BriefSourceRecord[]>;
   listSlots(briefId: string): Promise<BriefSlotRecord[]>;
   addSource(input: {
@@ -141,4 +176,8 @@ export interface BriefStore {
   clearFirstAnswerEnded(input: { briefId: string }): Promise<void>;
   /** Records why the signed notes became no document. */
   recordNotesIngestEnded(input: { briefId: string; reason: NotesIngestEndReason }, transaction?: BriefStoreTransaction): Promise<void>;
+  /** Keeps the first answer to a card, by its digest, in one write, so two clicks cannot both answer it. */
+  claimCardAnswer(input: { briefId: string; cardId: string; answerDigest: string }): Promise<CardAnswerClaim>;
+  /** Gives a claimed card back when its answer could not be recorded, so it can be answered again. */
+  releaseCardAnswer(input: { briefId: string; cardId: string; answerDigest: string }): Promise<void>;
 }

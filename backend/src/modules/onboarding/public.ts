@@ -17,3 +17,5 @@ export * from "./contracts/jobDescription.js";
 export { JobDescriptionService } from "./jobDescription.js";
 export { createIdentityOptionsJobHandler } from "./identityOptionsJob.js";
 export { createNotesIngestJobHandler } from "./notesIngestJob.js";
+export { OnboardingInterview, rayAnswerSlots } from "./interview.js";
+export { cardAnswerSchemas, interviewCardTypes, questionSlots, showableCardTypes, type InterviewCardType } from "./domain/interviewCards.js";

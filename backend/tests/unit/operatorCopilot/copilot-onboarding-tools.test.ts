@@ -1,0 +1,403 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../../src/app/composition/onboardingCopilot.js";
+import { OnboardingInterview, OnboardingService, interviewCardTypes, type SetupOutcomesReader } from "../../../src/modules/onboarding/public.js";
+import { questionDigest } from "../../../src/modules/onboarding/jobs.js";
+import {
+  OperatorCopilotService,
+  type CopilotModeContribution,
+  type CopilotToolDescriptor,
+  type CopilotToolInvocationContext,
+} from "../../../src/modules/operatorCopilot/public.js";
+import { copilotCardFromTrace, withCopilotCards, type CopilotCardView } from "../../../src/modules/operatorCopilot/messageCards.js";
+import { copilotProactiveMessageJob, createCopilotProactiveMessageHandler } from "../../../src/modules/operatorCopilot/proactiveMessages.js";
+import { createOnboardingCopilotTools } from "../../../src/modules/operatorCopilot/tools/onboarding.js";
+import { noContributedCopilotProposals } from "../../../src/modules/operatorCopilot/proposalContribution.js";
+import { AgenticCapabilityRunner, DefaultAgentRuntime, type ModelToolCallingGateway, type ModelToolCallResponse } from "../../../src/shared/agent-runtime/index.js";
+import { AppError } from "../../../src/shared/domain/errors.js";
+import { scriptedToolCallingGateway } from "../../support/copilotEvalRunner.js";
+import { InMemoryCopilotRepository } from "../../support/inMemoryCopilotRepository.js";
+import { FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "../../support/inMemoryOnboarding.js";
+
+const WORKSPACE = "6f1c2a8e-0b7d-4c55-9a3e-1d2f3a4b5c6d";
+const ACCOUNT = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d";
+const AGENT = "0c9b8a7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d";
+const OPERATOR = "3a2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d";
+const THREAD = "8e7d6c5b-4a3f-4e2d-9c1b-0a9f8e7d6c5b";
+const SESSION = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+const TURN = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+const QUESTION = "Is there parking, and a shuttle from the station?";
+const MANAGE = ["workspace.agents.read", "workspace.agents.manage", "workspace.documents.manage"];
+
+/** The typed result a refused call returns; the reason is the tool's sentence for Ray. */
+const refused = (code: string) => ({ refused: { code, reason: expect.any(String) as unknown as string } });
+
+const pageContext = { view: "other" as const, agentId: null, conversationId: null, selection: null, entities: [] };
+
+const invocation = (copilotConversationId: string | null = THREAD): CopilotToolInvocationContext => ({
+  workspaceId: WORKSPACE,
+  accountId: ACCOUNT,
+  operatorUserId: OPERATOR,
+  surface: "dashboard",
+  currentAuthorization: { hasAllPermissions: async () => true },
+  ...(copilotConversationId ? { copilotConversationId } : {}),
+  pageContext,
+});
+
+type CopilotOnboardingPort = CopilotModeContribution["tools"]["onboarding"];
+
+const recordingPort = () => ({
+  addSource: vi.fn<CopilotOnboardingPort["addSource"]>(async () => ({ sourceId: SESSION, kind: "website", state: "reading" })),
+  recordAnswer: vi.fn<CopilotOnboardingPort["recordAnswer"]>(async (_thread, answer) => ({ slot: answer.slot, status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }] })),
+  cardFor: vi.fn<CopilotOnboardingPort["cardFor"]>(async () => ({ cardType: "question", cardRef: { briefId: SESSION, slot: "first_question" } })),
+});
+
+const toolsOver = (port: CopilotOnboardingPort, repository = new InMemoryCopilotRepository()) => {
+  const tools = new Map(createOnboardingCopilotTools({ onboarding: port, onboardingCards: repository }).map((tool) => [tool.name, tool]));
+  const invoke = async (name: string, input: unknown, context = invocation()) => {
+    const descriptor = tools.get(name) as CopilotToolDescriptor;
+    return descriptor.createTool(context).invoke(descriptor.inputSchema.parse(input), { signal: new AbortController().signal } as never);
+  };
+  return { tools, invoke, repository };
+};
+
+describe("Ray's onboarding tools", () => {
+  it("each name the brief's thread, never a brief the model picks, and refuse outside a dashboard thread", async () => {
+    const port = recordingPort();
+    const { invoke } = toolsOver(port);
+
+    await invoke("add_brief_source", { kind: "url", url: "https://inn.example" });
+    expect(port.addSource).toHaveBeenCalledWith({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, conversationId: THREAD }, { kind: "url", url: "https://inn.example" });
+    await expect(invoke("record_brief_answer", { slot: "first_question", text: QUESTION }, invocation(null))).resolves.toEqual(refused("not_onboarding_thread"));
+    expect(port.recordAnswer).not.toHaveBeenCalled();
+  });
+
+  it("maps pasted text with its title and the operator's choice to describe the business", async () => {
+    const port = recordingPort();
+    const { invoke } = toolsOver(port);
+
+    await invoke("add_brief_source", { kind: "text", text: "Breakfast runs from seven to ten.", title: "House rules" });
+    await invoke("add_brief_source", { kind: "tell_myself" });
+
+    expect(port.addSource.mock.calls.map(([, source]) => source)).toEqual([
+      { kind: "text", text: "Breakfast runs from seven to ten.", title: "House rules" },
+      { kind: "tell_myself" },
+    ]);
+  });
+
+  it("takes a source only with what its kind needs, refusing one without it as a result, and pasted text up to the brief's own limit", async () => {
+    const port = recordingPort();
+    const { tools, invoke } = toolsOver(port);
+    const input = tools.get("add_brief_source")!.inputSchema;
+
+    await expect(invoke("add_brief_source", { kind: "url" })).resolves.toEqual(refused("url_required"));
+    await expect(invoke("add_brief_source", { kind: "text" })).resolves.toEqual(refused("text_required"));
+    expect(port.addSource).not.toHaveBeenCalled();
+    expect(input.safeParse({ kind: "text", text: "x".repeat(20_000) }).success).toBe(true);
+    expect(input.safeParse({ kind: "text", text: "x".repeat(20_001) }).success).toBe(false);
+    expect(input.safeParse({ kind: "file", documentIds: [SESSION] }).success).toBe(false);
+  });
+
+  it("records an answer as words or a skip, never both, and returns the cards that may follow", async () => {
+    const port = recordingPort();
+    const { tools, invoke } = toolsOver(port);
+    const input = tools.get("record_brief_answer")!.inputSchema;
+
+    // A call with nothing to record is how Ray once tried to ask the next question: it comes back as a result Ray reads.
+    await expect(invoke("record_brief_answer", { slot: "procedure" })).resolves.toEqual(refused("answer_missing"));
+    await expect(invoke("record_brief_answer", { slot: "procedure", text: "Call the desk", skip: true })).resolves.toEqual(refused("answer_and_skip"));
+    expect(port.recordAnswer).not.toHaveBeenCalled();
+    expect(input.safeParse({ slot: "name", text: "Ava" }).success).toBe(false);
+    await expect(invoke("record_brief_answer", { slot: "procedure", skip: true })).resolves.toEqual({ slot: "procedure", status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }] });
+    expect(port.recordAnswer).toHaveBeenCalledWith(expect.objectContaining({ conversationId: THREAD }), { slot: "procedure", skip: true });
+  });
+
+  it("records the operator's verdict on the first answer, with what was wrong as its correction", async () => {
+    const port = recordingPort();
+    const { tools, invoke } = toolsOver(port);
+    const input = tools.get("record_brief_answer")!.inputSchema;
+
+    await expect(invoke("record_brief_answer", { slot: "first_answer" })).resolves.toEqual(refused("verdict_missing"));
+    await expect(invoke("record_brief_answer", { slot: "first_answer", verdict: "right", skip: true })).resolves.toEqual(refused("verdict_not_skippable"));
+    await expect(invoke("record_brief_answer", { slot: "procedure", verdict: "right" })).resolves.toEqual(refused("verdict_only_for_first_answer"));
+    expect(input.safeParse({ slot: "voice_adjustment", text: "Warmer." }).success).toBe(false);
+    await invoke("record_brief_answer", { slot: "first_answer", verdict: "right" });
+    await invoke("record_brief_answer", { slot: "first_answer", verdict: "not_quite", text: "The shuttle runs on weekends only." });
+
+    expect(port.recordAnswer.mock.calls.map(([, answer]) => answer)).toEqual([
+      { slot: "first_answer", verdict: "right" },
+      { slot: "first_answer", verdict: "not_quite", correction: "The shuttle runs on weekends only." },
+    ]);
+  });
+
+  it("shows a card by creating its row in this thread from the brief's answer, and returns its id", async () => {
+    const port = recordingPort();
+    const { invoke, repository } = toolsOver(port);
+
+    const output = await invoke("show_onboarding_card", { card: "question", slot: "first_question" }) as { cardId: string; cardType: string };
+
+    expect(port.cardFor).toHaveBeenCalledWith(expect.objectContaining({ conversationId: THREAD }), { card: "question", slot: "first_question" });
+    expect(output).toMatchObject({ cardType: "question", slot: "first_question", alreadyOpen: false });
+    expect(repository.cards).toEqual([expect.objectContaining({ id: output.cardId, conversationId: THREAD, cardType: "question", cardRef: { briefId: SESSION, slot: "first_question" } })]);
+  });
+
+  it("points at the same card while it is unanswered instead of showing it twice, and shows a new one once it is answered", async () => {
+    const { invoke, repository } = toolsOver(recordingPort());
+    const show = () => invoke("show_onboarding_card", { card: "question", slot: "first_question" }) as Promise<{ cardId: string; alreadyOpen: boolean }>;
+
+    const first = await show();
+    const again = await show();
+    await repository.markCardAnswered({ workspaceId: WORKSPACE, cardId: first.cardId, answeredAt: new Date() });
+    const after = await show();
+
+    expect(again).toEqual({ ...first, alreadyOpen: true });
+    expect(first.alreadyOpen).toBe(false);
+    expect(after.cardId).not.toBe(first.cardId);
+    expect(repository.cards).toHaveLength(2);
+  });
+
+  it("shows a card once a turn: the same card again in that turn is refused, and a later turn points at it", async () => {
+    const { tools, repository } = toolsOver(recordingPort());
+    const descriptor = tools.get("show_onboarding_card") as CopilotToolDescriptor;
+    const turnTool = descriptor.createTool(invocation());
+    const show = (tool = turnTool) => tool.invoke({ card: "question", slot: "first_question" }, { signal: new AbortController().signal } as never) as Promise<{ cardId: string; alreadyOpen: boolean }>;
+
+    const first = await show();
+    const again = await show();
+    const nextTurn = await show(descriptor.createTool(invocation()));
+
+    expect(again).toEqual(refused("card_already_shown"));
+    expect(nextTurn).toEqual({ ...first, alreadyOpen: true });
+    expect(repository.cards).toHaveLength(1);
+  });
+
+  it("creates no card the brief refuses, and names only the cards the brief can show", async () => {
+    const port = recordingPort();
+    port.cardFor.mockRejectedValueOnce(new AppError(409, "card_not_allowed", "The interview does not ask that card now."));
+    const { invoke, repository, tools } = toolsOver(port);
+
+    await expect(invoke("show_onboarding_card", { card: "question", slot: "procedure" })).resolves.toEqual({ refused: { code: "card_not_allowed", reason: "The interview does not ask that card now." } });
+    expect(repository.cards).toEqual([]);
+    const input = tools.get("show_onboarding_card")!.inputSchema;
+    expect(input.safeParse({ card: "voice" }).success).toBe(false);
+    expect(input.safeParse({ card: "sources" }).success).toBe(true);
+  });
+
+  it("returns only the brief's own refusals as results, and lets any other failure fail the call", async () => {
+    const port = recordingPort();
+    port.recordAnswer.mockRejectedValueOnce(new Error("connection reset"));
+    port.addSource.mockRejectedValueOnce(new AppError(503, "crawler_unavailable", "The crawler is down."));
+    const { invoke } = toolsOver(port);
+
+    await expect(invoke("record_brief_answer", { slot: "procedure", text: "Call the desk" })).rejects.toThrow("connection reset");
+    await expect(invoke("add_brief_source", { kind: "url", url: "https://inn.example" })).rejects.toMatchObject({ code: "crawler_unavailable" });
+  });
+});
+
+const outcomesReader = (snapshot: { briefId: string | null }): SetupOutcomesReader => ({
+  read: async () => ({ agentId: AGENT, briefId: snapshot.briefId, onboardingState: "open", hasProductionConversation: false, outcomes: [] }),
+});
+
+/** The brief and Ray wired the way composition wires them, over memory. */
+const composed = (runtimeReply = "Your assistant is reading your site.") => {
+  const briefs = new InMemoryBriefStore();
+  briefs.agentsByWorkspace.set(WORKSPACE, { defaultAgentId: AGENT, agentIds: [AGENT] });
+  const progress = new FakeSourceProgress();
+  const jobs = new RecordingJobQueue();
+  const repository = new InMemoryCopilotRepository();
+  const snapshot: { briefId: string | null } = { briefId: null };
+  const outcomes = outcomesReader(snapshot);
+  const websites = { crawlingEnabled: true, register: vi.fn(async ({ url }: { url: string }) => ({ documentSourceId: SESSION, url })) };
+  const threadMessages = createOnboardingThreadMessages(repository);
+  const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: SESSION }) }, jobs, outcomes, messages: threadMessages.messages });
+  const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn.") };
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites });
+  const copilot = buildOnboardingCopilot({ interview, threads: repository, queue: jobs, messages: threadMessages });
+  const proactive = createCopilotProactiveMessageHandler({
+    threads: repository,
+    cards: copilot.cards,
+    capabilityRunner: { runStreaming: () => ({ events: (async function* () {})(), result: Promise.resolve({ terminatedReason: "completed" as const, finalMessage: runtimeReply, stepsTaken: 1, toolResultTokensUsed: 0, wallTimeMs: 1 }) }) },
+    prompt: "You are Ray.",
+    workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "inn" },
+    metrics: null,
+    logger: null,
+  });
+  /** Runs every queued proactive message, the way the worker would. */
+  const deliver = async () => {
+    for (const request of jobs.requests.filter((queued) => queued.kind === copilotProactiveMessageJob.kind)) {
+      await proactive.run(copilotProactiveMessageJob.payload.parse(request.payload), { jobId: "job", attempt: 1, signal: new AbortController().signal });
+    }
+  };
+  const start = async () => {
+    const { brief } = await service.startBrief({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, agentId: null, operatorLanguage: "de" });
+    snapshot.briefId = brief.id;
+    return brief;
+  };
+  const audits: Array<{ eventType: string; metadata: Record<string, unknown> }> = [];
+  const copilotServiceOver = (gateway: ModelToolCallingGateway) => new OperatorCopilotService({
+    contributedProposals: noContributedCopilotProposals,
+    repository,
+    threads: repository,
+    mode: copilot,
+    modePrompts: { onboarding: "Onboarding section." },
+    capabilityRunner: new AgenticCapabilityRunner({ runtime: new DefaultAgentRuntime({ gateway }) }),
+    usageLimitPolicy: { reserveAnswer: async () => ({ commit: async () => {}, release: async () => {} }) } as unknown as ConstructorParameters<typeof OperatorCopilotService>[0]["usageLimitPolicy"],
+    auditService: { record: async (event) => { audits.push({ eventType: event.eventType, metadata: event.metadata }); } },
+    workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "inn" },
+    prompt: "You are Ray.",
+    tools: createOnboardingCopilotTools(copilot.tools),
+    contextContributors: [],
+    currentAuthorization: { hasAllPermissions: async () => true },
+  });
+  const copilotService = (plan: ReadonlyArray<{ tool: string; input: unknown }>) => copilotServiceOver(scriptedToolCallingGateway(plan, "Here is the first question."));
+  const turn = async (service: OperatorCopilotService, conversationId: string, extra: { message?: string; cardAnswer?: { cardId: string; answer: unknown } } = {}) => {
+    const events: Array<{ event: string; data: unknown }> = [];
+    for await (const event of service.runTurn({
+      surface: "dashboard", workspaceId: WORKSPACE, accountId: ACCOUNT, operatorUserId: OPERATOR, conversationId,
+      message: extra.message ?? "Which question comes first?", pageContext, permissions: new Set(MANAGE),
+      ...(extra.cardAnswer ? { cardAnswer: extra.cardAnswer } : {}),
+    })) events.push(event);
+    return events;
+  };
+  return { briefs, progress, jobs, repository, copilot, service, interview, start, deliver, copilotService, copilotServiceOver, audits, turn, answers };
+};
+
+describe("the onboarding thread as composition wires it", () => {
+  it("registers exactly the brief's card types", () => {
+    expect([...composed().copilot.cards.keys()].sort()).toEqual([...interviewCardTypes].sort());
+  });
+
+  it("opens the brief's Ray thread and posts the sources card there as a Ray line", async () => {
+    const world = composed();
+    const brief = await world.start();
+    await world.deliver();
+
+    const thread = brief.copilotConversationId!;
+    const reloaded = await world.copilotService([]).get(WORKSPACE, OPERATOR, thread);
+    expect(reloaded?.messages).toEqual([expect.objectContaining({ role: "copilot", content: "Your assistant is reading your site.", cards: [expect.objectContaining({ cardType: "sources", data: { given: [], accepts: { website: true, pastedTextMaxChars: 20_000, filesPerSource: 10 } } })] })]);
+  });
+
+  it("runs the bound thread in onboarding mode and every other thread in the default mode", async () => {
+    const world = composed();
+    const brief = await world.start();
+    const other = await world.repository.createConversation({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, title: null });
+
+    await expect(world.copilot.modes.modeFor({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, conversationId: brief.copilotConversationId! }))
+      .resolves.toEqual({ mode: "onboarding", briefId: brief.id, threadIds: [brief.copilotConversationId] });
+    await expect(world.copilot.modes.modeFor({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, conversationId: other.id })).resolves.toEqual({ mode: "default" });
+  });
+
+  it("streams a shown question card that is the card a reload shows, and settles its answer on the brief", async () => {
+    const world = composed();
+    const brief = await world.start();
+    await world.briefs.writeSlot({ briefId: brief.id, key: "likely_questions", value: { items: [{ text: "Is there parking?", confidence: "medium", sourceRef: null }] }, origin: "source", status: "proposed", sourceRef: null });
+    const thread = brief.copilotConversationId!;
+    const service = world.copilotService([{ tool: "show_onboarding_card", input: { card: "question", slot: "first_question" } }]);
+
+    const events = await world.turn(service, thread);
+
+    const streamed = events.filter((event) => event.event === "card").map((event) => event.data as CopilotCardView);
+    expect(streamed).toEqual([expect.objectContaining({ cardType: "question", data: { slot: "first_question", status: "pending", chips: [{ index: 0, text: "Is there parking?" }] } })]);
+    const reloaded = await service.get(WORKSPACE, OPERATOR, thread);
+    expect(reloaded?.messages.at(-1)?.cards).toEqual(streamed);
+
+    await world.turn(world.copilotService([]), thread, { message: "Is there parking?", cardAnswer: { cardId: streamed[0].cardId, answer: { chip: 0, text: "Is there parking?" } } });
+    expect((await world.briefs.listSlots(brief.id)).find((slot) => slot.key === "first_question")).toMatchObject({ status: "settled", origin: "operator", value: { text: "Is there parking?" } });
+  });
+
+  it("streams a card once in a turn that asks the brief for it twice", async () => {
+    const world = composed();
+    const brief = await world.start();
+    const show = { tool: "show_onboarding_card", input: { card: "question", slot: "first_question" } };
+
+    const events = await world.turn(world.copilotService([show, show]), brief.copilotConversationId!);
+
+    expect(events.filter((event) => event.event === "card")).toHaveLength(1);
+    expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "completed", "started", "failed"]);
+    expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
+  });
+
+  it("shows the sources card again once the opening one is answered, so files can follow a site", async () => {
+    const world = composed();
+    const brief = await world.start();
+    await world.deliver();
+    const thread = brief.copilotConversationId!;
+    const opening = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread }))[0];
+    await world.turn(world.copilotService([]), thread, { message: "Here is our site.", cardAnswer: { cardId: opening.id, answer: { url: "https://inn.example" } } });
+
+    const events = await world.turn(world.copilotService([{ tool: "show_onboarding_card", input: { card: "sources" } }]), thread, { message: "I also have a brochure." });
+    const shown = events.filter((event) => event.event === "card").map((event) => event.data as CopilotCardView);
+    world.progress.documentsById.set(SESSION, { documentId: SESSION, title: "brochure.pdf", status: "processing", failure: null });
+    await world.turn(world.copilotService([]), thread, { message: "Uploaded.", cardAnswer: { cardId: shown[0].cardId, answer: { documentIds: [SESSION] } } });
+
+    expect(shown).toEqual([expect.objectContaining({ cardType: "sources", data: expect.objectContaining({ given: [{ kind: "website", state: "waiting_to_start" }] }) })]);
+    expect(shown[0].cardId).not.toBe(opening.id);
+    expect((await world.briefs.listSources(brief.id)).map((source) => source.kind)).toEqual(["website", "file"]);
+  });
+
+  it("answers the first-answer card, completes the turn whose record of the next question the brief refuses, and streams its reply once", async () => {
+    const world = composed();
+    const brief = await world.start();
+    await world.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "tell_myself" } });
+    await world.briefs.writeSlot({ briefId: brief.id, key: "first_question", value: { text: QUESTION, language: null }, origin: "operator", status: "settled", sourceRef: null });
+    await world.briefs.writeSlot({ briefId: brief.id, key: "first_answer", value: { question: QUESTION, testSessionId: SESSION, turnId: TURN, attemptId: TURN, readSoFar: { pages: 2, files: 0 }, cited: [] }, origin: "generated", status: "settled", sourceRef: null });
+    await world.start();
+    await world.deliver();
+    const thread = brief.copilotConversationId!;
+    const card = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread })).find((row) => row.cardType === "first_answer")!;
+    const reply = "Noted that the first answer is right. What should happen when a guest needs a person?";
+    // What Ray sent live: its reply alongside a record of the next question that holds no answer, twice over.
+    const askingThroughTheTool: ModelToolCallResponse = { assistantMessage: reply, toolCalls: [{ callId: "record-procedure", toolName: "record_brief_answer", rawArguments: JSON.stringify({ slot: "procedure" }) }] };
+    const steps = [askingThroughTheTool, askingThroughTheTool, { assistantMessage: reply, toolCalls: [] }];
+    const gateway: ModelToolCallingGateway = { request: async () => steps.shift() ?? { assistantMessage: reply, toolCalls: [] } };
+
+    const events = await world.turn(world.copilotServiceOver(gateway), thread, { message: "That's right", cardAnswer: { cardId: card.id, answer: { verdict: "right" } } });
+
+    expect(events.filter((event) => event.event === "chunk")).toEqual([{ event: "chunk", data: { text: reply } }]);
+    expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "failed", "started", "failed"]);
+    expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
+    expect(world.audits.find((audit) => audit.eventType === "copilot.turn.completed")?.metadata).toMatchObject({
+      toolFailures: 2, toolFailureCodes: ["record_brief_answer:answer_missing", "record_brief_answer:answer_missing"],
+    });
+    const reloaded = await world.copilotService([]).get(WORKSPACE, OPERATOR, thread);
+    expect(reloaded?.messages.at(-1)).toMatchObject({ role: "copilot", content: reply, outcome: "completed" });
+    const slots = await world.briefs.listSlots(brief.id);
+    expect(slots.find((slot) => slot.key === "first_answer_verdict")?.value).toMatchObject({ verdict: "right" });
+    expect(slots.find((slot) => slot.key === "procedure")).toBeUndefined();
+
+    const followUp = await world.turn(world.copilotService([{ tool: "record_brief_answer", input: { slot: "procedure", text: "The front desk takes over, by email." } }]), thread, { message: "The front desk takes over, by email." });
+
+    expect(followUp).toContainEqual({ event: "outcome", data: { status: "completed" } });
+    expect(followUp.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "completed"]);
+    expect((await world.briefs.listSlots(brief.id)).find((slot) => slot.key === "procedure")).toMatchObject({ status: "settled", value: { text: "The front desk takes over, by email." } });
+  });
+
+  it("presents each of the brief's cards live exactly as a reload presents it", async () => {
+    const world = composed();
+    const brief = await world.start();
+    await world.briefs.writeSlot({ briefId: brief.id, key: "first_question", value: { text: QUESTION, language: null }, origin: "operator", status: "settled", sourceRef: null });
+    await world.briefs.writeSlot({ briefId: brief.id, key: "first_answer", value: { question: QUESTION, testSessionId: SESSION, turnId: TURN, attemptId: TURN, readSoFar: { pages: 2, files: 0 }, cited: [] }, origin: "generated", status: "settled", sourceRef: null });
+    const thread = brief.copilotConversationId!;
+    const message = await world.repository.createMessage({ conversationId: thread, role: "copilot", content: "Cards." });
+    const refs = {
+      sources: { briefId: brief.id },
+      question: { briefId: brief.id, slot: "procedure" },
+      first_answer: { briefId: brief.id, questionDigest: questionDigest(QUESTION) },
+    };
+    const deps = { threads: world.repository, cards: world.copilot.cards };
+    const scope = { workspaceId: WORKSPACE, conversationId: thread };
+
+    const live: CopilotCardView[] = [];
+    for (const cardType of interviewCardTypes) {
+      const card = await world.repository.createCard({ ...scope, cardType, cardRef: refs[cardType] });
+      const view = await copilotCardFromTrace(deps, { kind: "tool_call_completed", callId: card.id, toolName: "show_onboarding_card", output: { cardId: card.id, cardType } } as never, scope, (error) => { throw error; });
+      await world.repository.attachCardsToMessage({ ...scope, cardIds: [card.id], messageId: message.id });
+      live.push(view!);
+    }
+    const reloaded = await withCopilotCards(deps, scope, [message], (error) => { throw error; });
+
+    expect(live.map((view) => view.cardType)).toEqual(["sources", "question", "first_answer"]);
+    expect(live.find((view) => view.cardType === "first_answer")?.data).toMatchObject({ question: QUESTION, answer: "Yes: twelve spaces behind the barn.", testSessionId: SESSION });
+    expect(reloaded[0].cards).toEqual(live);
+  });
+});

@@ -7,6 +7,7 @@ const deferredRead = excluded("Read descriptor awaits a separate bounded-output 
 const deferredProposal = excluded("Proposal descriptor awaits transport-neutral evidence and target-specific MCP review after the limited rollout.");
 const unsafeAct = excluded("Act has no owner-approved lost-response, reconciliation, cancellation, and multi-instance MCP contract; GA gate remains closed.");
 const customerReply = excluded("Customer reply drafting remains conversation-context behavior and is not part of the initial direct-tool catalog.");
+const onboardingThreadOnly = excluded("Runs only in the dashboard Ray thread an open onboarding brief is bound to; the stateless operator transport has no such thread.");
 const irreversibleDocumentRemoval = excluded("Applying this proposal permanently deletes the document and cannot be undone; use prepare_document_removal for the digest-bound reviewed execution flow.");
 
 /** A read whose args are already explicit, target-scoped, and cleanly-throwing with no entity id: reviewed and widened together. */
@@ -39,6 +40,7 @@ const conversationAttributeEdit: CopilotMcpDisposition = {
 };
 
 export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposition>> = {
+  add_brief_source: onboardingThreadOnly,
   agent_configuration: eligibleRead,
   agent_skills: eligibleRead,
   analyze_website: contextDependent,
@@ -102,6 +104,7 @@ export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposit
   propose_routine_exposure: eligibleProposal,
   propose_skill_config: eligibleProposal,
   quality_signals: eligibleRead,
+  record_brief_answer: onboardingThreadOnly,
   replay_eval_case: contextDependent,
   recrawl_source: unsafeAct,
   set_recrawl_cadence: unsafeAct,
@@ -145,6 +148,7 @@ export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposit
     retry: { effect: "act", idempotent: true, operationIdentity: "client" },
   },
   set_conversation_attribute: conversationAttributeEdit,
+  show_onboarding_card: onboardingThreadOnly,
   reset_conversation_attribute: conversationAttributeEdit,
   test_agent_turn: contextDependent,
   // Test Chat's reads scope by the request's own agent and session ids, the same explicit shape as

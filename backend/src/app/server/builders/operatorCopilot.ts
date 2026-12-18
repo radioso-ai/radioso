@@ -24,11 +24,10 @@ export const buildOperatorCopilot = (
   const { db, accountAccessService, metricsRegistry, ...deps } = input;
   const threads = new CopilotThreadRepository(db);
   // One registry for the turn loop and the proactive job, so a card either can show the other can too.
-  const cards = deps.cards ?? createCopilotCardRegistry([]);
+  const cards = deps.mode?.cards ?? createCopilotCardRegistry([]);
   const service = new OperatorCopilotService({
     ...deps,
     threads,
-    cards,
     modePrompts: { onboarding: loadPromptTemplate("copilot/onboarding.md") },
     reviewedGrantClient: new OperatorMcpAuthorizationRepository(db),
     reviewedApprovalMetrics: metricsRegistry,

@@ -1,9 +1,10 @@
 import { backgroundJobHandler, type BackgroundJobHandlerRegistration, type BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
-import type { BriefStore } from "./contracts/briefs.js";
+import type { BriefRecord, BriefStore, OnboardingMessages } from "./contracts/briefs.js";
 import type { DocumentExcerpts, DraftAnswerCitation, DraftAnswerProbe, SourceProgress } from "./contracts/reading.js";
 import { SLOT_URL_MAX_LENGTH, type SlotValue } from "./contracts/slots.js";
 import { firstAnswerJob, onboardingJobRequests, questionDigest } from "./jobs.js";
+import { postFirstAnswerReady } from "./threadPosts.js";
 import { completed, countDroppedUrls, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 
 const MAX_CITED = 5;
@@ -14,6 +15,8 @@ interface FirstAnswerJobDependencies extends OnboardingObservability {
   readonly probe: Pick<DraftAnswerProbe, "ask">;
   readonly excerpts: DocumentExcerpts;
   readonly jobs: Pick<BackgroundJobQueue, "enqueue">;
+  /** The brief's Ray thread, where the answer's card is posted. */
+  readonly messages?: OnboardingMessages | null;
 }
 
 class FirstAnswerTurnRunningError extends Error {
@@ -58,6 +61,18 @@ const citedSources = async (deps: FirstAnswerJobDependencies, workspaceId: strin
   }));
 };
 
+/**
+ * The first-answer card, posted to the brief's thread after the answer is on the brief. A post that
+ * fails fails the job, and the retry finds the answer stored and posts again without asking the
+ * draft twice; the post is keyed by its question, so a repeat posts nothing more.
+ */
+const postFirstAnswer = async (deps: FirstAnswerJobDependencies, brief: BriefRecord, answer: SlotValue<"first_answer">): Promise<void> => {
+  const { copilotConversationId } = brief;
+  // A brief without a thread gets this card when its operator next opens it.
+  if (!deps.messages || copilotConversationId === null) return;
+  await postFirstAnswerReady(deps.messages, { ...brief, copilotConversationId }, answer);
+};
+
 const firstAnswer = async (
   deps: FirstAnswerJobDependencies,
   payload: { workspaceId: string; briefId: string; questionDigest: string },
@@ -67,7 +82,10 @@ const firstAnswer = async (
   if (!brief) return skipped("brief_gone");
   const facts = await readBriefFacts(deps, brief);
   if (facts.question.kind !== "recorded" || questionDigest(facts.question.text) !== payload.questionDigest) return skipped("stale_question");
-  if (facts.gate.state === "answered") return skipped("already_done");
+  if (facts.gate.state === "answered") {
+    if (facts.firstAnswer) await postFirstAnswer(deps, brief, facts.firstAnswer);
+    return skipped("already_done");
+  }
   if (facts.gate.state !== "open") return skipped("not_ready");
 
   const question = facts.question.text;
@@ -105,6 +123,7 @@ const firstAnswer = async (
       buckets: [5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600],
     });
   }
+  await postFirstAnswer(deps, brief, value);
   return completed;
 };
 

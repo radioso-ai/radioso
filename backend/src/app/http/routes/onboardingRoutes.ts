@@ -2,17 +2,13 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { z } from "zod";
 
 import type { AppDependencies } from "../../server/types.js";
-import { answerableSlotKeys, answerTextMaxLength, type AddSourceInput, type AnswerableSlotKey, type BriefAnswerInput } from "../../../modules/onboarding/public.js";
+import { FILES_PER_SOURCE, PASTED_TEXT_MAX_CHARS, answerableSlotKeys, answerTextMaxLength, type AddSourceInput, type AnswerableSlotKey, type BriefAnswerInput } from "../../../modules/onboarding/public.js";
 import { badRequest, forbidden } from "../../../shared/domain/errors.js";
 import { requireWorkspacePermission } from "../middleware/requirePermission.js";
 import { requireWorkspaceSession, type WorkspaceSessionDependencies } from "../middleware/requireWorkspaceSession.js";
 import { validateBody } from "../middleware/validate.js";
 
 type OnboardingRouteDependencies = WorkspaceSessionDependencies & Pick<AppDependencies, "onboardingService" | "abuseControlService">;
-
-/** Pasted text is a document; above this it belongs in an uploaded file. */
-const PASTED_TEXT_MAX_CHARS = 20_000;
-const FILES_PER_REQUEST = 10;
 
 /** The open brief syncs while something moves; one operator's tabs share this budget. */
 const ONBOARDING_SYNC_RATE_LIMIT = { scope: "onboarding.sync", limit: 40, windowMs: 60_000, blockMs: 30_000 } as const;
@@ -24,7 +20,7 @@ export const startOnboardingBriefSchema = z.object({
 
 export const addOnboardingSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("website"), url: z.string().trim().min(1).max(2048) }).strict(),
-  z.object({ kind: z.literal("file"), documentIds: z.array(z.string().uuid()).min(1).max(FILES_PER_REQUEST) }).strict(),
+  z.object({ kind: z.literal("file"), documentIds: z.array(z.string().uuid()).min(1).max(FILES_PER_SOURCE) }).strict(),
   z.object({ kind: z.literal("text"), text: z.string().trim().min(1).max(PASTED_TEXT_MAX_CHARS), title: z.string().trim().min(1).max(200).optional() }).strict(),
   z.object({ kind: z.literal("tell_myself") }).strict(),
 ]);

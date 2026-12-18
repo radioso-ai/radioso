@@ -5,6 +5,7 @@ import { OnboardingMaterialRepository } from "../../db/repositories/onboardingMa
 import type { StarterPackDraftService } from "../../modules/agentStarterPack/public.js";
 import { readKeyPages, type KeyPageReaderDependencies } from "../../modules/agentWizard/public.js";
 import {
+  OnboardingInterview,
   OnboardingService,
   createAssembleJobHandler,
   createFirstAnswerJobHandler,
@@ -18,6 +19,7 @@ import {
   type DraftAnswerProbe,
   type KeyPageReader,
   type LanguageDetector,
+  type OnboardingMessages,
   type OnboardingModelCalls,
   type OnboardingObservability,
   type PackDrafter,
@@ -190,10 +192,19 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly languageDetector: ResponseLanguageDetector;
   readonly setupOutcomes: SetupOutcomesReader;
   readonly starterPackDraftService: Pick<StarterPackDraftService, "draft">;
+  /** The brief's Ray thread; without it a brief opens none and its jobs post nothing. */
+  readonly messages?: OnboardingMessages | null;
 }
 
-/** The onboarding brief's service and its jobs, over Postgres and the modules that read material. */
-export const buildOnboardingComposition = (input: OnboardingCompositionInput): { service: OnboardingService; jobHandlers: BackgroundJobHandlerRegistration[] } => {
+/**
+ * The onboarding brief's service, the interview Ray's thread runs over it, and its jobs, over
+ * Postgres and the modules that read material.
+ */
+export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
+  service: OnboardingService;
+  interview: OnboardingInterview;
+  jobHandlers: BackgroundJobHandlerRegistration[];
+} => {
   const observability: OnboardingObservability = { metrics: input.metrics, telemetry: input.telemetry, logger: input.logger };
   const accountOf = accountResolver(input.workspaces);
   const briefs = new OnboardingBriefRepository(input.db);
@@ -211,15 +222,26 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
     documents,
     jobs: input.queue,
     outcomes: input.setupOutcomes,
+    messages: input.messages ?? null,
     ...(input.telemetry ? { telemetry: input.telemetry } : {}),
+  });
+  const interview = new OnboardingInterview({
+    briefs,
+    progress: material,
+    outcomes: input.setupOutcomes,
+    service,
+    answers,
+    websites,
+    telemetry: input.telemetry ?? null,
   });
   return {
     service,
+    interview,
     jobHandlers: [
       createFirstReadJobHandler({ ...observability, briefs, progress: material, keyPages: keyPageReader(input.keyPages), excerpts: material, languages, models }),
       createRankPagesJobHandler({ ...observability, briefs, progress: material, discovery, languages, models, jobs: input.queue }),
       createStartCrawlJobHandler({ ...observability, briefs, progress: material, websites, discovery, jobs: input.queue }),
-      createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: answers, excerpts: material, jobs: input.queue }),
+      createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: answers, excerpts: material, jobs: input.queue, messages: input.messages ?? null }),
       createIdentityOptionsJobHandler({ ...observability, briefs, answers, models }),
       createNotesIngestJobHandler({ ...observability, briefs, documents }),
       createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models }),

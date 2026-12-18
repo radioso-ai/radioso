@@ -84,7 +84,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 /**
  * The card a tool's result names, read back from the store rather than taken from the result: a
- * card streams only when this conversation holds it. A card that cannot be presented costs the
+ * card streams only when this conversation holds it, and only a card this turn created, since one
+ * already on an earlier message stays there on reload. A card that cannot be presented costs the
  * operator that card, not the turn, and its reload leaves it out the same way.
  */
 export const copilotCardFromTrace = async (
@@ -98,7 +99,7 @@ export const copilotCardFromTrace = async (
   if (typeof cardId !== "string" || typeof cardType !== "string" || !deps.cards.has(cardType)) return null;
   try {
     const stored = await deps.threads.findCard({ ...scope, cardId });
-    return stored ? await presentCopilotCard(deps.cards, scope.workspaceId, stored) : null;
+    return stored && stored.messageId === null ? await presentCopilotCard(deps.cards, scope.workspaceId, stored) : null;
   } catch (error) {
     onFailure(error);
     return null;

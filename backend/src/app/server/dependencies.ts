@@ -972,7 +972,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
   // the same catalog, prompt, and runner the dashboard uses. A suite that assembled its own would
   // measure a copilot nobody talks to.
   const copilotToolCatalog = createCopilotToolCatalog({
-    appBaseUrl: env.APP_BASE_URL,
+    appBaseUrl: env.APP_BASE_URL, mode: onboarding.copilot,
     toolContributions: copilotContributions.toolContributions,
     proposalContributions: copilotContributions.proposals.contributions,
     proposalTargetTypes: copilotContributions.proposals.targetTypes,
@@ -1095,7 +1095,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     proposalAdapters: copilotProposalAdapters,
     contributedProposals: copilotContributions.proposals,
     prompt: copilotPrompt,
-    tools: copilotToolCatalog,
+    tools: copilotToolCatalog, mode: onboarding.copilot,
     probeBudgetPerTurn: env.COPILOT_PROBE_BUDGET_PER_TURN,
     appBaseUrl: env.APP_BASE_URL,
     metricsRegistry: infrastructure.metricsRegistry,

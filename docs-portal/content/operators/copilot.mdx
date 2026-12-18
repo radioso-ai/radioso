@@ -1,7 +1,7 @@
 ---
 title: "Ray"
 description: "Use Ray in the dashboard to triage what needs attention, investigate agent behavior, check the email channel and its held replies, edit routines, test a routine change before it ships, and review linked activity and proposals."
-last_updated: 2026-11-22
+last_updated: 2026-12-18
 ---
 
 # Ray
@@ -130,6 +130,60 @@ conversation exists in the workspace. An operator without
 `workspace.summary.read` cannot see setup state, so Ray shows them the plain
 header too. A workspace with no LLM configured shows the provider prompt
 instead.
+
+## Set up a new agent with Ray
+
+Starting an agent's setup opens a Ray conversation for it, the onboarding
+thread. Ray interviews you there, one question a turn, and fills the agent's
+[onboarding brief](/api/workspace-setup#fill-an-onboarding-brief) as you
+answer. Every turn in that thread reads the brief: what you gave the agent to
+read and how far reading has got, the answers on record, the card the brief is
+waiting on, and whether the agent's first answer is ready. The thread belongs
+to the teammate who started the brief.
+
+The thread opens on a line from Ray with a sources card: give a website
+address, upload files, paste up to 20,000 characters of text, or choose to
+describe the business yourself. A website address or text you type in the
+thread works too; Ray puts it on the brief. To add more, such as a brochure
+after your site, ask Ray for the sources card again; it takes material until
+the job description is signed. While the agent reads, Ray asks the
+question you most want the agent to answer first, then what should happen when
+a guest needs a person. When your material suggests an answer, Ray offers it
+in the question for you to confirm or correct. Say you are unsure, or ask for
+options, and Ray shows the question card with every guess your material
+suggests. Click a guess or skip the card, or type an answer of your own. A
+card takes one answer, and the answer is on the brief before Ray replies. Ray
+shows at most one card in a reply, and only one the brief asks for. A card the brief no longer asks, such as a question you have since
+answered, refuses a click with `card_stale`.
+
+Ask Ray something else along the way, such as how Radioso handles email, and
+it answers in a sentence or two, from Radioso's documentation when the
+question is about Radioso, then asks its question again. Ray records only what
+answers the question it asked. When the brief turns down one of Ray's steps,
+such as a card for a question already answered, the step shows as failed in
+the turn's activity, and Ray reads the brief's reason and carries on in the
+same reply.
+
+Once the agent has read enough to answer your first question, Ray posts the
+agent's answer in the thread as a first-answer card, whether or not you are
+typing. The answer is the agent's own reply in a Test Chat turn, grounded in
+your material and listing the sources it cited. Click right or not quite on
+the card, or tell Ray in your own words; either way the verdict goes on the
+brief, and a correction you add is kept as a note. The verdict belongs to that
+answer, so a new first question gets a new answer and asks for a new verdict.
+Ray never writes that answer itself: until it arrives, Ray says the agent is
+still reading. An answer that finishes while the thread is gone, because you
+deleted it, arrives in the thread that opens when you start the setup again.
+
+In the onboarding thread Ray reaches the brief and a few reads: Radioso's
+documentation, your documents and how their processing stands, where hand-off
+notices go and what happened to them, and the Test Chat transcript behind the
+first answer. It drafts no proposals, publishes nothing, and changes no
+channel. Answering a card takes `workspace.agents.manage`, and the sources
+card also `workspace.documents.manage`. The brief's tools are not on the operator MCP
+endpoint, because they work only in the thread the brief is bound to. Ray's
+turns in onboarding threads cost nothing on any plan, up to the workspace's
+[onboarding turn allowance](/operators/enterprise-usage-limits).
 
 ## Connect an external engine to Ray
 

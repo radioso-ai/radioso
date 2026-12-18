@@ -581,6 +581,10 @@ interface TestRepositories {
   workspaceRepository: InMemoryWorkspaceRepository;
 }
 
+const unreachableOnboarding = async (): Promise<never> => {
+  throw new Error("The test app runs no onboarding thread");
+};
+
 const appDependencyMap = new WeakMap<object, AppDependencies>();
 const appRepositoryMap = new WeakMap<object, TestRepositories>();
 const appRevisionFixtures = new WeakMap<object, PublishedTestAgentRevisionReader>();
@@ -2957,6 +2961,8 @@ export const createTestDependencies = (overrides: {
     discard: async () => { throw notFound("Held reply not found"); },
   };
   const copilotToolCatalog = createCopilotToolCatalog({
+    // No turn here runs in the onboarding mode, so no model is handed the onboarding tools.
+    mode: { tools: { onboarding: { addSource: unreachableOnboarding, recordAnswer: unreachableOnboarding, cardFor: unreachableOnboarding }, onboardingCards: copilotRepository } },
     emailChannel: null,
     deliveryFailures: deliveryFailureRecords,
     heldReplies,

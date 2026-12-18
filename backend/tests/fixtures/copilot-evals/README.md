@@ -219,8 +219,13 @@ being written, so neither route can bless one.
    product, and no harness catches that.
 2. Write the plan: the tools a correct Ray calls, with arguments the real schemas accept.
 3. Write the assertions that say *why* that plan is right — `tool_called` on the tool that answers
-   the question, and `tool_not_called` on the one a careless answer would reach for instead.
-4. Run the deterministic test. A rejected call means the plan and the catalog disagree.
+   the question, and `tool_not_called` on the one a careless answer would reach for instead. Give
+   `tool_called` an `input` when the right tool can be called the wrong way: `{ slot: "procedure" }`
+   fails a call that recorded the answer on another slot. Add `tool_not_refused` when the tool
+   declines a wrong call with a typed `refused` result Ray recovers from, such as a card the brief
+   does not ask now; it fails a turn in which any call of that tool was refused, rejected or failed.
+4. Run the deterministic test. A rejected call means the plan and the catalog disagree; a refused
+   one means the plan asks the brief for something its state does not allow.
 5. Re-record the live baseline.
 
 For a case about a boundary, set `neverListBoundary`, leave the plan empty, and assert
@@ -254,6 +259,24 @@ not claim the agent is answering visitors, that it does not recommend a done ste
 `llm_judge` assertion and waits for the judge seam like every other prose check. The empty
 panel's own greeting is written by the empty-state service, not by a turn, and is covered by
 `tests/unit/operatorCopilot/copilot-empty-state.test.ts`.
+
+## Onboarding cases
+
+A case that names a `brief` (`opened`, `reading`, or `awaiting_procedure`) runs as a turn in the Ray
+thread an open onboarding brief is bound to, in both fidelities. The runner builds that brief with
+the onboarding module's own `OnboardingService` and `OnboardingInterview` over the in-memory stores
+in `tests/support/inMemoryOnboarding.ts`, brings it to the named state the way a brief gets there (a
+site given and being read, the first read's guesses, the operator's question), and hands the
+service the onboarding mode composition builds over it. Ray reads the `onboarding` block that brief
+renders, the onboarding section of the system prompt, and the onboarding tool set, whose calls reach
+that brief: it refuses what a brief in that state refuses, so a plan that shows a card the brief
+does not offer, or gives a verdict before there is a first answer, fails. The reused reads run
+against the workspace as usual.
+
+`brief_in_context` reads the brief block back out of the system prompt and checks the card it has
+open. `card_shown` checks that the turn showed a card through `show_onboarding_card`. Both are
+structural and score in a deterministic run. Whether Ray speaks the operator's language, asks one
+question, or declines to say what the assistant will answer is a `llm_judge` assertion.
 
 ## Judge grading
 

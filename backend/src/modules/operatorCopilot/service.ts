@@ -323,7 +323,8 @@ export class OperatorCopilotService {
     const conversation = await this.deps.repository.findConversation({ id, workspaceId, operatorUserId });
     if (!conversation) return null;
     const messages = await this.deps.repository.listMessages({ conversationId: id });
-    const { threads, cards } = this.deps;
+    const { threads } = this.deps;
+    const cards = this.deps.mode?.cards;
     if (!threads || !cards) return { conversation, messages };
     const withCards = await withCopilotCards({ threads, cards }, { workspaceId, conversationId: id }, messages, (error) =>
       this.deps.logger?.warn({ err: error, workspaceId, conversationId: id }, "operator_copilot_card_present_failed"));

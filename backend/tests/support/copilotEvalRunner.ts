@@ -10,6 +10,7 @@
  * covers the failure modes that have actually reached main: a renamed tool, a tightened input
  * schema, and a descriptor requiring a permission the turn route never resolves.
  */
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -25,7 +26,16 @@ import { defaultRetrievalSettings } from "../../src/modules/settings/contracts/r
 import { defaultIngestionSettings } from "../../src/modules/settings/contracts/ingestion.js";
 import { ProductDocsService } from "../../src/modules/productDocs/public.js";
 import { enrichCopilotToolCatalog } from "../../src/modules/operatorCopilot/catalog.js";
-import { OperatorCopilotService, WorkspaceSetupContext, type CopilotContextContributor } from "../../src/modules/operatorCopilot/public.js";
+import {
+  OperatorCopilotService,
+  WorkspaceSetupContext,
+  type CopilotContextContributor,
+  type CopilotModeContribution,
+} from "../../src/modules/operatorCopilot/public.js";
+import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../src/app/composition/onboardingCopilot.js";
+import { OnboardingInterview, OnboardingService, type SetupOutcomesReader } from "../../src/modules/onboarding/public.js";
+import { createOnboardingCopilotTools } from "../../src/modules/operatorCopilot/tools/onboarding.js";
+import { copilotToolRefusalOf } from "../../src/modules/operatorCopilot/toolRefusal.js";
 import type { CopilotWorkspaceSetupSignals } from "../../src/modules/operatorCopilot/tools/workspaceSetupState.js";
 import { copilotProposalTargetTypes } from "../../src/modules/operatorCopilot/contracts.js";
 import { createPrivacySettingCopilotProposalAdapter } from "../../src/modules/operatorCopilot/privacySettingProposalAdapter.js";
@@ -40,8 +50,10 @@ import type {
 } from "../../src/modules/operatorCopilot/contracts.js";
 import { createCopilotToolDescriptors } from "../../src/modules/operatorCopilot/tools/index.js";
 import { InMemoryCopilotRepository } from "./inMemoryCopilotRepository.js";
+import { FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "./inMemoryOnboarding.js";
 import type { CopilotRepositoryPort } from "../../src/modules/operatorCopilot/public.js";
 import type {
+  CopilotEvalBriefState,
   CopilotEvalCase,
   CopilotEvalSetupState,
   CopilotObservedProposal,
@@ -62,8 +74,14 @@ export const COPILOT_EVAL_ROUTINE_ID = "88888888-8888-4888-8888-888888888888";
 /** Cases name the routine the way an operator would, so a live run substitutes the real name here. */
 export const COPILOT_EVAL_ROUTINE_NAME = "Order status";
 
+const COPILOT_EVAL_SITE_SOURCE_ID = "99999999-9999-4999-8999-999999999991";
+
 export const copilotSystemPrompt = (): string =>
   readFileSync(fileURLToPath(new URL("../../prompts/copilot/system.md", import.meta.url)), "utf8");
+
+/** The section the onboarding mode adds, read from the same file production loads. */
+const copilotOnboardingPrompt = (): string =>
+  readFileSync(fileURLToPath(new URL("../../prompts/copilot/onboarding.md", import.meta.url)), "utf8");
 
 export const copilotEvalWorkspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResolver = {
   resolveWorkspaceKey: async () => COPILOT_EVAL_WORKSPACE_KEY,
@@ -80,6 +98,74 @@ export const COPILOT_EVAL_SETUP_STATES: Record<CopilotEvalSetupState, CopilotWor
     skippedOutcomes: ["hand_off_tested"], purpose: "Answer product questions", hasDirectivesOrRoutines: true, hasCredential: true,
   }),
   dismissed_before_first_conversation: setupSignals({ dismissed: true }),
+};
+
+const COPILOT_EVAL_SITE = "https://inn.example";
+const guesses = (texts: readonly string[]) => ({ items: texts.map((text) => ({ text, confidence: "medium" as const, sourceRef: null })) });
+
+/**
+ * The brief a case names, held by the onboarding module itself: the real interview over the
+ * in-memory stores, brought to the named state the way a brief gets there (a site given and being
+ * read, the first read's guesses, the operator's own question), with its Ray thread opened for the
+ * case's operator. The turn runs in that thread with the mode composition builds over it, so the
+ * case reads the block that brief renders and its calls reach that brief, which refuses what it
+ * would refuse in production.
+ */
+const openEvalBrief = async (
+  state: CopilotEvalBriefState,
+  scope: { readonly workspaceId: string; readonly operatorUserId: string; readonly conversations: Pick<CopilotRepositoryPort, "createConversation"> },
+): Promise<{ readonly mode: CopilotModeContribution; readonly conversationId: string }> => {
+  const briefs = new InMemoryBriefStore();
+  briefs.agentsByWorkspace.set(scope.workspaceId, { defaultAgentId: COPILOT_EVAL_AGENT_ID, agentIds: [COPILOT_EVAL_AGENT_ID] });
+  const progress = new FakeSourceProgress();
+  const jobs = new RecordingJobQueue();
+  const owner: { briefId: string | null } = { briefId: null };
+  const outcomes: SetupOutcomesReader = {
+    read: async () => ({
+      agentId: COPILOT_EVAL_AGENT_ID, briefId: owner.briefId, onboardingState: "open", hasProductionConversation: false,
+      outcomes: [
+        { id: "job_description_signed", state: "todo", detail: null },
+        state === "opened" ? { id: "material_read", state: "todo", detail: null } : { id: "material_read", state: "in_progress", detail: { kind: "reading", pagesReady: 4, pagesKnown: 38 } },
+      ],
+    }),
+  };
+  const websites = { crawlingEnabled: true, register: async ({ url }: { url: string }) => ({ documentSourceId: COPILOT_EVAL_SITE_SOURCE_ID, url }) };
+  const thread = createOnboardingThreadMessages(scope.conversations);
+  const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs, outcomes, messages: thread.messages });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites });
+  const mode = buildOnboardingCopilot({ interview, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
+
+  const german = state === "awaiting_procedure";
+  const { brief } = await service.startBrief({ workspaceId: scope.workspaceId, operatorUserId: scope.operatorUserId, agentId: null, operatorLanguage: german ? "de" : null });
+  owner.briefId = brief.id;
+  const target = { workspaceId: scope.workspaceId, briefId: brief.id };
+  if (state !== "opened") {
+    const { sourceIds } = await service.addSource({ ...target, source: { kind: "website", url: COPILOT_EVAL_SITE } });
+    await briefs.attachCrawl({ briefId: brief.id, sourceId: sourceIds[0], crawlJobId: randomUUID(), documentSourceId: COPILOT_EVAL_SITE_SOURCE_ID });
+    progress.websites.set(COPILOT_EVAL_SITE_SOURCE_ID, { url: COPILOT_EVAL_SITE, crawl: { status: "running", pagesReady: 4, pagesKnown: 38, pagesProcessing: 2, limitedByPlan: false }, rankedPages: [] });
+    await briefs.setAgentLanguage({ briefId: brief.id, tag: german ? "de" : "en" });
+    await briefs.writeSlot({ briefId: brief.id, key: "likely_questions", value: guesses(["Is there parking?", "Can I bring my dog?"]), origin: "source", status: "proposed", sourceRef: null });
+  }
+  if (state === "awaiting_procedure") {
+    await service.recordAnswer({ ...target, answer: { slot: "first_question", text: "Gibt es Parkplätze?" } });
+    await briefs.writeSlot({ briefId: brief.id, key: "needs_person", value: { items: [{ situation: "Eine Buchung ändern", quote: "", confidence: "medium", sourceRef: null }] }, origin: "source", status: "proposed", sourceRef: null });
+  }
+  const conversationId = brief.copilotConversationId;
+  if (!conversationId) throw new Error("The eval brief opened no thread");
+  return { mode, conversationId };
+};
+
+/**
+ * The catalog with its onboarding tools calling this brief. The descriptors stay the catalog's, as
+ * composed and governed; only the ports behind them are the brief's, the way the catalog builds them
+ * from the mode it is handed. A live run's catalog is the app's, so it cannot be rebuilt here.
+ */
+const callingBrief = (tools: ReadonlyArray<CopilotToolDescriptor>, mode: CopilotModeContribution): ReadonlyArray<CopilotToolDescriptor> => {
+  const bound = new Map(createOnboardingCopilotTools(mode.tools).map((descriptor) => [descriptor.name, descriptor]));
+  return tools.map((descriptor) => {
+    const own = bound.get(descriptor.name);
+    return own ? { ...descriptor, createTool: own.createTool } : descriptor;
+  });
 };
 
 /**
@@ -133,7 +219,12 @@ const toolCallsFromTrace = (events: ReadonlyArray<AgentTraceEvent>): CopilotObse
   const calls: CopilotObservedToolCall[] = [];
   for (const event of events) {
     if (event.kind === "tool_call_validated") inputs.set(event.callId, event.input);
-    if (event.kind === "tool_call_completed") calls.push({ tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "completed" });
+    if (event.kind === "tool_call_completed") {
+      const refusal = copilotToolRefusalOf(event.output);
+      calls.push(refusal
+        ? { tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "refused", detail: `${refusal.code}: ${refusal.reason}` }
+        : { tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "completed", output: event.output });
+    }
     if (event.kind === "tool_call_failed") calls.push({ tool: event.toolName, input: inputs.get(event.callId) ?? null, status: "failed", detail: event.error });
     if (event.kind === "tool_call_rejected") calls.push({ tool: event.toolName, input: null, status: "rejected", detail: `${event.reason}: ${event.details}` });
   }
@@ -178,8 +269,11 @@ export const observeCopilotTurn = async (
   };
 
   const repository = deps.repository ?? new InMemoryCopilotRepository();
+  const brief = evalCase.brief ? await openEvalBrief(evalCase.brief, { workspaceId, operatorUserId, conversations: repository }) : null;
   const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
     repository,
+    ...(brief ? { mode: brief.mode } : {}),
+    modePrompts: { onboarding: copilotOnboardingPrompt() },
     capabilityRunner,
     usageLimitPolicy: {
       reserveAnswer: async () => ({ commit: async () => {}, release: async () => {} }),
@@ -187,7 +281,7 @@ export const observeCopilotTurn = async (
     auditService: { record: async () => {} },
     workspaceRouteKeyResolver: deps.workspaceRouteKeyResolver,
     prompt: deps.prompt,
-    tools: deps.tools,
+    tools: brief ? callingBrief(deps.tools, brief.mode) : deps.tools,
     contextContributors: evalCase.setupState
       ? [new WorkspaceSetupContext({ workspaceSetupState: { getSetupSignals: async () => COPILOT_EVAL_SETUP_STATES[evalCase.setupState!] } })]
       : deps.contextContributors ?? [],
@@ -200,13 +294,13 @@ export const observeCopilotTurn = async (
   // History is seeded through the repository rather than passed to runTurn, because the bounded
   // prior transcript the service threads into the model is built from persisted messages. A case
   // that supplied history any other way would exercise a path production never takes.
-  let conversationId: string | null = null;
+  // A case bound to a brief runs in the brief's own thread, its history included.
+  let conversationId: string | null = brief?.conversationId ?? null;
   if (evalCase.history?.length) {
-    const conversation = await repository.createConversation({ workspaceId, operatorUserId, title: evalCase.history[0].content.slice(0, 120) });
+    conversationId ??= (await repository.createConversation({ workspaceId, operatorUserId, title: evalCase.history[0].content.slice(0, 120) })).id;
     for (const message of evalCase.history) {
-      await repository.createMessage({ conversationId: conversation.id, role: message.role, content: message.content });
+      await repository.createMessage({ conversationId, role: message.role, content: message.content });
     }
-    conversationId = conversation.id;
   }
 
   const proposals: CopilotObservedProposal[] = [];
@@ -518,6 +612,13 @@ callerKind: "human" as const,
     contextVariableUsers: { listContextVariableUsers: unusedPort("contextVariableUsers.listContextVariableUsers") },
     conversationAttributeEdits: { set: unusedPort("conversationAttributeEdits.set"), reset: unusedPort("conversationAttributeEdits.reset") },
     productDocs: new ProductDocsService(),
+    // A case bound to a brief calls that brief's own interview instead; see callingBrief.
+    mode: {
+      tools: {
+        onboarding: { addSource: unusedPort("onboarding.addSource"), recordAnswer: unusedPort("onboarding.recordAnswer"), cardFor: unusedPort("onboarding.cardFor") },
+        onboardingCards: { createCard: unusedPort("onboardingCards.createCard"), listCards: unusedPort("onboardingCards.listCards") },
+      },
+    },
     emailChannel: null,
     workspaceSettings: {
       getRetrievalDefaults: async () => defaultRetrievalSettings(COPILOT_EVAL_WORKSPACE_ID),

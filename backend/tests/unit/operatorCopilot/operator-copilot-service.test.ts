@@ -62,6 +62,8 @@ describe("OperatorCopilotService", () => {
       { event: "conversation", data: { conversationId: expect.any(String), turnId: expect.any(String) } },
       { event: "activity", data: { toolCallId: "call", tool: "Visible", stage: "started" } },
       { event: "activity", data: { toolCallId: "call", tool: "Visible", stage: "completed" } },
+      // The reply the message stores, streamed once even when no step's trace carried it.
+      { event: "chunk", data: { text: "Partial result" } },
       { event: "outcome", data: { status: "budget_exhausted" } },
       { event: "done", data: {} },
     ]);

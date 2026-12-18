@@ -329,8 +329,31 @@ describe("OperatorMcpCatalogService", () => {
  * looser than MCP's. This validates the emitted catalog against the protocol schema a client uses.
  */
 describe("the production catalog's modes", () => {
-  it("has no tool in the onboarding mode yet", () => {
-    expect(realCatalog().filter((tool) => isCopilotToolInMode(tool, "onboarding")).map((tool) => tool.name)).toEqual([]);
+  it("gives an onboarding turn the brief's own tools and the reads a side question needs", () => {
+    expect(realCatalog().filter((tool) => isCopilotToolInMode(tool, "onboarding")).map((tool) => tool.name).sort()).toEqual([
+      "add_brief_source",
+      "document_search",
+      "document_status",
+      "list_documents",
+      "list_notification_deliveries",
+      "operator_notice_destinations",
+      "product_doc_page",
+      "product_docs",
+      "record_brief_answer",
+      "show_onboarding_card",
+      "test_chat_transcript",
+    ]);
+  });
+
+  it("keeps the brief's own tools out of default turns and off MCP", () => {
+    const own = realCatalog().filter((tool) => ["add_brief_source", "record_brief_answer", "show_onboarding_card"].includes(tool.name));
+    expect(own).toHaveLength(3);
+    for (const tool of own) {
+      expect(isCopilotToolInMode(tool, "default")).toBe(false);
+      expect(tool.surfaces).toEqual(["dashboard"]);
+      expect(tool.mcpDisposition).toMatchObject({ status: "excluded" });
+      expect(tool.verificationCost({})).toBe(0);
+    }
   });
 
   it("keeps every tool that does not run in the default mode off MCP", () => {

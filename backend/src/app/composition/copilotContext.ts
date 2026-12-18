@@ -12,7 +12,8 @@ import type { CopilotWorkspaceSetupStatePort } from "../../modules/operatorCopil
  * Assembles what Ray learns about the workspace without being asked: the context contributors every
  * turn reads, and the service that writes the empty panel's greeting from the same state. One
  * setup-state port feeds all of them, the same one the `workspace_setup_state` tool reads, so the
- * tool, the turn context, and the empty state cannot disagree about what is done.
+ * tool, the turn context, and the empty state cannot disagree about what is done. An onboarding
+ * turn reads its brief instead, from the onboarding mode's own contributor.
  */
 export const createCopilotContext = (deps: {
   readonly workspaceSetupState: CopilotWorkspaceSetupStatePort;

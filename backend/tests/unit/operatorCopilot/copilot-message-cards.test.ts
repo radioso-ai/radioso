@@ -40,7 +40,7 @@ const setup = (options: { cardTypes?: ReadonlyArray<CopilotCardType<{ chip: numb
     contributedProposals: noContributedCopilotProposals,
     repository,
     threads: repository,
-    ...(options.registry === false ? {} : { cards: createCopilotCardRegistry(options.cardTypes ?? [questionCard()]) }),
+    ...(options.registry === false ? {} : { mode: { cards: createCopilotCardRegistry(options.cardTypes ?? [questionCard()]), modes: { modeFor: async () => ({ mode: "default" as const }) }, context: { id: "none", contribute: async () => null } } }),
     capabilityRunner: { runStreaming },
     usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn() },
     auditService: { record: vi.fn(async () => {}) },
@@ -103,6 +103,18 @@ describe("cards on Ray's messages", () => {
     const harness = setup({ trace: () => shown("00000000-0000-4000-8000-000000000000") });
     const events = await harness.turn(await harness.thread());
     expect(events.some((event) => event.event === "card")).toBe(false);
+  });
+
+  it("streams no card already on an earlier message, so the live thread shows it where a reload does", async () => {
+    const harness = setup({ trace: shown });
+    const conversationId = await harness.thread();
+    const card = await harness.postedCard(conversationId);
+
+    const events = await harness.turn(conversationId);
+    const reloaded = await harness.service.get(workspaceId, operatorUserId, conversationId);
+
+    expect(events.some((event) => event.event === "card")).toBe(false);
+    expect(reloaded?.messages.filter((message) => (message.cards ?? []).length > 0).map((message) => message.cards?.map((view) => view.cardId))).toEqual([[card.id]]);
   });
 
   it("leaves a card whose subject is gone out of the reload", async () => {

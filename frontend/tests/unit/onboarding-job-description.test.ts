@@ -39,6 +39,11 @@ describe('reading the job description', () => {
     expect(description?.items).toHaveLength(7)
   })
 
+  it('reads whether a routine for taking a message was written', () => {
+    expect(readJobDescription(payload())?.routineDrafted).toBe(true)
+    expect(readJobDescription({ ...payload(), presentation: { agentPublished: false, routineDrafted: false } })?.routineDrafted).toBe(false)
+  })
+
   it('refuses a payload that is not a job description', () => {
     expect(readJobDescription(null)).toBeNull()
     expect(readJobDescription({ name: 'Mira' })).toBeNull()
@@ -102,6 +107,13 @@ describe('what the card says about an item', () => {
     expect(itemLine(instruction, description, copy)).toBe('Warm and brief')
     expect(itemLine(name, description, copy)).toBe('Mira')
     expect(itemLine(ai, description, copy)).toBe('Says it is an AI assistant')
+  })
+
+  it('names the visitors’ language in the card’s language, and keeps a tag it cannot name', () => {
+    const language = { ...description.items[0], kind: 'language' as const, line: 'de' }
+    expect(itemLine(language, description, copy)).toBe('German')
+    expect(itemLine(language, description, onboardingCopyFor('de'))).toBe('Deutsch')
+    expect(itemLine({ ...language, line: 'not a tag!' }, description, copy)).toBe('not a tag!')
   })
 })
 

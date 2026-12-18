@@ -159,7 +159,7 @@ const openEvalBrief = async (
   const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription, live: publishedSurface, proposals: onboardingBundleProposals(scope.conversations) });
   const mode = buildOnboardingCopilot({ interview, launch, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
 
-  const german = state === "awaiting_procedure" || state === "choosing_voice";
+  const german = state === "awaiting_procedure" || state === "procedure_skipped" || state === "choosing_voice";
   const { brief } = await service.startBrief({ workspaceId: scope.workspaceId, operatorUserId: scope.operatorUserId, agentId: null, operatorLanguage: german ? "de" : null });
   owner.briefId = brief.id;
   const target = { workspaceId: scope.workspaceId, briefId: brief.id };
@@ -176,6 +176,7 @@ const openEvalBrief = async (
     await service.recordAnswer({ ...target, answer: { slot: "first_question", text: question } });
     await write("needs_person", { items: [{ situation: german ? "Eine Buchung ändern" : "Changing a booking", quote: "", confidence: "medium", sourceRef: null }] }, "source", "proposed");
   }
+  if (state === "procedure_skipped") await service.recordAnswer({ ...target, answer: { slot: "procedure", skip: true } });
   if (state === "choosing_voice" || state === "job_description_ready") {
     // The first answer is judged, so the interview moves on to the voices and names drafted from it.
     await write("first_answer", { question, testSessionId: randomUUID(), turnId: randomUUID(), attemptId: randomUUID(), readSoFar: { pages: 4, files: 0 }, cited: [] }, "generated", "settled");

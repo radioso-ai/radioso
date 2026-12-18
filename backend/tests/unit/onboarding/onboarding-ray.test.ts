@@ -401,12 +401,27 @@ describe("the brief Ray reads", () => {
       assistantName: null,
       jobDescription: { state: "not_ready", waitingFor: ["procedure", "identity_options"], next: "wait" },
     });
-    expect(context?.slots.find((row) => row.key === "business_name")).toEqual({ key: "business_name", status: "proposed", origin: "source", value: JSON.stringify({ text: "Stillwater Retreat", confidence: "high" }) });
+    expect(context?.slots.find((row) => row.key === "business_name")).toEqual({ key: "business_name", status: "proposed", origin: "source", answered: false, value: JSON.stringify({ text: "Stillwater Retreat", confidence: "high" }) });
     expect(context?.slots.find((row) => row.key === "voice_samples")?.value).toHaveLength(300);
   });
 
+  it("reads a skipped slot as answered, with nothing to ask again, whatever guess the brief holds beside it", async () => {
+    const w = world();
+    const brief = await w.start();
+    await w.slot(brief.id, "needs_person", { items: [{ situation: "Group bookings", quote: "", confidence: "high", sourceRef: null }] });
+    await w.service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "first_question", skip: true } });
+    await w.service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", skip: true } });
+
+    const context = await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id });
+
+    expect(context?.slots.find((row) => row.key === "procedure")).toEqual({ key: "procedure", status: "skipped", origin: "operator", answered: true, value: null });
+    expect(context?.slots.find((row) => row.key === "needs_person")).toMatchObject({ answered: false, status: "proposed" });
+    expect(context?.allowedCards).not.toContainEqual({ card: "question", slot: "procedure" });
+    expect(context?.openCard).not.toEqual({ card: "question", slot: "procedure" });
+  });
+
   it("names the assistant once the operator chose its name, and says when the job description is ready", async () => {
-    const w = world({ draft: async () => ({ state: "ready", payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId: "brief", briefVersion: 4, items: [] }, versionToken: "jd1.a.b.c" }) });
+    const w = world({ draft: async () => ({ state: "ready", payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false, routineDrafted: true }, briefId: "brief", briefVersion: 4, items: [] }, versionToken: "jd1.a.b.c" }) });
     const brief = await w.start();
     await w.slot(brief.id, "name", { text: "Mira" }, "operator", "settled");
 
@@ -417,7 +432,7 @@ describe("the brief Ray reads", () => {
     let versionToken = "jd1.a.b.c";
     const states = new Map<string, "pending" | "dismissed">();
     const proposals = { stateAt: vi.fn(async (input: { versionToken: string }) => states.get(input.versionToken) ?? null) };
-    const w = world({ draft: async () => ({ state: "ready", payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId: "brief", briefVersion: 4, items: [] }, versionToken }) }, proposals);
+    const w = world({ draft: async () => ({ state: "ready", payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false, routineDrafted: true }, briefId: "brief", briefVersion: 4, items: [] }, versionToken }) }, proposals);
     const brief = await w.start();
     const next = async () => (await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))?.jobDescription.next;
 
@@ -566,7 +581,7 @@ describe("the voice and name cards", () => {
 });
 
 describe("the job description Ray proposes", () => {
-  const payload = { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId: "brief", briefVersion: 4, items: [] };
+  const payload = { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false, routineDrafted: true }, briefId: "brief", briefVersion: 4, items: [] };
 
   it("hands Ray the thread brief's job description, and marks a wait so the job that ends it offers the description", async () => {
     let draft: JobDescriptionDraft = { state: "not_ready", waitingFor: ["assemble"] };

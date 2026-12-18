@@ -60,7 +60,8 @@ interface OnboardingRayContext {
     readonly read: number;
     readonly items: ReadonlyArray<{ readonly kind: BriefSourceKind; readonly state: SourceReadingState; readonly title: string | null; readonly pagesReady: number | null; readonly pagesKnown: number | null }>;
   };
-  readonly slots: ReadonlyArray<{ readonly key: string; readonly status: SlotStatus; readonly origin: SlotOrigin; readonly value: string }>;
+  /** `answered` is true for a settled or a skipped slot: a skip is the operator's answer, so its `value` is null and nothing is asked again. */
+  readonly slots: ReadonlyArray<{ readonly key: string; readonly status: SlotStatus; readonly origin: SlotOrigin; readonly answered: boolean; readonly value: string | null }>;
   readonly firstAnswer: FirstAnswerGate;
   readonly openCard: InterviewCard | null;
   /** The cards Ray may show that ask something now; the sources card is listed only while the brief holds no material. */
@@ -189,7 +190,13 @@ export class OnboardingInterview {
           pagesKnown: source.website?.crawl?.pagesKnown ?? null,
         })),
       },
-      slots: facts.slots.filter((slot) => !SLOTS_OUTSIDE_SUMMARY.has(slot.key)).map((slot) => ({ key: slot.key, status: slot.status, origin: slot.origin, value: summarize(slot.value) })),
+      slots: facts.slots.filter((slot) => !SLOTS_OUTSIDE_SUMMARY.has(slot.key)).map((slot) => ({
+        key: slot.key,
+        status: slot.status,
+        origin: slot.origin,
+        answered: slot.status === "settled" || slot.status === "skipped",
+        value: slot.status === "skipped" ? null : summarize(slot.value),
+      })),
       firstAnswer: facts.gate,
       openCard: plan.openCard,
       allowedCards: cardsThatAsk(plan.allowedCards, facts.sources.length),

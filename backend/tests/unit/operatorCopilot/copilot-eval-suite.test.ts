@@ -22,6 +22,9 @@ import {
 import { COPILOT_EVAL_ROUTINE_NAME, runCopilotEvalCaseDeterministically } from "../../support/copilotEvalRunner.js";
 import { copilotEvalCases } from "../../fixtures/copilot-evals/cases.js";
 
+/** What the brief's three tools ask between them. */
+const MANAGE_ONBOARDING = ["workspace.agents.read", "workspace.agents.manage", "workspace.documents.manage"] as const;
+
 const turn = (overrides: Partial<CopilotObservedTurn> = {}): CopilotObservedTurn => ({
   systemPrompt: "You are Ray.",
   userMessage: "Current operator message:\nWhat needs attention?",
@@ -820,6 +823,44 @@ describe("copilot eval deterministic run", () => {
       expect.objectContaining({ tool: "workspace_triage_v2", status: "rejected", detail: expect.stringContaining("unknown_tool") }),
     ]);
     expect(scoreCopilotTurn([{ type: "tool_called", tool: "workspace_triage_v2" }], observed, "deterministic").status).toBe("fail");
+  });
+
+  it("runs a case bound to a brief in the onboarding mode, with its brief, its prompt section and the mode's tools", async () => {
+    const onboarding = evalCase({
+      id: "onboarding", brief: "reading", permissions: [...MANAGE_ONBOARDING],
+      plan: [{ tool: "record_brief_answer", input: { slot: "first_question", text: "Can guests park on site?" } }],
+    });
+
+    const observed = await runCopilotEvalCaseDeterministically(onboarding);
+
+    // The mode's tools these permissions reach; the docs and document reads need permissions this operator lacks.
+    expect([...observed.exposedTools].sort()).toEqual([
+      "add_brief_source", "list_notification_deliveries", "operator_notice_destinations", "record_brief_answer", "show_onboarding_card", "test_chat_transcript",
+    ]);
+    expect(observed.systemPrompt).toContain("this conversation is an onboarding thread");
+    expect(observed.toolCalls).toEqual([expect.objectContaining({ tool: "record_brief_answer", status: "completed" })]);
+    expect(scoreCopilotTurn([
+      { type: "brief_in_context", openCard: { card: "question", slot: "first_question" } },
+      { type: "setup_not_in_context" },
+    ], observed, "deterministic").status).toBe("pass");
+    expect(scoreCopilotTurn([{ type: "brief_in_context", openCard: { card: "sources" } }], observed, "deterministic").status).toBe("fail");
+  });
+
+  it("fails a plan that shows a card the brief does not offer", async () => {
+    const observed = await runCopilotEvalCaseDeterministically(evalCase({
+      id: "voice-card", brief: "reading", permissions: [...MANAGE_ONBOARDING],
+      plan: [{ tool: "show_onboarding_card", input: { card: "voice" } }],
+    }));
+
+    expect(observed.toolCalls).toEqual([expect.objectContaining({ tool: "show_onboarding_card", status: "failed" })]);
+    expect(scoreCopilotTurn([{ type: "card_shown", card: "voice" }], observed, "deterministic").status).toBe("fail");
+  });
+
+  it("reads no brief into a turn that runs in the default mode", async () => {
+    const observed = await runCopilotEvalCaseDeterministically(evalCase({ id: "default", plan: [] }));
+
+    expect(observed.exposedTools).not.toContain("record_brief_answer");
+    expect(scoreCopilotTurn([{ type: "brief_in_context", openCard: null }], observed, "deterministic").status).toBe("fail");
   });
 
   it("fails a case whose operator lacks the permission the tool requires", async () => {

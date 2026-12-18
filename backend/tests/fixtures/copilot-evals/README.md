@@ -255,6 +255,22 @@ not claim the agent is answering visitors, that it does not recommend a done ste
 panel's own greeting is written by the empty-state service, not by a turn, and is covered by
 `tests/unit/operatorCopilot/copilot-empty-state.test.ts`.
 
+## Onboarding cases
+
+A case that names a `brief` (`opened`, `reading`, or `awaiting_procedure`) runs as a turn in a Ray
+thread an open onboarding brief is bound to, in both fidelities. The turn runs in the onboarding
+mode: Ray reads the brief's `onboarding` context block from the fixture of that name, the onboarding
+section of the system prompt, and the onboarding tool set. The calls the three onboarding tools make
+go to a fixture of the brief's side that accepts what a brief in that state accepts and refuses what
+it refuses, so a plan that shows a card the brief does not offer fails; the reused reads run against
+the workspace as usual. The fixtures are in `tests/support/copilotEvalRunner.ts`, typed by the shape
+the onboarding module hands Ray.
+
+`brief_in_context` reads the brief block back out of the system prompt and checks the card it has
+open. `card_shown` checks that the turn showed a card through `show_onboarding_card`. Both are
+structural and score in a deterministic run. Whether Ray speaks the operator's language, asks one
+question, or declines to say what the assistant will answer is a `llm_judge` assertion.
+
 ## Judge grading
 
 `llm_judge` is authorable and reported, and nothing scores it: the grader

@@ -10,6 +10,7 @@
  * covers the failure modes that have actually reached main: a renamed tool, a tightened input
  * schema, and a descriptor requiring a permission the turn route never resolves.
  */
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -25,7 +26,17 @@ import { defaultRetrievalSettings } from "../../src/modules/settings/contracts/r
 import { defaultIngestionSettings } from "../../src/modules/settings/contracts/ingestion.js";
 import { ProductDocsService } from "../../src/modules/productDocs/public.js";
 import { enrichCopilotToolCatalog } from "../../src/modules/operatorCopilot/catalog.js";
-import { OperatorCopilotService, WorkspaceSetupContext, type CopilotContextContributor } from "../../src/modules/operatorCopilot/public.js";
+import {
+  OnboardingContext,
+  OperatorCopilotService,
+  WorkspaceSetupContext,
+  type CopilotContextContributor,
+  type CopilotOnboardingPort,
+  type CopilotTurnModePort,
+} from "../../src/modules/operatorCopilot/public.js";
+import type { OnboardingRayContext } from "../../src/modules/onboarding/public.js";
+import { createOnboardingCopilotTools } from "../../src/modules/operatorCopilot/tools/onboarding.js";
+import { AppError } from "../../src/shared/domain/errors.js";
 import type { CopilotWorkspaceSetupSignals } from "../../src/modules/operatorCopilot/tools/workspaceSetupState.js";
 import { copilotProposalTargetTypes } from "../../src/modules/operatorCopilot/contracts.js";
 import { createPrivacySettingCopilotProposalAdapter } from "../../src/modules/operatorCopilot/privacySettingProposalAdapter.js";
@@ -42,6 +53,7 @@ import { createCopilotToolDescriptors } from "../../src/modules/operatorCopilot/
 import { InMemoryCopilotRepository } from "./inMemoryCopilotRepository.js";
 import type { CopilotRepositoryPort } from "../../src/modules/operatorCopilot/public.js";
 import type {
+  CopilotEvalBriefState,
   CopilotEvalCase,
   CopilotEvalSetupState,
   CopilotObservedProposal,
@@ -62,8 +74,15 @@ export const COPILOT_EVAL_ROUTINE_ID = "88888888-8888-4888-8888-888888888888";
 /** Cases name the routine the way an operator would, so a live run substitutes the real name here. */
 export const COPILOT_EVAL_ROUTINE_NAME = "Order status";
 
+export const COPILOT_EVAL_BRIEF_ID = "99999999-9999-4999-8999-999999999999";
+const COPILOT_EVAL_SITE_SOURCE_ID = "99999999-9999-4999-8999-999999999991";
+
 export const copilotSystemPrompt = (): string =>
   readFileSync(fileURLToPath(new URL("../../prompts/copilot/system.md", import.meta.url)), "utf8");
+
+/** The section the onboarding mode adds, read from the same file production loads. */
+const copilotOnboardingPrompt = (): string =>
+  readFileSync(fileURLToPath(new URL("../../prompts/copilot/onboarding.md", import.meta.url)), "utf8");
 
 export const copilotEvalWorkspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResolver = {
   resolveWorkspaceKey: async () => COPILOT_EVAL_WORKSPACE_KEY,
@@ -80,6 +99,94 @@ export const COPILOT_EVAL_SETUP_STATES: Record<CopilotEvalSetupState, CopilotWor
     skippedOutcomes: ["hand_off_tested"], purpose: "Answer product questions", hasDirectivesOrRoutines: true, hasCredential: true,
   }),
   dismissed_before_first_conversation: setupSignals({ dismissed: true }),
+};
+
+const readingSite = { kind: "website", state: "reading", title: "inn.example", pagesReady: 4, pagesKnown: 38 } as const;
+const firstQuestionGuesses = {
+  key: "likely_questions", status: "proposed", origin: "source",
+  value: JSON.stringify({ items: [{ text: "Is there parking?" }, { text: "Can I bring my dog?" }] }),
+} as const;
+
+/**
+ * The briefs a case's `brief` names, in the shape the onboarding module hands Ray. Each is the
+ * block the real {@link OnboardingContext} renders; its plan is what the brief's interview would
+ * derive, so a case reads the context a real brief in that state produces.
+ */
+export const COPILOT_EVAL_BRIEFS: Record<CopilotEvalBriefState, OnboardingRayContext> = {
+  opened: {
+    briefId: COPILOT_EVAL_BRIEF_ID, operatorLanguage: null, agentLanguage: null, signed: false,
+    outcomes: [{ id: "job_description_signed", state: "todo" }, { id: "material_read", state: "todo" }],
+    sources: { given: 0, read: 0, items: [] },
+    slots: [],
+    firstAnswer: { state: "waiting", waitingFor: [{ kind: "first_question" }] },
+    openCard: { card: "sources" },
+    allowedCards: [{ card: "question", slot: "first_question" }],
+    waiting: [],
+  },
+  reading: {
+    briefId: COPILOT_EVAL_BRIEF_ID, operatorLanguage: null, agentLanguage: "en", signed: false,
+    outcomes: [{ id: "job_description_signed", state: "todo" }, { id: "material_read", state: "in_progress" }],
+    sources: { given: 1, read: 0, items: [readingSite] },
+    slots: [firstQuestionGuesses],
+    firstAnswer: { state: "waiting", waitingFor: [{ kind: "first_question" }] },
+    openCard: { card: "question", slot: "first_question" },
+    allowedCards: [{ card: "question", slot: "first_question" }],
+    waiting: [{ kind: "source", sourceId: COPILOT_EVAL_SITE_SOURCE_ID }],
+  },
+  awaiting_procedure: {
+    briefId: COPILOT_EVAL_BRIEF_ID, operatorLanguage: "de", agentLanguage: "de", signed: false,
+    outcomes: [{ id: "job_description_signed", state: "todo" }, { id: "material_read", state: "in_progress" }],
+    sources: { given: 1, read: 0, items: [readingSite] },
+    slots: [
+      firstQuestionGuesses,
+      { key: "first_question", status: "settled", origin: "operator", value: JSON.stringify({ text: "Gibt es Parkplätze?", language: "de" }) },
+      { key: "needs_person", status: "proposed", origin: "source", value: JSON.stringify({ items: [{ situation: "Eine Buchung ändern" }] }) },
+    ],
+    firstAnswer: { state: "waiting", waitingFor: [{ kind: "crawl", sourceId: COPILOT_EVAL_SITE_SOURCE_ID, pagesReady: 4, pagesNeeded: 6 }] },
+    openCard: { card: "question", slot: "procedure" },
+    allowedCards: [{ card: "question", slot: "procedure" }],
+    waiting: [{ kind: "source", sourceId: COPILOT_EVAL_SITE_SOURCE_ID }, { kind: "first_answer" }],
+  },
+};
+
+/**
+ * The brief's side of the onboarding tools over a fixture: it takes what a real brief in that state
+ * takes and refuses what it refuses, so a plan that shows a card the brief does not offer fails.
+ */
+const briefFixturePort = (brief: OnboardingRayContext): CopilotOnboardingPort => ({
+  addSource: async (_thread, source) => ({
+    sourceId: COPILOT_EVAL_SITE_SOURCE_ID,
+    kind: source.kind === "url" ? "website" : source.kind,
+    state: source.kind === "tell_myself" ? "waiting_for_notes" : "reading",
+  }),
+  recordAnswer: async (_thread, answer) => {
+    if (answer.slot === "voice_adjustment") throw new AppError(409, "slot_not_open", "The brief has no voice to adjust yet.");
+    return { slot: answer.slot, status: "skip" in answer ? "skipped" : "settled", origin: "operator", nextCards: brief.allowedCards.filter((card) => card.slot !== answer.slot) };
+  },
+  cardFor: async (_thread, request) => {
+    const allowed = brief.allowedCards.find((card) => card.card === request.card && card.slot === request.slot);
+    if (!allowed) throw new AppError(409, "card_not_allowed", "The interview does not ask that card now.");
+    return { cardType: allowed.card, cardRef: { briefId: brief.briefId, slot: allowed.slot } };
+  },
+});
+
+/** What a case bound to a brief runs with: the onboarding mode, the brief's context block, and its tools over the fixture. */
+const briefTurn = (state: CopilotEvalBriefState, tools: ReadonlyArray<CopilotToolDescriptor>) => {
+  const brief = COPILOT_EVAL_BRIEFS[state];
+  const fixtureTools = new Map(createOnboardingCopilotTools({
+    onboarding: briefFixturePort(brief),
+    onboardingCards: { createCard: async (input) => ({ ...input, id: randomUUID(), messageId: null, answeredAt: null, answerMessageId: null, createdAt: new Date() }) },
+  }).map((descriptor) => [descriptor.name, descriptor]));
+  const modes: CopilotTurnModePort = { modeFor: async ({ conversationId }) => ({ mode: "onboarding", briefId: brief.briefId, threadIds: [conversationId] }) };
+  return {
+    modes,
+    contributors: [new OnboardingContext({ onboarding: { context: async () => ({ ...brief }) } })],
+    // Only the call changes: the catalog's governed descriptor, with its modes and permissions, stays.
+    tools: tools.map((descriptor) => {
+      const fixture = fixtureTools.get(descriptor.name);
+      return fixture ? { ...descriptor, createTool: fixture.createTool } : descriptor;
+    }),
+  };
 };
 
 /**
@@ -178,8 +285,11 @@ export const observeCopilotTurn = async (
   };
 
   const repository = deps.repository ?? new InMemoryCopilotRepository();
+  const brief = evalCase.brief ? briefTurn(evalCase.brief, deps.tools) : null;
   const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
     repository,
+    ...(brief ? { modes: brief.modes } : {}),
+    modePrompts: { onboarding: copilotOnboardingPrompt() },
     capabilityRunner,
     usageLimitPolicy: {
       reserveAnswer: async () => ({ commit: async () => {}, release: async () => {} }),
@@ -187,8 +297,8 @@ export const observeCopilotTurn = async (
     auditService: { record: async () => {} },
     workspaceRouteKeyResolver: deps.workspaceRouteKeyResolver,
     prompt: deps.prompt,
-    tools: deps.tools,
-    contextContributors: evalCase.setupState
+    tools: brief?.tools ?? deps.tools,
+    contextContributors: brief ? brief.contributors : evalCase.setupState
       ? [new WorkspaceSetupContext({ workspaceSetupState: { getSetupSignals: async () => COPILOT_EVAL_SETUP_STATES[evalCase.setupState!] } })]
       : deps.contextContributors ?? [],
     currentAuthorization: {

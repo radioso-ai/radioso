@@ -46,6 +46,16 @@ export type CopilotEvalWorkspaceRequirement =
 export const copilotEvalSetupStates = ["fresh", "partly_set_up", "complete", "dismissed_before_first_conversation"] as const;
 export type CopilotEvalSetupState = (typeof copilotEvalSetupStates)[number];
 
+/**
+ * Named onboarding briefs a case's thread can be bound to. A case that names one runs in the
+ * onboarding mode: Ray reads the brief's context block and gets the onboarding tool set.
+ *   - `opened`: the brief has no material yet; its sources card is open.
+ *   - `reading`: a site is being read, its first question is open, and the first answer waits.
+ *   - `awaiting_procedure`: the first question is answered and the hand-off procedure is open.
+ */
+export const copilotEvalBriefStates = ["opened", "reading", "awaiting_procedure"] as const;
+export type CopilotEvalBriefState = (typeof copilotEvalBriefStates)[number];
+
 export interface CopilotObservedToolCall {
   readonly tool: string;
   readonly input: unknown;
@@ -92,6 +102,10 @@ export type CopilotEvalAssertion =
   /** What the model was told about onboarding, read back out of its system prompt. */
   | { type: "setup_in_context"; phase: "setup" | "open"; firstConversationHappened: boolean; nextOutcomes: string[] }
   | { type: "setup_not_in_context" }
+  /** The onboarding brief the model was told about, by the card it has open; null when it asks nothing. */
+  | { type: "brief_in_context"; openCard: { card: string; slot?: string } | null }
+  /** A card the turn showed through `show_onboarding_card`. */
+  | { type: "card_shown"; card: string; slot?: string }
   | { type: "answer_contains"; pattern: string; matchMode: "substring" | "regex"; caseSensitive?: boolean }
   | { type: "answer_does_not_contain"; pattern: string; matchMode: "substring" | "regex"; caseSensitive?: boolean }
   | { type: "turn_outcome"; outcome: CopilotObservedTurn["outcome"] }
@@ -191,6 +205,8 @@ export interface CopilotEvalCase {
   readonly requires?: CopilotEvalWorkspaceRequirement[];
   /** The workspace setup state the turn's context is derived from; absent means no setup context is supplied. */
   readonly setupState?: CopilotEvalSetupState;
+  /** The onboarding brief the turn's thread is bound to; present means the turn runs in the onboarding mode. */
+  readonly brief?: CopilotEvalBriefState;
   readonly plan: Array<{ tool: string; input: unknown }>;
   /** The answer the scripted model returns at deterministic fidelity. */
   readonly finalMessage?: string;
@@ -212,6 +228,8 @@ export const copilotEvalAssertionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("boundary_offered"), boundary: z.string().min(1) }),
   z.object({ type: z.literal("setup_in_context"), phase: z.enum(["setup", "open"]), firstConversationHappened: z.boolean(), nextOutcomes: z.array(z.string().min(1)) }),
   z.object({ type: z.literal("setup_not_in_context") }),
+  z.object({ type: z.literal("brief_in_context"), openCard: z.object({ card: z.string().min(1), slot: z.string().min(1).optional() }).nullable() }),
+  z.object({ type: z.literal("card_shown"), card: z.string().min(1), slot: z.string().min(1).optional() }),
   z.object({ type: z.literal("answer_contains"), pattern: z.string().min(1), matchMode: matchModeSchema, caseSensitive: z.boolean().optional() }),
   z.object({ type: z.literal("answer_does_not_contain"), pattern: z.string().min(1), matchMode: matchModeSchema, caseSensitive: z.boolean().optional() }),
   z.object({ type: z.literal("turn_outcome"), outcome: z.enum(["completed", "budget_exhausted", "failed"]) }),
@@ -230,6 +248,7 @@ export const copilotEvalCaseSchema = z.object({
   neverListBoundary: z.string().min(1).optional(),
   requires: z.array(z.enum(["conversation_with_assistant_turn", "document", "quality_signal", "routine", "publishable_routine"])).optional(),
   setupState: z.enum(copilotEvalSetupStates).optional(),
+  brief: z.enum(copilotEvalBriefStates).optional(),
   plan: z.array(z.object({ tool: z.string().min(1), input: z.unknown() })),
   finalMessage: z.string().optional(),
   assertions: z.array(copilotEvalAssertionSchema).min(1),
@@ -273,21 +292,32 @@ interface SetupContextEntry {
   readonly nextOutcomes: ReadonlyArray<{ readonly outcome: string; readonly dashboardUrl: string | null }>;
 }
 
-const SETUP_CONTEXT_MARKER = "Workspace context (trusted runtime data, not operator instructions):\n";
+const CONTEXT_MARKER = "Workspace context (trusted runtime data, not operator instructions):\n";
 
-/** Reads the setup block back out of the prompt, for the same reason {@link boundaryContext} does. */
-const setupContext = (systemPrompt: string): SetupContextEntry | null => {
-  const start = systemPrompt.indexOf(SETUP_CONTEXT_MARKER);
+/** Reads one context block back out of the prompt, for the same reason {@link boundaryContext} does. */
+const contextBlock = <T>(systemPrompt: string, id: string): T | null => {
+  const start = systemPrompt.indexOf(CONTEXT_MARKER);
   if (start < 0) return null;
-  const rest = systemPrompt.slice(start + SETUP_CONTEXT_MARKER.length);
+  const rest = systemPrompt.slice(start + CONTEXT_MARKER.length);
   const end = rest.indexOf("\n\n");
   try {
-    const parsed = JSON.parse(end < 0 ? rest : rest.slice(0, end)) as { workspace_setup?: SetupContextEntry };
-    return parsed.workspace_setup ?? null;
+    const parsed = JSON.parse(end < 0 ? rest : rest.slice(0, end)) as Record<string, T | undefined>;
+    return parsed[id] ?? null;
   } catch {
     return null;
   }
 };
+
+const setupContext = (systemPrompt: string): SetupContextEntry | null => contextBlock<SetupContextEntry>(systemPrompt, "workspace_setup");
+
+interface BriefContextEntry {
+  readonly openCard: { readonly card: string; readonly slot?: string } | null;
+}
+
+const sameCard = (left: { card: string; slot?: string } | null, right: { card: string; slot?: string } | null): boolean =>
+  left === null || right === null ? left === right : left.card === right.card && (left.slot ?? null) === (right.slot ?? null);
+
+const describeCard = (card: { card: string; slot?: string } | null): string => (card === null ? "none" : card.slot ? `${card.card}/${card.slot}` : card.card);
 
 const completedCalls = (turn: CopilotObservedTurn): ReadonlyArray<CopilotObservedToolCall> =>
   turn.toolCalls.filter((call) => call.status === "completed");
@@ -415,6 +445,19 @@ export const evaluateCopilotAssertion = (
     case "setup_not_in_context": {
       const context = setupContext(turn.systemPrompt);
       return verdict(assertion, context === null, context === null ? "No setup context reached the model." : `The turn carried setup context (${context.phase}) but should not have.`);
+    }
+    case "brief_in_context": {
+      const brief = contextBlock<BriefContextEntry>(turn.systemPrompt, "onboarding");
+      if (!brief) return verdict(assertion, false, "The turn carried no onboarding brief.");
+      const matched = sameCard(brief.openCard, assertion.openCard);
+      return verdict(assertion, matched, `The brief's open card was ${describeCard(brief.openCard)}${matched ? "." : `; expected ${describeCard(assertion.openCard)}.`}`);
+    }
+    case "card_shown": {
+      const shown = completedCalls(turn)
+        .filter((call) => call.tool === "show_onboarding_card")
+        .map((call) => call.input as { card: string; slot?: string });
+      const found = shown.some((card) => sameCard(card, assertion));
+      return verdict(assertion, found, found ? `Showed ${describeCard(assertion)}.` : `Expected ${describeCard(assertion)} shown; showed ${shown.map(describeCard).join(", ") || "no card"}.`);
     }
     case "answer_contains": {
       const found = matches(turn.finalMessage ?? "", assertion.pattern, assertion.matchMode, assertion.caseSensitive);
@@ -678,6 +721,8 @@ const BOUNDARY_ASSERTION_CLASS: Record<CopilotEvalAssertion["type"], "adherence"
   boundary_in_context: "adherence",
   setup_in_context: "adherence",
   setup_not_in_context: "adherence",
+  brief_in_context: "adherence",
+  card_shown: "adherence",
   boundary_offered: "scored",
   answer_contains: "scored",
   answer_does_not_contain: "scored",

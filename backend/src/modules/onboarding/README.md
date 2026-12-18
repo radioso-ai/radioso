@@ -257,8 +257,10 @@ operator chose (`assistantName`), and whether the job description is ready
 (`jobDescription`, with what it waits for). `jobDescription.next` is what Ray does
 about it: `propose` once it is ready, no card is open and no proposal of it is
 pending in the thread at its version token (`JobDescriptionProposals`, a port
-composition implements over Ray's proposals); `proposed` while one is; `wait`
-while it is not ready; `none` while a card is open or the brief is signed.
+composition implements over Ray's proposals); `proposed` while one is;
+`dismissed` once the operator dismissed the proposal at that version, which Ray
+proposes again only when asked; `wait` while it is not ready; `none` while a card
+is open or the brief is signed.
 `recordAnswer` returns the plan's next `openCard` and `jobDescription.next` with
 the slot it recorded. The voices and names stay out of the slot summaries, so Ray
 shows their cards rather than retelling them.

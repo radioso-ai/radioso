@@ -451,15 +451,19 @@ export class OnboardingInterview {
     return (slotOf(slots, "needs_person")?.value?.items ?? []).map((item) => item.situation);
   }
 
-  /** Ray proposes a ready job description once no card is open and none is pending at its version. */
+  /**
+   * Ray proposes a ready job description once no card is open and none is pending at its version.
+   * One the operator dismissed at this version is proposed again only when they ask for it.
+   */
   private async jobDescriptionNext(brief: BriefRecord, openCard: InterviewCard | null, draft: JobDescriptionDraft): Promise<JobDescriptionNext> {
     if (draft.state === "not_ready") return "wait";
     if (draft.state === "signed") return "none";
     const conversationId = brief.copilotConversationId;
-    const pending = conversationId !== null && await this.deps.proposals.pendingAt({
+    const proposal = conversationId === null ? null : await this.deps.proposals.stateAt({
       workspaceId: brief.workspaceId, conversationId, operatorUserId: brief.operatorUserId, briefId: brief.id, versionToken: draft.versionToken,
     });
-    if (pending) return "proposed";
+    if (proposal === "pending") return "proposed";
+    if (proposal === "dismissed") return "dismissed";
     return openCard === null ? "propose" : "none";
   }
 

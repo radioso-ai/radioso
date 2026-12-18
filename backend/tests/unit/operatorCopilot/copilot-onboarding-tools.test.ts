@@ -296,6 +296,25 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
 };
 
 describe("the onboarding thread as composition wires it", () => {
+  it("reads the job description's proposal at a version as pending, dismissed, or neither", async () => {
+    const repository = new InMemoryCopilotRepository();
+    const proposals = onboardingBundleProposals(repository);
+    const at = { workspaceId: WORKSPACE, conversationId: THREAD, operatorUserId: OPERATOR, briefId: SESSION, versionToken: "jd1.a.b.c" };
+    const draft = { workspaceId: WORKSPACE, operatorUserId: OPERATOR, conversationId: THREAD, targetType: "onboarding_bundle" as const, targetRef: { briefId: SESSION }, payload: {}, versionToken: "jd1.a.b.c", evidence: null };
+    const settle = (id: string, status: "dismissed" | "failed") => repository.updateProposalOutcome({ id, workspaceId: WORKSPACE, operatorUserId: OPERATOR, status, applyClaimGuard: { state: "free", claimTtlSeconds: 60 } });
+
+    expect(await proposals.stateAt(at)).toBeNull();
+    const { proposal } = await repository.createProposalUnlessPending(draft);
+    expect(await proposals.stateAt(at)).toBe("pending");
+    await settle(proposal.id, "dismissed");
+    expect(await proposals.stateAt(at)).toBe("dismissed");
+    // Asked for again, it is drafted anew; one whose apply failed is drafted again too.
+    const { proposal: again } = await repository.createProposalUnlessPending(draft);
+    expect(await proposals.stateAt(at)).toBe("pending");
+    await settle(again.id, "failed");
+    expect(await proposals.stateAt(at)).toBeNull();
+  });
+
   it("registers exactly the brief's card types", () => {
     expect([...composed().copilot.cards.keys()].sort()).toEqual([...interviewCardTypes].sort());
   });

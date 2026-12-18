@@ -20,9 +20,12 @@ import type { BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 
 type ProactiveMessages = ReturnType<typeof createCopilotProactiveMessages>;
 
-/** The brief's job description as Ray's proposals hold it: pending in its thread at a version, or not. */
+/** The brief's job description as Ray's proposals hold it: pending or dismissed in its thread at a version, or neither. */
 export const onboardingBundleProposals = (proposals: Parameters<typeof latestOnboardingBundleProposal>[0]): JobDescriptionProposals => ({
-  pendingAt: async (input) => (await latestOnboardingBundleProposal(proposals, input))?.status === "pending",
+  stateAt: async (input) => {
+    const status = (await latestOnboardingBundleProposal(proposals, input))?.status;
+    return status === "pending" || status === "dismissed" ? status : null;
+  },
 });
 
 /**

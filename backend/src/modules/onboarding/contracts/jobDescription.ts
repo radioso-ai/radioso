@@ -49,15 +49,16 @@ export type JobDescriptionWait = (typeof jobDescriptionWaits)[number];
 
 /**
  * What Ray does about the job description now: propose it, wait for what it waits for, leave the
- * proposal pending at its current version, or nothing while a card is open or the brief is signed.
+ * proposal pending at its current version, propose it again only when asked once the operator
+ * dismissed that version, or nothing while a card is open or the brief is signed.
  */
-export const jobDescriptionNextSteps = ["propose", "wait", "proposed", "none"] as const;
+export const jobDescriptionNextSteps = ["propose", "wait", "proposed", "dismissed", "none"] as const;
 export type JobDescriptionNext = (typeof jobDescriptionNextSteps)[number];
 
 /** Ray's proposals of a brief's job description, as the brief reads them. */
 export interface JobDescriptionProposals {
-  /** Whether the brief's thread holds a pending proposal of its job description at this version token. */
-  pendingAt(input: { workspaceId: string; conversationId: string; operatorUserId: string; briefId: string; versionToken: string }): Promise<boolean>;
+  /** Where the latest proposal of the job description in the brief's thread at this version token stands; null when there is none, or it ended otherwise. */
+  stateAt(input: { workspaceId: string; conversationId: string; operatorUserId: string; briefId: string; versionToken: string }): Promise<"pending" | "dismissed" | null>;
 }
 
 export type JobDescriptionDraft =

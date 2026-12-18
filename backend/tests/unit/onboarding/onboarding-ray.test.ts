@@ -28,7 +28,7 @@ const outcomes: SetupOutcome[] = [
   { id: "material_read", state: "in_progress", detail: { kind: "reading", pagesReady: 2, pagesKnown: 41 } },
 ];
 
-const world = (drafts?: Pick<OnboardingBundle, "draft">, proposals: JobDescriptionProposals = { pendingAt: async () => false }) => {
+const world = (drafts?: Pick<OnboardingBundle, "draft">, proposals: JobDescriptionProposals = { stateAt: async () => null }) => {
   const briefs = new InMemoryBriefStore();
   briefs.agentsByWorkspace.set(WORKSPACE, { defaultAgentId: AGENT, agentIds: [AGENT, SECOND_AGENT] });
   const progress = new FakeSourceProgress();
@@ -410,10 +410,10 @@ describe("the brief Ray reads", () => {
     await expect(w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id })).resolves.toMatchObject({ assistantName: "Mira", jobDescription: { state: "ready", waitingFor: [] } });
   });
 
-  it("tells Ray to propose a ready job description once no card is open, and not again while that version is pending", async () => {
+  it("tells Ray to propose a ready job description once no card is open, not while that version is pending, and not after the operator dismissed it", async () => {
     let versionToken = "jd1.a.b.c";
-    const pending = new Set<string>();
-    const proposals = { pendingAt: vi.fn(async (input: { versionToken: string }) => pending.has(input.versionToken)) };
+    const states = new Map<string, "pending" | "dismissed">();
+    const proposals = { stateAt: vi.fn(async (input: { versionToken: string }) => states.get(input.versionToken) ?? null) };
     const w = world({ draft: async () => ({ state: "ready", payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId: "brief", briefVersion: 4, items: [] }, versionToken }) }, proposals);
     const brief = await w.start();
     const next = async () => (await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))?.jobDescription.next;
@@ -424,9 +424,12 @@ describe("the brief Ray reads", () => {
     await expect(w.interview.recordAnswer(w.scope(), { slot: "procedure", text: "Take their name and pass it on." })).resolves.toMatchObject({ openCard: null, jobDescription: { next: "propose" } });
     expect(await next()).toBe("propose");
 
-    pending.add(versionToken);
+    states.set(versionToken, "pending");
     expect(await next()).toBe("proposed");
-    expect(proposals.pendingAt).toHaveBeenLastCalledWith({ workspaceId: WORKSPACE, conversationId: THREAD, operatorUserId: OPERATOR, briefId: brief.id, versionToken });
+    expect(proposals.stateAt).toHaveBeenLastCalledWith({ workspaceId: WORKSPACE, conversationId: THREAD, operatorUserId: OPERATOR, briefId: brief.id, versionToken });
+    states.set(versionToken, "dismissed");
+    expect(await next()).toBe("dismissed");
+    // An answer that moves the brief makes a new version, which Ray proposes again.
     versionToken = "jd1.a.b.d";
     expect(await next()).toBe("propose");
   });

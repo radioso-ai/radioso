@@ -210,7 +210,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
   const websites = { crawlingEnabled: true, register: vi.fn(async ({ url }: { url: string }) => ({ documentSourceId: SESSION, url })) };
   const threadMessages = createOnboardingThreadMessages(repository);
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: SESSION }) }, jobs, outcomes, messages: threadMessages.messages });
-  const answers = { read: vi.fn(async () => ({ text: "Yes: twelve spaces behind the barn." })) };
+  const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn.") };
   const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites });
   const copilot = buildOnboardingCopilot({ interview, threads: repository, queue: jobs, messages: threadMessages });
   const proactive = createCopilotProactiveMessageHandler({

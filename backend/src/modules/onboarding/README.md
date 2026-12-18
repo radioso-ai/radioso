@@ -35,8 +35,8 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   (`onboardingMaterialRepository.ts`), `KeyPageReader` over the wizard's
   `readKeyPages`, `SiteUrlDiscovery` and `WebsiteSources` over the crawler's
   discovery, `registerSource` and `enqueue`, `DocumentIntake` for pasted text,
-  `DraftAnswerProbe` over Test Chat's keyed turns (`createKeyedTestTurns`),
-  `DraftAnswerReader` over the same turn's stored reply, and
+  `DraftAnswerProbe` over Test Chat's keyed turns (`createKeyedTestTurns`) and
+  the stored reply it reads back, and
   `OnboardingModelCalls` and `LanguageDetector` on the rewrite tier.
   `app/composition/onboarding.ts` adapts each of them.
 - **The job description signs through two ports** (`contracts/jobDescription.ts`).

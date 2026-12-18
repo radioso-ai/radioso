@@ -17,7 +17,6 @@ import {
   type DocumentIntake,
   type DraftAnswer,
   type DraftAnswerProbe,
-  type DraftAnswerReader,
   type KeyPageReader,
   type LanguageDetector,
   type OnboardingMessages,
@@ -121,15 +120,6 @@ const draftAnswerProbe = (executions: OnboardingCompositionInput["executions"], 
     },
   };
 };
-
-/** The first answer's words, read back from the Test Chat turn that wrote them. */
-const draftAnswerReader = (executions: OnboardingCompositionInput["executions"]): DraftAnswerReader => ({
-  read: async ({ workspaceId, agentId, testSessionId, turnId }) => {
-    const answer = (await executions.detail({ workspaceId, agentId, executionId: testSessionId })).execution.sides[0]?.history
-      .find((entry) => entry.role === "assistant" && entry.turnId === turnId);
-    return answer ? { text: answer.content } : null;
-  },
-});
 
 const modelCalls = (factory: ReturnType<typeof createRewriteTierStructuredInferenceFactory>): OnboardingModelCalls => ({
   complete: async ({ workspaceId, agentId, operation, attemptKey, prompt, schemaName, schema, maxOutputTokens, signal }) => {
@@ -240,7 +230,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
     progress: material,
     outcomes: input.setupOutcomes,
     service,
-    answers: draftAnswerReader(input.executions),
+    answers,
     websites,
     telemetry: input.telemetry ?? null,
   });

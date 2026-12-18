@@ -6,7 +6,7 @@ import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { AddSourceInput, BriefAnswerInput as BriefAnswer, OnboardingService } from "./briefService.js";
 import { waitingItems, type OnboardingWaitingItem } from "./briefView.js";
 import { FILES_PER_SOURCE, PASTED_TEXT_MAX_CHARS, type BriefRecord, type BriefSourceKind, type BriefStore } from "./contracts/briefs.js";
-import type { DraftAnswerReader, SourceProgress, WebsiteSources } from "./contracts/reading.js";
+import type { DraftAnswerProbe, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcomeId, SetupOutcomeState, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import { answerableSlotKeys, answerTextMaxLength, type AnswerableSlotKey, type SlotOrigin, type SlotStatus, type SlotValue } from "./contracts/slots.js";
 import type { FirstAnswerGate, SourceReadingState } from "./domain/firstAnswerGate.js";
@@ -88,7 +88,7 @@ interface OnboardingInterviewDependencies {
   readonly outcomes: SetupOutcomesReader;
   /** The brief's own service: a card answer records the same way the onboarding routes do. */
   readonly service: Pick<OnboardingService, "addSource" | "recordAnswer">;
-  readonly answers: DraftAnswerReader;
+  readonly answers: Pick<DraftAnswerProbe, "readAnswer">;
   readonly websites: Pick<WebsiteSources, "crawlingEnabled">;
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
 }
@@ -284,11 +284,11 @@ export class OnboardingInterview {
   private async presentFirstAnswer(brief: BriefRecord, facts: BriefFacts, digest: string): Promise<Readonly<Record<string, unknown>> | null> {
     const answer = facts.firstAnswer;
     if (!answer || questionDigest(answer.question) !== digest) return null;
-    const text = await this.deps.answers.read({ workspaceId: brief.workspaceId, agentId: brief.agentId, testSessionId: answer.testSessionId, turnId: answer.turnId });
+    const text = await this.deps.answers.readAnswer({ workspaceId: brief.workspaceId, agentId: brief.agentId, testSessionId: answer.testSessionId, turnId: answer.turnId });
     const verdict = facts.verdict ? { verdict: facts.verdict.verdict, correction: facts.verdict.correction } : null;
     return {
       question: answer.question,
-      answer: text?.text ?? null,
+      answer: text,
       testSessionId: answer.testSessionId,
       cited: answer.cited,
       readSoFar: answer.readSoFar,

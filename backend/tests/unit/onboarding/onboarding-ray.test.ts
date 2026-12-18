@@ -44,7 +44,7 @@ const world = () => {
   const websites = { crawlingEnabled: true, register: vi.fn(async ({ url }: { url: string }) => ({ documentSourceId: SITE_SOURCE, url })) };
   const telemetry = { emit: vi.fn(async () => null) };
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: vi.fn(async () => ({ documentId: SESSION })) }, jobs, outcomes: setupOutcomes, telemetry, messages });
-  const answers = { read: vi.fn(async () => ({ text: "Yes: twelve spaces behind the barn, and a shuttle meets the 10:40 train." })) };
+  const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn, and a shuttle meets the 10:40 train.") };
   const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, telemetry });
   const start = async (operatorUserId = OPERATOR, agentId: string | null = null) => {
     const { brief } = await service.startBrief({ workspaceId: WORKSPACE, operatorUserId, agentId, operatorLanguage: "de" });
@@ -293,7 +293,7 @@ describe("the interview's cards", () => {
       stillReading: false,
       verdict: null,
     });
-    expect(w.answers.read).toHaveBeenCalledWith({ workspaceId: WORKSPACE, agentId: AGENT, testSessionId: SESSION, turnId: TURN });
+    expect(w.answers.readAnswer).toHaveBeenCalledWith({ workspaceId: WORKSPACE, agentId: AGENT, testSessionId: SESSION, turnId: TURN });
     await w.interview.answerCard({ workspaceId: WORKSPACE, cardId: "card-2", cardType: "first_answer", cardRef: ref, answer: { verdict: "not_quite", correction: "The shuttle runs on weekends only." } });
 
     expect(w.briefs.slotValue(brief.id, "first_answer_verdict")).toEqual({ verdict: "not_quite", correction: "The shuttle runs on weekends only.", questionDigest: questionDigest(QUESTION) });

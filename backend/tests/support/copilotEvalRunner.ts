@@ -132,7 +132,7 @@ const openEvalBrief = async (
   const websites = { crawlingEnabled: true, register: async ({ url }: { url: string }) => ({ documentSourceId: COPILOT_EVAL_SITE_SOURCE_ID, url }) };
   const thread = createOnboardingThreadMessages(scope.conversations);
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs, outcomes, messages: thread.messages });
-  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { read: async () => null }, websites });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites });
   const mode = buildOnboardingCopilot({ interview, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
 
   const german = state === "awaiting_procedure";

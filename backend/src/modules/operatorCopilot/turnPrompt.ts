@@ -33,7 +33,7 @@ const nextCardLine = (next: CopilotAnsweredCardTurn["next"]): string => {
   if (!next) return "";
   return next.placement === "shown"
     ? ` The card of type ${JSON.stringify(next.cardType)} is shown with your reply: write one line of your own that leads into it, and show no card yourself.`
-    : ` The card of type ${JSON.stringify(next.cardType)} is still open above: write one line of your own that points the operator to it, and show no card yourself.`;
+    : ` The card of type ${JSON.stringify(next.cardType)} is still open above: write one line of your own that names what the context's \`openCard\` asks now and points the operator to that card, and show no card yourself. Never call it an earlier question the operator answered.`;
 };
 
 /** `answeredCard` says the message is the label of a card the operator clicked, whose answer is already recorded; tools that record the operator's words record nothing on that turn. */

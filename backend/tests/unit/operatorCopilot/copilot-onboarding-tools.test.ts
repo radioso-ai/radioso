@@ -501,6 +501,8 @@ describe("the onboarding thread as composition wires it", () => {
 
     expect(events.filter((event) => event.event === "card")).toEqual([]);
     expect(toldFirst()).toContain(`The card of type "question" is still open above`);
+    // Ray is told to name what the brief asks now, not to describe the card as a question already answered.
+    expect(toldFirst()).toContain("names what the context's `openCard` asks now");
     const questionCards = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread })).filter((card) => card.cardType === "question");
     expect(questionCards).toHaveLength(1);
   });

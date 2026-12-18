@@ -38,6 +38,7 @@ export const buildOnboardingServices = (input: {
     keyPages: { crawler: input.crawlerProvider, assertPublicWebsiteUrl },
     discovery: createRadiosoSiteUrlDiscovery({ enabled: () => input.crawlingEnabled }),
     crawlerLimits: input.crawlerLimits,
+    crawlingEnabled: input.crawlingEnabled,
     executions: input.executions,
     inference: createRewriteTierStructuredInferenceFactory({ resolver: input.resolver }, infrastructure.usageEventRecorder),
     languageDetector: new LlmResponseLanguageDetector(input.llmRegistry.createRewriteInferencePipeline(infrastructure.usageEventRecorder)),

@@ -30,6 +30,7 @@ const materialRead = ({ material }: SetupOutcomeFacts): SetupOutcome => {
   }
   if (material.hasReadyDocument || material.tellMyselfSettled) return { id: "material_read", state: "done", detail: null };
   if (material.limitedByPlan) return { id: "material_read", state: "in_progress", detail: { kind: "limited_by_plan" } };
+  if (material.crawlStartFailed) return { id: "material_read", state: "in_progress", detail: { kind: "crawl_failed" } };
   if (material.hasFailedDocument || material.sourceCount > 0) return { id: "material_read", state: "in_progress", detail: { kind: "nothing_readable" } };
   return { id: "material_read", state: "todo", detail: null };
 };

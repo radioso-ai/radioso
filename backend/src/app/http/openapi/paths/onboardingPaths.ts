@@ -150,7 +150,7 @@ export const registerOnboardingPaths = (registry: OpenAPIRegistry, schemas: Open
       400: errorResponse("Invalid body, or a URL that is not a public website"),
       ...common,
       404: errorResponse("Not a brief or a document of this workspace"),
-      409: errorResponse("The brief is signed"),
+      409: errorResponse("The brief is signed, or website crawling is turned off (`website_crawling_disabled`)"),
       429: errorResponse("Three sites an hour per brief, or the plan's documents are used up"),
     },
   });

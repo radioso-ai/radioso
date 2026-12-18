@@ -44,7 +44,8 @@ export const rankPagesJob = defineBackgroundJob({
   retryBaseDelaySeconds: 10,
 });
 
-export const crawlStartTriggers = ["timer", "answer", "ranked"] as const;
+/** `operator`: the operator gave a site again whose crawl start gave up. */
+export const crawlStartTriggers = ["timer", "answer", "ranked", "operator"] as const;
 export type CrawlStartTrigger = (typeof crawlStartTriggers)[number];
 
 /**

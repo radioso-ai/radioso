@@ -24,6 +24,8 @@ export interface BriefObserved {
   readonly firstReadDocumentIds?: readonly string[];
   /** Sites whose crawl the plan left no room to start. */
   readonly crawlRefusedSourceIds?: readonly string[];
+  /** Sites whose crawl start gave up; the operator giving the site again starts it again. */
+  readonly crawlStartFailedSourceIds?: readonly string[];
   /**
    * The first answer to one question ended without an answer, when the brief had `sources`
    * sources. It is asked again only for another question or once a source is added.
@@ -113,6 +115,10 @@ export interface BriefStore {
   /** Replaces what reconcile observed, only if it still equals `expected`; false when another writer moved it. */
   replaceObserved(input: { briefId: string; expected: BriefObserved; next: BriefObserved }): Promise<boolean>;
   recordCrawlRefused(input: { briefId: string; sourceId: string }): Promise<void>;
+  /** Records that a site's crawl start gave up. */
+  recordCrawlStartFailed(input: { briefId: string; sourceId: string }, transaction?: BriefStoreTransaction): Promise<void>;
+  /** Forgets that a site's crawl start gave up, before it is started again. */
+  clearCrawlStartFailed(input: { briefId: string; sourceId: string }): Promise<void>;
   /** Adds documents to those the first read has read, so reconcile asks for no second read of them. */
   markDocumentsRead(input: { briefId: string; documentIds: readonly string[] }): Promise<void>;
   /** Records that the first answer to the question ended without an answer, with the brief's source count now. */

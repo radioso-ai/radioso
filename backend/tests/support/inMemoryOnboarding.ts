@@ -123,6 +123,19 @@ export class InMemoryBriefStore implements BriefStore {
     this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, crawlRefusedSourceIds: [...refused, sourceId] } });
   }
 
+  async recordCrawlStartFailed({ briefId, sourceId }: { briefId: string; sourceId: string }) {
+    const brief = this.briefs.get(briefId);
+    const failed = brief?.observed.crawlStartFailedSourceIds ?? [];
+    if (!brief || failed.includes(sourceId)) return;
+    this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, crawlStartFailedSourceIds: [...failed, sourceId] } });
+  }
+
+  async clearCrawlStartFailed({ briefId, sourceId }: { briefId: string; sourceId: string }) {
+    const brief = this.briefs.get(briefId);
+    if (!brief?.observed.crawlStartFailedSourceIds) return;
+    this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, crawlStartFailedSourceIds: brief.observed.crawlStartFailedSourceIds.filter((id) => id !== sourceId) } });
+  }
+
   async markDocumentsRead({ briefId, documentIds }: { briefId: string; documentIds: readonly string[] }) {
     const brief = this.briefs.get(briefId);
     if (!brief) return;
@@ -198,7 +211,7 @@ export const inMemoryOnboardingService = (overrides: Partial<OnboardingServiceDe
   new OnboardingService({
     briefs: new InMemoryBriefStore(),
     progress: new FakeSourceProgress(),
-    websites: { register: async ({ url }) => ({ documentSourceId: randomUUID(), url }) },
+    websites: { crawlingEnabled: true, register: async ({ url }) => ({ documentSourceId: randomUUID(), url }) },
     documents: { createText: async () => ({ documentId: randomUUID() }) },
     jobs: new RecordingJobQueue(),
     outcomes: fixedSetupOutcomes(),

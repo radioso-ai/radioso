@@ -90,6 +90,8 @@ export interface SiteUrlDiscovery {
 
 /** Registers a site as a document source and starts its crawl; the crawler caps the start at the plan. */
 export interface WebsiteSources {
+  /** The deployment crawls websites (`WEBSITE_CRAWLER_ENABLED`); without it a site is refused. */
+  readonly crawlingEnabled: boolean;
   /**
    * Checks the URL against the public-website policy and registers the site; no crawl starts. A
    * site the workspace already has keeps its source as it is. A new one is refused with

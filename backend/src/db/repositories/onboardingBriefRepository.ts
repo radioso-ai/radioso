@@ -43,11 +43,13 @@ const toObserved = (value: unknown): BriefObserved => {
   const outcomes = typeof raw.outcomes === "object" && raw.outcomes !== null ? raw.outcomes as BriefObserved["outcomes"] : undefined;
   const firstReadDocumentIds = stringList(raw.firstReadDocumentIds);
   const crawlRefusedSourceIds = stringList(raw.crawlRefusedSourceIds);
+  const crawlStartFailedSourceIds = stringList(raw.crawlStartFailedSourceIds);
   const firstAnswerEnded = toFirstAnswerEnded(raw.firstAnswerEnded);
   return {
     ...(outcomes ? { outcomes } : {}),
     ...(firstReadDocumentIds ? { firstReadDocumentIds } : {}),
     ...(crawlRefusedSourceIds ? { crawlRefusedSourceIds } : {}),
+    ...(crawlStartFailedSourceIds ? { crawlStartFailedSourceIds } : {}),
     ...(firstAnswerEnded ? { firstAnswerEnded } : {}),
   };
 };
@@ -277,6 +279,28 @@ export class OnboardingBriefRepository implements BriefStore {
       })
       .where("id", "=", briefId)
       .where(sql<boolean>`NOT (${refused} @> jsonb_build_array(${sourceId}::text))`)
+      .execute();
+  }
+
+  async recordCrawlStartFailed({ briefId, sourceId }: { briefId: string; sourceId: string }, transaction?: BriefStoreTransaction): Promise<void> {
+    const failed = sql`COALESCE(observed -> 'crawlStartFailedSourceIds', '[]'::jsonb)`;
+    await (transaction ?? this.db)
+      .updateTable("onboarding_briefs")
+      .set({
+        observed: sql`jsonb_set(observed, '{crawlStartFailedSourceIds}', ${failed} || jsonb_build_array(${sourceId}::text))`,
+        updated_at: currentTimestamp(),
+      })
+      .where("id", "=", briefId)
+      .where(sql<boolean>`NOT (${failed} @> jsonb_build_array(${sourceId}::text))`)
+      .execute();
+  }
+
+  async clearCrawlStartFailed({ briefId, sourceId }: { briefId: string; sourceId: string }): Promise<void> {
+    await this.db
+      .updateTable("onboarding_briefs")
+      .set({ observed: sql`jsonb_set(observed, '{crawlStartFailedSourceIds}', (observed -> 'crawlStartFailedSourceIds') - ${sourceId}::text)`, updated_at: currentTimestamp() })
+      .where("id", "=", briefId)
+      .where(sql<boolean>`observed -> 'crawlStartFailedSourceIds' @> jsonb_build_array(${sourceId}::text)`)
       .execute();
   }
 

@@ -60,7 +60,18 @@ const startCrawl = async (
   return completed;
 };
 
-/** `onboarding.start_crawl`: starts a site's crawl once, seeded with the ranked pages; the crawler caps it below the plan's room. */
+/**
+ * `onboarding.start_crawl`: starts a site's crawl once, seeded with the ranked pages; the crawler
+ * caps it below the plan's room. A start that gives up says so on the brief, so the site reads
+ * failed instead of waiting to start.
+ */
 export const createStartCrawlJobHandler = (deps: StartCrawlJobDependencies): BackgroundJobHandlerRegistration =>
-  backgroundJobHandler(startCrawlJob, (payload, context) =>
-    runOnboardingJob(deps, { kind: startCrawlJob.kind, ...payload }, context, () => startCrawl(deps, payload, context.signal)));
+  backgroundJobHandler(
+    startCrawlJob,
+    (payload, context) => runOnboardingJob(deps, { kind: startCrawlJob.kind, ...payload }, context, () => startCrawl(deps, payload, context.signal)),
+    {
+      onDeadLetter: async (payload, { transaction }) => {
+        if (payload) await deps.briefs.recordCrawlStartFailed({ briefId: payload.briefId, sourceId: payload.sourceId }, transaction);
+      },
+    },
+  );

@@ -20,6 +20,8 @@ export type SourceFacts =
     readonly kind: "website";
     /** The plan left no room to start the crawl. */
     readonly refused: boolean;
+    /** The crawl's start gave up; it starts again only when the operator gives the site again. */
+    readonly startFailed: boolean;
     /** Null until the crawl starts. */
     readonly crawl: CrawlProgress | null;
     /** The pages ranked for the first question; null until the ranking lands. Empty when nothing was ranked. */
@@ -55,7 +57,7 @@ const crawlFinished = (crawl: CrawlProgress): boolean => crawl.status === "ended
 
 const websiteWait = (source: WebsiteFacts): GateWait | null => {
   if (source.refused) return null;
-  if (source.crawl === null) return { kind: "crawl_start", sourceId: source.sourceId };
+  if (source.crawl === null) return source.startFailed ? null : { kind: "crawl_start", sourceId: source.sourceId };
   if (crawlFinished(source.crawl)) return null;
   if (source.ranking === null) return { kind: "ranking", sourceId: source.sourceId };
   if (source.ranking.urls.length > 0) {
@@ -121,7 +123,7 @@ export const sourceStateOf = (source: SourceFacts, notesSettled: boolean): Sourc
   switch (source.kind) {
     case "website": {
       if (source.refused) return "limited_by_plan";
-      if (source.crawl === null) return "waiting_to_start";
+      if (source.crawl === null) return source.startFailed ? "failed" : "waiting_to_start";
       if (!crawlFinished(source.crawl)) return "reading";
       if (source.crawl.limitedByPlan) return "limited_by_plan";
       return source.crawl.pagesReady > 0 ? "read" : "nothing_read";

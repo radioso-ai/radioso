@@ -1,5 +1,5 @@
 import type { BackgroundJobQueue } from "../../shared/background-jobs/index.js";
-import { badRequest, conflict, notFound, tooManyRequests } from "../../shared/domain/errors.js";
+import { AppError, badRequest, conflict, notFound, tooManyRequests } from "../../shared/domain/errors.js";
 import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
 import { traceOperation } from "../../shared/observability/tracing/operations.js";
 import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
@@ -9,6 +9,9 @@ import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcome
 import { answerTextMaxLength, NOTES_MAX_ITEMS, slotValueSchemas, type AnswerableSlotKey } from "./contracts/slots.js";
 import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
+
+/** Typed, so a caller can tell "this deployment reads no sites" from a bad address. */
+const WEBSITE_CRAWLING_DISABLED_CODE = "website_crawling_disabled";
 
 /** The site read fetches up to ten pages, and no HTTP limit covers a service call, so a brief reads at most this many sites an hour. */
 const WEBSITE_SOURCES_PER_HOUR = 3;
@@ -31,7 +34,7 @@ const pastedTextTitle = (language: string | null): string =>
 export interface OnboardingServiceDependencies {
   readonly briefs: BriefStore;
   readonly progress: SourceProgress;
-  readonly websites: Pick<WebsiteSources, "register">;
+  readonly websites: Pick<WebsiteSources, "register" | "crawlingEnabled">;
   readonly documents: DocumentIntake;
   readonly jobs: Pick<BackgroundJobQueue, "enqueue">;
   readonly outcomes: SetupOutcomesReader;
@@ -173,13 +176,21 @@ export class OnboardingService {
 
     switch (source.kind) {
       case "website": {
+        if (!this.deps.websites.crawlingEnabled) throw new AppError(409, WEBSITE_CRAWLING_DISABLED_CODE, "Website crawling is turned off here, so a site cannot be read. Upload files or paste text instead.");
         const since = new Date(this.now().getTime() - 60 * 60_000);
         if (await this.deps.briefs.countWebsiteSourcesSince({ briefId: brief.id, since }) >= WEBSITE_SOURCES_PER_HOUR) {
           throw tooManyRequests(`A brief reads at most ${WEBSITE_SOURCES_PER_HOUR} sites an hour. Try again later, or upload files or paste text meanwhile.`);
         }
         const site = await this.deps.websites.register({ workspaceId: brief.workspaceId, url: source.url, reserveDocuments: UPLOAD_RESERVE });
         const known = existing.find((row) => row.kind === "website" && row.documentSourceId === site.documentSourceId);
-        if (known) return [known.id];
+        if (known) {
+          // Giving a site again is how the operator restarts a crawl start that gave up.
+          if (known.crawlJobId === null && (brief.observed.crawlStartFailedSourceIds ?? []).includes(known.id)) {
+            await this.deps.briefs.clearCrawlStartFailed({ briefId: brief.id, sourceId: known.id });
+            await this.deps.jobs.enqueue(onboardingJobRequests.startCrawl({ ...payload, sourceId: known.id, trigger: "operator" }));
+          }
+          return [known.id];
+        }
         const added = await add({ kind: "website", documentSourceId: site.documentSourceId });
         const sourcePayload = { ...payload, sourceId: added.id };
         await this.deps.jobs.enqueue(onboardingJobRequests.firstRead(payload));

@@ -275,6 +275,13 @@ describe("onboarding.start_crawl", () => {
     expect(w.current().observed.crawlRefusedSourceIds).toEqual([w.site.id]);
   });
 
+  it("records on the brief a crawl start that gave up, so the site reads failed instead of waiting", async () => {
+    const w = await ready();
+    const { handler } = handlerFor(w);
+    await handler.onDeadLetter?.(w.payload, { jobId: "job", attempt: 3, idempotencyKey: null, error: "WebsiteCrawlerProviderError", cause: undefined, transaction: undefined as never });
+    expect(w.current().observed.crawlStartFailedSourceIds).toEqual([w.site.id]);
+  });
+
   it("starts a site's crawl once, whichever trigger comes second", async () => {
     const w = await ready();
     const { handler, websites } = handlerFor(w);

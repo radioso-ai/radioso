@@ -18,7 +18,7 @@ const harness = async () => {
   const jobs = new RecordingJobQueue();
   const register = vi.fn(async ({ url }: { workspaceId: string; url: string; reserveDocuments: number }) => ({ documentSourceId: SITE_SOURCE, url }));
   const createText = vi.fn(async () => ({ documentId: PASTED }));
-  const onboardingService = inMemoryOnboardingService({ briefs, progress, jobs, websites: { register }, documents: { createText } });
+  const onboardingService = inMemoryOnboardingService({ briefs, progress, jobs, websites: { crawlingEnabled: true, register }, documents: { createText } });
   const { app, dependencies } = createTestApp({ onboardingService });
   const session = await issueTestSession(app, `onboarding-${randomUUID()}@example.com`);
   briefs.agentsByWorkspace.set(session.workspaceId, { defaultAgentId: AGENT, agentIds: [AGENT] });

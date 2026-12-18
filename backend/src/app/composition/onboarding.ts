@@ -55,10 +55,12 @@ const siteUrlDiscovery = (discovery: SiteUrlDiscoveryPort): SiteUrlDiscovery => 
 const websiteSources = (input: {
   crawls: OnboardingCrawls;
   crawlerLimits: { readonly defaultLimit: number; readonly maxLimit: number };
+  crawlingEnabled: boolean;
   accountOf: AccountOf;
 }): WebsiteSources => {
   const pageLimit = Math.max(1, Math.min(input.crawlerLimits.defaultLimit, input.crawlerLimits.maxLimit));
   return {
+    crawlingEnabled: input.crawlingEnabled,
     pageLimit,
     register: async ({ workspaceId, url, reserveDocuments }) => {
       // The source a crawl of this address resolves, so the crawl started later finds it.
@@ -132,6 +134,8 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly keyPages: KeyPageReaderDependencies;
   readonly discovery: SiteUrlDiscoveryPort;
   readonly crawlerLimits: { readonly defaultLimit: number; readonly maxLimit: number };
+  /** `WEBSITE_CRAWLER_ENABLED`: without it, a brief takes no site. */
+  readonly crawlingEnabled: boolean;
   readonly executions: Parameters<typeof createKeyedTestTurns>[0];
   readonly inference: ReturnType<typeof createRewriteTierStructuredInferenceFactory>;
   readonly languageDetector: ResponseLanguageDetector;

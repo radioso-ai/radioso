@@ -52,11 +52,17 @@ const endedReason = (observed: BriefRecord["observed"], question: QuestionState,
 const rankedUrlsBySource = (slots: readonly BriefSlotRecord[]): Map<string, readonly string[]> =>
   new Map((slotOf(slots, "ranked_pages")?.value?.sources ?? []).map((entry) => [entry.sourceId, entry.urls]));
 
-const websiteFacts = (source: BriefSourceRecord, refused: boolean, ranked: readonly string[] | null, progress: WebsiteProgress | null): SourceFacts => ({
+const websiteFacts = (
+  source: BriefSourceRecord,
+  observed: BriefRecord["observed"],
+  ranked: readonly string[] | null,
+  progress: WebsiteProgress | null,
+): SourceFacts => ({
   kind: "website",
   sourceId: source.id,
   beforeFirstQuestion: source.beforeFirstQuestion,
-  refused,
+  refused: (observed.crawlRefusedSourceIds ?? []).includes(source.id),
+  startFailed: (observed.crawlStartFailedSourceIds ?? []).includes(source.id),
   crawl: progress?.crawl ?? null,
   ranking: ranked === null ? null : { urls: ranked },
   rankedPages: progress?.rankedPages ?? [],
@@ -72,7 +78,6 @@ export const readBriefFacts = async (
   const documents = documentIds.length === 0 ? [] : await deps.progress.documents({ workspaceId: brief.workspaceId, documentIds });
   const documentsById = new Map(documents.map((document) => [document.documentId, document]));
   const ranked = rankedUrlsBySource(slots);
-  const refused = new Set(brief.observed.crawlRefusedSourceIds ?? []);
   const notesSettled = slots.some((slot) => slot.key === "notes" && slot.status === "settled");
 
   const sources = await Promise.all(records.map(async (record): Promise<BriefSourceFacts> => {
@@ -81,7 +86,7 @@ export const readBriefFacts = async (
       const website = record.documentSourceId
         ? await deps.progress.website({ workspaceId: brief.workspaceId, documentSourceId: record.documentSourceId, crawlJobId: record.crawlJobId, rankedUrls: rankedUrls ?? [] })
         : null;
-      const facts = websiteFacts(record, refused.has(record.id), rankedUrls, website);
+      const facts = websiteFacts(record, brief.observed, rankedUrls, website);
       return { record, facts, website, rankedUrls, document: null, state: sourceStateOf(facts, notesSettled) };
     }
     if (record.kind === "tell_myself") {

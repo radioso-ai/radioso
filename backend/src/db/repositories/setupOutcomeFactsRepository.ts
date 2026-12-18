@@ -226,9 +226,11 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
       scoped && crawlJobIds.length === 0 ? Promise.resolve(null) : this.crawlProgress(workspaceId, scoped ? crawlJobIds : null),
     ]);
 
-    // A site waits up to a minute for the first question before its crawl starts; the plan may refuse it then.
-    const refused = briefId === null ? [] : await this.refusedCrawlSourceIds(briefId);
-    const websiteAwaitingCrawl = sources.some((source) => source.kind === "website" && source.crawl_job_id === null && !refused.includes(source.id));
+    // A site waits up to a minute for the first question before its crawl starts; the plan may refuse it then, or the start give up.
+    const { refused, startFailed } = briefId === null ? { refused: [], startFailed: [] } : await this.crawlStartOutcomes(briefId);
+    const notStarted = sources.filter((source) => source.kind === "website" && source.crawl_job_id === null);
+    const websiteAwaitingCrawl = notStarted.some((source) => !refused.includes(source.id) && !startFailed.includes(source.id));
+    const crawlStartFailed = notStarted.some((source) => startFailed.includes(source.id));
     const limitedByPlan = refused.length > 0 || (crawlJobIds.length > 0 && await this.anyCrawlLimitedByPlan(workspaceId, crawlJobIds));
 
     const tellMyselfSettled = briefId !== null && sources.some((source) => source.kind === "tell_myself")
@@ -250,17 +252,19 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
       tellMyselfSettled,
       websiteAwaitingCrawl,
       limitedByPlan,
+      crawlStartFailed,
     };
   }
 
-  /** The brief's sites whose crawl the plan left no room to start, as onboarding's start job recorded them. */
-  private async refusedCrawlSourceIds(briefId: string): Promise<string[]> {
+  /** The brief's sites whose crawl the plan left no room to start, or whose start gave up, as onboarding's start job recorded them. */
+  private async crawlStartOutcomes(briefId: string): Promise<{ refused: string[]; startFailed: string[] }> {
     const row = await this.db
       .selectFrom("onboarding_briefs")
-      .select(sql<unknown>`observed -> 'crawlRefusedSourceIds'`.as("refused"))
+      .select([sql<unknown>`observed -> 'crawlRefusedSourceIds'`.as("refused"), sql<unknown>`observed -> 'crawlStartFailedSourceIds'`.as("start_failed")])
       .where("id", "=", briefId)
       .executeTakeFirst();
-    return Array.isArray(row?.refused) ? row.refused.filter((id): id is string => typeof id === "string") : [];
+    const ids = (value: unknown): string[] => Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+    return { refused: ids(row?.refused), startFailed: ids(row?.start_failed) };
   }
 
   /** Whether a brief's crawl ended at the page limit the plan's documents set. */

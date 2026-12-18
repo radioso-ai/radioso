@@ -33,7 +33,7 @@ export const setupFacts = (fixture: SetupFixture = {}): SetupOutcomeFacts => ({
   brief: fixture.signed ? { id: "99999999-9999-4999-8999-999999999999", signed: true, setupCompleted: false, settledSlotCount: 0, firstConversationBy: null } : null,
   material: {
     scope: "workspace", sourceCount: 0, hasReadyDocument: fixture.readyDocuments ?? false, hasFailedDocument: false,
-    unfinishedDocumentId: null, crawl: null, tellMyselfSettled: false, websiteAwaitingCrawl: false, limitedByPlan: false,
+    unfinishedDocumentId: null, crawl: null, tellMyselfSettled: false, websiteAwaitingCrawl: false, limitedByPlan: false, crawlStartFailed: false,
   },
   latestHandOffDelivery: fixture.handOffDelivery ?? null,
   live: { published: fixture.published ?? false, hasPublicDoor: true },

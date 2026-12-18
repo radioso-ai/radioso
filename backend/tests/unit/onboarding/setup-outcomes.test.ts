@@ -18,7 +18,7 @@ const BRIEF_ID = "33333333-3333-4333-8333-333333333333";
 const freshFacts = (overrides: Partial<SetupOutcomeFacts> = {}): SetupOutcomeFacts => ({
   agentId: AGENT_ID,
   brief: null,
-  material: { scope: "workspace", sourceCount: 0, hasReadyDocument: false, hasFailedDocument: false, unfinishedDocumentId: null, crawl: null, tellMyselfSettled: false, websiteAwaitingCrawl: false, limitedByPlan: false },
+  material: { scope: "workspace", sourceCount: 0, hasReadyDocument: false, hasFailedDocument: false, unfinishedDocumentId: null, crawl: null, tellMyselfSettled: false, websiteAwaitingCrawl: false, limitedByPlan: false, crawlStartFailed: false },
   latestHandOffDelivery: null,
   live: { published: false, hasPublicDoor: true },
   workspaceHasPublishedAgent: false,
@@ -106,6 +106,13 @@ describe("setup outcomes", () => {
       expect(outcome(await read(material({ scope: "brief", sourceCount: 1, limitedByPlan: true })), "material_read"))
         .toEqual({ id: "material_read", state: "in_progress", detail: { kind: "limited_by_plan" } });
       expect(outcome(await read(material({ scope: "brief", sourceCount: 2, hasReadyDocument: true, limitedByPlan: true })), "material_read"))
+        .toMatchObject({ state: "done" });
+    });
+
+    it("says a site's crawl could not start when nothing else became readable", async () => {
+      expect(outcome(await read(material({ scope: "brief", sourceCount: 1, crawlStartFailed: true })), "material_read"))
+        .toEqual({ id: "material_read", state: "in_progress", detail: { kind: "crawl_failed" } });
+      expect(outcome(await read(material({ scope: "brief", sourceCount: 2, hasReadyDocument: true, crawlStartFailed: true })), "material_read"))
         .toMatchObject({ state: "done" });
     });
 

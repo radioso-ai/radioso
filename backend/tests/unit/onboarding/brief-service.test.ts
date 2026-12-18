@@ -17,14 +17,17 @@ const outcomesReader = (outcomes: SetupOutcome[] = []): SetupOutcomesReader & { 
   read: vi.fn(async () => ({ agentId: AGENT, briefId: null, onboardingState: "open" as const, hasProductionConversation: false, outcomes })),
 });
 
-const setup = (options: { now?: Date } = {}) => {
+const setup = (options: { now?: Date; crawlingEnabled?: boolean } = {}) => {
   let now = options.now ?? new Date("2026-12-18T10:00:00.000Z");
   const clock = () => now;
   const briefs = new InMemoryBriefStore(clock);
   briefs.agentsByWorkspace.set(WORKSPACE, { defaultAgentId: AGENT, agentIds: [AGENT] });
   const progress = new FakeSourceProgress();
   const jobs = new RecordingJobQueue();
-  const websites = { register: vi.fn(async ({ url }: { workspaceId: string; url: string; reserveDocuments: number }) => ({ documentSourceId: SITE_SOURCE, url })) };
+  const websites = {
+    crawlingEnabled: options.crawlingEnabled ?? true,
+    register: vi.fn(async ({ url }: { workspaceId: string; url: string; reserveDocuments: number }) => ({ documentSourceId: SITE_SOURCE, url })),
+  };
   const documents = { createText: vi.fn(async () => ({ documentId: PRICES })) };
   const telemetry = { emit: vi.fn(async () => null) };
   const outcomes = outcomesReader();
@@ -88,6 +91,29 @@ describe("adding sources", () => {
     const second = await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example/" } });
     expect(second.sourceIds).toEqual(first.sourceIds);
     expect(briefs.sources).toHaveLength(1);
+  });
+
+  it("starts a site's crawl again when the operator gives a site whose crawl could not start", async () => {
+    const { service, start, briefs, jobs } = setup();
+    const brief = await start();
+    const [sourceId] = (await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example" } })).sourceIds;
+    await briefs.recordCrawlStartFailed({ briefId: brief.id, sourceId: sourceId! });
+    expect((await service.getBrief({ workspaceId: WORKSPACE, briefId: brief.id })).sources[0]?.state).toBe("failed");
+
+    const again = await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example" } });
+
+    expect(again.sourceIds).toEqual([sourceId]);
+    expect(again.brief.sources[0]?.state).toBe("waiting_to_start");
+    expect(jobs.ofKind("onboarding.start_crawl").map((request) => request.payload)).toContainEqual({ workspaceId: WORKSPACE, briefId: brief.id, sourceId, trigger: "operator" });
+  });
+
+  it("refuses a site with a typed error when website crawling is off", async () => {
+    const { service, start, websites, briefs } = setup({ crawlingEnabled: false });
+    const brief = await start();
+    const refusal = service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example" } });
+    await expect(refusal).rejects.toMatchObject({ statusCode: 409, code: "website_crawling_disabled" });
+    expect(websites.register).not.toHaveBeenCalled();
+    expect(await briefs.listSources(brief.id)).toEqual([]);
   });
 
   it("reads at most three sites a brief in an hour", async () => {

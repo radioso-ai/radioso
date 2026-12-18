@@ -13,6 +13,7 @@ const website = (overrides: Partial<Extract<SourceFacts, { kind: "website" }>> =
   sourceId: "site",
   beforeFirstQuestion: true,
   refused: false,
+  startFailed: false,
   crawl: { status: "running", pagesReady: 3, pagesKnown: 41, pagesProcessing: 1, limitedByPlan: false },
   ranking: { urls: ["https://stillwater.example/getting-here", "https://stillwater.example/parking"] },
   rankedPages: [
@@ -41,6 +42,12 @@ describe("the first answer's gate", () => {
     for (const ended of ["usage_limit", "answer_failed"] as const) {
       expect(decideFirstAnswer({ question, answered: false, ended, sources: [ready] })).toEqual({ state: "closed", reason: ended });
     }
+  });
+
+  it("waits for no site whose crawl could not start, and reads it as failed", () => {
+    const failed = website({ crawl: null, ranking: null, rankedPages: [], startFailed: true });
+    expect(decideFirstAnswer({ question, answered: false, sources: [failed] })).toEqual({ state: "closed", reason: "nothing_readable" });
+    expect(sourceStateOf(failed, false)).toBe("failed");
   });
 
   it("never runs once the operator skipped the question", () => {

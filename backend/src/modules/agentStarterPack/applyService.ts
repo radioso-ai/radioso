@@ -97,10 +97,13 @@ export const starterPackRequestFingerprint = (items: readonly StarterPackApplyIt
 const itemName = (item: StarterPackApplyItem): string =>
   item.kind === "directive" ? item.directive.name : item.routine.name;
 
+/** The code a pack refused for a name the agent already has carries, before the writes or under the lock. */
+export const STARTER_PACK_NAME_CONFLICT_CODE = "starter_pack_name_conflict";
+
 const nameConflictError = (items: StarterPackApplyItem[]): AppError =>
   new AppError(
     409,
-    "starter_pack_name_conflict",
+    STARTER_PACK_NAME_CONFLICT_CODE,
     "Some selected items have names already used on this agent. Nothing was created; rename or deselect them and apply again.",
     { items: items.map((item) => ({ itemKey: item.itemKey, kind: item.kind, name: itemName(item) })) },
   );

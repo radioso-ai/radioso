@@ -66,7 +66,8 @@ const signedSlots = (overrides: Partial<Record<SlotKey, Partial<BriefSlotRecord>
 };
 
 const brief = { id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", version: 7, agentLanguage: "en", operatorLanguage: "en", signedAt: null };
-const agent = { name: "Assistant", assistantDefaultLocale: null, published: false };
+const members = { draftGeneration: 3, name: "Assistant", updatedAt: new Date("2026-12-16T09:00:00Z"), directiveNames: [], routineNames: [] };
+const agent = { name: "Assistant", assistantDefaultLocale: null, published: false, members };
 
 const ready = (slots = signedSlots()) => {
   const draft = readJobDescription({ brief, slots, agent });
@@ -121,6 +122,40 @@ describe("the job description's items", () => {
     expect(readJobDescription({ brief, slots: gaveUp, agent })).toEqual({ state: "not_ready", waitingFor: ["purpose_missing"] });
   });
 
+  it("goes on without voices once the options were skipped, with no greeting and the business's name", () => {
+    const skipped = signedSlots({ voice_options: { value: { skipReason: "nothing_to_suggest_from" }, status: "skipped" } });
+    const { payload } = ready(skipped);
+
+    expect(payload.name).toBe("Stillwater Retreat");
+    expect(payload.items.map((entry) => entry.itemKey)).not.toContain("greeting");
+    expect(payload.items.find((entry) => entry.itemKey === "instruction")?.exactText).toBe("The assistant answers guests' questions about stays at Stillwater Retreat and takes booking changes for the team.");
+  });
+
+  it("offers no greeting the operator unticked, or one the exact-content rules would refuse", () => {
+    const unticked = [
+      ...signedSlots(),
+      { key: "voice", value: { index: 0, ...voice("Warm"), adjustment: null, greetingKept: false }, origin: "operator_choice", status: "settled", sourceRef: null, updatedAt: new Date() },
+    ] satisfies BriefSlotRecord[];
+    expect(ready(unticked).payload.items.map((entry) => entry.itemKey)).not.toContain("greeting");
+
+    const unknownReference = signedSlots({ voice_options: { value: { voices: [{ ...voice("Warm"), greeting: "Hello {{visitor.name}}, welcome." }], names: [{ text: "Mira", reason: "Short." }], noVoiceInSource: false } } });
+    const { payload, content } = ready(unknownReference);
+    expect(payload.items.map((entry) => entry.itemKey)).not.toContain("greeting");
+    expect(content.greeting).toBeNull();
+  });
+
+  it("marks a rule or routine whose name the agent already has, and signing leaves it out", () => {
+    const draft = readJobDescription({ brief, slots: signedSlots(), agent: { ...agent, members: { ...members, directiveNames: ["No refunds"], routineNames: ["change-booking"] } } });
+    if (draft.state !== "ready") throw new Error(draft.state);
+
+    expect(draft.payload.items.filter((entry) => entry.nameTaken).map((entry) => entry.itemKey)).toEqual(["rule:directive-3", "routine"]);
+    const plan = planSigning(draft.content, []);
+    if (plan.outcome !== "planned") throw new Error(plan.reason);
+    expect(plan.writes.directives.map((entry) => entry.itemKey)).toEqual(["directive-1"]);
+    expect(plan.writes.routine).toBeNull();
+    expect(plan.writes.slotWrites.map((entry) => entry.key)).not.toContain("never_list");
+  });
+
   it("answers signed once the brief is signed", () => {
     expect(readJobDescription({ brief: { ...brief, signedAt: new Date() }, slots: signedSlots(), agent })).toEqual({ state: "signed" });
   });
@@ -142,7 +177,7 @@ describe("the instruction's budget", () => {
 describe("the version token", () => {
   const members = (overrides: { brief?: Partial<JobDescriptionMembers["brief"]>; agent?: Partial<JobDescriptionMembers["agent"]> } = {}): JobDescriptionMembers => ({
     brief: { id: brief.id, version: 7, agentLanguage: "en", ...overrides.brief },
-    agent: { draftGeneration: 4, updatedAt: new Date("2026-12-16T10:00:00.123Z"), directiveNames: ["A"], routineNames: ["R"], ...overrides.agent },
+    agent: { draftGeneration: 4, name: "Mira", updatedAt: new Date("2026-12-16T10:00:00.123Z"), directiveNames: ["A"], routineNames: ["R"], ...overrides.agent },
   });
   const signed = jobDescriptionToken(members());
 
@@ -152,6 +187,7 @@ describe("the version token", () => {
     expect(jobDescriptionStaleReason(signed, jobDescriptionToken(members({ agent: { draftGeneration: 5 } })))).toBe("agent_draft_changed");
     expect(jobDescriptionStaleReason(signed, jobDescriptionToken(members({ agent: { directiveNames: ["A", "B"] } })))).toBe("agent_draft_changed");
     expect(jobDescriptionStaleReason(signed, jobDescriptionToken(members({ agent: { updatedAt: new Date("2026-12-16T10:00:01Z") } })))).toBe("agent_changed");
+    expect(jobDescriptionStaleReason(signed, jobDescriptionToken(members({ agent: { name: "Ada" } })))).toBe("agent_changed");
     expect(jobDescriptionStaleReason("not-a-token", signed)).toBe("brief_changed");
   });
 
@@ -196,7 +232,7 @@ describe("JobDescriptionService", () => {
     name: "Assistant",
     assistantDefaultLocale: null,
     published: false,
-    members: { draftGeneration: 3, updatedAt: new Date("2026-12-16T09:00:00Z"), directiveNames: [], routineNames: [], ...overrides },
+    members: { ...members, ...overrides },
   });
 
   const world = async () => {
@@ -266,9 +302,21 @@ describe("JobDescriptionService", () => {
     expect(signing?.notesJob).toMatchObject({ kind: "onboarding.notes_ingest", payload: { workspaceId: WORKSPACE, briefId: w.brief.id } });
     expect(w.telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({
       eventType: "onboarding.bundle_applied",
-      metadata: { briefId: w.brief.id, agentId: AGENT, itemsApplied: 7, itemsExcluded: 1, routineOrigin: null },
+      metadata: { briefId: w.brief.id, agentId: AGENT, itemsApplied: 7, itemsExcluded: 1, itemsNameTaken: 0, followUp: null, routineOrigin: null },
     }));
     expect(JSON.stringify(vi.mocked(w.telemetry.emit).mock.calls)).not.toContain("Stillwater");
+  });
+
+  it("passes a refusal for a name taken under the lock through, and a follow-up that failed after the commit", async () => {
+    const w = await world();
+    const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    if (draft.state !== "ready") throw new Error(draft.state);
+
+    vi.mocked(w.unitOfWork.sign).mockResolvedValueOnce({ outcome: "refused", reason: "name_taken" });
+    await expect(apply(w, draft.versionToken)).resolves.toEqual({ outcome: "refused", reason: "name_taken" });
+
+    vi.mocked(w.unitOfWork.sign).mockResolvedValueOnce({ outcome: "signed", directiveIds: [], routineId: null, followUp: "side_effects_incomplete" });
+    await expect(apply(w, draft.versionToken)).resolves.toMatchObject({ outcome: "applied", followUp: "side_effects_incomplete" });
   });
 
   it("refuses an item that cannot be unticked without signing", async () => {

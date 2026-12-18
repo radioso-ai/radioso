@@ -12,6 +12,18 @@ import {
 export const agentRevisionLockKey = (workspaceId: string, agentId: string): string =>
   `agent-revision:${workspaceId}:${agentId}`;
 
+/**
+ * For a transaction that writes both the agent's draft and its live row: the draft lock, then the
+ * row lock, in the order draft writers take them. Draft writers wait on the first, live writers such
+ * as a rename on the second, so what the transaction reads next stays current until it commits.
+ * False when the agent is gone.
+ */
+export const lockAgentForWrite = async (trx: Db, workspaceId: string, agentId: string): Promise<boolean> => {
+  await transactionAdvisoryLock(agentRevisionLockKey(workspaceId, agentId)).execute(trx);
+  const row = await trx.selectFrom("agents").select("id").where("workspace_id", "=", workspaceId).where("id", "=", agentId).forUpdate().executeTakeFirst();
+  return row !== undefined;
+};
+
 type AgentDraftMutationResult<T> =
   | { result: T; snapshot: AgentRevisionSnapshot; onCommitted?: (transaction: Transaction<DB>, result: T) => Promise<void> }
   | { result: T; unchanged: true };

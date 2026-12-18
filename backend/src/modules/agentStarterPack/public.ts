@@ -12,6 +12,7 @@ export {
 } from "./contracts.js";
 export { ModelFallbackRoutineTextWriter } from "./fallbackRoutine.js";
 export {
+  STARTER_PACK_NAME_CONFLICT_CODE,
   StarterPackApplyService,
   starterPackRequestFingerprint,
   type PreparedStarterPackApply,

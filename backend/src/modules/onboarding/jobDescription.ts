@@ -66,7 +66,7 @@ export class JobDescriptionService implements OnboardingBundle {
       notesJob: plan.notes ? onboardingJobRequests.notesIngest({ workspaceId: brief.workspaceId, briefId: brief.id }) : null,
       staleReason: (members) => jobDescriptionStaleReason(input.versionToken, jobDescriptionToken(members)),
     });
-    if (signed.outcome === "stale") return signed;
+    if (signed.outcome !== "signed") return signed;
 
     const { payload, content } = read.reading;
     void this.deps.telemetry?.emit({
@@ -75,8 +75,10 @@ export class JobDescriptionService implements OnboardingBundle {
       metadata: {
         briefId: brief.id,
         agentId: brief.agentId,
-        itemsApplied: payload.items.filter((entry) => entry.lifecycle !== "fixed" && !plan.excluded.has(entry.itemKey)).length,
+        itemsApplied: payload.items.filter((entry) => entry.lifecycle !== "fixed" && !plan.excluded.has(entry.itemKey) && !entry.nameTaken).length,
         itemsExcluded: plan.excluded.size,
+        itemsNameTaken: payload.items.filter((entry) => entry.nameTaken).length,
+        followUp: signed.followUp ?? null,
         routineOrigin: plan.writes.routine ? content.routine?.value?.origin ?? null : null,
       },
     }).catch(() => undefined);
@@ -90,6 +92,7 @@ export class JobDescriptionService implements OnboardingBundle {
         excludedItemKeys: [...plan.excluded],
         notesQueued: plan.notes,
       },
+      ...(signed.followUp ? { followUp: signed.followUp } : {}),
     };
   }
 

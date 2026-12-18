@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { validateExactContentItem, type ExactContentItem } from "../../../shared/domain/exactContent.js";
 import type { BriefRecord, BriefSlotRecord } from "../contracts/briefs.js";
 import type {
   JobDescriptionAgentState,
@@ -21,7 +22,7 @@ import { readSlotValue, type SlotKey, type SlotOrigin, type SlotValue } from "..
 interface JobDescriptionFacts {
   readonly brief: Pick<BriefRecord, "id" | "version" | "agentLanguage" | "signedAt">;
   readonly slots: readonly BriefSlotRecord[];
-  readonly agent: Pick<JobDescriptionAgentState, "name" | "assistantDefaultLocale" | "published">;
+  readonly agent: Pick<JobDescriptionAgentState, "name" | "assistantDefaultLocale" | "published" | "members">;
 }
 
 type Slot<K extends SlotKey> = { readonly record: BriefSlotRecord; readonly value: SlotValue<K> | null };
@@ -35,7 +36,7 @@ export interface JobDescriptionContent {
   readonly language: string | null;
   readonly purpose: string;
   readonly instruction: string;
-  readonly greeting: { readonly locale: string; readonly body: string } | null;
+  readonly greeting: { readonly body: string; readonly exactContent: ExactContentItem } | null;
   readonly neverList: Slot<"never_list"> | null;
   readonly routine: Slot<"routine"> | null;
   readonly notes: Slot<"notes"> | null;
@@ -89,11 +90,23 @@ const waitsOf = (slots: readonly BriefSlotRecord[], name: JobDescriptionContent[
 };
 
 const item = (fields: Pick<JobDescriptionItem, "itemKey" | "kind" | "lifecycle" | "excludable"> & Partial<JobDescriptionItem>): JobDescriptionItem =>
-  ({ line: null, origin: null, sourceRef: null, exactText: null, ...fields });
+  ({ line: null, origin: null, sourceRef: null, exactText: null, nameTaken: false, ...fields });
+
+/**
+ * The voice's greeting as exact content for the visitors' language, offered only when it would
+ * apply: kept by the operator, and valid under the exact-content rules for the agent's locale.
+ */
+const greetingOf = (voice: JobDescriptionContent["voice"], language: string | null): JobDescriptionContent["greeting"] => {
+  if (!voice || !language || !voice.value.greetingKept) return null;
+  const exactContent: ExactContentItem = { chips: [], variants: [{ locale: language, body: voice.value.greeting, chipLabels: {} }] };
+  // Onboarding supplies no context variables, so every `{{…}}` in a greeting is unknown.
+  const validation = validateExactContentItem(exactContent, { agentDefaultLocale: language, availableReferenceKeys: new Set() });
+  return validation.ok ? { body: voice.value.greeting, exactContent } : null;
+};
 
 const ruleKey = (rule: Rule): string => `rule:${rule.itemKey}`;
 
-const itemsOf = (content: Omit<JobDescriptionContent, "payload">): JobDescriptionItem[] => {
+const itemsOf = (content: Omit<JobDescriptionContent, "payload">, taken: JobDescriptionAgentState["members"]): JobDescriptionItem[] => {
   const { voice, greeting, language, neverList, routine, notes } = content;
   const keptRules = (neverList?.value?.items ?? []).filter((rule) => rule.kept);
   const notesItems = notes?.record.status === "settled" ? notes.value?.items ?? [] : [];
@@ -107,8 +120,14 @@ const itemsOf = (content: Omit<JobDescriptionContent, "payload">): JobDescriptio
     ...(language ? [item({ itemKey: "language", kind: "language", lifecycle: "live", excludable: false, line: language })] : []),
     ...keptRules.map((rule) => item({
       itemKey: ruleKey(rule), kind: "rule", lifecycle: "draft", excludable: true, line: rule.directive.name, origin: rule.origin, exactText: rule.directive.action,
+      nameTaken: taken.directiveNames.includes(rule.directive.name),
     })),
-    ...(routine?.value ? [item({ itemKey: "routine", kind: "routine", lifecycle: "draft", excludable: true, line: routine.value.draft.name, origin: routine.record.origin })] : []),
+    ...(routine?.value
+      ? [item({
+        itemKey: "routine", kind: "routine", lifecycle: "draft", excludable: true, line: routine.value.draft.name, origin: routine.record.origin,
+        nameTaken: taken.routineNames.includes(routine.value.draft.name),
+      })]
+      : []),
     ...(notesItems.length > 0
       ? [item({ itemKey: "notes", kind: "notes", lifecycle: "live", excludable: true, origin: "operator", exactText: notesItems.map((note) => note.text).join("\n\n") })]
       : []),
@@ -133,7 +152,7 @@ export const readJobDescription = (facts: JobDescriptionFacts): JobDescriptionRe
     language,
     purpose,
     instruction: composeInstruction({ purpose, voice: voice?.value ?? null, adjustment: voice?.value.adjustment ?? null }),
-    greeting: voice && language ? { locale: language, body: voice.value.greeting } : null,
+    greeting: greetingOf(voice, language),
     neverList: slotOf(slots, "never_list"),
     routine: slotOf(slots, "routine"),
     notes: slotOf(slots, "notes"),
@@ -144,7 +163,7 @@ export const readJobDescription = (facts: JobDescriptionFacts): JobDescriptionRe
     presentation: { agentPublished: facts.agent.published },
     briefId: facts.brief.id,
     briefVersion: facts.brief.version,
-    items: itemsOf(content),
+    items: itemsOf(content, facts.agent.members),
   };
   return { state: "ready", payload, content: { ...content, payload } };
 };
@@ -159,7 +178,7 @@ type SlotWrite = JobDescriptionWrites["slotWrites"][number];
 const slotWritesOf = (content: JobDescriptionContent, excluded: ReadonlySet<string>): SlotWrite[] => {
   const writes: SlotWrite[] = [];
   if (content.name.assumed) writes.push({ key: "name", value: { text: content.name.text }, origin: "assumed", status: "settled" });
-  const greetingKept = !excluded.has("greeting");
+  const greetingKept = (content.voice?.value.greetingKept ?? true) && !excluded.has("greeting");
   if (content.voice && (content.voice.assumed || !greetingKept)) {
     writes.push({ key: "voice", value: { ...content.voice.value, greetingKept }, origin: content.voice.origin, status: "settled" });
   }
@@ -186,15 +205,17 @@ export const planSigning = (content: JobDescriptionContent, excludedItemKeys: re
     if (!entry.excludable) return { outcome: "refused", reason: "item_not_excludable" };
   }
   const excluded = new Set(excludedItemKeys);
+  // A rule or routine the agent already has by name stays on the card, marked, and is not created.
+  const signs = (itemKey: string): boolean => !excluded.has(itemKey) && items.get(itemKey)?.nameTaken !== true;
   const writes: JobDescriptionWrites = {
     name: content.name.text,
     assistantDefaultLocale: content.language,
     customInstruction: content.instruction,
-    greeting: content.greeting && !excluded.has("greeting") ? content.greeting : null,
+    greeting: content.greeting && !excluded.has("greeting") ? content.greeting.exactContent : null,
     directives: (content.neverList?.value?.items ?? [])
-      .filter((rule) => rule.kept && !excluded.has(ruleKey(rule)))
+      .filter((rule) => rule.kept && signs(ruleKey(rule)))
       .map((rule) => ({ itemKey: rule.itemKey, directive: rule.directive })),
-    routine: content.routine?.value && !excluded.has("routine") ? { itemKey: "routine", draft: content.routine.value.draft } : null,
+    routine: content.routine?.value && signs("routine") ? { itemKey: "routine", draft: content.routine.value.draft } : null,
     setupPurpose: content.purpose,
     slotWrites: slotWritesOf(content, excluded),
   };
@@ -208,13 +229,13 @@ const sorted = (names: readonly string[]): string[] => [...names].sort();
 /**
  * The version token: one digest per member, so a stale apply can name the member that moved. The
  * brief's version moves with every slot or source write; the agent's draft generation and its
- * directive and routine names move with every draft write; `updated_at` moves with a live write.
+ * directive and routine names move with every draft write; `updated_at` and the name move with a live write.
  */
 export const jobDescriptionToken = (members: JobDescriptionMembers): string => [
   TOKEN_VERSION,
   digest(members.brief.id, members.brief.version, members.brief.agentLanguage),
   digest(members.agent.draftGeneration, sorted(members.agent.directiveNames), sorted(members.agent.routineNames)),
-  digest(members.agent.updatedAt.toISOString()),
+  digest(members.agent.updatedAt.toISOString(), members.agent.name),
 ].join(".");
 
 /** Which member moved between the signed token and the current one; null when none did. */

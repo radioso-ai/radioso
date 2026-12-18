@@ -12,7 +12,7 @@ import { BackgroundJobRepository } from "../../src/db/repositories/backgroundJob
 import { OnboardingBriefRepository } from "../../src/db/repositories/onboardingBriefRepository.js";
 import { RoutineDefinitionRepository } from "../../src/db/repositories/routineDefinitionRepository.js";
 import { WorkspaceRepository } from "../../src/db/repositories/workspaceRepository.js";
-import { AuthoredDirectiveService } from "../../src/modules/agents/public.js";
+import { AgentService, AuthoredDirectiveService } from "../../src/modules/agents/public.js";
 import type { StarterPackApplyService } from "../../src/modules/agentStarterPack/public.js";
 import type { SlotKey, SlotOrigin, SlotStatus } from "../../src/modules/onboarding/contracts/slots.js";
 import { RoutineDefinitionService } from "../../src/modules/routines/public.js";
@@ -60,7 +60,26 @@ describeIntegration("signing the job description against Postgres", () => {
   const logger = { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as AppLogger;
 
   /** The production composition, with a fault injected where a test asks for one. */
-  const build = (fault: { failOnRoutine?: boolean; failOnNotesJob?: boolean; whileCoherenceRuns?: () => Promise<void> } = {}) => {
+  const build = (fault: {
+    failOnRoutine?: boolean;
+    failOnNotesJob?: boolean;
+    routineNameTakenUnderLock?: boolean;
+    whileCoherenceRuns?: () => Promise<void>;
+    /** Runs inside the signing's transaction, once it holds the agent's locks and reads the agent. */
+    whileLocked?: () => Promise<void>;
+  } = {}) => {
+    const agentRepositoryOn = (db: Db) => {
+      const repository = new AgentRepository(db);
+      return {
+        findByIdAndWorkspaceId: repository.findByIdAndWorkspaceId.bind(repository),
+        update: repository.update.bind(repository),
+        updateDraftGreeting: repository.updateDraftGreeting.bind(repository),
+        listDirectives: async (...args: Parameters<AgentRepository["listDirectives"]>) => {
+          if (db.isTransaction) await fault.whileLocked?.();
+          return repository.listDirectives(...args);
+        },
+      };
+    };
     const authoringServicesOn = (db: Db) => {
       const agentRepository = new AgentRepository(db);
       const directives = new AuthoredDirectiveService({ repository: agentRepository, coherenceChecker: coherent, registeredCapabilityNames });
@@ -68,7 +87,9 @@ describeIntegration("signing the job description against Postgres", () => {
       return {
         authoredDirectiveService: { list: directives.list.bind(directives), coherenceContextToken: directives.coherenceContextToken.bind(directives), create: directives.create.bind(directives) },
         routineDefinitionService: {
-          findCreateConflict: routines.findCreateConflict.bind(routines),
+          // A name the agent's routines took in a way its listed names do not show, seen only under the lock.
+          findCreateConflict: async (...args: Parameters<RoutineDefinitionService["findCreateConflict"]>) =>
+            fault.routineNameTakenUnderLock && db.isTransaction ? { id: randomUUID(), updatedAt: new Date() } : routines.findCreateConflict(...args),
           createDraft: async (...args: Parameters<RoutineDefinitionService["createDraft"]>) => {
             const saved = await routines.createDraft(...args);
             if (fault.failOnRoutine) throw new Error("injected failure after the routine was written");
@@ -103,17 +124,22 @@ describeIntegration("signing the job description against Postgres", () => {
       },
       wake: vi.fn(async () => undefined),
     };
-    const agentWrites = { completeExternalWrite: vi.fn(async () => undefined) };
-    const service = buildJobDescriptionService({ db: database.kysely, queue, agentRepositoryOn: (db) => new AgentRepository(db), authoringServicesOn, starterPack, agentWrites, logger });
-    return { service, queue, agentWrites };
+    // The agent's own service, so its live-write side effects run for real once the signing commits.
+    const agentService = new AgentService(new AgentRepository(database.kysely), new WorkspaceRepository(database.kysely));
+    const localeChanges = vi.fn(async () => undefined);
+    agentService.onDefaultLocaleChange(localeChanges);
+    const agentWrites = { completeExternalWrite: vi.spyOn(agentService, "completeExternalWrite") };
+    const service = buildJobDescriptionService({ db: database.kysely, queue, agentRepositoryOn, authoringServicesOn, starterPack, agentWrites: agentService, logger });
+    return { service, queue, agentWrites, localeChanges };
   };
 
-  const seed = async () => {
+  const seed = async (options: { defaultAgent?: boolean } = {}) => {
     const account = await new AccountRepository(database.kysely).create({ name: "Stillwater", email: `onboarding-sign-${randomUUID()}@example.com`, passwordHash: "hash" });
     const workspace = await new WorkspaceRepository(database.kysely).create(account.id, "Stillwater workspace");
     const agents = new AgentRepository(database.kysely);
     const agent = await agents.create(workspace.id, { name: "Assistant", customInstruction: "Answer briefly." });
-    await agents.setDefault(workspace.id, agent.id);
+    const other = options.defaultAgent === false ? await agents.create(workspace.id, { name: "Front desk" }) : agent;
+    await agents.setDefault(workspace.id, other.id);
     const briefs = new OnboardingBriefRepository(database.kysely);
     const { brief } = await briefs.findOrCreate({ workspaceId: workspace.id, agentId: agent.id, operatorUserId: randomUUID(), operatorLanguage: "en" });
     await briefs.setAgentLanguage({ briefId: brief.id, tag: "en" });
@@ -140,13 +166,20 @@ describeIntegration("signing the job description against Postgres", () => {
       neverList: (await new OnboardingBriefRepository(db).listSlots(briefId)).find((slot) => slot.key === "never_list"),
       purpose: (await db.selectFrom("workspace_setup_state").select("purpose").where("workspace_id", "=", workspaceId).executeTakeFirstOrThrow()).purpose,
       jobs: (await db.selectFrom("background_jobs").select(["kind", "idempotency_key"]).where("kind", "=", "onboarding.notes_ingest").where("idempotency_key", "=", briefId).execute()).length,
+      packApplies: (await db.selectFrom("agent_starter_pack_applies").select("idempotency_key").where("agent_id", "=", agentId).execute()).map((row) => row.idempotency_key),
     };
   };
 
-  const sign = async (service: ReturnType<typeof build>["service"], seeded: Seeded, excludedItemKeys: string[] = []) => {
+  /** What a signing that did not happen leaves as it was. */
+  const untouched = (state: Awaited<ReturnType<typeof stateOf>>) => {
+    const { brief, neverList: _neverList, ...rest } = state;
+    return { ...rest, signedAt: brief.signed_at };
+  };
+
+  const sign = async (service: ReturnType<typeof build>["service"], seeded: Seeded, excludedItemKeys: string[] = [], proposalId: string = randomUUID()) => {
     const draft = await service.draft(seeded);
     if (draft.state !== "ready") throw new Error(`expected a ready job description, got ${draft.state}`);
-    const result = await service.apply({ ...seeded, versionToken: draft.versionToken, excludedItemKeys, proposalId: randomUUID() });
+    const result = await service.apply({ ...seeded, versionToken: draft.versionToken, excludedItemKeys, proposalId });
     return { draft, result };
   };
 
@@ -160,7 +193,7 @@ describeIntegration("signing the job description against Postgres", () => {
 
   it("signs the brief in one approval: draft instruction, greeting, rules and routine, the live name, the notes job", async () => {
     const seeded = await seed();
-    const { service, queue, agentWrites } = build();
+    const { service, queue, agentWrites, localeChanges } = build();
 
     const { draft, result } = await sign(service, seeded, ["rule:directive-2"]);
 
@@ -181,8 +214,24 @@ describeIntegration("signing the job description against Postgres", () => {
     expect(state.brief.signed_at).not.toBeNull();
     expect(state.neverList).toMatchObject({ origin: "operator_kept", status: "settled", value: { items: [{ itemKey: "directive-1", kept: true }, { itemKey: "directive-2", kept: false }] } });
     expect(agentWrites.completeExternalWrite).toHaveBeenCalledWith(seeded.workspaceId, expect.objectContaining({ name: "Assistant" }), expect.objectContaining({ name: "Mira" }));
+    // The agent's live-write side effects ran after the commit: the default agent's workspace copy and the locale listeners.
+    expect((await new WorkspaceRepository(database.kysely).findById(seeded.workspaceId))?.assistantName).toBe("Mira");
+    await vi.waitFor(() => expect(localeChanges).toHaveBeenCalledWith({ workspaceId: seeded.workspaceId, agentId: seeded.agentId, defaultLocale: "en" }));
+    expect(result).not.toHaveProperty("followUp");
     expect(queue.wake).toHaveBeenCalled();
     expect(await service.draft(seeded)).toEqual({ state: "signed" });
+  });
+
+  it("writes nothing twice when the same proposal is applied again", async () => {
+    const seeded = await seed();
+    const { service } = build();
+    const proposalId = randomUUID();
+    const { draft } = await sign(service, seeded, [], proposalId);
+
+    const again = await service.apply({ ...seeded, versionToken: draft.versionToken, excludedItemKeys: [], proposalId });
+
+    expect(again).toEqual({ outcome: "stale", reason: "brief_changed" });
+    expect(await stateOf(seeded)).toMatchObject({ directives: ["No price promises", "No refunds"], routines: ["change-booking"], jobs: 1, packApplies: [`onboarding-bundle:${proposalId}`] });
   });
 
   it.each([
@@ -198,6 +247,68 @@ describeIntegration("signing the job description against Postgres", () => {
     expect(await stateOf(seeded)).toEqual(before);
     expect(before).toMatchObject({ name: "Assistant", instruction: "Answer briefly.", directives: [], routines: [], purpose: null, jobs: 0 });
     expect(agentWrites.completeExternalWrite).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a slot is edited", "brief_changed", (seeded: Seeded) =>
+      new OnboardingBriefRepository(database.kysely).writeSlot({ briefId: seeded.briefId, key: "notes", value: { items: [{ text: "Check-in from 4 pm.", origin: "operator" }] }, origin: "operator", status: "settled", sourceRef: null })],
+    ["the agent is renamed", "agent_changed", (seeded: Seeded) => new AgentRepository(database.kysely).update(seeded.agentId, seeded.workspaceId, { name: "Front desk" })],
+  ] as const)("writes nothing when %s while the rules' coherence is checked", async (_what, reason, write) => {
+    const seeded = await seed();
+    let before: ReturnType<typeof untouched> | undefined;
+    const { service, agentWrites } = build({
+      whileCoherenceRuns: async () => {
+        await write(seeded);
+        before = untouched(await stateOf(seeded));
+      },
+    });
+
+    const { result } = await sign(service, seeded);
+
+    expect(result).toEqual({ outcome: "stale", reason });
+    expect(untouched(await stateOf(seeded))).toEqual(before);
+    expect(before).toMatchObject({ directives: [], routines: [], purpose: null, jobs: 0, signedAt: null });
+    expect(agentWrites.completeExternalWrite).not.toHaveBeenCalled();
+  });
+
+  it("holds a rename that arrives once the signing has read the agent until it commits, so the rename is never lost", async () => {
+    const seeded = await seed();
+    let rename: Promise<unknown> | undefined;
+    const { service } = build({
+      whileLocked: async () => {
+        rename ??= new AgentRepository(database.kysely).update(seeded.agentId, seeded.workspaceId, { name: "Front desk" }).catch((error: unknown) => error);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      },
+    });
+
+    const { result } = await sign(service, seeded);
+    const renamed = await rename;
+
+    expect(result).toMatchObject({ outcome: "applied" });
+    // The rename waited on the agent's row, then found the agent changed under it: it fails as a conflict rather than being silently overwritten.
+    expect(renamed).toMatchObject({ statusCode: 409 });
+    expect((await stateOf(seeded)).name).toBe("Mira");
+  });
+
+  it("refuses a routine name taken under the lock, with every write rolled back", async () => {
+    const seeded = await seed();
+    const before = untouched(await stateOf(seeded));
+    const { service } = build({ routineNameTakenUnderLock: true });
+
+    const { result } = await sign(service, seeded);
+
+    expect(result).toEqual({ outcome: "refused", reason: "name_taken" });
+    expect(untouched(await stateOf(seeded))).toEqual(before);
+  });
+
+  it("leaves the setup purpose alone when the agent is not the workspace's default", async () => {
+    const seeded = await seed({ defaultAgent: false });
+    const { service } = build();
+
+    const { result } = await sign(service, seeded);
+
+    expect(result).toMatchObject({ outcome: "applied" });
+    expect(await stateOf(seeded)).toMatchObject({ name: "Mira", purpose: null });
   });
 
   it("writes nothing when the agent's draft moves while the rules' coherence is checked", async () => {

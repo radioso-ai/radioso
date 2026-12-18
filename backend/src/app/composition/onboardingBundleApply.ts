@@ -1,11 +1,12 @@
-import { agentRevisionLockKey } from "../../db/repositories/agentDraftMutation.js";
+import { lockAgentForWrite } from "../../db/repositories/agentDraftMutation.js";
 import type { AgentRepositoryPort } from "../../db/repositories/agentRepository.js";
 import { AgentRevisionRepository } from "../../db/repositories/agentRevisionRepository.js";
 import { OnboardingBriefRepository } from "../../db/repositories/onboardingBriefRepository.js";
 import { RoutineDefinitionRepository } from "../../db/repositories/routineDefinitionRepository.js";
 import { WorkspaceSetupStateRepository } from "../../db/repositories/workspaceSetupStateRepository.js";
-import { DEFAULT_AGENT_LOCALE_FALLBACK, type AgentGreetingSnapshot, type AgentRecord, type AgentService } from "../../modules/agents/public.js";
+import type { AgentRecord, AgentService } from "../../modules/agents/public.js";
 import {
+  STARTER_PACK_NAME_CONFLICT_CODE,
   starterPackApplyRequestSchema,
   type PreparedStarterPackApply,
   type StarterPackApplyOutcome,
@@ -15,14 +16,14 @@ import {
   JobDescriptionService,
   type JobDescriptionAgentFacts,
   type JobDescriptionAgentState,
+  type JobDescriptionFollowUp,
   type JobDescriptionSigned,
   type JobDescriptionSigning,
   type JobDescriptionStaleReason,
   type JobDescriptionWrites,
 } from "../../modules/onboarding/public.js";
 import type { BackgroundJobQueue } from "../../shared/background-jobs/index.js";
-import { validateExactContentItem } from "../../shared/domain/exactContent.js";
-import { transactionAdvisoryLock } from "../../shared/infra/kysely/sqlHelpers.js";
+import { AppError } from "../../shared/domain/errors.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import type { AppLogger } from "../../shared/observability/logger.js";
 import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
@@ -59,6 +60,7 @@ const readAgent = async (db: Db, agents: AgentWriters, { workspaceId, agentId }:
       published: revision !== null && revision.status !== "unpublished",
       members: {
         draftGeneration: revision?.draft.generation ?? null,
+        name: record.name,
         updatedAt: record.updatedAt,
         directiveNames: directives.map((directive) => directive.name),
         routineNames: routines.map((routine) => routine.name),
@@ -72,25 +74,19 @@ const packItems = (writes: JobDescriptionWrites) => [
   ...(writes.routine ? [{ itemKey: writes.routine.itemKey, kind: "routine", routine: writes.routine.draft }] : []),
 ];
 
-/**
- * The exact greeting as the draft stores it. A greeting the exact-content rules refuse is kept
- * switched off rather than failing the signing; the operator sees it in the greeting editor.
- */
-const draftGreeting = (greeting: NonNullable<JobDescriptionWrites["greeting"]>, defaultLocale: string | null): { snapshot: AgentGreetingSnapshot; refused: string[] } => {
-  const exactContent = { chips: [], variants: [{ locale: greeting.locale, body: greeting.body, chipLabels: {} }] };
-  const validation = validateExactContentItem(exactContent, { agentDefaultLocale: defaultLocale ?? DEFAULT_AGENT_LOCALE_FALLBACK, availableReferenceKeys: new Set() });
-  return { snapshot: { exactWordsEnabled: validation.ok, exactContent }, refused: validation.ok ? [] : validation.issues.map((issue) => issue.code) };
-};
-
 type Committed =
   | { readonly outcome: "stale"; readonly reason: JobDescriptionStaleReason }
-  | { readonly outcome: "signed"; readonly previous: AgentRecord; readonly updated: AgentRecord; readonly pack: StarterPackApplyOutcome | null; readonly greetingRefused: string[] };
+  | { readonly outcome: "signed"; readonly previous: AgentRecord; readonly updated: AgentRecord; readonly pack: StarterPackApplyOutcome | null };
 
-/** Every write of the signing, on one transaction that holds the agent's draft lock before its first read. */
+/**
+ * Every write of the signing, on one transaction that locks the agent's draft and its row before
+ * its first read, so neither a draft writer nor a rename can land between the token check and the
+ * writes.
+ */
 const signInTransaction = (deps: JobDescriptionCompositionInput, input: JobDescriptionSigning, prepared: PreparedStarterPackApply | null): Promise<Committed> =>
   deps.db.transaction().execute(async (trx): Promise<Committed> => {
     const { workspaceId, agentId, briefId, writes } = input;
-    await transactionAdvisoryLock(agentRevisionLockKey(workspaceId, agentId)).execute(trx);
+    if (!(await lockAgentForWrite(trx, workspaceId, agentId))) return { outcome: "stale", reason: "agent_changed" };
     const briefs = new OnboardingBriefRepository(trx);
     const agents = deps.agentRepositoryOn(trx);
     const brief = await briefs.find({ workspaceId, briefId });
@@ -107,54 +103,67 @@ const signInTransaction = (deps: JobDescriptionCompositionInput, input: JobDescr
       ...(writes.assistantDefaultLocale ? { assistantDefaultLocale: writes.assistantDefaultLocale } : {}),
       customInstruction: writes.customInstruction,
     });
-    const greeting = writes.greeting ? draftGreeting(writes.greeting, updated.assistantDefaultLocale) : null;
-    if (greeting) await agents.updateDraftGreeting(agentId, workspaceId, greeting.snapshot);
+    // Validated for the agent's locale when the job description was drafted.
+    if (writes.greeting) await agents.updateDraftGreeting(agentId, workspaceId, { exactWordsEnabled: true, exactContent: writes.greeting });
     // The setup state's purpose belongs to the workspace's default agent.
     if ((await briefs.resolveAgentId({ workspaceId, agentId: null })) === agentId) {
       await new WorkspaceSetupStateRepository(trx).update(workspaceId, { purpose: writes.setupPurpose });
     }
     if (input.notesJob) await deps.queue.enqueueInTransaction(trx, input.notesJob);
-    return { outcome: "signed", previous: agent.record, updated, pack, greetingRefused: greeting?.refused ?? [] };
+    return { outcome: "signed", previous: agent.record, updated, pack };
   });
+
+const isNameConflict = (error: unknown): boolean => error instanceof AppError && error.code === STARTER_PACK_NAME_CONFLICT_CODE;
 
 /**
  * Signing's unit of work. The coherence calls on the rules run first, outside any lock; every write
- * then runs on one transaction, and the follow-ups that belong after a commit run once it has.
+ * then runs on one transaction, and the follow-ups that belong after a commit run once it has. A
+ * rule or routine name the agent took after the job description was drafted refuses the signing,
+ * before the transaction or inside it, with nothing written.
  */
 const signJobDescription = async (deps: JobDescriptionCompositionInput, input: JobDescriptionSigning): Promise<JobDescriptionSigned> => {
   const { workspaceId, agentId, briefId } = input;
   const items = packItems(input.writes);
-  const pack = items.length === 0
-    ? null
-    : await deps.starterPack.prepare(workspaceId, agentId, { accountId: input.accountId }, starterPackApplyRequestSchema.parse({ idempotencyKey: `onboarding-bundle:${input.proposalId}`, items }));
-  // A pack under this proposal committed with its signing, so the brief has moved on.
-  if (pack?.kind === "replayed") return { outcome: "stale", reason: "brief_changed" };
-  const prepared = pack?.apply ?? null;
-
-  const committed = await signInTransaction(deps, input, prepared);
+  let committed: Committed;
+  let prepared: PreparedStarterPackApply | null = null;
+  try {
+    const pack = items.length === 0
+      ? null
+      : await deps.starterPack.prepare(workspaceId, agentId, { accountId: input.accountId }, starterPackApplyRequestSchema.parse({ idempotencyKey: `onboarding-bundle:${input.proposalId}`, items }));
+    // A pack under this proposal committed with its signing, so the brief has moved on.
+    if (pack?.kind === "replayed") return { outcome: "stale", reason: "brief_changed" };
+    prepared = pack?.apply ?? null;
+    committed = await signInTransaction(deps, input, prepared);
+  } catch (error) {
+    if (isNameConflict(error)) return { outcome: "refused", reason: "name_taken" };
+    throw error;
+  }
   if (committed.outcome === "stale") return committed;
 
-  const followUp = async (step: string, work: () => Promise<void>) => {
+  let followUp: JobDescriptionFollowUp | undefined;
+  const runFollowUp = async (step: string, work: () => Promise<void>) => {
     try {
       await work();
     } catch (error) {
-      // The signing committed; a follow-up that fails cannot undo it.
+      // The signing committed; a follow-up that fails cannot undo it, so the result says so.
+      followUp = "side_effects_incomplete";
       deps.logger.warn({ workspaceId, agentId, briefId, step, errorClass: error instanceof Error ? error.name : typeof error }, "A signed job description's follow-up failed");
     }
   };
   const applied = committed.pack;
-  if (prepared && applied) await followUp("starter_pack", () => deps.starterPack.completeApplied(prepared, applied));
-  await followUp("agent", () => deps.agentWrites.completeExternalWrite(workspaceId, committed.previous, committed.updated));
-  await deps.queue.wake();
-  if (committed.greetingRefused.length > 0) {
-    deps.logger.warn({ workspaceId, agentId, briefId, issueCodes: committed.greetingRefused }, "A signed greeting was kept switched off");
+  if (prepared && applied) {
+    const done = prepared;
+    await runFollowUp("starter_pack", () => deps.starterPack.completeApplied(done, applied));
   }
+  await runFollowUp("agent", () => deps.agentWrites.completeExternalWrite(workspaceId, committed.previous, committed.updated));
+  await deps.queue.wake();
 
   const created = applied?.result.items ?? [];
   return {
     outcome: "signed",
     directiveIds: created.flatMap((item) => (item.kind === "directive" ? [item.id] : [])),
     routineId: created.find((item) => item.kind === "routine")?.id ?? null,
+    ...(followUp ? { followUp } : {}),
   };
 };
 

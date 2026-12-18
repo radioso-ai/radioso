@@ -1,4 +1,5 @@
 import type { BackgroundJobRequest } from "../../../shared/background-jobs/index.js";
+import type { ExactContentItem } from "../../../shared/domain/exactContent.js";
 import type { SlotKey, SlotOrigin, SlotSourceRef, SlotStatus, SlotValue } from "./slots.js";
 
 /**
@@ -25,6 +26,8 @@ export interface JobDescriptionItem {
   readonly sourceRef: SlotSourceRef | null;
   /** The exact text signing writes, for the card's "show exact text". */
   readonly exactText: string | null;
+  /** A rule or routine whose name the agent already has: signing leaves it out. */
+  readonly nameTaken: boolean;
 }
 
 /** The proposal's payload: a snapshot of the brief at `briefVersion`. */
@@ -53,8 +56,11 @@ export type JobDescriptionDraft =
 export const jobDescriptionStaleReasons = ["brief_changed", "agent_draft_changed", "agent_changed"] as const;
 export type JobDescriptionStaleReason = (typeof jobDescriptionStaleReasons)[number];
 
-/** Why an apply did not sign: an item key the job description does not hold, or one that cannot be unticked. */
-export const jobDescriptionRefusals = ["unknown_item", "item_not_excludable", "agent_gone"] as const;
+/**
+ * Why an apply did not sign: an item key the job description does not hold, one that cannot be
+ * unticked, an agent that is gone, or a rule or routine name the agent took under the lock.
+ */
+export const jobDescriptionRefusals = ["unknown_item", "item_not_excludable", "agent_gone", "name_taken"] as const;
 export type JobDescriptionRefusal = (typeof jobDescriptionRefusals)[number];
 
 /** What the version token is made of, read together. */
@@ -63,6 +69,7 @@ export interface JobDescriptionMembers {
   readonly agent: {
     /** Null while the agent has no draft. */
     readonly draftGeneration: number | null;
+    readonly name: string;
     readonly updatedAt: Date;
     readonly directiveNames: readonly string[];
     readonly routineNames: readonly string[];
@@ -91,8 +98,8 @@ export interface JobDescriptionWrites {
   readonly assistantDefaultLocale: string | null;
   /** Draft: purpose, voice and the operator's adjustment, within the instruction's budget. */
   readonly customInstruction: string;
-  /** Draft: the exact greeting in the visitors' language. */
-  readonly greeting: { readonly locale: string; readonly body: string } | null;
+  /** Draft: the exact greeting in the visitors' language, valid for the agent's locale. */
+  readonly greeting: ExactContentItem | null;
   /** Drafts, through the starter pack. */
   readonly directives: ReadonlyArray<{ readonly itemKey: string; readonly directive: NeverListDirective }>;
   readonly routine: { readonly itemKey: string; readonly draft: SlotValue<"routine">["draft"] } | null;
@@ -118,9 +125,13 @@ export interface JobDescriptionSigning {
   readonly staleReason: (members: JobDescriptionMembers) => JobDescriptionStaleReason | null;
 }
 
+/** A follow-up that runs after the signing commits failed; the signing stands. */
+export type JobDescriptionFollowUp = "side_effects_incomplete";
+
 export type JobDescriptionSigned =
-  | { readonly outcome: "signed"; readonly directiveIds: readonly string[]; readonly routineId: string | null }
-  | { readonly outcome: "stale"; readonly reason: JobDescriptionStaleReason };
+  | { readonly outcome: "signed"; readonly directiveIds: readonly string[]; readonly routineId: string | null; readonly followUp?: JobDescriptionFollowUp }
+  | { readonly outcome: "stale"; readonly reason: JobDescriptionStaleReason }
+  | { readonly outcome: "refused"; readonly reason: Extract<JobDescriptionRefusal, "name_taken"> };
 
 /**
  * Signs the brief in one transaction that first takes the agent's draft lock: the rules and the
@@ -147,7 +158,7 @@ export interface BriefSigning {
 }
 
 export type JobDescriptionApplyResult =
-  | { readonly outcome: "applied"; readonly appliedRef: JobDescriptionAppliedRef }
+  | { readonly outcome: "applied"; readonly appliedRef: JobDescriptionAppliedRef; readonly followUp?: JobDescriptionFollowUp }
   | { readonly outcome: "stale"; readonly reason: JobDescriptionStaleReason }
   | { readonly outcome: "refused"; readonly reason: JobDescriptionRefusal };
 

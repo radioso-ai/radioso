@@ -19658,9 +19658,11 @@ components:
           format: uuid
           description: Null when the notice names no agent, or its agent was deleted.
         conversationId:
-          type: string
+          type:
+            - string
+            - "null"
           format: uuid
-          description: The conversation that raised the notice.
+          description: The conversation that raised the notice. Null for a notice that has none.
         kind:
           type: string
           enum:
@@ -19669,9 +19671,22 @@ components:
             - handoff
             - completion
           description: "What raised the notice: a contact request, an approval, or a routine ending's hand-off or completion."
-        recipientEmail:
+        channel:
           type: string
-          description: The normalized address the notice was meant for.
+          enum:
+            - email
+            - webhook
+          description: "`email`: one address of the notice. `webhook`: the notice's webhook, which reads `sent` when it answered and `failed` when the post errored."
+        recipientEmail:
+          type:
+            - string
+            - "null"
+          description: The normalized address the notice was meant for. Null on a webhook row.
+        webhookHost:
+          type:
+            - string
+            - "null"
+          description: "The webhook URL's host, lowercased: never its path, query or credentials, which are the webhook's secret. Null on an email row."
         outcome:
           type: string
           enum:
@@ -19682,7 +19697,7 @@ components:
             - skipped_cap
             - not_dispatched
             - failed
-          description: "`sent`: the mail provider accepted it. `skipped_unconfirmed`: the address has not confirmed. `skipped_revoked`: its owner stopped notifications. `skipped_suppressed`: an earlier mail bounced or was reported as spam. `skipped_cap`: a daily or per-conversation limit stopped it. `not_dispatched`: the deployment records mail without sending it. `failed`: the mail was attempted and did not go out, or the address's state could not be read."
+          description: "`sent`: the mail provider accepted it. `skipped_unconfirmed`: the address has not confirmed. `skipped_revoked`: its owner stopped notifications. `skipped_suppressed`: an earlier mail bounced or was reported as spam. `skipped_cap`: a daily or per-conversation limit stopped it. `not_dispatched`: the deployment records mail without sending it. `failed`: the mail was attempted and did not go out, or the address's state could not be read. A webhook row reads `sent` or `failed` only."
         createdAt:
           type: string
           format: date-time
@@ -19696,7 +19711,9 @@ components:
         - agentId
         - conversationId
         - kind
+        - channel
         - recipientEmail
+        - webhookHost
         - outcome
         - createdAt
         - updatedAt

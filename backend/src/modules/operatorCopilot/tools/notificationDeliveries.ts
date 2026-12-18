@@ -32,9 +32,11 @@ const outputSchema = z.object({
   items: z.array(z.object({
     id: z.string().uuid(),
     agentId: z.string().uuid().nullable(),
-    conversationId: z.string().uuid(),
+    conversationId: z.string().uuid().nullable(),
     kind: z.enum(["contact_request", "approval", "handoff", "completion"]),
-    recipientEmail: z.string(),
+    channel: z.enum(["email", "webhook"]),
+    recipientEmail: z.string().nullable(),
+    webhookHost: z.string().nullable(),
     outcome: outcomeSchema,
     createdAt: z.string(),
     updatedAt: z.string(),
@@ -59,7 +61,7 @@ export interface NotificationDeliveriesCopilotToolDependencies {
   readonly notificationDeliveries: CopilotNotificationDeliveriesPort;
 }
 
-const DESCRIPTION = "Read what happened to each address of each notice (contact requests, approvals, routine-ending hand-offs and completions), newest first. When none of a notice's addresses could receive it and it went to the workspace's owners and admins instead, each of them appears as a sent item with the same conversation, kind and time as the skipped address; nothing else marks those items. Each item gives the time, the kind, the conversation, the recipient email and an outcome: sent, skipped_unconfirmed (the address has not confirmed), skipped_revoked (its owner stopped notifications), skipped_suppressed (an earlier mail bounced or was reported as spam), skipped_cap (a daily or per-conversation limit), not_dispatched (this deployment records mail without sending it), or failed. Narrow it to one agent with agentId or agentName (the current agent when one is selected, else the whole workspace), or to one outcome. Pass nextCursor back as cursor for the next page. Webhook deliveries are not listed. To fix a skipped_unconfirmed address, the operator resends the confirmation from the agent's recent notifications.";
+const DESCRIPTION = "Read what happened to each address and to the webhook of each notice (contact requests, approvals, routine-ending hand-offs and completions), newest first. When none of a notice's addresses could receive it and it went to the workspace's owners and admins instead, each of them appears as a sent item with the same conversation, kind and time as the skipped address; nothing else marks those items. Each item gives the time, the kind, the conversation, the channel and an outcome. An email item names the recipient email and its outcome is one of: sent, skipped_unconfirmed (the address has not confirmed), skipped_revoked (its owner stopped notifications), skipped_suppressed (an earlier mail bounced or was reported as spam), skipped_cap (a daily or per-conversation limit), not_dispatched (this deployment records mail without sending it), or failed. A webhook item (channel webhook) names the webhook's host, never its URL, and its outcome is sent (the webhook answered) or failed. Narrow it to one agent with agentId or agentName (the current agent when one is selected, else the whole workspace), or to one outcome. Pass nextCursor back as cursor for the next page. To fix a skipped_unconfirmed address, the operator resends the confirmation from the agent's recent notifications.";
 
 /**
  * The agent a call narrows to: its id, the agent a name matches, or the selected agent, in that

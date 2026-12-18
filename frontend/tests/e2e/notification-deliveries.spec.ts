@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import type { NotificationDelivery } from "@/lib/notification-deliveries";
+import type { EmailNotificationDelivery, WebhookNotificationDelivery } from "@/lib/notification-deliveries";
 
 import {
   defaultAgentId,
@@ -12,15 +12,25 @@ import {
 
 const conversationId = "99999999-9999-4999-8999-999999999991";
 
-const delivery = (index: number, overrides: Partial<NotificationDelivery> = {}): NotificationDelivery => ({
+const delivery = (index: number, overrides: Partial<EmailNotificationDelivery> = {}): EmailNotificationDelivery => ({
   id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, "0")}`,
   agentId: defaultAgentId,
   conversationId,
   kind: "handoff",
+  channel: "email",
   recipientEmail: `desk-${index}@example.com`,
+  webhookHost: null,
   outcome: "sent",
   createdAt: new Date(Date.UTC(2026, 10, 7, 12, 0, 60 - index)).toISOString(),
   updatedAt: new Date(Date.UTC(2026, 10, 7, 12, 0, 60 - index)).toISOString(),
+  ...overrides,
+});
+
+const webhookDelivery = (index: number, overrides: Partial<WebhookNotificationDelivery> = {}): WebhookNotificationDelivery => ({
+  ...delivery(index),
+  channel: "webhook",
+  recipientEmail: null,
+  webhookHost: "hooks.example",
   ...overrides,
 });
 
@@ -54,6 +64,7 @@ test("an operator sees who each notice was sent to, why one was not, and asks an
       delivery(2, { recipientEmail: "stopped@example.com", outcome: "skipped_revoked", kind: "approval" }),
       delivery(3, { recipientEmail: "ready@example.com", outcome: "sent", kind: "completion" }),
       delivery(4, { recipientEmail: "elsewhere@example.com", agentId: "11111111-1111-4111-8111-111111111111" }),
+      webhookDelivery(5, { outcome: "failed", kind: "handoff" }),
     ],
     notificationDeliveryRequests: requests,
     confirmationResends: resends,
@@ -69,6 +80,9 @@ test("an operator sees who each notice was sent to, why one was not, and asks an
   await expect(recent.getByText("Contact request", { exact: false })).toBeVisible();
   await expect(recent.getByText("Approval", { exact: false })).toBeVisible();
   await expect(recent.getByText("Completion", { exact: false })).toBeVisible();
+  // A notice's webhook shows beside its addresses, by host, and cannot be asked again.
+  await expect(recent.getByText("Webhook hooks.example")).toBeVisible();
+  await expect(recent.getByText("Failed", { exact: true })).toBeVisible();
   // Another agent's notices are not this agent's.
   await expect(recent.getByText("elsewhere@example.com")).toHaveCount(0);
   expect(requests[0]).toContain(`agentId=${defaultAgentId}`);

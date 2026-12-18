@@ -3,6 +3,7 @@ import {
   deliverNotification,
   formatRoutineEndingNotification,
   planNotificationEmail,
+  webhookHost,
   type OperatorNotification,
   type OperatorNotificationContext,
   type NotificationAdministratorFallbackPort,
@@ -187,12 +188,15 @@ export class EmailWebhookOperatorNotificationSink implements OperatorNotificatio
         kind: "operator_notice",
         ...(delivery.replyTo ? { replyTo: delivery.replyTo } : {}),
       }),
-      postWebhook: webhook ? () => this.postWebhook({
-        webhook,
-        payload: delivery.webhookPayload,
-        idempotencyKey: `${baseIdempotencyKey}:webhook`,
-        missingClientMessage: TRANSPORT_TEXT_BY_KIND[notification.kind].missingWebhookClientMessage,
-      }) : null,
+      webhook: webhook ? {
+        host: webhookHost(webhook.url),
+        post: () => this.postWebhook({
+          webhook,
+          payload: delivery.webhookPayload,
+          idempotencyKey: `${baseIdempotencyKey}:webhook`,
+          missingClientMessage: TRANSPORT_TEXT_BY_KIND[notification.kind].missingWebhookClientMessage,
+        }),
+      } : null,
     });
   }
 

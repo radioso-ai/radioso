@@ -3506,14 +3506,20 @@ CREATE TABLE public.notification_deliveries (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     workspace_id uuid NOT NULL,
     agent_id uuid,
-    conversation_id uuid NOT NULL,
+    conversation_id uuid,
     request_id uuid NOT NULL,
     kind text NOT NULL,
-    recipient_email text NOT NULL,
+    recipient_email text,
     outcome text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT notification_deliveries_kind_check CHECK ((kind = ANY (ARRAY['contact_request'::text, 'approval'::text, 'handoff'::text, 'completion'::text]))),
+    channel text DEFAULT 'email'::text NOT NULL,
+    webhook_host text,
+    received_at timestamp with time zone,
+    CONSTRAINT notification_deliveries_channel_address_check CHECK ((((channel = 'email'::text) = (recipient_email IS NOT NULL)) AND ((channel = 'webhook'::text) = (webhook_host IS NOT NULL)) AND ((webhook_host IS NULL) OR ((webhook_host = lower(webhook_host)) AND (length(webhook_host) <= 253))))),
+    CONSTRAINT notification_deliveries_channel_check CHECK ((channel = ANY (ARRAY['email'::text, 'webhook'::text]))),
+    CONSTRAINT notification_deliveries_conversation_check CHECK (((kind = 'test'::text) OR (conversation_id IS NOT NULL))),
+    CONSTRAINT notification_deliveries_kind_check CHECK ((kind = ANY (ARRAY['contact_request'::text, 'approval'::text, 'handoff'::text, 'completion'::text, 'test'::text]))),
     CONSTRAINT notification_deliveries_outcome_check CHECK ((outcome = ANY (ARRAY['sent'::text, 'skipped_unconfirmed'::text, 'skipped_revoked'::text, 'skipped_suppressed'::text, 'skipped_cap'::text, 'not_dispatched'::text, 'failed'::text]))),
     CONSTRAINT notification_deliveries_recipient_email_check CHECK (((recipient_email = lower(btrim(recipient_email))) AND (recipient_email <> ''::text)))
 );
@@ -10158,6 +10164,13 @@ CREATE INDEX notification_deliveries_agent_idx ON public.notification_deliveries
 --
 
 CREATE INDEX notification_deliveries_conversation_idx ON public.notification_deliveries USING btree (conversation_id);
+
+
+--
+-- Name: notification_deliveries_request_webhook_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX notification_deliveries_request_webhook_key ON public.notification_deliveries USING btree (request_id) WHERE (channel = 'webhook'::text);
 
 
 --

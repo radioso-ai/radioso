@@ -45,9 +45,12 @@ export type { NotificationAdministratorReader } from "./notificationAdministrato
 export {
   deliverNotification,
   type NotificationDeliveryRecorderPort,
+  type NotificationDeliverySubject,
   type NotificationKind,
   type RecipientDelivery,
   type RecipientDeliveryOutcome,
+  type WebhookDelivery,
+  webhookHost,
 } from "./notificationDelivery.js";
 export {
   NotificationDeliveryLog,

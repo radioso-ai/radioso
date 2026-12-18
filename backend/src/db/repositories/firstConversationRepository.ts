@@ -56,6 +56,7 @@ export class FirstConversationRepository implements FirstConversationSource {
         .limit(1).executeTakeFirst(),
       this.db.selectFrom("notification_deliveries").select(["outcome", "recipient_email"])
         .where("workspace_id", "=", workspaceId).where("conversation_id", "=", conversationId).where("kind", "in", HAND_OFF_DELIVERY_KINDS)
+        .where("channel", "=", "email")
         .orderBy("created_at", "desc").orderBy("id", "desc").limit(1).executeTakeFirst(),
     ]);
     return {

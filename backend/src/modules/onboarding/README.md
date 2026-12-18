@@ -247,7 +247,10 @@ answer: `claimCardAnswer` stores the answer's digest under the card in
 `onboarding_briefs.observed.cardAnswers` in one update, a different answer reads
 `already_answered`, and a repeat of the same one is applied again, because the first
 try may have stopped between claiming and recording. An answer that fails to apply
-gives the card back.
+gives the card back. The turn that carries a card's answer records nothing more: its
+message is only the card's label, so `add_brief_source` and `record_brief_answer`
+(descriptors marked `recordsOperatorWords`) stay offered but refuse on it with
+`card_answer_recorded`.
 
 ## What the outcomes mean
 

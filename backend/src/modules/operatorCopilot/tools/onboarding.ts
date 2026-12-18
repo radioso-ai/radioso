@@ -131,7 +131,7 @@ const sameRef = (left: Readonly<Record<string, unknown>>, right: Readonly<Record
 export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependencies): ReadonlyArray<CopilotToolDescriptor> => [
   {
     name: "add_brief_source", shape: "act", verificationCost: () => 0, uiLabel: "Adding material to the brief", contributingModule: "onboarding",
-    dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage", "workspace.documents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"],
+    dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage", "workspace.documents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"], recordsOperatorWords: true,
     description: ADD_SOURCE_DESCRIPTION, inputSchema: addSourceInput, outputSchema: addSourceOutput,
     createTool: (context) => ({
       name: "add_brief_source", description: ADD_SOURCE_DESCRIPTION, inputSchema: addSourceInput, outputSchema: addSourceOutput,
@@ -143,7 +143,7 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
   },
   {
     name: "record_brief_answer", shape: "act", verificationCost: () => 0, uiLabel: "Recording an answer on the brief", contributingModule: "onboarding",
-    dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"],
+    dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"], recordsOperatorWords: true,
     description: RECORD_ANSWER_DESCRIPTION, inputSchema: recordAnswerInput, outputSchema: recordAnswerOutput,
     createTool: (context) => ({
       name: "record_brief_answer", description: RECORD_ANSWER_DESCRIPTION, inputSchema: recordAnswerInput, outputSchema: recordAnswerOutput,

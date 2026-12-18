@@ -680,6 +680,13 @@ export interface CopilotToolDescriptor<TInput = unknown, TOutput = unknown> {
    * `surfaces`: a tool reaches an operator being onboarded only once someone has decided it should.
    */
   readonly modes?: readonly CopilotMode[];
+  /**
+   * The tool records what the operator's message says: an answer, a site, pasted text. On a turn
+   * that answers a card it refuses with `card_answer_recorded`, so its output must admit a
+   * refusal: the card's answer is recorded before the model runs, and the message is only the
+   * card's label. It stays offered, so the model calls it rather than writing the call as text.
+   */
+  readonly recordsOperatorWords?: boolean;
   /** Default dashboard handoff for this tool's collection or owning subject. */
   readonly dashboardSubject: CopilotEntityReference;
   createTool(context: CopilotToolInvocationContext): AgentTool<TInput, TOutput>;

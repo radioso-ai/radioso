@@ -29,7 +29,7 @@ import { proposalCardFromTrace } from "./proposalCard.js";
 import type { ResolvedCopilotProposalContributions } from "./proposalContribution.js";
 import type { CopilotConversation, CopilotRepositoryPort } from "./service.js";
 import { mapCopilotTraceEvent, outcomeFromTerminatedReason } from "./sse.js";
-import { copilotToolFailureCode, copilotToolRefusalOf, thrownErrorCode } from "./toolRefusal.js";
+import { copilotToolFailureCode, copilotToolRefusal, copilotToolRefusalOf, thrownErrorCode } from "./toolRefusal.js";
 import type { CopilotStoredCard, CopilotThreadStore } from "./threadStore.js";
 import { COPILOT_TURN_BUDGET } from "./turnBudget.js";
 import { buildCopilotSystemPrompt, buildCopilotTurnInput } from "./turnPrompt.js";
@@ -142,7 +142,7 @@ export class CopilotTurnRunner {
       // Resolved after the operator message exists, not before: a tool that reads or records
       // through usage (document_search's retrieval pipeline) needs this turn's own message id on
       // its invocation context the same way the turn's own model calls already carry it.
-      const tools = this.resolveTools({ ...input, copilotConversationId: conversation.id, copilotMessageId: operatorMessage.id }, mode, probeBudget, failures.thrown);
+      const tools = this.resolveTools({ ...input, copilotConversationId: conversation.id, copilotMessageId: operatorMessage.id }, { mode, answersCard: answeredCard !== null }, probeBudget, failures.thrown);
       await this.audit(input, {
         accountId: input.accountId,
         workspaceId: input.workspaceId,
@@ -336,18 +336,21 @@ export class CopilotTurnRunner {
     return this.deps.repository.acquireTurn({ id: conversation.id, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
   }
 
-  private resolveTools(input: CopilotTurnInput & { copilotConversationId: string; copilotMessageId: string }, mode: CopilotTurnMode, probeBudget: CopilotProbeBudget, thrown: TurnFailures["thrown"]): ReadonlyArray<AgentTool> {
+  private resolveTools(input: CopilotTurnInput & { copilotConversationId: string; copilotMessageId: string }, turn: { mode: CopilotTurnMode; answersCard: boolean }, probeBudget: CopilotProbeBudget, thrown: TurnFailures["thrown"]): ReadonlyArray<AgentTool> {
     return this.deps.tools
       .filter((descriptor) => hasAllCopilotToolPermissions(descriptor.requiredPermissions, input.permissions))
       .filter((descriptor) => !descriptor.surfaces || descriptor.surfaces.includes(input.surface))
-      .filter((descriptor) => isCopilotToolInMode(descriptor, mode.mode))
-      .map((descriptor) => recordingThrownCodes(meteredCopilotTool(
-        descriptor.createTool({ workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, surface: input.surface, copilotConversationId: input.copilotConversationId, copilotMessageId: input.copilotMessageId, permissions: input.permissions, currentAuthorization: this.deps.currentAuthorization, pageContext: input.pageContext }),
-        // Bound to its descriptor, not handed over bare: the contract declares a method, so a
-        // contributed descriptor may legitimately be class-backed and read `this` to answer.
-        (toolInput) => descriptor.verificationCost(toolInput),
-        probeBudget,
-      ), thrown));
+      .filter((descriptor) => isCopilotToolInMode(descriptor, turn.mode.mode))
+      .map((descriptor) => {
+        const tool = descriptor.createTool({ workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, surface: input.surface, copilotConversationId: input.copilotConversationId, copilotMessageId: input.copilotMessageId, permissions: input.permissions, currentAuthorization: this.deps.currentAuthorization, pageContext: input.pageContext });
+        return recordingThrownCodes(meteredCopilotTool(
+          turn.answersCard && descriptor.recordsOperatorWords ? recordingNothingFromCardLabel(tool) : tool,
+          // Bound to its descriptor, not handed over bare: the contract declares a method, so a
+          // contributed descriptor may legitimately be class-backed and read `this` to answer.
+          (toolInput) => descriptor.verificationCost(toolInput),
+          probeBudget,
+        ), thrown);
+      });
   }
 
   private async buildPriorTranscript(conversationId: string): Promise<string | null> {
@@ -403,6 +406,16 @@ const recordingThrownCodes = (tool: AgentTool, thrown: TurnFailures["thrown"]): 
       throw error;
     }
   },
+});
+
+/**
+ * A tool that records the operator's words, on a turn whose message is the label of a card they
+ * answered: the card's answer is recorded already, and the label holds nothing more to record. The
+ * refusal is a result the model reads, not a failed call, so the turn goes on to its reply.
+ */
+const recordingNothingFromCardLabel = (tool: AgentTool): AgentTool => ({
+  ...tool,
+  invoke: async () => copilotToolRefusal("card_answer_recorded", "This message is the label of a card the operator answered, and that answer is already recorded. Record nothing from it: write your reply."),
 });
 
 const trackActivity = (trace: AgentTraceEvent, labels: ReadonlyMap<string, string>, entitiesByToolCall: ReadonlyMap<string, CopilotEntityReference>, activity: TurnActivity): void => {

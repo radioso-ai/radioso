@@ -13,10 +13,12 @@ import { copilotCardFromTrace, withCopilotCards, type CopilotCardView } from "..
 import { copilotProactiveMessageJob, createCopilotProactiveMessageHandler } from "../../../src/modules/operatorCopilot/proactiveMessages.js";
 import { createOnboardingCopilotTools } from "../../../src/modules/operatorCopilot/tools/onboarding.js";
 import { noContributedCopilotProposals } from "../../../src/modules/operatorCopilot/proposalContribution.js";
-import { AgenticCapabilityRunner, DefaultAgentRuntime, type ModelToolCallingGateway, type ModelToolCallResponse } from "../../../src/shared/agent-runtime/index.js";
+import { AgenticCapabilityRunner, DefaultAgentRuntime, TextRoutedToolCallingGateway, type ModelToolCallingGateway, type ModelToolCallResponse } from "../../../src/shared/agent-runtime/index.js";
 import { AppError } from "../../../src/shared/domain/errors.js";
+import type { TextGenerationClient } from "../../../src/shared/infra/llm/providerTypes.js";
 import { scriptedToolCallingGateway } from "../../support/copilotEvalRunner.js";
 import { InMemoryCopilotRepository } from "../../support/inMemoryCopilotRepository.js";
+import { streamResult, textResult } from "../../support/llmStubs.js";
 import { FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "../../support/inMemoryOnboarding.js";
 
 const WORKSPACE = "6f1c2a8e-0b7d-4c55-9a3e-1d2f3a4b5c6d";
@@ -376,8 +378,8 @@ describe("the onboarding thread as composition wires it", () => {
     expect((await world.briefs.listSources(brief.id)).map((source) => source.kind)).toEqual(["website", "file"]);
   });
 
-  it("answers the first-answer card, completes the turn whose record of the next question the brief refuses, and streams its reply once", async () => {
-    const world = composed();
+  /** A brief whose first answer is ready, and the card its thread shows it on. */
+  const firstAnswerCard = async (world: ReturnType<typeof composed>) => {
     const brief = await world.start();
     await world.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "tell_myself" } });
     await world.briefs.writeSlot({ briefId: brief.id, key: "first_question", value: { text: QUESTION, language: null }, origin: "operator", status: "settled", sourceRef: null });
@@ -386,6 +388,12 @@ describe("the onboarding thread as composition wires it", () => {
     await world.deliver();
     const thread = brief.copilotConversationId!;
     const card = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread })).find((row) => row.cardType === "first_answer")!;
+    return { brief, thread, card };
+  };
+
+  it("answers the first-answer card, completes the turn whose record of the next question the brief refuses, and streams its reply once", async () => {
+    const world = composed();
+    const { brief, thread, card } = await firstAnswerCard(world);
     const reply = "Noted that the first answer is right. What should happen when a guest needs a person?";
     // What Ray sent live: its reply alongside a record of the next question that holds no answer, twice over.
     // The turn answers a card, so each record is refused and the turn still completes.
@@ -412,6 +420,30 @@ describe("the onboarding thread as composition wires it", () => {
     expect(followUp).toContainEqual({ event: "outcome", data: { status: "completed" } });
     expect(followUp.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "completed"]);
     expect((await world.briefs.listSlots(brief.id)).find((slot) => slot.key === "procedure")).toMatchObject({ status: "settled", value: { text: "The front desk takes over, by email." } });
+  });
+
+  it("stores the reply a model wrote inside the protocol's own object as its words, never as the object", async () => {
+    const world = composed();
+    const { thread, card } = await firstAnswerCard(world);
+    // What Ray stored live after "That's right": its reply and a record of the verdict, written as the text of a reply that called nothing.
+    const meant = {
+      text: "Got it.\n\nWhat should your assistant do when a guest needs a person: **transfer to you**, **collect a message**, or something else?",
+      tool_calls: [{ id: "record1", name: "record_brief_answer", arguments: { slot: "first_answer", verdict: "right" } }],
+    };
+    const reply = "Thanks. What should your assistant do when a guest needs a person?";
+    const completions = [JSON.stringify({ text: JSON.stringify(meant), tool_calls: [] }), JSON.stringify({ text: reply, tool_calls: [] })];
+    const model: TextGenerationClient = {
+      metadata: { capability: "chat", provider: "openai", model: "test-model" },
+      complete: async () => textResult(completions.shift() ?? JSON.stringify({ text: reply, tool_calls: [] })),
+      stream: () => streamResult([]),
+    };
+
+    const events = await world.turn(world.copilotServiceOver(new TextRoutedToolCallingGateway(model)), thread, { message: "That's right", cardAnswer: { cardId: card.id, answer: { verdict: "right" } } });
+
+    expect(events.filter((event) => event.event === "chunk")).toEqual([{ event: "chunk", data: { text: reply } }]);
+    expect(world.audits.find((audit) => audit.eventType === "copilot.turn.completed")?.metadata).toMatchObject({ toolCalls: 1, toolFailureCodes: ["record_brief_answer:card_answer_recorded"] });
+    const reloaded = await world.copilotService([]).get(WORKSPACE, OPERATOR, thread);
+    expect(reloaded?.messages.at(-1)).toMatchObject({ role: "copilot", content: reply, outcome: "completed" });
   });
 
   it("presents each of the brief's cards live exactly as a reload presents it", async () => {

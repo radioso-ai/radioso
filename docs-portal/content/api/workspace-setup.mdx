@@ -122,7 +122,7 @@ Each source reports a `state`. A site reads `limited_by_plan` when the plan's do
 
 ### Sign the job description
 
-Once the procedure is answered and its drafts are written, Ray proposes the brief's job description in the thread as one `onboarding_bundle` proposal. Its `preview.proposed` holds the assistant's `name`, a `summary`, and `items`: the name and language, which apply at once; the instruction, the exact greeting, each rule, and the hand-off routine, which ship as drafts; the notes; and the product's fixed defaults. Each item has an `itemKey`, a `lifecycle` (`live`, `draft`, or `fixed`), and `excludable`, whether the operator may untick it. Signing is applying that proposal, with the keys of the items the operator unticked:
+Once the procedure is answered or skipped and its drafts are written, Ray proposes the brief's job description in the thread as one `onboarding_bundle` proposal. Its `preview.proposed` holds the assistant's `name`, a `summary`, and `items`: the name and language, which apply at once; the instruction, the exact greeting, each rule, and the hand-off routine, which ship as drafts (a skipped procedure gives a routine that takes a message for the team); the notes; and the product's fixed defaults. Each item has an `itemKey`, a `lifecycle` (`live`, `draft`, or `fixed`), and `excludable`, whether the operator may untick it. Signing is applying that proposal, with the keys of the items the operator unticked:
 
 ```bash
 curl -sS -b cookies.txt -X POST \

@@ -427,7 +427,8 @@ The signup address is "offered, never assumed". It is preselected only on this p
 - `waitsOf` counts `skipped` as answered (`domain/jobDescription.ts:83-91`).
 - `recordAnswer` enqueues `onboarding.assemble` for a skip under the key `procedureDigest: "skipped"` (`briefService.ts:112-125`).
 - `PackDrafter.procedure` becomes optional (`backend/src/modules/onboarding/contracts/reading.ts:197-211`, `backend/src/app/composition/onboarding.ts:175-190`).
-- The draft service already drafts without a procedure and falls back to the message-taking routine (`backend/src/modules/agentStarterPack/draftService.ts:95-180`).
+- The draft service takes `messageTakingRoutine` on its brief input (`agentStarterPack/contracts.ts`), set by the onboarding adapter when there is no procedure. It then drafts nothing for the routine and writes the message-taking fallback from the purpose, or the agent's name when that is blank. The pack generator is told the routine is fixed (`routineFixed`), so its rules fit it and it writes no routine procedure. With no purpose and no name, the generator is skipped, no rules are drafted, and the fallback still comes in the caller's language. The assembly counts it as `origin: message_taking`, and the draft's origin telemetry reports it at info.
+- The assemble job's payload accepts the digest `skipped` beside the 16-hex digest.
 - The purpose prompt (`backend/prompts/onboarding/purpose.md`) works from the first question and the business facts when there is no procedure.
 - `requiresHandOff` stays.
 

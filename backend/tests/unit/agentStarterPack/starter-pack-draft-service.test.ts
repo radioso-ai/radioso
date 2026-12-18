@@ -75,6 +75,7 @@ const setup = (input: {
   readiness?: () => Promise<void>;
   routineDraft?: (...args: unknown[]) => Promise<unknown>;
   fallbackText?: () => Promise<FallbackRoutineText | null>;
+  agentName?: string;
   existingDirectiveNames?: string[];
   existingRoutineNames?: string[];
   /** Names held by retired, non-canonical routine rows: invisible to `list()`, still blocking a create. */
@@ -115,7 +116,7 @@ const setup = (input: {
     agents: {
       findByIdAndWorkspaceId: vi.fn(async () => input.agentExists === false
         ? null
-        : { id: agentId, name: "Front desk", customInstruction: null, greetingInstruction: null }),
+        : { id: agentId, name: input.agentName ?? "Front desk", customInstruction: null, greetingInstruction: null }),
     },
     directives: {
       list: vi.fn(async () => (input.existingDirectiveNames ?? []).map((name) => ({ name }))),
@@ -572,6 +573,46 @@ describe("StarterPackDraftService repair and fallback", () => {
     await service.draft(workspaceId, agentId, "  ", { brief: { messageTakingRoutine: true } });
 
     expect(fallbackText.write).toHaveBeenCalledWith(expect.objectContaining({ context: "Front desk" }));
+  });
+
+  it("still takes a valid message-taking routine, in the visitors' language, with no purpose and no agent name", async () => {
+    const { service, fallbackText, textGenerationClient, detectorComplete } = setup({ agentName: "" });
+
+    const result = await service.draft(workspaceId, agentId, "", {
+      brief: { messageTakingRoutine: true, requiresHandOff: true, routineOptional: true, outputLanguage: "German", facts: {} },
+    });
+
+    expect(textGenerationClient.complete).not.toHaveBeenCalled();
+    expect(detectorComplete).not.toHaveBeenCalled();
+    expect(fallbackText.write).toHaveBeenCalledWith(expect.objectContaining({ context: "", outputLanguage: "German" }));
+    expect(result.outputLanguage).toBe("German");
+    expect(result.routineOrigin).toBe("fallback");
+    const routine = result.items.find((item) => item.kind === "routine");
+    expect(routine).toMatchObject({ kind: "routine", validation: { ok: true } });
+    expect(routine?.kind === "routine" && routine.routine.terminals.map((terminal) => terminal.kind)).toEqual(["handoff"]);
+    expect(result.items.filter((item) => item.kind === "directive")).toEqual([]);
+  });
+
+  it("tells the pack the routine is fixed, and takes a pack that carries no routine procedure", async () => {
+    const { service, textGenerationClient } = setup({ draftAnswers: [JSON.stringify({ ...germanPack, routine: { name: "termin-buchen" } })] });
+
+    const result = await service.draft(workspaceId, agentId, "Stillwater Retreat", { brief: { messageTakingRoutine: true } });
+
+    expect(textGenerationClient.complete).toHaveBeenCalledTimes(1);
+    expect(textGenerationClient.complete.mock.calls[0][0].prompt).toContain("\"routineFixed\": true");
+    expect(result.items.some((item) => item.kind === "directive")).toBe(true);
+  });
+
+  it("reports a requested message-taking routine at info, not as a drafting failure", async () => {
+    const { service, telemetry } = setup({ draftAnswers: [JSON.stringify(germanPack)] });
+
+    await service.draft(workspaceId, agentId, "Stillwater Retreat", { brief: { messageTakingRoutine: true } });
+
+    expect(telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: "agent_starter_pack.draft.routine_origin",
+      severity: "info",
+      tags: expect.objectContaining({ routine_origin: "fallback" }),
+    }));
   });
 
   it("logs and emits the routine's origin and the diagnostic codes, never the procedure or the words", async () => {

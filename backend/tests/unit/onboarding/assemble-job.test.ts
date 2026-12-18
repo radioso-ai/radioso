@@ -191,6 +191,7 @@ describe("onboarding.assemble", () => {
       expect(w.briefs.slotValue(w.brief.id, "routine")).toMatchObject({ validation: { ok: true } });
       expect(w.briefs.slotValue(w.brief.id, "never_list")).toMatchObject({ items: [expect.objectContaining({ itemKey: "directive-1" })] });
       expect(w.briefs.slotValue(w.brief.id, "purpose")).toEqual({ text: expect.any(String) });
+      expect(w.metrics.incrementCounter).toHaveBeenCalledWith("onboarding_routine_origin_total", expect.objectContaining({ labels: { origin: "message_taking" } }));
     });
 
     it("asks for the purpose with no procedure in the prompt", async () => {

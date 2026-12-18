@@ -9,6 +9,7 @@ import {
 } from "../routines/public.js";
 import type {
   StarterPackBriefInput,
+  StarterPackDraft,
   StarterPackDraftItem,
   StarterPackDraftResponse,
   StarterPackItemConflict,
@@ -119,17 +120,22 @@ export class StarterPackDraftService {
     const messageTaking = brief?.messageTakingRoutine === true;
     const subject = messageTaking && purpose.trim().length === 0 ? agent.name : purpose;
 
-    const pack = await this.options.generator.generate({
-      workspaceId,
-      agent,
-      purpose: subject,
-      existingDirectiveNames: [...directiveNames],
-      existingRoutineNames: [...routineNames],
-      ...(brief?.procedure ? { procedure: brief.procedure } : {}),
-      ...(brief?.facts ? { facts: brief.facts } : {}),
-      ...(brief?.outputLanguage ? { outputLanguage: brief.outputLanguage } : {}),
-      signal,
-    }).catch((error: unknown) => { throw asModelFailure(error); });
+    // With no purpose to go on, nothing is drafted for the rules either: the routine does not
+    // depend on them, so the visitors' language is the caller's and the routine is still written.
+    const pack: Pick<StarterPackDraft, "directives" | "outputLanguage"> & { routine: { name: string; procedure?: string } } = subject.trim().length === 0
+      ? { directives: [], routine: { name: "" }, outputLanguage: brief?.outputLanguage ?? null }
+      : await this.options.generator.generate({
+        workspaceId,
+        agent,
+        purpose: subject,
+        existingDirectiveNames: [...directiveNames],
+        existingRoutineNames: [...routineNames],
+        ...(brief?.procedure ? { procedure: brief.procedure } : {}),
+        ...(brief?.facts ? { facts: brief.facts } : {}),
+        ...(brief?.outputLanguage ? { outputLanguage: brief.outputLanguage } : {}),
+        ...(messageTaking ? { routineFixed: true } : {}),
+        signal,
+      }).catch((error: unknown) => { throw asModelFailure(error); });
 
     // The pack's one routine is drafted in a second model call, from the operator's own procedure
     // when the caller has one. The language detected for the pack goes with it, so the routine's
@@ -138,30 +144,13 @@ export class StarterPackDraftService {
     // its own. The drafter retries once on its own with the validator's diagnostics, and that retry
     // is the repair: a draft that is still invalid after it, or none at all, ends in the fallback.
     const prose = messageTaking ? subject : brief?.procedure ?? pack.routine.procedure;
-    if (!prose) {
+    if (prose === undefined || (!messageTaking && !prose)) {
       throw invalidStarterPackDraftError();
     }
     const outputLanguage = pack.outputLanguage ?? undefined;
-    let attempt: RoutineAttempt | null = null;
-    if (!messageTaking) try {
-      attempt = await this.options.routineDrafter.draft(
-        workspaceId,
-        agentId,
-        { prose },
-        {
-          ...(outputLanguage ? { outputLanguage } : {}),
-          name: pack.routine.name,
-          ...(brief?.requiresHandOff ? { requiresHandOff: true } : {}),
-          ...(signal ? { signal } : {}),
-        },
-      );
-    } catch (error) {
-      // A procedure the drafter cannot turn into a routine is a failed draft, not a failed request.
-      if (!(error instanceof AppError && error.code === INVALID_ROUTINE_DRAFT_CODE)) {
-        throw asModelFailure(error);
-      }
-      attempt = null;
-    }
+    const attempt = messageTaking ? null : await this.draftRoutine({
+      workspaceId, agentId, prose, name: pack.routine.name, outputLanguage, requiresHandOff: brief?.requiresHandOff === true, signal, asModelFailure,
+    });
 
     // A draft that validates but still fails a drafting check, such as a rule waiting for a field no
     // step asks for, would never finish, so it is replaced like an invalid one.
@@ -193,7 +182,7 @@ export class StarterPackDraftService {
         throw invalidStarterPackDraftError();
       }
     }
-    await this.recordOrigin({ workspaceId, agentId, routineOrigin, diagnostics });
+    await this.recordOrigin({ workspaceId, agentId, routineOrigin, diagnostics, requested: messageTaking });
 
     const routineNameTaken = routine
       ? await this.options.routines.findCreateConflict(workspaceId, agentId, routine.draft.name) !== null
@@ -219,11 +208,43 @@ export class StarterPackDraftService {
   }
 
   /** Counts and enums only: never the procedure, the diagnostics' text, or the fallback's words. */
+  /** The routine drafted from the procedure; null when the drafter could not turn it into one. */
+  private async draftRoutine(input: {
+    workspaceId: string;
+    agentId: string;
+    prose: string;
+    name: string;
+    outputLanguage: string | undefined;
+    requiresHandOff: boolean;
+    signal: AbortSignal | undefined;
+    asModelFailure: (error: unknown) => unknown;
+  }): Promise<RoutineAttempt | null> {
+    try {
+      return await this.options.routineDrafter.draft(
+        input.workspaceId,
+        input.agentId,
+        { prose: input.prose },
+        {
+          ...(input.outputLanguage ? { outputLanguage: input.outputLanguage } : {}),
+          name: input.name,
+          ...(input.requiresHandOff ? { requiresHandOff: true } : {}),
+          ...(input.signal ? { signal: input.signal } : {}),
+        },
+      );
+    } catch (error) {
+      // A procedure the drafter cannot turn into a routine is a failed draft, not a failed request.
+      if (!(error instanceof AppError && error.code === INVALID_ROUTINE_DRAFT_CODE)) throw input.asModelFailure(error);
+      return null;
+    }
+  }
+
   private async recordOrigin(input: {
     workspaceId: string;
     agentId: string;
     routineOrigin: StarterPackRoutineOrigin | null;
     diagnostics: readonly RoutineValidationDiagnostic[];
+    /** The caller asked for the message-taking routine, so the fallback is what it wanted. */
+    requested: boolean;
   }): Promise<void> {
     const diagnosticCodes = [...new Set(input.diagnostics.map((diagnostic) => diagnostic.code))];
     this.options.logger.info({
@@ -234,7 +255,7 @@ export class StarterPackDraftService {
     }, "starter_pack_routine_origin");
     await this.options.telemetryService?.emit({
       eventType: "agent_starter_pack.draft.routine_origin",
-      severity: input.routineOrigin === "drafted" ? "info" : "warn",
+      severity: input.routineOrigin === "drafted" || (input.requested && input.routineOrigin === "fallback") ? "info" : "warn",
       correlation: { workspaceId: input.workspaceId },
       metrics: { diagnosticCount: input.diagnostics.length },
       tags: { routine_origin: input.routineOrigin ?? "none" },

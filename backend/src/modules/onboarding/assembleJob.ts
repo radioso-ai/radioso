@@ -159,7 +159,7 @@ const assemble = async (
     await writePack(deps, brief.id, pack.value);
     deps.metrics?.incrementCounter("onboarding_routine_origin_total", {
       help: "Routines drafted for a job description, by how they came to be.",
-      labels: { origin: pack.value.routine?.origin ?? "none" },
+      labels: { origin: procedure.text === null && pack.value.routine ? "message_taking" : pack.value.routine?.origin ?? "none" },
     });
   }
   if (purpose.status === "fulfilled") await writeGenerated(deps, brief.id, "purpose", { text: purpose.value }, "proposed");

@@ -159,7 +159,7 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   routine could be written. The `never_list` slot holds the drafted rules, each kept
   by default. A job never replaces a slot the operator shaped, and it writes nothing
   when the procedure changed while it ran. It counts
-  `radioso_onboarding_routine_origin_total{origin}`.
+  `radioso_onboarding_routine_origin_total{origin}`, with `message_taking` for the routine a skipped procedure gets.
 
 - `onboarding.identity_options` (one key per question, or one for a brief with no
   answer) writes `voice_options`: three voices and three names from

@@ -58,6 +58,8 @@ interface StarterPackDraftGenerationInput {
   /** The operator's own procedure and facts; the pack is drafted to fit them. */
   procedure?: string;
   facts?: StarterPackFacts;
+  /** The agent's routine is fixed elsewhere: the pack carries rules only, with no routine procedure. */
+  routineFixed?: boolean;
   /** A language label that replaces detection. */
   outputLanguage?: string;
   signal?: AbortSignal;
@@ -120,6 +122,7 @@ export const buildStarterPackDraftPrompt = (input: {
   existingRoutineNames?: readonly string[];
   procedure?: string;
   facts?: StarterPackFacts;
+  routineFixed?: boolean;
 }): string =>
   renderPromptTemplate(STARTER_PACK_DRAFT_PROMPT_PATH, {
     output_language_instruction: input.outputLanguageInstruction,
@@ -138,6 +141,7 @@ export const buildStarterPackDraftPrompt = (input: {
     brief_context: serializePromptData({
       procedureGiven: input.procedure !== undefined,
       procedure: input.procedure !== undefined && input.procedure !== input.purpose ? input.procedure : null,
+      routineFixed: input.routineFixed === true,
       facts: input.facts ?? null,
     }),
   });
@@ -173,6 +177,7 @@ export class StarterPackDraftGenerator {
       existingRoutineNames: input.existingRoutineNames,
       procedure: input.procedure,
       facts: input.facts,
+      routineFixed: input.routineFixed,
     });
 
     const attempts = [
@@ -189,8 +194,8 @@ export class StarterPackDraftGenerator {
         outputLanguage,
         signal: input.signal,
       });
-      // Without the operator's own procedure, the pack must carry the routine's procedure itself.
-      if (parsed && (input.procedure !== undefined || parsed.draft.routine.procedure)) {
+      // Without the operator's own procedure, and a routine fixed elsewhere, the pack must carry the routine's procedure itself.
+      if (parsed && (input.procedure !== undefined || input.routineFixed === true || parsed.draft.routine.procedure)) {
         return { ...parsed.draft, outputLanguage };
       }
       this.options.logger.warn({

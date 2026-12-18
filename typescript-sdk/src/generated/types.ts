@@ -5008,7 +5008,7 @@ export interface paths {
         put?: never;
         /**
          * Start a streaming operator copilot turn
-         * @description Returns the fixed copilot SSE event stream. A turn may persist Ray-owned evaluation records and pending proposals; applying a proposal remains a separately authorized operation. A `card` event carries a card a tool showed, with the same `cardId`, `cardType`, `data`, `answeredAt` and `answerMessageId` the conversation read returns on the message. Dashboard session only; bearer API tokens are rejected.
+         * @description Returns the fixed copilot SSE event stream. One `chunk` event carries Ray's reply, the same text the conversation read returns on the message, just before the `outcome` event. A turn may persist Ray-owned evaluation records and pending proposals; applying a proposal remains a separately authorized operation. A `card` event carries a card a tool showed, with the same `cardId`, `cardType`, `data`, `answeredAt` and `answerMessageId` the conversation read returns on the message. Dashboard session only; bearer API tokens are rejected.
          */
         post: operations["createCopilotTurn"];
         delete?: never;
@@ -35335,7 +35335,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Conversation already running, or the card was already answered (`card_already_answered`). */
+            /** @description Conversation already running, the card was already answered (`card_already_answered`), or the card asks what the brief no longer asks (`card_stale`). */
             409: {
                 headers: {
                     [name: string]: unknown;

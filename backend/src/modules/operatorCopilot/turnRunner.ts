@@ -29,6 +29,7 @@ import { proposalCardFromTrace } from "./proposalCard.js";
 import type { ResolvedCopilotProposalContributions } from "./proposalContribution.js";
 import type { CopilotConversation, CopilotRepositoryPort } from "./service.js";
 import { mapCopilotTraceEvent, outcomeFromTerminatedReason } from "./sse.js";
+import { copilotToolFailureCode, copilotToolRefusalOf, thrownErrorCode } from "./toolRefusal.js";
 import type { CopilotStoredCard, CopilotThreadStore } from "./threadStore.js";
 import { COPILOT_TURN_BUDGET } from "./turnBudget.js";
 import { buildCopilotSystemPrompt, buildCopilotTurnInput } from "./turnPrompt.js";
@@ -133,6 +134,7 @@ export class CopilotTurnRunner {
     const entitiesByToolCall = new Map<string, CopilotEntityReference>();
     const proposals: CopilotProposalCard[] = [];
     const cardIds: string[] = [];
+    const failures: TurnFailures = { thrown: new Map(), codes: [] };
     try {
       const priorTranscript = await this.buildPriorTranscript(conversation.id);
       const operatorMessage = await this.deps.repository.createMessage({ conversationId: conversation.id, role: "operator", content: input.message });
@@ -140,7 +142,7 @@ export class CopilotTurnRunner {
       // Resolved after the operator message exists, not before: a tool that reads or records
       // through usage (document_search's retrieval pipeline) needs this turn's own message id on
       // its invocation context the same way the turn's own model calls already carry it.
-      const tools = this.resolveTools({ ...input, copilotConversationId: conversation.id, copilotMessageId: operatorMessage.id }, mode, probeBudget);
+      const tools = this.resolveTools({ ...input, copilotConversationId: conversation.id, copilotMessageId: operatorMessage.id }, mode, probeBudget, failures.thrown);
       await this.audit(input, {
         accountId: input.accountId,
         workspaceId: input.workspaceId,
@@ -197,6 +199,8 @@ export class CopilotTurnRunner {
         }
         const event = mapCopilotTraceEvent(trace, labels, entitiesByToolCall);
         trackActivity(trace, labels, entitiesByToolCall, activity);
+        const failure = copilotToolFailureCode(trace, failures.thrown);
+        if (failure && failures.codes.length < TOOL_FAILURE_CODES_MAX) failures.codes.push(failure);
         if (event) yield event;
         const card = this.deps.threads && this.deps.mode
           ? await copilotCardFromTrace({ threads: this.deps.threads, cards: this.deps.mode.cards }, trace, { workspaceId: input.workspaceId, conversationId: conversation.id }, (error) => this.deps.logger?.warn({ err: error, workspaceId: input.workspaceId, conversationId: conversation.id }, "operator_copilot_card_present_failed"))
@@ -213,17 +217,20 @@ export class CopilotTurnRunner {
       }
       const result = await stream.result;
       const outcome = outcomeFromTerminatedReason(result.terminatedReason);
-      await this.persistTerminal(conversation, result.finalMessage ?? "", outcome, activity, proposals, cardIds);
+      const reply = result.finalMessage ?? "";
+      await this.persistTerminal(conversation, reply, outcome, activity, proposals, cardIds);
       terminalPersisted = true;
       await reservation.commit();
-      await this.recordTerminal(input, { conversationId: conversation.id, turnId, mode }, outcome, startedAt, now(), activity);
+      await this.recordTerminal(input, { conversationId: conversation.id, turnId, mode }, outcome, startedAt, now(), activity, failures.codes);
+      // The reply streams once, as the message a reload reads.
+      if (reply.length > 0) yield { event: "chunk", data: { text: reply } };
       yield { event: "outcome", data: { status: outcome } };
     } catch {
       if (!terminalPersisted) {
         await this.persistTerminal(conversation, "", "failed", activity, proposals, cardIds);
         terminalPersisted = true;
         await reservation.commit();
-        await this.recordTerminal(input, { conversationId: conversation.id, turnId, mode }, "failed", startedAt, now(), activity);
+        await this.recordTerminal(input, { conversationId: conversation.id, turnId, mode }, "failed", startedAt, now(), activity, failures.codes);
       }
       yield { event: "outcome", data: { status: "failed" } };
     } finally {
@@ -328,18 +335,18 @@ export class CopilotTurnRunner {
     return this.deps.repository.acquireTurn({ id: conversation.id, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
   }
 
-  private resolveTools(input: CopilotTurnInput & { copilotConversationId: string; copilotMessageId: string }, mode: CopilotTurnMode, probeBudget: CopilotProbeBudget): ReadonlyArray<AgentTool> {
+  private resolveTools(input: CopilotTurnInput & { copilotConversationId: string; copilotMessageId: string }, mode: CopilotTurnMode, probeBudget: CopilotProbeBudget, thrown: TurnFailures["thrown"]): ReadonlyArray<AgentTool> {
     return this.deps.tools
       .filter((descriptor) => hasAllCopilotToolPermissions(descriptor.requiredPermissions, input.permissions))
       .filter((descriptor) => !descriptor.surfaces || descriptor.surfaces.includes(input.surface))
       .filter((descriptor) => isCopilotToolInMode(descriptor, mode.mode))
-      .map((descriptor) => meteredCopilotTool(
+      .map((descriptor) => recordingThrownCodes(meteredCopilotTool(
         descriptor.createTool({ workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, surface: input.surface, copilotConversationId: input.copilotConversationId, copilotMessageId: input.copilotMessageId, permissions: input.permissions, currentAuthorization: this.deps.currentAuthorization, pageContext: input.pageContext }),
         // Bound to its descriptor, not handed over bare: the contract declares a method, so a
         // contributed descriptor may legitimately be class-backed and read `this` to answer.
         (toolInput) => descriptor.verificationCost(toolInput),
         probeBudget,
-      ));
+      ), thrown));
   }
 
   private async buildPriorTranscript(conversationId: string): Promise<string | null> {
@@ -361,18 +368,48 @@ export class CopilotTurnRunner {
     if (cardIds.length > 0) await this.deps.threads?.attachCardsToMessage({ workspaceId: conversation.workspaceId, conversationId: conversation.id, cardIds, messageId: message.id });
   }
 
-  private async recordTerminal(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface }, turn: { conversationId: string; turnId: string; mode: CopilotTurnMode }, outcome: CopilotTurnOutcome, startedAt: Date, completedAt: Date, activity: TurnActivity): Promise<void> {
+  private async recordTerminal(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface }, turn: { conversationId: string; turnId: string; mode: CopilotTurnMode }, outcome: CopilotTurnOutcome, startedAt: Date, completedAt: Date, activity: TurnActivity, toolFailureCodes: readonly string[]): Promise<void> {
     await this.audit(input, {
       accountId: input.accountId,
       workspaceId: input.workspaceId,
       eventType: outcome === "failed" ? "copilot.turn.failed" : "copilot.turn.completed",
       eventStatus: outcome === "failed" ? "failure" : "success",
-      metadata: { conversationId: turn.conversationId, turnId: turn.turnId, mode: turn.mode.mode, durationMs: completedAt.getTime() - startedAt.getTime(), toolCalls: activity.length, toolFailures: activity.filter((entry) => entry.outcome === "failed").length, budgetExhausted: outcome === "budget_exhausted" },
+      metadata: { conversationId: turn.conversationId, turnId: turn.turnId, mode: turn.mode.mode, durationMs: completedAt.getTime() - startedAt.getTime(), toolCalls: activity.length, toolFailures: activity.filter((entry) => entry.outcome === "failed").length, toolFailureCodes, budgetExhausted: outcome === "budget_exhausted" },
     });
   }
 }
 
+/**
+ * Why this turn's tool calls did not do their work, for its audit: `tool:code` per rejected, failed
+ * or refused call, never an error's text. `thrown` carries the codes of the errors tools threw, per
+ * call id in order, since the runtime's failure trace carries only the message.
+ */
+interface TurnFailures {
+  readonly thrown: Map<string, string[]>;
+  readonly codes: string[];
+}
+
+/** A turn's audit names this many failed calls at most; a turn that fails more is told by its count. */
+const TOOL_FAILURE_CODES_MAX = 20;
+
+const recordingThrownCodes = (tool: AgentTool, thrown: TurnFailures["thrown"]): AgentTool => ({
+  ...tool,
+  invoke: async (input, context) => {
+    try {
+      return await tool.invoke(input, context);
+    } catch (error) {
+      thrown.set(context.callId, [...(thrown.get(context.callId) ?? []), thrownErrorCode(error)]);
+      throw error;
+    }
+  },
+});
+
 const trackActivity = (trace: AgentTraceEvent, labels: ReadonlyMap<string, string>, entitiesByToolCall: ReadonlyMap<string, CopilotEntityReference>, activity: TurnActivity): void => {
+  if (trace.kind === "tool_call_completed" && copilotToolRefusalOf(trace.output)) {
+    const entity = entitiesByToolCall.get(trace.callId);
+    activity.push({ tool: labels.get(trace.toolName) ?? "Operator capability", outcome: "failed", ...(entity ? { entity } : {}) });
+    return;
+  }
   if (trace.kind === "tool_call_completed") {
     const entity = entitiesByToolCall.get(trace.callId);
     activity.push({ tool: labels.get(trace.toolName) ?? "Operator capability", outcome: "completed", ...(entity ? { entity } : {}) });

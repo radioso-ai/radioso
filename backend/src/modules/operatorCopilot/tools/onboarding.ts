@@ -1,9 +1,10 @@
 import { z } from "zod";
 
 import { PASTED_TEXT_MAX_CHARS, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
-import { AppError, badRequest } from "../../../shared/domain/errors.js";
+import { AppError, isStructuredAppError } from "../../../shared/domain/errors.js";
 import type { CopilotMode, CopilotToolDescriptor, CopilotToolInvocationContext } from "../contracts.js";
 import type { CopilotBriefAnswer, CopilotModeContribution, CopilotOnboardingThread } from "../contracts/onboardingAuthoring.js";
+import { copilotToolRefusal, copilotToolRefusalSchema, type CopilotToolRefusal } from "../toolRefusal.js";
 
 type OnboardingCopilotToolDependencies = CopilotModeContribution["tools"];
 
@@ -37,6 +38,20 @@ const threadOf = (context: CopilotToolInvocationContext): CopilotOnboardingThrea
   return { workspaceId: context.workspaceId, operatorUserId: context.operatorUserId, conversationId: context.copilotConversationId };
 };
 
+/**
+ * Runs a call into the brief, returning the brief's own refusals (a 4xx application error: a card
+ * it does not ask now, a slot that is not open, a call outside its thread) as typed results Ray
+ * reads and recovers from. Anything else is a failure and fails the call.
+ */
+const refusingAsResult = async <T>(call: () => Promise<T>): Promise<T | CopilotToolRefusal> => {
+  try {
+    return await call();
+  } catch (error) {
+    if (isStructuredAppError(error) && error.statusCode < 500) return copilotToolRefusal(error.code, error.message);
+    throw error;
+  }
+};
+
 const ANSWER_MAX_CHARS = 2_000;
 
 const addSourceInput = z.object({
@@ -44,59 +59,66 @@ const addSourceInput = z.object({
   url: z.string().trim().min(1).max(2048).optional().describe("The website address, for kind url."),
   text: z.string().trim().min(1).max(PASTED_TEXT_MAX_CHARS).optional().describe("The pasted text, for kind text."),
   title: z.string().trim().min(1).max(200).optional().describe("A title for pasted text, when the operator named one."),
-}).strict().superRefine((input, context) => {
-  if (input.kind === "url" && !input.url) context.addIssue({ code: "custom", path: ["url"], message: "A url source needs its address" });
-  if (input.kind === "text" && !input.text) context.addIssue({ code: "custom", path: ["text"], message: "A text source needs its text" });
-});
-const addSourceOutput = z.object({ sourceId: z.string(), kind: z.string(), state: z.string() }).strict();
+}).strict();
+const addSourceOutput = z.union([z.object({ sourceId: z.string(), kind: z.string(), state: z.string() }).strict(), copilotToolRefusalSchema]);
 
 const recordAnswerInput = z.object({
   slot: z.enum(rayAnswerSlots).describe("The brief's question this message answers."),
   text: z.string().trim().min(1).max(ANSWER_MAX_CHARS).optional().describe("The operator's answer, in their own words; for first_answer, what they said was wrong."),
   skip: z.literal(true).optional().describe("The operator declines to answer this question."),
   verdict: z.enum(["right", "not_quite"]).optional().describe("For first_answer only: whether the operator says the first answer is right."),
-}).strict().superRefine((input, context) => {
-  if (input.slot === "first_answer") {
-    if (input.verdict === undefined) context.addIssue({ code: "custom", path: ["verdict"], message: "A first_answer verdict is right or not_quite" });
-    if (input.skip !== undefined) context.addIssue({ code: "custom", path: ["skip"], message: "A verdict on the first answer cannot be skipped" });
-    return;
-  }
-  if (input.verdict !== undefined) context.addIssue({ code: "custom", path: ["verdict"], message: "Only first_answer takes a verdict" });
-  if ((input.text === undefined) === (input.skip === undefined)) context.addIssue({ code: "custom", path: ["text"], message: "Give the answer's text or skip: true, not both" });
-});
+}).strict();
 const cardChoice = z.object({ card: z.string(), slot: z.string().optional() }).strict();
-const recordAnswerOutput = z.object({ slot: z.string(), status: z.string(), origin: z.string(), nextCards: z.array(cardChoice) }).strict();
+const recordAnswerOutput = z.union([z.object({ slot: z.string(), status: z.string(), origin: z.string(), nextCards: z.array(cardChoice) }).strict(), copilotToolRefusalSchema]);
 
 const showCardInput = z.object({
   card: z.enum(showableCardTypes).describe("The card to show; it must be one allowedCards lists."),
-  slot: z.enum(questionSlots).optional().describe("The question a question card asks."),
+  slot: z.enum(questionSlots).optional().describe("The question a question card asks; without it, the question the brief asks now."),
 }).strict();
-const showCardOutput = z.object({ cardId: z.string(), cardType: z.string(), alreadyOpen: z.boolean() }).strict();
+const showCardOutput = z.union([z.object({ cardId: z.string(), cardType: z.string(), alreadyOpen: z.boolean() }).strict(), copilotToolRefusalSchema]);
 
 const ADD_SOURCE_DESCRIPTION = "Put material the operator gives in this onboarding thread on the brief: a website address (kind url), "
   + "text they paste (kind text, with a title when they name one), or their choice to describe the business themselves (kind tell_myself). "
   + "The assistant reads it in the background; a site is crawled once, and giving the same site again reuses it. "
-  + "Returns the source and where its reading stands. Files arrive through the sources card, which show_onboarding_card shows.";
+  + "Returns the source and where its reading stands. Files arrive through the sources card, which show_onboarding_card shows. "
+  + "A source the brief declines returns refused, with a code and the reason.";
 
-const RECORD_ANSWER_DESCRIPTION = "Record the operator's answer to the brief's open question before you reply. "
+const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the brief's open question before you reply; it records what they said, never a question you ask next. "
   + "first_question: the question they most want the assistant to answer. procedure: what should happen when a guest needs a person. "
   + "notes: a fact they want the assistant to know. first_answer: their verdict on the assistant's first answer, verdict right or not_quite, with what was wrong as text. "
   + "Pass their own words as text, or skip: true when they decline a question. Never record a side question as an answer. "
-  + "Returns the slot's status and nextCards, the cards you may show next.";
+  + "Returns the slot's status and nextCards, the cards you may show for the rest of this turn. "
+  + "An answer the brief declines returns refused, with a code and the reason, and records nothing.";
 
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "
   + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; a question card names its slot and offers the brief's guesses as choices. "
   + "Returns the card's id; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
-  + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it.";
+  + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it. "
+  + "A card the brief does not ask now returns refused, with a code and the reason, and shows nothing.";
 
-const briefAnswerOf = (input: z.infer<typeof recordAnswerInput>): CopilotBriefAnswer => {
+/** The answer a call records, or why it records nothing: what one field means depends on another, so the schema cannot say it. */
+const briefAnswerOf = (input: z.infer<typeof recordAnswerInput>): CopilotBriefAnswer | CopilotToolRefusal => {
   if (input.slot === "first_answer") {
-    // The input schema refuses a first_answer without a verdict; this narrows it.
-    if (!input.verdict) throw badRequest("A first_answer verdict is right or not_quite.");
+    if (input.skip) return copilotToolRefusal("verdict_not_skippable", "The operator's verdict on the first answer cannot be skipped.");
+    if (!input.verdict) return copilotToolRefusal("verdict_missing", "A first_answer record carries the operator's verdict: right or not_quite.");
     return { slot: input.slot, verdict: input.verdict, ...(input.text ? { correction: input.text } : {}) };
   }
-  return input.skip ? { slot: input.slot, skip: true } : { slot: input.slot, text: input.text ?? "" };
+  if (input.verdict) return copilotToolRefusal("verdict_only_for_first_answer", "Only first_answer takes a verdict.");
+  if (input.text !== undefined && input.skip) return copilotToolRefusal("answer_and_skip", "Pass the operator's words as text or skip: true, not both.");
+  if (input.skip) return { slot: input.slot, skip: true };
+  if (input.text === undefined) return copilotToolRefusal("answer_missing", "Nothing to record: pass the operator's own words as text, or skip: true when they decline. Ask the next question in your reply, not with this tool.");
+  return { slot: input.slot, text: input.text };
 };
+
+type BriefSource = Parameters<CopilotModeContribution["tools"]["onboarding"]["addSource"]>[1];
+
+const briefSourceOf = (input: z.infer<typeof addSourceInput>): BriefSource | CopilotToolRefusal => {
+  if (input.kind === "url") return input.url ? { kind: "url", url: input.url } : copilotToolRefusal("url_required", "A url source needs the website address.");
+  if (input.kind === "text") return input.text ? { kind: "text", text: input.text, ...(input.title ? { title: input.title } : {}) } : copilotToolRefusal("text_required", "A text source needs the pasted text.");
+  return { kind: "tell_myself" };
+};
+
+const isRefusal = (value: object): value is CopilotToolRefusal => "refused" in value;
 
 const sameRef = (left: Readonly<Record<string, unknown>>, right: Readonly<Record<string, unknown>>): boolean => {
   const keys = Object.keys(left);
@@ -112,10 +134,8 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
     createTool: (context) => ({
       name: "add_brief_source", description: ADD_SOURCE_DESCRIPTION, inputSchema: addSourceInput, outputSchema: addSourceOutput,
       invoke: async (input: z.infer<typeof addSourceInput>) => {
-        const source = input.kind === "url" ? { kind: "url" as const, url: input.url ?? "" }
-          : input.kind === "text" ? { kind: "text" as const, text: input.text ?? "", ...(input.title ? { title: input.title } : {}) }
-            : { kind: "tell_myself" as const };
-        return deps.onboarding.addSource(threadOf(context), source);
+        const source = briefSourceOf(input);
+        return isRefusal(source) ? source : refusingAsResult(() => deps.onboarding.addSource(threadOf(context), source));
       },
     }),
   },
@@ -126,8 +146,12 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
     createTool: (context) => ({
       name: "record_brief_answer", description: RECORD_ANSWER_DESCRIPTION, inputSchema: recordAnswerInput, outputSchema: recordAnswerOutput,
       invoke: async (input: z.infer<typeof recordAnswerInput>) => {
-        const result = await deps.onboarding.recordAnswer(threadOf(context), briefAnswerOf(input));
-        return { ...result, nextCards: result.nextCards.map((card) => ({ card: card.card, ...(card.slot ? { slot: card.slot } : {}) })) };
+        const answer = briefAnswerOf(input);
+        if (isRefusal(answer)) return answer;
+        return refusingAsResult(async () => {
+          const result = await deps.onboarding.recordAnswer(threadOf(context), answer);
+          return { ...result, nextCards: result.nextCards.map((card) => ({ card: card.card, ...(card.slot ? { slot: card.slot } : {}) })) };
+        });
       },
     }),
   },
@@ -137,7 +161,7 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
     description: SHOW_CARD_DESCRIPTION, inputSchema: showCardInput, outputSchema: showCardOutput,
     createTool: (context) => ({
       name: "show_onboarding_card", description: SHOW_CARD_DESCRIPTION, inputSchema: showCardInput, outputSchema: showCardOutput,
-      invoke: async (input: z.infer<typeof showCardInput>) => {
+      invoke: async (input: z.infer<typeof showCardInput>) => refusingAsResult(async () => {
         const thread = threadOf(context);
         const { cardType, cardRef } = await deps.onboarding.cardFor(thread, input.slot ? { card: input.card, slot: input.slot } : { card: input.card });
         const scope = { workspaceId: thread.workspaceId, conversationId: thread.conversationId };
@@ -145,7 +169,7 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
         const open = (await deps.onboardingCards.listCards(scope)).find((card) => card.answeredAt === null && card.cardType === cardType && sameRef(card.cardRef, cardRef));
         const card = open ?? await deps.onboardingCards.createCard({ ...scope, cardType, cardRef });
         return { cardId: card.id, cardType: card.cardType, alreadyOpen: open !== undefined };
-      },
+      }),
     }),
   },
 ];

@@ -10,7 +10,7 @@ import {
   type TestExecutionRunnerResult,
 } from "../../src/modules/test-execution/testExecution.js";
 import { AppError } from "../../src/shared/domain/errors.js";
-import { NoopUsageLimitPolicy } from "../../src/shared/domain/usageLimitPolicy.js";
+import { NoopUsageLimitPolicy, type UsageLimitPolicy, type UsageLimitReservation } from "../../src/shared/domain/usageLimitPolicy.js";
 
 const WORKSPACE = "10000000-0000-4000-8000-000000000001";
 const AGENT = "20000000-0000-4000-8000-000000000001";
@@ -104,7 +104,17 @@ class KeyedTurnRepository implements Partial<TestExecutionRepositoryPort> {
 
 const citation = { documentId: "40000000-0000-4000-8000-000000000001", chunkId: "chunk-1", title: "Rooms", sourceUrl: "https://stillwater.example/rooms" };
 
-const world = (runner: () => Promise<TestExecutionRunnerResult>, usageLimitPolicy: ConstructorParameters<typeof TestExecutionService>[0]["usageLimitPolicy"] = new NoopUsageLimitPolicy()) => {
+/** A policy that grants everything and records what each reservation is charged as. */
+const recordingUsagePolicy = (usages: string[]): UsageLimitPolicy => {
+  const policy = new NoopUsageLimitPolicy();
+  const reserveAnswer = async (input: Parameters<UsageLimitPolicy["reserveAnswer"]>[0]): Promise<UsageLimitReservation> => {
+    usages.push(input.usage);
+    return policy.reserveAnswer();
+  };
+  return Object.assign(policy, { reserveAnswer });
+};
+
+const world = (runner: () => Promise<TestExecutionRunnerResult>, usageLimitPolicy: UsageLimitPolicy = new NoopUsageLimitPolicy()) => {
   const repository = new KeyedTurnRepository();
   let clock = 1_000;
   let id = 0;
@@ -165,13 +175,12 @@ describe("keyed Test Chat turns", () => {
   });
 
   it("charges the usage the caller names on the send and on the retry, never a test run", async () => {
-    const policy = new NoopUsageLimitPolicy();
-    const reserveAnswer = vi.spyOn(policy, "reserveAnswer");
-    const w = world(async () => { throw new AppError(503, "provider_unavailable", "The provider is down"); }, policy);
+    const usages: string[] = [];
+    const w = world(async () => { throw new AppError(503, "provider_unavailable", "The provider is down"); }, recordingUsagePolicy(usages));
     await w.ask("onboarding");
     w.run.mockImplementation(answer);
     await w.ask("onboarding");
 
-    expect(reserveAnswer.mock.calls.map(([input]) => input.usage)).toEqual(["onboarding", "onboarding"]);
+    expect(usages).toEqual(["onboarding", "onboarding"]);
   });
 });

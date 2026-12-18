@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { OPERATOR_MCP_SCOPES } from "@radioso/operator-mcp-contract";
 
+import { isCopilotToolInMode } from "../../../src/modules/operatorCopilot/catalog.js";
 import { OperatorMcpCatalogService } from "../../../src/modules/operatorCopilot/mcpCatalog.js";
 import { operatorMcpDispositions } from "../../../src/modules/operatorCopilot/operatorMcpDisposition.js";
 import { createDirectiveCopilotProposalAdapter } from "../../../src/modules/operatorCopilot/proposalAdapters.js";
@@ -78,6 +79,13 @@ describe("OperatorMcpCatalogService", () => {
 
     // The name is what a support thread needs: the failure is reported by the catalog, not the tool.
     await expect(service.list({ context, scopes: new Set(["operator:read"]) })).rejects.toThrow(/workspace_settings/);
+  });
+
+  it("offers no tool that runs only in onboarding, however its MCP disposition reads", async () => {
+    const service = new OperatorMcpCatalogService([descriptor("workspace_settings", "operator:read"), { ...descriptor("onboarding_only", "operator:read"), modes: ["onboarding"] }]);
+    const catalog = await service.list({ context, scopes: new Set(["operator:read"]) });
+    expect(catalog.map((tool) => tool.name)).toEqual(["workspace_settings"]);
+    await expect(service.invoke({ name: "onboarding_only", arguments: { key: "x" }, context, scopes: new Set(["operator:read"]), signal: AbortSignal.timeout(1000) })).rejects.toMatchObject({ code: "forbidden" });
   });
 
   it("rejects guessed names and stale scope before invocation", async () => {
@@ -320,6 +328,17 @@ describe("OperatorMcpCatalogService", () => {
  * Radioso's own contract is self-consistent by construction, so it cannot catch the catalog being
  * looser than MCP's. This validates the emitted catalog against the protocol schema a client uses.
  */
+describe("the production catalog's modes", () => {
+  it("has no tool in the onboarding mode yet", () => {
+    expect(realCatalog().filter((tool) => isCopilotToolInMode(tool, "onboarding")).map((tool) => tool.name)).toEqual([]);
+  });
+
+  it("keeps every tool that does not run in the default mode off MCP", () => {
+    const offDefault = realCatalog().filter((tool) => !isCopilotToolInMode(tool, "default"));
+    expect(offDefault.filter((tool) => tool.mcpDisposition?.status === "eligible").map((tool) => tool.name)).toEqual([]);
+  });
+});
+
 describe("the production catalog as a client reads it", () => {
   it("parses as an MCP tools/list result", async () => {
     const service = new OperatorMcpCatalogService(realCatalog());

@@ -1,7 +1,7 @@
 ---
 title: "Agents and skills"
 description: "Configure workspace agents, directives, named agent skills, revisions, and inspect the read-only skills catalog exposed by the API."
-last_updated: 2026-12-05
+last_updated: 2026-12-18
 ---
 
 # Agents and skills
@@ -766,7 +766,7 @@ An owner or admin can call `POST /api/v1/agents/{agentId}/notification-recipient
 
 ### Delivery log
 
-The notify skills' recipient list tells you who a notice is meant for. The delivery log tells you what happened to it: one entry for each address of each contact request or operator notice, whichever skill or default destination it went through.
+The notify skills' recipient list tells you who a notice is meant for. The delivery log tells you what happened to it: one entry for each address of each contact request or operator notice, and one for its webhook when it has one, whichever skill or default destination it went through.
 
 `GET /api/v1/notification-deliveries` lists them newest first. It needs `workspace.agents.read` and a workspace session; a machine API token gets `401`, because the entries name recipient emails. Narrow the list with `agentId` or `outcome`, and page through it with `limit` (1 to 100, default 50) and the `nextCursor` of the previous page passed back as `cursor`.
 
@@ -778,8 +778,22 @@ The notify skills' recipient list tells you who a notice is meant for. The deliv
       "agentId": "...",
       "conversationId": "...",
       "kind": "handoff",
+      "channel": "email",
       "recipientEmail": "front-desk@example.com",
+      "webhookHost": null,
       "outcome": "skipped_unconfirmed",
+      "createdAt": "2026-11-07T10:00:00.000Z",
+      "updatedAt": "2026-11-07T10:00:00.000Z"
+    },
+    {
+      "id": "...",
+      "agentId": "...",
+      "conversationId": "...",
+      "kind": "handoff",
+      "channel": "webhook",
+      "recipientEmail": null,
+      "webhookHost": "hooks.example",
+      "outcome": "sent",
       "createdAt": "2026-11-07T10:00:00.000Z",
       "updatedAt": "2026-11-07T10:00:00.000Z"
     }
@@ -788,7 +802,7 @@ The notify skills' recipient list tells you who a notice is meant for. The deliv
 }
 ```
 
-`kind` says what raised the notice: `contact_request`, `approval`, `handoff`, or `completion`. `outcome` is one of:
+`kind` says what raised the notice: `contact_request`, `approval`, `handoff`, or `completion`. `channel` is `email` for an address of the notice and `webhook` for its webhook. An email entry names its `recipientEmail` and has a `null` `webhookHost`; a webhook entry names the `webhookHost` and has a `null` `recipientEmail`. The host is the webhook URL's hostname in lowercase: the path, query and port stay out, because the full URL is the webhook's signing secret. A notice has at most one webhook entry, and an email-only notice has none. For an email entry, `outcome` is one of:
 
 | Outcome | What happened |
 |---|---|
@@ -800,7 +814,9 @@ The notify skills' recipient list tells you who a notice is meant for. The deliv
 | `not_dispatched` | The deployment has no mail provider, so the email was written to the log. |
 | `failed` | The email was attempted and did not go out, or the address's state could not be read. |
 
-A retry of the same notice updates its entries rather than adding new ones, so an address that failed and then went out reads `sent`; an entry that reads `sent` is never changed afterwards. The log lists email only: a webhook post is not an entry. A notice for a conversation with no agent, or whose agent has since been deleted, has `agentId` set to `null`. Entries go with their conversation, so [deleting a conversation](/operators/deleting-conversation-data), or a retention window erasing it, deletes them too.
+A webhook entry reads `sent` when the receiver answered with a success status, and `failed` when the post errored or the receiver refused it. A notice whose conversation hit its dispatch allowance posts nothing, so it has no webhook entry. Filtering by `outcome=sent` returns the webhook entries that went out along with the emails.
+
+A retry of the same notice updates its entries rather than adding new ones, so an address that failed and then went out reads `sent`; an entry that reads `sent` is never changed afterwards. A notice for a conversation with no agent, or whose agent has since been deleted, has `agentId` set to `null`. Entries go with their conversation, so [deleting a conversation](/operators/deleting-conversation-data), or a retention window erasing it, deletes them too.
 
 In the dashboard, the same entries show under **Recent notifications** at the bottom of the agent's Skills page, with a link to the conversation and, for an address that has not confirmed, **Resend confirmation**. Ray reads them with `list_notification_deliveries`, and so does an Operator MCP client.
 

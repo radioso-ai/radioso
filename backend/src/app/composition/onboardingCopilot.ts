@@ -47,6 +47,8 @@ const cardPermissions: Readonly<Record<InterviewCardType, readonly AccountPermis
   sources: ["workspace.agents.manage", "workspace.documents.manage"],
   question: ["workspace.agents.manage"],
   first_answer: ["workspace.agents.manage"],
+  voice: ["workspace.agents.manage"],
+  name: ["workspace.agents.manage"],
 };
 
 const interviewCard = (interview: OnboardingInterview, cardType: InterviewCardType): CopilotCardType => ({

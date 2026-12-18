@@ -121,7 +121,7 @@ describe("Ray's onboarding tools", () => {
     await expect(invoke("record_brief_answer", { slot: "first_answer" })).resolves.toEqual(refused("verdict_missing"));
     await expect(invoke("record_brief_answer", { slot: "first_answer", verdict: "right", skip: true })).resolves.toEqual(refused("verdict_not_skippable"));
     await expect(invoke("record_brief_answer", { slot: "procedure", verdict: "right" })).resolves.toEqual(refused("verdict_only_for_first_answer"));
-    expect(input.safeParse({ slot: "voice_adjustment", text: "Warmer." }).success).toBe(false);
+    expect(input.safeParse({ slot: "voice_adjustment", text: "Warmer." }).success).toBe(true);
     await invoke("record_brief_answer", { slot: "first_answer", verdict: "right" });
     await invoke("record_brief_answer", { slot: "first_answer", verdict: "not_quite", text: "The shuttle runs on weekends only." });
 
@@ -180,7 +180,8 @@ describe("Ray's onboarding tools", () => {
     await expect(invoke("show_onboarding_card", { card: "question", slot: "procedure" })).resolves.toEqual({ refused: { code: "card_not_allowed", reason: "The interview does not ask that card now." } });
     expect(repository.cards).toEqual([]);
     const input = tools.get("show_onboarding_card")!.inputSchema;
-    expect(input.safeParse({ card: "voice" }).success).toBe(false);
+    expect(input.safeParse({ card: "go_live" }).success).toBe(false);
+    expect(input.safeParse({ card: "voice" }).success).toBe(true);
     expect(input.safeParse({ card: "sources" }).success).toBe(true);
   });
 
@@ -379,12 +380,17 @@ describe("the onboarding thread as composition wires it", () => {
     const brief = await world.start();
     await world.briefs.writeSlot({ briefId: brief.id, key: "first_question", value: { text: QUESTION, language: null }, origin: "operator", status: "settled", sourceRef: null });
     await world.briefs.writeSlot({ briefId: brief.id, key: "first_answer", value: { question: QUESTION, testSessionId: SESSION, turnId: TURN, attemptId: TURN, readSoFar: { pages: 2, files: 0 }, cited: [] }, origin: "generated", status: "settled", sourceRef: null });
+    const voice = { label: "Calm", line: "Calm and warm.", style: "Speak calmly.", greeting: "Welcome.", sample: null, sourceRef: null };
+    await world.briefs.writeSlot({ briefId: brief.id, key: "voice_options", value: { voices: [voice], names: [{ text: "Mira", reason: "Short." }], noVoiceInSource: true }, origin: "generated", status: "settled", sourceRef: null });
     const thread = brief.copilotConversationId!;
     const message = await world.repository.createMessage({ conversationId: thread, role: "copilot", content: "Cards." });
+    const identityRef = async (card: "voice" | "name") => (await world.copilot.tools.onboarding.cardFor({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, conversationId: thread }, { card })).cardRef;
     const refs = {
       sources: { briefId: brief.id },
       question: { briefId: brief.id, slot: "procedure" },
       first_answer: { briefId: brief.id, questionDigest: questionDigest(QUESTION) },
+      voice: await identityRef("voice"),
+      name: await identityRef("name"),
     };
     const deps = { threads: world.repository, cards: world.copilot.cards };
     const scope = { workspaceId: WORKSPACE, conversationId: thread };
@@ -398,7 +404,8 @@ describe("the onboarding thread as composition wires it", () => {
     }
     const reloaded = await withCopilotCards(deps, scope, [message], (error) => { throw error; });
 
-    expect(live.map((view) => view.cardType)).toEqual(["sources", "question", "first_answer"]);
+    expect(live.map((view) => view.cardType)).toEqual(["sources", "question", "first_answer", "voice", "name"]);
+    expect(live.find((view) => view.cardType === "name")?.data).toMatchObject({ names: [{ index: 0, text: "Mira", reason: "Short." }], chosen: null });
     expect(live.find((view) => view.cardType === "first_answer")?.data).toMatchObject({ question: QUESTION, answer: "Yes: twelve spaces behind the barn.", testSessionId: SESSION });
     expect(reloaded[0].cards).toEqual(live);
   });

@@ -88,13 +88,13 @@ const ADD_SOURCE_DESCRIPTION = "Put material the operator gives in this onboardi
 
 const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the brief's open question before you reply; it records what they said, never a question you ask next. "
   + "first_question: the question they most want the assistant to answer. procedure: what should happen when a guest needs a person. "
-  + "notes: a fact they want the assistant to know. first_answer: their verdict on the assistant's first answer, verdict right or not_quite, with what was wrong as text. "
+  + "notes: a fact they want the assistant to know. voice_adjustment: their own words on the voice they chose, such as a word it never uses; skip: true clears them. first_answer: their verdict on the assistant's first answer, verdict right or not_quite, with what was wrong as text. "
   + "Pass their own words as text, or skip: true when they decline a question. Never record a side question as an answer. "
   + "Returns the slot's status and nextCards, the cards the brief shows from now on. "
   + "An answer the brief declines returns refused, with a code and the reason, and records nothing.";
 
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "
-  + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; a question card names its slot and offers the brief's guesses as choices. "
+  + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; a question card names its slot and offers the brief's guesses as choices; the voice card offers the drafted voices, each with a sample reply; the name card offers the drafted names. "
   + "Returns the card's id and, for a question card, the slot it asks; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
   + "Show a card once a turn: the same card again in that turn is refused. "
   + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it. "

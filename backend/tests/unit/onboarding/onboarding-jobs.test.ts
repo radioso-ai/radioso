@@ -191,9 +191,8 @@ describe("onboarding.rank_pages", () => {
 });
 
 describe("onboarding.start_crawl", () => {
-  const handlerFor = (w: Awaited<ReturnType<typeof world>>, options: { room?: number | null; startCrawl?: WebsiteSources["startCrawl"] } = {}) => {
+  const handlerFor = (w: Awaited<ReturnType<typeof world>>, options: { startCrawl?: WebsiteSources["startCrawl"] } = {}) => {
     const websites = {
-      room: vi.fn(async () => (options.room === undefined ? null : options.room)),
       pageLimit: 500,
       startCrawl: options.startCrawl ?? vi.fn(async () => ({ jobId: "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a", documentSourceId: SITE_SOURCE, seeded: true, limitedByPlan: false })),
     };
@@ -223,26 +222,12 @@ describe("onboarding.start_crawl", () => {
       url: "https://stillwater.example",
       limit: 500,
       seedUrls: ["https://stillwater.example/anreise/parken", "https://stillwater.example/rooms", "https://stillwater.example/about/team"],
+      reserveDocuments: 10,
     });
     expect((await w.briefs.listSources(w.brief.id))[0]?.crawlJobId).toBe("5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a");
   });
 
-  it("leaves room for ten uploads under the plan", async () => {
-    const w = await ready();
-    const { handler, websites } = handlerFor(w, { room: 40 });
-    await handler.run(w.payload, context());
-    expect(websites.startCrawl).toHaveBeenCalledWith(expect.objectContaining({ limit: 30 }));
-  });
-
-  it("starts no crawl when the plan has no room beyond the uploads, and says so on the brief", async () => {
-    const w = await ready();
-    const { handler, websites } = handlerFor(w, { room: 10 });
-    await expect(handler.run(w.payload, context())).resolves.toEqual({ skipped: "limited_by_plan" });
-    expect(websites.startCrawl).not.toHaveBeenCalled();
-    expect(w.current().observed.crawlRefusedSourceIds).toEqual([w.site.id]);
-  });
-
-  it("records a refusal the crawler gives at start the same way", async () => {
+  it("records on the brief that the plan left no room beyond the uploads it holds back", async () => {
     const w = await ready();
     const startCrawl = vi.fn(async () => { throw new AppError(429, "usage_limit_exceeded", "The plan's document limit is reached"); });
     const { handler } = handlerFor(w, { startCrawl });

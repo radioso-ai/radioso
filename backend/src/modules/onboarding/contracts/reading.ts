@@ -92,11 +92,14 @@ export interface SiteUrlDiscovery {
 export interface WebsiteSources {
   /** Checks the URL against the public-website policy and registers the site; no crawl starts. */
   register(input: { workspaceId: string; url: string }): Promise<{ documentSourceId: string; url: string }>;
-  /** The pages the plan leaves room for in this source: what it holds plus what the plan has left. Null when nothing caps it. */
-  room(input: { workspaceId: string; documentSourceId: string }): Promise<number | null>;
   /** The deployment's crawl size for a first read. */
   readonly pageLimit: number;
-  startCrawl(input: { workspaceId: string; url: string; limit: number; seedUrls: readonly string[] }): Promise<{
+  /**
+   * Starts the crawl at `limit` pages, or fewer when the plan's documents bind once
+   * `reserveDocuments` are held back for uploads; `limitedByPlan` then. Refused with
+   * `usage_limit_exceeded` when no page is left.
+   */
+  startCrawl(input: { workspaceId: string; url: string; limit: number; seedUrls: readonly string[]; reserveDocuments: number }): Promise<{
     jobId: string;
     documentSourceId: string | null;
     seeded: boolean;

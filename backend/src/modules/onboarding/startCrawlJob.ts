@@ -8,8 +8,8 @@ import { startCrawlJob, type CrawlStartTrigger } from "./jobs.js";
 import { completed, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 
 /**
- * Documents the plan keeps free during setup: a crawl stops this far short of the plan's room, so
- * the operator can still upload files and notes while the site is read.
+ * Documents the plan keeps free during setup: the crawler stops a first crawl this far short of
+ * the plan's room, so the operator can still upload files and notes while the site is read.
  */
 const UPLOAD_RESERVE = 10;
 
@@ -19,7 +19,7 @@ const MAX_SEEDS = 50;
 interface StartCrawlJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly progress: SourceProgress;
-  readonly websites: Pick<WebsiteSources, "room" | "pageLimit" | "startCrawl">;
+  readonly websites: Pick<WebsiteSources, "pageLimit" | "startCrawl">;
   readonly discovery: SiteUrlDiscovery;
 }
 
@@ -51,18 +51,14 @@ const startCrawl = async (
     await deps.briefs.recordCrawlRefused({ briefId: brief.id, sourceId: source.id });
     return skipped("limited_by_plan");
   };
-  const room = await deps.websites.room({ workspaceId: brief.workspaceId, documentSourceId: source.documentSourceId });
-  const limit = room === null ? deps.websites.pageLimit : Math.min(deps.websites.pageLimit, room - UPLOAD_RESERVE);
-  if (limit < 1) return refuse();
-
   const ranked = (slotOf(await deps.briefs.listSlots(brief.id), "ranked_pages")?.value?.sources ?? [])
     .find((entry) => entry.sourceId === source.id)?.urls ?? [];
   const seedUrls = await seedOrder(deps, site.url, ranked, signal);
   let started: Awaited<ReturnType<WebsiteSources["startCrawl"]>>;
   try {
-    started = await deps.websites.startCrawl({ workspaceId: brief.workspaceId, url: site.url, limit, seedUrls });
+    started = await deps.websites.startCrawl({ workspaceId: brief.workspaceId, url: site.url, limit: deps.websites.pageLimit, seedUrls, reserveDocuments: UPLOAD_RESERVE });
   } catch (error) {
-    // Another crawl or an upload took the room between the read above and the start.
+    // The plan has no page left once the uploads' reserve is held back.
     if (error instanceof AppError && error.code === USAGE_LIMIT_EXCEEDED_CODE) return refuse();
     throw error;
   }
@@ -70,7 +66,7 @@ const startCrawl = async (
   return completed;
 };
 
-/** `onboarding.start_crawl`: starts a site's crawl once, capped below the plan's room and seeded with the ranked pages. */
+/** `onboarding.start_crawl`: starts a site's crawl once, seeded with the ranked pages; the crawler caps it below the plan's room. */
 export const createStartCrawlJobHandler = (deps: StartCrawlJobDependencies): BackgroundJobHandlerRegistration =>
   backgroundJobHandler(startCrawlJob, (payload, context) =>
     runOnboardingJob(deps, { kind: startCrawlJob.kind, ...payload }, context, () => startCrawl(deps, payload, context.signal)));

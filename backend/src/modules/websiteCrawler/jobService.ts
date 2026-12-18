@@ -153,6 +153,11 @@ export class WebsiteCrawlJobService {
      * call starts takes them: a source already crawling is never reordered, and the result says so.
      */
     seedUrls?: readonly string[];
+    /**
+     * Documents of the plan this start leaves free for other uploads: the job's limit stops this
+     * many short of what the plan has left. The source keeps `limit`, so later crawls hold none back.
+     */
+    reserveDocuments?: number;
   }): Promise<{
     jobId: string;
     sourceId: string | null;
@@ -179,7 +184,7 @@ export class WebsiteCrawlJobService {
       workspaceId: input.workspaceId,
       url: requestedUrl,
     }) ?? null;
-    const cap = await this.capToPlan({ ...input, sourceId: existing?.id ?? null });
+    const cap = await this.capToPlan({ ...input, sourceId: existing?.id ?? null, reserve: input.reserveDocuments ?? 0 });
     const limitedByPlan = cap.kind === "capped";
     const checkpoint = seeds.urls.length > 0 || limitedByPlan
       ? { ...emptyWebsiteCrawlCheckpoint(), queuedUrls: seeds.urls, limitedByPlan }
@@ -248,16 +253,18 @@ export class WebsiteCrawlJobService {
     workspaceId: string;
     sourceId: string | null;
     limit: number;
+    reserve?: number;
   }): Promise<Exclude<CrawlCap, { kind: "exhausted" }>> {
     const allowance = await this.dependencies.documentAllowance?.documentAllowance({
       accountId: input.accountId,
       workspaceId: input.workspaceId,
       sourceId: input.sourceId,
     }) ?? null;
-    const cap = capCrawlToAllowance({ requested: input.limit, allowance });
+    const cap = capCrawlToAllowance({ requested: input.limit, allowance, reserve: input.reserve ?? 0 });
     if (cap.kind === "exhausted") {
+      const held = input.reserve ? `, and this crawl keeps ${input.reserve} of them free for other uploads` : "";
       throw usageLimitExceeded(
-        `The plan's document limit is reached: ${cap.used} of ${cap.limit} documents are stored, so there is no room to add pages. Remove documents or choose a plan with a higher limit.`,
+        `The plan's document limit is reached: ${cap.used} of ${cap.limit} documents are stored${held}, so there is no room to add pages. Remove documents or choose a plan with a higher limit.`,
         { resource: "stored_documents", limit: cap.limit, used: cap.used },
       );
     }

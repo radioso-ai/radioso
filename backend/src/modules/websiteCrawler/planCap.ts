@@ -26,13 +26,14 @@ export type CrawlCap =
 /**
  * The page limit a crawl may start with: what it asked for, or what the source can hold, whichever
  * is smaller. A source holds the pages it already stores, which a crawl replaces, plus every
- * document the plan has left. `exhausted` when that is no page at all.
+ * document the plan has left, less the `reserve` a start holds back for documents other than the
+ * crawl's. `exhausted` when that is no page at all.
  */
-export const capCrawlToAllowance = (input: { requested: number; allowance: DocumentAllowance | null }): CrawlCap => {
+export const capCrawlToAllowance = (input: { requested: number; allowance: DocumentAllowance | null; reserve?: number }): CrawlCap => {
   const { requested, allowance } = input;
   if (!allowance || allowance.limit === null) return { kind: "uncapped", limit: requested };
   const remaining = Math.max(allowance.limit - allowance.used, 0);
-  const room = remaining + allowance.sourceDocuments;
+  const room = remaining + allowance.sourceDocuments - Math.max(input.reserve ?? 0, 0);
   if (room < 1) return { kind: "exhausted", remaining, limit: allowance.limit, used: allowance.used };
   if (room >= requested) return { kind: "uncapped", limit: requested };
   return { kind: "capped", limit: room, remaining };

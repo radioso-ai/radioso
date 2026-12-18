@@ -35,8 +35,6 @@ export const buildOnboardingServices = (input: {
     workspaces: repositories.workspaceRepository,
     documents: input.documents.documentIngestionService,
     crawls: input.documents.websiteCrawlJobService,
-    capacity: infrastructure.documentCapacityReader,
-    sources: repositories.documentSourceRepository,
     keyPages: { crawler: input.crawlerProvider, assertPublicWebsiteUrl },
     discovery: createRadiosoSiteUrlDiscovery({ enabled: () => input.crawlingEnabled }),
     crawlerLimits: input.crawlerLimits,

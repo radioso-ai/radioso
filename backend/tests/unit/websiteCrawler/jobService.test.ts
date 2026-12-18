@@ -681,6 +681,31 @@ describe("website crawl job service", () => {
       expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({ limit: 250 }));
     });
 
+    it("holds back the documents a start reserves: caps the job, marks it limited by plan, and saves the requested limit", async () => {
+      const resolveSource = vi.fn().mockResolvedValue({ id: sourceId });
+      const createForSource = vi.fn().mockImplementation(async (input) => ({ job: { id: "job-1", workspaceId, sourceId, requestedUrl: input.requestedUrl, limit: input.limit, checkpoint: input.checkpoint }, created: true }));
+      const service = new WebsiteCrawlJobService({
+        repository: { createForSource } as never,
+        dispatcher: { dispatch: vi.fn().mockResolvedValue(undefined) },
+        documentIngestionService: { resolveSource, findWebsiteSource: vi.fn().mockResolvedValue(null) } as never,
+        assertCrawlUrlAllowed: vi.fn().mockResolvedValue(undefined),
+        documentAllowance: { documentAllowance: async () => ({ limit: 300, used: 0, sourceDocuments: 0 }) },
+      });
+
+      const result = await service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 500, reserveDocuments: 10 });
+
+      expect(createForSource).toHaveBeenCalledWith(expect.objectContaining({ limit: 290, checkpoint: expect.objectContaining({ limitedByPlan: true }) }));
+      expect(resolveSource.mock.calls[0][0].source.config.limit).toBe(500);
+      expect(result.limitedByPlan).toBe(true);
+    });
+
+    it("refuses a start its reserve leaves no page for, and registers no source", async () => {
+      const { service, create, createForSource } = harness({ limit: 300, used: 295, sourceDocuments: 0 });
+      await expect(service.enqueue({ workspaceId, url: "https://stillwater.example", limit: 100, reserveDocuments: 10 })).rejects.toMatchObject({ code: "usage_limit_exceeded" });
+      expect(create).not.toHaveBeenCalled();
+      expect(createForSource).not.toHaveBeenCalled();
+    });
+
     it("caps a recrawl of a source at the pages it stores plus what remains, so one after a capped crawl still runs", async () => {
       // The first crawl stopped at 280 of the plan's 300; the saved request is still 1,000.
       const { service, createForSource, documentAllowance } = harness({ limit: 300, used: 300, sourceDocuments: 280 });

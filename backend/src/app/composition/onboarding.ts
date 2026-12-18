@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { OnboardingBriefRepository } from "../../db/repositories/onboardingBriefRepository.js";
 import { OnboardingMaterialRepository } from "../../db/repositories/onboardingMaterialRepository.js";
 import { readKeyPages, type KeyPageReaderDependencies } from "../../modules/agentWizard/public.js";
-import type { DocumentSourceRepositoryPort } from "../../modules/documents/contracts/documentSources.js";
 import {
   OnboardingService,
   createFirstAnswerJobHandler,
@@ -27,11 +26,10 @@ import type { WebsiteCrawlJobService } from "../../modules/websiteCrawler/jobSer
 import { DEFAULT_WEBSITE_CRAWL_POLICY } from "../../modules/websiteCrawler/policy.js";
 import { assertPublicWebsiteUrl, normalizeBaseUrl, type SiteUrlDiscoveryPort } from "../../modules/websiteCrawler/public.js";
 import type { BackgroundJobHandlerRegistration, BackgroundJobQueue } from "../../shared/background-jobs/index.js";
-import { USAGE_LIMIT_EXCEEDED_CODE, type DocumentCapacityReadPort } from "../../shared/domain/usageLimitPolicy.js";
+import { USAGE_LIMIT_EXCEEDED_CODE } from "../../shared/domain/usageLimitPolicy.js";
 import type { createRewriteTierStructuredInferenceFactory } from "../../shared/infra/llm/contextualGateways.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import type { ResponseLanguageDetector } from "../../shared/services/responseLanguageDetector.js";
-import { crawlAllowanceFromCapacity } from "./websiteCrawlAllowance.js";
 
 /** The two ingestion calls onboarding makes: pasted text as a document, and a site as a source. */
 interface OnboardingDocumentIngestion {
@@ -58,13 +56,10 @@ const siteUrlDiscovery = (discovery: SiteUrlDiscoveryPort): SiteUrlDiscovery => 
 const websiteSources = (input: {
   documents: Pick<OnboardingDocumentIngestion, "resolveSource">;
   crawls: Pick<WebsiteCrawlJobService, "enqueue">;
-  capacity: Pick<DocumentCapacityReadPort, "getDocumentCapacityUsage">;
-  sources: Pick<DocumentSourceRepositoryPort, "countDocumentsBySource">;
   crawlerLimits: { readonly defaultLimit: number; readonly maxLimit: number };
   accountOf: AccountOf;
 }): WebsiteSources => {
   const pageLimit = Math.max(1, Math.min(input.crawlerLimits.defaultLimit, input.crawlerLimits.maxLimit));
-  const allowance = crawlAllowanceFromCapacity({ capacity: input.capacity, sources: input.sources });
   return {
     pageLimit,
     register: async ({ workspaceId, url }) => {
@@ -77,12 +72,8 @@ const websiteSources = (input: {
       });
       return { documentSourceId: source.id, url: requestedUrl };
     },
-    room: async ({ workspaceId, documentSourceId }) => {
-      const plan = await allowance.documentAllowance({ accountId: await input.accountOf(workspaceId), workspaceId, sourceId: documentSourceId });
-      return plan === null || plan.limit === null ? null : Math.max(0, plan.limit - plan.used + plan.sourceDocuments);
-    },
-    startCrawl: async ({ workspaceId, url, limit, seedUrls }) => {
-      const started = await input.crawls.enqueue({ accountId: await input.accountOf(workspaceId), workspaceId, url, limit, seedUrls });
+    startCrawl: async ({ workspaceId, url, limit, seedUrls, reserveDocuments }) => {
+      const started = await input.crawls.enqueue({ accountId: await input.accountOf(workspaceId), workspaceId, url, limit, seedUrls, reserveDocuments });
       return { jobId: started.jobId, documentSourceId: started.sourceId, seeded: started.seeded, limitedByPlan: started.limitedByPlan };
     },
   };
@@ -145,8 +136,6 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly workspaces: Pick<WorkspaceRepositoryPort, "findById">;
   readonly documents: OnboardingDocumentIngestion;
   readonly crawls: Pick<WebsiteCrawlJobService, "enqueue">;
-  readonly capacity: Pick<DocumentCapacityReadPort, "getDocumentCapacityUsage">;
-  readonly sources: Pick<DocumentSourceRepositoryPort, "countDocumentsBySource">;
   readonly keyPages: KeyPageReaderDependencies;
   readonly discovery: SiteUrlDiscoveryPort;
   readonly crawlerLimits: { readonly defaultLimit: number; readonly maxLimit: number };

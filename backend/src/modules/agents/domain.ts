@@ -1,7 +1,7 @@
 import { badRequest } from "../../shared/domain/errors.js";
 import { normalizeLocaleTag } from "../../shared/domain/locale.js";
 import { PUBLIC_ASSISTANT_FALLBACK_NAME } from "../../shared/domain/responseIdentity.js";
-import { defaultWebsiteEmbedTheme, type WebsiteEmbedThemeSettings } from "../../shared/domain/websiteEmbed.js";
+import { defaultWebsiteEmbedTheme, withoutFixedEmbedCopy, type WebsiteEmbedThemeSettings } from "../../shared/domain/websiteEmbed.js";
 import { isKnownModelForProvider } from "../../shared/infra/llm/knownModels.js";
 import type { LlmProviderName } from "../../shared/infra/llm/providerTypes.js";
 import { stringifyUnknown } from "../../shared/text/stringifyUnknown.js";
@@ -579,21 +579,21 @@ const normalizeEmbedCopy = (value: unknown): AgentEmbedCopyPacks => {
     if (!Object.prototype.hasOwnProperty.call(output, normalizedLocale) && Object.keys(output).length >= MAX_EMBED_COPY_LOCALES) {
       throw badRequest(`websiteEmbedCopy must not exceed ${MAX_EMBED_COPY_LOCALES} locales`);
     }
-    output[normalizedLocale] = normalizeStringRecord(rawPack, `websiteEmbedCopy.${normalizedLocale}`, {
+    output[normalizedLocale] = withoutFixedEmbedCopy(normalizeStringRecord(rawPack, `websiteEmbedCopy.${normalizedLocale}`, {
       maxKeys: 30,
       maxKeyLength: 80,
       maxValueLength: 500,
-    });
+    }));
   }
   return output;
 };
 
 const normalizeEmbedExpertOverrides = (value: unknown): AgentEmbedExpertOverrides =>
-  normalizeStringRecord(value, "websiteEmbedExpertOverrides", {
+  withoutFixedEmbedCopy(normalizeStringRecord(value, "websiteEmbedExpertOverrides", {
     maxKeys: 40,
     maxKeyLength: 80,
     maxValueLength: 500,
-  });
+  }));
 
 const normalizeSurfaceExtensions = (
   value: unknown,

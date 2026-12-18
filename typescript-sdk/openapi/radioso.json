@@ -3626,7 +3626,8 @@
                   "additionalProperties": {
                     "type": "string"
                   }
-                }
+                },
+                "description": "Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
               },
               "expertOverrides": {
                 "type": "object",
@@ -4637,7 +4638,8 @@
                       "additionalProperties": {
                         "type": "string"
                       }
-                    }
+                    },
+                    "description": "Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
                   },
                   "expertOverrides": {
                     "type": "object",

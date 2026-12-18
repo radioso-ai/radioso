@@ -86,12 +86,12 @@ These chips belong to the agent's retrieval answer, not to the widget. The Web c
 | **New chat button** | Clear chat |
 | **Contact-human button** | Talk to a human |
 | **Contact-human message** | I want to talk to a human. |
-| **Disclaimer** | `{name}` uses AI and can make mistakes. |
-| **AI chip** | AI |
 | **Privacy notice link** | Privacy policy |
 | **Full-screen button** | Open full screen |
 | **New-tab menu item** | Open in new tab |
 | **Agent-unavailable message** | This assistant isn't available right now. Please try again later. |
+
+Two lines are not on this list: the AI chip next to the assistant's name and the disclaimer under the composer ("`{name}` uses AI and can make mistakes."). Visitors always see them in their own language, so every agent says it is an AI assistant. A value for either in a pack, an expert override or a `?copy=` parameter is ignored.
 
 The widget picks a language from the visitor's browser. Spanish, French, German, Italian, Portuguese, Dutch, Polish, Chinese, Japanese, and Russian are built in. **Add a translation** creates a pack for one language code, such as `it` or `fr-CA`, so you can change the wording for that language. A visitor gets the pack for their exact language first, then the one for its base language, so `fr-CA` falls back to `fr`.
 

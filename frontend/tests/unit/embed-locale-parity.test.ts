@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 
 import { readEmbedLauncherScript, renderEmbedLauncherScript } from '@/lib/embed-launcher-script'
 import { BUILT_IN_EMBED_LOCALE_PACKS, TRANSLATABLE_COPY_KEYS } from '@/lib/embed-locale-packs'
-import { COPY_OVERRIDE_KEYS } from '@/lib/embed-widget'
+import { COPY_OVERRIDE_KEYS, FIXED_COPY_KEYS } from '@/lib/embed-widget'
 
 // The launcher (`radioso-embed-launcher.js`) is one plain script that cannot
 // import a module, so the route serving it fills its locale packs and copy-key
@@ -57,14 +57,20 @@ describe('launcher locale-pack parity', () => {
       Object.keys(pack).forEach((key) => packKeys.add(key))
     }
     for (const key of packKeys) {
+      if ((FIXED_COPY_KEYS as readonly string[]).includes(key)) continue
       expect(launcherCopyKeys, `copyOverrideKeys missing ${key}`).toContain(key)
     }
   })
 
   it('whitelists every translatable in-frame copy key for operator packs', () => {
     for (const key of TRANSLATABLE_COPY_KEYS) {
+      if ((FIXED_COPY_KEYS as readonly string[]).includes(key)) continue
       expect(launcherCopyKeys, `copyOverrideKeys missing ${key}`).toContain(key)
     }
+  })
+
+  it('keeps the fixed AI wording out of the whitelist, so no pack or parameter replaces it', () => {
+    for (const key of FIXED_COPY_KEYS) expect(launcherCopyKeys).not.toContain(key)
   })
 
   it('only whitelists real copy keys plus the launcher-only teaser', () => {

@@ -668,8 +668,8 @@ export const createAgentRoutes = (dependencies: AgentRouteDependencies): Router 
       try {
         const { workspaceId } = res.locals as { workspaceId: string };
         const parsed = agentParamsSchema.parse(req.params);
-        const result = await dependencies.routineDraftAssistService.draft(workspaceId, parsed.agentId, req.body);
-        res.status(200).json(result);
+        const { draft, validation } = await dependencies.routineDraftAssistService.draft(workspaceId, parsed.agentId, req.body);
+        res.status(200).json({ draft, validation });
       } catch (error) {
         next(error);
       }

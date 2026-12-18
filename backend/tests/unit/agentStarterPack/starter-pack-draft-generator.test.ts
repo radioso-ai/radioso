@@ -512,12 +512,15 @@ describe("parseStarterPackDraft", () => {
     expect(parsed!.droppedDirectiveCount).toBe(0);
   });
 
+  it("reads a routine without a procedure, which the generator then requires unless the caller gave one", () => {
+    expect(parseStarterPackDraft(JSON.stringify({ ...englishModelOutput, routine: { name: "book-appointment" } }))?.draft.routine).toEqual({ name: "book-appointment" });
+  });
+
   it.each([
     ["a missing routine", { directives: englishModelOutput.directives }],
     ["a null routine", { ...englishModelOutput, routine: null }],
     ["a list of routines", { ...englishModelOutput, routines: [englishModelOutput.routine], routine: undefined }],
     ["an array where the routine object belongs", { ...englishModelOutput, routine: [englishModelOutput.routine] }],
-    ["a routine without a procedure", { ...englishModelOutput, routine: { name: "book-appointment" } }],
     ["no directives", { ...englishModelOutput, directives: [] }],
     ["only invalid directives", { ...englishModelOutput, directives: [{ name: "x" }, { ...englishModelOutput.directives[1], name: defaultAnswerDirectives[0].name }] }],
     ["directives that are not a list", { ...englishModelOutput, directives: englishModelOutput.directives[0] }],

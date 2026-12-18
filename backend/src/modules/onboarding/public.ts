@@ -10,5 +10,6 @@ export { createFirstReadJobHandler } from "./firstReadJob.js";
 export { createRankPagesJobHandler } from "./rankPagesJob.js";
 export { createStartCrawlJobHandler } from "./startCrawlJob.js";
 export { createFirstAnswerJobHandler } from "./firstAnswerJob.js";
+export { createAssembleJobHandler } from "./assembleJob.js";
 export { firstAnswerClosedReasons, sourceReadingStates } from "./domain/firstAnswerGate.js";
 export { slotOrigins, slotStatuses } from "./contracts/slots.js";

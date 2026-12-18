@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 
 import { OnboardingBriefRepository } from "../../db/repositories/onboardingBriefRepository.js";
 import { OnboardingMaterialRepository } from "../../db/repositories/onboardingMaterialRepository.js";
+import type { StarterPackDraftService } from "../../modules/agentStarterPack/public.js";
 import { readKeyPages, type KeyPageReaderDependencies } from "../../modules/agentWizard/public.js";
 import {
   OnboardingService,
+  createAssembleJobHandler,
   createFirstAnswerJobHandler,
   createFirstReadJobHandler,
   createRankPagesJobHandler,
@@ -16,6 +18,7 @@ import {
   type LanguageDetector,
   type OnboardingModelCalls,
   type OnboardingObservability,
+  type PackDrafter,
   type SetupOutcomesReader,
   type SiteUrlDiscovery,
   type WebsiteSources,
@@ -126,6 +129,33 @@ const languageDetector = (detector: ResponseLanguageDetector): LanguageDetector 
   },
 });
 
+/** A BCP 47 tag as the language label the starter pack's prompts take ("de" becomes "German"); undefined when it names no language. */
+const languageLabel = (tag: string): string | undefined => {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(tag) ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The starter pack drafted from the operator's procedure, with its routine optional: a job keeps the rules even if no routine could be written. */
+const packDrafter = (service: Pick<StarterPackDraftService, "draft">): PackDrafter => ({
+  draft: async ({ workspaceId, agentId, purpose, procedure, facts, language, signal }) => {
+    const outputLanguage = language ? languageLabel(language) : undefined;
+    const pack = await service.draft(workspaceId, agentId, purpose, {
+      signal,
+      brief: { procedure, facts, routineOptional: true, ...(outputLanguage ? { outputLanguage } : {}) },
+    });
+    const routine = pack.items.find((item) => item.kind === "routine");
+    return {
+      directives: pack.items.flatMap((item) => (item.kind === "directive" ? [item.directive] : [])),
+      routine: routine?.kind === "routine" && pack.routineOrigin
+        ? { draft: routine.routine, origin: pack.routineOrigin, validation: routine.validation }
+        : null,
+    };
+  },
+});
+
 export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly db: Db;
   readonly queue: Pick<BackgroundJobQueue, "enqueue">;
@@ -141,6 +171,7 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly inference: ReturnType<typeof createRewriteTierStructuredInferenceFactory>;
   readonly languageDetector: ResponseLanguageDetector;
   readonly setupOutcomes: SetupOutcomesReader;
+  readonly starterPackDraftService: Pick<StarterPackDraftService, "draft">;
 }
 
 /** The onboarding brief's service and its four jobs, over Postgres and the modules that read material. */
@@ -169,6 +200,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
       createRankPagesJobHandler({ ...observability, briefs, progress: material, discovery, languages, models, jobs: input.queue }),
       createStartCrawlJobHandler({ ...observability, briefs, progress: material, websites, discovery, jobs: input.queue }),
       createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: draftAnswerProbe(createKeyedTestTurns(input.executions), accountOf), excerpts: material }),
+      createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models }),
     ],
   };
 };

@@ -7,8 +7,10 @@ export {
   starterPackDraftRequestSchema,
   starterPackIdempotencyKeySchema,
   starterPackItemKeySchema,
+  starterPackRoutineOrigins,
   type StarterPackApplyRequest,
 } from "./contracts.js";
+export { ModelFallbackRoutineTextWriter } from "./fallbackRoutine.js";
 export {
   StarterPackApplyService,
   starterPackRequestFingerprint,

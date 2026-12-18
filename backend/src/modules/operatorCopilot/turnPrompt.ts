@@ -24,6 +24,8 @@ ${JSON.stringify(buildCopilotNeverListContext(workspaceKey))}`;
  */
 export interface CopilotAnsweredCardTurn {
   readonly cardType: string;
+  /** The answer ended the onboarding of the assistant: this reply closes it, in Ray's ordinary mode. */
+  readonly setupComplete: boolean;
   readonly next: { readonly cardType: string; readonly placement: "shown" | "open_above" } | null;
 }
 
@@ -46,6 +48,6 @@ export const buildCopilotTurnInput = (pageContext: CopilotPageContext, priorTran
     "- rendered entities (typed data):",
     JSON.stringify(pageContext.entities),
   ].join("\n");
-  const answered = answeredCard ? `\n\nThe operator answered a card of type ${JSON.stringify(answeredCard.cardType)}; this message is the card's label. The answer is already recorded, so record nothing from this message and add nothing from it again.${nextCardLine(answeredCard.next)}` : "";
+  const answered = answeredCard ? `\n\nThe operator answered a card of type ${JSON.stringify(answeredCard.cardType)}; this message is the card's label. The answer is already recorded, so record nothing from this message and add nothing from it again.${answeredCard.setupComplete ? " Setup is complete: this answer was its last step, so close it with one short, warm line, ask nothing about setup, and record or show nothing." : ""}${nextCardLine(answeredCard.next)}` : "";
   return `${priorTranscript ?? ""}${context}${answered}\n\nCurrent operator message:\n${message}`;
 };

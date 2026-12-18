@@ -123,7 +123,7 @@ export class CopilotTurnRunner {
     const turnId = randomUUID();
     const now = this.deps.now ?? (() => new Date());
     const startedAt = now();
-    const { mode, reservation, answeredCard } = await this.admit(input, conversation.id);
+    const { mode, reservation, answeredCard, modeEnded } = await this.admit(input, conversation.id);
     let terminalPersisted = false;
     const activity: TurnActivity = [];
     const labels = new Map(this.deps.tools.map((tool) => [tool.name, tool.uiLabel]));
@@ -167,7 +167,7 @@ export class CopilotTurnRunner {
       const stream = this.deps.capabilityRunner.runStreaming(
         {
           systemPrompt: buildCopilotSystemPrompt(this.deps.prompt, workspaceKey, context, this.deps.modePrompts?.[mode.mode] ?? null),
-          userMessage: buildCopilotTurnInput(input.pageContext, priorTranscript, input.message, answeredCard ? answeredCardTurn(answeredCard.cardType, nextCard) : null),
+          userMessage: buildCopilotTurnInput(input.pageContext, priorTranscript, input.message, answeredCard ? answeredCardTurn(answeredCard.cardType, nextCard, modeEnded) : null),
           usageContext: {
             workspaceId: input.workspaceId,
             // Ray's own conversation and this turn's operator message -- never conversationId or
@@ -250,10 +250,14 @@ export class CopilotTurnRunner {
 
   /**
    * What a turn settles before it streams: its mode, the onboarding cap and the answer reservation.
+   * A card answer settles after the reservation, and an answer that ends the mode (the last card of
+   * onboarding) decides the mode again: the closing turn runs in the mode the thread has now, with
+   * that mode's tools and prompt. It stays priced as the onboarding turn it was admitted as, so the
+   * reservation, the onboarding cap and the usage it commits agree.
    * A refusal here reaches the operator as the request's error, so the conversation is freed first;
    * a held lock would answer every later turn on it with a conflict.
    */
-  private async admit(input: CopilotTurnInput, conversationId: string): Promise<{ mode: CopilotTurnMode; reservation: UsageLimitReservation; answeredCard: CopilotStoredCard | null }> {
+  private async admit(input: CopilotTurnInput, conversationId: string): Promise<{ mode: CopilotTurnMode; reservation: UsageLimitReservation; answeredCard: CopilotStoredCard | null; modeEnded: boolean }> {
     let reservation: UsageLimitReservation | null = null;
     try {
       const mode = this.deps.mode
@@ -268,7 +272,12 @@ export class CopilotTurnRunner {
         usage: MODE_USAGE[mode.mode],
       });
       const answeredCard = input.cardAnswer ? await this.settleCardAnswer(input, conversationId, input.cardAnswer) : null;
-      return { mode, reservation, answeredCard };
+      const settledMode = answeredCard && this.deps.mode
+        ? await this.deps.mode.modes.modeFor({ workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, conversationId })
+        : mode;
+      const modeEnded = settledMode.mode !== mode.mode;
+      if (modeEnded) setTraceAttributes({ "copilot.mode": settledMode.mode });
+      return { mode: settledMode, reservation, answeredCard, modeEnded };
     } catch (error) {
       await reservation?.release();
       await this.deps.repository.finishTurn({ id: conversationId, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
@@ -458,8 +467,9 @@ const trackActivity = (trace: AgentTraceEvent, labels: ReadonlyMap<string, strin
   }
 };
 
-const answeredCardTurn = (cardType: string, next: CopilotCardAfterAnswer | null): CopilotAnsweredCardTurn => ({
+const answeredCardTurn = (cardType: string, next: CopilotCardAfterAnswer | null, setupComplete: boolean): CopilotAnsweredCardTurn => ({
   cardType,
+  setupComplete,
   next: next ? { cardType: next.placement === "shown" ? next.view.cardType : next.cardType, placement: next.placement } : null,
 });
 

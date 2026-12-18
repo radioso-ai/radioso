@@ -275,6 +275,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
     return brief;
   };
   const audits: Array<{ eventType: string; metadata: Record<string, unknown> }> = [];
+  const reservations: string[] = [];
   const copilotServiceOver = (gateway: ModelToolCallingGateway) => new OperatorCopilotService({
     contributedProposals: noContributedCopilotProposals,
     repository,
@@ -282,7 +283,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
     mode: copilot,
     modePrompts: { onboarding: "Onboarding section." },
     capabilityRunner: new AgenticCapabilityRunner({ runtime: new DefaultAgentRuntime({ gateway }) }),
-    usageLimitPolicy: { reserveAnswer: async () => ({ commit: async () => {}, release: async () => {} }) } as unknown as ConstructorParameters<typeof OperatorCopilotService>[0]["usageLimitPolicy"],
+    usageLimitPolicy: { reserveAnswer: async (input: { usage: string }) => { reservations.push(input.usage); return { commit: async () => {}, release: async () => {} }; } } as unknown as ConstructorParameters<typeof OperatorCopilotService>[0]["usageLimitPolicy"],
     auditService: { record: async (event) => { audits.push({ eventType: event.eventType, metadata: event.metadata }); } },
     workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "inn" },
     prompt: "You are Ray.",
@@ -300,7 +301,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
     })) events.push(event);
     return events;
   };
-  return { briefs, progress, jobs, repository, copilot, service, interview, start, deliver, copilotService, copilotServiceOver, audits, turn, answers, live, conversations, launchAudit };
+  return { briefs, progress, jobs, repository, copilot, service, interview, start, deliver, copilotService, copilotServiceOver, audits, turn, answers, live, conversations, launchAudit, reservations };
 };
 
 describe("the onboarding thread as composition wires it", () => {
@@ -705,6 +706,32 @@ describe("the cards that close the onboarding thread as composition wires them",
     expect(world.launchAudit.record).toHaveBeenCalledWith({ workspaceId: WORKSPACE, briefId: brief.id, conversationId: CONVERSATION, operatorUserId: OPERATOR, by: "operator" });
     const reloaded = (await world.copilotService([]).get(WORKSPACE, OPERATOR, thread))?.messages[0]?.cards;
     expect(reloaded).toEqual([expect.objectContaining({ cardType: "first_conversation", answeredAt: expect.any(String), data: expect.objectContaining({ answeredBy: "operator", result: { kind: "mail_not_sent" } }) })]);
+  });
+
+  it("runs the turn that answers the first-conversation card in the default mode: no onboarding tools, the default prompt, and setup said to be complete", async () => {
+    const world = composed();
+    const { brief, thread } = await signedBrief(world);
+    await world.briefs.recordFirstConversation({ briefId: brief.id, conversationId: CONVERSATION });
+    deliverySeen(world, "sent");
+    const message = await world.repository.createMessage({ conversationId: thread, role: "copilot", content: "Someone just used your link." });
+    const card = await world.repository.createCard({ workspaceId: WORKSPACE, conversationId: thread, cardType: "first_conversation", cardRef: { briefId: brief.id, conversationId: CONVERSATION } });
+    await world.repository.attachCardsToMessage({ workspaceId: WORKSPACE, conversationId: thread, cardIds: [card.id], messageId: message.id });
+    const requests: ModelToolCallRequest[] = [];
+    const gateway: ModelToolCallingGateway = { request: async (request) => { requests.push(request); return { assistantMessage: "You are all set.", toolCalls: [] }; } };
+
+    const events = await world.turn(world.copilotServiceOver(gateway), thread, { message: "That was me", cardAnswer: { cardId: card.id, answer: { by: "operator" } } });
+
+    const first = requests[0];
+    expect(first.systemPrompt).not.toContain("Onboarding section.");
+    const offered = first.toolSchemas.map((schema) => schema.name);
+    expect(offered).not.toContain("record_brief_answer");
+    expect(offered).not.toContain("show_onboarding_card");
+    expect(first.transcript.filter((entry) => entry.role === "user").map((entry) => entry.content).join("\n")).toContain("Setup is complete");
+    expect(events.filter((event) => event.event === "activity")).toEqual([]);
+    expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
+    expect(world.audits.find((audit) => audit.eventType === "copilot.turn.started")?.metadata).toMatchObject({ mode: "default" });
+    // Admitted and priced as the onboarding turn it ends, so the reserved kind and the cap count agree.
+    expect(world.reservations).toEqual(["onboarding"]);
   });
 
   it("presents the first-conversation card live exactly as a reload presents it", async () => {

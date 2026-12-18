@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { AppError } from "../../../src/shared/domain/errors.js";
+import type { AppLogger } from "../../../src/shared/observability/logger.js";
+
 import {
   CopilotConflictError,
   OperatorCopilotService,
@@ -427,8 +430,10 @@ describe("OperatorCopilotService proposal apply-claim recovery", () => {
     applyIfVersionMatches: CopilotProposalAdapter["applyIfVersionMatches"],
     canRetryAfterInterruptedApply?: CopilotProposalAdapter["canRetryAfterInterruptedApply"],
     auditService: { record: (input: unknown) => Promise<void> } = { record: vi.fn(async () => {}) },
+    logger?: AppLogger,
   ) =>
     new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
+      ...(logger ? { logger } : {}),
       repository,
       capabilityRunner: { runStreaming: vi.fn() },
       usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release: vi.fn(async () => {}) })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn() },
@@ -495,6 +500,23 @@ describe("OperatorCopilotService proposal apply-claim recovery", () => {
 
     await expect(service.applyProposal({ surface: "dashboard", workspaceId: "workspace", accountId: "account", operatorUserId: "operator", proposalId: proposal.id }))
       .rejects.toBeInstanceOf(CopilotConflictError);
+  });
+
+  it("says why an apply whose adapter threw failed: a stable reason on the proposal, the error's code in the log and the audit, never its message", async () => {
+    const repository = new MemoryCopilotRepository();
+    const proposal = await createProposal(repository);
+    const auditService = { record: vi.fn(async (_input: unknown) => {}) };
+    const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    const threw = vi.fn(async () => { throw new AppError(400, "bad_request", "assistantDefaultLocale must be a valid locale tag: Guest guide"); });
+    const service = buildService(repository, threw, undefined, auditService, logger as unknown as AppLogger);
+
+    const result = await service.applyProposal({ surface: "dashboard", workspaceId: "workspace", accountId: "account", operatorUserId: "operator", proposalId: proposal.id });
+
+    expect(result).toEqual({ status: "failed", reason: expect.any(String) });
+    expect(await repository.findProposal({ id: proposal.id, workspaceId: "workspace", operatorUserId: "operator" })).toMatchObject({ status: "failed", reason: result.reason });
+    expect(logger.warn).toHaveBeenCalledWith({ proposalId: proposal.id, targetType: "agent_setting", workspaceId: "workspace", errorCode: "bad_request" }, "operator_copilot_proposal_apply_failed");
+    expect(auditService.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "copilot.proposal.apply_failed", metadata: expect.objectContaining({ outcome: "failed", errorCode: "bad_request" }) }));
+    expect(JSON.stringify([logger.warn.mock.calls, auditService.record.mock.calls, result])).not.toContain("Guest guide");
   });
 
   it("recovers a proposal wedged by a crash before the adapter ever wrote anything", async () => {

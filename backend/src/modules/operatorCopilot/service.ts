@@ -23,6 +23,7 @@ import { CopilotAuthorizationError, CopilotConflictError, CopilotNotFoundError, 
 import { CopilotTurnRunner, type CopilotTurnInput, type CopilotTurnRunnerDeps } from "./turnRunner.js";
 import { withCopilotCards, type CopilotCardView } from "./messageCards.js";
 import type { CopilotThreadHead } from "./threadStore.js";
+import { thrownErrorCode } from "./toolRefusal.js";
 import {
   awaitReviewedApproval,
   reviewCodeFor,
@@ -59,6 +60,9 @@ const APPLY_CLAIM_TTL_SECONDS = 300;
  */
 const INTERRUPTED_APPLY_REASON =
   "An earlier apply of this proposal was interrupted and may already have taken effect. Check the workspace before asking for this change again.";
+
+/** What a proposal whose apply threw says on the card; the error's code goes to the log and the audit, its message nowhere. */
+const APPLY_FAILED_REASON = "The change could not be applied, and nothing was changed. Ask Ray to draft it again.";
 
 /** What a reviewed MCP execution reports while its receipt holds an apply claim whose effect is unconfirmed. */
 const UNCONFIRMED_APPLY_REASON =
@@ -560,8 +564,11 @@ export class OperatorCopilotService {
         this.logUnconfirmedMcpAttempt({ error, proposalId: proposal.id, executionInvocationId: input.executionInvocationId, targetType: proposal.targetType, workspaceId: input.input.workspaceId });
         return { status: "uncertain", reason: UNCONFIRMED_APPLY_REASON };
       }
-      await this.updateProposalAndAudit(input.input, proposal, "failed", null, "copilot.proposal.apply_failed", "failure", "failed", claimGuard, null, input.executionInvocationId);
-      return { status: "failed" };
+      // One path for every adapter: a throw here is the bug report, so it is said out loud by code.
+      const errorCode = thrownErrorCode(error);
+      this.deps.logger?.warn({ proposalId: proposal.id, targetType: proposal.targetType, workspaceId: input.input.workspaceId, errorCode }, "operator_copilot_proposal_apply_failed");
+      await this.updateProposalAndAudit(input.input, proposal, "failed", null, "copilot.proposal.apply_failed", "failure", "failed", claimGuard, APPLY_FAILED_REASON, input.executionInvocationId, { errorCode });
+      return { status: "failed", reason: APPLY_FAILED_REASON };
     }
     if (result.outcome === "applied") {
       await this.updateProposalAndAudit(input.input, proposal, "applied", result.appliedRef, "copilot.proposal.applied", "success", "applied", claimGuard, result.reason ?? null, input.executionInvocationId, input.selection ? { excludedItemCount: input.selection.excludedItemKeys.length } : {});

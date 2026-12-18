@@ -14,6 +14,8 @@ export { ModelFallbackRoutineTextWriter } from "./fallbackRoutine.js";
 export {
   StarterPackApplyService,
   starterPackRequestFingerprint,
+  type PreparedStarterPackApply,
+  type StarterPackApplyOutcome,
   type StarterPackApplyTransaction,
   type StarterPackApplyUnitOfWork,
   type StarterPackNameReads,

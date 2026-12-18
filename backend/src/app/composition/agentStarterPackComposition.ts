@@ -7,6 +7,7 @@ import {
   StarterPackApplyService,
   StarterPackDraftGenerator,
   StarterPackDraftService,
+  type StarterPackApplyTransaction,
   type StarterPackNameReads,
 } from "../../modules/agentStarterPack/public.js";
 import type { AuditPort } from "../../modules/audit/contracts/index.js";
@@ -32,6 +33,34 @@ const nameReadsOn = (services: StarterPackNameServices, workspaceId: string, age
     (await services.routineDefinitionService.findCreateConflict(workspaceId, agentId, name)) !== null,
 });
 
+type StarterPackAuthoringServices = {
+  authoredDirectiveService: Pick<AuthoredDirectiveService, "list" | "create" | "coherenceContextToken">;
+  routineDefinitionService: Pick<RoutineDefinitionService, "findCreateConflict" | "createDraft">;
+};
+
+/**
+ * A pack's writes on a transaction that already holds the agent's draft lock: the owning directive
+ * and routine services bound to it, and the idempotency record beside them.
+ */
+export const starterPackTransactionOn = (
+  trx: Db,
+  services: StarterPackAuthoringServices,
+  workspaceId: string,
+  agentId: string,
+): StarterPackApplyTransaction => {
+  const applies = new AgentStarterPackApplyRepository(trx);
+  return {
+    ...nameReadsOn(services, workspaceId, agentId),
+    coherenceContextToken: (candidates) =>
+      services.authoredDirectiveService.coherenceContextToken(workspaceId, agentId, candidates),
+    createDirective: async (directive, assessedCoherence) =>
+      (await services.authoredDirectiveService.create(workspaceId, agentId, directive, { assessedCoherence })).directive,
+    createRoutine: (routine) => services.routineDefinitionService.createDraft(workspaceId, agentId, routine),
+    findApply: (idempotencyKey) => applies.findByKey(workspaceId, agentId, idempotencyKey),
+    recordApply: (record) => applies.insert({ ...record, workspaceId, agentId }),
+  };
+};
+
 /**
  * Transaction assembly for applying a starter pack, the same shape as the copilot's atomic
  * routine apply (`copilotRoutineAtomicApply.ts`): one unit of work, the agent's draft lock taken
@@ -46,10 +75,7 @@ const nameReadsOn = (services: StarterPackNameServices, workspaceId: string, age
 export const buildStarterPackApplyService = (input: {
   db: Db;
   authoredDirectiveService: Pick<AuthoredDirectiveService, "assessCoherence" | "list">;
-  authoringServicesOn: (db: Db) => {
-    authoredDirectiveService: Pick<AuthoredDirectiveService, "list" | "create" | "coherenceContextToken">;
-    routineDefinitionService: Pick<RoutineDefinitionService, "findCreateConflict" | "createDraft">;
-  };
+  authoringServicesOn: (db: Db) => StarterPackAuthoringServices;
   routineDefinitionService: Pick<RoutineDefinitionService, "completeExternalDraftMutation" | "findCreateConflict">;
   auditService?: Pick<AuditPort, "record">;
   logger?: Pick<AppLogger, "warn">;
@@ -66,18 +92,7 @@ export const buildStarterPackApplyService = (input: {
         // the first read means the replay and name checks below cannot be invalidated by another
         // writer before this transaction commits.
         await transactionAdvisoryLock(agentRevisionLockKey(workspaceId, agentId)).execute(trx);
-        const services = input.authoringServicesOn(trx);
-        const applies = new AgentStarterPackApplyRepository(trx);
-        return work({
-          ...nameReadsOn(services, workspaceId, agentId),
-          coherenceContextToken: (candidates) =>
-            services.authoredDirectiveService.coherenceContextToken(workspaceId, agentId, candidates),
-          createDirective: async (directive, assessedCoherence) =>
-            (await services.authoredDirectiveService.create(workspaceId, agentId, directive, { assessedCoherence })).directive,
-          createRoutine: (routine) => services.routineDefinitionService.createDraft(workspaceId, agentId, routine),
-          findApply: (idempotencyKey) => applies.findByKey(workspaceId, agentId, idempotencyKey),
-          recordApply: (record) => applies.insert({ ...record, workspaceId, agentId }),
-        });
+        return work(starterPackTransactionOn(trx, input.authoringServicesOn(trx), workspaceId, agentId));
       }),
     },
     // Apply only ever creates a routine, so its authoring audit records a create.

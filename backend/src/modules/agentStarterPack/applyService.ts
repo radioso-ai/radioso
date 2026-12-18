@@ -79,7 +79,7 @@ interface StarterPackApplyServiceOptions {
   logger?: { warn(bindings: Record<string, unknown>, message: string): void };
 }
 
-interface StarterPackApplyActor {
+export interface StarterPackApplyActor {
   accountId: string | null;
 }
 
@@ -130,9 +130,21 @@ const resolvePendingReferences = (
   }),
 });
 
-type ApplyOutcome =
+/** What a pack apply did inside its transaction: replayed a committed request, or created the items. */
+export type StarterPackApplyOutcome =
   | { kind: "replayed"; result: StarterPackApplyResult }
   | { kind: "applied"; result: StarterPackApplyResult; routine: RoutineDefinition | null };
+
+/** A pack apply whose cheap checks and coherence calls ran, ready for a transaction that holds the agent's draft lock. */
+export interface PreparedStarterPackApply {
+  readonly workspaceId: string;
+  readonly agentId: string;
+  readonly actor: StarterPackApplyActor;
+  readonly request: StarterPackApplyRequest;
+  readonly requestFingerprint: string;
+  readonly candidates: ReadonlyArray<DirectiveCoherenceCandidate>;
+  readonly assessment: DirectiveCoherenceAssessment;
+}
 
 /**
  * Applies a reviewed starter pack: creates exactly the selected directives and routine, all or
@@ -149,6 +161,27 @@ export class StarterPackApplyService {
     request: StarterPackApplyRequest,
     requestOptions: StarterPackApplyRequestOptions = {},
   ): Promise<StarterPackApplyResponse> {
+    const prepared = await this.prepare(workspaceId, agentId, actor, request, requestOptions);
+    if (prepared.kind === "replayed") {
+      return { ...prepared.result, replayed: true };
+    }
+    const outcome = await this.options.unitOfWork.run(workspaceId, agentId, (transaction) => this.applyPrepared(transaction, prepared.apply));
+    await this.completeApplied(prepared.apply, outcome);
+    return { ...outcome.result, replayed: outcome.kind === "replayed" };
+  }
+
+  /**
+   * The part of an apply that runs before any transaction: the name, excludes and replay checks,
+   * then the coherence model calls. A caller that owns a larger transaction prepares here, applies
+   * with `applyPrepared` inside it, and calls `completeApplied` once it commits.
+   */
+  async prepare(
+    workspaceId: string,
+    agentId: string,
+    actor: StarterPackApplyActor,
+    request: StarterPackApplyRequest,
+    requestOptions: StarterPackApplyRequestOptions = {},
+  ): Promise<{ kind: "replayed"; result: StarterPackApplyResult } | { kind: "prepared"; apply: PreparedStarterPackApply }> {
     const requestFingerprint = starterPackRequestFingerprint(request.items);
 
     // Cheap reads first, so a request that replays, or that would be refused for its names or
@@ -158,7 +191,7 @@ export class StarterPackApplyService {
     // not refused for the names it created itself.
     const completed = await this.options.findCompletedApply(workspaceId, agentId, request.idempotencyKey);
     if (completed) {
-      return { ...this.replay(completed, requestFingerprint), replayed: true };
+      return { kind: "replayed", result: this.replay(completed, requestFingerprint) };
     }
     if (refusal) {
       throw refusal;
@@ -168,13 +201,19 @@ export class StarterPackApplyService {
     const candidates: DirectiveCoherenceCandidate[] = request.items.flatMap((item) =>
       item.kind === "directive" ? [{ ref: item.itemKey, input: item.directive }] : []);
     const assessment = await this.options.assessCoherence(workspaceId, agentId, candidates);
-    const outcome = await this.options.unitOfWork.run(workspaceId, agentId, (transaction) =>
-      this.applyInTransaction(transaction, { workspaceId, agentId, actor, request, requestFingerprint, candidates, assessment }));
+    return { kind: "prepared", apply: { workspaceId, agentId, actor, request, requestFingerprint, candidates, assessment } };
+  }
 
+  /** Creates the prepared items on a transaction that already holds the agent's draft lock. */
+  applyPrepared(transaction: StarterPackApplyTransaction, prepared: PreparedStarterPackApply): Promise<StarterPackApplyOutcome> {
+    return this.applyInTransaction(transaction, prepared);
+  }
+
+  /** The routine's follow-ups and the apply's audit, once the transaction that applied it committed. */
+  async completeApplied(prepared: PreparedStarterPackApply, outcome: StarterPackApplyOutcome): Promise<void> {
     if (outcome.kind === "applied") {
-      await this.afterCommit(workspaceId, agentId, actor, outcome.result, outcome.routine);
+      await this.afterCommit(prepared.workspaceId, prepared.agentId, prepared.actor, outcome.result, outcome.routine);
     }
-    return { ...outcome.result, replayed: outcome.kind === "replayed" };
   }
 
   private replay(
@@ -221,16 +260,8 @@ export class StarterPackApplyService {
 
   private async applyInTransaction(
     transaction: StarterPackApplyTransaction,
-    input: {
-      workspaceId: string;
-      agentId: string;
-      actor: StarterPackApplyActor;
-      request: StarterPackApplyRequest;
-      requestFingerprint: string;
-      candidates: ReadonlyArray<DirectiveCoherenceCandidate>;
-      assessment: DirectiveCoherenceAssessment;
-    },
-  ): Promise<ApplyOutcome> {
+    input: PreparedStarterPackApply,
+  ): Promise<StarterPackApplyOutcome> {
     const { request, candidates, assessment } = input;
     // Read under the agent lock: the 404 check, the replay check, the name checks, and the
     // coherence context below see committed state no other writer for this agent can change

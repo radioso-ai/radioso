@@ -277,7 +277,14 @@ import {
 } from "../../src/shared/agent-runtime/index.js";
 import { createCopilotToolCatalog, createCopilotWorkspaceRouteKeyResolver } from "../../src/app/composition/copilotToolCatalog.js";
 import { createAgentGreetingCopilotProposalAdapter, createAgentSettingCopilotProposalAdapter, createAgentSkillCopilotProposalAdapter, createContextVariableCopilotProposalAdapter, createDirectiveCopilotProposalAdapter, createRoutineCopilotProposalAdapter } from "../../src/modules/operatorCopilot/proposalAdapters.js";
-import { NotificationDeliveryReader } from "../../src/modules/operatorNotifications/public.js";
+import {
+  NoticeReceiptTokenSigner,
+  NoticeReceipts,
+  NoticeTestService,
+  noticeTestRefusalError,
+  NotificationDeliveryReader,
+  TestNoticeAdmission,
+} from "../../src/modules/operatorNotifications/public.js";
 import { createAgentPublicationProposalAdapter } from "../../src/modules/operatorCopilot/agentPublicationProposalAdapter.js";
 import { createDocumentCopilotProposalAdapter } from "../../src/modules/operatorCopilot/documentProposalAdapter.js";
 import { createIngestionSettingsCopilotProposalAdapter } from "../../src/modules/operatorCopilot/ingestionSettingsProposalAdapter.js";
@@ -1140,6 +1147,10 @@ export const createTestDependencies = (overrides: {
   deliveryFailures?: AppDependencies["deliveryFailures"];
   /** What happened to each address of each notice; omitted means a workspace that has sent none. */
   notificationDeliveries?: AppDependencies["notificationDeliveries"];
+  /** Sends a test notice; omitted means a real service over the app's own resolver with a mailer that records nothing. */
+  noticeTests?: AppDependencies["noticeTests"];
+  /** Records a test copy's receipt; omitted means a real service whose store has no row for any copy. */
+  noticeReceipts?: AppDependencies["noticeReceipts"];
   /** The workspace event log; omitted means an empty in-memory log. */
   workspaceEventLog?: AppDependencies["workspaceEventLog"];
   /** Sends an API request skill's or test request's HTTP request; omitted means every request fails unreachable. */
@@ -2229,15 +2240,35 @@ export const createTestDependencies = (overrides: {
     assertPublicUrl: async () => undefined,
     allowHttpLoopback: false,
   });
+  const contactDeliveryResolver = new ConfiguredContactDeliveryResolver(
+    conversationRepository,
+    agentRepository,
+    new WorkspaceOwnerContactRecipientResolver(workspaceRepository, accountMembershipRepository),
+    agentSkillRepository,
+  );
   const operatorNoticeDestinations = new OperatorNoticeDestinationsReader({
     skills: agentSkillRepository,
-    resolver: new ConfiguredContactDeliveryResolver(
-      conversationRepository,
-      agentRepository,
-      new WorkspaceOwnerContactRecipientResolver(workspaceRepository, accountMembershipRepository),
-      agentSkillRepository,
-    ),
+    resolver: contactDeliveryResolver,
     recipientPolicy: notificationRecipientPolicy,
+  });
+  const noticeTests: AppDependencies["noticeTests"] = overrides.noticeTests ?? new NoticeTestService({
+    destinations: contactDeliveryResolver,
+    labels: {
+      read: async ({ workspaceId, agentId }) => {
+        const [agent, workspace] = await Promise.all([agentRepository.findByIdAndWorkspaceId(agentId, workspaceId), workspaceRepository.findById(workspaceId)]);
+        return agent && workspace ? { agentName: agent.name, workspaceName: workspace.name } : null;
+      },
+    },
+    recipientPolicy: notificationRecipientPolicy,
+    admission: new TestNoticeAdmission({ countSince: async () => 0 }),
+    recorder: { record: async () => undefined },
+    mailer: { send: async () => ({ dispatched: true }) },
+    webhooks: { post: async () => undefined },
+    receiptUrl: (deliveryId) => `http://localhost/api/v1/notice-receipts?token=${deliveryId}`,
+  });
+  const noticeReceipts: AppDependencies["noticeReceipts"] = overrides.noticeReceipts ?? new NoticeReceipts({
+    signer: new NoticeReceiptTokenSigner(env.SESSION_COOKIE_SECRET),
+    store: { recordReceipt: async () => ({ status: "missing" }) },
   });
   const accessGrantService = new AccessGrantService({
     repository: accessGrantRepository,
@@ -3049,6 +3080,13 @@ export const createTestDependencies = (overrides: {
     agentSkillsService,
     skillCapabilityRegistry,
     operatorNoticeDestinations,
+    noticeTests: {
+      send: async (input) => {
+        const result = await noticeTests.send(input);
+        if ("refused" in result) throw noticeTestRefusalError(result);
+        return result;
+      },
+    },
     notificationDeliveries,
     eventSubscriptions: workspaceEventSubscriptions,
     contextVariables: contextVariableService,
@@ -3360,6 +3398,8 @@ export const createTestDependencies = (overrides: {
     agentSkillsService,
     operatorNoticeDestinations,
     notificationDeliveries: overrides.notificationDeliveries ?? notificationDeliveries,
+    noticeTests,
+    noticeReceipts,
     workspaceEventLog: overrides.workspaceEventLog ?? new WorkspaceEventLog({ store: new InMemoryWorkspaceEventLogStore() }),
     workspaceEventSubscriptions,
     notificationRecipientPolicy,
@@ -3716,6 +3756,8 @@ export const createTestApp = (overrides: {
   emailChannel?: AppDependencies["emailChannel"];
   deliveryFailures?: AppDependencies["deliveryFailures"];
   notificationDeliveries?: AppDependencies["notificationDeliveries"];
+  noticeTests?: AppDependencies["noticeTests"];
+  noticeReceipts?: AppDependencies["noticeReceipts"];
   workspaceEventLog?: AppDependencies["workspaceEventLog"];
   apiRequestSender?: ApiRequestSender;
   workspaceEventSubscriptions?: AppDependencies["workspaceEventSubscriptions"];

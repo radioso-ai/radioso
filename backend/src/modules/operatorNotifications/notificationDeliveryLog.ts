@@ -27,6 +27,8 @@ export interface NotificationDeliveryRecord {
   webhookHost: string | null;
   /** An email row's outcome; a webhook row reads `sent` or `failed`. */
   outcome: RecipientDeliveryOutcome;
+  /** When a test notice's copy was confirmed through its receipt link; null until then and for every other row. */
+  receivedAt: Date | null;
   /** When the notice was first handled. */
   createdAt: Date;
   /** When its latest attempt settled: later than `createdAt` once a retry succeeded. */
@@ -42,9 +44,10 @@ export interface NotificationDeliveryStore {
   /**
    * One row per request and address. A later attempt replaces an earlier outcome, except that a
    * `sent` row stays sent: a retry that finds the address lapsed does not unsay a mail that went.
+   * A row names the id its delivery chose, when it chose one. The conversation is null for a test.
    */
   upsert(
-    subject: NotificationDeliverySubject & { conversationId: string },
+    subject: NotificationDeliverySubject,
     deliveries: readonly RecipientDelivery[],
   ): Promise<void>;
   /**
@@ -52,7 +55,7 @@ export interface NotificationDeliveryStore {
    * except that a `sent` row stays sent.
    */
   upsertWebhook(
-    subject: NotificationDeliverySubject & { conversationId: string },
+    subject: NotificationDeliverySubject,
     webhook: WebhookDelivery,
   ): Promise<void>;
   list(workspaceId: string, query: {
@@ -129,23 +132,26 @@ export class NotificationDeliveryLog implements NotificationDeliveryRecorderPort
     webhook?: WebhookDelivery,
   ): Promise<void> {
     const { conversationId } = subject;
-    if (!conversationId || (deliveries.length === 0 && !webhook)) return;
+    // A test notice is the one kind with no conversation to record against.
+    if ((!conversationId && subject.kind !== "test") || (deliveries.length === 0 && !webhook)) return;
     const agentId = knownAgentId(subject.agentId);
     const { store, metrics } = this.options;
     // The two writes are independent: one that fails must not leave the other unrecorded.
     await this.keepRecord(subject, "email", async () => {
       if (deliveries.length === 0) return;
-      await store.upsert({ ...subject, agentId, conversationId }, deliveries);
+      await store.upsert({ ...subject, agentId }, deliveries);
       this.countOutcomes(deliveries);
     });
     await this.keepRecord(subject, "webhook", async () => {
       if (!webhook) return;
-      await store.upsertWebhook({ ...subject, agentId, conversationId }, webhook);
+      await store.upsertWebhook({ ...subject, agentId }, webhook);
       metrics?.incrementCounter("notification_webhook_deliveries_recorded_total", {
         help: "Notification webhook deliveries recorded, by outcome.",
         labels: { outcome: webhook.outcome },
       });
     });
+    // A test names an address the operator chose themselves, so there is no one else to warn about it.
+    if (subject.kind === "test") return;
     const administratorsSent = this.reportAdministratorFallback(subject, deliveries);
     if (administratorsSent > 0) return;
     await this.warnAdministrators(subject, agentId, deliveries);

@@ -43,6 +43,7 @@ const catalogToolCoverage = {
   listAgentSkills: "agent_skills",
   listOperatorNoticeDestinations: "operator_notice_destinations",
   listNotificationDeliveries: "list_notification_deliveries",
+  sendOperatorNoticeTest: "send_test_notice",
   listAgentSkillCapabilities: "agent_skills",
   listMcpConnections: "agent_skills",
   getMcpConnection: "agent_skills",

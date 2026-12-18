@@ -78,6 +78,14 @@ export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposit
   operator_notice_destinations: eligibleRead,
   list_notification_deliveries: eligibleRead,
   list_event_subscriptions: eligibleRead,
+  // Sends one mail per address per call, so a retry mails again unless the client keys it with an
+  // operation id; the workspace's three tests a day bound a runaway client either way.
+  send_test_notice: {
+    status: "eligible",
+    inputStrategy: "explicit",
+    scope: "operator:act",
+    retry: { effect: "act", idempotent: false, operationIdentity: "client" },
+  },
   product_doc_page: deferredRead,
   product_docs: deferredRead,
   propose_agent: deferredProposal,

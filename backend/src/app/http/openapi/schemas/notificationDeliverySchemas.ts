@@ -9,8 +9,8 @@ export const registerNotificationDeliverySchemas = (registry: OpenAPIRegistry) =
     id: z.string().uuid(),
     agentId: z.string().uuid().nullable().openapi({ description: "Null when the notice names no agent, or its agent was deleted." }),
     conversationId: z.string().uuid().nullable().openapi({ description: "The conversation that raised the notice. Null for a notice that has none." }),
-    kind: z.enum(["contact_request", "approval", "handoff", "completion"]).openapi({
-      description: "What raised the notice: a contact request, an approval, or a routine ending's hand-off or completion.",
+    kind: z.enum(["contact_request", "approval", "handoff", "completion", "test"]).openapi({
+      description: "What raised the notice: a contact request, an approval, a routine ending's hand-off or completion, or a test notice an operator sent.",
     }),
     channel: z.enum(["email", "webhook"]).openapi({
       description: "`email`: one address of the notice. `webhook`: the notice's webhook, which reads `sent` when it answered and `failed` when the post errored.",
@@ -28,6 +28,7 @@ export const registerNotificationDeliverySchemas = (registry: OpenAPIRegistry) =
     ]).openapi({
       description: "`sent`: the mail provider accepted it. `skipped_unconfirmed`: the address has not confirmed. `skipped_revoked`: its owner stopped notifications. `skipped_suppressed`: an earlier mail bounced or was reported as spam. `skipped_cap`: a daily or per-conversation limit stopped it. `not_dispatched`: the deployment records mail without sending it. `failed`: the mail was attempted and did not go out, or the address's state could not be read. A webhook row reads `sent` or `failed` only.",
     }),
+    receivedAt: z.string().datetime().nullable().openapi({ description: "When a person confirmed a test notice's copy through its link. Null until then, and always null for any other kind." }),
     createdAt: z.string().datetime().openapi({ description: "When the notice was first handled." }),
     updatedAt: z.string().datetime().openapi({ description: "When its latest attempt settled." }),
   }));

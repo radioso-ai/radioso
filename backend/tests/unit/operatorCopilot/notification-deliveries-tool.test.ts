@@ -37,6 +37,7 @@ const setup = () => {
       webhookHost: null,
       outcome: "skipped_unconfirmed" as const,
       createdAt: new Date("2026-11-07T10:00:00.000Z"),
+      receivedAt: null,
       updatedAt: new Date("2026-11-07T10:00:05.000Z"),
     }],
     nextCursor: "next-page",
@@ -94,6 +95,7 @@ describe("list_notification_deliveries", () => {
         webhookHost: null,
         outcome: "skipped_unconfirmed",
         createdAt: "2026-11-07T10:00:00.000Z",
+        receivedAt: null,
         updatedAt: "2026-11-07T10:00:05.000Z",
       }],
       nextCursor: "next-page",
@@ -114,6 +116,7 @@ describe("list_notification_deliveries", () => {
         webhookHost: "hooks.example",
         outcome: "sent",
         createdAt: new Date("2026-11-07T10:00:00.000Z"),
+        receivedAt: null,
         updatedAt: new Date("2026-11-07T10:00:00.000Z"),
       }],
       nextCursor: null,
@@ -217,6 +220,7 @@ describe("list_notification_deliveries paging", () => {
     recipientEmail: `${"a".repeat(60)}-${n}@example.com`,
     outcome: "sent",
     createdAt: new Date(Date.UTC(2026, 10, 7, 12, 0, 0) - n * 1_000),
+    receivedAt: null,
     updatedAt: new Date(Date.UTC(2026, 10, 7, 12, 0, 0) - n * 1_000),
   });
 

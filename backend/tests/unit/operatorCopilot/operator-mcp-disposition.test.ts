@@ -77,6 +77,7 @@ describe("operator MCP descriptor disposition", () => {
       "reviewed_proposal_outcome",
       "routine_definition",
       "send_test_chat_message",
+      "send_test_notice",
       "set_conversation_attribute",
       "set_triage_state",
       "test_chat_sessions",

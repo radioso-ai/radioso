@@ -35,6 +35,7 @@ export const realCatalogDependencies = () => {
     audiencePulseService: { read: stub() },
     agentSkillsService: { list: stub() },
     operatorNoticeDestinations: { read: stub() },
+    noticeTests: { send: stub() },
     notificationDeliveries: { list: stub() },
     eventSubscriptions: { list: stub() },
     skillCapabilityTargets: { list: stub() },

@@ -3,6 +3,7 @@ import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 
 import type { OpenApiSchemas, OpenApiSecurity } from "../openApiRegistry.js";
 import { contactDeliveryRoutes } from "../../../../shared/domain/contactDeliveryRoute.js";
+import { noticeTestBodySchema } from "../../routes/agentSkillRoutes.js";
 
 const AgentParams = z.object({ agentId: z.string().uuid() });
 const AgentSkillParams = AgentParams.extend({ skillId: z.string().uuid() });
@@ -130,6 +131,18 @@ const OperatorNoticeDestinationsResponseSchema = z.object({
   }).nullable(),
 });
 
+const NoticeTestResultSchema = z.object({
+  requestId: z.string().uuid().describe("This test's id; every row it leaves in the delivery log carries it."),
+  deliveries: z.array(z.object({
+    channel: z.enum(["email", "webhook"]),
+    recipientEmail: z.string().nullable().describe("The address, normalized. Null on a webhook."),
+    webhookHost: z.string().nullable().describe("The webhook URL's host, never the URL. Null on an email."),
+    outcome: z.enum(["sent", "skipped_unconfirmed", "skipped_revoked", "skipped_suppressed", "skipped_cap", "not_dispatched", "failed"])
+      .describe("What happened to this address or webhook. `not_dispatched`: the deployment records mail without sending it."),
+  })),
+  mailDispatched: z.boolean().describe("At least one copy left through a real mail transport."),
+});
+
 export const registerAgentSkillsPaths = (
   registry: OpenAPIRegistry,
   schemas: OpenApiSchemas,
@@ -233,6 +246,25 @@ export const registerAgentSkillsPaths = (
       401: errorResponse("Authentication required"),
       403: errorResponse("Agent read permission required"),
       404: errorResponse("Agent not found"),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/api/v1/agents/{agentId}/operator-notice-destinations/test",
+    tags: ["Agent Skills"],
+    summary: "Send a test notice to where hand-offs go",
+    description: "Sends one test notice to the destination this agent's next hand-off would use, so a person can check that it arrives. Each address gets its own copy, which carries a link; opening the link and pressing its button records the copy as received. A test is recorded in the delivery log with kind `test`, posts to no Slack channel, never falls back to the workspace's administrators, and does not count against the plan's daily notice allowance. A workspace may send three tests per UTC day, and an agent five calls in ten minutes. The answer names recipient addresses, so this route accepts workspace sessions only.",
+    operationId: "sendOperatorNoticeTest",
+    security: sec,
+    request: { params: AgentParams, body: { required: false, content: json(noticeTestBodySchema) } },
+    responses: {
+      200: { description: "The test notice was handled; each delivery says what happened to it", content: json(NoticeTestResultSchema) },
+      401: errorResponse("Authentication required"),
+      403: errorResponse("Agent manage permission required"),
+      404: errorResponse("Agent not found"),
+      409: errorResponse("`no_destination`: the agent has nowhere to send a hand-off notice"),
+      429: errorResponse("`test_notice_limit` (the workspace's three tests for today are used; `details.resetsAt` says when the next can go) or the route's rate limit"),
     },
   });
 

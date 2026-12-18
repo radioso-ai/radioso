@@ -48,6 +48,30 @@ const citedSourceSchema = z.object({
 /** The budget the purpose has in the agent's instruction. */
 export const PURPOSE_MAX_LENGTH = 600;
 
+/** The budget the voice has in the agent's instruction: its line and its style, joined by a line break. */
+export const VOICE_MAX_LENGTH = 800;
+export const VOICE_LINE_MAX_LENGTH = 200;
+export const VOICE_STYLE_MAX_LENGTH = VOICE_MAX_LENGTH - VOICE_LINE_MAX_LENGTH - 1;
+/** The budget the operator's own adjustment to the voice has, kept as they wrote it. */
+export const VOICE_ADJUSTMENT_MAX_LENGTH = 300;
+export const NAME_MAX_LENGTH = 200;
+
+/** One voice the assistant could have: told to the operator in their language, heard by visitors in theirs. */
+const voiceShape = {
+  /** A short name for the voice, in the operator's language. */
+  label: z.string().min(1).max(80),
+  /** How the voice sounds, in one line, in the operator's language. */
+  line: z.string().min(1).max(VOICE_LINE_MAX_LENGTH),
+  /** How the assistant speaks in this voice, for its instruction, in the operator's language. */
+  style: z.string().min(1).max(VOICE_STYLE_MAX_LENGTH),
+  /** The assistant's opening words in this voice, in the visitors' language. */
+  greeting: z.string().min(1).max(500),
+  /** The first answer rewritten in this voice, in the visitors' language; null without a first answer. */
+  sample: z.string().min(1).max(1500).nullable(),
+  /** The page whose way of talking the voice follows; null when the material had none. */
+  sourceRef: slotSourceRefSchema.nullable(),
+};
+
 /** A rule as the starter pack drafts it. The agents module validates it when it is applied. */
 const neverListDirectiveSchema = z.object({
   name: z.string().min(1),
@@ -117,6 +141,22 @@ export const slotValueSchemas = {
   /** What the assistant is for, in the operator's language: the first part of the agent's instruction. */
   purpose: z.object({ text: z.string().min(1).max(PURPOSE_MAX_LENGTH) }),
   notes: z.object({ items: z.array(z.object({ text: z.string().min(1).max(1000), origin: z.enum(["operator"]) })).max(NOTES_MAX_ITEMS) }),
+  /** Three voices and three names to choose from, written for the brief's two languages. */
+  voice_options: z.object({
+    voices: z.array(z.object(voiceShape)).min(1).max(3),
+    names: z.array(z.object({ text: z.string().min(1).max(NAME_MAX_LENGTH), reason: z.string().min(1).max(300) })).min(1).max(3),
+    /** The material showed no way of talking of its own, so the voices are suggestions. */
+    noVoiceInSource: z.boolean(),
+  }),
+  /** The voice the operator chose, or the first one when they skipped; `greetingKept` is false once its greeting was unticked. */
+  voice: z.object({
+    index: z.number().int().min(0).max(2),
+    ...voiceShape,
+    adjustment: z.string().min(1).max(VOICE_ADJUSTMENT_MAX_LENGTH).nullable(),
+    greetingKept: z.boolean(),
+  }),
+  /** The assistant's name. */
+  name: z.object({ text: z.string().trim().min(1).max(NAME_MAX_LENGTH) }),
 } as const;
 
 export type SlotKey = keyof typeof slotValueSchemas;

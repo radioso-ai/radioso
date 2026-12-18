@@ -135,6 +135,8 @@ export class OnboardingService {
       if (receipt.inserted) transitions.push("first_answer");
     }
 
+    if (await this.askForIdentityOptions(facts)) transitions.push("identity_options");
+
     const seen = new Set(brief.observed.firstReadDocumentIds ?? []);
     const freshlyReady = facts.sources.flatMap((source) => source.document?.status === "ready" && !seen.has(source.document.documentId) ? [source.document.documentId] : []);
     if (freshlyReady.length > 0) {
@@ -161,6 +163,25 @@ export class OnboardingService {
       transitions.push(`outcome:${outcome.id}`);
     }
     return transitions;
+  }
+
+  /**
+   * The voices and names, while the brief has none: for the first answer once it is stored, or,
+   * when no answer will come, once the first read has landed. The first answer's job asks too;
+   * this covers a job that stored its answer and stopped before asking.
+   */
+  private async askForIdentityOptions(facts: BriefFacts): Promise<boolean> {
+    const { brief } = facts;
+    if (brief.signedAt !== null || slotOf(facts.slots, "voice_options") !== null) return false;
+    const firstReadLanded = slotOf(facts.slots, "voice_samples") !== null || slotOf(facts.slots, "business_name") !== null;
+    const answered = facts.firstAnswer !== null && facts.question.kind === "recorded" ? facts.question.text : null;
+    if (answered === null && !(facts.gate.state === "closed" && firstReadLanded)) return false;
+    const receipt = await this.deps.jobs.enqueue(onboardingJobRequests.identityOptions({
+      workspaceId: brief.workspaceId,
+      briefId: brief.id,
+      questionDigest: answered === null ? null : questionDigest(answered),
+    }));
+    return receipt.inserted;
   }
 
   private async addSourceRows(

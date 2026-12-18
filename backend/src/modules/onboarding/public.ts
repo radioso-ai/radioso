@@ -13,3 +13,5 @@ export { createFirstAnswerJobHandler } from "./firstAnswerJob.js";
 export { createAssembleJobHandler } from "./assembleJob.js";
 export { firstAnswerClosedReasons, sourceReadingStates } from "./domain/firstAnswerGate.js";
 export { slotOrigins, slotStatuses } from "./contracts/slots.js";
+export { createIdentityOptionsJobHandler } from "./identityOptionsJob.js";
+export { createNotesIngestJobHandler } from "./notesIngestJob.js";

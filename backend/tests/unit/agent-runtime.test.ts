@@ -591,6 +591,60 @@ describe("DefaultAgentRuntime", () => {
     });
   });
 
+  describe("tools that end tool use", () => {
+    const presentTool = (endsWhen: (output: { shown: boolean }) => boolean): AgentTool<{ text: string }, { shown: boolean }> => ({
+      name: "present",
+      description: "Shows something, then the model answers",
+      inputSchema: z.object({ text: z.string() }),
+      outputSchema: z.object({ shown: z.boolean() }),
+      async invoke(input) {
+        return { shown: input.text !== "decline" };
+      },
+      endsToolUse: endsWhen,
+    });
+
+    it("offers no tools on the step after a call that ends tool use, so the model answers", async () => {
+      const gateway = makeGateway([
+        { say: "", tools: [toolCall("present", { text: "card" }, "c1")] },
+        { say: "Here it is." },
+      ]);
+
+      const result = await runWith(gateway, [presentTool((output) => output.shown), echoTool()]);
+
+      expect(gateway.calls[0]?.toolSchemas.map((schema) => schema.name)).toEqual(["present", "echo"]);
+      expect(gateway.calls[1]?.toolSchemas).toEqual([]);
+      expect(result).toMatchObject({ terminatedReason: "completed", finalMessage: "Here it is.", stepsTaken: 2 });
+    });
+
+    it("keeps the tools when the call's output says it did not end tool use", async () => {
+      const gateway = makeGateway([
+        { say: "", tools: [toolCall("present", { text: "decline" }, "c1")] },
+        { say: "", tools: [toolCall("echo", { text: "recover" }, "c2")] },
+        { say: "done" },
+      ]);
+      const trace = collectTrace();
+
+      const result = await runWith(gateway, [presentTool((output) => output.shown), echoTool()], AGENT_BUDGET_DEFAULTS, { traceSink: trace.sink });
+
+      expect(gateway.calls[1]?.toolSchemas.map((schema) => schema.name)).toEqual(["present", "echo"]);
+      expect(trace.events.filter((event) => event.kind === "tool_call_completed").map((event) => event.callId)).toEqual(["c1", "c2"]);
+      expect(result.terminatedReason).toBe("completed");
+    });
+
+    it("invokes nothing the model asks for once tool use has ended", async () => {
+      let echoes = 0;
+      const gateway = makeGateway([
+        { say: "", tools: [toolCall("present", { text: "card" }, "c1")] },
+        { say: "Here it is.", tools: [toolCall("echo", { text: "again" }, "c2")] },
+      ]);
+
+      const result = await runWith(gateway, [presentTool(() => true), echoTool({ async invoke(input) { echoes += 1; return { echoed: input.text }; } })]);
+
+      expect(echoes).toBe(0);
+      expect(result).toMatchObject({ terminatedReason: "completed", finalMessage: "Here it is." });
+    });
+  });
+
   describe("cancellation", () => {
     it("terminates with cancelled when the signal is already aborted at start", async () => {
       const controller = new AbortController();

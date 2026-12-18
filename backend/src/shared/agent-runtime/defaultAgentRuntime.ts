@@ -19,7 +19,7 @@ import {
   type TraceSink,
 } from "./types.js";
 
-export interface DefaultAgentRuntimeDeps {
+interface DefaultAgentRuntimeDeps {
   readonly gateway: ModelToolCallingGateway;
 }
 
@@ -150,6 +150,8 @@ interface RunState {
   lastValidationFailureByTool: Map<string, number>;
   lastInvocationFailure: InvocationFailureFingerprint | null;
   finalMessage: string | null;
+  /** Set once a completed call ended tool use; every later step is offered no tools. */
+  toolUseEnded: boolean;
 }
 
 const emitTerminated = (sink: TraceSink, reason: TerminatedReason, now: () => number): void => {
@@ -300,6 +302,7 @@ const invokeTool = async (
     : estimateAgentResultTokens(output);
   state.toolResultTokensUsed += tokens;
   state.lastInvocationFailure = null;
+  if (tool.endsToolUse?.(output) === true) state.toolUseEnded = true;
   ctx.sink.emit({
     kind: "tool_call_completed",
     stepIndex: state.stepIndex,
@@ -414,6 +417,7 @@ const runLoop = async (ctx: RunContext): Promise<AgentRunResult> => {
     lastValidationFailureByTool: new Map(),
     lastInvocationFailure: null,
     finalMessage: null,
+    toolUseEnded: false,
   };
 
   /**
@@ -480,13 +484,15 @@ const runLoop = async (ctx: RunContext): Promise<AgentRunResult> => {
 
     ctx.sink.emit({ kind: "step_started", stepIndex: state.stepIndex, at: ctx.now() });
 
+    // Read before the request: a call this step makes can only end the tool use of the next one.
+    const toolsOffered = !state.toolUseEnded;
     let response: ModelToolCallResponse;
     try {
       response = await ctx.gatewayRequest({
         stepIndex: state.stepIndex,
         systemPrompt: ctx.input.systemPrompt,
         transcript: state.transcript,
-        toolSchemas,
+        toolSchemas: toolsOffered ? toolSchemas : [],
         signal: ctx.signal,
         usageContext: ctx.options.usageContext,
       });
@@ -507,7 +513,9 @@ const runLoop = async (ctx: RunContext): Promise<AgentRunResult> => {
       at: ctx.now(),
     });
 
-    if (response.toolCalls.length === 0) {
+    // Offered no tools, the step is the answer: a text-routed model can still write a tool call,
+    // and invoking it would restart the loop the ending call closed.
+    if (response.toolCalls.length === 0 || !toolsOffered) {
       return finalize("completed");
     }
 

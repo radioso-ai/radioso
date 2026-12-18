@@ -24,6 +24,12 @@ export interface AgentTool<TInput = unknown, TOutput = unknown> {
   readonly outputSchema: ZodType<TOutput>;
   invoke(input: TInput, ctx: AgentToolContext): Promise<TOutput>;
   estimatedResultTokens?(input: TInput): number;
+  /**
+   * True when this completed call is the run's last tool use: the next model step is offered no
+   * tools, and anything it asks for is not invoked, so it has to answer. Asked of the call's
+   * output, so a call that declined its work can leave the model its tools to recover with.
+   */
+  endsToolUse?(output: TOutput): boolean;
 }
 
 export interface AgentBudgets {

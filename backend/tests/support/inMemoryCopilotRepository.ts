@@ -9,6 +9,7 @@ import type {
   CopilotProposalClaim,
   CopilotRepositoryPort,
   CopilotRetentionPort,
+  CopilotPostState,
   CopilotPostedMessage,
   CopilotStoredCard,
   CopilotThreadHead,
@@ -153,8 +154,18 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
     this.replaceCards((card) => card.id === input.cardId && card.workspaceId === input.workspaceId, (card) => ({ ...card, answerMessageId: input.answerMessageId }));
   }
 
-  async postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate"> {
+  async postState(input: { workspaceId: string; conversationId: string; messageId: string }): Promise<CopilotPostState> {
+    const conversation = this.conversations.find((candidate) => candidate.id === input.conversationId && candidate.workspaceId === input.workspaceId);
+    if (!conversation) return "conversation_gone";
+    if (this.messages.some((message) => message.id === input.messageId && message.conversationId === input.conversationId)) return "posted";
+    return conversation.status === "running" ? "turn_running" : "open";
+  }
+
+  async postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate" | "conversation_gone" | "turn_running"> {
+    const conversation = this.conversations.find((candidate) => candidate.id === input.conversationId && candidate.workspaceId === input.workspaceId);
+    if (!conversation) return "conversation_gone";
     if (this.messages.some((message) => message.id === input.messageId)) return "duplicate";
+    if (conversation.status === "running" && input.whileTurnRuns === "wait") return "turn_running";
     this.messages.push({ id: input.messageId, conversationId: input.conversationId, role: "copilot", content: input.content, outcome: "completed", activity: [], createdAt: new Date() });
     if (input.attach && "card" in input.attach) {
       const { cardId, cardType, cardRef } = input.attach.card;

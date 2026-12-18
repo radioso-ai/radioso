@@ -94,10 +94,12 @@ describeIntegration("CopilotThreadRepository (Postgres)", () => {
 
   it("posts a server-written message with its card once, however often the post runs", async () => {
     const conversation = await conversations.createConversation({ workspaceId, operatorUserId, title: "Posted" });
-    const post = { workspaceId, conversationId: conversation.id, messageId: randomUUID(), content: "", attach: { card: { cardId: randomUUID(), cardType: "first_answer", cardRef: { briefId: randomUUID() } } } };
+    const post = { workspaceId, conversationId: conversation.id, messageId: randomUUID(), content: "", whileTurnRuns: "wait" as const, attach: { card: { cardId: randomUUID(), cardType: "first_answer", cardRef: { briefId: randomUUID() } } } };
 
+    expect(await threads.postState(post)).toBe("open");
     expect(await threads.postMessage(post)).toBe("posted");
     expect(await threads.postMessage(post)).toBe("duplicate");
+    expect(await threads.postState(post)).toBe("posted");
 
     const messages = await conversations.listMessages({ conversationId: conversation.id });
     expect(messages).toEqual([expect.objectContaining({ id: post.messageId, role: "copilot", content: "", outcome: "completed" })]);
@@ -111,15 +113,29 @@ describeIntegration("CopilotThreadRepository (Postgres)", () => {
     const proposal = await conversations.createProposal({ workspaceId, operatorUserId, conversationId: conversation.id, targetType: "agent_setting", targetRef: { agentId: randomUUID(), settingKey: "retrievalEnabled" }, payload: { value: true }, versionToken: "v1", evidence: null });
     const messageId = randomUUID();
 
-    expect(await threads.postMessage({ workspaceId, conversationId: conversation.id, messageId, content: "Ready for you to sign.", attach: { proposal: { proposalId: proposal.id } } })).toBe("posted");
+    expect(await threads.postMessage({ workspaceId, conversationId: conversation.id, messageId, content: "Ready for you to sign.", whileTurnRuns: "wait", attach: { proposal: { proposalId: proposal.id } } })).toBe("posted");
 
     const [message] = await conversations.listMessages({ conversationId: conversation.id });
     expect(message?.proposals).toEqual([expect.objectContaining({ id: proposal.id })]);
   });
 
-  it("refuses a post into a conversation of another workspace", async () => {
+  it("finds no conversation of another workspace to post into", async () => {
     const conversation = await conversations.createConversation({ workspaceId: otherWorkspaceId, operatorUserId, title: "Elsewhere" });
-    await expect(threads.postMessage({ workspaceId, conversationId: conversation.id, messageId: randomUUID(), content: "No." })).rejects.toThrow();
+    const post = { workspaceId, conversationId: conversation.id, messageId: randomUUID(), content: "No.", whileTurnRuns: "post" as const };
+    expect(await threads.postState(post)).toBe("conversation_gone");
+    expect(await threads.postMessage(post)).toBe("conversation_gone");
     expect(await conversations.listMessages({ conversationId: conversation.id })).toEqual([]);
+  });
+
+  it("waits for a running turn unless the post must not be lost, and never takes the thread", async () => {
+    const conversation = await conversations.createConversation({ workspaceId, operatorUserId, title: "Busy" });
+    await conversations.acquireTurn({ id: conversation.id, workspaceId, operatorUserId });
+    const post = { workspaceId, conversationId: conversation.id, messageId: randomUUID(), content: "Ready.", whileTurnRuns: "wait" as const };
+
+    expect(await threads.postState(post)).toBe("turn_running");
+    expect(await threads.postMessage(post)).toBe("turn_running");
+    expect(await conversations.listMessages({ conversationId: conversation.id })).toEqual([]);
+    expect(await threads.postMessage({ ...post, whileTurnRuns: "post" })).toBe("posted");
+    expect(await threads.head({ workspaceId, operatorUserId, conversationId: conversation.id })).toEqual({ latestMessageId: post.messageId, status: "running" });
   });
 });

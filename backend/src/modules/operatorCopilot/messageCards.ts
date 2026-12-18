@@ -7,7 +7,7 @@ import type { CopilotCurrentAuthorizationPort } from "./contracts.js";
 import type { CopilotStoredCard, CopilotThreadStore } from "./threadStore.js";
 
 /** The identifier `copilot_message_cards.card_type` accepts. */
-const CARD_TYPE_PATTERN = /^[a-z][a-z0-9_]{0,62}$/u;
+export const CARD_TYPE_PATTERN = /^[a-z][a-z0-9_]{0,62}$/u;
 
 /** What a card shows, read from server state each time it is presented. */
 export type CopilotCardData = Readonly<Record<string, unknown>>;

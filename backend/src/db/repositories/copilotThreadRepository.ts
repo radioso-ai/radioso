@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { CopilotPostedMessage, CopilotStoredCard, CopilotThreadHead, CopilotThreadStore } from "../../modules/operatorCopilot/public.js";
+import type { CopilotPostState, CopilotPostedMessage, CopilotStoredCard, CopilotThreadHead, CopilotThreadStore } from "../../modules/operatorCopilot/public.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 
 interface CardRow {
@@ -124,15 +124,40 @@ export class CopilotThreadRepository implements CopilotThreadStore {
       .execute();
   }
 
-  async postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate"> {
+  async postState(input: { workspaceId: string; conversationId: string; messageId: string }): Promise<CopilotPostState> {
+    const conversation = await this.db
+      .selectFrom("copilot_conversations")
+      .select(["status"])
+      .where("id", "=", input.conversationId)
+      .where("workspace_id", "=", input.workspaceId)
+      .executeTakeFirst();
+    if (!conversation) return "conversation_gone";
+    const posted = await this.db
+      .selectFrom("copilot_messages")
+      .select(["id"])
+      .where("id", "=", input.messageId)
+      .where("conversation_id", "=", input.conversationId)
+      .executeTakeFirst();
+    if (posted) return "posted";
+    return conversation.status === "running" ? "turn_running" : "open";
+  }
+
+  async postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate" | "conversation_gone" | "turn_running"> {
     return this.db.transaction().execute(async (trx) => {
+      // The row lock orders this write against a turn taking the thread: a turn that starts now
+      // waits for the commit, and one already running is seen here.
       const conversation = await trx
         .selectFrom("copilot_conversations")
-        .select(["id"])
+        .select(["status"])
         .where("id", "=", input.conversationId)
         .where("workspace_id", "=", input.workspaceId)
+        .forUpdate()
         .executeTakeFirst();
-      if (!conversation) throw new Error("Copilot conversation not found for the posted message");
+      if (!conversation) return "conversation_gone";
+      if (conversation.status === "running" && input.whileTurnRuns === "wait") {
+        const posted = await trx.selectFrom("copilot_messages").select(["id"]).where("id", "=", input.messageId).executeTakeFirst();
+        return posted ? "duplicate" : "turn_running";
+      }
       const inserted = await trx
         .insertInto("copilot_messages")
         .values({ id: input.messageId, conversation_id: input.conversationId, role: "copilot", content: input.content, outcome: "completed", activity: JSON.stringify([]) })

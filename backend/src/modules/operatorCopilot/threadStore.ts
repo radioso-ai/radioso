@@ -20,6 +20,9 @@ export interface CopilotThreadHead {
   readonly status: CopilotConversation["status"];
 }
 
+/** Where a server-written message stands before it is written: read so a rerun or a busy thread costs no model call. */
+export type CopilotPostState = "posted" | "conversation_gone" | "turn_running" | "open";
+
 /** A message the server writes into a thread outside a turn, with what it carries. */
 export interface CopilotPostedMessage {
   readonly workspaceId: string;
@@ -31,6 +34,8 @@ export interface CopilotPostedMessage {
   readonly attach?:
     | { readonly card: { readonly cardId: string; readonly cardType: string; readonly cardRef: Readonly<Record<string, unknown>> } }
     | { readonly proposal: { readonly proposalId: string } };
+  /** `wait` writes nothing while a turn runs on the thread; `post` writes anyway, for a message that must not be lost. */
+  readonly whileTurnRuns: "wait" | "post";
 }
 
 /**
@@ -53,9 +58,12 @@ export interface CopilotThreadStore {
   /** Marks the card answered once its owner holds an answer; a card already marked keeps its time. */
   markCardAnswered(input: { workspaceId: string; cardId: string; answeredAt: Date }): Promise<void>;
   recordCardAnswerMessage(input: { workspaceId: string; cardId: string; answerMessageId: string }): Promise<void>;
+  postState(input: { workspaceId: string; conversationId: string; messageId: string }): Promise<CopilotPostState>;
   /**
-   * Writes a completed Ray message and its card or proposal in one transaction. `duplicate` when a
-   * message with this id is already there: the post happened, and nothing is written twice.
+   * Writes a completed Ray message and its card or proposal in one transaction that holds the
+   * conversation row, so a turn cannot start halfway through it; no turn lock is taken. `duplicate`
+   * when a message with this id is already there, `turn_running` when the thread is mid-turn and
+   * the post waits.
    */
-  postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate">;
+  postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate" | "conversation_gone" | "turn_running">;
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import {
   copilotProactiveMessageJob,
@@ -6,7 +7,8 @@ import {
   createCopilotProactiveMessages,
   type CopilotProactiveMessage,
 } from "../../../src/modules/operatorCopilot/proactiveMessages.js";
-import { NonRetryableBackgroundJobError } from "../../../src/shared/background-jobs/index.js";
+import { createCopilotCardRegistry, type CopilotCardType } from "../../../src/modules/operatorCopilot/messageCards.js";
+import { NonRetryableBackgroundJobError, type BackgroundJobHandlerRegistration } from "../../../src/shared/background-jobs/index.js";
 import { InMemoryCopilotRepository } from "../../support/inMemoryCopilotRepository.js";
 
 const workspaceId = "11111111-1111-4111-8111-111111111111";
@@ -26,13 +28,22 @@ const replying = (...replies: Array<string | Error>): ReturnType<typeof vi.fn<Ru
   });
 };
 
+const firstAnswerType: CopilotCardType = {
+  cardType: "first_answer",
+  permissions: [],
+  answerSchema: z.object({}),
+  present: async () => ({}),
+  answer: async () => "recorded",
+};
+const cards = createCopilotCardRegistry([firstAnswerType]);
+
 const setup = (runStreaming = replying("Your assistant's first answer is ready. Have a look at the card below.")) => {
   const repository = new InMemoryCopilotRepository();
   const incrementCounter = vi.fn();
   const warn = vi.fn();
   const handler = createCopilotProactiveMessageHandler({
-    repository,
     threads: repository,
+    cards,
     capabilityRunner: { runStreaming },
     prompt: "You are Ray.",
     workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "acme" },
@@ -48,21 +59,22 @@ const setup = (runStreaming = replying("Your assistant's first answer is ready. 
     language: "de",
     ...(attach ? { attach } : {}),
   });
-  const run = (payload: CopilotProactiveMessage) => handler.run(copilotProactiveMessageJob.payload.parse(payload), { jobId: "job-1", attempt: 1, signal: new AbortController().signal });
-  return { repository, handler, run, message, runStreaming, incrementCounter, warn };
+  const run = (payload: CopilotProactiveMessage, attempt = 1) => handler.run(copilotProactiveMessageJob.payload.parse(payload), { jobId: "job-1", attempt, signal: new AbortController().signal });
+  const deadLetter = (payload: CopilotProactiveMessage) => handler.onDeadLetter?.(payload, { jobId: "job-1", attempt: copilotProactiveMessageJob.policy.maxAttempts, idempotencyKey: null, error: "Error", cause: undefined, transaction: {} as Parameters<NonNullable<BackgroundJobHandlerRegistration["onDeadLetter"]>>[1]["transaction"] });
+  return { repository, handler, run, deadLetter, message, runStreaming, incrementCounter, warn };
 };
 
 const firstAnswerCard = { card: { cardType: "first_answer", cardRef: { briefId: "brief-1" } } } as const;
 
 describe("a proactive message", () => {
-  it("is written by the model from the event's facts and posted with its card, under the conversation's turn lock", async () => {
+  it("is written by the model from the event's facts and posted with its card, without ever holding the thread", async () => {
     const harness = setup();
     const payload = await harness.message(firstAnswerCard);
     const acquire = vi.spyOn(harness.repository, "acquireTurn");
 
     await harness.run(payload);
 
-    expect(acquire).toHaveBeenCalledWith({ id: payload.conversationId, workspaceId, operatorUserId });
+    expect(acquire).not.toHaveBeenCalled();
     const posted = harness.repository.messages.filter((message) => message.conversationId === payload.conversationId);
     expect(posted).toEqual([expect.objectContaining({ role: "copilot", content: "Your assistant's first answer is ready. Have a look at the card below.", outcome: "completed" })]);
     expect(harness.repository.cards).toEqual([expect.objectContaining({ conversationId: payload.conversationId, messageId: posted[0].id, cardType: "first_answer", cardRef: { briefId: "brief-1" } })]);
@@ -76,7 +88,7 @@ describe("a proactive message", () => {
     expect(harness.incrementCounter).toHaveBeenCalledWith("copilot_proactive_messages_total", expect.objectContaining({ labels: { event: "onboarding.first_answer_ready", outcome: "posted" } }));
   });
 
-  it("waits for a turn that is running: the attempt fails so the job retries, and nothing is written", async () => {
+  it("waits for a turn that is running: the attempt fails before any model call so the job retries, and nothing is written", async () => {
     const harness = setup();
     const payload = await harness.message(firstAnswerCard);
     await harness.repository.acquireTurn({ id: payload.conversationId, workspaceId, operatorUserId });
@@ -128,14 +140,90 @@ describe("a proactive message", () => {
     expect(harness.repository.messages[0].content).toBe("Ready when you are.");
   });
 
-  it("is written once: a rerun of the same event finds the first post", async () => {
+  it("is written once: a rerun of the same event finds the first post before asking the model again", async () => {
     const harness = setup();
     const payload = await harness.message(firstAnswerCard);
     await harness.run(payload);
     await harness.run(payload);
+    expect(harness.runStreaming).toHaveBeenCalledTimes(1);
     expect(harness.repository.messages).toHaveLength(1);
     expect(harness.repository.cards).toHaveLength(1);
     expect(harness.incrementCounter).toHaveBeenLastCalledWith("copilot_proactive_messages_total", expect.objectContaining({ labels: { event: "onboarding.first_answer_ready", outcome: "duplicate" } }));
+  });
+});
+
+describe("a proactive message and a running turn", () => {
+  it("waits when a turn starts while the line is being written, and leaves the thread to the turn", async () => {
+    let harness: ReturnType<typeof setup> | null = null;
+    let payload: CopilotProactiveMessage | null = null;
+    const runStreaming = vi.fn<RunStreaming>(() => ({
+      events: (async function* () {})(),
+      result: (async () => {
+        if (harness && payload) await harness.repository.acquireTurn({ id: payload.conversationId, workspaceId, operatorUserId });
+        return { terminatedReason: "completed" as const, finalMessage: "Ready.", stepsTaken: 1, toolResultTokensUsed: 0, wallTimeMs: 1 };
+      })(),
+    }));
+    harness = setup(runStreaming);
+    payload = await harness.message(firstAnswerCard);
+
+    await expect(harness.run(payload)).rejects.not.toBeInstanceOf(NonRetryableBackgroundJobError);
+
+    expect(harness.repository.messages).toEqual([]);
+    expect(harness.repository.conversations[0].status).toBe("running");
+  });
+
+  it("posts on its last attempt even while a turn runs, so its card is never lost", async () => {
+    const harness = setup();
+    const payload = await harness.message(firstAnswerCard);
+    await harness.repository.acquireTurn({ id: payload.conversationId, workspaceId, operatorUserId });
+
+    await harness.run(payload, copilotProactiveMessageJob.policy.maxAttempts);
+
+    expect(harness.repository.messages).toEqual([expect.objectContaining({ role: "copilot", content: "Your assistant's first answer is ready. Have a look at the card below." })]);
+    expect(harness.repository.cards).toEqual([expect.objectContaining({ cardType: "first_answer" })]);
+    expect(harness.repository.conversations[0].status).toBe("running");
+  });
+
+  it("posts its card with no words when the job is dead-lettered, and only once", async () => {
+    const harness = setup();
+    const payload = await harness.message(firstAnswerCard);
+    await harness.repository.acquireTurn({ id: payload.conversationId, workspaceId, operatorUserId });
+
+    await harness.deadLetter(payload);
+    await harness.deadLetter(payload);
+
+    expect(harness.runStreaming).not.toHaveBeenCalled();
+    expect(harness.repository.messages).toEqual([expect.objectContaining({ role: "copilot", content: "" })]);
+    expect(harness.repository.cards).toHaveLength(1);
+  });
+});
+
+describe("a proactive message's usage", () => {
+  it("records each model try under its own key, per job attempt", async () => {
+    const runStreaming = replying(new Error("provider unavailable"), "Ready.");
+    const harness = setup(runStreaming);
+    const payload = await harness.message();
+
+    await harness.run(payload, 3);
+
+    const requestIds = runStreaming.mock.calls.map(([request]) => (request as { usageContext?: { requestId?: string } }).usageContext?.requestId);
+    expect(requestIds).toEqual(["job-1:3:1", "job-1:3:2"]);
+  });
+});
+
+describe("a proactive message's card", () => {
+  it("is refused before any model call when its type is not registered", async () => {
+    const harness = setup();
+    const payload = await harness.message({ card: { cardType: "unknown_card", cardRef: {} } });
+
+    await expect(harness.run(payload)).rejects.toBeInstanceOf(NonRetryableBackgroundJobError);
+    expect(harness.runStreaming).not.toHaveBeenCalled();
+    expect(harness.repository.messages).toEqual([]);
+  });
+
+  it("has a type the card table accepts: no dots", () => {
+    const withDot = { workspaceId, conversationId: workspaceId, operatorUserId, eventId: "e", event: { kind: "onboarding.opened", facts: {} }, language: null, attach: { card: { cardType: "onboarding.sources", cardRef: {} } } };
+    expect(copilotProactiveMessageJob.payload.safeParse(withDot).success).toBe(false);
   });
 });
 
@@ -145,7 +233,7 @@ describe("asking Ray to write", () => {
     const harness = setup();
     const payload = await harness.message(firstAnswerCard);
 
-    await createCopilotProactiveMessages({ enqueue }).post(payload);
+    await createCopilotProactiveMessages({ enqueue }, cards).post(payload);
 
     expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
       kind: "copilot.proactive_message",
@@ -159,6 +247,14 @@ describe("asking Ray to write", () => {
     const harness = setup();
     const payload = await harness.message();
     const withText = { ...payload, event: { ...payload.event, facts: { page: { text: "Parking is free on Sundays." } } } } as unknown as CopilotProactiveMessage;
-    await expect(createCopilotProactiveMessages({ enqueue: vi.fn() }).post(withText)).rejects.toThrow();
+    await expect(createCopilotProactiveMessages({ enqueue: vi.fn() }, cards).post(withText)).rejects.toThrow();
+  });
+
+  it("refuses a card type this deployment does not register, before anything is queued", async () => {
+    const enqueue = vi.fn();
+    const harness = setup();
+    const payload = await harness.message({ card: { cardType: "unknown_card", cardRef: {} } });
+    await expect(createCopilotProactiveMessages({ enqueue }, cards).post(payload)).rejects.toThrow();
+    expect(enqueue).not.toHaveBeenCalled();
   });
 });

@@ -7,6 +7,8 @@ import {
   backgroundJobHandler,
   backgroundJobRequest,
   defineBackgroundJob,
+  NonRetryableBackgroundJobError,
+  type BackgroundJobContext,
   type BackgroundJobHandlerRegistration,
   type BackgroundJobQueue,
 } from "../../shared/background-jobs/index.js";
@@ -14,11 +16,11 @@ import type { MetricsRegistry } from "../../shared/observability/metrics/metrics
 import { traceOperation } from "../../shared/observability/tracing/operations.js";
 import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import type { CopilotWorkspaceRouteKeyResolver } from "./contracts.js";
-import type { CopilotRepositoryPort } from "./service.js";
-import type { CopilotThreadStore } from "./threadStore.js";
+import { CARD_TYPE_PATTERN, type CopilotCardRegistry } from "./messageCards.js";
+import type { CopilotPostedMessage, CopilotThreadStore } from "./threadStore.js";
 import { buildCopilotSystemPrompt } from "./turnPrompt.js";
 
-/** Event kinds, fact keys and card types are stored identifiers; the dot separates an owner from its event. */
+/** Event kinds are stored identifiers; the dot separates an owner from its event. */
 const identifier = z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/u).max(63);
 const uuid = z.string().uuid();
 /** Fact keys read like the fields of a typed record. */
@@ -49,7 +51,7 @@ const proactiveMessageSchema = z.object({
   /** The operator's language tag; null writes in English. */
   language: z.string().min(2).max(35).nullable(),
   attach: z.union([
-    z.object({ card: z.object({ cardType: identifier, cardRef: z.record(z.string(), z.unknown()) }).strict() }).strict(),
+    z.object({ card: z.object({ cardType: z.string().regex(CARD_TYPE_PATTERN), cardRef: z.record(z.string(), z.unknown()) }).strict() }).strict(),
     z.object({ proposal: z.object({ proposalId: uuid }).strict() }).strict(),
   ]).optional(),
 }).strict();
@@ -58,8 +60,9 @@ export type CopilotProactiveMessage = z.infer<typeof proactiveMessageSchema>;
 
 /**
  * `copilot.proactive_message`: one Ray line about something that happened while nobody typed,
- * posted with its card or proposal. A running turn holds the thread, so the post retries quickly at
- * first and then every 30 s, past the 90 s a turn may run. The deadline fits three model calls.
+ * posted with its card or proposal. A post waits for a running turn, so it retries quickly at
+ * first and then every 30 s, past the 90 s a turn may run; the last attempt posts anyway. The
+ * deadline fits three model calls.
  */
 export const copilotProactiveMessageJob = defineBackgroundJob({
   kind: "copilot.proactive_message",
@@ -76,8 +79,14 @@ interface CopilotProactiveMessages {
   post(message: CopilotProactiveMessage): Promise<void>;
 }
 
-export const createCopilotProactiveMessages = (queue: Pick<BackgroundJobQueue, "enqueue">): CopilotProactiveMessages => ({
+/** A card the job could never post is refused here, before anything is queued. */
+const unregisteredCardType = (cards: CopilotCardRegistry, message: CopilotProactiveMessage): string | null =>
+  message.attach && "card" in message.attach && !cards.has(message.attach.card.cardType) ? message.attach.card.cardType : null;
+
+export const createCopilotProactiveMessages = (queue: Pick<BackgroundJobQueue, "enqueue">, cards: CopilotCardRegistry): CopilotProactiveMessages => ({
   post: async (message) => {
+    const unregistered = unregisteredCardType(cards, message);
+    if (unregistered) throw new Error(`Copilot card type is not registered: ${unregistered}`);
     await queue.enqueue(backgroundJobRequest(copilotProactiveMessageJob, message, { idempotencyKey: `${message.conversationId}:${message.eventId}` }));
   },
 });
@@ -87,7 +96,7 @@ const MESSAGE_BUDGET: AgentBudgets = { maxSteps: 2, maxToolResultTokens: 1_000, 
 const MODEL_TRIES = 3;
 const MAX_MESSAGE_CHARS = 1_000;
 
-type PostOutcome = "posted" | "posted_empty" | "duplicate" | "skipped" | "lock_busy" | "failed";
+type PostOutcome = "posted" | "posted_empty" | "posted_on_dead_letter" | "duplicate" | "skipped" | "lock_busy" | "failed";
 
 /** The thread is mid-turn; the attempt fails so the job retries once the turn is over. */
 class CopilotThreadBusyError extends Error {
@@ -98,8 +107,9 @@ class CopilotThreadBusyError extends Error {
 }
 
 interface ProactiveMessageDeps {
-  readonly repository: Pick<CopilotRepositoryPort, "acquireTurn" | "finishTurn">;
-  readonly threads: Pick<CopilotThreadStore, "postMessage">;
+  readonly threads: Pick<CopilotThreadStore, "postState" | "postMessage">;
+  /** The card types this deployment registers: a card of any other type is never posted. */
+  readonly cards: CopilotCardRegistry;
   readonly capabilityRunner: Pick<AgenticCapabilityRunner, "runStreaming">;
   /** Ray's system prompt, so the line is in Ray's voice and under Ray's boundaries. */
   readonly prompt: string;
@@ -125,7 +135,8 @@ const attachmentLabel = (attach: CopilotProactiveMessage["attach"]): string => {
  * card or proposal it carries then speaks for itself, and the job does not retry a test turn or a
  * read that already happened.
  */
-const writeLine = async (deps: ProactiveMessageDeps, message: CopilotProactiveMessage, jobId: string, signal: AbortSignal): Promise<string> => {
+const writeLine = async (deps: ProactiveMessageDeps, message: CopilotProactiveMessage, context: BackgroundJobContext): Promise<string> => {
+  const { signal } = context;
   const workspaceKey = await deps.workspaceRouteKeyResolver.resolveWorkspaceKey(message.workspaceId);
   const request = {
     systemPrompt: buildCopilotSystemPrompt(deps.prompt, workspaceKey),
@@ -140,7 +151,8 @@ const writeLine = async (deps: ProactiveMessageDeps, message: CopilotProactiveMe
   };
   for (let attempt = 1; attempt <= MODEL_TRIES; attempt += 1) {
     if (signal.aborted) break;
-    const usageContext = { workspaceId: message.workspaceId, copilotConversationId: message.conversationId, requestId: jobId, surface: "operator_copilot", attemptKey: `copilot_proactive_message:${attempt}` };
+    // The gateway keys usage by request and step, so each try of each job attempt is its own request.
+    const usageContext = { workspaceId: message.workspaceId, copilotConversationId: message.conversationId, requestId: `${context.jobId}:${context.attempt}:${attempt}`, surface: "operator_copilot", attemptKey: `copilot_proactive_message:${attempt}` };
     try {
       const result = await deps.capabilityRunner.runStreaming({ ...request, usageContext }, [], MESSAGE_BUDGET).result;
       const line = result.finalMessage?.trim() ?? "";
@@ -153,39 +165,64 @@ const writeLine = async (deps: ProactiveMessageDeps, message: CopilotProactiveMe
   return "";
 };
 
-const post = async (deps: ProactiveMessageDeps, message: CopilotProactiveMessage, jobId: string, signal: AbortSignal): Promise<PostOutcome> => {
-  const lock = { id: message.conversationId, workspaceId: message.workspaceId, operatorUserId: message.operatorUserId };
-  const conversation = await deps.repository.acquireTurn(lock);
-  if (conversation === null) return "skipped";
-  if (conversation === "running") throw new CopilotThreadBusyError();
-  try {
-    const content = await writeLine(deps, message, jobId, signal);
-    const messageId = stableUuid(`${copilotProactiveMessageJob.kind}:${message.conversationId}:${message.eventId}`);
-    const attach = message.attach && "card" in message.attach
-      ? { card: { ...message.attach.card, cardId: stableUuid(`${copilotProactiveMessageJob.kind}:${message.conversationId}:${message.eventId}:card`) } }
-      : message.attach;
-    const written = await deps.threads.postMessage({ workspaceId: message.workspaceId, conversationId: message.conversationId, messageId, content, ...(attach ? { attach } : {}) });
-    if (written === "duplicate") return "duplicate";
-    return content ? "posted" : "posted_empty";
-  } finally {
-    await deps.repository.finishTurn(lock);
-  }
+/** The rows a post writes, with ids derived from its event so every rerun writes the same ones. */
+const postedMessage = (message: CopilotProactiveMessage, content: string, whileTurnRuns: CopilotPostedMessage["whileTurnRuns"]): CopilotPostedMessage => {
+  const key = `${copilotProactiveMessageJob.kind}:${message.conversationId}:${message.eventId}`;
+  const attach = message.attach && "card" in message.attach
+    ? { card: { ...message.attach.card, cardId: stableUuid(`${key}:card`) } }
+    : message.attach;
+  return { workspaceId: message.workspaceId, conversationId: message.conversationId, messageId: stableUuid(key), content, whileTurnRuns, ...(attach ? { attach } : {}) };
+};
+
+/**
+ * Writes the line first and touches the thread only in the write itself, so a running turn is
+ * never held up and this job never leaves a thread locked. A rerun of a post that happened, or a
+ * thread mid-turn, is found before any model call. The last attempt posts even mid-turn.
+ */
+const post = async (deps: ProactiveMessageDeps, message: CopilotProactiveMessage, context: BackgroundJobContext): Promise<PostOutcome> => {
+  if (unregisteredCardType(deps.cards, message)) throw new NonRetryableBackgroundJobError("The proactive message carries a card type this deployment does not register");
+  const lastAttempt = context.attempt >= copilotProactiveMessageJob.policy.maxAttempts;
+  const target = postedMessage(message, "", lastAttempt ? "post" : "wait");
+  const state = await deps.threads.postState(target);
+  if (state === "conversation_gone") return "skipped";
+  if (state === "posted") return "duplicate";
+  if (state === "turn_running" && !lastAttempt) throw new CopilotThreadBusyError();
+  const content = await writeLine(deps, message, context);
+  const written = await deps.threads.postMessage({ ...target, content });
+  if (written === "turn_running") throw new CopilotThreadBusyError();
+  if (written === "conversation_gone") return "skipped";
+  if (written === "duplicate") return "duplicate";
+  return content ? "posted" : "posted_empty";
+};
+
+const countOutcome = (deps: ProactiveMessageDeps, message: CopilotProactiveMessage, outcome: PostOutcome): void => {
+  deps.metrics?.incrementCounter("copilot_proactive_messages_total", {
+    help: "Messages Ray posted outside a turn, by event and how the post ended.",
+    labels: { event: message.event.kind, outcome },
+  });
+};
+
+/**
+ * A job that used up its attempts still posts what it carries, with no words: a `first_answer`
+ * card is the operator's way to the answer, so it is never lost to a busy thread or a provider.
+ */
+const postOnDeadLetter = async (deps: ProactiveMessageDeps, message: CopilotProactiveMessage | null): Promise<void> => {
+  if (!message?.attach || unregisteredCardType(deps.cards, message)) return;
+  const written = await deps.threads.postMessage(postedMessage(message, "", "post"));
+  if (written === "posted") countOutcome(deps, message, "posted_on_dead_letter");
 };
 
 /** Runs the post under its span, counting how it ended by event kind; ids and enums only. */
 export const createCopilotProactiveMessageHandler = (deps: ProactiveMessageDeps): BackgroundJobHandlerRegistration =>
   backgroundJobHandler(copilotProactiveMessageJob, (message, context) => {
-    const count = (outcome: PostOutcome) => deps.metrics?.incrementCounter("copilot_proactive_messages_total", {
-      help: "Messages Ray posted outside a turn, by event and how the post ended.",
-      labels: { event: message.event.kind, outcome },
-    });
+    const count = (outcome: PostOutcome) => countOutcome(deps, message, outcome);
     return traceOperation({
       name: "copilot.proactive_message",
       attributes: { "radioso.workspace_id": message.workspaceId, "radioso.copilot_conversation_id": message.conversationId, "copilot.event": message.event.kind, "copilot.attempt": context.attempt },
       run: async () => {
         let outcome: PostOutcome;
         try {
-          outcome = await post(deps, message, context.jobId, context.signal);
+          outcome = await post(deps, message, context);
         } catch (error) {
           const busy = error instanceof CopilotThreadBusyError;
           count(busy ? "lock_busy" : "failed");
@@ -197,4 +234,4 @@ export const createCopilotProactiveMessageHandler = (deps: ProactiveMessageDeps)
       },
       resultAttributes: (result) => ({ "copilot.outcome": result ? `skipped:${result.skipped}` : "completed" }),
     });
-  });
+  }, { onDeadLetter: (message) => postOnDeadLetter(deps, message) });

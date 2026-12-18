@@ -1,7 +1,7 @@
 import { CopilotThreadRepository } from "../../../db/repositories/copilotThreadRepository.js";
 import { OperatorMcpAuthorizationRepository } from "../../../db/repositories/operatorMcpAuthorizationRepository.js";
 import type { AccountAccessService } from "../../../modules/account/public.js";
-import { OperatorCopilotService, createCopilotProactiveMessageHandler } from "../../../modules/operatorCopilot/public.js";
+import { OperatorCopilotService, createCopilotCardRegistry, createCopilotProactiveMessageHandler } from "../../../modules/operatorCopilot/public.js";
 import type { BackgroundJobHandlerRegistration } from "../../../shared/background-jobs/index.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { Db } from "../../../shared/infra/kysely/types.js";
@@ -23,9 +23,12 @@ export const buildOperatorCopilot = (
 ): { readonly service: OperatorCopilotService; readonly proactiveMessageHandler: BackgroundJobHandlerRegistration } => {
   const { db, accountAccessService, metricsRegistry, ...deps } = input;
   const threads = new CopilotThreadRepository(db);
+  // One registry for the turn loop and the proactive job, so a card either can show the other can too.
+  const cards = deps.cards ?? createCopilotCardRegistry([]);
   const service = new OperatorCopilotService({
     ...deps,
     threads,
+    cards,
     modePrompts: { onboarding: loadPromptTemplate("copilot/onboarding.md") },
     reviewedGrantClient: new OperatorMcpAuthorizationRepository(db),
     reviewedApprovalMetrics: metricsRegistry,
@@ -41,8 +44,8 @@ export const buildOperatorCopilot = (
     },
   });
   const proactiveMessageHandler = createCopilotProactiveMessageHandler({
-    repository: deps.repository,
     threads,
+    cards,
     capabilityRunner: deps.capabilityRunner,
     prompt: deps.prompt,
     workspaceRouteKeyResolver: deps.workspaceRouteKeyResolver,

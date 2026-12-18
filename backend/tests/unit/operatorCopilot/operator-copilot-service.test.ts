@@ -9,6 +9,8 @@ import {
 } from "../../../src/modules/operatorCopilot/public.js";
 import { copilotNeverList } from "../../../src/modules/operatorCopilot/neverList.js";
 import type { CopilotProposalAdapter } from "../../../src/modules/operatorCopilot/contracts.js";
+import { copilotToolRefusal } from "../../../src/modules/operatorCopilot/toolRefusal.js";
+import type { AgentTool } from "../../../src/shared/agent-runtime/index.js";
 import { InMemoryCopilotRepository as MemoryCopilotRepository } from "../../support/inMemoryCopilotRepository.js";
 import { noContributedCopilotProposals, resolveCopilotProposalContributions, type ResolvedCopilotProposalContributions } from "../../../src/modules/operatorCopilot/proposalContribution.js";
 import {
@@ -109,6 +111,34 @@ describe("OperatorCopilotService", () => {
     const mcpRepository = new MemoryCopilotRepository();
     for await (const _event of serviceFor(mcpRepository).runTurn({ surface: "mcp", workspaceId: "workspace", accountId: "account", operatorUserId: "operator", conversationId: null, message: "Change a setting", pageContext: { view: "agent", agentId: null, conversationId: null, selection: null, entities: [] }, permissions: new Set(["workspace.agents.read"]) })) { /* drain */ }
     expect(runStreaming.mock.calls[0][1].map((candidate: { name: string }) => candidate.name).sort()).toEqual(["prepare_agent_settings", "visible"]);
+  });
+
+  it("ends tool use after a tool whose descriptor ends it does its work, and not after it refuses", async () => {
+    const runStreaming = vi.fn((_request: unknown, _tools: ReadonlyArray<AgentTool>) => ({
+      events: (async function* () {})(),
+      result: Promise.resolve({ terminatedReason: "completed" as const, finalMessage: "Done", stepsTaken: 0, toolResultTokensUsed: 0, wallTimeMs: 1 }),
+    }));
+    const service = new OperatorCopilotService({ contributedProposals: noContributedCopilotProposals,
+      repository: new MemoryCopilotRepository(),
+      capabilityRunner: { runStreaming },
+      usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release: vi.fn(async () => {}) })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn() },
+      auditService: { record: vi.fn(async () => {}) },
+      prompt: "system",
+      workspaceRouteKeyResolver,
+      currentAuthorization,
+      tools: [
+        tool("visible", "workspace.agents.read", vi.fn(async () => ({ value: "safe" }))),
+        { ...tool("present", "workspace.agents.read", vi.fn(async () => ({ value: "shown" }))), endsToolUse: true as const },
+      ],
+      now: () => now,
+    });
+
+    for await (const _event of service.runTurn({ surface: "dashboard", workspaceId: "workspace", accountId: "account", operatorUserId: "operator", conversationId: null, message: "Show it", pageContext: { view: "agent", agentId: null, conversationId: null, selection: null, entities: [] }, permissions: new Set(["workspace.agents.read"]) })) { /* drain */ }
+
+    const offered = new Map(runStreaming.mock.calls[0][1].map((candidate) => [candidate.name, candidate]));
+    expect(offered.get("present")?.endsToolUse?.({ value: "shown" })).toBe(true);
+    expect(offered.get("present")?.endsToolUse?.(copilotToolRefusal("card_not_allowed", "Not now."))).toBe(false);
+    expect(offered.get("visible")?.endsToolUse).toBeUndefined();
   });
 
   it("threads a bounded prior transcript into follow-up turns", async () => {

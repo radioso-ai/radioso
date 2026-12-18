@@ -73,6 +73,12 @@ describe("Ray's onboarding tools", () => {
     expect(port.recordAnswer).not.toHaveBeenCalled();
   });
 
+  it("ends the turn's tool use with the card it shows or the job description it proposes, never with a source or an answer", () => {
+    const { tools } = toolsOver(recordingPort());
+
+    expect([...tools.values()].filter((descriptor) => descriptor.endsToolUse).map((descriptor) => descriptor.name).sort()).toEqual(["propose_job_description", "show_onboarding_card"]);
+  });
+
   it("maps pasted text with its title and the operator's choice to describe the business", async () => {
     const port = recordingPort();
     const { invoke } = toolsOver(port);
@@ -313,7 +319,7 @@ describe("the onboarding thread as composition wires it", () => {
     expect((await world.briefs.listSlots(brief.id)).find((slot) => slot.key === "first_question")).toMatchObject({ status: "settled", origin: "operator", value: { text: "Is there parking?" } });
   });
 
-  it("streams a card once in a turn that asks the brief for it twice", async () => {
+  it("ends the turn's tool use once a card is shown, so a second ask for it never runs and the turn replies", async () => {
     const world = composed();
     const brief = await world.start();
     const show = { tool: "show_onboarding_card", input: { card: "question" } };
@@ -321,7 +327,8 @@ describe("the onboarding thread as composition wires it", () => {
     const events = await world.turn(world.copilotService([show, show]), brief.copilotConversationId!);
 
     expect(events.filter((event) => event.event === "card")).toHaveLength(1);
-    expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "completed", "started", "failed"]);
+    expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "completed"]);
+    expect(events).toContainEqual({ event: "chunk", data: { text: "Here is the first question." } });
     expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
   });
 

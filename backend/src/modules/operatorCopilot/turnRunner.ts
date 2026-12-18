@@ -341,13 +341,13 @@ export class CopilotTurnRunner {
       .filter((descriptor) => hasAllCopilotToolPermissions(descriptor.requiredPermissions, input.permissions))
       .filter((descriptor) => !descriptor.surfaces || descriptor.surfaces.includes(input.surface))
       .filter((descriptor) => isCopilotToolInMode(descriptor, mode.mode))
-      .map((descriptor) => recordingThrownCodes(meteredCopilotTool(
+      .map((descriptor) => endingToolUseOnSuccess(descriptor, recordingThrownCodes(meteredCopilotTool(
         descriptor.createTool({ workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, surface: input.surface, copilotConversationId: input.copilotConversationId, copilotMessageId: input.copilotMessageId, permissions: input.permissions, currentAuthorization: this.deps.currentAuthorization, pageContext: input.pageContext }),
         // Bound to its descriptor, not handed over bare: the contract declares a method, so a
         // contributed descriptor may legitimately be class-backed and read `this` to answer.
         (toolInput) => descriptor.verificationCost(toolInput),
         probeBudget,
-      ), thrown));
+      ), thrown)));
   }
 
   private async buildPriorTranscript(conversationId: string): Promise<string | null> {
@@ -404,6 +404,10 @@ const recordingThrownCodes = (tool: AgentTool, thrown: TurnFailures["thrown"]): 
     }
   },
 });
+
+/** A descriptor that ends tool use ends it only on a call that did its work; a refusal leaves Ray its tools. */
+const endingToolUseOnSuccess = (descriptor: CopilotToolDescriptor, tool: AgentTool): AgentTool =>
+  descriptor.endsToolUse ? { ...tool, endsToolUse: (output) => copilotToolRefusalOf(output) === null } : tool;
 
 const trackActivity = (trace: AgentTraceEvent, labels: ReadonlyMap<string, string>, entitiesByToolCall: ReadonlyMap<string, CopilotEntityReference>, activity: TurnActivity): void => {
   if (trace.kind === "tool_call_completed" && copilotToolRefusalOf(trace.output)) {

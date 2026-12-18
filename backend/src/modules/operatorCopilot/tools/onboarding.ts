@@ -104,10 +104,9 @@ const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the br
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "
   + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; the question card asks the brief's open question and offers its guesses as choices; the voice card offers the drafted voices, each with a sample reply; the name card offers the drafted names. "
   + "Returns the card's id and, for the question card, the slot it asks; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
-  + "Show a card once a turn: the same card again in that turn is refused. "
+  + "A shown card is the turn's last tool call, so record an answer before it. "
   + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it. "
-  + "A card the brief does not ask now returns refused, with a code and a reason naming the cards it shows, and shows nothing. "
-  + "Once it returns a cardId, write the reply.";
+  + "A card the brief does not ask now returns refused, with a code and a reason naming the cards it shows, and shows nothing.";
 
 const proposeJobDescriptionInput = z.object({}).strict();
 const proposeJobDescriptionOutput = z.union([
@@ -123,7 +122,8 @@ const PROPOSE_JOB_DESCRIPTION_DESCRIPTION = "Call this before replying whenever 
   + "Signing writes the drafts for Go live and applies the name at once; the operator can untick an item before signing. "
   + "Returns the proposal, whose card appears with your reply, so your reply introduces it in a sentence; tell the operator only what the card holds. "
   + "status not_ready: waitingFor names what the brief still needs (procedure: the hand-off answer; assemble: the drafts being written; purpose_missing: what the assistant is for; identity_options: the voices and names being drafted; name: the operator's choice of name). "
-  + "The card is offered when it is ready, so tell the operator it is on its way rather than calling again this turn. "
+  + "The card is offered when it is ready, so tell the operator it is on its way. "
+  + "This call is the turn's last tool call, so record an answer before it. "
   + "A brief that is signed already returns refused, with a code and the reason.";
 
 /** The answer a call records, or why it records nothing: what one field means depends on another, so the schema cannot say it. */
@@ -189,10 +189,11 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
   },
   {
     name: "show_onboarding_card", shape: "act", verificationCost: () => 0, uiLabel: "Showing a card", contributingModule: "onboarding",
-    dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"],
+    dashboardSubject: { type: "agent" }, requiredPermissions: ["workspace.agents.manage"], modes: ONBOARDING_ONLY, surfaces: ["dashboard"], endsToolUse: true,
     description: SHOW_CARD_DESCRIPTION, inputSchema: showCardInput, outputSchema: showCardOutput,
     createTool: (context) => {
       // A tool is created per turn, so this is what the turn has shown: each card goes on its reply once.
+      // A shown card ends the turn's tool use, so only a step that asks for one twice at once meets this.
       const shownThisTurn = new Set<string>();
       return {
         name: "show_onboarding_card", description: SHOW_CARD_DESCRIPTION, inputSchema: showCardInput, outputSchema: showCardOutput,
@@ -213,7 +214,7 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
   },
   {
     name: "propose_job_description", shape: "propose", verificationCost: () => 0, uiLabel: "Drafting the job description", contributingModule: "onboarding",
-    dashboardSubject: { type: "proposal" }, requiredPermissions: [...SIGNING_PERMISSIONS], modes: ONBOARDING_ONLY, surfaces: ["dashboard"],
+    dashboardSubject: { type: "proposal" }, requiredPermissions: [...SIGNING_PERMISSIONS], modes: ONBOARDING_ONLY, surfaces: ["dashboard"], endsToolUse: true,
     description: PROPOSE_JOB_DESCRIPTION_DESCRIPTION, inputSchema: proposeJobDescriptionInput, outputSchema: proposeJobDescriptionOutput,
     createTool: (context) => ({
       name: "propose_job_description", description: PROPOSE_JOB_DESCRIPTION_DESCRIPTION, inputSchema: proposeJobDescriptionInput, outputSchema: proposeJobDescriptionOutput,

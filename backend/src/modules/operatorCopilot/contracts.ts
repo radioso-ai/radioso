@@ -711,6 +711,11 @@ export interface CopilotToolDescriptor<TInput = unknown, TOutput = unknown> {
    * `surfaces`: a tool reaches an operator being onboarded only once someone has decided it should.
    */
   readonly modes?: readonly CopilotMode[];
+  /**
+   * The call is the turn's last tool use once it does its work: Ray's next step is offered no
+   * tools, so it writes the reply. A refusal does not end it, so Ray can still recover.
+   */
+  readonly endsToolUse?: true;
   /** Default dashboard handoff for this tool's collection or owning subject. */
   readonly dashboardSubject: CopilotEntityReference;
   createTool(context: CopilotToolInvocationContext): AgentTool<TInput, TOutput>;

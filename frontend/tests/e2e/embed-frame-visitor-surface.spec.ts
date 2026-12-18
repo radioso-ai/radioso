@@ -137,3 +137,17 @@ test("the chat frame never asks the app for an operator session", async ({ page 
   expect(operatorSessionRequests).toEqual([]);
   expect(await unhandledErrors()).toEqual([]);
 });
+
+test.describe("a visitor whose browser speaks German", () => {
+  test.use({ locale: "de-DE" });
+
+  test("the launcher's frame marks the assistant as AI in German", async ({ page }) => {
+    const { frame } = await openChat(page);
+    // The frame is German too, so its Send button is not called "Send message".
+    await frame.getByRole("textbox").fill("Wann habt ihr geöffnet?");
+    await frame.getByRole("textbox").press("Enter");
+
+    await expect(frame.getByText("We open at nine.")).toBeVisible();
+    await expect(frame.getByTestId("assistant-identity")).toContainText("KI");
+  });
+});

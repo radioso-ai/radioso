@@ -229,6 +229,10 @@ const DEFAULT_WEBSITE_EMBED_THEME: WebsiteEmbedTheme = {
   userBubbleForeground: '#f8fafc',
 }
 
+/** Built-in wording no operator pack, override or link parameter replaces: it says the assistant is an AI. */
+export const FIXED_COPY_KEYS = ['publicChatDisclaimerTemplate', 'publicChatAiLabel'] as const
+
+/** The wording an operator may override: every in-frame key except the fixed ones. */
 export const COPY_OVERRIDE_KEYS = [
   'launcherDefaultLabel',
   'embeddedChatTitle',
@@ -250,8 +254,6 @@ export const COPY_OVERRIDE_KEYS = [
   'publicChatCollapseLabel',
   'publicChatOpenFullScreenLabel',
   'publicChatOpenNewTabLabel',
-  'publicChatDisclaimerTemplate',
-  'publicChatAiLabel',
   'publicChatPrivacyNoticeLinkLabel',
   'publicChatRateLimitRetryTemplate',
   'publicChatMessageFailedMessage',

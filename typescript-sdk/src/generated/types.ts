@@ -6566,11 +6566,13 @@ export interface components {
                 surface: string;
                 text: string;
             };
+            /** @description Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped. */
             websiteEmbedCopy: {
                 [key: string]: {
                     [key: string]: string;
                 };
             };
+            /** @description Per-key wording and theme overrides. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped. */
             websiteEmbedExpertOverrides: {
                 [key: string]: string;
             };
@@ -6611,11 +6613,13 @@ export interface components {
                 surface: string;
                 text: string;
             };
+            /** @description Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped. */
             websiteEmbedCopy: {
                 [key: string]: {
                     [key: string]: string;
                 };
             };
+            /** @description Per-key wording and theme overrides. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped. */
             websiteEmbedExpertOverrides: {
                 [key: string]: string;
             };
@@ -6885,6 +6889,7 @@ export interface components {
                     surface: string;
                     text: string;
                 };
+                /** @description Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped. */
                 copy: {
                     [key: string]: {
                         [key: string]: string;
@@ -7133,6 +7138,7 @@ export interface components {
                         surface?: string;
                         text?: string;
                     };
+                    /** @description Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped. */
                     copy?: {
                         [key: string]: {
                             [key: string]: string;
@@ -8470,11 +8476,13 @@ export interface components {
                         surface: string;
                         text: string;
                     };
+                    /** @description Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped. */
                     copy: {
                         [key: string]: {
                             [key: string]: string;
                         };
                     };
+                    /** @description Per-key wording and theme overrides. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped. */
                     expertOverrides: {
                         [key: string]: string;
                     };
@@ -8775,11 +8783,13 @@ export interface components {
                         surface: string;
                         text: string;
                     };
+                    /** @description Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped. */
                     copy: {
                         [key: string]: {
                             [key: string]: string;
                         };
                     };
+                    /** @description Per-key wording and theme overrides. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped. */
                     expertOverrides: {
                         [key: string]: string;
                     };

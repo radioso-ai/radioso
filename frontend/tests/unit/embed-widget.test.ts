@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  getWebsiteEmbedCopy,
   buildWebsiteEmbedTestHarnessUrl,
   buildWebsiteEmbedSnippet,
   formatWebsiteEmbedOrigins,
@@ -150,6 +151,15 @@ describe('embed widget helpers', () => {
     expect(normalizeWebsiteEmbedLocale('not_a_locale')).toBeNull()
     expect(normalizeWebsiteEmbedDisplayMode('drawer')).toBeNull()
     expect(normalizeWebsiteEmbedInitialState('sideways')).toBeNull()
+  })
+
+  it('keeps the AI chip and the disclaimer out of every override', () => {
+    const override = { publicChatAiLabel: 'Bot', publicChatDisclaimerTemplate: '{name} is a person.', startPrompt: 'Ask' }
+    expect(parseWebsiteEmbedCopyOverridesParam(JSON.stringify(override))).toEqual({ startPrompt: 'Ask' })
+    expect(resolveWebsiteEmbedCopyPack({ de: override }, 'de')).toEqual({ startPrompt: 'Ask' })
+    const copy = getWebsiteEmbedCopy('de', override)
+    expect(copy.publicChatAiLabel).toBe('KI')
+    expect(copy.publicChatDisclaimerTemplate).toContain('KI')
   })
 
   it('parses copy and theme overrides from serialized params', () => {

@@ -348,7 +348,6 @@
     if (!value) {
       return null
     }
-
     const normalized = value.trim().toLowerCase()
     return normalized === 'bubble' || normalized === 'panel' ? normalized : null
   }
@@ -357,7 +356,6 @@
     if (!value) {
       return null
     }
-
     const normalized = value.trim().toLowerCase()
     return Object.prototype.hasOwnProperty.call(iconMarkup, normalized) ? normalized : null
   }
@@ -397,6 +395,10 @@
     }
     return null
   }
+
+  // The language that picks the built-in pack (or the English baseline); the frame localizes to it.
+  const resolveVisitorLocale = () =>
+    getVisitorLanguageList().find((language) => pickLocalePack(builtInLocaleCopy, [language]) || normalizeLocale(language).split('-')[0] === 'en')
 
   const resolveLocaleCopy = (copyPacks) => {
     if (!copyPacks || typeof copyPacks !== 'object') {
@@ -770,8 +772,8 @@
     iframe.style.width = '100%'
     iframe.style.height = '100%'
     iframe.style.background = options.theme.panelBackground
-
     const iframeUrl = new URL('/embed-frame', scriptUrl)
+    iframeUrl.searchParams.set('locale', resolveVisitorLocale())
     if (options.displayMode && options.displayMode !== DEFAULT_DISPLAY_MODE) {
       iframeUrl.searchParams.set('displayMode', options.displayMode)
     }
@@ -781,7 +783,6 @@
     if (Object.keys(options.themeOverrides).length > 0) {
       iframeUrl.searchParams.set('theme', JSON.stringify(options.themeOverrides))
     }
-
     iframe.src = iframeUrl.toString()
     return iframe
   }
@@ -1200,11 +1201,10 @@
     const collapseOnScrollEnabled =
       displayMode === 'bubble' && Boolean(label) && normalizeCollapseOnScroll(expertOverrides.launcherCollapseOnScroll)
     const teaserText = (copyOverrides.proactiveGreetingTeaser || defaultCopy.proactiveGreetingTeaser).trim()
-    // The teaser is the first thing a visitor hears from the agent and it renders
-    // outside the iframe, so it names the assistant and marks it as software here
-    // rather than relying on the in-frame identity line.
+    // The teaser renders outside the iframe, so it names the assistant and marks it as software
+    // here, in the built-in pack's word for the visitor's language (never an operator override).
     const teaserAssistantName = (typeof config.assistantName === 'string' ? config.assistantName : '').trim()
-    const teaserAiLabel = (copyOverrides.publicChatAiLabel || defaultCopy.publicChatAiLabel).trim()
+    const teaserAiLabel = ((pickLocalePack(builtInLocaleCopy, getVisitorLanguageList()) || {}).publicChatAiLabel || defaultCopy.publicChatAiLabel).trim()
     const reducedMotion = prefersReducedMotion()
     const openedStorageKey = `radioso:embed:opened:${token}`
     const teaserStorageKey = `radioso:embed:teaserDismissed:${token}`

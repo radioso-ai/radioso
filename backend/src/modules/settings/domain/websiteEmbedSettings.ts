@@ -1,10 +1,5 @@
 export {
-  DEFAULT_WEBSITE_EMBED_LAUNCHER_LABEL,
-  DEFAULT_WEBSITE_EMBED_LAUNCHER_POSITION,
-  DEFAULT_WEBSITE_EMBED_SCRIPT_PATH,
-  defaultWebsiteEmbedTheme,
   isAllowedWebsiteEmbedOrigin,
-  normalizeWebsiteEmbedOrigin,
   websiteEmbedLauncherPositions,
   type WebsiteEmbedCopyPacks,
   type WebsiteEmbedExpertOverrides,
@@ -17,6 +12,8 @@ import {
   DEFAULT_WEBSITE_EMBED_LAUNCHER_POSITION,
   defaultWebsiteEmbedTheme,
   normalizeWebsiteEmbedOrigin,
+  withoutFixedEmbedCopy,
+  withoutFixedEmbedCopyPacks,
   type WebsiteEmbedCopyPacks,
   type WebsiteEmbedExpertOverrides,
   type WebsiteEmbedLauncherPosition,
@@ -34,7 +31,7 @@ export interface WebsiteEmbedSettingsRecord {
   websiteEmbedExpertOverrides: WebsiteEmbedExpertOverrides;
 }
 
-export interface WebsiteEmbedSettingsInput {
+interface WebsiteEmbedSettingsInput {
   websiteEmbedEnabled?: boolean;
   websiteEmbedToken?: string | null;
   websiteEmbedAllowedOrigins?: string[];
@@ -79,8 +76,8 @@ const normalizeWebsiteEmbedSettings = (
     websiteEmbedLauncherLabel: normalizeLauncherLabel(input.websiteEmbedLauncherLabel),
     websiteEmbedLauncherPosition: input.websiteEmbedLauncherPosition ?? defaults.websiteEmbedLauncherPosition,
     websiteEmbedTheme: input.websiteEmbedTheme ?? defaults.websiteEmbedTheme,
-    websiteEmbedCopy: input.websiteEmbedCopy ?? defaults.websiteEmbedCopy,
-    websiteEmbedExpertOverrides: input.websiteEmbedExpertOverrides ?? defaults.websiteEmbedExpertOverrides,
+    websiteEmbedCopy: withoutFixedEmbedCopyPacks(input.websiteEmbedCopy ?? defaults.websiteEmbedCopy),
+    websiteEmbedExpertOverrides: withoutFixedEmbedCopy(input.websiteEmbedExpertOverrides ?? defaults.websiteEmbedExpertOverrides),
   };
 };
 

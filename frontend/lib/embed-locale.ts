@@ -2,7 +2,7 @@ import { parseAcceptLanguageLocales, pickBuiltInEmbedLocale } from '@/lib/embed-
 import { normalizeWebsiteEmbedLocale } from '@/lib/embed-widget'
 import type { WebsiteEmbedPageContext } from '@/lib/api'
 
-export const resolveEmbedLocaleSearchParam = (locale?: string | string[]) =>
+const resolveEmbedLocaleSearchParam = (locale?: string | string[]) =>
   Array.isArray(locale) ? locale[0] : locale
 
 // Resolve the visitor locale for a public embed surface (public link, full-page

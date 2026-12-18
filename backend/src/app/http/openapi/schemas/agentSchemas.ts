@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { embedCopyDescription } from "./embedCopyDescriptions.js";
 import { publicChatSessionSchema } from "../../routes/publicChatRouteSchemas.js";
 import { createRevisionCandidateBodySchema, publishRevisionBodySchema } from "../../routes/agentRevisionRequestSchemas.js";
 import {
@@ -71,7 +72,9 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
           surface: z.string(),
           text: z.string(),
         }),
-        copy: z.record(z.string(), z.record(z.string(), z.string())),
+        copy: z.record(z.string(), z.record(z.string(), z.string())).openapi({
+          description: embedCopyDescription,
+        }),
         expertOverrides: z.record(z.string(), z.string()),
         voiceCallsOffered: z.boolean().openapi({
           description: "The operator offers voice calls from the website embed: its composer shows Talk while the agent's voice is also on, bound to a runtime and the workspace holds the vendor key. Defaults to false.",
@@ -309,7 +312,9 @@ export const registerAgentSchemas = (registry: OpenAPIRegistry, schemas: OpenApi
             surface: z.string().optional(),
             text: z.string().optional(),
           }).optional(),
-          copy: z.record(z.string(), z.record(z.string(), z.string())).optional(),
+          copy: z.record(z.string(), z.record(z.string(), z.string())).optional().openapi({
+            description: embedCopyDescription,
+          }),
           expertOverrides: z.record(z.string(), z.string()).optional(),
           voiceCallsOffered: z.boolean().optional(),
         }).optional(),

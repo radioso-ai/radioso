@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { embedCopyDescription, embedExpertOverridesDescription } from "./embedCopyDescriptions.js";
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import {
   AGENT_CONFIG_SCHEMA_VERSION,
@@ -98,8 +99,8 @@ export const registerAgentBundleSchemas = (registry: OpenAPIRegistry, dependenci
     launcherLabel: z.string(),
     launcherPosition: z.enum(agentSurfacePositions),
     theme: AgentBundleThemeSchema,
-    copy: z.record(z.string(), z.record(z.string(), z.string())),
-    expertOverrides: z.record(z.string(), z.string()),
+    copy: z.record(z.string(), z.record(z.string(), z.string())).openapi({ description: embedCopyDescription }),
+    expertOverrides: z.record(z.string(), z.string()).openapi({ description: embedExpertOverridesDescription }),
     voiceCallsOffered: z.boolean().optional(),
   });
 

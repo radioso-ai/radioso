@@ -2408,13 +2408,15 @@
               "additionalProperties": {
                 "type": "string"
               }
-            }
+            },
+            "description": "Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
           },
           "websiteEmbedExpertOverrides": {
             "type": "object",
             "additionalProperties": {
               "type": "string"
-            }
+            },
+            "description": "Per-key wording and theme overrides. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
           }
         },
         "required": [
@@ -2592,13 +2594,15 @@
               "additionalProperties": {
                 "type": "string"
               }
-            }
+            },
+            "description": "Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
           },
           "websiteEmbedExpertOverrides": {
             "type": "object",
             "additionalProperties": {
               "type": "string"
-            }
+            },
+            "description": "Per-key wording and theme overrides. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
           }
         },
         "required": [
@@ -3626,7 +3630,8 @@
                   "additionalProperties": {
                     "type": "string"
                   }
-                }
+                },
+                "description": "Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
               },
               "expertOverrides": {
                 "type": "object",
@@ -4637,7 +4642,8 @@
                       "additionalProperties": {
                         "type": "string"
                       }
-                    }
+                    },
+                    "description": "Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
                   },
                   "expertOverrides": {
                     "type": "object",
@@ -10863,13 +10869,15 @@
                       "additionalProperties": {
                         "type": "string"
                       }
-                    }
+                    },
+                    "description": "Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
                   },
                   "expertOverrides": {
                     "type": "object",
                     "additionalProperties": {
                       "type": "string"
-                    }
+                    },
+                    "description": "Per-key wording and theme overrides. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
                   },
                   "voiceCallsOffered": {
                     "type": "boolean"
@@ -12198,13 +12206,15 @@
                       "additionalProperties": {
                         "type": "string"
                       }
-                    }
+                    },
+                    "description": "Wording per visitor locale. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
                   },
                   "expertOverrides": {
                     "type": "object",
                     "additionalProperties": {
                       "type": "string"
-                    }
+                    },
+                    "description": "Per-key wording and theme overrides. The AI chip and the disclaimer (`publicChatAiLabel`, `publicChatDisclaimerTemplate`) are fixed: visitors always see the localised pack, and a value given for either is dropped."
                   },
                   "voiceCallsOffered": {
                     "type": "boolean"
